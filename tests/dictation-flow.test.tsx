@@ -88,6 +88,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		stops: 0,
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
+		hexStatus: undefined as Response | undefined,
 	};
 	let initialRead = delayedRead;
 	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
@@ -106,6 +107,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url === "/api/stt/hex") return state.hexStatus ?? Response.json({ state: "ready", models: [{ id: "parakeet_unified_en", name: "Parakeet Unified EN", installed: true, languages: ["en", "pl"], supportsLanguageDetection: true }] });
 			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
 			if (url.startsWith("/api/stt/transcribe/")) {
 				state.uploads.push({ url, init: init! });
@@ -199,6 +201,37 @@ for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
 		assert.equal(f.state.uploads.length, 1);
 	});
 }
+
+test("hex not running refuses before the microphone opens", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "hex", hexModel: "parakeet_unified_en", language: "en" };
+	f.state.hexStatus = Response.json({ state: "not-running" });
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 0, "no microphone before Hex setup is confirmed");
+	assert.match(f.dictation.error!, /Open Hex and try again/);
+	assert.equal(f.dictation.setupRow, "dictation");
+});
+
+test("hex ready with an installed model opens the mic and Stop uploads to the hex batch route", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "hex", hexModel: "parakeet_unified_en", language: "en" };
+	f.state.hexStatus = Response.json({ state: "ready", models: [{ id: "parakeet_unified_en", name: "Parakeet Unified EN", installed: true, languages: ["en"], supportsLanguageDetection: false }] });
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 1);
+	assert.equal(f.dictation.phase, "recording");
+	Worklet.current.audio(new Int16Array([5, -6]));
+	let done!: Promise<void>;
+	await act(async () => { done = f.dictation.finish(); });
+	const upload = f.state.uploads[0]!;
+	assert.equal(upload.url, "/api/stt/transcribe/hex");
+	const sent = JSON.parse(decodeURIComponent(new Headers(upload.init.headers).get("x-dictation-config")!));
+	assert.equal(sent.engine, "hex");
+	assert.equal(sent.hexModel, "parakeet_unified_en");
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "hex words" })); await done; });
+	assert.deepEqual(f.state.appends, ["hex words"]);
+});
 
 test("stop flushes the live source before stopping the mic and finishes after the drained tail", async () => {
 	const f = await fixture(); await f.mount();

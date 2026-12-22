@@ -10,6 +10,7 @@ test("engine and language saves preserve the entire confirmed dictation section"
 		return Response.json({ settings: { version: 1, dictation: section } });
 	});
 	await store.getConfig();
+	assert.equal((await store.getConfig()).hexModel, "parakeet_unified_en", "the factory Hex model fills an absent field");
 	assert.equal(await store.save("pl"), true);
 	assert.equal(await store.savePatch({ engine: "groq", groqModel: "whisper-large-v3" }), true);
 	assert.deepEqual(section, { engine: "groq", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3" });

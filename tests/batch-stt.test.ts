@@ -8,11 +8,13 @@ import type { DictationSettings } from "../src/core/settings.ts";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lh-batch-stt-"));
 const authFile = path.join(tmp, "auth.json");
+const hexDiscoveryFile = path.join(tmp, "hex-discovery.json");
 process.env.LH_AUTH_FILE = authFile;
 process.env.LH_DATA_DIR = path.join(tmp, "data");
 process.env.LH_IGNORE_ENV_KEYS = "1";
 fs.writeFileSync(authFile, "{}");
 const { batchTranscriptionPost } = await import("../src/server/batch-stt.ts");
+const { transcribeHex } = await import("../src/server/hex-stt.ts");
 const { customSttKeyGet, customSttKeyMutation } = await import("../src/server/custom-stt-key.ts");
 const { writeSettings } = await import("../src/store/settings.ts");
 const { authStore, writeCustomSttAuth } = await import("../src/store/auth.ts");
@@ -21,7 +23,7 @@ const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
-	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
+	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", hexModel: "parakeet_unified_en",
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
 const fakeKeys = { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq", unknown: { preserve: true } };
@@ -30,6 +32,7 @@ const custom = { ...defaults, engine: "custom", customBaseUrl: base, customModel
 
 beforeEach(() => {
 	fs.writeFileSync(authFile, JSON.stringify(fakeKeys));
+	fs.writeFileSync(hexDiscoveryFile, JSON.stringify({ port: 49731, token: "hex_testtoken123", apiVersion: "2", pid: 4242 }));
 	writeSettings({ version: 1, dictation: defaults });
 });
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -41,7 +44,14 @@ function recording(config: Required<DictationSettings> = defaults, options: Requ
 	});
 }
 const never = async () => { assert.fail("unexpected transcription"); };
-function deps(fetchFn: typeof fetch = never, local = never) { return { fetchFn, local }; }
+const neverHex: typeof transcribeHex = async () => { assert.fail("unexpected Hex transcription"); };
+function deps(fetchFn: typeof fetch = never, local = never, hex: typeof transcribeHex = neverHex) { return { fetchFn, local, hex }; }
+/** Inject the real Hex engine against a fake discovery file and transport,
+ *  so the fetch stub sees exactly the request Hex would receive. */
+function hexWith(fetchFn: typeof fetch): typeof transcribeHex {
+	return (audio, model, languageHint, signal, hexDeps) =>
+		transcribeHex(audio, model, languageHint, signal, { ...(hexDeps ?? {}), fetchFn, discoveryFile: hexDiscoveryFile });
+}
 function mutation(method: string, body: object) {
 	return customSttKeyMutation(new Request("http://localhost/api/stt/custom-key", {
 		method, body: JSON.stringify(body), headers: { "content-type": "application/json" },
@@ -160,7 +170,7 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 	const config = { ...defaults, engine: "parakeet" } as const;
 	writeSettings({ version: 1, dictation: { ...config, language: "fr", groqModel: "whisper-large-v3" } });
 	const res = await batchTranscriptionPost(recording(config), "parakeet", {
-		fetchFn: never,
+		fetchFn: never, hex: neverHex,
 		local: async (audio, signal) => {
 			assert.equal(signal.aborted, false);
 			assert.deepEqual(audio, pcm);
@@ -168,6 +178,118 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 		},
 	});
 	assert.deepEqual(await res.json(), { text: "offline text" });
+});
+
+test("Hex receives one authenticated WAV request with model and language, and only the transcript returns", async () => {
+	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3", language: "pt-BR" } as const;
+	writeSettings({ version: 1, dictation: config });
+	let calls = 0;
+	const res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, hexWith(async (url, init) => {
+		calls++;
+		assert.equal(String(url), "http://127.0.0.1:49731/transcriptions?model=parakeet_v3&language=pt");
+		assert.equal(init?.method, "POST");
+		const headers = new Headers(init?.headers);
+		assert.equal(headers.get("authorization"), "Bearer hex_testtoken123");
+		assert.equal(headers.get("content-type"), "audio/wav");
+		const body = init?.body instanceof Uint8Array ? init.body : new Uint8Array(await (init!.body as Blob).arrayBuffer());
+		assert.equal(headers.get("content-length"), String(body.byteLength));
+		assert.equal(Buffer.from(body.subarray(0, 4)).toString("ascii"), "RIFF");
+		assert.equal(Buffer.from(body.subarray(8, 12)).toString("ascii"), "WAVE");
+		assert.deepEqual(body.subarray(44), new Uint8Array(pcm));
+		return Response.json({ transcript: "ola" });
+	})));
+	assert.equal(calls, 1);
+	assert.equal(res.status, 200);
+	const text = await res.text();
+	assert.deepEqual(JSON.parse(text), { text: "ola" });
+	assert.doesNotMatch(text, /hex_testtoken123/);
+});
+
+test("Hex multilingual recording omits the language parameter", async () => {
+	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3", language: "multi" } as const;
+	writeSettings({ version: 1, dictation: config });
+	let seen = "";
+	const res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, hexWith(async (url) => {
+		seen = String(url);
+		return Response.json({ transcript: "hello" });
+	})));
+	assert.equal(res.status, 200);
+	assert.equal(seen, "http://127.0.0.1:49731/transcriptions?model=parakeet_v3");
+});
+
+test("a Hex model changed after the recording snapshot is stale, with no Hex call", async () => {
+	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3" } as const;
+	writeSettings({ version: 1, dictation: { ...config, hexModel: "parakeet_unified_en" } });
+	const res = await batchTranscriptionPost(recording(config), "hex", deps());
+	assert.equal(res.status, 409);
+});
+
+test("Hex is refused before transport when it is not running or speaks another API version", async () => {
+	const config = { ...defaults, engine: "hex" } as const;
+	writeSettings({ version: 1, dictation: config });
+	let calls = 0;
+	const counted = () => hexWith(async () => { calls++; return Response.json({ transcript: "x" }); });
+	fs.rmSync(hexDiscoveryFile, { force: true });
+	let res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, counted()));
+	assert.equal(res.status, 503);
+	assert.match((await res.json()).message, /not running/i);
+	assert.equal(calls, 0);
+	fs.writeFileSync(hexDiscoveryFile, JSON.stringify({ port: 49731, token: "hex_testtoken123", apiVersion: "1", pid: 4242 }));
+	res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, counted()));
+	assert.equal(res.status, 503);
+	assert.match((await res.json()).message, /local API 1/);
+	assert.equal(calls, 0);
+});
+
+test("Hex upstream failures map to setup or transient statuses and never echo upstream text", async () => {
+	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3" } as const;
+	writeSettings({ version: 1, dictation: config });
+	const cases = [
+		{ code: "unknown-model", upstream: 400, expected: 503 },
+		{ code: "model-not-ready", upstream: 409, expected: 503 },
+		{ code: "unsupported-model", upstream: 400, expected: 503 },
+		{ code: "queue-full", upstream: 429, expected: 502 },
+		{ code: "transcription-failed", upstream: 500, expected: 502 },
+	];
+	for (const { code, upstream, expected } of cases) {
+		let calls = 0;
+		const res = await batchTranscriptionPost(recording(config), "hex", deps(never, never, hexWith(async () => {
+			calls++;
+			return Response.json({ code, error: { code, message: "UPSTREAMSECRET" }, message: "UPSTREAMSECRET" }, { status: upstream });
+		})));
+		assert.equal(res.status, expected, code);
+		assert.equal(calls, 1, code);
+		const text = await res.text();
+		assert.doesNotMatch(text, /UPSTREAMSECRET/, code);
+	}
+});
+
+test("an empty Hex model is refused and a non-string one is a malformed recording header", async () => {
+	const empty = { ...defaults, engine: "hex", hexModel: "" } as const;
+	writeSettings({ version: 1, dictation: empty });
+	let res = await batchTranscriptionPost(recording(empty), "hex", deps());
+	assert.equal(res.status, 503);
+	assert.match((await res.json()).message, /Hex model/);
+	const malformed = { ...defaults, engine: "hex", hexModel: 7 as unknown as string } as const;
+	res = await batchTranscriptionPost(recording(malformed), "hex", deps());
+	assert.equal(res.status, 400);
+});
+
+test("cancelling a pending Hex transcription returns 499 and no transcript", async () => {
+	const controller = new AbortController();
+	const config = { ...defaults, engine: "hex", hexModel: "parakeet_v3" } as const;
+	writeSettings({ version: 1, dictation: config });
+	let calls = 0;
+	const res = await batchTranscriptionPost(recording(config, { signal: controller.signal }), "hex", deps(never, never, hexWith((_url, init) => {
+		calls++;
+		return new Promise<Response>((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), { once: true });
+			setTimeout(() => controller.abort(), 0);
+		});
+	})));
+	assert.equal(calls, 1);
+	assert.equal(res.status, 499);
+	assert.deepEqual(await res.json(), { message: "Dictation cancelled." });
 });
 
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
