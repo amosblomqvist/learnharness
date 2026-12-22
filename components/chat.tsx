@@ -134,6 +134,7 @@ import { CoverageRing } from "@/components/extraction-coverage";
 import { Button } from "@/components/ui/button";
 import {
 	activeProblemOf,
+	transcriptViewSource,
 	pendingQuestionOf,
 	malformedQuestionsOf,
 	dismissedAnswer,
@@ -613,7 +614,25 @@ export function Chat({
 	// replaces the composer. Computed from the NATIVE record (the fold is
 	// the gate the tools themselves read), not the projected view.
 	const activeProblem = activeProblemOf(nativeMessages);
-	const activeProblemOccurrence = activeProblemOccurrenceOf(nativeMessages);
+	const activeProblemOccurrence = useMemo(() => activeProblemOccurrenceOf(nativeMessages), [nativeMessages]);
+	// Questions take precedence over a practice problem in DockOverlay.
+	const dockedProblem = kind === "practice" && !pending && !pluginOwnsDock && activeProblemOccurrence?.toolName === "problem"
+		? activeProblemOccurrence : null;
+	const dockOnlyPose = useMemo(() => {
+		if (!dockedProblem) return null;
+		const isOwner = (m: LhMessage) => m.role === "assistant" && m.id === dockedProblem.messageId;
+		const index = nativeMessages.findLastIndex(isOwner);
+		// If a legacy record reuses even the message ID, keep its history visible.
+		if (index < 0 || nativeMessages.findIndex(isOwner) !== index) return null;
+		// The canonical record precedes the live tail. Drafts and optimistic
+		// submissions are not answers; nor is a marker before this exact pose.
+		for (let i = index + 1; i < canonicalMessages.length; i++) {
+			const message = canonicalMessages[i]!;
+			if (message.role === "custom" && message.customType === "practice-thinking" &&
+				(message.details as { problemCallId?: unknown } | null)?.problemCallId === dockedProblem.toolCallId) return null;
+		}
+		return { message: nativeMessages[index]!, contentIndex: dockedProblem.contentIndex };
+	}, [dockedProblem, nativeMessages, canonicalMessages]);
 	const activeProblemRef = useRef(activeProblem);
 	activeProblemRef.current = activeProblem;
 
@@ -1883,6 +1902,10 @@ export function Chat({
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
 			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>, "work", "notice");
 		}
+		if (dockOnlyPose && part.type === "tool-problem" && (part.state === "input-available" || part.state === "output-available")) {
+			const source = transcriptViewSource(part);
+			if (source?.message === dockOnlyPose.message && source.contentIndex === dockOnlyPose.contentIndex) return [];
+		}
 		switch (part.type) {
 			case "text": {
 				const sourceId = textPartMessageId(part.id);
@@ -2281,6 +2304,7 @@ export function Chat({
 				    fold) and NEVER overlaps the composer. */}
 				<DockOverlay
 					statsPortalHostRef={sessionFindScopeRef}
+					findPracticeStatement={!!dockOnlyPose}
 					viewReader={inputViewReader}
 					viewTargets={surfaceTarget ? { text: textTarget()!, answer: builtinTarget, thinking: thinkingTarget(), pluginQuestion: pluginQuestionTarget(), pluginProblem: pluginProblemTarget() } : undefined}
 					pending={pending}
@@ -2633,7 +2657,7 @@ function TranscriptElementReporter({ onElement }: { onElement: (element: HTMLEle
 
 /** Host-only composition/test seam; never part of the plugin SDK. */
 export function DockOverlay({
-	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
+	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef, findPracticeStatement,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
 	answerImageDraft, practiceDraftKey,
@@ -2670,6 +2694,8 @@ export function DockOverlay({
 	unavailableOccurrence?: import("@/src/core").PluginSubmissionOccurrence;
 	/** The local session body, outside the transcript's clipping container. */
 	statsPortalHostRef?: React.RefObject<HTMLElement | null>;
+	/** Index the expanded Practice statement when no transcript copy is displayed. */
+	findPracticeStatement?: boolean;
 	pending: ReturnType<typeof pendingQuestionOf>;
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	answerImageDraft?: ClipboardImageDraft;
@@ -3244,6 +3270,7 @@ export function DockOverlay({
 						    bottom margin) in the natural content measurement. */}
 						<div
 							ref={contentRef}
+							data-session-find-root={findPracticeStatement && expanded ? "" : undefined}
 							key={mode}
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
