@@ -8,8 +8,8 @@
  * an adapter seam like lh:turn-state (untested by precedent).
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
-import { createNotifyHub, wireSource, type NotifySource } from "../components/server-events.tsx";
+import { describe, it, mock } from "node:test";
+import { createNotifyHub, openEventsChannel, wireSource, type NotifySource } from "../components/server-events.tsx";
 
 /** A source the test drives by hand — recordable, closable, honest. */
 function fakeSource() {
@@ -105,4 +105,85 @@ describe("notify hub + wireSource (the client channel wiring)", () => {
 		disconnect();
 		assert.equal(src.closed, true, "the effect's cleanup closes the source");
 	});
+});
+
+describe("openEventsChannel (reconnect after EventSource gave up)", () => {
+	class FakeEventSource extends EventTarget {
+		static CLOSED = 2;
+		static all: FakeEventSource[] = [];
+		readyState = 1;
+		onopen: (() => void) | null = null;
+		onerror: (() => void) | null = null;
+		constructor(readonly url: string) { super(); FakeEventSource.all.push(this); }
+		close() { this.readyState = 2; }
+		fail(state: number) { this.readyState = state; this.onerror?.(); }
+	}
+	const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+	const manifest = () => new Response("{}", { headers: { "content-type": "application/manifest+json" } });
+
+	async function withChannel(run: (context: { reply: (next: () => Response | Promise<Response>) => void; probes: () => number; signedOut: boolean[]; source: NotifySource }) => Promise<void>) {
+		const saved = { EventSource: globalThis.EventSource, document: globalThis.document, fetch: globalThis.fetch };
+		let next: () => Response | Promise<Response> = manifest, probes = 0;
+		FakeEventSource.all = [];
+		mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+		Object.assign(globalThis, {
+			EventSource: FakeEventSource, document: Object.assign(new EventTarget(), { visibilityState: "visible" }),
+			fetch: async () => { probes++; return next(); },
+		});
+		const signedOut: boolean[] = [];
+		const source = openEventsChannel((value) => signedOut.push(value));
+		try { await run({ reply: (value) => { next = value; }, probes: () => probes, signedOut, source }); }
+		finally { source.close(); mock.timers.reset(); Object.assign(globalThis, saved); }
+	}
+
+	it("leaves EventSource's own retry alone", () => withChannel(async ({ probes }) => {
+		FakeEventSource.all[0]!.fail(0);
+		await settle();
+		assert.equal(probes(), 0);
+		assert.equal(FakeEventSource.all.length, 1);
+	}));
+
+	it("reconnects after an outage with the same listeners and a resync", () => withChannel(async ({ reply, signedOut, source }) => {
+		let opens = 0; const got: string[] = [];
+		source.onOpen(() => opens++); source.onEvent("jobs-changed", (data) => got.push(data));
+		mock.timers.tick(60_000);
+		reply(() => new Response("bad gateway", { status: 502 }));
+		FakeEventSource.all[0]!.fail(2);
+		await settle();
+		assert.equal(FakeEventSource.all.length, 1);
+		reply(manifest);
+		mock.timers.tick(5_000);
+		await settle();
+		assert.equal(FakeEventSource.all.length, 2);
+		FakeEventSource.all[1]!.onopen!();
+		FakeEventSource.all[1]!.dispatchEvent(Object.assign(new Event("jobs-changed"), { data: "{}" }));
+		assert.equal(opens, 1);
+		assert.deepEqual(got, ["{}"]);
+		assert.ok(!signedOut.includes(true));
+	}));
+
+	it("reports an expired sign-in: a 401 or a login page instead of the file", async () => {
+		for (const reply of [() => new Response("", { status: 401 }), () => new Response("<html>", { headers: { "content-type": "text/html" } })])
+			await withChannel(async (context) => {
+				context.reply(reply);
+				FakeEventSource.all[0]!.fail(2);
+				await settle();
+				assert.deepEqual(context.signedOut, [true]);
+				assert.equal(FakeEventSource.all.length, 1);
+			});
+	});
+
+	it("does not hammer a server that answers files but not events", () => withChannel(async ({ source }) => {
+		FakeEventSource.all[0]!.fail(2);
+		await settle();
+		assert.equal(FakeEventSource.all.length, 1, "just connected: wait first");
+		mock.timers.tick(5_000);
+		await settle();
+		assert.equal(FakeEventSource.all.length, 2);
+		source.close();
+		FakeEventSource.all[1]!.fail(2);
+		mock.timers.tick(60_000);
+		await settle();
+		assert.equal(FakeEventSource.all.length, 2, "a closed channel stays closed");
+	}));
 });

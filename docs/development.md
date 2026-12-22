@@ -40,7 +40,16 @@ npm start              # serve the production build with Next
 npm run dev -- -H 0.0.0.0     # then browse to http://<this machine's IP>:3000
 ```
 
-The API accepts `localhost` and IP addresses as the host name. To use any other name (`mymac.local`, a reverse-proxy domain), list it in `LH_ALLOWED_HOSTS`. Browser writes must come from the same origin as the page.
+The API accepts `localhost` and IP addresses as the host name. To use any other name (`mymac.local`, a reverse-proxy domain), list it in `LH_ALLOWED_HOSTS`. Browser writes must come from the same origin as the page. A reverse proxy must therefore pass the original `Host` and, when it terminates TLS, `X-Forwarded-Proto: https`.
+
+### One server for several devices
+
+Only one server may use a data folder. To use the same sessions on several devices, run one server and connect every device to it:
+
+- **Desktop app:** choose **Connect to Server…** in the app menu and enter the server's address, such as `http://100.64.0.10:3000`. The app restarts and starts no server of its own; **Use Local Server…** switches back. The choice is stored in `connection.json` in the app's profile. If the server does not answer, the app offers **Retry**, **Change Server…** and **Quit**; it never falls back to local data. For a plain `http` address the app treats that one origin as secure, because dictation needs it, so use it only across an encrypted network such as a VPN.
+- **Phone:** open the address in the browser. Below 768 px the app uses its phone layout: the sidebar becomes an overlay, side panels become bottom sheets, and a long press opens the menus that a right-click opens elsewhere. On an iPhone, **Add to Home Screen** opens it without browser controls.
+
+If a sign-in proxy in front of the server expires, the page says so and waits: reloading would discard unsent text.
 
 ## Configuration
 

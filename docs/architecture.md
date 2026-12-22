@@ -185,9 +185,15 @@ Packaged Electron launches a private standalone Next child on loopback, sets dat
 
 API environment values override saved keys. Packaged subscription refresh credentials stay in Electron main; web/dev uses server-owned connection files. Subscription routes do not fall back to API billing. ChatGPT replays stateless history; its request adapter keeps at most 30 MiB of base64 image data, newest images first, replacing an over-budget image and older images with omission notes for that request only. Text, tool pairs and saved history remain intact. This is an image-data budget, not a total HTTP request limit. The PDF reader caps its render canvas long side at the model's resize envelope (2000 px by default, at most 2048 px) before applying the existing image processing limits. [Claude Code](claude-code.md) retains native CLI authentication/routing but bridges LearnHarness tools; [custom endpoints](custom-providers.md) bind authorization to URL/mode and resolve settings per operation. Neither route has inferred zero-dollar pricing. [Accounting](compaction-accounting.md) owns context/cache/cost semantics.
 
+A desktop app connected to a shared server ([`server-connection.cjs`](../electron/server-connection.cjs)) starts no child. Its preload leaves out the local path, folder-picker and plugin-folder functions, whose results would mean nothing on the server's machine.
+
+### Phone layout
+
+"Phone" is a browser below 768 px, never the desktop app. The `phone:` Tailwind variant and the PHONE section in [`globals.css`](../app/globals.css) hold the layout; [`phone.ts`](../components/phone.ts) holds the behavior: the visible height above the iOS keyboard, and long presses as `contextmenu` events. Side panels share the `lh-sheet` class.
+
 ### File access and external services
 
-Read-only file tools default to the server user's home, not a selected project or app data root. Walk exclusions reduce noise; they are not access authority. Session attachments carry local paths rather than uploads.
+Read-only file tools default to the server user's home, not a selected project or app data root. Walk exclusions reduce noise; they are not access authority. Session attachments carry paths. Where the client has no path on the server's machine (a browser, or the desktop app on a shared server), [`uploads.ts`](../src/server/uploads.ts) streams the file to `<data>/uploads/<date>-<random>/<name>` first and the message carries that path. The route is exempt from the Next proxy, which would truncate large bodies, and applies the same API access check itself.
 
 The **sensitive-path guard** refuses known private home locations, `.env` files, configured auth/subscription files, recognized credential temporary files, and plugin credential files following the [plugin authoring convention](plugin-authoring.md#backend-and-data). It checks named/canonical paths; walks skip protected locations. It is path-based defense in depth, not a content scanner, sandbox, metadata-hiding guarantee, or allowed-folders setting. Other sensitive files and learning records can remain readable. See [`fs-shared.ts`](../src/agent/tools/fs-shared.ts).
 

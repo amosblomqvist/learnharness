@@ -61,8 +61,9 @@ const AUTH_FILE = () => path.join(app.getPath("userData"), "auth.json");
 const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 
 // A shared server chosen in the app menu, or null for this app's own server.
-// The development override always wins. See server-connection.cjs.
-const remoteServer = process.env.LH_DEV_URL ? null : readServer(app.getPath("userData"));
+// The development override always wins; the browser helper process has no
+// server at all. See server-connection.cjs.
+const remoteServer = process.env.LH_DEV_URL || process.argv.includes("--browser-service") ? null : readServer(app.getPath("userData"));
 
 // Resolve the saved palette before window creation; renderer reports keep
 // it current after live saves. This helper needs no compiled server bundle.

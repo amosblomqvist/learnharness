@@ -63,6 +63,7 @@ const STORAGE_KEY = "lh:sidebar-open";
 import type { ChatGPTControlBridge, NativeSubscriptionControlBridge } from "@/src/core";
 import type { UpdateState } from "@/components/settings/update-settings.tsx";
 import { FilePathDropZone } from "@/components/file-path-drop-zone";
+import { PhoneRuntime, usePhone } from "@/components/phone";
 import type { DesktopUIPreferences } from "@/components/ui-preferences";
 export const SIDEBAR_AUTOCLOSE = 928;
 
@@ -110,10 +111,11 @@ declare global {
 	}
 }
 
-const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; toggle: () => void }>({
+const SidebarContext = createContext<{ open: boolean; requestedOpen: boolean; toggle: () => void; leave: () => void }>({
 	open: false,
 	requestedOpen: false,
 	toggle: () => {},
+	leave: () => {},
 });
 
 export function useSidebar() {
@@ -135,6 +137,12 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	const [open, setOpen] = useState(false);
 	const [narrow, setNarrow] = useState(false);
 	const [mounted, setMounted] = useState(false);
+	// PHONE: the sidebar covers the page, so it starts closed, closes after a
+	// choice, and never touches the saved desktop preference.
+	const phone = usePhone();
+	const [phoneOpen, setPhoneOpen] = useState(false);
+	const leave = useCallback(() => setPhoneOpen(false), []);
+	useEffect(() => { if (!phone) setPhoneOpen(false); }, [phone]);
 
 	useEffect(() => {
 		// Electron shell detection (merged chrome, 2026-09-17): keys the
@@ -177,6 +185,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, []);
 
 	const toggle = useCallback(() => {
+		if (phone) { setPhoneOpen((v) => !v); return; }
 		// Opening while narrow (auto-closed, or the user's own closed-at-
 		// narrow): ask the shell to widen to the threshold — the resize
 		// listener flips `narrow` and the sidebar appears. The preference
@@ -192,7 +201,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 			localStorage.setItem(STORAGE_KEY, v ? "0" : "1");
 			return !v;
 		});
-	}, [narrow, open]);
+	}, [narrow, open, phone]);
 
 	// ⌘B: the global shortcut dispatches kbdEventForAction("toggle-sidebar")
 	// and the context answers on exactly that name — the shared spelling
@@ -208,9 +217,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: open && !narrow, requestedOpen: open, toggle }}>
+		<SidebarContext.Provider value={{ open: phone ? phoneOpen : open && !narrow, requestedOpen: open, toggle, leave }}>
 			{/* transitions gated on mount: no slide-in flash on page load */}
-			<div className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
+			<div data-app-frame="" className={cn("flex h-dvh", mounted && "[&_.sidebar-motion]:transition-[width,margin,opacity]")}>{children}</div>
 		</SidebarContext.Provider>
 	);
 }
@@ -433,7 +442,7 @@ const KIND_FILTER_KEY = "lh:session-kind-filter";
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
-	const { open, toggle } = useSidebar();
+	const { open, toggle, leave } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
 	const [query, setQuery] = useState("");
 	const [kindFilter, setKindFilter] = useState<SessionKindFilter>("all");
@@ -456,6 +465,7 @@ function SessionsSidebar() {
 	const newSession = useCallback(() => {
 		router.push("/chat/new");
 	}, [router]);
+	useEffect(leave, [pathname, leave]);
 
 	/* FUZZY (owner round 8, 2026-10-05): subsequence match ranked by
 	 * fuzzyScore — prefix beats word-boundary beats scattered. FOLDERS
@@ -792,6 +802,7 @@ function SessionsSidebar() {
 							kbdSelected={kbdId === c.id}
 							onOpen={() => {
 								setKbdIndex(null);
+								leave();
 								router.push(`/chat/${c.id}`);
 							}}
 							onContextMenu={(e) => openContext(e, c)}
@@ -837,12 +848,13 @@ function SessionsSidebar() {
 		);
 	});
 
-	return (
+	return (<>
+		{open && <div aria-hidden="true" data-testid="sidebar-backdrop" onClick={leave} className="fixed inset-0 z-40 hidden bg-black/50 phone:block" />}
 		<aside
-			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200", open ? "w-72" : "w-0")}
+			className={cn("sidebar-motion shrink-0 overflow-hidden duration-200 phone:fixed phone:inset-y-0 phone:left-0 phone:z-50", open ? "w-72" : "w-0")}
 			aria-hidden={!open}
 		>
-			<div className="flex h-full w-72 flex-col border-r bg-background">
+			<div className="flex h-full w-72 flex-col border-r bg-background phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]">
 				{/* LH wordmark — the owner's header; close toggle sits at the edge.
 				    Merged chrome (2026-09-17): in Electron this band is the
 				    window's drag surface and starts after the traffic lights
@@ -1065,7 +1077,7 @@ function SessionsSidebar() {
 						<Hint label="Settings" action="open-settings" side="right">
 							<button
 								type="button"
-								onClick={() => openSettings()}
+								onClick={() => { leave(); openSettings(); }}
 								data-testid="settings-entry"
 								className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
@@ -1207,7 +1219,7 @@ function SessionsSidebar() {
 					onDeleted={onFolderDeleted}
 				/>
 			</aside>
-	);
+	</>);
 }
 
 /** The app frame: sidebar inline + content. Rendered once in the root layout. */
@@ -1224,6 +1236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 				    after the content in the tree, but it's window-level so order only
 				    matters for the events it dispatches, never for DOM priority. */}
 				<KeyboardShortcuts />
+				<PhoneRuntime />
 				<PluginWidgets />
 				<StartupMessage />
 			</SettingsDialogProvider></InteractionLayersProvider>

@@ -3,7 +3,8 @@
  * T3 Code's selection actions, MIT). A pointer gesture reports after the
  * mouse is released — 500 ms later for double/triple clicks, so the
  * selection can finish growing — and a frame after that, once layout has
- * settled. Keyboard selection reports on selectionchange. Escape, blur,
+ * settled. Keyboard and touch selection report on selectionchange: a touch
+ * ends without a mouse event, and its handles send no pointer events. Escape, blur,
  * resize, a new press and scrolling dismiss; with restoreAfterScroll the
  * toolbar comes back once scrolling settles.
  */
@@ -56,6 +57,7 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	const document = element.ownerDocument;
 	let pointerDown = false;
 	let gesture = false;
+	let touch = false;
 	let shown = false;
 	let timer: number | undefined;
 	let frame: number | undefined;
@@ -94,6 +96,8 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	const pointerDownCapture = (event: PointerEvent) => {
 		if (onAction(event.target)) { clearPending(); clearScroll(); return; }
 		if (shown || timer !== undefined || frame !== undefined || scrollTimer !== undefined) dismiss("interaction");
+		touch = event.pointerType === "touch";
+		if (touch) { pointerDown = gesture = false; return; }
 		pointerDown = true;
 		const target = event.target as Element | null;
 		gesture = event.button === 0 && !event.defaultPrevented && element.contains(target) && !target?.closest("button, [role=button]");
@@ -109,7 +113,8 @@ export function observeSelectionActions({ element, getActionElement, restoreAfte
 	// before it can claim the same event.
 	const keyDown = () => { pointerDown = false; };
 	const cancel = () => { if (shown || timer !== undefined || frame !== undefined || scrollTimer !== undefined) dismiss("cancel"); };
-	const contextMenu = () => dismiss("interaction");
+	// A held touch selects text; its context menu must not undo that.
+	const contextMenu = () => { if (!touch) dismiss("interaction"); };
 	const focusIn = (event: FocusEvent) => { if (shown && !onAction(event.target)) dismiss("interaction"); };
 	const scroll = () => {
 		if (pointerDown) return; // autoscroll while dragging keeps the gesture

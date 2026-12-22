@@ -10,6 +10,7 @@ import { useInteractionLayers } from "./interaction-layers";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { rootRem } from "./question-layout";
 import { SIDEBAR_AUTOCLOSE, useSidebar } from "./sidebar";
+import { isPhone } from "./phone";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY, panelChromeMinimum, panelExpansionTarget, panelMinimumFrame, panelWidth, rightPanelState, type RightPanelState } from "./right-panel-state";
 import { rightPanelLayouts, type PanelIntent } from "./right-panel-layout";
 const INITIAL = { entries: [], active: null, visible: false } as const;
@@ -143,7 +144,8 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		    its CSS length must remain measurable during auto-suppression. */}
 		<div ref={overlayProbe} data-right-panel-wco-probe="" aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 h-0" style={{ width: "var(--lh-wco-right, 0px)" }} />
 		<aside ref={region} id={id} data-right-panel="" aria-label="Right panel" hidden={!open} inert={!open} aria-hidden={!open || undefined}
-		className="lh-right-panel lh-no-drag relative flex min-h-0 min-w-0 shrink-0 flex-col items-end border-l border-border bg-background"
+		onClick={event => { if (event.target === event.currentTarget && isPhone()) state?.hide(); }}
+		className="lh-right-panel lh-sheet lh-no-drag relative flex min-h-0 min-w-0 shrink-0 flex-col items-end border-l border-border bg-background"
 		style={{ "--lh-panel-width": geometry.total ? `${geometry.width}px` : "22rem", maxWidth: "100%" } as React.CSSProperties}>
 		<div data-right-panel-inner="" className="flex h-full min-h-0 shrink-0 flex-col" style={{ width: "calc(var(--lh-panel-width) - 1px)" }}>
 			{state && snapshot.entries.length > 0 && <div data-right-panel-header="" className="shrink-0"><TopBar sidebarToggle={false}>

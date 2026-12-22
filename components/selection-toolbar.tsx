@@ -1,5 +1,6 @@
 "use client";
 
+import { isPhone } from "@/components/phone";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PluginIcon } from "@/components/plugin-icon";
@@ -149,7 +150,9 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			const viewportRect = viewport.getBoundingClientRect();
 			const lines = Array.from(capture.range.getClientRects());
 			const onText = pointer !== null && lines.some((line) => pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8);
-			replaceState({ viewport, pageTarget, capture, position: resolveSelectionActionPosition({
+			// iOS puts its own menu next to the selection; stay out of its way.
+			const phonePosition = isPhone() ? { x: viewportRect.left + 8, y: viewportRect.top + 8 } : null;
+			replaceState({ viewport, pageTarget, capture, position: phonePosition ?? resolveSelectionActionPosition({
 				bounds: viewportRect, selectionRect: lines.at(-1) ?? capture.range.getBoundingClientRect(), pointer: onText ? pointer : null,
 				viewport: { width: view.innerWidth, height: view.innerHeight },
 			}) });
@@ -198,6 +201,19 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			observer.dispose(); observerRef.current = null; stateRef.current = null; openerRef.current = null;
 		};
 	}, [viewport, pageTarget, controller]);
+
+	// iOS clears the selection before a tap becomes a click, and the actions
+	// need it. Cancel the touch and press the button ourselves.
+	const visible = !!current && buttons.length > 0;
+	useEffect(() => {
+		const toolbar = toolbarRef.current;
+		if (!visible || !toolbar) return;
+		const start = (event: TouchEvent) => { if (event.cancelable) event.preventDefault(); };
+		const end = (event: TouchEvent) => { (event.target as Element).closest<HTMLButtonElement>("button:not([disabled])")?.click(); };
+		toolbar.addEventListener("touchstart", start, { passive: false });
+		toolbar.addEventListener("touchend", end);
+		return () => { toolbar.removeEventListener("touchstart", start); toolbar.removeEventListener("touchend", end); };
+	}, [visible]);
 
 	if (!current || !buttons.length) return null;
 	const doc = current.viewport.ownerDocument;

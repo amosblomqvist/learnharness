@@ -105,7 +105,7 @@ export function CommunityPluginBrowser({ onClose, onInstall, onUninstall, onOpen
 	}
 	return <HostDialog open aria-labelledby={title} onClose={() => { onClose(); return "closed"; }}
 		backdropProps={{ className: "fixed inset-0 flex items-center justify-center bg-background/80" }}
-		frame={<div data-testid="community-plugin-browser" className="settings-dialog-pop relative mx-4 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row" />}>
+		frame={<div data-testid="community-plugin-browser" className="settings-dialog-pop relative mx-4 phone:mx-0 flex h-[768px] max-h-[85vh] w-[1280px] max-w-[95vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl md:flex-row phone:h-full phone:max-h-full phone:w-full phone:max-w-full phone:rounded-none phone:border-0 phone:pt-[env(safe-area-inset-top)] phone:pb-[env(safe-area-inset-bottom)]" />}>
 		<h2 id={title} className="sr-only">Browse community plugins</h2>
 		<div className={cn("@container/catalog-list flex min-h-0 min-w-0 flex-col", selected ? "max-h-[40%] md:max-h-none md:w-1/4 md:min-w-52 md:shrink-0 md:border-r border-border" : "flex-1")}>
 			<div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border px-5 py-3 @xs/catalog-list:h-14 @xs/catalog-list:grid-cols-[minmax(0,1fr)_auto_auto] @xs/catalog-list:py-0" data-testid="community-plugin-list-header">

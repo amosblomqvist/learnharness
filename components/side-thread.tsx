@@ -16,6 +16,7 @@ import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./us
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useRightPanelChrome } from "./right-panel";
+import { isPhone } from "./phone";
 
 /** Ask always opens the selected teaching segment's ONE conversation. Cite
  * is an independent action that inserts a chip into the main/thinking field. */
@@ -123,10 +124,10 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 			}}>
 			{!panelChrome && <div className={`flex items-center gap-1.5 ${onDragStart ? "cursor-grab touch-none select-none active:cursor-grabbing" : ""}`}
 				data-testid="side-thread-header" onPointerDown={onDragStart}>
-				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
+				{onDragStart && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground phone:hidden" />}
 				<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 				<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">Side question</span>
-				<Button type="button" size="icon-xs" variant="ghost" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
+				<Button type="button" size="icon-xs" variant="ghost" className="phone:hidden" aria-label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat}>
 					{state.mode === "popover" ? <Pin aria-hidden="true" /> : <PinOff aria-hidden="true" />}
 				</Button>
@@ -297,6 +298,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 	const currentFrame = (): SideThreadFrame => { const rect = boxRef.current!.getBoundingClientRect(); return frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }; };
 	const startDrag = (event: React.PointerEvent<HTMLElement>) => {
 		if (event.button !== 0 || (event.target as Element).closest("button") || !boxRef.current) return;
+		if (isPhone()) return;
 		event.preventDefault(); const start = currentFrame();
 		const dx = event.clientX - start.x; const dy = event.clientY - start.y; setFrame(start);
 		track(event, (move) => setFrame(fitResizableSideThreadFrame({ ...start, x: move.clientX - dx, y: move.clientY - dy }, sideThreadViewport())));
@@ -309,10 +311,11 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, ...hand
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role="dialog" aria-label="Side question" data-testid="side-thread-popover"
-		style={{ position: "fixed", zIndex: 60, ...style }} className="lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]">
+		style={{ position: "fixed", zIndex: 60, ...style }} onClick={(event) => { if (event.target === event.currentTarget && isPhone()) handlers.onClose(); }}
+		className="lh-sheet lh-no-drag flex flex-col overflow-hidden rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px] phone:overflow-visible phone:bg-transparent phone:pb-[max(0.75rem,env(safe-area-inset-bottom))] phone:backdrop-blur-none">
 		<SideThreadBody key={state.threadId} state={state} chatId={chatId} {...handlers} onDragStart={startDrag} />
 		{RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-side-resize={edge}
-			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none ${className}`}
+			data-testid={edge === "s" ? "side-thread-resize" : `side-thread-resize-${edge}`} className={`absolute touch-none phone:hidden ${className}`}
 			onPointerDown={(event) => startResize(event, edge)} />)}
 	</div>;
 }

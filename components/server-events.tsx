@@ -9,7 +9,8 @@
  * whole trick — see src/core/events.ts and server/events-stream.ts).
  *
  * This file is the ONE place in the app that knows EventSource exists.
- * Auto-reconnect is EventSource's own — never fought, always exploited:
+ * Auto-reconnect is EventSource's own — never fought, always exploited
+ * (openEventsChannel only steps in where EventSource gives up):
  * every (re)open fires the resync callbacks, so a reconnect heals with
  * one ordinary fetch per consumer (a dev-server restart self-heals here).
  *
@@ -24,7 +25,7 @@
  * React glue is an adapter seam like lh:turn-state (untested by
  * precedent, components/session.ts).
  */
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SERVER_EVENT_TYPES, type ServerEventType, type ServerEvents } from "@/src/core";
 
 /** The minimal source surface the provider consumes — EventSource behind
@@ -35,16 +36,64 @@ export interface NotifySource {
 	onEvent(name: string, cb: (data: string) => void): void;
 }
 
-export function openEventsChannel(): NotifySource {
-	const es = new EventSource("/api/events");
+const RETRY_MS = 5_000;
+
+/** Is the server itself answering, or a login page in front of it? A static
+ *  file is enough: a sign-in proxy guards every path. */
+async function probeServer(): Promise<"ok" | "signed-out" | "down"> {
+	try {
+		const response = await fetch("/manifest.webmanifest", { cache: "no-store", redirect: "manual" });
+		if (response.type === "opaqueredirect" || response.status === 401 || response.status === 403) return "signed-out";
+		if (!response.ok) return "down";
+		return response.headers.get("content-type")?.includes("json") ? "ok" : "signed-out";
+	} catch {
+		return "down";
+	}
+}
+
+/** EventSource retries a dropped connection itself, but gives up for good on
+ *  an HTTP error. Behind a proxy that is a restarting server (502) or an
+ *  expired sign-in (401), so probe and open a new one once it answers. */
+export function openEventsChannel(onSignedOut: (signedOut: boolean) => void = () => {}): NotifySource {
+	const events = new Map<string, (data: string) => void>();
+	let opened = () => {};
+	let closed = false;
+	let probing = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let es: EventSource;
+	// Files can answer while events still fail: at most one attempt per RETRY_MS.
+	let connectedAt = 0;
+	const listen = (name: string, cb: (data: string) => void) => es.addEventListener(name, (ev) => cb((ev as MessageEvent).data));
+	const connect = () => {
+		connectedAt = Date.now();
+		es = new EventSource("/api/events");
+		es.onopen = () => { onSignedOut(false); opened(); };
+		es.onerror = () => { if (es.readyState === EventSource.CLOSED) void recover(); };
+		for (const [name, cb] of events) listen(name, cb);
+	};
+	const recover = async () => {
+		if (closed || probing || es.readyState !== EventSource.CLOSED) return;
+		clearTimeout(timer);
+		probing = true;
+		const state = await probeServer();
+		probing = false;
+		if (closed) return;
+		if (state === "signed-out") onSignedOut(true);
+		if (state === "ok" && Date.now() - connectedAt >= RETRY_MS) connect();
+		else timer = setTimeout(recover, RETRY_MS);
+	};
+	const onVisible = () => { if (document.visibilityState === "visible") void recover(); };
+	document.addEventListener("visibilitychange", onVisible);
+	connect();
 	return {
-		close: () => es.close(),
-		onOpen: (cb) => {
-			es.onopen = () => cb();
+		close: () => {
+			closed = true;
+			clearTimeout(timer);
+			document.removeEventListener("visibilitychange", onVisible);
+			es.close();
 		},
-		onEvent: (name, cb) => {
-			es.addEventListener(name, (ev) => cb((ev as MessageEvent).data));
-		},
+		onOpen: (cb) => { opened = cb; },
+		onEvent: (name, cb) => { events.set(name, cb); listen(name, cb); },
 	};
 }
 
@@ -121,8 +170,17 @@ export function useNotifyHub() { return useContext(EventsContext); }
 
 export function ServerEventsProvider({ children, connect }: { children: ReactNode; connect?: () => NotifySource }) {
 	const hub = useMemo(() => createNotifyHub(), []);
-	useEffect(() => wireSource((connect ?? openEventsChannel)(), hub), [hub, connect]);
-	return <EventsContext.Provider value={hub}>{children}</EventsContext.Provider>;
+	const [signedOut, setSignedOut] = useState(false);
+	const open = useCallback(() => connect ? connect() : openEventsChannel(setSignedOut), [connect]);
+	useEffect(() => wireSource(open(), hub), [hub, open]);
+	return <EventsContext.Provider value={hub}>
+		{children}
+		{/* Never reload by itself: an unsent draft lives only in the page. */}
+		{signedOut && <div role="alert" data-testid="signed-out" className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+0.75rem)] z-[1000] mx-auto flex max-w-md items-center gap-3 rounded-xl border bg-card p-3 text-sm shadow-xl">
+			<p className="min-w-0 flex-1">You are signed out. Copy any unsent text, then sign in again.</p>
+			<button type="button" className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground" onClick={() => window.location.reload()}>Sign in</button>
+		</div>}
+	</EventsContext.Provider>;
 }
 
 /** Subscribe to one event type for this component's lifetime. The callback

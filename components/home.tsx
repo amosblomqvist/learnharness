@@ -309,7 +309,7 @@ export function Home({
 			{rendering && (
 				<div className={TOP_ROW}>
 					<SidebarToggleSpacer />
-					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden" />
+					<div ref={setFolderFilterSlot} data-testid="graph-folder-filter-slot" className="pointer-events-auto empty:hidden phone:absolute phone:top-13 phone:left-3" />
 				</div>
 			)}
 			</div>

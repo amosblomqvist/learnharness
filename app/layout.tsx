@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { JetBrains_Mono, Source_Sans_3 } from "next/font/google";
 import { connection } from "next/server";
 import "katex/dist/katex.min.css";
@@ -19,7 +19,12 @@ const prose = Source_Sans_3({ subsets: ["latin"], variable: "--font-sans3" });
 export const metadata: Metadata = {
 	title: "Learning Harness",
 	description: "A teacher agent with a memory — sessions, quizzes, and a knowledge graph of what you know.",
+	icons: { apple: "/apple-icon.png" },
+	// Home-screen app on iPhone; the manifest link itself is in <head> below.
+	appleWebApp: { capable: true, title: "LearnHarness", statusBarStyle: "default" },
 };
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
 	// The theme is server-rendered — its class AND its color variables —
@@ -37,12 +42,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 		>
 			{/* "system" theme: the OS decides — both palettes ride a media
 			    query and the script sets the dark/light class before paint. */}
-			{mode === null && (
-				<head>
+			<head>
+				{/* With credentials: a sign-in proxy in front would refuse it otherwise. */}
+				<link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+				{mode === null && <>
 					<script dangerouslySetInnerHTML={{ __html: SYSTEM_MODE_SCRIPT }} />
 					<style dangerouslySetInnerHTML={{ __html: systemCss }} />
-				</head>
-			)}
+				</>}
+			</head>
 			<body className="min-h-dvh antialiased">
 			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe as the polls retire (push S3, 2026-10-02). */}

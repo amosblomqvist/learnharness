@@ -4,6 +4,14 @@
 @source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
+/* Phone layout: browsers below 768px, never the desktop app (components/phone.ts). */
+@custom-variant phone {
+	@media (width < 48rem) {
+		&:where(html:not(.lh-electron) *) {
+			@slot;
+		}
+	}
+}
 
 /*
  * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
@@ -1069,4 +1077,97 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	background-color: var(--accent);
 	outline: 1px solid var(--border);
 	border-radius: 0.25rem;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   PHONE. Browsers below 768px; the desktop app is excluded throughout.
+   components/phone.ts publishes --lh-visible-height (the part above the
+   keyboard) and data-keyboard. Unlayered on purpose: it wins over utilities.
+   ───────────────────────────────────────────────────────────────────────── */
+:root {
+	--lh-visible-height: 100dvh;
+}
+@media (width < 48rem) {
+	html:not(.lh-electron) {
+		/* The app frame scrolls inside; the page itself never does. */
+		overflow: hidden;
+		overscroll-behavior: none;
+		-webkit-text-size-adjust: 100%;
+	}
+	html:not(.lh-electron) [data-app-frame] {
+		height: var(--lh-visible-height);
+		padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+	}
+	html:not(.lh-electron)[data-keyboard] [data-app-frame] {
+		padding-bottom: 0;
+	}
+	html:not(.lh-electron) [data-page-frame] {
+		height: 100%;
+	}
+	/* Dialogs centre in the visible part, not behind the keyboard. */
+	html:not(.lh-electron) [data-interaction-layer] {
+		bottom: auto !important;
+		height: var(--lh-visible-height);
+	}
+	/* Safari zooms the page into any focused field below 16px. */
+	html:not(.lh-electron) :is(input:not([type="checkbox"], [type="radio"], [type="range"]), textarea, select, [contenteditable]:not([contenteditable="false"])) {
+		font-size: 16px;
+	}
+
+	/* Bottom sheet: the right panel and the floating side question. */
+	html:not(.lh-electron) .lh-sheet:not([hidden]) {
+		position: fixed !important;
+		inset: auto 0 0 0 !important;
+		z-index: 40 !important;
+		width: 100% !important;
+		max-width: none !important;
+		height: 66dvh !important;
+		max-height: none !important;
+		margin: 0 !important;
+		border: 0;
+		border-radius: 1rem 1rem 0 0;
+		transition: none !important;
+		animation: lh-sheet-enter 200ms ease-out;
+	}
+	html:not(.lh-electron)[data-keyboard] .lh-sheet:not([hidden]) {
+		inset: 0 0 auto 0 !important;
+		height: var(--lh-visible-height) !important;
+		border-radius: 0;
+	}
+	/* The backdrop belongs to the sheet: a tap on it targets the sheet itself. */
+	html:not(.lh-electron) .lh-sheet:not([hidden])::before {
+		content: "";
+		position: fixed;
+		inset: 0;
+		z-index: -2;
+		background: rgb(0 0 0 / 0.5);
+	}
+	html:not(.lh-electron) .lh-sheet:not([hidden])::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		border-top: 1px solid var(--border);
+		border-radius: inherit;
+		background: var(--background);
+		pointer-events: none;
+	}
+	html:not(.lh-electron) .lh-right-panel [data-right-panel-inner] {
+		width: 100% !important;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+	html:not(.lh-electron) .lh-right-panel > [role="separator"] {
+		display: none;
+	}
+}
+@keyframes lh-sheet-enter {
+	from {
+		transform: translateY(1.5rem);
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-sheet {
+		animation: none !important;
+	}
 }
