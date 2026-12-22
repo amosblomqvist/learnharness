@@ -26,6 +26,7 @@ import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-a
 
 import { externalCliEnv } from "../../core/auth-env.ts";
 import { SEND_TO_USER_TOOL, type LhMessage } from "../../core/native-messages.ts";
+import { QUIZ_MECHANIC_PAIRS } from "../../core/pending.ts";
 import { offerWorkerContinuation } from "../worker-request-admission.ts";
 import { ClaudeLaunchError, createClaudeLauncher } from "./launch.ts";
 import { parseCliLine, type CliBlock, type CliEvent, type CliStopDetails, type CliUsage } from "./cli-events.ts";
@@ -171,6 +172,16 @@ function diagnosticIdentifier(value: string | undefined): string {
 	return typeof value === "string" && value.length > 0 && value.length <= 128 && !/[^A-Za-z0-9_.:-]/.test(value) ? value : "unknown";
 }
 
+/** Return the quizzing tool names swapped out by the currently declared mechanic pair. */
+function switchedQuizToolNames(declared: ReadonlySet<string>): ReadonlySet<string> {
+	const counterparts = new Set<string>();
+	for (const [choice, free] of QUIZ_MECHANIC_PAIRS) {
+		if (declared.has(choice) && !declared.has(free)) counterparts.add(free);
+		else if (declared.has(free) && !declared.has(choice)) counterparts.add(choice);
+	}
+	return counterparts;
+}
+
 class ClaudeTurn {
 	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
 	private readonly contentIndexes = new Map<number, number>();
@@ -186,8 +197,11 @@ class ClaudeTurn {
 	private refusalDetails: CliStopDetails | undefined;
 	private messageOpen = false;
 	private assistantRefused = false;
+	private readonly switchedQuizTools: ReadonlySet<string>;
 	/** The current message called a harness tool by its bare name; the CLI rejects that call itself. */
 	skippedBareCall = false;
+	/** The current message called the quizzing tool swapped out by the current mechanic; the CLI rejects that call itself. */
+	skippedSwitchedToolCall = false;
 	/** The current message called a harness tool with input that is not JSON; the CLI rejects that call itself. */
 	skippedUnparsedCall = false;
 	/** The CLI abandoned the last message and has not started its retry yet. */
@@ -202,6 +216,7 @@ class ClaudeTurn {
 		private readonly sessionId: string | undefined,
 	) {
 		this.output = createOutput(model);
+		this.switchedQuizTools = switchedQuizToolNames(harnessToolNames);
 	}
 
 	handle(event: CliEvent): void {
@@ -218,6 +233,7 @@ class ClaudeTurn {
 			case "messageStart":
 				this.messageOpen = true;
 				this.skippedBareCall = false;
+				this.skippedSwitchedToolCall = false;
 				this.skippedUnparsedCall = false;
 				this.awaitingRetry = false;
 				this.refusalDetails = undefined;
@@ -372,11 +388,10 @@ class ClaudeTurn {
 	}
 
 	private startBlock(index: number, block: CliBlock): void {
-		const contentIndex = this.output.content.length;
-		this.contentIndexes.set(index, contentIndex);
-
 		switch (block.type) {
 			case "text": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				const initialText = block.text ?? "";
 				this.output.content.push({ type: "text", text: initialText });
 				this.stream.push({ type: "text_start", contentIndex, partial: this.output });
@@ -387,6 +402,8 @@ class ClaudeTurn {
 			}
 
 			case "thinking": {
+				const contentIndex = this.output.content.length;
+				this.contentIndexes.set(index, contentIndex);
 				const initialThinking = block.thinking ?? "";
 				this.output.content.push({ type: "thinking", thinking: initialThinking });
 				this.stream.push({ type: "thinking_start", contentIndex, partial: this.output });
@@ -396,21 +413,34 @@ class ClaudeTurn {
 				return;
 			}
 
-			case "toolUse":
+			case "toolUse": {
 				if (!block.name.startsWith(MCP_TOOL_PREFIX)) {
-					// Models sometimes call a harness tool by its bare name. With --tools "" the CLI has no such
-					// tool, answers it with an error result and the model retries under the MCP name.
+					// Models sometimes call a harness tool by its bare name, or call the quizzing
+					// tool swapped out by the current mechanic. With --tools "" the CLI has no such
+					// tool, answers it with an error result and the model retries with a declared tool.
 					if (this.harnessToolNames.has(block.name)) {
 						this.skippedBareCall = true;
 						if (block.name === SEND_TO_USER_TOOL) this.rejectedSendToUser = "bare-name";
 						console.warn(`claude CLI skipped bare harness tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
 						return;
 					}
+					if (this.switchedQuizTools.has(block.name)) {
+						this.skippedSwitchedToolCall = true;
+						console.warn(`claude CLI skipped switched quizzing tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
+						return;
+					}
 					this.fail("claude CLI emitted an unsupported native tool call", "error");
 					return;
 				}
-				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name: toolNameFromMcp(block.name), arguments: {} });
+				const name = toolNameFromMcp(block.name);
+				if (this.switchedQuizTools.has(name)) {
+					this.skippedSwitchedToolCall = true;
+					console.warn(`claude CLI skipped switched quizzing tool call ${diagnosticIdentifier(block.name)} (session ${diagnosticIdentifier(this.sessionId)})`);
+					return;
+				}
+				this.toolBlocks.set(index, { type: "toolCall", id: block.id, name, arguments: {} });
 				return;
+			}
 		}
 	}
 
@@ -741,7 +771,7 @@ class ClaudeProcess implements LiveProcess {
 		if (event.type === "messageStop" && this.turn.waitingForAdmission) {
 			const intents = this.turn.getIntents();
 			// Only calls the CLI rejects itself: keep the turn open for the CLI's next message.
-			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedUnparsedCall)) return;
+			if (intents.length === 0 && (this.turn.skippedBareCall || this.turn.skippedSwitchedToolCall || this.turn.skippedUnparsedCall)) return;
 			if (intents.length === 0 || new Set(intents.map((call) => call.id)).size !== intents.length) {
 				this.fail("claude CLI emitted an invalid tool batch");
 				return;
