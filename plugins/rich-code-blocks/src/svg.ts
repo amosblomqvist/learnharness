@@ -148,6 +148,9 @@ export function sanitizeSvg(source: string, label: string, language?: Language):
   svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
   // Only plugin-owned appearance declarations are added, after rebuilding the
   // untrusted tree and before the final use-expanded resource admission check.
+  // Check the reference budget before prepareInk as well so a <use> bomb is
+  // rejected before any off-screen geometry measurement triggers layout.
+  checkReferenceBudget(svg);
   if (language) prepareInk(svg, language);
   checkReferenceBudget(svg);
   return svg;

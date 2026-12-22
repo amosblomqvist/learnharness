@@ -174,6 +174,165 @@ async function runBrowserTests() {
     console.log('TikZ blue contrast, live/cache switching and protected paint passed.');
     return;
   }
+  // Regression for #1689: neutral black TikZ text and stroke-less shapes over
+  // opaque light fills stay dark in dark mode and follow theme Text in light mode.
+  const lightFillCases = [
+    ['Issue 1689', String.raw`\usepackage{tikz}
+\begin{document}
+\begin{tikzpicture}
+    \draw[fill=blue!15] (0,0) rectangle (3,1);
+    \node at (1.5,0.5) {Process A};
+    \node at (1.5,2) {Physical memory};
+    \draw[->,thick,blue!70!black]
+        (1.5,-0.5) -- (1.5,-1.5);
+\end{tikzpicture}
+\end{document}`],
+    ['Light fill node', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {Filled node};\end{tikzpicture}\end{document}`],
+    ['Light fill fraction', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {$\frac{a+b}{c}$};\end{tikzpicture}\end{document}`],
+    ['Light fill translucent', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\draw[fill=white,fill opacity=0.15] (0,0) rectangle (3,1);\node at (1.5,0.5) {Translucent};\end{tikzpicture}\end{document}`],
+    ['Light fill outside clip', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\begin{scope}\clip (0,0) rectangle (1,1);\fill[blue!15] (0,0) rectangle (3,1);\end{scope}\node at (2,0.5) {Outside};\end{tikzpicture}\end{document}`],
+    ['Light fill straddle', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\draw[fill=blue!15] (0,0) rectangle (3,1);\node at (3,0.5) {Straddle};\end{tikzpicture}\end{document}`],
+    ['Light fill nested dark', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\fill[blue!15] (0,0) rectangle (4,2);\fill[blue!40!black] (1,0.3) rectangle (3,1.7);\node at (2,1) {Dark};\end{tikzpicture}\end{document}`],
+  ];
+  for (const [id, source] of lightFillCases) {
+    const rendered = await render(id, 'tikz', source);
+    assert.ok(rendered.svg, `${id}: ${JSON.stringify(rendered)}`);
+  }
+  await page.evaluate(() => { window.issue1689Svg = document.getElementById('Issue 1689').querySelector('svg'); });
+  const readLightFill = () => page.evaluate(() => {
+    const parseRgb = str => {
+      const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(str);
+      return m ? { r: +m[1], g: +m[2], b: +m[3] } : null;
+    };
+    const lum = ({ r, g, b }) => {
+      const lin = [r, g, b].map(v => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const wcag = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const bodyBg = parseRgb(getComputedStyle(document.body).backgroundColor);
+    const issueSvg = document.getElementById('Issue 1689').querySelector('svg');
+    const issueBox = [...issueSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const issueBoxFill = parseRgb(getComputedStyle(issueBox).fill);
+    const issueTexts = [...issueSvg.querySelectorAll('text')];
+    const inside = issueTexts.filter(t => ['Pro', 'cess', 'A'].includes(t.textContent)).map(t => ({
+      text: t.textContent, fill: getComputedStyle(t).fill, contrast: wcag(parseRgb(getComputedStyle(t).fill), issueBoxFill),
+    }));
+    const outside = issueTexts.filter(t => ['Ph', 'ysical', 'memory'].includes(t.textContent)).map(t => ({
+      text: t.textContent, fill: getComputedStyle(t).fill, contrast: wcag(parseRgb(getComputedStyle(t).fill), bodyBg),
+    }));
+    const arrow = [...issueSvg.querySelectorAll('path')].find(p => p.getAttribute('d')?.includes('-41.9691'));
+    const nodeSvg = document.getElementById('Light fill node').querySelector('svg');
+    const nodeBox = [...nodeSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const fracSvg = document.getElementById('Light fill fraction').querySelector('svg');
+    const fracBox = [...fracSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const textFills = id => [...document.getElementById(id).querySelectorAll('svg text')].map(t => getComputedStyle(t).fill);
+    return {
+      inside, outside,
+      boxStroke: getComputedStyle(issueBox).stroke,
+      arrowStroke: getComputedStyle(arrow).stroke,
+      arrowContrast: wcag(parseRgb(getComputedStyle(arrow).stroke), bodyBg),
+      nodeTexts: textFills('Light fill node'),
+      nodeStroke: getComputedStyle(nodeBox).stroke,
+      fracTexts: textFills('Light fill fraction'),
+      fracBars: [...fracSvg.querySelectorAll('rect')].map(r => getComputedStyle(r).fill),
+      fracStroke: getComputedStyle(fracBox).stroke,
+      translucent: textFills('Light fill translucent'),
+      outsideClip: textFills('Light fill outside clip'),
+      straddle: textFills('Light fill straddle'),
+      nestedDark: textFills('Light fill nested dark'),
+      sameSvg: window.issue1689Svg.isConnected,
+      posts: window.texPosts,
+      calls: host.calls.length,
+    };
+  });
+  const dark1689 = await readLightFill();
+  const darkThemeText = 'rgb(216, 222, 233)';
+  assert.ok(dark1689.inside.length === 3 && dark1689.outside.length === 3);
+  for (const t of dark1689.inside) {
+    assert.ok(t.contrast >= 4.5, `#1689 dark text "${t.text}" on blue!15 must have >= 4.5:1 contrast, got ${t.contrast.toFixed(2)}:1 (${t.fill})`);
+    assert.equal(t.fill, 'rgb(0, 0, 0)', `"${t.text}" uses dark ink on light fill.`);
+  }
+  for (const t of dark1689.outside) {
+    assert.equal(t.fill, darkThemeText, `Outside text "${t.text}" keeps theme Text.`);
+    assert.ok(t.contrast >= 4.5);
+  }
+  assert.equal(dark1689.boxStroke, darkThemeText, 'Box border stroke keeps theme Text.');
+  assert.equal(dark1689.arrowStroke, darkBlue);
+  assert.ok(dark1689.arrowContrast >= 4.5);
+  assert.ok(dark1689.nodeTexts.length > 0 && dark1689.nodeTexts.every(f => f === 'rgb(0, 0, 0)'), `Filled node text turns dark: ${JSON.stringify(dark1689.nodeTexts)}`);
+  assert.equal(dark1689.nodeStroke, darkThemeText, 'Filled node border stroke keeps theme Text.');
+  assert.ok(dark1689.fracTexts.length === 4 && dark1689.fracTexts.every(f => f === 'rgb(0, 0, 0)'), `Fraction text turns dark: ${JSON.stringify(dark1689.fracTexts)}`);
+  assert.ok(dark1689.fracBars.length === 1 && dark1689.fracBars[0] === 'rgb(0, 0, 0)', `Fraction bar turns dark: ${JSON.stringify(dark1689.fracBars)}`);
+  assert.equal(dark1689.fracStroke, darkThemeText, 'Fraction box border stroke keeps theme Text.');
+  assert.ok(dark1689.translucent.length > 0 && dark1689.translucent.every(f => f === darkThemeText), 'White fill at 0.15 opacity keeps theme Text.');
+  assert.ok(dark1689.outsideClip.length > 0 && dark1689.outsideClip.every(f => f === darkThemeText), 'Text outside a clip keeps theme Text.');
+  assert.ok(dark1689.straddle.length > 0 && dark1689.straddle.every(f => f === darkThemeText), 'Label straddling a box edge keeps theme Text.');
+  assert.ok(dark1689.nestedDark.length > 0 && dark1689.nestedDark.every(f => f === darkThemeText), 'Dark opaque fill nested on pale fill keeps theme Text.');
+  // Custom text colour in dark mode still updates text outside boxes.
+  await page.evaluate(() => { host.setTextColor('#aabbcc'); });
+  const customDark1689 = await readLightFill();
+  for (const t of customDark1689.outside) assert.equal(t.fill, 'rgb(170, 187, 204)', 'Custom dark text color reaches outside text.');
+  for (const t of customDark1689.inside) assert.equal(t.fill, 'rgb(0, 0, 0)', 'Inside text stays dark on pale fill in dark mode.');
+  // Light mode and custom light text color match today's theme Text everywhere.
+  await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
+  const light1689 = await readLightFill();
+  for (const t of [...light1689.inside, ...light1689.outside]) assert.equal(t.fill, 'rgb(18, 52, 86)', 'Light mode text follows theme Text.');
+  assert.ok(light1689.nodeTexts.every(f => f === 'rgb(18, 52, 86)'));
+  assert.ok(light1689.fracTexts.every(f => f === 'rgb(18, 52, 86)') && light1689.fracBars[0] === 'rgb(18, 52, 86)');
+  assert.equal(light1689.arrowStroke, originalBlue);
+  for (const state of [customDark1689, light1689]) {
+    assert.equal(state.posts, dark1689.posts, 'Theme switching requires no TeX recompilation.');
+    assert.equal(state.calls, dark1689.calls, 'Theme switching requires no backend requests.');
+    assert.equal(state.sameSvg, true, 'Mounted SVG stays connected across theme switches.');
+  }
+  await page.evaluate(() => { host.setTextColor('#d8dee9'); document.documentElement.classList.remove('light'); });
+  // Topmost uncertain/clipped/use/black fills over a pale fill must leave ink alone,
+  // and off-screen measurement must detach and restore the SVG's original state.
+  const backdropGuards = await page.evaluate(() => {
+    const bodyBefore = document.body.children.length;
+    const svg = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">' +
+        '<defs><clipPath id="cp"><rect x="0" y="0" width="50" height="60"/></clipPath><rect id="u" x="0" y="0" width="40" height="40" fill="#111111"/></defs>' +
+        '<rect x="0" y="0" width="200" height="60" fill="#d9d9ff"/>' +
+        '<g clip-path="url(#cp)"><rect x="0" y="0" width="50" height="60" fill="#d9d9ff"/></g>' +
+        '<use href="#u" x="60" y="10"/>' +
+        '<rect x="110" y="10" width="40" height="40" fill="#000000"/>' +
+        '<text id="t-clip" x="10" y="35" font-size="10">C</text>' +
+        '<text id="t-use" x="70" y="35" font-size="10">U</text>' +
+        '<text id="t-black" x="120" y="35" font-size="10">B</text>' +
+        '<text id="t-clear" x="165" y="35" font-size="10">L</text>' +
+      '</svg>',
+      'Backdrop guard fixture', 'tikz',
+    );
+    const bodyAfterSanitize = document.body.children.length;
+    const detachedHolder = document.createElement('div');
+    const beforeSibling = document.createElement('span');
+    const afterSibling = document.createElement('span');
+    const rawDoc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#ffffff"/><text x="5" y="14" font-size="10">X</text></svg>', 'image/svg+xml');
+    const detachedSvg = document.importNode(rawDoc.documentElement, true);
+    detachedHolder.append(beforeSibling, detachedSvg, afterSibling);
+    prepareInk(detachedSvg, 'tikz');
+    const restored = detachedSvg.parentNode === detachedHolder && detachedSvg.previousSibling === beforeSibling && detachedSvg.nextSibling === afterSibling;
+    const bodyAfterPrepare = document.body.children.length;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'rich-code-blocks rich-code-blocks--rendered';
+    wrapper.dataset.language = 'tikz';
+    wrapper.append(svg);
+    document.body.append(wrapper);
+    const fills = [...svg.querySelectorAll('text')].map(t => getComputedStyle(t).fill);
+    wrapper.remove();
+    return { fills, restored, detached: svg.parentNode === null, bodyClean: bodyBefore === bodyAfterSanitize && bodyBefore === bodyAfterPrepare };
+  });
+  assert.deepEqual(backdropGuards.fills, [darkThemeText, darkThemeText, darkThemeText, 'rgb(0, 0, 0)'], `Uncertain topmost fills leave text alone: ${JSON.stringify(backdropGuards.fills)}`);
+  assert.equal(backdropGuards.restored, true, 'prepareInk restores original detached parent and sibling order.');
+  assert.equal(backdropGuards.bodyClean, true, 'Off-screen probe is always detached.');
+  await page.evaluate(ids => { for (const id of ids) { host.abort(id); document.getElementById(id)?.remove(); } }, lightFillCases.map(([id]) => id));
+  if (process.argv.includes('--issue-1689-only')) {
+    assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
+    assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
+    console.log('Issue #1689 light-fill contrast regression passed.');
+    return;
+  }
   const examples = {
     "Chemical structure": ["smiles", "CC(=O)Oc1ccccc1C(=O)O"],
     "Musical notation": ["abc", "X:1\nT:Scale\nM:4/4\nL:1/4\nK:C\nC D E F | G A B c |]"],
@@ -451,13 +610,17 @@ C \arrow[r,"k"'] & D
     let defs='<path id="a0" d="M0 0L1 1"/>';
     for(let i=1;i<=20;i++)defs+='<g id="a'+i+'"><use href="#a'+(i-1)+'"/><use href="#a'+(i-1)+'"/></g>';
     const sources=[wrap('<defs>'+defs+'</defs><use href="#a20"/>'),wrap('<g id="cycle"><use href="#cycle"/></g>'),'<svg xmlns="http://www.w3.org/2000/svg" id="root" viewBox="0 0 1 1"><use href="#root"/></svg>'];
-    return sources.map(source=>{try{sanitizeSvg(source,'Reference safety');return 'unexpected admission'}catch(error){return error.message}});
+    const started = performance.now();
+    const messages = sources.map(source=>{try{sanitizeSvg(source,'Reference safety','tikz');return 'unexpected admission'}catch(error){return error.message}});
+    return { messages, ms: performance.now() - started };
   });
-  assert.match(referenceProof[0], /2 MiB expanded/); assert.match(referenceProof[1], /Cyclic/); assert.match(referenceProof[2], /Cyclic/);
+  assert.match(referenceProof.messages[0], /2 MiB expanded/); assert.match(referenceProof.messages[1], /Cyclic/); assert.match(referenceProof.messages[2], /Cyclic/);
+  assert.ok(referenceProof.ms < 1000, `Reference bombs must fail fast before layout (${referenceProof.ms.toFixed(1)} ms).`);
   let amplifiedDefs = '<path id="a0" d="M0 0L1 1"/>';
   for (let i=1;i<=20;i++) amplifiedDefs += `<g id="a${i}"><use href="\\string#a${i-1}"/><use href="\\string#a${i-1}"/></g>`;
   const amplified = await render('amplified-tex', 'tikz', String.raw`\begin{document}\begin{tikzpicture}\draw (0,0) rectangle (1,1);\special{dvisvgm:raw <defs>${amplifiedDefs}</defs><use href="\string#a20"/>}\end{tikzpicture}\end{document}`);
   assert.match(amplified.error, /2 MiB expanded/);
+  assert.ok(amplified.ms < 5000, `amplified-tex must fail fast before layout (${amplified.ms.toFixed(1)} ms).`);
   const hostileTex = await render("hostile-tex", "tikz", String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1);\special{dvisvgm:raw <script>window.pwned=99</script><image href="https://example.invalid/tex.png" width="10" height="10"/>}\end{tikzpicture}\end{document}`);
   assert.ok(hostileTex.svg, JSON.stringify(hostileTex));
   assert.equal(await page.evaluate(() => window.pwned), undefined);
