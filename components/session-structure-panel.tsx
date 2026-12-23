@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, CircleHelpIcon, FilmIcon, MinusIcon, XIcon } from "lucide-react";
-import { derivedNodeStatus, type DerivedPlanStatuses, type Phase3, type PlanNodeStatus, type PlanTree, type PluginSurfaceTarget } from "@/src/core";
+import { derivedNodeStatus, derivePlanStatuses, type DerivedPlanStatuses, type Phase3, type PlanNodeStatus, type PlanTree, type PluginSurfaceTarget } from "@/src/core";
 import { cn } from "@/lib/utils";
 import { OverlayScrollArea } from "./overlay-scroll";
 import { HostMarkdown } from "./host-markdown";
@@ -11,7 +11,7 @@ import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { ARROW_HEAD } from "./plan-block";
 import type { PanelIntent } from "./right-panel-layout";
-import { overviewPlanVisitTarget, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
+import { overviewPlanVisitTarget, sessionOverview, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
 
 const title = "Session structure";
@@ -31,21 +31,22 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 		const state = panel?.getSnapshot();
 		return state?.active === id && state.visible;
 	}, notShown);
-	const attach = useCallback((opener: HTMLButtonElement | null) => {
+	const attach = useCallback((opener: HTMLButtonElement | null, fromShortcut = false) => {
 		const current = findSurfaceBoundary(target);
 		const livePanel = current?.rightPanel;
 		const slot = livePanel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
 		if (!current || !livePanel || !slot || current.signal.aborted || livePanel.getPageLifetime() !== current.signal ||
-			(opener && !current.controller.isElementEligible(opener))) return;
+			(opener && !current.controller.isElementEligible(opener))) return false;
+		if (fromShortcut) opener?.focus({ preventScroll: true });
 		if (mount.current) {
 			if (opener) {
 				livePanel.revealEntry(id);
-				focusFirstControl(mount.current.root, opener);
+				focusWhenPainted(mount.current.root, opener, fromShortcut);
 			}
-			return;
+			return true;
 		}
 		const intent = current.panelView?.[0] === "session" ? structureIntent : undefined;
-		if (!opener && (!intent || !livePanel.isLayoutReady() || !livePanel.getLayout().entries.some(entry => entry.id[0] === intent.id[0]))) return;
+		if (!opener && (!intent || !livePanel.isLayoutReady() || !livePanel.getLayout().entries.some(entry => entry.id[0] === intent.id[0]))) return false;
 		const entry = slot.ownerDocument.createElement("div");
 		entry.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
 		entry.dataset.rightPanelEntry = "";
@@ -62,7 +63,7 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 		slot.append(entry);
 		mount.current = { root: entry, detach };
 		current.signal.addEventListener("abort", expire, { once: true });
-		const panelEntry = { id, title, root: entry, opener, close: () => {
+		const panelEntry = { id, title, root: entry, opener, focusContent: () => focusFirstControl(entry, true), close: () => {
 			if (intent) livePanel.forgetIntent(intent.id);
 			detach(true);
 		} };
@@ -71,11 +72,9 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 		setRoot(entry);
 		if (opener) {
 			livePanel.revealEntry(id);
-			// First paint the portal, then hand focus over only if still owned.
-			entry.ownerDocument.defaultView?.requestAnimationFrame(() => {
-				if (mount.current?.root === entry) focusFirstControl(entry, opener);
-			});
+			focusWhenPainted(entry, opener, fromShortcut);
 		}
+		return true;
 	}, [id, target]);
 	useLayoutEffect(() => {
 		const panel = findSurfaceBoundary(target)?.rightPanel;
@@ -87,10 +86,18 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 	return { open: attach, root, shown };
 }
 
-function focusFirstControl(entry: HTMLElement, opener: HTMLElement) {
-	// Don't move focus away from a newer click, editor, layer or view.
-	if (!entry.isConnected || entry.closest("[hidden], [inert]") || entry.ownerDocument.activeElement !== opener) return;
-	entry.querySelector<HTMLElement>("[data-overview-control]")?.focus({ preventScroll: true });
+function focusWhenPainted(entry: HTMLElement, opener: HTMLElement, scroll: boolean) {
+	// First paint the selected tab, then move focus only if the opener still owns it.
+	entry.ownerDocument.defaultView?.requestAnimationFrame(() => {
+		if (entry.ownerDocument.activeElement === opener) focusFirstControl(entry, scroll);
+	});
+}
+
+function focusFirstControl(entry: HTMLElement, scroll: boolean): boolean {
+	if (!entry.isConnected || entry.closest("[hidden], [inert]")) return false;
+	const first = entry.querySelector<HTMLElement>("[data-overview-control]");
+	first?.focus({ preventScroll: !scroll });
+	return !!first && entry.ownerDocument.activeElement === first;
 }
 
 const phaseLabel: Record<Phase3, string> = { probe: "Probing", plan: "Planning", teach: "Teaching" };
@@ -199,9 +206,27 @@ function PlanRunArrow() {
 	</div>;
 }
 
-export function SessionStructurePanel({ phases, plan = null, planStatus, filters, onFilters, onJump }: {
-	phases: readonly OverviewPhase[]; plan?: PlanTree | null; planStatus?: DerivedPlanStatuses;
+interface StructureControls {
 	filters: StructureOptions; onFilters(next: StructureOptions): void; onJump(target: OverviewDestination): void;
+}
+
+type OverviewInputs = Parameters<typeof sessionOverview>;
+
+// A saved tab can exist without content until first selected. Once painted,
+// retain its DOM and scroll position while hidden, but ignore all transcript
+// updates until selected again. The right panel makes inactive content inert.
+export const SessionStructureTab = memo(function SessionStructureTab({ visible, messages, sideEntries, phaseTimeline, overviewId, plan, ...controls }: StructureControls & {
+	visible: boolean; messages: OverviewInputs[0]; sideEntries: OverviewInputs[1]; phaseTimeline: OverviewInputs[2]; overviewId: OverviewInputs[3];
+	plan: PlanTree | null;
+}) {
+	const phases = useMemo(() => visible ? sessionOverview(messages, sideEntries, phaseTimeline, overviewId) : null,
+		[visible, messages, sideEntries, phaseTimeline, overviewId]);
+	const planStatus = useMemo(() => visible && plan ? derivePlanStatuses(plan, messages) : undefined, [visible, messages, plan]);
+	return phases && <SessionStructurePanel {...controls} phases={phases} plan={plan} planStatus={planStatus} />;
+}, (_previous, next) => !next.visible);
+
+export function SessionStructurePanel({ phases, plan = null, planStatus, filters, onFilters, onJump }: StructureControls & {
+	phases: readonly OverviewPhase[]; plan?: PlanTree | null; planStatus?: DerivedPlanStatuses;
 }) {
 	const opening = filters.learner ? phases.find(section => section.phase === "probe")?.entries.find(entry => entry.kind === "learner") : undefined;
 	const shown = phases.map(({ phase, entries }) => {

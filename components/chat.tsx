@@ -58,7 +58,6 @@ import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import {
 	isProviderKeyRefusal,
-	derivePlanStatuses,
 	firstSourceTextParts,
 	firstTeachingStepByNode,
 	cliContextWindowOf,
@@ -95,8 +94,8 @@ import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
-import { sessionOverview, type OverviewDestination } from "./session-overview-model";
-import { SessionStructurePanel, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
+import type { OverviewDestination } from "./session-overview-model";
+import { SessionStructureTab, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -1854,20 +1853,29 @@ export function Chat({
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
 	const structurePanel = useSessionStructurePanel(kind === "practice" ? undefined : surfaceTarget);
+	const structureButtonRef = useRef<HTMLButtonElement>(null);
+	const openStructure = structurePanel.open;
+	useEffect(() => {
+		const shortcut = kbdEventForChat("open-session-structure");
+		const onShortcut = (event: Event) => {
+			const opener = structureButtonRef.current;
+			if (opener && !opener.disabled && isInteractionScopeEligible(opener, controller) && openStructure(opener, true)) event.preventDefault();
+		};
+		window.addEventListener(shortcut, onShortcut);
+		return () => window.removeEventListener(shortcut, onShortcut);
+	}, [controller, openStructure]);
 	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
 		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
 	});
 	const structureOpen = structurePanel.root !== null;
 	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
-	const overview = useMemo(() => structureOpen ? sessionOverview(messages, sideEntries, phases, overviewId) : [], [structureOpen, messages, sideEntries, phases, overviewId]);
-	const overviewPlanStatus = useMemo(() => structureOpen && planTree ? derivePlanStatuses(planTree, messages) : undefined, [structureOpen, planTree, messages]);
-	const followStructure = (destination: OverviewDestination) => {
+	const followStructure = useCallback((destination: OverviewDestination) => {
 		const context = scrollContextRef.current;
 		const transcript = context?.scrollRef.current;
 		if (!context || !transcript) return;
 		const target = resolveOverviewTarget(transcript, destination);
 		if (target) jumpToSessionTarget(target, transcript, context);
-	};
+	}, []);
 	const transcriptPluginActions = useMemo((): TranscriptPluginActionScope | undefined => {
 		if (!pluginManager || !surfaceTarget) return;
 		const actions = pluginSnapshot.plugins.flatMap(plugin => plugin.phase === "active" && plugin.info.enabled
@@ -2258,7 +2266,7 @@ export function Chat({
 					)}
 					{kind !== "practice" && (
 						<Hint label="Open session structure" side="bottom">
-							<button type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
+							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
 								disabled={!surfaceTarget} onClick={event => structurePanel.open(event.currentTarget)}
 								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default",
 									structurePanel.shown ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground")}>
@@ -2515,7 +2523,8 @@ export function Chat({
 					/>
 				</SideThreadPanel>
 			)} />
-			{structurePanel.root && createPortal(<SessionStructurePanel phases={overview} plan={planTree} planStatus={overviewPlanStatus} filters={structureFilters}
+			{structurePanel.root && createPortal(<SessionStructureTab visible={structurePanel.shown} messages={messages} sideEntries={sideEntries}
+				phaseTimeline={phases} overviewId={overviewId} plan={planTree} filters={structureFilters}
 				onFilters={setStructureFilters} onJump={followStructure} />, structurePanel.root)}
 		</div>
 		</CitationActionsContext.Provider>

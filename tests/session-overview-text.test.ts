@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compactOverviewText, readOverviewText } from "../components/session-overview-text";
+import { compactOverviewText, OVERVIEW_PREVIEW_SOURCE_LIMIT, readOverviewText } from "../components/session-overview-text";
 
 describe("session overview Markdown", () => {
 	it("reads ATX and Setext headings in source order without indexing examples", () => {
@@ -40,5 +40,11 @@ describe("session overview Markdown", () => {
 		assert.equal(compactOverviewText("🌱".repeat(201)), "🌱".repeat(199) + "…");
 		const title = "🌱".repeat(250);
 		assert.equal(readOverviewText(`# ${title}`).headings[0]?.text, title, "headings stay complete");
+		const lead = "Use **the invariant** $x$ and ";
+		const summary = readOverviewText(lead + "🌱".repeat(800));
+		assert.ok(summary.previewMarkdown.startsWith(lead));
+		assert.ok(summary.previewMarkdown.endsWith("🌱…"));
+		assert.ok(summary.previewMarkdown.length <= OVERVIEW_PREVIEW_SOURCE_LIMIT);
+		assert.equal(readOverviewText(`Consider $${"x".repeat(800)}$.`).previewMarkdown, "Consider…", "don't send half a formula to the renderer");
 	});
 });

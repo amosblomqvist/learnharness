@@ -4,7 +4,7 @@ import {
 	type SubagentArtifactData,
 } from "@/src/core";
 import { teachingPlanNodes } from "./session-overview-plan";
-import { compactOverviewText, readOverviewText, type OverviewHeading } from "./session-overview-text";
+import { compactOverviewText, OVERVIEW_PREVIEW_SOURCE_LIMIT, readOverviewText, type OverviewHeading } from "./session-overview-text";
 import { isSubagentSteer, transcriptTeachingCut } from "./transcript-rows";
 
 export type OverviewDestination = { id: string; heading?: Pick<OverviewHeading, "index" | "depth"> };
@@ -168,9 +168,11 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 				const id = identify(part);
 				if (!id) continue;
 				const summary = summarize(part, repairMathForDisplay(details.text));
+				const heading = summary.headings[0];
 				start(id, part).items.push({ kind: "question", status: details.status,
-					text: summary.preview || summary.headings[0]?.text || "Question",
-					markdown: summary.previewMarkdown || summary.headings[0]?.markdown || "", target: { id } });
+					text: summary.preview || compactOverviewText(heading?.text ?? "") || "Question",
+					markdown: summary.preview ? summary.previewMarkdown : (heading && heading.markdown.length <= OVERVIEW_PREVIEW_SOURCE_LIMIT ? heading.markdown : ""),
+					target: { id } });
 			}
 			if (seams?.has(row.parts.length)) flush();
 			continue;

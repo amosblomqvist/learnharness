@@ -1,4 +1,4 @@
-import React from "react";
+import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import type { PlanTree } from "../src/core";
 import type { OverviewPhase } from "../components/session-overview-model";
-import { SessionStructurePanel, type StructureOptions } from "../components/session-structure-panel";
+import { SessionStructurePanel, SessionStructureTab, type StructureOptions } from "../components/session-structure-panel";
 
 const mainHeading = { kind: "heading", depth: 1, text: "Main heading", markdown: "Main **heading**", target: { id: "main", heading: { index: 0, depth: 1 } } } as const;
 const phases: OverviewPhase[] = [{ phase: "probe", entries: [
@@ -35,6 +35,46 @@ const none = { headings: false, subheadings: false, learner: false, prose: false
 const enabled = (doc: ReturnType<typeof render>) => Array.from(doc.querySelectorAll("ol button"), row => row.getAttribute("aria-label"));
 
 describe("session structure presentation", () => {
+	it("doesn't project while hidden, retains the painted outline, then catches up on selection", async t => {
+		const { window, document } = parseHTML("<html><body><main></main></body></html>");
+		Object.defineProperties(window.HTMLElement.prototype, {
+			clientHeight: { value: 100 }, scrollHeight: { value: 100 },
+		});
+		const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true, MutationObserver: window.MutationObserver,
+			ResizeObserver: class { observe() {} disconnect() {} } };
+		const original = Object.fromEntries(Object.keys(globals).map(key => [key, Reflect.get(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const { createRoot } = await import("react-dom/client");
+		const host = document.querySelector("main")! as unknown as HTMLElement;
+		const root = createRoot(host);
+		t.after(async () => {
+			await act(async () => root.unmount());
+			Object.assign(globalThis, original);
+		});
+		let projected = 0;
+		const update = (visible: boolean, text: string) => act(async () => {
+			root.render(<SessionStructureTab visible={visible} messages={[{ id: "opening", role: "user", parts: [{ type: "text", text }] }]}
+				sideEntries={new Map()} phaseTimeline={["probe"]} overviewId={source => { projected++; return source.id; }} plan={null}
+				filters={{ ...none, learner: true }} onFilters={() => {}} onJump={() => {}} />);
+		});
+		await update(false, "Restored while hidden");
+		assert.equal(projected, 0);
+		assert.equal(host.querySelector("nav"), null);
+		await update(true, "Selected first time");
+		const scroller = host.querySelector(".lh-overlay-scroll");
+		assert.ok(scroller?.textContent?.includes("Selected first time"));
+		assert.equal(projected, 1);
+		await update(false, "Inactive transcript update");
+		await update(false, "More transcript text");
+		assert.equal(projected, 1);
+		assert.equal(host.querySelector(".lh-overlay-scroll"), scroller);
+		assert.ok(scroller?.textContent?.includes("Selected first time"));
+		await update(true, "More transcript text");
+		assert.equal(projected, 2);
+		assert.equal(host.querySelector(".lh-overlay-scroll"), scroller);
+		assert.ok(scroller?.textContent?.includes("More transcript text"));
+	});
+
 	it("lets every entry type be controlled independently and shows only questions in Probing", () => {
 		const expected: Record<keyof StructureOptions, string[]> = {
 			headings: ["Main heading"], subheadings: ["Subheading"], learner: ["You: A learner message"], prose: ["Preview sentence"],

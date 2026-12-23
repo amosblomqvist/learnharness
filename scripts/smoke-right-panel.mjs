@@ -365,8 +365,17 @@ export function activate(ctx) {
 	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
 	console.log('Retained panel does not overflow the page at fractional zoom');
 
+	await page.evaluate(() => localStorage.setItem('lh:keymap', JSON.stringify({ 'open-session-structure': 'mod+alt+u' })));
 	await goto('/chat/chat_panel_outline');
-	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-testid="session-structure-chip"]:enabled');
+	assert.equal(await page.$('[data-session-structure]'), null, 'the tab starts closed');
+	await page.keyboard.down('Control');
+	await page.keyboard.down('Alt');
+	try { await page.keyboard.press('u'); } finally {
+		await page.keyboard.up('Alt');
+		await page.keyboard.up('Control');
+	}
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
 	const outlineScroll = '[data-session-structure] .lh-overlay-scroll';
 	await visible(`${outlineScroll} .katex`);
 	const outlineBounds = await page.$eval(outlineScroll, scroller => {
@@ -403,13 +412,22 @@ export function activate(ctx) {
 	await switchSession('chat_panel_teach');
 	await page.waitForSelector('[data-session-structure]', { hidden: true });
 	await switchSession('chat_panel_outline');
-	await visible('[role="tab"][title="Session structure"][aria-selected="true"]');
+	const structureTab = '[role="tab"][title="Session structure"][aria-selected="true"]';
+	await visible(structureTab);
+	await page.focus(structureTab);
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('Question 0:'));
 	await click('[aria-label="Hide right panel"]');
 	await page.waitForSelector('[data-right-panel][hidden]');
 	await switchSession('chat_panel_teach');
 	await switchSession('chat_panel_outline');
-	await page.waitForSelector('[data-right-panel][hidden] [data-session-structure]');
-	console.log('Session Structure restores the saved tab and hidden state; arrival fades across the transcript');
+	await page.waitForSelector(`[data-right-panel][hidden] ${structureTab}`);
+	assert.equal(await page.$('[data-session-structure]'), null, 'restoring a hidden tab defers building the outline');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+	console.log('Session Structure restores the saved tab and hidden state, supports keyboard entry, and fades arrivals across the transcript');
 
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');

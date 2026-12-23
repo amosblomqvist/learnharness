@@ -40,17 +40,33 @@ function inlineText(node: TextNode): string {
 
 const alert = /^\[!(note|tip|important|warning|caution)\][ \t]*(?:\r?\n|$)/i;
 
-function inlineSource(node: TextNode, source: string) {
+export const OVERVIEW_PREVIEW_SOURCE_LIMIT = 512;
+
+function inlineSource(node: TextNode, source: string, limit = Infinity) {
 	const first = node.children?.[0]?.position?.start.offset;
 	const last = node.children?.at(-1)?.position?.end.offset;
-	return first === undefined || last === undefined ? "" : source.slice(first, last);
+	if (first === undefined || last === undefined) return "";
+	if (last - first <= limit) return source.slice(first, last);
+	const cap = first + limit - 1;
+	let end = first;
+	for (const child of node.children ?? []) {
+		const start = child.position?.start.offset;
+		const stop = child.position?.end.offset;
+		if (start === undefined || stop === undefined) break;
+		if (stop <= cap) { end = stop; continue; }
+		// Clip only plain text; keep whole links, code, emphasis and math.
+		if (start < cap && child.type === "text") end = cap;
+		break;
+	}
+	const prefix = source.slice(first, end).replace(/[\uD800-\uDBFF]$/u, "").trimEnd();
+	return prefix ? `${prefix}…` : "";
 }
 
 function* proseParagraphs(nodes: readonly TextNode[], source: string, inQuote = false): Generator<OverviewSnippet> {
 	for (const [index, node] of nodes.entries()) {
 		if (node.type === "paragraph") {
 			let text = inlineText(node);
-			let markdown = inlineSource(node, source);
+			let markdown = inlineSource(node, source, OVERVIEW_PREVIEW_SOURCE_LIMIT);
 			if (inQuote) {
 				markdown = markdown.replace(/(\r?\n)(?: {0,3}>[ \t]?)+/g, "$1");
 				if (index === 0) { text = text.replace(alert, ""); markdown = markdown.replace(alert, ""); }

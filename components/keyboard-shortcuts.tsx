@@ -204,6 +204,7 @@ export function KeyboardShortcuts() {
 					state.closeActive();
 					break;
 				}
+				case "open-session-structure":
 				case "toggle-why":
 					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
