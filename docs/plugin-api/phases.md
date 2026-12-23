@@ -22,7 +22,7 @@ supply the teaching boundary. Native-record summaries and projected-view
 dividers use the same event boundaries; presenting a plan alone does not
 advance the displayed phase to teach.
 
-The three phases of a session, as the picker / header / dividers see them.
+The three phases of a teaching session.
 
 ```ts
 export type Phase3 = "probe" | "plan" | "teach";

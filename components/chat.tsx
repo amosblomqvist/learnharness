@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { useChatSession } from "@/components/session";
 import { usePlugins } from "./plugins";
@@ -81,7 +82,7 @@ import { PlanMarginalia, planExists } from "@/components/plan-window";
 import { useSessionPlanOpening } from "./session-plan-opening";
 import { MermaidOverlay, SessionMermaidContext, type SessionImage } from "@/components/session-overlay";
 import { AbortTurnDialog, type AbortMode } from "@/components/abort-turn-dialog";
-import { ArrowRightIcon, DumbbellIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
+import { ArrowRightIcon, DumbbellIcon, ListTreeIcon, MessageCircleQuestionIcon, WaypointsIcon } from "lucide-react";
 import type { PlanBlockData } from "@/src/core";
 import { QuestionDock } from "@/components/question-dock";
 import { PluginQuestionDockContent } from "./plugin-question-dock";
@@ -92,7 +93,9 @@ import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
-import { SessionMessageNavigation } from "@/components/session-navigation";
+import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
+import type { OverviewDestination } from "./session-overview-model";
+import { SessionStructureTab, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -116,15 +119,15 @@ import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
 import type { SessionInputViewReader, SessionViewTargets, NativeQuestionViewState, ViewReaderRef } from "./session-view-readers";
 import type { DispatchJobStatus, Phase3, QuestionAnswerData, QuestionFormDraft, TurnUsage, SessionPricing } from "@/src/core";
-import { isSubagentSteer, newestLearnerTurnFrom } from "./transcript-rows";
+import { isSubagentSteer, newestLearnerTurnFrom, transcriptTeachingCut } from "./transcript-rows";
 import { renderTranscriptFlow, type TranscriptEntry, type TranscriptEntryKind, type TranscriptGroup } from "./transcript-flow";
-import { TranscriptNote, TranscriptWorkingNote } from "./transcript-entry";
+import { TranscriptNote, TranscriptWorkingNote, transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { TRANSCRIPT_QUIET_ACTION_INK, TranscriptEntryActions, transcriptActionAnchor } from "./transcript-entry-actions";
 import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
 import type { TranscriptEntryDescriptor, TranscriptPluginActionScope } from "./transcript-plugin-entry-actions";
 import { readingThinkingEntry } from "./thinking-block";
-import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -141,7 +144,6 @@ import {
 	findPendingToolCall,
 	phaseAt3,
 	phaseTimeline,
-	teachStepIndex,
 	toolQuestionKind,
 	questionNeedsReveal,
 } from "@/src/core";
@@ -291,9 +293,7 @@ export function Chat({
 	initialJobs?: DispatchJobStatus[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
-	/** The session kind (practice sessions, owner 2026-10-04): practice
-	 *  renders no phase chip (no probe→teach arc applies) and a Practice
-	 *  tag rides the header instead. */
+	/** Practice has no probe→teach arc and shows a Practice tag in the header. */
 	kind?: "teach" | "practice";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
@@ -1850,6 +1850,30 @@ export function Chat({
 
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
+	const structurePanel = useSessionStructurePanel(kind === "practice" ? undefined : surfaceTarget);
+	const structureButtonRef = useRef<HTMLButtonElement>(null);
+	const openStructure = structurePanel.open;
+	useEffect(() => {
+		const shortcut = kbdEventForChat("open-session-structure");
+		const onShortcut = (event: Event) => {
+			const opener = structureButtonRef.current;
+			if (opener && !opener.disabled && isInteractionScopeEligible(opener, controller) && openStructure(opener, true)) event.preventDefault();
+		};
+		window.addEventListener(shortcut, onShortcut);
+		return () => window.removeEventListener(shortcut, onShortcut);
+	}, [controller, openStructure]);
+	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
+		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
+	});
+	const structureOpen = structurePanel.root !== null;
+	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
+	const followStructure = useCallback((destination: OverviewDestination) => {
+		const context = scrollContextRef.current;
+		const transcript = context?.scrollRef.current;
+		if (!context || !transcript) return;
+		const target = resolveOverviewTarget(transcript, destination);
+		if (target) jumpToSessionTarget(target, transcript, context);
+	}, []);
 	const transcriptPluginActions = useMemo((): TranscriptPluginActionScope | undefined => {
 		if (!pluginManager || !surfaceTarget) return;
 		const actions = pluginSnapshot.plugins.flatMap(plugin => plugin.phase === "active" && plugin.info.enabled
@@ -1867,18 +1891,26 @@ export function Chat({
 		const streaming = part.state === "input-streaming" || (part.id !== undefined && part.id === activeMarkdownPartId);
 		const entry = (node: ReactNode, kind: TranscriptEntryKind, actionKind?: PluginTranscriptEntry["kind"], before?: TranscriptEntry | null): TranscriptEntry[] => {
 			const item = { key, kind, node, rail: actionKind !== undefined, descriptor: actionKind
-				? describeEntry(part, actionKind, "part", streaming, actionKind === "message" ? "tutor" : undefined) : undefined };
+				? describeEntry(part, actionKind, "part", streaming, actionKind === "message" ? "tutor" : undefined) : undefined,
+				overviewId: kind === "prose" || actionKind === "question" ? overviewId(part) : undefined };
 			return before ? [{ ...before, rail: true, descriptor: describeEntry(part, "thinking", "reading", false, "learner") }, item] : [item];
+		};
+		const questionAnchor = (): TranscriptEntry[] => {
+			const id = part.state === "input-available" ? overviewId(part) : undefined;
+			// Pending questions live in the dock; their original place in the
+			// transcript is still a destination, without adding spacing or UI.
+			return id ? [{ key: `question-anchor:${key}`, kind: "anchor", node: <span data-session-overview-entry={id} data-transcript-anchor="" /> }] : [];
 		};
 		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />, "block", "problem");
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
-			if (presentation.kind === "hidden") return [];
+			if (presentation.kind === "hidden") return questionAnchor();
 			const kind = presentation.kind === "status" && !presentation.unavailable ? "transient" : "block";
 			const reading = presentation.kind === "answered"
 				? readingThinkingEntry(key, presentation.answer.readingThinking, presentation.answer.images?.readingThinking) : null;
-			return entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind, kind === "transient" ? undefined : "question", reading);
+			const rendered = entry(<PluginQuestionPart part={part} chatId={chatId} shownInDock={shownInDock} />, kind, kind === "transient" ? undefined : "question", reading);
+			return kind === "transient" ? [...questionAnchor(), ...rendered] : rendered;
 		}
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
 			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>, "work", "notice");
@@ -1911,7 +1943,7 @@ export function Chat({
 						void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 					}} />, "block", "question");
 				// Pending/streaming questions live in the dock.
-				if (part.state !== "output-available") return [];
+				if (part.state !== "output-available") return questionAnchor();
 				const answer = part.output as QuestionAnswerData;
 				// Native records omit a blank channel; plugin records distinguish
 				// a defined empty channel from an absent one.
@@ -2021,8 +2053,7 @@ export function Chat({
 		if (m.role !== "user") {
 			// Teaching first begins at the node-tagged quiz's provider step,
 			// not above the earlier PlanBlock if both are in the same group.
-			const teach = m.role === "assistant" && mi > 0 && phases[mi] === "teach" && phases[mi - 1] !== "teach"
-				? teachStepIndex(m.parts) : null;
+			const teach = transcriptTeachingCut(m, mi, phases);
 			return {
 				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
@@ -2032,7 +2063,8 @@ export function Chat({
 			};
 		}
 		const single = (kind: TranscriptEntryKind, node: ReactNode, actionKind: PluginTranscriptEntry["kind"], author?: PluginTranscriptEntry["author"]): TranscriptGroup => ({
-			key, entries: [{ key, kind, node, rail: true, descriptor: index === undefined ? undefined : describeEntry(m, actionKind, "row", false, author) }],
+			key, entries: [{ key, kind, node, rail: true, descriptor: index === undefined ? undefined : describeEntry(m, actionKind, "row", false, author),
+				overviewId: kind === "learner" || actionKind === "artifact" ? overviewId(m) : undefined }],
 		});
 		if (isSubagentSteer(m)) {
 			const presentation = describeSubagentSteer(m);
@@ -2072,7 +2104,7 @@ export function Chat({
 		const learnerText = m.parts.filter(part => part.type === "text").map(part => part.text).join("\n");
 		const learnerImages = m.parts.filter(part => part.type === "image");
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
-			className="w-full border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card py-1 pl-[14px] pr-4 font-ui text-xs">
+			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
 				<PathText text={learnerText} />
@@ -2119,8 +2151,8 @@ export function Chat({
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
-		    bottom exactly like the left sidebar, and the header (name + phase
-		    chip) spans from the left sidebar's edge to the panel's edge. The
+		    bottom exactly like the left sidebar, and the header spans from
+		    the left sidebar's edge to the panel's edge. The
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
@@ -2132,7 +2164,7 @@ export function Chat({
 				    separates the left sidebar — same width, same color (owner, r5).
 				    h-15 (60px), not py-2: the toggle (a size-9 icon button) renders
 				    only while the sidebar is CLOSED — an auto-height row would
-				    collapse when it disappears and slide the title + chip up.
+				    collapse when it disappears and shift the header contents up.
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
@@ -2145,9 +2177,9 @@ export function Chat({
 					drag={!renaming}
 					onMouseDown={(e) => {
 						// Escape hitbox: any mousedown outside the input itself blurs
-						// it, running the existing onBlur commit path. The input is
-						// shrink-to-fit (field-sizing), so the rest of the bar is
-						// this spacer + inert chips — all click-to-exit (owner ask).
+						// it, running the existing onBlur commit path. The input
+						// shrinks to fit; clicking anywhere else in the bar exits
+						// rename mode (owner ask).
 						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
 					}}
 				>
@@ -2205,9 +2237,8 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
-					{/* The plan chip (owner, plan-placement round): session-level
-					    structure beside the phase chip — access to the full-DAG popup
-					    at every width; the marginalia is the wide-screen glance view. */}
+					{/* The plan chip gives access to the full-DAG popup at every width;
+					    the marginalia is the wide-screen glance view. */}
 					{planTree && (
 						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
 							<button
@@ -2230,17 +2261,23 @@ export function Chat({
 							</button>
 						</Hint>
 					)}
+					{kind !== "practice" && (
+						<Hint label="Open session structure" side="bottom">
+							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
+								disabled={!surfaceTarget} onClick={event => structurePanel.open(event.currentTarget)}
+								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default",
+									structurePanel.shown ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground")}>
+								<ListTreeIcon className="size-3.5 text-primary" aria-hidden />
+								Structure
+							</button>
+						</Hint>
+					)}
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
-					    numbers. Before the phase label — the chips cluster right. */}
-					{/* Practice (owner, 2026-10-04): the coverage ring hides —
-				    practice never extracts, so an ever-filling ring with no
-				    run behind it would lie. */}
+					    numbers. Practice never extracts, so it has no coverage ring. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
-					    instead of the phase chip. */}
-					{kind === "practice" ? (
+					{kind === "practice" && (
 						<span
 							data-testid="phase-chip"
 							data-phase="practice"
@@ -2250,8 +2287,6 @@ export function Chat({
 							<DumbbellIcon className="size-3" />
 							Practice
 						</span>
-					) : (
-						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
@@ -2261,7 +2296,7 @@ export function Chat({
 				<Conversation className="h-full min-w-0 flex-1" initial="instant" contextRef={scrollContextRef}>
 					<SessionMessageNavigation />
 					<TranscriptElementReporter onElement={setTranscriptElement} />
-					<ConversationContent className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
+					<ConversationContent scrollClassName="relative" className="min-h-full gap-0 p-0" style={dockExitFloor ? { minHeight: `max(100%, ${dockExitFloor}px)` } : undefined}>
 						<div ref={transcriptColumnRef} data-session-find-root="" className={`${COLUMN} lh-transcript-flow flex ${dockExitFloor ? "flex-none" : "flex-1"} flex-col pt-4`}>
 							{renderTranscriptFlow([...transcriptRows.map(({ message, index }) => renderTranscriptMessage(message, index)), { key: "session-tail:", entries: transcriptTail }], transcriptPluginActions)}
 						</div>
@@ -2478,6 +2513,9 @@ export function Chat({
 					/>
 				</SideThreadPanel>
 			)} />
+			{structurePanel.root && createPortal(<SessionStructureTab visible={structurePanel.shown} messages={messages} sideEntries={sideEntries}
+				phaseTimeline={phases} overviewId={overviewId} plan={planTree} filters={structureFilters}
+				onFilters={setStructureFilters} onJump={followStructure} />, structurePanel.root)}
 		</div>
 		</CitationActionsContext.Provider>
 		</SavedDispatchReturnsContext.Provider>
