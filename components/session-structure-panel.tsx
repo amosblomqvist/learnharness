@@ -9,7 +9,7 @@ import { HostMarkdown } from "./host-markdown";
 import { transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
-import { ARROW_HEAD, GLOW_BLUR, GLOW_MARGIN } from "./plan-block";
+import { ARROW_HEAD } from "./plan-block";
 import type { PanelIntent } from "./right-panel-layout";
 import { overviewPlanVisitTarget, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
@@ -185,14 +185,9 @@ function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: St
 function PlanNodeLabel({ title, status, onClick }: { title: string; status: PlanNodeStatus; onClick?: () => void }) {
 	const boxClass = cn("lh-structure-plan-box relative block w-fit min-w-24 max-w-full border px-4 py-2 text-center wrap-anywhere", reading,
 		status === "upcoming" ? "bg-card text-muted-foreground/80" : "bg-background/50 text-line-strong", status === "current" && "font-medium");
-	const label = <>
-		{status === "current" && <span aria-hidden="true" className="lh-plan-glow pointer-events-none absolute"
-			style={{ inset: -(GLOW_MARGIN + 1), filter: `blur(${GLOW_BLUR}px)` }} />}
-		<span className="relative">{title}</span>
-	</>;
 	return <h3>{onClick ? <button type="button" data-overview-control="" aria-label={`${title}: Go to this visit`}
 		className={cn(boxClass, "cursor-pointer transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
-		onClick={onClick}>{label}</button> : <span className={boxClass}>{label}</span>}</h3>;
+		onClick={onClick}>{title}</button> : <span className={boxClass}>{title}</span>}</h3>;
 }
 
 function PlanRunArrow() {

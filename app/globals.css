@@ -533,13 +533,6 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-structure-plan-box { border-color: var(--color-line-strong); }
 .lh-structure-plan-box:focus-visible { border-color: var(--color-ring); }
 
-/* The Plan paints the same blurred fill in SVG that Structure paints in HTML. */
-.lh-plan-glow {
-	--lh-plan-glow-paint: color-mix(in oklab, var(--color-yellow-400) 25%, transparent);
-	fill: var(--lh-plan-glow-paint);
-	background-color: var(--lh-plan-glow-paint);
-}
-
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line
    box (24px at 16px text, ~2× the glyph height). Inputs are not
