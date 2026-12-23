@@ -173,7 +173,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 						<StatusBadge text="incorrect" color="var(--lh-error)" />
 					))}
 			</div>
-			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} />
+			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} decorationScope="teaching:settled" />
 			</div>
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
@@ -246,9 +246,9 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
+			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} decorationScope="teaching:settled" />}
 			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
-				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
+				&& <QuestionDisclosure label="Answer" text={answer.committed} decorationScope="teaching:settled" />}
 		</div>
 	);
 }

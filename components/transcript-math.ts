@@ -1,6 +1,8 @@
 import { createMathPlugin } from "@streamdown/math";
 import type { Element, Root } from "hast";
 import type { Plugin, Transformer } from "unified";
+// Side effect: defines \ce and \pu (chemistry) on the KaTeX instance rehype-katex renders with.
+import "katex/contrib/mhchem";
 
 const math = createMathPlugin({ singleDollarTextMath: true });
 type KatexOptions = { output?: "html"; errorColor?: string };
@@ -15,7 +17,7 @@ function hasClass(node: Element, name: string): boolean {
 	return Array.isArray(classes) && classes.includes(name);
 }
 
-const htmlWithSource: Plugin<[], Root> = function () {
+export const rehypeTranscriptMath: Plugin<[], Root> = function rehypeTranscriptMath() {
 	const render = renderKatex.call(this, { ...options, output: "html" });
 	return (tree, file) => {
 		const sources: { parent: Root | Element; index: number; tex: string }[] = [];
@@ -48,4 +50,12 @@ const htmlWithSource: Plugin<[], Root> = function () {
 	};
 };
 
-export const transcriptMath = { ...math, rehypePlugin: htmlWithSource };
+export const transcriptMath = { ...math, rehypePlugin: rehypeTranscriptMath };
+
+const rehypeMathNoop: Plugin<[], Root> = function rehypeMathNoop() {
+	return () => {};
+};
+
+/** Remark-only math plugin for surfaces that run `rehypeTranscriptMath` explicitly
+ * in `rehypePlugins` (before inline decorators and punctuation glue). */
+export const transcriptMathRemarkOnly = { ...math, rehypePlugin: rehypeMathNoop };

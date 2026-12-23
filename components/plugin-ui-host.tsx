@@ -27,6 +27,7 @@ import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
+import { isValidPluginSvgIcon } from "./plugin-svg-icon";
 import { PluginFloatingWindow } from "./plugin-floating-window";
 import type { FloatingFrame } from "./floating-window-geometry";
 import type { PanelIntent } from "./right-panel-layout";
@@ -98,7 +99,7 @@ function validateButtonColors(colors: PluginButtonProps["colors"]) {
 }
 
 function validateButton({ icon, iconOnly, label, colors }: PluginButtonProps) {
-	if (icon !== undefined && typeof icon !== "string") throw new TypeError("Button icon must be SVG markup.");
+	if (icon !== undefined && !isValidPluginSvgIcon(icon)) throw new TypeError("Button icon must be safe inline SVG markup.");
 	if (iconOnly !== undefined && typeof iconOnly !== "boolean") throw new TypeError("Button iconOnly must be a boolean.");
 	if (iconOnly && (!icon?.trim() || typeof label !== "string" || !label.trim())) {
 		throw new TypeError("Icon-only buttons require a nonblank label and icon.");
@@ -361,7 +362,7 @@ export function createPluginUiStore() {
 				mountButton: (target, props, options) => mount(target, props, options, (props, runtime) => <Button type="button"
 					variant={props.variant} colors={props.colors} size={props.size} disabled={props.disabled} title={props.title}
 					aria-label={props.iconOnly ? props.label : undefined} onClick={() => invoke(props.onClick, runtime.report)}>
-					{props.icon && <span data-slot="button-icon" aria-hidden="true" className="inline-flex shrink-0 items-center justify-center" dangerouslySetInnerHTML={{ __html: props.icon }} />}
+					{props.icon && isValidPluginSvgIcon(props.icon) && <span data-slot="button-icon" aria-hidden="true" className="inline-flex shrink-0 items-center justify-center" dangerouslySetInnerHTML={{ __html: props.icon }} />}
 					{!props.iconOnly && props.label}
 				</Button>, undefined, false, validateButton),
 				mountBadge: (target, props, options) => mount(target, props, options, props => <StatusBadge {...props} />, undefined, false, validateBadge),
