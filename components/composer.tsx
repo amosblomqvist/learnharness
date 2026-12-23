@@ -7,6 +7,8 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useShiftEnterSubmits } from "./multiline-submit";
+import { isMultilineSubmit, multilineSubmitDescription, multilineSubmitKeys, multilineSubmitShortcuts } from "@/src/core";
 import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
@@ -92,6 +94,7 @@ export function ChatSessionComposer({
 
 	return (
 		<Composer
+			useSubmitPreference
 			busy={busy}
 			value={draft}
 			onChange={applyDraft}
@@ -128,6 +131,7 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	useSubmitPreference = false,
 	clipboard,
 }: {
 	busy: boolean;
@@ -161,6 +165,8 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	/** Only native session composers opt into the host keyboard preference. */
+	useSubmitPreference?: boolean;
 	/** Learner composers paste by default. Chat retains its draft above the
 	 * morphing dock; the plugin-only composer explicitly opts out. */
 	clipboard?: LearnerImageClipboard | false;
@@ -169,9 +175,14 @@ export function Composer({
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
 	const images = clipboard === false ? undefined : clipboard ?? local;
 	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
+	const action = enterAction({ busy, canSend, nextProblem });
+	const shiftEnterSubmits = useShiftEnterSubmits();
+	// Empty Next/Stop are commands, not text submission. Keep their Enter.
+	const useTextKeys = useSubmitPreference && action !== "next" && action !== "stop";
+	const swap = useTextKeys && shiftEnterSubmits;
+	const sendKey = useTextKeys ? multilineSubmitKeys(swap).submit : undefined;
 	const act = () => {
 		if (starting) return;
-		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
 		else if (action === "send") onSend(images?.capture);
 		else if (action === "next") onNext?.();
@@ -193,6 +204,8 @@ export function Composer({
 			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
+				aria-keyshortcuts={useSubmitPreference && action !== "none" ? multilineSubmitShortcuts(swap) : undefined}
+				aria-description={useTextKeys ? multilineSubmitDescription(swap) : undefined}
 				value={value}
 				onValueChange={onChange}
 				onPasteImages={images?.onPasteImages}
@@ -211,10 +224,7 @@ export function Composer({
 						onEscape();
 						return;
 					}
-					// Chat convention: Enter sends, Shift+Enter is a newline.
-					// ⌘/Ctrl+Enter also sends — the universal submit shortcut
-					// across every input in the app (thinking field, answers).
-					if (e.key === "Enter" && (e.metaKey || e.ctrlKey || !e.shiftKey)) {
+					if (isMultilineSubmit(e, swap)) {
 						e.preventDefault();
 						act();
 					}
@@ -229,8 +239,7 @@ export function Composer({
 				 (click = steer — steering must be clickable, not Enter-only);
 				 only an empty composer morphs it to Stop. ESC keeps its
 				 confirm-popup abort in every state, so stop is never
-				 unreachable. No tooltip — the ↵ glyph is the affordance
-				 (owner, subtlety round 2026-09-25).
+				 unreachable. The Send key symbol follows the active text shortcut.
 
 				 THE NEXT MORPH (owner round 16 refinement, 2026-10-06): an
 				 empty composer in the practice pause morphs the button into
@@ -252,6 +261,7 @@ export function Composer({
 					<button
 						type="submit"
 						aria-label={busy && !canSend ? "Stop" : sendLabel}
+						title={sendKey && action === "send" ? `${sendLabel} (${sendKey.name})` : undefined}
 						disabled={starting || (!busy && !canSend)}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",
@@ -260,7 +270,9 @@ export function Composer({
 								: "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40",
 						)}
 					>
-						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
+						{busy && !canSend ? <SquareIcon className="size-4" />
+							: swap && sendKey ? <span aria-hidden="true" className="font-ui text-base leading-none">{sendKey.symbol}</span>
+							: <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
 			</div>

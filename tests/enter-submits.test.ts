@@ -15,6 +15,7 @@ import { parseHTML } from "linkedom";
 import { describe, it } from "node:test";
 import { buttonKeepsNativeEnter, toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter } from "../components/enter-submits.ts";
 import { blurAfterPointerClick } from "../components/focus-hygiene.ts";
+import { isMultilineSubmit, multilineSubmitDescription, multilineSubmitHint, multilineSubmitKeys, multilineSubmitShortcuts, shiftEnterSubmits, SHIFT_ENTER_SUBMIT } from "../src/core/keyboard.ts";
 
 const { document } = parseHTML("<html><body></body></html>");
 
@@ -100,5 +101,40 @@ describe("blurAfterPointerClick (focus hygiene)", () => {
 		};
 		blurAfterPointerClick({ detail: 0, currentTarget: b });
 		assert.equal(blurred, false);
+	});
+});
+
+describe("host multiline submit keys", () => {
+	const key = (flags: Partial<Parameters<typeof isMultilineSubmit>[0]> = {}) => ({
+		key: "Enter", shiftKey: false, ctrlKey: false, metaKey: false, ...flags,
+	});
+	it("keeps Enter as the default, swapping Enter and Shift+Enter only when enabled", () => {
+		assert.equal(isMultilineSubmit(key(), false), true);
+		assert.equal(isMultilineSubmit(key({ shiftKey: true }), false), false);
+		assert.equal(isMultilineSubmit(key(), true), false);
+		assert.equal(isMultilineSubmit(key({ shiftKey: true }), true), true);
+	});
+	it("retains modifier shortcuts and leaves an earlier key owner alone", () => {
+		for (const swapped of [false, true]) {
+			assert.equal(isMultilineSubmit(key({ ctrlKey: true }), swapped), true);
+			assert.equal(isMultilineSubmit(key({ metaKey: true, shiftKey: true }), swapped), true);
+			assert.equal(isMultilineSubmit(key({ altKey: true }), swapped), true);
+			assert.equal(isMultilineSubmit(key({ altKey: true, shiftKey: true }), swapped), false);
+			assert.equal(isMultilineSubmit(key({ key: "Tab" }), swapped), false);
+			assert.equal(isMultilineSubmit(key({ defaultPrevented: true, ctrlKey: true }), swapped), false);
+		}
+	});
+	it("recognizes the existing device override and describes both modes", () => {
+		assert.equal(shiftEnterSubmits({}), false);
+		assert.equal(shiftEnterSubmits({ "question-submit": "mod+enter" }), false);
+		assert.equal(shiftEnterSubmits({ "question-submit": SHIFT_ENTER_SUBMIT }), true);
+		assert.equal(multilineSubmitHint(false), "↵ submits · ⇧↵ newline");
+		assert.equal(multilineSubmitHint(true), "⇧↵ submits · ↵ newline");
+		assert.equal(multilineSubmitShortcuts(false), "Enter Control+Enter Meta+Enter");
+		assert.equal(multilineSubmitShortcuts(true), "Shift+Enter Control+Enter Meta+Enter");
+		assert.deepEqual(multilineSubmitKeys(false), { submit: { name: "Enter", symbol: "↵" }, newline: { name: "Shift+Enter", symbol: "⇧↵" } });
+		assert.deepEqual(multilineSubmitKeys(true), { submit: { name: "Shift+Enter", symbol: "⇧↵" }, newline: { name: "Enter", symbol: "↵" } });
+		assert.equal(multilineSubmitDescription(false), "Enter submits. Shift+Enter inserts a newline. Ctrl/Cmd+Enter also submits.");
+		assert.equal(multilineSubmitDescription(true), "Shift+Enter submits. Enter inserts a newline. Ctrl/Cmd+Enter also submits.");
 	});
 });

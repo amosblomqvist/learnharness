@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type RefObject } from "react";
-import type { ChatInput } from "@/src/core";
-import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
+import { isMultilineSubmit, multilineSubmitHint, multilineSubmitShortcuts, pluginQuestionOccurrenceKey, type ChatInput, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
@@ -12,6 +11,7 @@ import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
+import { useShiftEnterSubmits } from "./multiline-submit";
 import { ownPluginQuestionKeys, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { createQuestionEditorLease, type QuestionEditorLease } from "./plugin-question-editor";
 import { PluginQuestionPresentation, questionMountContext } from "./plugin-question-slots";
@@ -105,6 +105,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	}, [controller, send, prepareSubmission]);
 	const latestSubmit = useRef(submit); latestSubmit.current = submit;
 	useEnterSubmits(() => { void latestSubmit.current(); }, root);
+	const shiftSubmits = useShiftEnterSubmits();
 	useEffect(() => ownPluginQuestionKeys({
 		eligible: key => current.current.expanded && !current.current.reveal && current.current.reconciliation === "ready" && current.current.ready && isInteractionScopeEligible(root.current, controller)
 			&& (key !== "Escape" || (current.current.available && !current.current.failed && !!current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && !!lease.current?.mounted && isInteractionScopeEligible(editor.current, controller))),
@@ -157,14 +158,14 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 					className={snapshot.showThinking ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
-						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
+						<PathInput ref={thinking} aria-keyshortcuts={canSubmit ? multilineSubmitShortcuts(shiftSubmits) : undefined} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
 							if (composingQuestionKey(event) || pluginQuestionKeySuppressed(event)) return;
 							if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
-							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
+							if (!event.altKey && isMultilineSubmit(event, shiftSubmits)) { event.preventDefault(); void submit(); }
 						}} className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70" placeholder="Your thinking" />
 					</>}
 					<div className="flex items-center justify-between gap-2 p-1">
-						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">↵ submits · ⇧↵ newline</span>
+						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">{multilineSubmitHint(snapshot.showThinking && shiftSubmits)}</span>
 						{unavailable && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}
 						<Button type="submit" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>
 					</div>
