@@ -7,11 +7,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { canReuseKeptChat, registerKeptChat, type KeptChatProps, type KeptEntry } from "../components/chat-keep-alive-core.ts";
 import { recordFingerprint, SessionModel } from "../components/session-core.ts";
+import { serializeSessionSeed } from "../components/session-seed.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { newUserMessage } from "../src/core/native-messages.ts";
 
 const record: LhMessage[] = [newUserMessage("What is a group?")];
-const props = (over: Partial<KeptChatProps> = {}): KeptChatProps => ({ chatId: "chat_a", title: "Groups", initialMessages: record, ...over });
+/** The seed the [id] page hands over (app/chat/[id]/page.tsx). */
+const seed = (messages: LhMessage[], over: Partial<Parameters<typeof serializeSessionSeed>[0]> = {}) =>
+	serializeSessionSeed({ messages, jobs: [], modelDisplay: {}, ...over });
+const props = (over: Partial<KeptChatProps> = {}): KeptChatProps => ({ chatId: "chat_a", title: "Groups", seedJson: seed(record), ...over });
 const rest = recordFingerprint(record);
 
 describe("recordFingerprint", () => {
@@ -33,11 +37,15 @@ describe("SessionModel.restFingerprint", () => {
 
 describe("canReuseKeptChat", () => {
 	it("reuses an at-rest session whose record is unchanged", () => {
-		assert.equal(canReuseKeptChat(props(), props({ initialMessages: structuredClone(record) }), rest), true);
+		assert.equal(canReuseKeptChat(props(), props({ seedJson: seed(structuredClone(record)) }), rest), true);
+	});
+	it("compares only the record: a changed job or model display does not remount", () => {
+		// Both are re-read by the shown session's own mount effects.
+		assert.equal(canReuseKeptChat(props(), props({ seedJson: seed(record, { modelDisplay: { model: { provider: "fixture", id: "other" } } }) }), rest), true);
 	});
 	it("remounts when the session was busy, the record moved, or the server has news", () => {
 		assert.equal(canReuseKeptChat(props(), props(), null), false);
-		assert.equal(canReuseKeptChat(props(), props({ initialMessages: [...record, newUserMessage("more")] }), rest), false);
+		assert.equal(canReuseKeptChat(props(), props({ seedJson: seed([...record, newUserMessage("more")]) }), rest), false);
 		assert.equal(canReuseKeptChat(props(), props({ initiallyInFlight: true }), rest), false);
 		assert.equal(canReuseKeptChat(props(), props({ initiallyCompacting: true }), rest), false);
 		assert.equal(canReuseKeptChat(props(), props({ initialError: "failed" }), rest), false);
@@ -52,7 +60,7 @@ describe("registerKeptChat", () => {
 
 	it("updates a never-hidden session in place (a refresh)", () => {
 		const first = registerKeptChat([], props(), undefined, mint, 1);
-		const fresh = props({ initialMessages: [...record, newUserMessage("more")] });
+		const fresh = props({ seedJson: seed([...record, newUserMessage("more")]) });
 		const next = registerKeptChat(first, fresh, undefined, mint, 2);
 		assert.equal(next.length, 1);
 		assert.equal(next[0]!.key, first[0]!.key);

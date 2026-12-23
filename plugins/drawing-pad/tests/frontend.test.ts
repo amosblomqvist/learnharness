@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginNotification, PluginSettingsSchema, PluginSurfaceProps } from "learnharness-plugin-api";
+import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginNotification, PluginRegisteredPageWindow, PluginSettingsSchema, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetOptions } from "learnharness-plugin-api";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -8,9 +8,12 @@ import { activate } from "../src/main.ts";
 import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
-function fixture() {
+function fixture(supportsDocking = false, supportsClose = true) {
   const signal = new AbortController(), notifications = new Set<(event: PluginNotification) => void>(), events = new Set<(event: unknown) => void>(), resyncs = new Set<() => void>();
   const actions = new Map<string, PluginAction>(); let schema: PluginSettingsSchema | undefined, surface: PluginSurfaceProps | undefined;
+  const openings: { target: unknown; options: PluginWidgetOptions }[] = [];
+  let registration: PluginRegisteredPageWindow | undefined, interception: Parameters<PluginFrontendContext["registerSubmissionInterceptor"]>[0] | undefined;
+  const registeredOpens: (PluginSurfaceTarget | undefined)[] = [], registeredCloses: (PluginSurfaceTarget | undefined)[] = [];
   let closes = 0, disposedSettings = 0;
   let saved = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 };
   const calls: { name: string; value: unknown }[] = [];
@@ -18,7 +21,9 @@ function fixture() {
   const ctx = {
     manifest: { id: "drawing-pad" }, signal: signal.signal, cleanup() {},
     registerAction(action: PluginAction) { actions.set(action.id, action); return () => { actions.delete(action.id); }; },
-    placeAction() { return () => {}; }, registerSubmissionInterceptor() { return () => {}; }, refreshActions() {}, refreshSubmissions() {},
+    placeAction() { return () => {}; },
+    registerSubmissionInterceptor(value: typeof interception) { interception = value; return () => { interception = undefined; }; },
+    refreshActions() {}, refreshSubmissions() {},
     registerSettings(value: PluginSettingsSchema) { schema = value; return { update(value: PluginSettingsSchema) { schema = value; }, dispose() { disposedSettings++; schema = undefined; } }; },
     async call(name: string, value: unknown) {
       calls.push({ name, value });
@@ -33,10 +38,21 @@ function fixture() {
     onAppEvent(fn: (event: unknown) => void) { events.add(fn); return () => events.delete(fn); },
     onResync(fn: () => void) { resyncs.add(fn); return () => resyncs.delete(fn); },
     app: { pathname: () => "/opaque-path" },
-    ui: { openSurface(_target: unknown, props: PluginSurfaceProps) { surface = props; return { update() {}, dispose() { closes++; surface = undefined; } }; } },
+    ...(supportsDocking && { registerPageWindow(value: PluginRegisteredPageWindow) {
+      assert.equal(registration, undefined);
+      registration = value;
+      return { open(target?: PluginSurfaceTarget) { registeredOpens.push(target); return { dispose() { assert.fail("Draw closes by exact page, not by opening handle"); } }; },
+        ...(supportsClose && { close(target?: PluginSurfaceTarget) { registeredCloses.push(target); } }),
+        dispose() { registration = undefined; } };
+    } }),
+    ui: { openSurface(target: unknown, props: PluginSurfaceProps, options: PluginWidgetOptions) {
+      openings.push({ target, options }); surface = props;
+      return { update() {}, dispose() { closes++; surface = undefined; } };
+    } },
   } as unknown as PluginFrontendContext;
-  return { ctx, actions, signal, notifications, events, resyncs, calls,
-    schema: () => schema, surface: () => surface, closes: () => closes, disposedSettings: () => disposedSettings,
+  return { ctx, actions, signal, notifications, events, resyncs, calls, openings, registeredOpens, registeredCloses,
+    registration: () => registration, interception: () => interception, schema: () => schema,
+    surface: () => surface, closes: () => closes, disposedSettings: () => disposedSettings,
     setRead(fn: typeof read) { read = fn; },
     notify(value: unknown) { for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: value }); },
   };
@@ -95,6 +111,28 @@ it("Draw declares the approved session shortcut and keyboard invocation toggles 
     assert.equal((hand.disabled as (context: PluginActionContext) => boolean)({ placement: "keyboard", surface: "app", pathname: "/" }), true);
   } finally { off(); }
 });
+for (const hasRegisterPageWindow of [false, true]) {
+  it(`Draw falls back to the same opaque surface when ${hasRegisterPageWindow ? "registered close" : "window registration"} is unavailable`, async () => {
+    const f = fixture(hasRegisterPageWindow, false), off = await activate(f.ctx);
+    try {
+      const target = {};
+      await f.actions.get("draw")!.run({ placement: "top-bar", surface: "session", sessionId: "a", kind: "teaching", surfaceTarget: target,
+        view: { messages: [], input: { type: "unavailable" } } } as unknown as PluginActionContext);
+      assert.equal(f.registration(), undefined, "no registered opening can restore on this host");
+      assert.deepEqual(f.registeredOpens, []);
+      assert.equal(f.openings.length, 1);
+      const opening = f.openings[0]!;
+      assert.equal(opening.target, target);
+      assert.equal(f.surface()?.background, "opaque");
+      const { signal } = opening.options;
+      assert.deepEqual(opening.options, { signal });
+      assert.equal(signal.aborted, false);
+      await f.surface()?.onClose?.();
+      assert.equal(signal.aborted, true);
+      assert.equal(f.closes(), 1);
+    } finally { off(); }
+  });
+}
 it("disposal removes registrations/listeners exactly once", async () => {
   const f = fixture(), off = await activate(f.ctx); off(); off();
   assert.equal(f.actions.size, 0); assert.equal(f.notifications.size, 0); assert.equal(f.events.size, 0); assert.equal(f.resyncs.size, 0);
@@ -118,12 +156,83 @@ const refreshBundle = await build({ stdin: { contents: `export {activate} from $
       export const exportSheet=async()=>({type:'image',mimeType:'image/png',data:'controlled-png'});
       export const captureBackground=async()=>{throw new Error('not used');};` }));
     builder.onLoad({ filter: /\/src\/sheet\.ts$/ }, () => ({ loader: "js", contents: `
-      export const mountSheet=(_container,_ctx,sheets,state)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state});
-        return {flush(){},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
+      export const mountSheet=(_container,_ctx,sheets,state,input,signal)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state,input,signal});
+        return {flush(){globalThis.__drawingRefreshProbe.flushed = state;},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
   } }] });
 const { activate: activateControlled } = await import(`data:text/javascript;base64,${Buffer.from(refreshBundle.outputFiles[0]!.text).toString("base64")}`) as {
   activate: typeof import("../src/main.ts").activate;
 };
+it("registered Draw opens one exact session; navigation remounts fresh context without dropping the session's work", async () => {
+  const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined, flushed: undefined as SessionSheet | undefined,
+    input: undefined as unknown, signal: undefined as AbortSignal | undefined };
+  Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
+  const f = fixture(true), off = await activateControlled(f.ctx);
+  try {
+    const registration = f.registration();
+    assert.ok(registration, "Drawing Pad registers a restorable window on this host");
+    assert.equal(registration.presentation, "surface");
+    assert.equal(registration.background, "opaque");
+    assert.equal(registration.dockable, true);
+    const page = (sessionId: string, input: unknown): Extract<PluginActionContext, { surface: "session" }> => ({
+      placement: "top-bar", surface: "session", sessionId, kind: "teaching", surfaceTarget: {} as PluginSurfaceTarget, view: { messages: [], input },
+    } as unknown as Extract<PluginActionContext, { surface: "session" }>);
+    const first = page("a", { type: "text" }), firstScope = new AbortController();
+    const draw = f.actions.get("draw")!;
+    await draw.run(first);
+    assert.deepEqual(f.registeredOpens, [first.surfaceTarget]);
+    assert.equal(f.surface(), undefined, "registered Draw must not also open an ad hoc cover");
+    const cleanup = await registration.mount({} as HTMLElement, { ...first, signal: firstScope.signal });
+    const original = probe.state!;
+    probe.sheets!.create(original, { background: "", backgroundColor: "#141414", width: 0, height: 0, pixelRatio: 1, palette: appPalette().key });
+    probe.sheets!.update(original, [{ tool: "pen", points: [{ x: 2, y: 3, pressure: .5 }] }]);
+    firstScope.abort(); cleanup?.();
+    assert.deepEqual(f.registeredCloses, [], "page abort must not forget a pin");
+
+    const other = page("b", { type: "text" }), otherScope = new AbortController();
+    const leaveOther = await registration.mount({} as HTMLElement, { ...other, signal: otherScope.signal });
+    assert.notEqual(probe.state, original);
+    assert.equal(probe.state?.draft, undefined);
+    otherScope.abort(); leaveOther?.();
+
+    const restored = page("a", { type: "unavailable" }), restoredScope = new AbortController();
+    const leaveRestored = await registration.mount({} as HTMLElement, { ...restored, signal: restoredScope.signal });
+    assert.equal(probe.state, original);
+    assert.equal(original.draft?.strokes.length, 1);
+    assert.equal(probe.input, restored.view.input);
+    assert.equal(probe.signal, restoredScope.signal);
+    assert.equal(draw.name, "Draw (unsent)");
+    assert.deepEqual(f.registeredOpens, [first.surfaceTarget], "passive restoration must not select or reveal the pin");
+    cleanup?.(); // Late cleanup from the departed page cannot retire the restored mount.
+    await draw.run(restored);
+    assert.deepEqual(f.registeredCloses, [restored.surfaceTarget], "Draw closes the passive exact opening without selecting it");
+    assert.deepEqual(f.registeredOpens, [first.surfaceTarget]);
+    restoredScope.abort(); leaveRestored?.();
+    assert.deepEqual(f.registeredCloses, [restored.surfaceTarget], "mount cleanup does not issue another close");
+  } finally { off(); }
+});
+it("submission from a restored pad flushes the same sheet and appends its working", async () => {
+  const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined, flushed: undefined as SessionSheet | undefined };
+  Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
+  const f = fixture(true), off = await activateControlled(f.ctx);
+  const scope = new AbortController();
+  try {
+    const context = { surface: "session", sessionId: "a", kind: "teaching", surfaceTarget: {}, signal: scope.signal,
+      view: { messages: [], input: { type: "text" } } } as unknown as Parameters<PluginRegisteredPageWindow["mount"]>[1];
+    await f.registration()!.mount({} as HTMLElement, context);
+    const state = probe.state!;
+    probe.sheets!.create(state, { background: "", backgroundColor: "#141414", width: 0, height: 0, pixelRatio: 1, palette: appPalette().key });
+    probe.sheets!.update(state, [{ tool: "pen", points: [{ x: 2, y: 3, pressure: .5 }] }]);
+    const image = { type: "image", mimeType: "image/png", data: "controlled-png" };
+    const accepted: (() => void)[] = [];
+    const result = await f.interception()!.intercept({ type: "text", content: { text: "answer", images: [] } } as never,
+      { sessionId: "a", surfaceTarget: context.surfaceTarget, signal: scope.signal, messages: [], onAccepted(fn: () => void) { accepted.push(fn); } } as never);
+    assert.equal(probe.flushed, state);
+    assert.deepEqual(result, { type: "text", content: { text: "answer", images: [image] } });
+    assert.equal(probe.sheets!.pending(state), true);
+    for (const fn of accepted) fn();
+    assert.equal(probe.sheets!.pending(state), false);
+  } finally { scope.abort(); off(); }
+});
 async function refreshFixture(kind: "teaching" | "practice") {
   const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined };
   Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });

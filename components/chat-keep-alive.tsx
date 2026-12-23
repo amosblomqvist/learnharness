@@ -9,7 +9,7 @@
  * Shape: app/chat/layout.tsx wraps the /chat routes in <ChatKeepAlive>.
  * The [id] page renders <KeptChat {...props}/>, which renders nothing and
  * hands its fresh server props to the host; the host renders every kept
- * <Chat>, the current one visible, the rest hidden. Hidden sessions run no
+ * session, the current one visible, the rest hidden. Hidden sessions run no
  * effects (Activity cleans them up), so a hidden chat holds no stream, no
  * listener and no poll; showing it again re-runs its effects like a mount.
  *
@@ -22,7 +22,7 @@
 
 import { Activity, createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useParams } from "next/navigation";
-import { Chat } from "@/components/chat";
+import { ChatFromSeed } from "@/components/chat";
 import { ChatKeepAliveContext, registerKeptChat, type ChatKeepAliveReport, type KeptChatProps, type KeptEntry } from "@/components/chat-keep-alive-core";
 
 interface Registry {
@@ -65,7 +65,7 @@ export function ChatKeepAlive({ children }: { children: ReactNode }) {
 			<ChatKeepAliveContext.Provider value={report}>
 				{state.entries.map((e) => (
 					<Activity key={e.key} mode={e.id === currentId && e.id === state.shown ? "visible" : "hidden"}>
-						<Chat {...e.props} />
+						<ChatFromSeed {...e.props} />
 					</Activity>
 				))}
 			</ChatKeepAliveContext.Provider>
@@ -81,6 +81,6 @@ export function KeptChat(props: KeptChatProps) {
 	useLayoutEffect(() => {
 		registry?.register(props);
 	}, [registry, props]);
-	if (!registry) return <Chat key={props.chatId} {...props} />;
+	if (!registry) return <ChatFromSeed key={props.chatId} {...props} />;
 	return null;
 }

@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, type ComponentProps } from "react";
-import type { Chat } from "@/components/chat";
+import type { ChatFromSeed } from "@/components/chat";
 import { recordFingerprint } from "@/components/session-core";
+import { parseSessionSeed } from "@/components/session-seed";
 
 /** The keep-alive host's report channel (components/chat-keep-alive.tsx).
  *  Absent outside the host: sessions then behave exactly as before. */
@@ -16,7 +17,7 @@ export interface ChatKeepAliveReport {
 
 export const ChatKeepAliveContext = createContext<ChatKeepAliveReport | null>(null);
 
-export type KeptChatProps = ComponentProps<typeof Chat>;
+export type KeptChatProps = ComponentProps<typeof ChatFromSeed>;
 
 /** Sessions kept mounted: the visible one plus three hidden. Each holds
  *  its transcript's DOM, so this is a memory/speed trade. */
@@ -36,13 +37,13 @@ export function canReuseKeptChat(kept: KeptChatProps, fresh: KeptChatProps, rest
 	if (restFingerprint === null) return false;
 	if (fresh.initiallyInFlight || fresh.initiallyCompacting || fresh.initialError !== undefined || fresh.initialPrompt) return false;
 	if (fresh.title !== kept.title || fresh.kind !== kept.kind || fresh.initialConfigured !== kept.initialConfigured) return false;
-	return recordFingerprint(fresh.initialMessages) === restFingerprint;
+	return recordFingerprint(parseSessionSeed(fresh.seedJson).messages) === restFingerprint;
 }
 
 /**
  * The host's registration step (pure). `rest` is the session's report
  * since it was last registered: undefined when it was never hidden (a
- * refresh of the visible page: update in place, as a keyed <Chat> did),
+ * refresh of the visible page: update in place, as a keyed <ChatFromSeed> did),
  * else its rest fingerprint or null.
  */
 export function registerKeptChat(
