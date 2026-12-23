@@ -26,9 +26,11 @@ export interface UseChatSessionOptions {
 	initialError?: string;
 	/** Reattach on mount: a turn is running server-side with no live view. */
 	initiallyInFlight?: boolean;
+	/** The effective conversation model reported by the model picker. */
+	selectedModel?: string;
 }
 
-export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight }: UseChatSessionOptions) {
+export function useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel }: UseChatSessionOptions) {
 	// The model is per-mount (chatId-keyed component); onChange forces the
 	// re-render. The ref pattern keeps it stable across renders.
 	const modelRef = useRef<SessionModel | null>(null);
@@ -73,8 +75,8 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		};
 	}, [initiallyInFlight, model]);
 
-	// The view + state, derived per model change from the model.
-	const state = useMemo<SessionState>(() => model.getState(), [model, version] as const);
+	// A picker change also reinterprets the context meter without a new turn.
+	const state = useMemo<SessionState>(() => model.getState(selectedModel), [model, selectedModel, version]);
 
 	// THE TURN-STATE BROADCAST (owner, sidebar round 2026-10-02): the same
 	// optimistic machine, propagated — the instant a turn starts locally
@@ -102,9 +104,9 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 
-	const send = useCallback((input: ChatInput, onAccepted?: () => void) => model.send(input, onAccepted), [model]);
+	const send = useCallback((...args: Parameters<SessionModel["send"]>) => model.send(...args), [model]);
 	const continueIfOwed = useCallback((record: readonly LhMessage[]) => void model.continueIfOwed(record), [model]);
-	const steer = useCallback((text: string) => void model.steer(text), [model]);
+	const steer = useCallback((...args: Parameters<SessionModel["steer"]>) => model.steer(...args), [model]);
 	const submitAnswer = useCallback(
 		(tool: string, toolCallId: string, output: QuestionAnswerData, questionKey?: string) =>
 			void model.submitAnswer(tool, toolCallId, output, questionKey),
@@ -119,8 +121,15 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		[model],
 	);
 	const questionDraft = useCallback((questionKey: string) => model.questionDraft(questionKey), [model]);
+	const questionImageDraft = useCallback((questionKey: string) => model.questionImageDraft(questionKey), [model]);
 	const saveQuestionDraft = useCallback((questionKey: string, draft: Parameters<SessionModel["saveQuestionDraft"]>[1]) => model.saveQuestionDraft(questionKey, draft), [model]);
-	const setMessages = useCallback((record: LhMessage[], turnError?: string) => model.setMessages(record, turnError), [model]);
+	const setMessages = useCallback((record: LhMessage[], turnError?: string, availability?: Parameters<SessionModel["setMessages"]>[2], problemAvailability?: Parameters<SessionModel["setMessages"]>[3]) => model.setMessages(record, turnError, availability, problemAvailability), [model]);
+	const reconcile = useCallback(() => model.reconcile(), [model]);
+	const readRecord = useCallback((options?: Parameters<SessionModel["readRecord"]>[0]) => model.readRecord(options), [model]);
+	const readStats = useCallback((signal?: AbortSignal) => model.readStats(signal), [model]);
+	const pluginProblemDraft = useCallback((snapshot: Parameters<SessionModel["pluginProblemDraft"]>[0]) => model.pluginProblemDraft(snapshot), [model]);
+	const pluginQuestionDraft = useCallback((snapshot: Parameters<SessionModel["pluginQuestionDraft"]>[0]) => model.pluginQuestionDraft(snapshot), [model]);
+	const dismissPluginQuestion = useCallback((occurrence: Parameters<SessionModel["dismissPluginQuestion"]>[0], questionId?: string) => model.dismissPluginQuestion(occurrence, questionId), [model]);
 	const adoptRecord = useCallback((record: LhMessage[]) => model.adoptRecord(record), [model]);
 	const stop = useCallback(() => model.stop(), [model]);
 	const clearError = useCallback(() => model.clearError(), [model]);
@@ -128,10 +137,23 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 
 	return {
 		messages: state.messages,
+		replayDemoIds: state.replayDemoIds,
+		activeMarkdownPartId: state.activeMarkdownPartId,
 		nativeMessages: state.nativeMessages,
+		canonicalMessages: state.canonicalMessages,
+		reconciliation: state.reconciliation,
+		reconcile,
+		readRecord,
+		readStats,
+		pluginQuestionAvailability: state.pluginQuestionAvailability,
+		pluginProblemAvailability: state.pluginProblemAvailability,
+		pluginProblemDraft,
+		pluginQuestionDraft,
+		dismissPluginQuestion,
 		hasConfirmedConversation: state.hasConfirmedConversation,
 		contextTokens: state.contextTokens,
 		status: state.status,
+		evaluating: state.evaluating,
 		error: state.error,
 		steerQueue: state.steerQueue,
 		send,
@@ -141,6 +163,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 		dismissQuestion,
 		dismissProblem,
 		questionDraft,
+		questionImageDraft,
 		saveQuestionDraft,
 		setMessages,
 		adoptRecord,

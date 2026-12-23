@@ -10,13 +10,14 @@ import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning
 import { transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const surfaces = {
-	message: (source: string) => <MessageResponse>{source}</MessageResponse>,
-	tool: (source: string) => <ToolContentResponse>{source}</ToolContentResponse>,
-	reasoning: (source: string) => <Reasoning open><ReasoningContent>{source}</ReasoningContent></Reasoning>,
+	// Unfinished-Markdown repair runs only while text streams.
+	message: (source: string) => <MessageResponse streaming>{source}</MessageResponse>,
+	tool: (source: string) => <ToolContentResponse streaming>{source}</ToolContentResponse>,
+	reasoning: (source: string) => <Reasoning open isStreaming><ReasoningContent>{source}</ReasoningContent></Reasoning>,
 };
 const documentFor = (element: React.ReactElement) =>
 	parseHTML(`<html><body>${renderToStaticMarkup(element)}</body></html>`).document;
-const annotations = (root: ParentNode) => [...root.querySelectorAll('annotation[encoding="application/x-tex"]')].map(node => node.textContent);
+const annotations = (root: ParentNode) => [...root.querySelectorAll('.katex[data-tex]')].map(node => node.getAttribute('data-tex'));
 
 // PR266 identified the less-than + letter trigger. Test the actual streaming
 // render seam, not a TeX-space workaround: valid TeX must remain byte-identical.
@@ -33,6 +34,8 @@ for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math
 	]) it(`retains ${JSON.stringify(source)} and subsequent prose`, () => {
 		const document = documentFor(surface(`${source}\n\nTAIL`));
 		assert.deepEqual(annotations(document), [tex]);
+		assert.ok(document.querySelector(".katex-html"));
+		assert.equal(document.querySelector(".katex-mathml, math"), null);
 		assert.ok(document.body.textContent.includes("TAIL"));
 		assert.ok(!document.body.textContent.includes("[blocked]"));
 		assert.equal(document.querySelectorAll(".katex-error").length, 0);
@@ -93,7 +96,7 @@ for (const [name, surface] of Object.entries(surfaces)) describe(`streaming math
 it("preserves native TeX source in both streaming and static modes", () => {
 	const source = String.raw`$a<b$ $\text{a<b}$ $\verb|a<b|$`;
 	assert.equal(transformMathDelimiters(source), source);
-	const streaming = documentFor(<MessageResponse>{source}</MessageResponse>);
+	const streaming = documentFor(<MessageResponse streaming>{source}</MessageResponse>);
 	const staticDocument = documentFor(<MessageResponse mode="static">{source}</MessageResponse>);
 	assert.deepEqual(annotations(streaming), ["a<b", String.raw`\text{a<b}`, String.raw`\verb|a<b|`]);
 	assert.deepEqual(annotations(streaming), annotations(staticDocument));
@@ -137,4 +140,87 @@ it("retains less-than prefixes through mounted streaming updates on every entry 
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+});
+
+describe("finished text is rendered as written", () => {
+	// The link repair read the `[` of $[n,\infty)$ as an unfinished link and
+	// appended "](streamdown:incomplete-link)" to the finished message.
+	const interval = "the sets $[n,\\infty)$ share no point.\n\nAccept the plan or tell me what to change.";
+	const finished = {
+		message: (source: string) => <MessageResponse>{source}</MessageResponse>,
+		tool: (source: string) => <ToolContentResponse>{source}</ToolContentResponse>,
+		reasoning: (source: string) => <Reasoning open><ReasoningContent>{source}</ReasoningContent></Reasoning>,
+	};
+
+	for (const [name, surface] of Object.entries(finished)) it(`${name}: complete intervals and genuine links retain their content`, () => {
+		const plain = "(-∞, -2) ∪ [3, ∞)";
+		assert.equal(documentFor(surface(plain)).body.textContent, plain);
+		const document = documentFor(surface(`See [schedule](https://example.org/schedule). ${interval}`));
+		assert.ok(!document.body.textContent.includes("incomplete-link"), document.body.textContent);
+		assert.ok(!document.body.textContent.includes("[blocked]"));
+		assert.ok(document.body.textContent.endsWith("Accept the plan or tell me what to change."));
+		assert.deepEqual(annotations(document.body), ["[n,\\infty)"]);
+		assert.deepEqual([...document.querySelectorAll('[data-streamdown="link"]')].map(link => [link.textContent, link.getAttribute("data-incomplete")]), [["schedule", "false"]]);
+	});
+
+	it("unfinished Markdown in finished text is not repaired, including explicit native mode selection", () => {
+		const source = "a **bold";
+		for (const surface of Object.values(finished)) assert.equal(documentFor(surface(source)).body.textContent, source);
+		assert.equal(documentFor(<MessageResponse mode="streaming">{source}</MessageResponse>).querySelector("strong")?.textContent, "bold");
+		assert.equal(documentFor(<MessageResponse streaming mode="static">{source}</MessageResponse>).body.textContent, source);
+	});
+
+	it("clears the incomplete-link marker when a mounted surface stops streaming", async () => {
+		const dom = parseHTML("<html><body></body></html>");
+		const globals = { window: dom.window, document: dom.document, Element: dom.window.Element,
+			HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true,
+			getComputedStyle: () => ({ display: "block", animationName: "none" }),
+			requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0),
+			cancelAnimationFrame: (handle: ReturnType<typeof setTimeout>) => clearTimeout(handle) };
+		const previous = Object.getOwnPropertyDescriptors(globalThis);
+		Object.assign(globalThis, globals);
+		try {
+			const pairs: Array<[string, (streaming: boolean) => React.ReactElement]> = [
+				["message", (s) => <MessageResponse streaming={s}>{interval}</MessageResponse>],
+				["reasoning", (s) => <Reasoning open isStreaming={s}><ReasoningContent>{interval}</ReasoningContent></Reasoning>],
+			];
+			for (const [name, render] of pairs) {
+				const host = document.createElement("div"); document.body.append(host);
+				const root = createRoot(host);
+				try {
+					await act(async () => root.render(render(true)));
+					assert.match(host.textContent ?? "", /incomplete-link|\[blocked\]/, `${name}: the live repair must actually run`);
+					await act(async () => root.render(render(false)));
+					assert.ok(!host.textContent?.includes("incomplete-link"), `${name}: ${host.textContent}`);
+					assert.ok(!host.textContent?.includes("[blocked]"), `${name}: ${host.textContent}`);
+					assert.ok(host.textContent?.includes("tell me what to change."), `${name}: ${host.textContent}`);
+					assert.deepEqual(annotations(host), ["[n,\\infty)"]);
+				} finally {
+					await act(async () => root.unmount());
+					host.remove();
+				}
+			}
+			const source = "a **bold";
+			const host = document.createElement("div"); document.body.append(host);
+			const root = createRoot(host);
+			try {
+				await act(async () => root.render(<MessageResponse mode="streaming">{source}</MessageResponse>));
+				assert.equal(host.querySelector("strong")?.textContent, "bold");
+				await act(async () => root.render(<MessageResponse mode="streaming" parseIncompleteMarkdown={false}>{source}</MessageResponse>));
+				assert.equal(host.textContent, source, "explicit same-mode repair override must not be memoized away");
+				await act(async () => root.render(<MessageResponse mode="streaming" parseIncompleteMarkdown>{source}</MessageResponse>));
+				assert.equal(host.querySelector("strong")?.textContent, "bold");
+				await act(async () => root.render(<MessageResponse mode="static">{source}</MessageResponse>));
+				assert.equal(host.textContent, source);
+			} finally {
+				await act(async () => root.unmount());
+				host.remove();
+			}
+		} finally {
+			for (const key of Object.keys(globals)) {
+				if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
 });
