@@ -7,6 +7,7 @@ const { PROVIDERS, fileStore, validateCredential, safeHttps, failure } = require
 
 const LABELS = { "github-copilot": "GitHub Copilot", xai: "Grok" };
 const APIS = new Set(["openai-responses", "openai-completions", "anthropic-messages"]);
+const COPILOT_AUTO_MODEL_ID = "auto";
 const clone = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 const MESSAGES = {
 	storage: "The saved connection could not be read or written safely. Reopen the app or reconnect after resolving the credential-file problem.",
@@ -45,6 +46,19 @@ function validEndpoint(providerId, auth, credential) {
 	const domain = credential?.enterpriseUrl;
 	return !url.search && !url.hash && url.pathname === "/" && (!url.port || url.port === "443") && (url.hostname.endsWith(".githubcopilot.com") || (domain && (url.hostname === domain || url.hostname.endsWith(`.${domain}`))));
 }
+function withCopilotAutoModel(provider) {
+	const nativeModels = provider.getModels();
+	const base = nativeModels.find((model) => APIS.has(model.api) && model.reasoning && model.input.includes("image"))
+		?? nativeModels.find((model) => APIS.has(model.api));
+	if (!base) throw new Error("GitHub Copilot provider has no supported chat models.");
+	const auto = { ...base, id: COPILOT_AUTO_MODEL_ID, name: "Auto", reasoning: true, input: ["text", "image"] };
+	const getModels = provider.getModels.bind(provider);
+	return {
+		...provider,
+		getModels: () => [...getModels().filter((model) => model.id !== COPILOT_AUTO_MODEL_ID), auto],
+		getAllModels: () => [...(provider.getAllModels?.() ?? getModels()).filter((model) => model.id !== COPILOT_AUTO_MODEL_ID), auto],
+	};
+}
 /** Main owns durable credentials and refresh. Everything returned by status/snapshot is explicitly projected. */
 function createSubscriptions(options) {
 	let sdk;
@@ -73,8 +87,14 @@ function createSubscriptions(options) {
 	function catalog(entry) {
 		let models = entry.provider?.getModels().filter((model) => APIS.has(model.api)) ?? [];
 		if (!entry.state.credential) models = [];
-		else if (entry.providerId === "github-copilot" && !Array.isArray(entry.state.credential.availableModelIds)) models = [];
-		else if (entry.provider?.filterModels) models = [...entry.provider.filterModels(models, entry.state.credential)];
+		else if (entry.providerId === "github-copilot") {
+			const auto = models.find((model) => model.id === COPILOT_AUTO_MODEL_ID);
+			const discovered = models.filter((model) => model.id !== COPILOT_AUTO_MODEL_ID);
+			const available = Array.isArray(entry.state.credential.availableModelIds)
+				? (entry.provider?.filterModels ? entry.provider.filterModels(discovered, entry.state.credential) : discovered)
+				: [];
+			models = [...available, ...(auto ? [auto] : [])];
+		} else if (entry.provider?.filterModels) models = [...entry.provider.filterModels(models, entry.state.credential)];
 		if (JSON.stringify(models) !== JSON.stringify(entry.catalog)) { entry.catalog = models; entry.authorityRevision++; }
 	}
 	async function updateEndpoint(entry) {
@@ -99,7 +119,7 @@ function createSubscriptions(options) {
 		await Promise.all([...entries.values()].map(async (entry) => {
 			try {
 				entry.state = clone(await entry.disk.read());
-				const native = entry.providerId === "github-copilot" ? sdk.githubCopilotProvider() : sdk.xaiProvider();
+				const native = entry.providerId === "github-copilot" ? withCopilotAutoModel(sdk.githubCopilotProvider()) : sdk.xaiProvider();
 				// No API-key auth method exists in this collection: ambient keys cannot become a fallback.
 				entry.provider = { ...native, auth: { oauth: native.auth.oauth } };
 				const store = {

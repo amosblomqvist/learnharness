@@ -1,10 +1,30 @@
-import { normalizeContext, type Api, type AssistantMessage, type Model, type Provider, type SimpleStreamOptions, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, normalizeContext, type Api, type AssistantMessage, type Model, type Provider, type SimpleStreamOptions, type StreamFunction, type TranscriptContext } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages";
-import { NATIVE_SUBSCRIPTIONS, type NativeSubscriptionScope } from "../core/contracts/subscriptions.ts";
+import { GITHUB_COPILOT_AUTO_MODEL_ID, NATIVE_SUBSCRIPTIONS, type NativeSubscriptionScope } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionBackgroundAllowed, subscriptionScope, subscriptionScopeCurrent, subscriptionAdmissionScope, subscriptionLease, subscriptionAbortController, subscriptionDenial } from "./subscription-bridge.ts";
 import { markUnadmittedUsage, type SubscriptionDispatchLifecycle } from "./subscription-request-cycle.ts";
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
+
+const COPILOT_AUTO_URL = "https://api.githubcopilot.com/auto";
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function autoPrompt(context: TranscriptContext): { prompt: string; hasImage: boolean } {
+	const user = [...context.messages].reverse().find((message) => message.role === "user");
+	if (!user) throw new Error("Copilot Auto needs a user message.");
+	const content: unknown = user.content;
+	if (typeof content === "string") return { prompt: content, hasImage: false };
+	if (!Array.isArray(content)) throw new Error("Copilot Auto could not read the latest user message.");
+	const text: string[] = [];
+	let hasImage = false;
+	for (const item of content) {
+		if (!isRecord(item)) continue;
+		if (item.type === "text" && typeof item.text === "string") text.push(item.text);
+		if (item.type === "image") hasImage = true;
+	}
+	return { prompt: text.join("\n"), hasImage };
+}
 
 export function nativeSubscriptionError(provider: string, message: string): string {
 	const label = NATIVE_SUBSCRIPTIONS.find((p) => p.logicalId === provider)?.label ?? "Subscription";
@@ -37,27 +57,70 @@ export function nativeSubscriptionStream(provider: Provider, background: () => b
 		const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
 		void (async () => {
 			let partial = empty(logicalModel), scope: NativeSubscriptionScope | undefined;
-			let committed = false, terminal = false;
+			let committed = false, terminal = false, dispatchCount = 0;
+			const autoMode = nativeId === "github-copilot" && logicalModel.id === GITHUB_COPILOT_AUTO_MODEL_ID;
 			const check = () => {
 				if (signal.aborted || !scope || !subscriptionScopeCurrent(scope)) throw new Error("cancelled or connection changed");
 				if (purpose && !nativeSubscriptionBackgroundAllowed(nativeId)) throw new Error("background use disabled");
 			};
 			try {
-				if (Object.keys(options?.headers ?? {}).some((key) => ["authorization", "x-api-key", "api-key", "host"].includes(key.toLowerCase()))) throw new Error("Authorization override forbidden");
+				if (Object.keys(options?.headers ?? {}).some((key) => ["authorization", "x-api-key", "api-key", "host", "copilot-session-token"].includes(key.toLowerCase()))) throw new Error("Authorization override forbidden");
 				scope = subscriptionScope(nativeId, logicalModel.id); lifecycle?.captured(subscriptionAdmissionScope(scope));
 				const auth = await subscriptionLease(scope, purpose); check();
 				const authKeys = new Set(Object.keys(auth.headers ?? {}).map((key) => key.toLowerCase()));
 				if (Object.keys(options?.headers ?? {}).some((key) => authKeys.has(key.toLowerCase()))) throw new Error("Authorization override forbidden");
-				const nativeModel = provider.getModels().find((model) => model.id === logicalModel.id && model.api === logicalModel.api);
-				if (!nativeModel) throw new Error("Native model unavailable");
-				const transport = { ...nativeModel, ...(auth.baseUrl ? { baseUrl: auth.baseUrl } : {}) };
 				const fetch = options?.fetch ?? globalThis.fetch;
-				const source = provider.streamSimple(transport, subscriptionHistory(normalizeContext(context), logicalModel, nativeId), {
-					...options, apiKey: auth.apiKey, headers: { ...options?.headers, ...auth.headers }, signal, maxRetries: 0,
-					fetch: (input, init) => {
-						check(); if (committed) throw new Error("Subscription requests do not retry after dispatch");
-						lifecycle?.beforeDispatch(subscriptionAdmissionScope(scope!)); committed = true; return fetch(input, init);
-					},
+				const dispatch = (input: RequestInfo | URL, init?: RequestInit) => {
+					check();
+					if (dispatchCount >= (autoMode ? 2 : 1)) throw new Error("Subscription requests do not retry after dispatch");
+					if (!committed) { lifecycle?.beforeDispatch(subscriptionAdmissionScope(scope!)); committed = true; }
+					dispatchCount++;
+					return fetch(input, init);
+				};
+				let nativeModel: Model<Api> | undefined;
+				let sessionToken: string | undefined;
+				if (autoMode) {
+					const { prompt, hasImage } = autoPrompt(normalizeContext(context));
+					if (!prompt.trim() && !hasImage) throw new Error("Copilot Auto needs text or image input.");
+					check();
+					const headers = Object.fromEntries(Object.entries(auth.headers ?? {}).filter(([, value]) => typeof value === "string")) as Record<string, string>;
+					const response = await dispatch(COPILOT_AUTO_URL, {
+						method: "POST",
+						headers: {
+							...logicalModel.headers,
+							...headers,
+							Accept: "application/json",
+							"Content-Type": "application/json",
+							"X-GitHub-Api-Version": "2026-08-01",
+							...(auth.apiKey ? { Authorization: `Bearer ${auth.apiKey}` } : {}),
+						},
+						body: JSON.stringify({ prompt, ...(hasImage ? { has_image: true } : {}) }),
+						signal,
+					});
+					if (!response.ok) throw new Error("Copilot Auto selection failed.");
+					const result: unknown = await response.json();
+					if (!isRecord(result) || typeof result.session_token !== "string" || !result.session_token || !isRecord(result.selected_model) || typeof result.selected_model.id !== "string" || !result.selected_model.id || result.selected_model.id === GITHUB_COPILOT_AUTO_MODEL_ID) {
+						throw new Error("Copilot Auto returned an invalid selection.");
+					}
+					const selectedId = result.selected_model.id;
+					sessionToken = result.session_token;
+					nativeModel = provider.getModels().find((model) => model.id === selectedId);
+					if (!nativeModel) throw new Error("Copilot Auto selected a model that this version cannot dispatch.");
+				} else {
+					nativeModel = provider.getModels().find((model) => model.id === logicalModel.id && model.api === logicalModel.api);
+					if (!nativeModel) throw new Error("Native model unavailable");
+				}
+				const transport = { ...nativeModel, ...(auth.baseUrl ? { baseUrl: auth.baseUrl } : {}) };
+				const historyModel = autoMode ? { ...transport, provider: logicalModel.provider } : logicalModel;
+				const level = autoMode && options?.reasoning !== undefined ? clampThinkingLevel(transport, options.reasoning) : options?.reasoning;
+				const source = provider.streamSimple(transport, subscriptionHistory(normalizeContext(context), historyModel, nativeId), {
+					...options,
+					apiKey: auth.apiKey,
+					headers: { ...options?.headers, ...auth.headers, ...(sessionToken ? { "Copilot-Session-Token": sessionToken } : {}) },
+					...(autoMode ? { reasoning: level === "off" ? undefined : level } : {}),
+					signal,
+					maxRetries: 0,
+					fetch: dispatch,
 					onPayload: async (raw, model) => {
 						const replacement = await options?.onPayload?.(raw, model); check();
 						if (replacement === undefined) {

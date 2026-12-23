@@ -3,6 +3,7 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 /** Native SDK IDs stay distinct from the app's persisted connection routes. */
 export type NativeSubscriptionProviderId = "github-copilot" | "xai";
 export type NativeSubscriptionLogicalId = "github-copilot-subscription" | "xai-subscription";
+export const GITHUB_COPILOT_AUTO_MODEL_ID = "auto";
 
 export const NATIVE_SUBSCRIPTIONS = [
 	{ providerId: "github-copilot", logicalId: "github-copilot-subscription", label: "GitHub Copilot" },

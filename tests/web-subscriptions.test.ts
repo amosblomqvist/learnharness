@@ -40,6 +40,8 @@ test("ordinary web restores configured sibling credentials, private runtime leas
 	await refreshConnectionCatalog();
 	assert(chat.chatGPTConnected()); assert(native.nativeSubscriptionConnected("github-copilot")); assert(native.nativeSubscriptionConnected("xai"));
 	assert.equal((await chat.chatGPTLease(chat.chatGPTScope(model.id), false)).accessToken, "fixture-chatgpt-access");
+	const copilotAuto = native.nativeSubscriptionModels().find((entry) => entry.provider === "github-copilot-subscription" && entry.id === "auto")!;
+	assert.equal((await native.subscriptionLease(native.subscriptionScope("github-copilot", copilotAuto.id), false)).apiKey, credentials("github-copilot").access);
 	const xaiModel = native.nativeSubscriptionModels().find((entry) => entry.provider === "xai-subscription")!;
 	assert.equal((await native.subscriptionLease(native.subscriptionScope("xai", xaiModel.id), false)).apiKey, "fixture-xai-access");
 	const response = await subscriptionControlsResponse(request());

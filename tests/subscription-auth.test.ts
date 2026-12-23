@@ -63,6 +63,44 @@ for (const id of ids) test(`${id}: independent default-ON file, restart, explici
 		assert.equal((await f.controller.status()).find((s: any) => s.providerId !== id).connected, false);
 	} finally { await f.cleanup(); }
 });
+test("Copilot Auto remains usable when OAuth does not return an available-model list", async () => {
+	const { availableModelIds: _availableModelIds, ...withoutAvailableModelIds } = credential("github-copilot");
+	const f = await fixture({ login: async () => withoutAvailableModelIds });
+	try {
+		await f.controller.login("github-copilot");
+		const snapshot = await f.controller.snapshot();
+		const models = snapshot.models["github-copilot"];
+		const auto = models.find((model: any) => model.id === "auto");
+		assert.ok(auto, "Auto is available without account model IDs");
+		assert.deepEqual(models.map((model: any) => model.id), ["auto"], "missing account model IDs do not expose the full native catalog");
+		const status = snapshot.statuses.find((entry: any) => entry.providerId === "github-copilot");
+		const scope: NativeSubscriptionScope = {
+			providerId: "github-copilot",
+			connectionId: status.connectionId,
+			epoch: status.epoch,
+			authorityRevision: status.authorityRevision,
+			selectedModelId: auto.id,
+		};
+		assert.equal((await f.controller.lease(scope, false)).auth.apiKey, withoutAvailableModelIds.access);
+	} finally { await f.cleanup(); }
+});
+test("Copilot Auto remains available when the account model list is empty", async () => {
+	const f = await fixture({ login: async () => ({ ...credential("github-copilot"), availableModelIds: [] }) });
+	try {
+		await f.controller.login("github-copilot");
+		const snapshot = await f.controller.snapshot();
+		assert.deepEqual(snapshot.models["github-copilot"].map((model: any) => model.id), ["auto"]);
+		const status = snapshot.statuses.find((entry: any) => entry.providerId === "github-copilot");
+		const scope: NativeSubscriptionScope = {
+			providerId: "github-copilot",
+			connectionId: status.connectionId,
+			epoch: status.epoch,
+			authorityRevision: status.authorityRevision,
+			selectedModelId: "auto",
+		};
+		assert.equal((await f.controller.lease(scope, false)).auth.apiKey, credential("github-copilot").access);
+	} finally { await f.cleanup(); }
+});
 test("parallel expired-token requests refresh once, preserve native extension metadata and durable rotation", async () => {
 	const release = deferred<OAuthCredential>();
 	const f = await fixture({ login: async (id) => credential(id, 0), refresh: () => release.promise });

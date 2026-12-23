@@ -23,6 +23,7 @@ const {
 } = await import("../src/server/model-catalog.ts");
 import type { EffectiveSlot } from "../src/core/settings-resolution.ts";
 import type { SettingsValidation } from "../src/server/model-catalog.ts";
+import { GITHUB_COPILOT_AUTO_MODEL_ID } from "../src/core/contracts/subscriptions.ts";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
 const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
@@ -148,6 +149,15 @@ describe("the model catalog projection", () => {
 		assert.ok(dto.cost);
 		assert.equal(dto.cost.input, raw.cost.input);
 		assert.equal(dto.contextWindow, raw.contextWindow);
+	});
+
+	it("does not report fixed pricing or limits for Copilot Auto", () => {
+		const base = piModels().getModels("github-copilot")[0]!;
+		const auto = toModelDto({ ...base, provider: "github-copilot-subscription", id: GITHUB_COPILOT_AUTO_MODEL_ID, name: "Auto", reasoning: true, input: ["text", "image"] });
+		assert.equal(auto.cost, null);
+		assert.equal(auto.contextWindow, null);
+		assert.equal(auto.maxTokens, null);
+		assert.deepEqual(auto.input, ["text", "image"]);
 	});
 
 	it("ships GPT-6.3 Astra in both openai-codex and openai bundled catalogs (pi-ai 1.10.0)", () => {

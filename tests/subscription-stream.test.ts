@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { normalizeContext, type Api, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { piModels, piEngineForSpec } from "../src/agent/models.ts";
-import { NATIVE_SUBSCRIPTIONS, type NativeSubscriptionSnapshot } from "../src/core/contracts/subscriptions.ts";
+import { GITHUB_COPILOT_AUTO_MODEL_ID, NATIVE_SUBSCRIPTIONS, type NativeSubscriptionSnapshot } from "../src/core/contracts/subscriptions.ts";
 import { refreshSubscriptionModels, nativeSubscriptionModels, subscriptionAbortController, subscriptionRequest } from "../src/agent/subscription-bridge.ts";
 import { subscriptionHistory } from "../src/agent/subscription-stream.ts";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
@@ -16,10 +16,14 @@ const marker = process.env.LH_DESKTOP_SERVER, secret = process.env.LH_DESKTOP_AP
 const xaiKey = process.env.XAI_API_KEY, copilotKey = process.env.COPILOT_GITHUB_TOKEN;
 let revision = 1, denied = false, sends = 0;
 const context = normalizeContext({ messages: [{ role: "user", content: "Offline fixture", timestamp: 0 }] });
+function copilotAutoModel(): Model<Api> {
+	const base = piModels().getModels("github-copilot").find((model) => model.api === "openai-responses")!;
+	return { ...base, id: GITHUB_COPILOT_AUTO_MODEL_ID, name: "Auto", reasoning: true, input: ["text", "image"] };
+}
 function snapshot(background = true): NativeSubscriptionSnapshot {
 	return {
 		statuses: NATIVE_SUBSCRIPTIONS.map((p) => ({ providerId: p.providerId, available: true, connected: true, pending: false, allowBackgroundUse: background, connectionId: `fixture-${p.providerId}`, epoch: 1, authorityRevision: 1, revision })),
-		models: Object.fromEntries(NATIVE_SUBSCRIPTIONS.map((p) => [p.providerId, piModels().getModels(p.providerId)])),
+		models: Object.fromEntries(NATIVE_SUBSCRIPTIONS.map((p) => [p.providerId, p.providerId === "github-copilot" ? [...piModels().getModels(p.providerId), copilotAutoModel()] : piModels().getModels(p.providerId)])),
 	};
 }
 const emit = (value: unknown) => (process.emit as (event: string, value: unknown) => boolean)("message", value);
@@ -43,6 +47,56 @@ test("logical subscription routes are separate catalog entries without rewriting
 		assert(nativeSubscriptionModels().some((m) => m.provider === p.logicalId));
 		assert(piModels().getModels(p.providerId).every((m) => m.provider === p.providerId));
 	}
+});
+test("Copilot Auto routes each request and dispatches the selected model with its session token", async () => {
+	const auto = nativeSubscriptionModels().find((model) => model.provider === "github-copilot-subscription" && model.id === GITHUB_COPILOT_AUTO_MODEL_ID)!;
+	const selected = piModels().getModels("github-copilot").find((model) => model.api === "openai-responses")!;
+	const engine = piEngineForSpec({ provider: auto.provider, id: auto.id }, false);
+	const requests: Request[] = [];
+	const result = await engine.streamFn(engine.model, context, {
+		fetch: async (input, init) => {
+			const request = new Request(input, init);
+			requests.push(request);
+			if (new URL(request.url).pathname === "/auto") {
+				assert.equal(request.headers.get("authorization"), "Bearer fixture-oauth-only");
+				assert.deepEqual(await request.clone().json(), { prompt: "Offline fixture" });
+				return Response.json({ session_token: "fixture-auto-session", expires_at: 1893456000, selected_model: { id: selected.id } });
+			}
+			return new Response('{"error":{"message":"private-fixture-provider-detail"}}', { status: 401, headers: { "content-type": "application/json" } });
+		},
+	}).result();
+	assert.equal(requests.length, 2);
+	assert.equal(requests[0]!.url, "https://api.githubcopilot.com/auto");
+	assert.equal(requests[0]!.headers.get("x-github-api-version"), "2026-08-01");
+	assert.equal(requests[1]!.headers.get("copilot-session-token"), "fixture-auto-session");
+	assert.equal(new URL(requests[1]!.url).origin, "https://api.business.githubcopilot.com");
+	assert.equal((await requests[1]!.clone().json() as { model: string }).model, selected.id);
+	assert.equal(result.model, selected.id);
+	assert.equal(result.provider, "github-copilot-subscription");
+	assert.equal(result.stopReason, "error");
+	assert(!result.errorMessage?.includes("private-fixture-provider-detail"));
+	assert(result.errorMessage?.includes("No API-key fallback"));
+});
+test("Copilot Auto tells the router when the latest user message includes an image", async () => {
+	const auto = nativeSubscriptionModels().find((model) => model.provider === "github-copilot-subscription" && model.id === GITHUB_COPILOT_AUTO_MODEL_ID)!;
+	const selected = piModels().getModels("github-copilot").find((model) => model.api === "openai-responses" && model.input.includes("image"))!;
+	const engine = piEngineForSpec({ provider: auto.provider, id: auto.id }, false);
+	const imageContext = normalizeContext({ messages: [{ role: "user", content: [{ type: "text", text: "Describe this." }, { type: "image", data: "fixture", mimeType: "image/png" }], timestamp: 0 }] });
+	const requests: Request[] = [];
+	const result = await engine.streamFn(engine.model, imageContext, {
+		fetch: async (input, init) => {
+			const request = new Request(input, init);
+			requests.push(request);
+			if (new URL(request.url).pathname === "/auto") {
+				assert.deepEqual(await request.clone().json(), { prompt: "Describe this.", has_image: true });
+				return Response.json({ session_token: "fixture-image-session", expires_at: 1893456000, selected_model: { id: selected.id } });
+			}
+			return new Response('{"error":{"message":"private-fixture-provider-detail"}}', { status: 401, headers: { "content-type": "application/json" } });
+		},
+	}).result();
+	assert.equal(requests.length, 2);
+	assert.equal(requests[1]!.headers.get("copilot-session-token"), "fixture-image-session");
+	assert.equal(result.model, selected.id);
 });
 for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport keeps native identity, account auth and selected model before dispatch`, async (t) => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-subscription-capture-"));
