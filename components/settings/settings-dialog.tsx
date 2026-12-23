@@ -268,9 +268,9 @@ export function SettingsDialogBody({
 	const selected = missingPlugin ? management : active;
 	const navSections: ({ id: SectionId; label: string } & ({ icon: LucideIcon } | { plugin: PluginInfo }))[] = [
 		...SECTIONS.map(section => ({ ...section, label: ({ keys: t("settings.providers"), agent: t("settings.agent"), appearance: t("settings.appearance"), graph: t("settings.graph"), keyboard: t("settings.keyboard"), general: t("settings.general") } as Record<string, string>)[section.id] ?? section.label })),
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
-		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: info.manifest?.name ?? info.id, plugin: info })),
+		{ id: "core-plugins", label: t("settings.corePlugins"), icon: PlugIcon },
+		{ id: "plugins", label: t("settings.communityPlugins"), icon: PuzzleIcon },
+		...enabledPlugins.map(({ info }) => ({ id: `plugin:${info.id}` as const, label: ({ flashcards: t("plugin.flashcards"), "session-notes": t("plugin.sessionNotes"), "coding-questions": t("plugin.codingQuestions"), "drawing-pad": t("plugin.drawingPad"), "rich-code-blocks": t("plugin.richCodeBlocks") } as Record<string, string>)[info.id] ?? info.manifest?.name ?? info.id, plugin: info })),
 	];
 
 	// A save may finish after its original dialog closes. Publish its
