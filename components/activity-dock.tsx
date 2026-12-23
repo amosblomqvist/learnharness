@@ -61,6 +61,7 @@ export interface FeedExtraction {
 	/** Unique row id (source id, or "src#i" for chunk jobs). */
 	id: string;
 	chatId: string;
+	sessionId?: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: string;
@@ -194,6 +195,8 @@ export interface ActivityBlob {
 	phase?: string;
 	title: string;
 	chatId?: string;
+	/** Only a verified session has an Open session link. */
+	sessionId?: string;
 	/** ms epoch — blobs order oldest-first and elapsed counts from it. */
 	startedAt: number;
 	/** Inferred USD cost (jobCost) — null renders "—". */
@@ -239,6 +242,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			jobKind: job.kind,
 			title: job.kind === "plugin" ? job.plugin?.label || job.plugin?.toolName || "Plugin worker" : job.title,
 			chatId: job.chatId,
+			sessionId: job.chatId,
 			startedAt: Date.parse(job.createdAt) || 0,
 			cost: job.costUsd ?? null,
 			context,
@@ -278,6 +282,7 @@ export function toBlobs(feed: ActivityFeed): ActivityBlob[] {
 			phase: run.phase,
 			title: run.title,
 			chatId: run.chatId,
+			sessionId: run.sessionId,
 			startedAt: run.startedAt,
 			cost: null, // extraction runs don't ride the money channel (v1)
 			context: null,
@@ -441,44 +446,48 @@ function ActivityBlobRow({
 		<div
 			data-testid={`activity-blob-${blob.process}`}
 			data-activity-id={blob.id}
-			className="relative rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent"
+			className="rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-accent"
 		>
-			<button
-				type="button"
-				onClick={onToggleDetail}
-				aria-expanded={detailOpen}
-				className="flex w-full items-center gap-2 pr-7 text-left"
-			>
-				<Icon className="size-3.5 shrink-0 text-muted-foreground" />
-				<span className="min-w-0 flex-1">
-					<span className="block truncate font-medium text-card-foreground">{blob.title}</span>
-					{blob.activity ? (
-						<span className="block truncate text-muted-foreground" title={blob.activity}>
-							{blob.activity}
+			<div className="relative">
+				<button
+					type="button"
+					onClick={onToggleDetail}
+					aria-expanded={detailOpen}
+					className="flex w-full items-center gap-2 pr-7 text-left"
+				>
+					<Icon className="size-3.5 shrink-0 text-muted-foreground" />
+					<span className="min-w-0 flex-1">
+						<span className="block truncate font-medium text-card-foreground" title={blob.title}>
+							{blob.title}
 						</span>
-					) : (
-						<span className="block truncate text-muted-foreground/80">{label}</span>
-					)}
-				</span>
-				<span className="flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
-					<span data-testid="activity-blob-cost">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
-					<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
-				</span>
-			</button>
-			{/* The explicit END always on the blob's face (SCOPE) — the popover
-			    is for DETAIL, not the control. A failed abort locks the button and
-			    says why; a succeeded one just makes the blob vanish on refresh. */}
-			<button
-				type="button"
-				data-testid="activity-abort"
-				onClick={onAbort}
-				disabled={abortState !== undefined}
-				title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
-				aria-label={`End ${label} in ${blob.title}`}
-				className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
-			>
-				<SquareIcon className="size-3" />
-			</button>
+						{blob.activity ? (
+							<span className="block truncate text-muted-foreground" title={blob.activity}>
+								{blob.activity}
+							</span>
+						) : (
+							<span className="block truncate text-muted-foreground/80">{label}</span>
+						)}
+					</span>
+					<span className="flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
+						<span data-testid="activity-blob-cost">{planCostLabel(blob.cost, subscriptionLabel(blob.model))}</span>
+						<span data-testid="activity-blob-elapsed">{formatElapsed(now - blob.startedAt)}</span>
+					</span>
+				</button>
+				{/* The explicit END always on the blob's face (SCOPE) — the popover
+				    is for DETAIL, not the control. A failed abort locks the button and
+				    says why; a succeeded one just makes the blob vanish on refresh. */}
+				<button
+					type="button"
+					data-testid="activity-abort"
+					onClick={onAbort}
+					disabled={abortState !== undefined}
+					title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
+					aria-label={`End ${label} in ${blob.title}`}
+					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+				>
+					<SquareIcon className="size-3" />
+				</button>
+			</div>
 
 			{detailOpen && (
 				<div
@@ -493,9 +502,6 @@ function ActivityBlobRow({
 						</span>
 					</div>
 					<div className="flex flex-col gap-1 text-muted-foreground">
-						<div className="truncate text-card-foreground" title={blob.title}>
-							{blob.title}
-						</div>
 						{blob.activity && <div className="break-words">{blob.activity}</div>}
 						<div className="flex justify-between gap-2">
 							<span>Cost</span>
@@ -523,8 +529,8 @@ function ActivityBlobRow({
 								<span className="tabular-nums text-card-foreground">{blob.steps}</span>
 							</div>
 						)}
-						{blob.chatId && (
-							<a href={`/chat/${blob.chatId}`} className="text-primary hover:underline">
+						{blob.sessionId && (
+							<a href={`/chat/${encodeURIComponent(blob.sessionId)}`} className="text-primary hover:underline">
 								Open session →
 							</a>
 						)}

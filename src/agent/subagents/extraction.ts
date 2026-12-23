@@ -13,6 +13,9 @@ import {
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
 import type { PiEngine } from "../models.ts";
+import { isSubscriptionProvider } from "../subscription-connections.ts";
+import { chatGPTStreamError } from "../chatgpt-stream.ts";
+import { nativeSubscriptionError } from "../subscription-stream.ts";
 import { runSubagent } from "./pi-run.ts";
 import type {
 	AuditVerdicts,
@@ -607,7 +610,6 @@ function runAuditor(
 		onStep,
 		neverSubmitted: "the auditor never submitted a review",
 		extraTools: tools,
-		maxTurns: 16,
 		prepareArguments: healStringifiedArrays,
 	});
 }
@@ -619,8 +621,8 @@ function runAuditor(
  *  2026-09-19) until wave 7 killed the embedder seam wholesale (this
  *  interlude) — birth-session clusters need no post-merge pass. The
  *  phases tell the truth about what the job is actually waiting on.
- *  Worker-request admission happens inside the model stream; the old
- *  extraction-wide "queued" phase is retained only for type compatibility.
+ *  Worker-request admission happens inside the model stream; "queued"
+ *  covers catalog preparation and the initial batch before model work.
  *  "waiting" (owner 2026-09-28): the serialized-audit gate — the job's
  *  audit+merge critical section is queued behind another job's; the
  *  extractor is done but the auditor may not start until the graph is
@@ -674,6 +676,102 @@ interface LhExtractionGlobal {
 	 *  process-wide. globalThis for the same module-instance reason as
 	 *  the run registries. */
 	__lhAuditLock?: { tail: Promise<void> };
+	/** Last sanitized chat extraction error per chatId (200 most recent writes).
+	 *  Kept separate from __lhExtractionRuns so registry test fixtures stay intact. */
+	__lhExtractionErrors?: Map<string, string>;
+}
+
+const MAX_EXTRACTION_ERRORS = 200;
+
+function extractionErrors(): Map<string, string> {
+	const g = globalThis as typeof globalThis & LhExtractionGlobal;
+	return (g.__lhExtractionErrors ??= new Map());
+}
+
+function setExtractionError(chatId: string, message: string): void {
+	const map = extractionErrors();
+	if (map.has(chatId)) map.delete(chatId);
+	map.set(chatId, message);
+	while (map.size > MAX_EXTRACTION_ERRORS) {
+		const oldest = map.keys().next().value;
+		if (oldest === undefined) break;
+		map.delete(oldest);
+	}
+}
+
+/** Last sanitized extraction failure recorded for a chat, or null when clear. */
+export function extractionError(chatId: string): string | null {
+	return extractionErrors().get(chatId) ?? null;
+}
+
+/** Clear any recorded extraction failure for a chat. */
+export function clearExtractionError(chatId: string): void {
+	extractionErrors().delete(chatId);
+}
+
+/** True while a chat extraction is starting (inFlight) or registered in the run table. */
+export function isChatExtractionRunning(chatId: string): boolean {
+	const r = runs();
+	if (r.inFlight.has(chatId)) return true;
+	for (const run of r.running.values()) {
+		if (run.kind === "chat" && run.chatId === chatId) return true;
+	}
+	return false;
+}
+
+/** A configured extraction stage could not resolve an executable engine
+ *  (e.g., catalog/provider unavailable). Always carries a sanitized message. */
+export class ExtractionStageUnavailableError extends Error {
+	constructor(
+		public readonly role: ModelRole,
+		public readonly provider: string | undefined,
+		options?: ErrorOptions,
+	) {
+		super(unavailableStageMessage(provider), options);
+		this.name = "ExtractionStageUnavailableError";
+	}
+}
+
+function unavailableStageMessage(provider: string | undefined): string {
+	if (provider === "chatgpt") return chatGPTStreamError("model catalog");
+	if (isSubscriptionProvider(provider)) return nativeSubscriptionError(provider!, "model catalog");
+	return "The selected extraction model is unavailable. Check your model settings.";
+}
+
+const EXTRACTION_ERROR_FALLBACK = "Extraction failed. Check the server logs for details.";
+
+/** Classify failures into fixed user-facing messages. Provider error text is
+ *  diagnostic input only, never part of the returned status. */
+export function formatExtractionError(err: unknown): string {
+	if (err instanceof ModelsNotConfiguredError) return err.envelope.error;
+	if (err instanceof ProviderKeyMissingError) return err.envelope.error;
+	if (err instanceof ExtractionStageUnavailableError) return err.message;
+	const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+	if (/background use (?:is off|disabled)/i.test(raw)) {
+		return "Extraction requires background use. Enable it for the selected connection in Providers.";
+	}
+	if (/never submitted findings/i.test(raw)) {
+		return "The extractor did not submit findings. Try running extraction again.";
+	}
+	if (/never submitted a review/i.test(raw)) {
+		return "The auditor did not submit a review. Try running extraction again.";
+	}
+	if (/(?:429|rate.?limit|quota|usage limit)/i.test(raw)) {
+		return "Extraction was rate-limited by the provider. Try again later.";
+	}
+	if (/(?:401|403|unauthorized|forbidden|authentication|invalid.?api.?key|expired|permission is missing|authorization could not be refreshed)/i.test(raw)) {
+		return "Extraction authentication failed. Check your provider credentials in Settings.";
+	}
+	if (/(?:timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|network|fetch failed)/i.test(raw)) {
+		return "Extraction failed due to a network or provider timeout. Try again.";
+	}
+	if (/(?:context.?length|maximum context|too many tokens)/i.test(raw)) {
+		return "Extraction exceeded the model's context limit. Try lowering the extraction chunk size.";
+	}
+	if (/(?:model.*not found|unknown model|catalog|unavailable)/i.test(raw)) {
+		return "The selected extraction model is unavailable. Check your model settings.";
+	}
+	return EXTRACTION_ERROR_FALLBACK;
 }
 
 /** THE RUN REGISTRIES live on globalThis, not module level — the
@@ -742,7 +840,21 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	 *  callers wire the live effective settings (extraction-UX redesign,
 	 *  2026-09-24). */
 	getChunkTokens?: () => number;
+	/** Configured provider id for a role (read without triggering catalog/engine
+	 *  resolution) so readiness checks validate configuration and provider keys
+	 *  BEFORE attempting engine construction. */
+	stageProvider?: (role: ModelRole) => string | undefined;
+	/** Optional async preflight hook (e.g., refreshing subscription model
+	 *  catalogs) run before readiness validation. */
+	prepareStages?: () => Promise<void> | undefined;
 }
+
+export type StartChatExtractionResult =
+	| { status: "started"; done: Promise<EmissionStats> }
+	| { status: "already_running" }
+	| { status: "nothing_uncovered" }
+	| { status: "cancelled" }
+	| { status: "not_found" };
 
 export interface NotesImportInput {
 	/** The source's file path — its identity (deterministic src id) AND its
@@ -767,14 +879,19 @@ export class NotesImportError extends Error {
 }
 
 export interface ExtractionPipeline {
+	/** Prepare, validate readiness, and register ONE chat extraction run
+	 *  before handing off batch execution asynchronously. */
+	startExtraction(chatId: string): Promise<StartChatExtractionResult>;
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
 	runExtraction(chatId: string): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
-	 *  same source identity (mappings dedupe by it). */
-	importNotes(input: NotesImportInput): Promise<EmissionStats>;
+	 *  same source identity (mappings dedupe by it). onAdmitted runs
+	 *  synchronously under source exclusion, after readiness checks and
+	 *  before source metadata or inference, for caller-owned placement. */
+	importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats>;
 }
 
 /** pi's per-step usage, flattened to the persisted CallUsage fields
@@ -808,10 +925,55 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	 *  and whether a configured stage's provider key is gone (provider-key
 	 *  interlude, 2026-09-25) — both refuse BEFORE any batch runs. */
 	function refuseIfStagesUnready(): void {
-		const stages: readonly [ModelRole, PiEngine | undefined][] = [
-			["extractor", stageEngine("extractor", deps.extractor)],
-			["auditor", stageEngine("auditor", deps.auditor)],
+		const roles: readonly [ModelRole, PiEngine | undefined][] = [
+			["extractor", deps.extractor],
+			["auditor", deps.auditor],
 		];
+		if (deps.stageProvider) {
+			// 1. Configuration check (direct test override wins over stageProvider).
+			const configured: [ModelRole, PiEngine | undefined, string | undefined][] = roles.map(
+				([role, override]) => [role, override, override ? override.model.provider : deps.stageProvider!(role)],
+			);
+			const missing = new Set<ModelSlotName>();
+			for (const [role, , provider] of configured) {
+				if (!provider) missing.add(ROLE_SLOT[role]);
+			}
+			if (missing.size > 0) {
+				console.info(`[extraction] refused — no model configured for: ${[...missing].join(", ")}`);
+				throw new ModelsNotConfiguredError([...missing]);
+			}
+			// 2. Key-presence check BEFORE engine/catalog resolution.
+			for (const [role, , provider] of configured) {
+				const refusal = deps.providerKeyMissing?.(provider!, ROLE_SLOT[role]);
+				if (refusal) {
+					console.info(`[extraction] refused — ${JSON.stringify(refusal)}`);
+					throw new ProviderKeyMissingError(refusal.provider, refusal.slots);
+				}
+			}
+			// 3. Engine/catalog resolution AFTER key presence, with sanitized failure.
+			for (const [role, override, provider] of configured) {
+				if (override) continue;
+				let resolved: PiEngine | undefined;
+				try {
+					resolved = stageEngine(role, undefined);
+				} catch (err) {
+					console.error(`[extraction] stage ${role} engine unavailable:`, err);
+					throw new ExtractionStageUnavailableError(role, provider, { cause: err });
+				}
+				if (!resolved) {
+					throw new ExtractionStageUnavailableError(role, provider);
+				}
+			}
+			return;
+		}
+		const stages: [ModelRole, PiEngine | undefined][] = roles.map(([role, override]) => {
+			try {
+				return [role, stageEngine(role, override)];
+			} catch (err) {
+				console.error(`[extraction] stage ${role} engine unavailable:`, err);
+				throw new ExtractionStageUnavailableError(role, undefined, { cause: err });
+			}
+		});
 		const missing = new Set<ModelSlotName>();
 		for (const [role, engine] of stages) if (!engine) missing.add(ROLE_SLOT[role]);
 		if (missing.size > 0) {
@@ -866,6 +1028,16 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	function finishExtraction(jobKey: string): void {
 		runningExtractions.delete(jobKey);
 		emit("activity-changed", {});
+	}
+
+	/** Remove every chat-kind registry row owned by chatId (both single-batch
+	 *  `chatId` and multi-batch `chatId#i` keys). */
+	function clearChatRunningEntries(chatId: string): void {
+		for (const [key, run] of runningExtractions.entries()) {
+			if (run.kind === "chat" && run.chatId === chatId) {
+				runningExtractions.delete(key);
+			}
+		}
 	}
 
 	/** Accumulate one billed step into the run's registry entry (live). */
@@ -1094,49 +1266,24 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		return stats;
 	}
 
-	async function runExtraction(chatId: string): Promise<EmissionStats> {
-		if (inFlight.has(chatId)) return { nodes: 0, chains: 0 };
-		inFlight.add(chatId);
-		const t0 = performance.now();
-		// COVERAGE (vision-extraction-coverage.md, 2026-09-15): extract ONLY
-		// what the per-chat coverage ledger doesn't already hold — never the
-		// whole session. Batches are token-budgeted runs of the oldest
-		// uncovered messages; each merged batch checkpoints its messages'
-		// coverage ATOMICALLY (inside the merger's step 4), so an abort or
-		// error below loses at most the in-flight batch — every earlier
-		// batch stays covered, the rest stays visibly uncovered.
+	async function executeChatBatches(params: {
+		chatId: string;
+		title: string | undefined;
+		covered: ReturnType<typeof coverageOf>;
+		failedOutputCalls: ReadonlySet<string>;
+		chunkTokens: number;
+		batches: ReturnType<typeof batchRuns>;
+		t0: number;
+	}): Promise<EmissionStats> {
+		const { chatId, title, covered, failedOutputCalls, chunkTokens, batches, t0 } = params;
 		try {
-			const record = chatStore.getChat(chatId);
-			if (!record) throw new Error(`Chat not found: ${chatId}`);
-			// BYOK per-need gate (owner, 2026-09-22) + key presence
-			// (2026-09-25): the write channel needs extractor + auditor
-			// engines AND their providers' keys; a refusal lands BEFORE any
-			// stage runs (typed — the trigger skips, routes surface 503).
-			refuseIfStagesUnready();
-			const covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
-			const failedOutputCalls = failedOutputCallIds(record.messages);
-			if (covered.uncovered.length === 0) {
-				console.info(`[extraction ${chatId}] nothing uncovered — no-op`);
-				return { nodes: 0, chains: 0 };
-			}
-			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
-			// The batcher's one rule (owner, Wave D): a tool-call message and
-			// its result message(s) are INSEPARABLE — one chunk, covered
-			// together, read together (core/coverage.ts batchRuns).
-			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
 					`${covered.uncoveredCount} messages, ${batches.length} batch(es) of ≤${chunkTokens} tok`,
 			);
-			// PER-CHUNK JOBS (owner, 2026-09-28), SERIALIZED PER SOURCE (owner,
-			// 2026-09-30 evening): every batch is its own job — registry row,
-			// because each batch's extractor continues the source's digest
-			// (everything the earlier batches merged). Cross-source runs stay
-			// parallel; individual worker requests share process-wide admission.
-			// Audits serialize through the separate consistency gate ("waiting").
-			// A batch that fails is ISOLATED
-			// (its messages stay uncovered — honestly re-runnable); its
-			// siblings keep merging.
+			// Per-source batches stay serial so each extractor sees the digest
+			// of earlier merges. Cross-source runs remain parallel. Isolated
+			// failures leave only their own batch uncovered.
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
@@ -1144,45 +1291,28 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					settled.push({
 						status: "fulfilled",
 						value: await runJob({ id: chatId, kind: "chat", part }, async (jobKey) => {
-							// The batch's source view: TEACHER PROSE ONLY (owner,
-							// 2026-09-28), each passage labeled with its ACTUAL message
-							// id (2026-10-13) — the view lines ARE the coverage
-							// fingerprints' messageViewLines ("TEACHER [id] text"), one
-							// shared seam.
+							// Same teacher-prose projection as coverage: exact message IDs
+							// from THIS batch are the only accepted session anchors.
 							const messages = batch.map((slot) => slot.message);
-							const view = proseView(messages, record.title, failedOutputCalls);
-							// The batch's teacher-prose ids — the ONLY anchors this
-							// job's submit may name (validateSessionAnchors at the
-							// submit seam refuses anything else: ids from other
-							// batches — even real ones of this chat — other chats,
-							// and non-prose messages).
+							const view = proseView(messages, title, failedOutputCalls);
 							const batchIds = new Set(
 								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
 							);
 							setPhase(jobKey, "extracting", "chat", undefined, part);
 							const findings = await extract(jobKey, chatId, view, batchIds);
-							// SERIALIZED AUDIT (owner, 2026-09-28): audit + merge are the
-							// graph-mutating critical section — one job at a time,
-							// process-wide, so the auditor explores the graph as it
-							// stands AFTER every earlier job's merge.
+							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
 								setPhase(jobKey, "auditing", "chat", undefined, part);
 								const auditResult = await audit(jobKey, chatId, findings);
 								setPhase(jobKey, "merging", "chat", undefined, part);
-								// SESSION-DELETION GUARD (wave 6): a chat deleted mid-run must never
-								// merge. The deletion route aborts this run first and runs its purge
-								// as one sync block; this closes the last window — a run that slipped
-								// past the wind-down finds the chat gone HERE and rides the existing
-								// abort path (info, not error): nothing merged, nothing checkpointed.
+								// Never merge for a session deleted during a run.
 								if (!chatStore.getChat(chatId)) {
 									const gone = new Error(`chat deleted mid-run: ${chatId}`);
 									gone.name = "AbortError";
 									throw gone;
 								}
-								// The batch's messages, snapshotted when the run computed
-								// coverage — if a message mutates mid-run (a quiz answer
-								// merges in), the stored fingerprint won't match its new
-								// one and it re-opens: honest by construction.
+								// Checkpoint the snapshotted messages. A later mutation changes
+								// the fingerprint and honestly makes the prose uncovered again.
 								const foldedAt = new Date().toISOString();
 								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
 									foldedAt,
@@ -1190,8 +1320,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 										.filter((slot) => slot.tokens > 0)
 										.map((slot) => ({ chatId, fp: slot.fp, tokens: slot.tokens, foldedAt })),
 								});
-								// The layout ledger evolves with the merge (sync — the
-								// next snapshot fetch must already reflect the new nodes).
 								settleGraphLayout(graphStore);
 								console.info(
 									`[extraction ${jobKey}] merged: ${batchStats.nodes} nodes, ${batchStats.chains ?? 0} chains`,
@@ -1202,30 +1330,122 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					});
 				} catch (err) {
 					settled.push({ status: "rejected", reason: err });
-					// A source-wide abort (user abort / session deletion)
-					// ends the WHOLE run: later batches would mint fresh,
-					// un-aborted jobs and hang — stop here. Isolated
-					// FAILURES keep going (siblings still merge).
+					// A source-wide abort must not mint any later un-aborted jobs.
 					if (err instanceof Error && err.name === "AbortError") break;
 				}
 			}
 			const stats = aggregateJobs(chatId, settled);
+			const nonAbortFailures = settled.filter(
+				(r): r is PromiseRejectedResult =>
+					r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
+			);
+			if (nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
+				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
+				const summary =
+					settled.some((r) => r.status === "fulfilled")
+						? `Partial extraction: ${nonAbortFailures.length} of ${batches.length} batches failed. ${reasonText}`
+						: reasonText;
+				setExtractionError(chatId, summary);
+			}
 			console.info(
 				`[extraction ${chatId}] merged: ${stats.nodes} nodes, ${stats.chains ?? 0} chains ` +
 					`(${Math.round(performance.now() - t0)}ms total, ${batches.length} batch job(s))`,
 			);
 			return stats;
 		} catch (err) {
-			// Pre-fan-out failures only (stage gate, coverage read): aborts
-			// and job-level failures are absorbed at the fan-out site, per
-			// job — merged batches stay covered, partial usage persists per
-			// job, the aggregate returns what actually merged.
+			if (!(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
+				setExtractionError(chatId, formatExtractionError(err));
+			}
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
 		} finally {
 			inFlight.delete(chatId);
-			finishExtraction(chatId); // done or failed — no longer running
+			clearChatRunningEntries(chatId);
+			emit("activity-changed", {});
 		}
+	}
+
+	async function startExtraction(chatId: string): Promise<StartChatExtractionResult> {
+		if (inFlight.has(chatId)) return { status: "already_running" };
+		inFlight.add(chatId);
+		const t0 = performance.now();
+		let handedOff = false;
+		let preparing: RunningExtraction | undefined;
+		try {
+			let record = chatStore.getChat(chatId);
+			if (!record) return { status: "not_found" };
+			clearExtractionError(chatId);
+			let covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+			if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
+
+			// Catalog hydration can await the provider connection. Hold source
+			// exclusion and expose a cancellable queued row throughout that wait,
+			// so existing abort and deletion guards see the same activity.
+			const preparation = deps.prepareStages?.();
+			if (preparation) {
+				setPhase(chatId, "queued", "chat");
+				preparing = runningExtractions.get(chatId)!;
+				await preparation;
+				// The transcript/coverage may have changed during the await.
+				record = chatStore.getChat(chatId);
+				if (!record) return { status: "not_found" };
+				if (preparing.controller.signal.aborted) return { status: "cancelled" };
+				covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+				if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
+			}
+			refuseIfStagesUnready();
+			const failedOutputCalls = failedOutputCallIds(record.messages);
+			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
+			const batches = batchRuns(covered.slots, covered.uncovered, chunkTokens);
+			if (batches.length === 0) return { status: "nothing_uncovered" };
+
+			// The preflight row becomes the first actual batch, retaining its
+			// controller and start time. No separate job or usage record for prep.
+			const firstPart = batches.length > 1 ? { i: 1, n: batches.length } : undefined;
+			const firstJobKey = firstPart ? `${chatId}#1` : chatId;
+			if (preparing && firstJobKey !== chatId) {
+				runningExtractions.delete(chatId);
+				runningExtractions.set(firstJobKey, preparing);
+			}
+			setPhase(firstJobKey, "queued", "chat", undefined, firstPart);
+			handedOff = true;
+			const done = executeChatBatches({
+				chatId,
+				title: record.title,
+				covered,
+				failedOutputCalls,
+				chunkTokens,
+				batches,
+				t0,
+			});
+			return { status: "started", done };
+		} catch (err) {
+			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
+			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
+				if (chatStore.getChat(chatId)) {
+					setExtractionError(chatId, formatExtractionError(err));
+				}
+				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+			}
+			throw err;
+		} finally {
+			if (!handedOff) {
+				inFlight.delete(chatId);
+				clearChatRunningEntries(chatId);
+				emit("activity-changed", {});
+			}
+		}
+	}
+
+	async function runExtraction(chatId: string): Promise<EmissionStats> {
+		const started = await startExtraction(chatId);
+		if (started.status === "not_found") {
+			const err = new Error(`Chat not found: ${chatId}`);
+			console.error(`[extraction ${chatId}] pipeline failed:`, err);
+			throw err;
+		}
+		if (started.status !== "started") return { nodes: 0, chains: 0 };
+		return await started.done;
 	}
 
 	// ── the notes front door (format-agnostic: raw text in, same graph out) ──
@@ -1303,10 +1523,6 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 		const mergedStats: EmissionStats = { nodes: 0, chains: 0 };
 		try {
-			// BYOK per-need gate (owner, 2026-09-22) + key presence
-			// (2026-09-25): same refusal as the chat front door — no
-			// extractor/auditor engines, or a stage key gone, no run.
-			refuseIfStagesUnready();
 			// CHUNKED like the chat path (owner, 2026-09-28): each chunk is a
 			// standalone extract → audit → merge, so no single call carries a
 			// whole large file. Abort mid-run keeps earlier chunks merged
@@ -1327,6 +1543,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			const settled: PromiseSettledResult<EmissionStats>[] = [];
 			for (const [chunkIndex, chunk] of chunks.entries()) {
 				const part = chunks.length > 1 ? { i: chunkIndex + 1, n: chunks.length } : undefined;
+				// The preparation row becomes the first real chunk, retaining
+				// its controller/start time without a separate usage record.
+				if (chunkIndex === 0 && part) {
+					const preparing = runningExtractions.get(id);
+					if (preparing) {
+						runningExtractions.delete(id);
+						runningExtractions.set(`${id}#1`, preparing);
+					}
+				}
 				// Keep the actual signal after runJob tears down its registry row:
 				// usage persistence can throw and mask the body's AbortError.
 				let chunkSignal: AbortSignal | undefined;
@@ -1401,19 +1626,40 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });
-		} finally {
-			finishExtraction(id); // done or failed — no longer running
 		}
 	}
 
 	/** Every explicit import processes the whole file. Identity, source digest,
 	 * auditor and usage history remain source-scoped; this is not exactly-once. */
-	async function importNotes(input: NotesImportInput): Promise<EmissionStats> {
+	async function importNotes(input: NotesImportInput, onAdmitted?: () => void): Promise<EmissionStats> {
 		const id = `src_${crypto.createHash("sha256").update(input.filePath).digest("hex").slice(0, 12)}`;
-		// Acquire BEFORE source upsert: overlapping contents must not alter metadata.
+		// Acquire BEFORE placement and source upsert: overlapping contents must not alter metadata.
 		if (inFlight.has(id)) throw new NotesImportError("busy", { nodes: 0, chains: 0 }, "This file is already being imported. Try again when it finishes.");
 		inFlight.add(id);
 		try {
+			// Catalog preparation is part of the SAME source exclusion, before
+			// readiness or placement. Advertise its queued row so graph/source
+			// deletion and the activity abort route see an import even when its
+			// source record does not yet exist. Cancellation is write-free.
+			let preparing: RunningExtraction | undefined;
+			try {
+				const preparation = deps.prepareStages?.();
+				if (preparation) {
+					setPhase(id, "queued", "notes", input.filePath);
+					preparing = runningExtractions.get(id)!;
+					await preparation;
+				}
+			} catch (err) {
+				if (!preparing?.controller.signal.aborted) {
+					throw new NotesImportError("failed", { nodes: 0, chains: 0 }, formatExtractionError(err), { cause: err });
+				}
+			}
+			if (preparing?.controller.signal.aborted) {
+				throw new NotesImportError("aborted", { nodes: 0, chains: 0 }, "Notes import cancelled before admission.");
+			}
+			// Both readiness refusals and busy refusals precede persistent writes.
+			refuseIfStagesUnready();
+			onAdmitted?.();
 			const importedAt = new Date().toISOString();
 			graphStore.upsertSource({ id, filePath: input.filePath, importedAt });
 			return await runNotesExtraction({ id, ...input, importedAt });
@@ -1422,9 +1668,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			throw new NotesImportError("failed", { nodes: 0, chains: 0 }, err instanceof Error ? err.message : String(err), { cause: err });
 		} finally {
 			inFlight.delete(id);
+			finishExtraction(id); // includes unadmitted preparation and empty files
 		}
 	}
 
-	return { runExtraction, importNotes };
+	return { startExtraction, runExtraction, importNotes };
 }
 

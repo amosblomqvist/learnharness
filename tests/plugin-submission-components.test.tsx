@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { SubmittedImages } from "../components/submitted-images.tsx";
-import { ThinkingBlock } from "../components/thinking-block.tsx";
+import { readingThinkingEntry, ThinkingBlock } from "../components/thinking-block.tsx";
 import { ThinkingCard } from "../components/practice-cards.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { ChatSessionComposer, enterAction } from "../components/composer.tsx";
@@ -26,15 +26,17 @@ test("submitted images use explicit bytes, prose-sized previews, and no extra to
 });
 
 test("image-only practice thinking, question thinking, reading and answer containers remain visible at full pixel opacity", () => {
-	const thinking = renderToStaticMarkup(<ThinkingBlock text="" images={[image]} defaultOpen />);
+	const thinking = renderToStaticMarkup(<ThinkingBlock text="" images={[image]} />);
 	assert.match(thinking, /Submitted image/); assert.doesNotMatch(thinking, /text-foreground\/50[^>]*><[^>]*img/);
 	assert.match(renderToStaticMarkup(<ThinkingCard data={{ text: "", problemCallId: "problem", images: [image] }} />), /Submitted image/);
+	const reading = renderToStaticMarkup(readingThinkingEntry("question", undefined, [image])?.node);
+	assert.match(reading, /reading-thinking-block/);
+	assert.equal((reading.match(/alt="Submitted image"/g) ?? []).length, 1);
 	const html = renderToStaticMarkup(<AnsweredCard answer={{ ...answer, images: { answer: [image], thinking: [image], readingThinking: [image] } }} />);
-	assert.match(html, /reading-thinking-block/); assert.match(html, /your-thinking/);
-	// Answer and reading are open initially; question thinking retains its native collapse policy.
+	assert.doesNotMatch(html, /reading-thinking-block/); assert.match(html, /your-thinking/);
 	assert.equal((html.match(/alt="Submitted image"/g) ?? []).length, 2);
-	assert.match(renderToStaticMarkup(<ThinkingBlock text="drawing.png" defaultOpen />), /drawing.png/);
-	assert.doesNotMatch(renderToStaticMarkup(<ThinkingBlock text="drawing.png" defaultOpen />), /<img/);
+	assert.match(renderToStaticMarkup(<ThinkingBlock text="drawing.png" />), /drawing.png/);
+	assert.doesNotMatch(renderToStaticMarkup(<ThinkingBlock text="drawing.png" />), /<img/);
 });
 
 test("pending image input makes an empty between-problems composer send rather than Next", () => {

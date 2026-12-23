@@ -5,6 +5,8 @@ import { afterEach, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { PluginQuestionAnswered } from "../components/plugin-question-slots.tsx";
+import { readingThinkingEntry } from "../components/thinking-block.tsx";
+import { renderTranscriptFlow, type TranscriptEntry } from "../components/transcript-flow.tsx";
 import { readPluginQuestionAnswer, type PluginQuestionAnswer, type PluginQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import type { QuestionRendererRegistration } from "../components/plugin-manager.ts";
 
@@ -25,8 +27,13 @@ function savedAnswer(channels: Partial<PluginQuestionAnswer> = {}): PluginQuesti
 	assert.deepEqual(answer, persisted, "saved channels remain lossless before presentation");
 	return answer;
 }
+function transcript(answer: PluginQuestionAnswer, registration?: QuestionRendererRegistration, posed = snapshot) {
+	const reading = readingThinkingEntry("question", answer.readingThinking, answer.images?.readingThinking);
+	const card: TranscriptEntry = { key: "question", kind: "block", node: <PluginQuestionAnswered snapshot={posed} answer={answer} chatId="chat" registration={registration} /> };
+	return renderTranscriptFlow([{ key: "assistant", entries: reading ? [reading, card] : [card] }]);
+}
 function ssr(answer: PluginQuestionAnswer) {
-	return parseHTML(`<html><body>${renderToStaticMarkup(<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId="chat" />)}</body></html>`).document;
+	return parseHTML(`<html><body>${renderToStaticMarkup(transcript(answer))}</body></html>`).document;
 }
 const image = (data: string) => ({ type: "image" as const, mimeType: "image/png", data: Buffer.from(data).toString("base64") });
 const imageSrc = (value: ReturnType<typeof image>) => `data:${value.mimeType};base64,${value.data}`;
@@ -49,14 +56,12 @@ async function mount(answer: PluginQuestionAnswer, registration?: QuestionRender
 			else delete (globalThis as Record<string, unknown>)[key];
 		} }
 	};
-	await act(async () => { root.render(<PluginQuestionAnswered snapshot={posed} answer={answer} chatId="chat" registration={registration} />); });
+	await act(async () => { root.render(transcript(answer, registration, posed)); });
 	return dom.document;
 }
-async function expandAnswer(document: Document) {
+function assertAnswerExpanded(document: Document) {
 	const trigger = document.querySelector<HTMLButtonElement>('[data-testid="your-thinking-trigger"]')!;
-	assert.ok(trigger); assert.equal(trigger.getAttribute("aria-expanded"), "false");
-	await act(async () => { trigger.click(); });
-	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+	assert.ok(trigger); assert.equal(trigger.getAttribute("aria-expanded"), "true", "answer thinking starts at the factory-expanded Your thinking setting");
 }
 
 test("saved reading thinking is above the actual answered card; answer thinking is a native in-card row", () => {
@@ -67,12 +72,14 @@ test("saved reading thinking is above the actual answered card; answer thinking 
 	const reading = document.querySelector('[data-testid="reading-thinking-block"]')!;
 	const thinking = document.querySelector('[data-testid="your-thinking"]')!;
 	assert.ok(card); assert.ok(reading); assert.ok(thinking);
-	assert.equal(reading.nextElementSibling, card, "reading is before the host card, not merely before a plugin subtree");
+	const seam = reading.nextElementSibling;
+	assert.ok(seam && seam.classList.contains("lh-transcript-space-change"), "the transcript spaces learner-to-card as a change of kind");
+	assert.equal(seam.nextElementSibling, card, "reading is before the host card, not merely before a plugin subtree");
 	assert.equal(card.contains(reading), false); assert.equal(card.contains(thinking), true);
 	assert.equal(reading.querySelector("button")?.textContent, "YOUR THINKING");
 	assert.equal(thinking.querySelector("button")?.textContent, "YOUR THINKING");
 	assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
-	assert.equal(thinking.querySelector("button")?.getAttribute("aria-expanded"), "false");
+	assert.equal(thinking.querySelector("button")?.getAttribute("aria-expanded"), "true");
 	assert.ok(reading.classList.contains("bg-card"));
 	assert.equal(thinking.classList.contains("bg-card"), false, "inCard rows add no second background band");
 	assert.equal(reading.querySelector(".whitespace-pre-wrap")?.textContent, answer.readingThinking);
@@ -91,7 +98,7 @@ for (const value of [undefined, "", "  "]) test(`defined channel presence is aut
 	else {
 		assert.ok(reading); assert.ok(thinking);
 		assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
-		await expandAnswer(document);
+		assertAnswerExpanded(document);
 		assert.equal(reading.querySelector(".whitespace-pre-wrap")?.textContent ?? "", value);
 		assert.equal(thinking.querySelector(".whitespace-pre-wrap")?.textContent ?? "", value);
 	}
@@ -101,7 +108,7 @@ for (const value of [undefined, "", "  "]) test(`defined channel presence is aut
 test("nonblank thinking preserves leading/trailing whitespace and line breaks in both native rows", async () => {
 	const answer = savedAnswer({ readingThinking: " \n reading  \n", thinking: "  answer\n  thought \n" });
 	const document = await mount(answer);
-	await expandAnswer(document);
+	assertAnswerExpanded(document);
 	assert.equal(document.querySelector('[data-testid="reading-thinking-block"] .whitespace-pre-wrap')?.textContent, answer.readingThinking);
 	assert.equal(document.querySelector('[data-testid="your-thinking"] .whitespace-pre-wrap')?.textContent, answer.thinking);
 });
@@ -113,8 +120,7 @@ for (const imageOnly of [false, true]) test(`${imageOnly ? "image-only" : "text 
 	const document = await mount(answer);
 	assert.equal(document.querySelectorAll('[data-testid="reading-thinking-block"]').length, 1);
 	assert.equal(document.querySelectorAll('[data-testid="your-thinking"]').length, 1);
-	assert.equal(document.querySelectorAll('[data-testid="your-thinking"] img').length, 0, "answer thinking keeps the existing closed default");
-	await expandAnswer(document);
+	assertAnswerExpanded(document);
 	for (const [testId, channel] of [["reading-thinking-block", "readingThinking"], ["your-thinking", "thinking"]] as const) {
 		const row = document.querySelector(`[data-testid="${testId}"]`)!;
 		assert.deepEqual(Array.from(row.querySelectorAll("img"), img => img.getAttribute("src")), images[channel].map(imageSrc));
@@ -156,7 +162,7 @@ test("custom answered code owns only its slot; native thinking and images remain
 	assert.equal(slot.querySelector('[data-testid="your-thinking"]'), null);
 	assert.equal(slot.querySelector("img"), null);
 	for (const key of ["thinking", "readingThinking", "images"]) assert.equal(contextKeys.includes(key), false, `${key} is host-owned, not plugin answered-slot context`);
-	await expandAnswer(document);
+	assertAnswerExpanded(document);
 	assert.equal(document.querySelectorAll("img").length, 2);
 	slot.replaceChildren();
 	assert.match(document.querySelector('[data-testid="reading-thinking-block"]')?.textContent ?? "", /host reading/);
@@ -200,7 +206,7 @@ test("historical answered renderer never receives unexpected v1 grading", async 
 	assert.deepEqual(persisted.grading, { result: "stray" });
 });
 
-test("SourcePart delegates thinking once and preserves answer images outside the host card", () => {
+test("SourcePart leaves reading thinking to the transcript and preserves answer images outside the host card", () => {
 	// The direct component tests above exercise rendering and expansion. This
 	// structural boundary assertion avoids importing the private plugin runtime
 	// merely to prove Part does not add a second image-only ThinkingBlock.
@@ -210,4 +216,34 @@ test("SourcePart delegates thinking once and preserves answer images outside the
 	assert.doesNotMatch(source, /\bThinkingBlock\b|answer\.images\?\.(?:readingThinking|thinking)/);
 	assert.match(source, /<PluginQuestionAnswered\b[^>]*\/>\s*<SubmittedImages images=\{answer\.images\?\.answer\}\s*\/>/);
 	assert.equal((source.match(/<SubmittedImages\b/g) ?? []).length, 1);
+});
+
+test("plugin question dismissals use the saved prompt and never expose plugin payload or render an answer", async () => {
+	const { PluginQuestionPart } = await import("../components/plugin-question-part.tsx");
+	const posed = { ...snapshot, input: { ...snapshot.input, question: "Saved **public** question" } };
+	const part = { type: "tool-code", state: "output-available" as const, pluginQuestion: { status: "posed" as const, snapshot: posed },
+		output: { kind: "plugin-question-cancelled", occurrence: posed.occurrence, questionId: posed.questionId, reason: "dismissed" } };
+	const render = (part: React.ComponentProps<typeof PluginQuestionPart>["part"]) => renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" />);
+	const html = render(part);
+	const card = parseHTML(html).document.querySelector('details[data-testid="dismissed-question-card"]')!;
+	assert.equal(card.hasAttribute("open"), false);
+	assert.equal(card.querySelector("summary")?.textContent, "CodeDismissed");
+	assert.equal(card.querySelector("strong")?.textContent, "public");
+	assert.doesNotMatch(html, /PRIVATE_REFERENCE|plugin-question-answered|your-thinking/);
+	const cancelled = render({ ...part, output: { ...part.output, reason: "incompatible" } });
+	assert.match(cancelled, /Question unavailable/);
+	assert.doesNotMatch(cancelled, /dismissed-question-card|PRIVATE_REFERENCE/);
+	const unreadable = render({ ...part, pluginQuestion: { status: "unreadable" }, input: { question: "RAW PRIVATE ARGUMENT" } });
+	assert.match(unreadable, /dismissed-question-card/);
+	assert.match(unreadable, /Question text unavailable/);
+	assert.doesNotMatch(unreadable, /RAW PRIVATE ARGUMENT/);
+});
+
+test("a pending plugin question shown in the dock leaves no \"Preparing question…\" line in the transcript", async () => {
+	const { PluginQuestionPart } = await import("../components/plugin-question-part.tsx");
+	const part = { type: "tool-code", toolCallId: "call", sourceMessageId: "assistant", sourceContentIndex: 0, state: "input-available" as const, pluginQuestion: { status: "posed" as const, snapshot } };
+	assert.equal(renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" shownInDock />), "", "the dock shows the question; the transcript says nothing");
+	assert.match(renderToStaticMarkup(<PluginQuestionPart part={part} chatId="chat" shownInDock={false} />), /Preparing question…/, "until the dock shows it");
+	const answered = { ...part, state: "output-available" as const, output: savedAnswer() };
+	assert.doesNotMatch(renderToStaticMarkup(<PluginQuestionPart part={answered} chatId="chat" shownInDock={false} />), /Preparing question/);
 });

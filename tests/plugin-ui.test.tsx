@@ -455,7 +455,7 @@ describe("controlled plugin UI", () => {
 		] }} />);
 		assert.match(html, /role="switch"/); assert.match(html, /aria-checked="true"/);
 		assert.match(html, /type="number"[^>]*min="1"[^>]*max="10"/);
-		assert.match(html, /<select/); assert.match(html, /type="range" aria-label="Size"/);
+		assert.match(html, /aria-haspopup="menu"/); assert.doesNotMatch(html, /<select/); assert.match(html, /type="range" aria-label="Size"/);
 		assert.equal((html.match(/>Size</g) ?? []).length, 1, "the schema slider has only one visible label");
 	});
 
