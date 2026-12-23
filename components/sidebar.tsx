@@ -285,15 +285,15 @@ function SessionStatus({ busy }: { busy: boolean }) {
  *  in any locale and it sorts (owner, typography round 5; the old
  *  M/D/YYYY was the US convention. A user-locale setting can come later
  *  — trivial, a format function swap). Pure — exported for tests. */
-export function timeAgo(iso: string, now = new Date()): string {
+export function timeAgo(iso: string, now = new Date(), locale: "en" | "ru" = "en"): string {
 	const ms = now.getTime() - new Date(iso).getTime();
-	if (ms < 60_000) return "just now";
+	if (ms < 60_000) return locale === "ru" ? "только что" : "just now";
 	const min = Math.floor(ms / 60_000);
-	if (min < 60) return `${min}m ago`;
+	if (min < 60) return locale === "ru" ? `${min} мин назад` : `${min}m ago`;
 	const h = Math.floor(min / 60);
-	if (h < 24) return `${h}h ago`;
+	if (h < 24) return locale === "ru" ? `${h} ч назад` : `${h}h ago`;
 	const d = Math.floor(h / 24);
-	if (d < 7) return `${d}d ago`;
+	if (d < 7) return locale === "ru" ? `${d} дн назад` : `${d}d ago`;
 	const date = new Date(iso);
 	const mm = String(date.getMonth() + 1).padStart(2, "0");
 	const dd = String(date.getDate()).padStart(2, "0");
@@ -305,14 +305,14 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  typography round 5): it informed no decision — clutter. messageCount
  *  still rides the API payload, so this is a one-line flip back if it's
  *  ever wanted. */
-function sessionMeta(chat: ChatListItem): string {
-	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
-	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
+function sessionMeta(chat: ChatListItem, locale: "en" | "ru" = "en"): string {
+	if (chat.compacting) return `${locale === "ru" ? "Сжатие контекста" : "Compacting context"} · ${timeAgo(chat.updatedAt, new Date(), locale)}`;
+	if (chat.pendingQuestion) return `${locale === "ru" ? "Ожидание ответа" : "Waiting for input"} · ${timeAgo(chat.updatedAt, new Date(), locale)}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
-		return `Problem waiting · ${timeAgo(chat.updatedAt)}`;
+		return `${locale === "ru" ? "Ожидание задачи" : "Problem waiting"} · ${timeAgo(chat.updatedAt, new Date(), locale)}`;
 	}
-	if (chat.busy) return "Working…";
-	return timeAgo(chat.updatedAt);
+	if (chat.busy) return locale === "ru" ? "Выполняется…" : "Working…";
+	return timeAgo(chat.updatedAt, new Date(), locale);
 }
 
 /**
@@ -328,9 +328,11 @@ export function SessionRow({
 	onContextMenu,
 	depth = 0,
 	compact = false,
+	locale = "en",
 }: {
 	chat: ChatListItem;
 	compact?: boolean;
+	locale?: "en" | "ru";
 	active: boolean;
 	onOpen: () => void;
 	/** Folder depth in the sidebar tree (0 = unfiled). */
@@ -359,7 +361,7 @@ export function SessionRow({
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
+				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, locale)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
@@ -432,7 +434,7 @@ export type SessionKindFilter = "teach" | "all" | "practice";
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
 function SessionsSidebar() {
-	const { t } = useI18n();
+	const { t, locale } = useI18n();
 	const { appearance: { compactSessionList } } = useAppearance();
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
@@ -788,6 +790,7 @@ function SessionsSidebar() {
 					) : (
 						<SessionRow
 							chat={c}
+							locale={locale}
 							depth={depth}
 							compact={compactSessionList}
 							active={pathname === `/chat/${c.id}`}
