@@ -39,22 +39,53 @@ export function activate(ctx) {
   for (const capability of ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu']) {
     if (typeof ctx.ui?.[capability] !== 'function') throw new Error(`Flashcards requires a newer LearnHarness host with ctx.ui.${capability}. Please update LearnHarness.`);
   }
-  let snapshot = null, refreshing = null, refreshAgain = false;
+  let snapshot = null, refreshing = null, refreshAgain = false, issued = 0, acknowledged = 0, resyncSeq = 0, appliedResyncSeq = 0;
   const observers = new Set(), registrations = [];
-  const publish = value => {
-    if (!value || ctx.signal.aborted || (snapshot && value.revision < snapshot.revision)) return;
+  const publish = (value, authoritative = false) => {
+    if (!value || ctx.signal.aborted) return;
+    if (!authoritative && snapshot && value.revision < snapshot.revision) return;
     snapshot = value; for (const observer of observers) observer(value);
   };
+  const commit = (value, ticket) => {
+    if (!value || ctx.signal.aborted || ticket < acknowledged) return;
+    acknowledged = ticket;
+    publish(value, true);
+  };
   const report = error => { for (const observer of observers) observer(null, message(error)); };
-  const refresh = () => {
-    if (!observers.size || ctx.signal.aborted) return Promise.resolve();
+  const refresh = ({ resync = false } = {}) => {
+    if (ctx.signal.aborted) return Promise.resolve();
+    if (resync) {
+      resyncSeq++;
+      if (!observers.size) { snapshot = null; return Promise.resolve(); }
+    }
+    if (!observers.size) return Promise.resolve();
     if (refreshing) { refreshAgain = true; return refreshing; }
     refreshing = (async () => {
       do {
         refreshAgain = false;
-        try { const state = await ctx.call('get-state'); if (observers.size) publish(state); }
-        catch (error) { if (observers.size) report(error); }
-      } while (refreshAgain && observers.size && !ctx.signal.aborted);
+        const targetResync = resyncSeq;
+        const isResync = targetResync > appliedResyncSeq;
+        const ticket = isResync ? ++issued : 0;
+        const ackAtStart = acknowledged;
+        try {
+          const state = await ctx.call('get-state');
+          if (!observers.size || ctx.signal.aborted) break;
+          if (isResync) {
+            appliedResyncSeq = Math.max(appliedResyncSeq, targetResync);
+            if (!state || ticket < acknowledged) continue;
+            acknowledged = ticket;
+            publish(state, true);
+          } else {
+            if (acknowledged !== ackAtStart) continue;
+            publish(state, false);
+          }
+        }
+        catch (error) {
+          if (!observers.size || ctx.signal.aborted) break;
+          if (isResync) appliedResyncSeq = Math.max(appliedResyncSeq, targetResync);
+          report(error);
+        }
+      } while ((refreshAgain || resyncSeq > appliedResyncSeq) && observers.size && !ctx.signal.aborted);
     })().finally(() => { refreshing = null; });
     return refreshing;
   };
@@ -81,9 +112,10 @@ export function activate(ctx) {
     return widget(ctx.ui.mountMarkdown(slot, { text: text || '' }, { signal }), signal);
   }
   async function mutate(operation, input, signal) {
+    const ticket = ++issued;
     const value = await ctx.call(operation, input);
     if (signal.aborted) return false;
-    publish(value); return true;
+    commit(value, ticket); return true;
   }
   function field(parent, label, value, type = 'text') {
     const wrapper = el('label', 'fc-field'), input = el(type === 'textarea' ? 'textarea' : 'input', 'fc-input');
@@ -121,9 +153,10 @@ export function activate(ctx) {
       root.append(el('p', 'fc-muted fc-file-name', generationSummary(preflight.name, preflight.estimatedTokens)));
       for (const notice of notices) root.append(el('p', 'fc-muted', notice));
       button(actions, 'Start', run(async () => {
+        const ticket = ++issued;
         const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId });
         if (ds.aborted) return;
-        publish(state); close(); onStarted(state);
+        commit(state, ticket); close(); onStarted(state);
       }), ds, { variant: 'default' });
     });
   }
@@ -139,12 +172,13 @@ export function activate(ctx) {
       const name = proposition ? null : field(root, 'Name', '');
       const { question, answer } = cueFields(root);
       button(actions, 'Save', run(async () => {
+        const ticket = ++issued;
         const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
           ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
           question: question.value, answer: answer.value, requestId,
         });
         if (ds.aborted) return;
-        publish(created.state); close(); onCreated(created);
+        commit(created.state, ticket); close(); onCreated(created);
       }), ds, { variant: 'default' });
     });
   }
@@ -232,7 +266,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh({ resync: true }); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
@@ -313,9 +347,10 @@ export function activate(ctx) {
         const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
         if (signal.aborted) return;
         if (preflight.existingSourceId) {
+          const ticket = ++issued;
           const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
           if (signal.aborted) return;
-          publish(opened.state); revealDeck(opened.deckId);
+          commit(opened.state, ticket); revealDeck(opened.deckId);
         } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId));
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
       finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
@@ -363,7 +398,12 @@ export function activate(ctx) {
     const followingCheap = settings => !overrideDraft && !settings.modelOverride && settings.thinkingOverride == null;
     const showError = cause => { if (!signal.aborted) error.textContent = message(cause); };
     const save = async patch => {
-      try { const state = await ctx.call('save-settings', patch); if (signal.aborted) return; error.textContent = ''; publish(state); rows?.update({ rows: settingsRows(snapshot.settings) }); updateModels(snapshot.settings); }
+      try {
+        const ticket = ++issued;
+        const state = await ctx.call('save-settings', patch);
+        if (signal.aborted) return;
+        error.textContent = ''; commit(state, ticket); rows?.update({ rows: settingsRows(snapshot.settings) }); updateModels(snapshot.settings);
+      }
       catch (cause) { showError(cause); throw cause; }
     };
     const settingsRows = settings => {
@@ -423,7 +463,7 @@ export function activate(ctx) {
   registrations.push(ctx.placeAction({ id: 'open-sidebar', actionId: 'open', location: 'sidebar' }));
   registrations.push(ctx.registerSettings(mountSettings));
   registrations.push(ctx.onNotification(event => { if ((!event.pluginId || event.pluginId === ctx.manifest.id) && ['changed', 'batch-changed'].includes(event.topic)) void refresh(); }));
-  registrations.push(ctx.onResync(() => { void refresh(); }));
+  registrations.push(ctx.onResync(() => { void refresh({ resync: true }); }));
   registrations.push(ctx.onAppEvent(event => { if (['sources-changed', 'activity-changed', 'chats-changed'].includes(event.type)) void refresh(); }));
   const dispose = () => { for (const unregister of registrations.splice(0).reverse()) unregister(); observers.clear(); };
   ctx.cleanup(dispose); return dispose;

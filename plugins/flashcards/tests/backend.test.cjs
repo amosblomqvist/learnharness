@@ -1213,3 +1213,26 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
 });
+
+test('external disk replacement refreshes state and invalidates stale review tickets and preflights', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'Local cue'));
+  await h.call('create-deck', { name: 'Extra local' });
+  const { ticket } = await h.call('next-review');
+  const plan = await h.call('preflight', { propositionIds: ['p1'] });
+  const before = h.disk();
+
+  // Overwrite flashcards.json externally with the same revision and different content.
+  const synced = structuredClone(before);
+  synced.decks = synced.decks.filter(d => d.name !== 'Extra local');
+  synced.decks.push({ id: 'synced-deck', name: 'From other device', propositionIds: [], newLimit: 10 });
+  synced.propositions.p1.cues[0].question = 'Synced cue';
+  fs.writeFileSync(path.join(h.directory, 'flashcards.json'), JSON.stringify(synced));
+
+  const state = h.state();
+  assert.equal(state.decks.some(d => d.name === 'From other device'), true);
+  assert.equal(state.decks.some(d => d.name === 'Extra local'), false);
+  assert.equal(state.propositions[0].cues[0].question, 'Synced cue');
+  await assert.rejects(h.call('reveal-review', { ticketId: ticket.id }), /expired/);
+  await assert.rejects(h.call('start-generation', { preflightId: plan.id, requestId: randomUUID() }), /expired/);
+});

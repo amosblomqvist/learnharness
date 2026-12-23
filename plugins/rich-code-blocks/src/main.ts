@@ -10,18 +10,32 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   const subscriptions: (() => void)[] = [];
   let disposed = false;
   let resync: Promise<void> = Promise.resolve();
+  let issued = 0, acknowledged = 0, notificationSeq = 0;
   const rows = (settings: Settings): PluginSettingsSchema["rows"] => FAMILIES.map(family => ({
     key: family, type: "toggle" as const, label: LABELS[family], value: settings[family],
     async onChange(enabled: boolean) {
+      const ticket = ++issued, notifAtStart = notificationSeq;
       const accepted = await ctx.call("set-family", { family, enabled });
-      if (!disposed && !ctx.signal.aborted) apply(accepted);
+      apply(accepted, "authoritative", { ticket, notifAtStart });
     },
   }));
-  function apply(value: unknown): void {
+  function apply(
+    value: unknown,
+    mode: "notification" | "authoritative",
+    meta?: { ticket: number; notifAtStart: number },
+  ): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);
-    if (current && next.revision <= current.revision) return;
     const familiesChanged = !current || FAMILIES.some(family => current![family] !== next[family]);
+    if (mode === "notification") {
+      if (current && next.revision <= current.revision) return;
+      notificationSeq++;
+    } else {
+      if (!meta || meta.ticket < acknowledged) return;
+      if (meta.notifAtStart !== notificationSeq && current && next.revision <= current.revision) return;
+      acknowledged = meta.ticket;
+      if (current && next.revision === current.revision && !familiesChanged) return;
+    }
     current = next;
     for (const family of FAMILIES) {
       const unregister = renderers.get(family);
@@ -39,7 +53,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     // A reconnect needs a fresh read after any older in-flight snapshot, not a
     // join to a read captured before notifications were lost. No standing polling.
     const task = resync.catch(() => {}).then(async () => {
-      if (!disposed && !ctx.signal.aborted) apply(await ctx.call("get-settings"));
+      if (disposed || ctx.signal.aborted) return;
+      const ticket = ++issued, notifAtStart = notificationSeq;
+      const snapshot = await ctx.call("get-settings");
+      apply(snapshot, "authoritative", { ticket, notifAtStart });
     });
     resync = task;
     return task;
@@ -53,7 +70,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   };
   ctx.cleanup(dispose);
   subscriptions.push(ctx.onNotification(event => {
-    if (event.topic === "settings-changed") apply(event.data);
+    if (event.topic === "settings-changed") apply(event.data, "notification");
   }));
   subscriptions.push(ctx.onResync(() => {
     void refresh().catch(error => { if (!disposed) console.error("Rich code blocks settings resync failed; retaining the last accepted settings.", error); });

@@ -66,3 +66,42 @@ test("a reconnect during an earlier snapshot gets its own fresh read; disable fe
   late.calls[0]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, chemicalStructures: true }); const dispose = await pending;
   assert.equal(late.renderers.size, 0); assert.equal(late.schema, undefined); dispose();
 });
+
+test("clean reconnect adopts lower or equal synced revisions and updates renderers and settings", async () => {
+  const host = fixture(); const activation = host.activate(); await flush();
+  host.calls[0]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 4, chemicalStructures: true, technicalDiagrams: true });
+  const dispose = await activation;
+  assert.deepEqual([...host.renderers.keys()], ["smiles", "tikz"]);
+
+  // Lower revision from another device replaces renderers cleanly.
+  host.reconnect(); await flush();
+  host.calls[1]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, musicalNotation: true }); await flush();
+  assert.deepEqual([...host.renderers.keys()], ["abc"]);
+  assert.deepEqual(host.schema!.rows.map(row => [row.key, row.value]), [["chemicalStructures", false], ["musicalNotation", true], ["technicalDiagrams", false]]);
+
+  // Same revision with different enabled families also updates cleanly.
+  host.reconnect(); await flush();
+  host.calls[2]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, technicalDiagrams: true }); await flush();
+  assert.deepEqual([...host.renderers.keys()], ["tikz"]);
+
+  // An in-flight toggle overtaken by an authoritative reconnect cannot roll back the reconnected state.
+  const staleSave = host.schema!.rows[0]!.onChange(true as never);
+  host.reconnect(); await flush();
+  host.calls[4]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 1, musicalNotation: true }); await flush();
+  assert.deepEqual([...host.renderers.keys()], ["abc"]);
+  host.calls[3]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 5, chemicalStructures: true, technicalDiagrams: true });
+  await staleSave; await flush();
+  assert.deepEqual([...host.renderers.keys()], ["abc"]);
+
+  // Overlapping local toggles both apply even when toggle A's SSE notification arrives before toggle B returns.
+  const toggleA = host.schema!.rows[0]!.onChange(true as never);
+  const toggleB = host.schema!.rows[2]!.onChange(true as never);
+  host.publish({ ...DEFAULT_SETTINGS, revision: 2, musicalNotation: true, chemicalStructures: true });
+  host.calls[6]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 3, musicalNotation: true, chemicalStructures: true, technicalDiagrams: true });
+  await toggleB; await flush();
+  assert.deepEqual([...host.renderers.keys()].sort(), ["abc", "smiles", "tikz"]);
+  host.calls[5]!.result.resolve({ ...DEFAULT_SETTINGS, revision: 2, musicalNotation: true, chemicalStructures: true });
+  await toggleA; await flush();
+  assert.deepEqual([...host.renderers.keys()].sort(), ["abc", "smiles", "tikz"]);
+  dispose();
+});

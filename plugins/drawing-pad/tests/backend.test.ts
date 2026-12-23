@@ -183,3 +183,35 @@ it("cleanup is idempotent and captured operations refuse after disable", () => {
     assert.equal(f.handlers.size, 0); assert.throws(() => operation(undefined), /disabled/);
   } finally { f.close(); }
 });
+it("external disk changes, lower revisions, deletions, and corruption are read fresh on read and write", () => {
+  const f = fixture(); try {
+    f.start();
+    f.call("set-ink-color", { darkInkColor: "#111111" });
+    f.call("set-ink-color", { lightInkColor: "#222222" });
+    assert.equal((f.call("get-settings") as { revision: number }).revision, 2);
+    const file = path.join(f.directory, "settings.json");
+
+    // External replacement with a lower revision is visible immediately and preserved across writes.
+    const synced = { revision: 1, darkInkColor: "#abcdef", lightInkColor: "#fedcba", imageScale: 75 };
+    fs.writeFileSync(file, JSON.stringify(synced) + "\n");
+    assert.deepEqual(f.call("get-settings"), synced);
+    const merged = f.call("set-ink-color", { darkInkColor: "#334455" });
+    assert.deepEqual(merged, { revision: 2, darkInkColor: "#334455", lightInkColor: "#fedcba", imageScale: 75 });
+
+    // External replacement with the same revision is also picked up.
+    const sameRev = { revision: 2, darkInkColor: "#667788", lightInkColor: "#99aabb", imageScale: 40 };
+    fs.writeFileSync(file, JSON.stringify(sameRev) + "\n");
+    assert.deepEqual(f.call("get-settings"), sameRev);
+
+    // External deletion resets to defaults without rewriting disk.
+    fs.unlinkSync(file);
+    assert.deepEqual(f.call("get-settings"), { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 });
+    assert.equal(fs.existsSync(file), false);
+
+    // External malformed JSON fails closed without overwriting disk.
+    fs.writeFileSync(file, "{broken");
+    assert.throws(() => f.call("get-settings"));
+    assert.throws(() => f.call("set-ink-color", { darkInkColor: "#abcdef" }));
+    assert.equal(fs.readFileSync(file, "utf8"), "{broken");
+  } finally { f.close(); }
+});
