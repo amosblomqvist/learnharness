@@ -1035,6 +1035,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.evaluate(() => document.fonts.ready.then(() => undefined));
 				const selectors = ['[data-slot="collapsible-trigger"]', '[data-tool="read"] > summary', '[data-testid="your-thinking-trigger"]', '[data-testid="research-complete-badge"] > summary', '[data-testid="probe-done-card"] > summary', '[data-testid="dismissed-question-card"] > summary']
 					.map(selector => `${columnSelector} ${selector}`);
+				// The keep-alive host renders the transcript after hydration.
+				await page.waitForSelector(selectors[1]);
 				assert.match(await page.$eval(selectors[1], node => node.textContent), /inline-argument\.txt/);
 				assert.doesNotMatch(await page.$eval(selectors[3], node => node.textContent), /view brief|hide brief/);
 				const typography = await page.evaluate(selectors => selectors.map(selector => {
@@ -1265,6 +1267,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await request(base, "/api/settings/appearance", "PUT", { proseFontSize, theme, expandByDefault: { userThinking: true } });
 					await page.setViewport({ width, height: 1100 });
 					assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+					// The keep-alive host renders the transcript after hydration.
+					await page.waitForSelector('[data-testid="reading-thinking-block"]');
 					await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
 					const rows = await page.evaluate(async () => {
 						await document.fonts.ready;
