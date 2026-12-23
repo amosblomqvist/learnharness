@@ -2,6 +2,8 @@ import {
 	clampThinkingLevel,
 	createModels,
 	getSupportedThinkingLevels,
+	isModelType,
+	type AnyModel,
 	type Api,
 	type CacheRetention,
 	type Model,
@@ -68,18 +70,31 @@ export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Mode
 	catalogGlobal[CATALOG_KEY] = models;
 }
 
+/** Cached because every getModel() call goes through getModels(). */
 function withCatalogOverlay(provider: Provider): Provider {
+	const merge = <T extends AnyModel>(read: () => readonly T[]) => {
+		let source: readonly Model<Api>[] | undefined;
+		let merged: readonly (T | Model<Api>)[] = [];
+		return (): readonly (T | Model<Api>)[] => {
+			const overlay = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			if (!overlay?.length) return read();
+			if (overlay !== source) {
+				const rows = new Map(overlay.map((model) => [model.id, model]));
+				const base = read().map((model) => {
+					const row = isModelType(model, "chat") ? rows.get(model.id) : undefined;
+					if (row) rows.delete(model.id);
+					return row ?? model;
+				});
+				merged = [...base, ...rows.values()];
+				source = overlay;
+			}
+			return merged;
+		};
+	};
 	return {
 		...provider,
-		getModels: () => {
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
-		},
-		getAllModels: () => {
-			const base = provider.getAllModels?.() ?? provider.getModels();
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
-			return extra?.length ? [...base, ...extra] : base;
-		},
+		getModels: merge(() => provider.getModels()),
+		getAllModels: merge(() => provider.getAllModels?.() ?? provider.getModels()),
 	};
 }
 
