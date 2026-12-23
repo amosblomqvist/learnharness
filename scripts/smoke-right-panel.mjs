@@ -85,9 +85,9 @@ export function activate(ctx) {
 		{ id: "u", role: "user", content: "Synthetic question", timestamp: 1 },
 		{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "toolUse", timestamp: 2, content: [{ type: "toolCall", id: "probe_panel", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "One plus one is two." } }] },
 	] }));
-	// Dedicated cramped-session fixtures carry a real completed plan tool
-	// turn as well as phase/action chrome (the earlier native tests retain
-	// their original, minimal transcript).
+	// Dedicated cramped-session fixtures carry a completed plan tool turn
+	// to exercise the header controls. The earlier native tests retain
+	// their original, minimal transcript.
 	const planNodes = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'].map((title, i) => ({ id: `node${i}`, title }));
 	const plan = { nodes: planNodes, edges: planNodes.slice(1).map((node, i) => ({ from: planNodes[i].id, to: node.id })), version: 1 };
 	for (const id of ['chat_panel_teach', 'chat_panel_practice', 'chat_panel_question']) {

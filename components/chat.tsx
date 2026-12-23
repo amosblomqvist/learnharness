@@ -2130,7 +2130,7 @@ export function Chat({
 				    separates the left sidebar — same width, same color (owner, r5).
 				    h-15 (60px), not py-2: the toggle (a size-9 icon button) renders
 				    only while the sidebar is CLOSED — an auto-height row would
-				    collapse when it disappears and slide the title + chip up.
+				    collapse when it disappears and shift the header contents up.
 				    60px is an ALIGNMENT, not just a size: it equals the sidebar's
 				    LH wordmark band, so the header's border-b continues that
 				    band's bottom edge as one line across the app (owner, round 6). */}
@@ -2143,9 +2143,9 @@ export function Chat({
 					drag={!renaming}
 					onMouseDown={(e) => {
 						// Escape hitbox: any mousedown outside the input itself blurs
-						// it, running the existing onBlur commit path. The input is
-						// shrink-to-fit (field-sizing), so the rest of the bar is
-						// this spacer + inert chips — all click-to-exit (owner ask).
+						// it, running the existing onBlur commit path. The input
+						// shrinks to fit; clicking anywhere else in the bar exits
+						// rename mode (owner ask).
 						if (renaming && e.target !== titleInputRef.current) titleInputRef.current?.blur();
 					}}
 				>
