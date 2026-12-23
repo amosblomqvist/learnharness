@@ -16,12 +16,13 @@
  * "no running turn" sees durable record truth. Failed settlement also
  * retains its small notice before unregistering, so late attachments do
  * not mistake an unsaved reply for success. The per-chat
- * 409 guard means a chatId can hold at most one handle, and beginTurn's
- * 30-minute TTL bounds the pathological never-settling case the same way
- * it does for the liveness map: if onFinish never fires, the stale entry
- * is overwritten by the next turn's registration (Map.set) and garbage
- * collected — no unbounded leak beyond the same pathology turn-liveness
- * already accepts.
+ * 409 guard means a chatId can hold at most one handle. Private preparation
+ * registers one stable outer handle before awaiting its callback, then
+ * delegates to the real teacher without replacing that registry entry.
+ * Preparation cannot expire while executing; once handed off, beginTurn's
+ * ordinary 30-minute teacher TTL bounds the pathological never-settling
+ * case. A later accepted turn overwrites the stale handle (Map.set), and
+ * owner-fenced cleanup cannot unregister that successor.
  *
  * App-quit mid-turn (the process dying with an un-persisted turn) is the
  * SAME residual as before the wave: the registry is memory-only, the
@@ -30,9 +31,16 @@
 
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
 
+export interface NativeSettlementFailure {
+	messageId: string;
+	errorMessage: string;
+	/** Only a still-dangling pose loses answer authority. */
+	pose: boolean;
+}
+
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
-	__lhTurnFailures?: Map<string, string>;
+	__lhTurnFailures?: Map<string, { errorText?: string; native?: readonly NativeSettlementFailure[]; foregroundRequired?: true }>;
 }
 
 function runs(): Map<string, PiTurnHandle> {
@@ -40,23 +48,54 @@ function runs(): Map<string, PiTurnHandle> {
 	return (g.__lhTurnRuns ??= new Map<string, PiTurnHandle>());
 }
 
-/** One small, transient notice per failed session. Never stores messages.
- * Cleared on the next accepted begin, session deletion, or process exit. */
-function failures(): Map<string, string> {
+/** Transient notice and wake eligibility per failed session. Never stores messages.
+ * Notices clear on begin; a wake pause clears only at explicit handoff.
+ * Session deletion and process exit clear both. */
+function failures(): NonNullable<LhTurnRunsGlobal["__lhTurnFailures"]> {
 	const g = globalThis as typeof globalThis & LhTurnRunsGlobal;
-	return (g.__lhTurnFailures ??= new Map<string, string>());
+	return (g.__lhTurnFailures ??= new Map());
 }
 
-export function rememberTurnFailure(chatId: string, errorText: string): void {
-	failures().set(chatId, errorText);
+export function rememberTurnFailure(chatId: string, errorText: string, native?: readonly NativeSettlementFailure[]): void {
+	const entries = failures();
+	entries.set(chatId, { ...entries.get(chatId), errorText, native });
+}
+
+/** A local lesson replay refusal already has its own streamed/saved error.
+ * Park idle wakes without projecting a second error to the learner. */
+export function requireForegroundTurn(chatId: string): void {
+	const entries = failures();
+	entries.set(chatId, { ...entries.get(chatId), foregroundRequired: true });
+}
+
+export function turnRequiresForeground(chatId: string): boolean {
+	return failures().get(chatId)?.foregroundRequired === true;
 }
 
 export function turnFailure(chatId: string): string | undefined {
-	return failures().get(chatId);
+	return failures().get(chatId)?.errorText;
+}
+
+export function nativeTurnFailure(chatId: string): readonly NativeSettlementFailure[] | undefined {
+	return failures().get(chatId)?.native;
 }
 
 export function clearTurnFailure(chatId: string): void {
 	failures().delete(chatId);
+}
+
+/** Reserving a turn clears the old notice, but preparation or saving can fail. */
+export function clearTurnFailureNotice(chatId: string): void {
+	if (turnRequiresForeground(chatId)) failures().set(chatId, { foregroundRequired: true });
+	else clearTurnFailure(chatId);
+}
+
+export function clearForegroundTurnRequirement(chatId: string): void {
+	const entries = failures();
+	const entry = entries.get(chatId);
+	if (!entry?.foregroundRequired) return;
+	if (entry.errorText === undefined && entry.native === undefined) entries.delete(chatId);
+	else delete entry.foregroundRequired;
 }
 
 /** Register the chat's running turn (chat-handler, right after the turn
@@ -65,8 +104,10 @@ export function registerTurn(chatId: string, handle: PiTurnHandle): void {
 	runs().set(chatId, handle);
 }
 
-/** Unregister at settle — chat-handler's onFinish, LAST (after endTurn). */
-export function unregisterTurn(chatId: string): void {
+/** Unregister at settle — LAST (after endTurn). Preparation passes its
+ * stable outer handle as a fence; ordinary callers retain the default. */
+export function unregisterTurn(chatId: string, ownerHandle?: PiTurnHandle): void {
+	if (ownerHandle && runs().get(chatId) !== ownerHandle) return;
 	runs().delete(chatId);
 }
 

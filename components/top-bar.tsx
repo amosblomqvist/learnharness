@@ -19,13 +19,15 @@
  *   non-natives (spans/divs with onClick).
  * - select-none — dragging never highlights the title.
  * - SidebarToggle FIRST — the sidebar reopen when closed, with its
- *   Electron traffic-light gutter (lh-closed-toggle).
+ *   Electron traffic-light gutter (lh-closed-toggle). Host knowledge
+ *   pickers omit the action and reserve only the overlapping native gutter.
  * - border-b border-border px-3, gap-3 rhythm.
  *
  * The consumer brings the title (font-title text-3xl tracking-tight) and
  * any right-side controls. THE TITLE LAW (owner round 11, 2026-10-05):
- * the serif title ALWAYS names a session — chrome-less creation surfaces
- * (home, both /chat/new drafts) and the chain table render NO title.
+ * the serif title names a session or a registered plugin view (plugin UI
+ * ruling, 2026-11-01); chrome-less creation surfaces (home, both /chat/new
+ * drafts) and the chain table render NO title.
  * `drag={false}` is the one escape hatch —
  * chat's rename mode (app-region:drag would eat the mousedown that
  * exits the input; owner ask).
@@ -38,25 +40,75 @@
  * no-drag column killed drag over the counts/search/close area).
  */
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { SidebarToggle } from "@/components/sidebar";
 
 export function TopBar({
 	drag = true,
 	onMouseDown,
 	children,
+	sidebarToggle = true,
+	companionReveal,
 }: {
 	drag?: boolean;
 	onMouseDown?: React.MouseEventHandler<HTMLElement>;
 	children?: ReactNode;
+	/** Picker/companion chrome: native clearance without another sidebar toggle. */
+	sidebarToggle?: boolean;
+	/** Optional host reveal, kept reachable ahead of overflowing main controls. */
+	companionReveal?: ReactNode;
 }) {
+	const header = useRef<HTMLElement>(null);
+	const flow = useRef<HTMLDivElement>(null);
+	const hasCompanionReveal = !!companionReveal;
+	useLayoutEffect(() => {
+		if (!header.current) return;
+		const element = header.current;
+		const rail = flow.current;
+		let previousLeft: number | undefined, previousRight: number | undefined;
+		const measure = () => {
+			// Only an actually scrollable rail needs a native no-drag island.
+			// Ordinary-width blank chrome remains a window drag strip.
+			if (rail) rail.toggleAttribute("data-top-bar-overflow", rail.clientWidth > 0 && rail.scrollWidth > rail.clientWidth);
+			const { left, right } = element.getBoundingClientRect();
+			if (left === previousLeft && right === previousRight) return;
+			previousLeft = left; previousRight = right;
+			element.style.setProperty("--lh-header-left", `${left}px`);
+			element.style.setProperty("--lh-header-right", `${right}px`);
+		};
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+		observer?.observe(element);
+		const observedChildren = new Set<Element>();
+		const observeRailChildren = () => {
+			if (!rail || !observer) return;
+			for (const child of observedChildren) if (child.parentElement !== rail) { observer.unobserve?.(child); observedChildren.delete(child); }
+			for (const child of rail.children) if (!observedChildren.has(child)) { observer.observe(child); observedChildren.add(child); }
+		};
+		if (rail) observer?.observe(rail);
+		observeRailChildren();
+		const Mutation = element.ownerDocument.defaultView?.MutationObserver;
+		const mutations = rail && Mutation ? new Mutation(() => { observeRailChildren(); measure(); }) : null;
+		if (rail) mutations?.observe(rail, { childList: true });
+		window.addEventListener("resize", measure);
+		window.addEventListener("scroll", measure, true);
+		const offZoom = window.lh?.onZoom?.(measure);
+		return () => {
+			observer?.disconnect(); mutations?.disconnect(); offZoom?.();
+			window.removeEventListener("resize", measure);
+			window.removeEventListener("scroll", measure, true);
+		};
+	}, [sidebarToggle, hasCompanionReveal]);
 	return (
 		<header
+			ref={header}
 			onMouseDown={onMouseDown}
-			className={`${drag ? "lh-drag " : ""}lh-wco-gutter flex h-15 select-none items-center gap-3 border-b border-border px-3`}
+			className={`${drag ? "lh-drag " : ""}${sidebarToggle ? "" : "lh-native-window-clearance "}lh-wco-gutter flex h-15 shrink-0 select-none items-center gap-3 border-b border-border px-3${companionReveal ? " w-full min-w-0 max-w-full" : ""}`}
 		>
-			<SidebarToggle />
-			{children}
+			{companionReveal ? <>
+				<div ref={flow} data-top-bar-flow="" className="contents">{sidebarToggle && <SidebarToggle />}{children}</div>
+				{companionReveal}
+			</> : <>{sidebarToggle && <SidebarToggle />}{children}</>}
 		</header>
 	);
 }

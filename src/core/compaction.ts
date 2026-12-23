@@ -33,13 +33,16 @@
  * model can continue mid-thought.
  */
 
+import { citationsToReadableText } from "./citations.ts";
 import type { PlanTree } from "./contracts/plan.ts";
 import { derivePlanStatusesLh, derivedNodeStatus } from "./contracts/plan.ts";
 import { COMPACTED_HISTORY_HEADER } from "./contracts/chat.ts";
 import type { LhMessage, LhMarkerMessage } from "./native-messages.ts";
 import { newMessageId } from "./native-messages.ts";
+import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
+import { antigravityContextUsed } from "./context-usage.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { AssistantMessage, ToolResultMessage, SystemMessage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Model, ToolResultMessage, SystemMessage } from "@earendil-works/pi-ai";
 
 // ─── constants (the tunables, owner-approved) ────────────────────────────────
 
@@ -82,21 +85,38 @@ export function calculateContextTokens(usage: {
  * assistants, content text plus a fixed image allowance for other roles. NEVER JSON.stringify of the
  * whole message — record scaffolding (ids, usage, responseId, app-side
  * details, escaped quotes/backslashes) inflates ~3x (measured on the
- * 2026-10-05 relational-databases incident: 84k estimated vs ~30k real). */
-export function estimateMessageTokens(message: LhMessage | AgentMessage): number {
+ * 2026-10-05 relational-databases incident: 84k estimated vs ~30k real).
+ * Supplying a model opts into the same-model Responses output-usage floor;
+ * omitting it preserves the original heuristic. */
+export function estimateMessageTokens(message: LhMessage | AgentMessage, model?: Model<Api>): number {
 	const content: unknown = (message as { content?: unknown }).content;
 	let chars = 0;
 	if ((message as { role?: string }).role === "assistant") {
+		let hasSignedThinking = false;
 		for (const block of (Array.isArray(content) ? content : []) as Array<{
 			type: string;
 			text?: string;
 			thinking?: string;
+			thinkingSignature?: string;
 			name?: string;
 			arguments?: unknown;
 		}>) {
 			if (block.type === "text") chars += block.text?.length ?? 0;
-			else if (block.type === "thinking") chars += block.thinking?.length ?? 0;
-			else if (block.type === "toolCall") chars += (block.name?.length ?? 0) + JSON.stringify(block.arguments ?? {}).length;
+			else if (block.type === "thinking") {
+				chars += block.thinking?.length ?? 0;
+				hasSignedThinking ||= typeof block.thinkingSignature === "string" && block.thinkingSignature.length > 0;
+			} else if (block.type === "toolCall") chars += (block.name?.length ?? 0) + JSON.stringify(block.arguments ?? {}).length;
+		}
+		const assistant = message as AssistantMessage;
+		const output = assistant.usage?.output;
+		// Same-model Responses replay includes opaque reasoning. Charge the response's
+		// output once, not its ciphertext length or its context-wide input/total usage.
+		// ponytail: output usage is a replay-size proxy; exact sizing needs provider counts.
+		if (model?.api === "openai-responses" && assistant.api === model.api &&
+			assistant.provider === model.provider && assistant.model === model.id && hasSignedThinking &&
+			assistant.stopReason !== "error" && assistant.stopReason !== "aborted" &&
+			typeof output === "number" && Number.isSafeInteger(output) && output > 0) {
+			return Math.max(Math.ceil(chars / 4), output);
 		}
 	} else {
 		chars += textCharsOfContent(content);
@@ -134,17 +154,26 @@ function textCharsOfContent(content: unknown): number {
  * null. */
 export function lastAssistantUsageIndex(
 	messages: readonly (LhMessage | AgentMessage)[],
+	requestProvider?: string,
 ): number | null {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i]!;
 		if ((m as { role?: string }).role === "custom" && (m as LhMarkerMessage).customType === "compaction") return null;
 		if ((m as { role?: string }).role !== "assistant") continue;
-		const a = m as AssistantMessage & { stopReason?: string };
+		const a = m as AssistantMessage & Pick<LhMessage, "cliContextUsed">;
 		if (a.stopReason === "aborted" || a.stopReason === "error") continue;
-		if (calculateContextTokens((a.usage ?? {}) as Parameters<typeof calculateContextTokens>[0]) === 0) continue;
+		if (assistantContextTokens(a, requestProvider) === 0) continue;
 		return i;
 	}
 	return null;
+}
+
+function assistantContextTokens(message: AssistantMessage & Pick<LhMessage, "cliContextUsed">, requestProvider?: string): number {
+	// Native occupancy describes ACP's own history, not another request's
+	// replay. All other routes use the original usage-bucket estimator.
+	return requestProvider === ANTIGRAVITY_PROVIDER && message.provider === ANTIGRAVITY_PROVIDER
+		? antigravityContextUsed(message) ?? 0
+		: calculateContextTokens(message.usage ?? {});
 }
 
 export interface ContextTokenEstimate {
@@ -152,7 +181,8 @@ export interface ContextTokenEstimate {
 	tokens: number;
 	/** Provider-reported tokens from the usage anchor (0 when unanchored). */
 	usageTokens: number;
-	/** chars/4-estimated tokens after the anchor (or everything, unanchored). */
+	/** chars/4-estimated tokens after the anchor (or everything, unanchored),
+	 *  with an optional reasoning floor when a model is supplied. */
 	trailingTokens: number;
 	/** Index of the usage anchor, or null (diagnostics). */
 	lastUsageIndex: number | null;
@@ -161,40 +191,51 @@ export interface ContextTokenEstimate {
 /** THE trigger estimator (pi's estimateContextTokens): anchor on the last
  * assistant usage the provider reported — prompt, tools, tokenizer
  * density and all — and chars/4-estimate ONLY what was appended after
- * it. The heuristic never re-estimates history the provider already
+ * it (with an optional reasoning floor). Never re-estimate history the provider already
  * counted (the relational-databases bug: full-record JSON.stringify/4
  * tripled the true context and fired a 30k session at an 80k threshold). */
 export function estimateContextTokens(
 	messages: readonly (LhMessage | AgentMessage)[],
+	model?: Model<Api>,
 ): ContextTokenEstimate {
-	const anchor = lastAssistantUsageIndex(messages);
+	const anchor = lastAssistantUsageIndex(messages, model?.provider);
 	if (anchor === null) {
 		let trailing = 0;
-		for (const m of messages) trailing += estimateMessageTokens(m);
+		for (const m of messages) trailing += estimateMessageTokens(m, model);
 		return { tokens: trailing, usageTokens: 0, trailingTokens: trailing, lastUsageIndex: null };
 	}
-	const anchored = messages[anchor]! as AssistantMessage;
-	const usageTokens = calculateContextTokens(anchored.usage as Parameters<typeof calculateContextTokens>[0]);
+	const anchored = messages[anchor]! as AssistantMessage & Pick<LhMessage, "cliContextUsed">;
+	const usageTokens = assistantContextTokens(anchored, model?.provider);
 	let trailing = 0;
-	for (let i = anchor + 1; i < messages.length; i++) trailing += estimateMessageTokens(messages[i]!);
+	for (let i = anchor + 1; i < messages.length; i++) trailing += estimateMessageTokens(messages[i]!, model);
 	return { tokens: usageTokens + trailing, usageTokens, trailingTokens: trailing, lastUsageIndex: anchor };
 }
 
-/** Estimate a whole message list (the plain heuristic — cut-walk use). */
-export function estimateTokens(messages: readonly (LhMessage | AgentMessage)[]): number {
+/** Estimate a whole message list, including replayable reasoning when a model is supplied. */
+export function estimateTokens(messages: readonly (LhMessage | AgentMessage)[], model?: Model<Api>): number {
 	let total = 0;
-	for (const m of messages) total += estimateMessageTokens(m);
+	for (const m of messages) total += estimateMessageTokens(m, model);
 	return total;
 }
 
 // ─── the cut walk ────────────────────────────────────────────────────────────
 
+/** Ignore incomplete generations when choosing and sizing a new cut.
+ * Pi's provider conversion skips them, and Retry can omit eligible errors
+ * from its temporary prefix. This does not change any provider's replay. */
+function isFailedAssistant(message: LhMessage): boolean {
+	return message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
+}
+
 /** Model-visible entry adapter for the local Pi 1.4.0 cutoff port.
  * Compaction entries are boundaries, not ordinary cut candidates; UI-only
- * markers have no context, just like native metadata entries. */
+ * markers have no context, just like native metadata entries.
+ * Failed/aborted assistants remain non-null here so the backward metadata
+ * sweep stops before walking onto them. */
 function cutMessage(message: LhMessage): LhMessage | null {
 	if (message.role !== "custom") return message;
 	if (["compaction", "plan-block", "problem-dismissed"].includes(message.customType)) return null;
+	if (message.customType === "side-question" && !message.content) return null; // an empty marker has no model-visible text
 	return message;
 }
 
@@ -206,21 +247,22 @@ function cutMessage(message: LhMessage): LhMessage | null {
  * Returns the first kept record index; a zero/no-progress cut drops nothing.
  * Keep this and estimateMessageTokens aligned deliberately when upgrading Pi.
  */
-export function compactionCutIndex(messages: readonly LhMessage[], keepRecentTokens = KEEP_RECENT_TOKENS): number {
+export function compactionCutIndex(messages: readonly LhMessage[], keepRecentTokens = KEEP_RECENT_TOKENS, model?: Model<Api>): number {
 	const previous = activeCompactionOf(messages);
 	const previousKept = previous ? keptIndexFor(messages, previous) : -1;
 	const start = Math.max(0, previousKept);
 	const points: number[] = [];
 	for (let i = start; i < messages.length; i++) {
 		const message = cutMessage(messages[i]!);
-		if (message && (message.role === "user" || message.role === "assistant" || message.role === "custom")) points.push(i);
+		if (message && !isFailedAssistant(message) && (message.role === "user" || message.role === "assistant" || message.role === "custom")) points.push(i);
 	}
 	if (!points.length) return start;
 	let cut = points[0]!;
 	let accumulated = 0;
 	for (let i = messages.length - 1; i >= start; i--) {
 		const message = cutMessage(messages[i]!);
-		const tokens = message ? estimateMessageTokens(message) : 0;
+		if (!message || isFailedAssistant(message)) continue;
+		const tokens = estimateMessageTokens(message, model);
 		if (tokens === 0) continue;
 		accumulated += tokens;
 		if (accumulated >= keepRecentTokens) {
@@ -281,8 +323,8 @@ export function activeCompactionOf(messages: readonly LhMessage[]): (LhMarkerMes
 		if ((m as { role?: string }).role !== "custom") continue;
 		const marker = m as LhMarkerMessage;
 		if (marker.customType === "compaction") {
-			const details = marker.details as Partial<CompactionDetails>;
-			if (typeof details.firstKeptMessageId === "string") {
+			const details = marker.details as Partial<CompactionDetails> | null | undefined;
+			if (typeof details?.firstKeptMessageId === "string") {
 				return marker as LhMarkerMessage & { details: CompactionDetails };
 			}
 		}
@@ -303,6 +345,22 @@ export function keptIndexFor(messages: readonly LhMessage[], marker: LhMarkerMes
 
 // ─── the summarizer input (pi's mirror: labeled text, truncated results) ─────
 
+function userContentToSummaryText(content: unknown): string {
+	if (typeof content === "string") return citationsToReadableText(content);
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const block of content as Array<string | { type?: string; text?: string }>) {
+		if (typeof block === "string") {
+			if (block) parts.push(citationsToReadableText(block));
+		} else if (block?.type === "text" && typeof block.text === "string" && block.text) {
+			parts.push(citationsToReadableText(block.text));
+		} else if (block?.type === "image") {
+			parts.push("[image]");
+		}
+	}
+	return parts.join("\n");
+}
+
 /** Serialize a message span as labeled text for the summarizer. Tool
  * results truncate at ~2k chars (the kept tail carries them verbatim for
  * the model; the SUMMARY only needs their gist). */
@@ -311,7 +369,7 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 	for (const m of messages) {
 		const role = (m as { role?: string }).role;
 		if (role === "user") {
-			lines.push(`[LEARNER] ${(m as { content: string }).content}`);
+			lines.push(`[LEARNER] ${userContentToSummaryText((m as { content?: unknown }).content)}`);
 		} else if (role === "assistant") {
 			const assistant = m as AssistantMessage;
 			const blocks: string[] = [];
@@ -335,7 +393,9 @@ export function serializeForSummary(messages: readonly LhMessage[]): string {
 		} else if (role === "custom") {
 			const marker = m as LhMarkerMessage;
 			if (marker.customType === "plan-block") continue; // UI-only
-			lines.push(`[SYSTEM NOTE] ${marker.content}`);
+			if (marker.customType === "side-question" && !marker.content) continue;
+			if (marker.customType === "side-question") lines.push(`[LEARNER–HELPER CONVERSATION] ${citationsToReadableText(marker.content)}`);
+			else lines.push(`[SYSTEM NOTE] ${marker.customType === "practice-thinking" ? citationsToReadableText(marker.content) : marker.content}`);
 		}
 	}
 	return lines.join("\n\n");

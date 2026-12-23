@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch } from "../subagents/pdf-ops.ts";
+import { safeFetch } from "./safe-fetch.ts";
 
 /**
  * PDF reading tools for the RESEARCHER sub-agent (owner design B,
@@ -46,8 +47,8 @@ function flaggedPages(info: Awaited<ReturnType<typeof pdfInfo>>): number[] {
 /** Resolve a tool-supplied path and require it to live INSIDE the job's
  *  pdf dir — the researcher's filesystem ends at the temp dir's wall. */
 function scopedPath(dir: string, filePath: string): string | null {
-	const root = path.resolve(dir) + path.sep;
-	const resolved = path.resolve(dir, filePath);
+	const root = path.resolve(/* turbopackIgnore: true */ dir) + path.sep;
+	const resolved = path.resolve(/* turbopackIgnore: true */ dir, filePath);
 	if (!resolved.startsWith(root)) return null;
 	return resolved;
 }
@@ -111,7 +112,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					return `web_fetch_pdf failed: invalid URL "${url}"`;
 				}
 				try {
-					const resp = await fetch(url, {
+					const resp = await safeFetch(url, {
 						headers: {
 							"User-Agent": USER_AGENT,
 							Accept: "application/pdf,application/octet-stream,*/*",
@@ -128,7 +129,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					const bytes = new Uint8Array(await resp.arrayBuffer());
 					if (bytes.length === 0) throw new Error("Empty response");
 					if (bytes.length > MAX_PDF_BYTES) throw new Error("PDF too large (over 25 MB)");
-					const filePath = path.join(dir, pdfFileName(url));
+					const filePath = path.join(/* turbopackIgnore: true */ dir, pdfFileName(url));
 					await fs.writeFile(filePath, bytes);
 					try {
 						await pdfProbe(filePath);
