@@ -52,7 +52,7 @@ export function createReadAloud(deps: ReadAloudDeps) {
 
   const selectionAction: PluginSelectionAction = {
     id: "read-aloud",
-    label: "Read aloud",
+    name: "Read aloud",
     ariaLabel: "Read the selection aloud",
     icon: SPEAKER,
     // Counted as the backend counts it. When not set up, the click opens settings instead.

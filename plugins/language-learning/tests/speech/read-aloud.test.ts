@@ -10,7 +10,8 @@ const READY = { ready: true, model: { id: "eleven_flash_v2_5", label: "Flash v2.
 const TOP_BAR = { placement: "top-bar", surface: "session", sessionId: "s", kind: "teaching" } as unknown as PluginActionContext;
 
 function selection(text: string): PluginSelection {
-  return Object.freeze({ text, source: { kind: "message" as const, messageId: "m1" }, selector: { start: 0, end: text.length, prefix: "", suffix: "" }, sessionId: "s", kind: "teaching" });
+  return Object.freeze({ text, source: { kind: "message" as const, messageId: "m1" }, selector: { start: 0, end: text.length, prefix: "", suffix: "" }, sessionId: "s", kind: "teaching",
+    surfaceTarget: Object.freeze({}) as PluginSelection["surfaceTarget"], signal: new AbortController().signal });
 }
 
 /** A fake frontend: get-status answers with `status`, synthesize with AUDIO. */
@@ -57,7 +58,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 test("the selection button and the top-bar Stop reading use the agreed names", () => {
   const { readAloud } = harness();
   assert.equal(readAloud.selectionAction.id, "read-aloud");
-  assert.equal(readAloud.selectionAction.label, "Read aloud");
+  assert.equal(readAloud.selectionAction.name, "Read aloud");
   assert.equal(readAloud.selectionAction.ariaLabel, "Read the selection aloud");
   assert.match(readAloud.selectionAction.icon ?? "", /^<svg /);
   assert.equal(readAloud.stopAction.id, "stop-reading");
