@@ -56,8 +56,8 @@ Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.
 
 Bind **Open Session Structure** in **Settings → Keyboard** to open the tab and
-focus its first control from a teaching session. If the **Session structure**
-tab itself is focused, **Arrow Down** enters the outline. In the outline,
+focus its first control from a teaching session, including from another right-panel tab.
+If the **Session structure** tab itself is focused, **Arrow Down** enters the outline. In the outline,
 **Up/Down** and **Home/End** move between controls, and **Enter/Space** activate
 the focused control. Tab keeps its existing behavior.
 

@@ -369,13 +369,16 @@ export function activate(ctx) {
 	await goto('/chat/chat_panel_outline');
 	await visible('[data-testid="session-structure-chip"]:enabled');
 	assert.equal(await page.$('[data-session-structure]'), null, 'the tab starts closed');
-	await page.keyboard.down('Control');
-	await page.keyboard.down('Alt');
-	try { await page.keyboard.press('u'); } finally {
-		await page.keyboard.up('Alt');
-		await page.keyboard.up('Control');
-	}
-	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	const openStructureByKey = async () => {
+		await page.keyboard.down('Control');
+		await page.keyboard.down('Alt');
+		try { await page.keyboard.press('u'); } finally {
+			await page.keyboard.up('Alt');
+			await page.keyboard.up('Control');
+		}
+		await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	};
+	await openStructureByKey();
 	const outlineScroll = '[data-session-structure] .lh-overlay-scroll';
 	await visible(`${outlineScroll} .katex`);
 	const outlineBounds = await page.$eval(outlineScroll, scroller => {
@@ -427,6 +430,17 @@ export function activate(ctx) {
 	assert.equal(await page.$('[data-session-structure]'), null, 'restoring a hidden tab defers building the outline');
 	await click('[data-testid="session-structure-chip"]:enabled');
 	await visible('[data-session-structure]');
+
+	await goto('/chat/chat_panel_teach_plan');
+	await click('[data-testid="plan-chip"]');
+	await click('[data-page-widget-pin]');
+	const planTab = '[role="tab"][title="Plan"]';
+	await visible(planTab);
+	await page.focus(planTab);
+	await openStructureByKey();
+	await visible(structureTab);
+	await click(`${structureTab} + button`);
+	await click(`${planTab} + button`);
 	console.log('Session Structure restores the saved tab and hidden state, supports keyboard entry, and fades arrivals across the transcript');
 
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
