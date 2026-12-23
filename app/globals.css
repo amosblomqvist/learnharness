@@ -518,6 +518,21 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-prose :where([data-streamdown="heading-5"], [data-lh-md-heading="5"]) { @apply text-base; }
 .lh-prose :where([data-streamdown="heading-6"], [data-lh-md-heading="6"]) { @apply text-sm; }
 
+/* The outline uses the transcript's inline rendering, not its block layout.
+   Let the surrounding single-line row set size, weight, and truncation. */
+.lh-structure-markdown .lh-prose {
+	display: inline;
+	font: inherit;
+}
+.lh-structure-markdown .lh-prose > :first-child { display: inline; }
+.lh-structure-markdown .lh-prose > :not(:first-child) { display: none; }
+.lh-structure-markdown .lh-prose br { display: none; }
+
+/* Match the live Plan's SVG stroke. The unlayered universal border rule
+   supplies muted ink to ordinary HTML cards and would override a utility. */
+.lh-structure-plan-box { border-color: var(--color-line-strong); }
+.lh-structure-plan-box:focus-visible { border-color: var(--color-ring); }
+
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line
    box (24px at 16px text, ~2× the glyph height). Inputs are not
@@ -1417,12 +1432,24 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	overflow: visible;
 }
 
-/* Source-message arrival: a brief, static theme-colored spotlight. */
+/* Source arrival is a full-width band inside the transcript scroller. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
 .lh-source-highlight {
-	background-color: var(--accent);
-	outline: 1px solid var(--border);
-	border-radius: 0.25rem;
+	position: absolute;
+	inset-inline: 0;
+	z-index: 1;
+	pointer-events: none;
+	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
+	animation-name: lh-source-arrival;
+	animation-fill-mode: both;
+	animation-timing-function: ease-out;
+}
+@keyframes lh-source-arrival {
+	from { opacity: 1; }
+	to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-source-highlight { animation-timing-function: step-end; }
 }

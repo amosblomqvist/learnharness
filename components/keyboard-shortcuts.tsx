@@ -204,6 +204,12 @@ export function KeyboardShortcuts() {
 					state.closeActive();
 					break;
 				}
+				case "open-session-structure":
+					// This selects a companion tab, not a main-page field action.
+					// A surfaced editor or overlay still owns its original key.
+					if (controller?.getEventOwner(e) || controller?.getTopLayerFor(e.target)) break;
+					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
+					break;
 				case "toggle-why":
 					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
