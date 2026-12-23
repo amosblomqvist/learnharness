@@ -15,13 +15,13 @@ it("reads the language and the shape from a kind id", () => {
   assert.equal(lessonKindId("zh"), "zh-lesson");
 });
 
-it("registers every kind in the Languages group: one row per language, Lesson and Practice actions, the code as badge", () => {
-  const group = (action: string) => ({ id: "languages", label: "Languages", row: "Chinese", action });
-  assert.deepEqual(languageKinds("p", "zh").map(({ id, label, group, badge }) => ({ id, label, group, badge })), [
-    { id: "zh-lesson", label: "Chinese lesson", group: group("Lesson"), badge: "ZH" },
-    { id: "zh-practice", label: "Chinese practice", group: group("Practice"), badge: "ZH" },
+it("registers separate native lesson and practice entries for each language", () => {
+  const kinds = languageKinds("p", "zh");
+  assert.deepEqual(kinds.map(({ id, label, shape, record }) => [id, label, shape ?? "teaching", record]), [
+    ["zh-lesson", "Chinese lesson", "teaching", "p:repository"],
+    ["zh-practice", "Chinese practice", "practice", "p:repository"],
   ]);
-  assert.deepEqual(languageKinds("p", "yue").map(kind => kind.badge), ["YUE", "YUE"]);
+  assert.ok(kinds.every(kind => !Object.hasOwn(kind, "group") && !Object.hasOwn(kind, "badge")));
 });
 
 // A region keeps the kinds and ends the language's block with the region line.

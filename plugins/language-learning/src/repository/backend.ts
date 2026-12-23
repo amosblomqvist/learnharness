@@ -186,10 +186,10 @@ function quietExtraction({ ctx, store, languageChat }: Repository) {
 }
 type Extraction = ReturnType<typeof quietExtraction>;
 
-/** The record kind: its batches go to the pipeline. No new-session composer on the record's home page. "also remove
- * their traces" removes the chat's observations and the items left with none; a plain delete keeps everything. */
+/** The record kind: its batches go to the pipeline. "Also remove their traces" removes the chat's observations and
+ * the items left with none; a plain delete keeps everything. */
 function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline): () => void {
-  return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS, composer: false,
+  return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch), purge: (chatId, signal) => pipeline.purge(chatId, signal) });
 }
 

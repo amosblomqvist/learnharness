@@ -31,10 +31,6 @@ const MAP_READERS_OFF = { list_sessions: false, list_propositions: false } as co
 /** Practice poses every drill with the plugin's drill tool, so the host's problem tool is off. conclude stays. */
 const PRACTICE_TOOLS_OFF = { ...MAP_READERS_OFF, problem: false } as const;
 
-/** Every language kind sits in one sidebar group, one row per language, with its code as the badge. */
-const KIND_GROUP = { id: "languages", label: "Languages" } as const;
-const groupOf = (name: string, action: "Lesson" | "Practice") => ({ ...KIND_GROUP, row: name, action });
-
 /** The session kinds of one language: the lesson kind, then the practice kind. A region changes the
  * prompts, never the ids. */
 export function languageKinds(pluginId: string, code: string, region?: string): PluginSessionKindDefinition[] {
@@ -42,11 +38,10 @@ export function languageKinds(pluginId: string, code: string, region?: string): 
   const block = profile ? profileBlock(profile, region) : undefined;
   return [
     { id: lessonKindId(code), label: `${name} lesson`, record, icon: LANGUAGE_ICON,
-      group: groupOf(name, "Lesson"), badge: code.toUpperCase(),
       prompts: { prober: phasePrompt("prober", name, block), teacher: phasePrompt("teacher", name, block) },
       tools: { prober: { ...MAP_READERS_OFF }, teacher: { ...MAP_READERS_OFF } } },
     { id: practiceKindId(code), label: `${name} practice`, shape: "practice", record, icon: LANGUAGE_ICON,
-      group: groupOf(name, "Practice"), badge: code.toUpperCase(), prompts: { practice: phasePrompt("practice", name, block) },
+      prompts: { practice: phasePrompt("practice", name, block) },
       tools: { practice: { ...PRACTICE_TOOLS_OFF } } },
   ];
 }

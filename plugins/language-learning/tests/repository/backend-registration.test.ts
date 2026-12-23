@@ -60,9 +60,8 @@ it("saves the languages list and keeps it when the weights are reset", async t =
 
 it("registers one record kind and a lesson and a practice kind per listed language", async t => {
   const h = harness(t, [], { languages: ["es"] });
-  // The record now declares purge.
-  assert.deepEqual([...h.recordKinds.values()].map(k => [k.id, k.label, k.chunkTokens, "purge" in k, k.composer]), [["repository", "Language repository", 2000, true, false]],
-    "the record's home page draws no new-session composer");
+  assert.deepEqual([...h.recordKinds.values()].map(k => [k.id, k.label, k.chunkTokens, "purge" in k]), [["repository", "Language repository", 2000, true]]);
+  assert.ok(!Object.hasOwn(h.recordKinds.get("repository")!, "composer"), "the host owns the record view layout");
   assert.deepEqual([...h.sessionKinds.values()].map(k => [k.id, k.label, k.shape ?? "teaching", k.record]), [
     ["es-lesson", "Spanish lesson", "teaching", "language-learning:repository"],
     ["es-practice", "Spanish practice", "practice", "language-learning:repository"],
