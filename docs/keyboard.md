@@ -13,18 +13,25 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Model selector | Mod+K |
 | Cycle thinking level | Shift+Tab |
 | Toggle sessions sidebar | Mod+B |
+| Toggle right panel | Mod+Shift+B |
+| Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
 | Graph view | Mod+G |
 | New session | Mod+N |
 | Rename current session | F2 |
 | Toggle all your thinking in the session | Mod+T |
-| Toggle all Why explanations in the session | Mod+Y |
+| Toggle all Why explanations and Recall/Explain Answer disclosures in the session | Mod+Y |
 | Toggle all agent thinking in the session | Unbound |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
 Surface-specific actions require their surface to be mounted. Bare shortcuts
 such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
+
+In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
+your last Pin or Unpin choice in browser storage. The desktop app may forget this
+choice after a restart. When floating, the editor opens above the composer or the
+question or practice dock that replaces it, overlapping the dock if space is tight.
 
 In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
@@ -34,6 +41,18 @@ Reset, and Reset all controls. Overrides are stored on this device in
 localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Right panel shortcuts
+
+**Mod+Shift+B** uses the right panel's Hide/Show controls. It keeps open tabs
+and their drafts and does nothing if there are no tabs.
+
+**Mod+W** closes the active right-panel tab, just like its X, when keyboard
+focus is in the tab strip or the active tab's content (including an editor or
+side-question composer). A new press elsewhere leaves the existing window
+shortcut alone.
+Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
+X or rebind the action to an available chord in **Settings → Keyboard**.
 
 ## Keyboard layouts
 
@@ -57,7 +76,9 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   including only fields currently mounted. From elsewhere it enters the first
   field. The expanded select-question dock has its own rows↔thinking cycle below.
 - **Shift+Tab** cycles the model's thinking level, including while typing; it is
-  not backward focus traversal. Connection dialogs can own their own Tab trap.
+  not backward focus traversal. Dialogs contain focus without adding a Tab loop.
+- A focused plugin editor can claim **Tab** and **Shift+Tab** for its own binding,
+  such as indentation, instead of a host field, row, or thinking action.
 - **Esc** acts on the active field or topmost surfaced layer first: for example,
   leave a field, dismiss a menu/dialog, or close Find. Handlers claim the event
   so one Esc does not also act on lower layers. With no layer claiming it, the
@@ -67,13 +88,13 @@ handling; this is not a guarantee for every OS/IME or layout-specific key.
   server, including for background turns; it also detaches any local stream.
 
 To keep dictated text, stop dictation with **Mod+D** / Stop rather than the
-fallback Esc cancellation.
+fallback Esc cancellation. If the recorder cannot confirm it received the end
+of the audio, it keeps any transcript it recovered in the draft and pauses the
+pending action so you can review the text before continuing.
 
-A focused right-panel companion owns its local keys: Tab/Shift+Tab wrap among the
-active entry's eligible same-document controls and the host's tabs/resize separator.
-A focused host input's own Shift+Tab thinking shortcut takes precedence. This cycle
-never enters or exits the right panel, and inactive tabs cannot receive focus. An
-embedded document (such as an iframe) owns its own key events.
+Tab and Shift+Tab do not move focus in the right panel. A focused host input can
+still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
 reserves them for browser-tab navigation. Click a companion tab, or use Left/Right/
@@ -96,19 +117,25 @@ precedence; focused fields and the right panel retain their own bindings.
 - In the **chat composer**, **question answer/thinking fields**, and **practice
   thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
   **Mod+Enter** also submits. Select questions still need a valid selection,
-  Other answer or I don't know, as applicable. In-session chat, text answers
-  and native practice thinking can submit text, pasted images, or both.
+  Other answer or I don't know, as applicable. Chat and opening messages,
+  text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.
 - Plain **Enter outside a typing surface** also submits the active question or
   practice response when valid, or advances from the practice pause. A
-  pointer-clicked transcript button does not steal this submit. Keyboard-focused
-  buttons and buttons in open menus/dialogs retain native Enter activation.
+  pointer-clicked transcript control does not steal this submit. Keyboard-focused
+  buttons and transcript summaries, and buttons in open menus/dialogs, retain
+  native Enter activation. Space also toggles a focused transcript disclosure.
+- From an open, focused tool summary, **→** moves into the first payload box
+  and then to the second if present. **←** returns toward the summary. **↑/↓**
+  scroll within the focused box. Enter in a payload box does not submit or
+  reveal a pending question.
 - When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer. In **Thinking while reading**, Enter / Mod+Enter opens that
-  waiting check; otherwise Enter makes a newline and Mod+Enter leaves the field.
+  hidden answer, unless the focused control owns Enter. In **Thinking while
+  reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes
+  a newline and Mod+Enter leaves the field.
 - The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search/menu fields and the nonmodal right panel own their Enter (including
   Mod+Enter); these keys never submit or advance the main session from a companion.
@@ -136,15 +163,18 @@ submission conventions above.
 
 ## Pasting learner images
 
-In the in-session chat composer and native question and practice editors,
-paste PNG, JPEG, WebP or GIF clipboard images with **Mod+V**. Remove an
-attachment with its thumbnail's X. A select question's images accompany its
-thinking, not its selection. Accepted submissions clear their captured
-attachments; unaccepted submissions keep them for retry. Images require an
-image-capable model. The attachments are in-memory drafts, not saved across
-navigation or restart. Opening prompts, side questions, reading-thinking and
-plugin editors do not have this clipboard feature. File-path attachment chips
-and drag-and-drop keep their existing behavior.
+In the learner composer (Home, New session and an ongoing session) and in
+native question and practice editors, paste PNG, JPEG, WebP or GIF clipboard
+images with **Mod+V**. Remove an attachment with its thumbnail's X. A select
+question's images accompany its thinking, not its selection. Accepted
+submissions clear their captured attachments; unaccepted submissions keep
+them for retry. Images require an image-capable model. Opening attachments
+travel in memory to the new session with the opening message. If the browser
+loads a new document instead, the composer keeps any opening text and asks
+you to paste the images again; it does not send the incomplete message.
+Unsent images are not saved on reload or restart. Side questions,
+reading-thinking and plugin editors do not have this clipboard feature.
+File-path attachment chips and drag-and-drop keep their existing behavior.
 
 ## Chains view
 
@@ -192,6 +222,6 @@ and drag-and-drop keep their existing behavior.
 ## Maintainer entry points
 
 The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
-[window dispatcher](../components/keyboard-shortcuts.tsx) handles global actions.
+[window dispatcher](../components/keyboard-shortcuts.tsx) routes registry actions.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).

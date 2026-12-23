@@ -3,8 +3,7 @@ import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprot
 import { readJson, writeJsonAtomic } from "./storage.ts";
 
 /** Secrets live in `credentials.json` at the top of the plugin data directory.
- * Agent file tools refuse that file and its atomic-write temps only once the host
- * guard from PR #768 is merged; this plugin depends on it. Plain text with
+ * Agent file tools refuse that file and its atomic-write temps. Plain text with
  * owner-only permissions, like the host's own auth.json. */
 export const CREDENTIALS_FILE = "credentials.json";
 

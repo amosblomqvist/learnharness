@@ -119,7 +119,7 @@ test("MCP servers backend gives a stdio server's tools and instructions to the s
   assert.equal(faux.state.callCount, 0, "no model is called");
 });
 
-test("agent file tools refuse the MCP servers credentials and their temp files", { todo: "passes once the host guard from PR #768 is merged" }, () => {
+test("agent file tools refuse the MCP servers credentials and their temp files", () => {
   const data = path.join(process.env.LH_DATA_DIR!, "core-plugin-data", "mcp-servers");
   new CredentialStore(data).update("synthetic", current => ({ ...current, headers: { Authorization: "Bearer synthetic" } }));
   const file = path.join(data, CREDENTIALS_FILE);

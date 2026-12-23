@@ -58,6 +58,7 @@ export type { ComposerToken } from "./composer-tokens.ts";
 // canon (one continuous assistant document, step separators) ported from
 // the deleted server projection to the client side. Pure, browser-safe.
 export * from "./view.ts";
+export { continueTranscriptSource, provisionalTranscriptSource, transcriptViewSource } from "./transcript-view-source.ts";
 export * from "./tool-parts.ts";
 export * from "./answer-presentation.ts";
 export * from "./prices.ts";
@@ -109,6 +110,7 @@ export * from "./side-chat.ts";
 export * from "./plugins.ts";
 export { normalizePluginIcon } from "./plugin-icon.ts";
 export { COMMUNITY_CREDIT_URL, COMMUNITY_SECURITY_URL, COMMUNITY_README_IMAGE_COUNT, communityListingReport, communityReadmeBase, communityReadmeImagePath, communitySource, type CommunityOffer, type CommunityReadme } from "./community-catalog.ts";
+export { pluginVersionLabel, type PluginUpdateSettings } from "./plugin-update-settings.ts";
 export * from "./plugin-questions.ts";
 export * from "./plugin-problems.ts";
 export * from "./plugin-view-context.ts";

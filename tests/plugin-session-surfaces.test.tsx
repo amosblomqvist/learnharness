@@ -12,7 +12,7 @@ import { isInteractionScopeEligible } from "../components/plugin-input-focus.ts"
 import { HostDialog } from "../components/host-dialog.tsx";
 import { SideThreadBody, SideThreadPanel, SideThreadPopover, type SideThreadHandlers } from "../components/side-thread.tsx";
 import { RightPanelRegion, RightPanelRevealButton } from "../components/right-panel.tsx";
-import { panelChromeMinimum, panelMinimumFrame, panelWidth, fitRightPanelTabs, cycleRightPanel } from "../components/right-panel-state.ts";
+import { panelChromeMinimum, panelMinimumFrame, panelWidth, fitRightPanelTabs } from "../components/right-panel-state.ts";
 import { capturePluginQuestionKey, ownPluginQuestionKeys } from "../components/plugin-question-keys.ts";
 import { installModalDom } from "./modal-dom.ts";
 import type { PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginWidgetHandle } from "../src/core/plugin-ui.ts";
@@ -152,6 +152,103 @@ it("an already-open floating helper is native session content: covered and inact
 const inputContent = (label: string): PluginUiContent => container => {
 	const input = document.createElement("input"); input.setAttribute("aria-label", label); container.append(input);
 };
+it("a floating plugin window uses the exact page and latest close callback without covering the page", async () => withFixture(async f => {
+	const opener = document.querySelector<HTMLElement>("[data-chrome]")!;
+	opener.focus();
+	let mounts = 0, cleanups = 0, notices = 0, mountSignal: AbortSignal | undefined;
+	const content: PluginUiContent = (container, signal) => {
+		mounts++; mountSignal = signal;
+		const field = document.createElement("textarea"); field.setAttribute("aria-label", "Float draft"); container.append(field);
+		return () => { cleanups++; };
+	};
+	const caller = new AbortController();
+	let widget!: ReturnType<PluginUi["openFloatingWindow"]>;
+	await act(async () => { widget = f.ui.openFloatingWindow({ title: "Floating note", content, onClose: () => { throw Error("Stale onClose"); } }, { signal: caller.signal }); });
+	const floating = document.querySelector<HTMLElement>("[data-testid='plugin-floating-window']")!;
+	const field = floating.querySelector("textarea")!;
+	assert.equal(floating.getAttribute("aria-label"), "Floating note");
+	assert.match(floating.textContent ?? "", /Floating note/);
+	assert.equal(mounts, 1);
+	assert.equal(document.activeElement, field);
+	assert.equal(document.querySelector("[data-native-body]")!.hasAttribute("inert"), false);
+	assert.equal(floating.querySelectorAll("[data-floating-resize]").length, 8);
+	await act(async () => widget.update({ title: "Edited caption", onClose: () => { notices++; } }));
+	assert.equal(floating.getAttribute("aria-label"), "Edited caption");
+	assert.equal(floating.querySelector("textarea"), field);
+	await f.escape(field);
+	assert.equal(floating.isConnected, false);
+	assert.equal(notices, 1); assert.equal(cleanups, 1); assert.equal(mountSignal?.aborted, true);
+	assert.equal(document.activeElement, opener);
+	const expired = f.target();
+	await f.render({ viewKey: "next-page" });
+	assert.throws(() => f.ui.openFloatingWindow(expired, { title: "Stale", content }, { signal: caller.signal }), /Surface target is no longer active/);
+	caller.abort();
+	assert.doesNotThrow(() => f.ui.openFloatingWindow(expired, { title: "", content }, { signal: caller.signal }));
+	assert.equal(mounts, 1);
+}));
+
+it("a floating window's content replacement and plugin/page expiry clean up without dismissal", async () => withFixture(async f => {
+	const activation = new AbortController();
+	const owner = f.store.createUi({ signal: activation.signal });
+	const caller = new AbortController();
+	const signalByContent: AbortSignal[] = [];
+	let cleanups = 0, closed = 0;
+	const content = (): PluginUiContent => (root, signal) => {
+		signalByContent.push(signal); root.append(document.createElement("textarea"));
+		return () => { cleanups++; };
+	};
+	let handle!: ReturnType<PluginUi["openFloatingWindow"]>;
+	await act(async () => { handle = owner.openFloatingWindow(f.target(), { title: "First", content: content(), onClose() { closed++; } }, { signal: caller.signal }); });
+	await act(async () => handle.update({ content: content() }));
+	assert.equal(signalByContent[0]?.aborted, true);
+	assert.equal(signalByContent[1]?.aborted, false);
+	assert.equal(cleanups, 1);
+	await act(async () => activation.abort());
+	assert.equal(signalByContent[1]?.aborted, true);
+	assert.equal(cleanups, 2);
+	assert.equal(document.querySelector("[data-plugin-floating-window]"), null);
+	await act(async () => { f.ui.openFloatingWindow({ title: "Second", content: content(), onClose() { closed++; } }, { signal: caller.signal }); });
+	await f.render({ retainedHidden: true });
+	await f.render({ retainedHidden: false });
+	assert.equal(signalByContent[2]?.aborted, true);
+	assert.equal(cleanups, 3);
+	assert.equal(closed, 0);
+	assert.equal(document.querySelector("[data-plugin-floating-window]"), null);
+}));
+
+it("a pinned cover follows title and latest dismissal updates without replacing its content", async () => withFixture(async f => {
+	const caller = new AbortController();
+	const input = document.createElement("input");
+	const closed: string[] = [];
+	let signal!: AbortSignal;
+	let cleanups = 0;
+	let handle!: Handle;
+	await act(async () => { handle = f.ui.openSurface(f.target(), { title: "Original", onClose: () => { closed.push("stale"); }, content(root, mounted) {
+		signal = mounted;
+		root.append(input);
+		return () => { cleanups++; };
+	} }, { signal: caller.signal, dockable: true }); });
+	const pin = (title: string) => document.querySelector<HTMLElement>(`[aria-label='Pin ${title} to right panel']`)!;
+	const unpin = (title: string) => document.querySelector<HTMLElement>(`[aria-label='Unpin ${title}']`)!;
+	await act(async () => { pin("Original").click(); });
+	assert.ok(input.closest("[data-right-panel-entry]"));
+	assert.equal(document.querySelector("[data-native-body]")?.hasAttribute("inert"), false);
+	await act(async () => { handle.update({ title: "Renamed", onClose: () => { closed.push("latest"); } }); });
+	assert.equal(document.querySelector("[role='tab'][aria-selected='true']")?.textContent, "Renamed");
+	assert.equal(signal.aborted, false);
+	await act(async () => { unpin("Renamed").click(); });
+	assert.ok(input.closest("[data-session-surface-mounts]"));
+	assert.equal(document.querySelector("[data-native-body]")?.hasAttribute("inert"), true);
+	assert.equal(cleanups, 0);
+	assert.deepEqual(closed, []);
+	await act(async () => { pin("Renamed").click(); });
+	await act(async () => { document.querySelector<HTMLElement>("[aria-label='Close Renamed']")!.click(); });
+	assert.equal(signal.aborted, true);
+	assert.equal(cleanups, 1);
+	assert.equal(input.isConnected, false);
+	assert.deepEqual(closed, ["latest"]);
+}));
+
 const surface = (title: string) => [...document.querySelectorAll<HTMLElement>("[data-plugin-session-surface]")].find(root => root.getAttribute("aria-label") === title)!;
 const frame = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-plugin-session-surface-frame]")!;
 
@@ -879,11 +976,8 @@ for (const nested of [false, true]) it(`panel-owned ${nested ? "nested " : ""}po
 it("covered main-origin popups cannot own companion Tab or Escape, while visible popups retain priority", async () => withFixture(async f => {
 	let closed = 0;
 	const panelField = document.createElement("input");
-	const nextField = document.createElement("input");
-	// linkedom does not implement the browser's default input tabIndex.
-	for (const field of [panelField, nextField]) Object.defineProperty(field, "tabIndex", { value: 0 });
 	const anchor = document.createElement("button"); anchor.textContent = "Older menu";
-	await act(async () => { f.ui.openSidePanel({ title: "Panel", content(container) { container.append(panelField, nextField); } }, { signal: f.lifetime.signal }); });
+	await act(async () => { f.ui.openSidePanel({ title: "Panel", content(container) { container.append(panelField); } }, { signal: f.lifetime.signal }); });
 	await f.open("Older main surface", anchor);
 	await act(async () => { f.ui.openMenu(anchor, { items: [{ key: "one", label: "One", onSelect() {} }], onClose() { closed++; } }, { signal: f.lifetime.signal }); });
 	const menu = document.querySelector<HTMLElement>('[data-testid="plugin-menu"]')!;
@@ -900,10 +994,8 @@ it("covered main-origin popups cannot own companion Tab or Escape, while visible
 	f.controller.captureKeyDown(tab as KeyboardEvent);
 	assert.equal(f.controller.getEventOwner(tab as KeyboardEvent), null, "covered popup does not intercept Tab");
 	assert.equal(tab.defaultPrevented, true);
-	cycleRightPanel(panelField, false, false);
-	assert.equal(document.activeElement, nextField, "local traversal remains usable");
 	const escape = new window.Event("keydown", { bubbles: true, cancelable: true });
-	Object.defineProperties(escape, { key: { value: "Escape" }, target: { value: nextField } });
+	Object.defineProperties(escape, { key: { value: "Escape" }, target: { value: panelField } });
 	await act(async () => { f.controller.captureKeyDown(escape as KeyboardEvent); f.controller.dispatchEscape(escape as KeyboardEvent); });
 	assert.equal(f.controller.getEventOwner(escape as KeyboardEvent), null);
 	assert.equal(closed, 0, "Escape from companion cannot dismiss invisible main popup");
@@ -1209,7 +1301,7 @@ it("shared control focus handles compose with active, hidden and expired compani
 	await open();
 	const entry = state.getSnapshot().entries.find(entry => entry.title === "Shared controls")!;
 	const native = state.getSnapshot().entries.find(entry => entry.title === "Side question")!;
-	select.focus(); assert.equal(document.activeElement, entry.root.querySelector("select"));
+	select.focus(); assert.equal(document.activeElement, entry.root.querySelector("button[data-thin-select]"));
 	toggle.focus(); assert.equal(document.activeElement, entry.root.querySelector('[role="switch"]'));
 	options.focus(); assert.equal(document.activeElement, entry.root.querySelector('[data-plugin-choice="a"]'));
 	await act(async () => state.select(native.id));
@@ -1218,7 +1310,12 @@ it("shared control focus handles compose with active, hidden and expired compani
 	assert.equal(document.activeElement, main, "hidden widget focus is inert");
 	assert.equal(nestedSignal.aborted, false, "inactive content remains mounted");
 	await act(async () => state.select(entry.id));
-	select.focus(); const anchor = entry.root.querySelector<HTMLElement>("select")!; assert.equal(document.activeElement, anchor);
+	select.focus(); const anchor = entry.root.querySelector<HTMLElement>("button[data-thin-select]")!; assert.equal(document.activeElement, anchor);
+	await act(async () => anchor.click());
+	assert(document.querySelector('[role="menu"][aria-label="Example select"]'));
+	await act(async () => state.select(native.id));
+	assert.equal(document.querySelector('[role="menu"][aria-label="Example select"]'), null, "portaled dropdown retires with its panel entry");
+	await act(async () => state.select(entry.id)); select.focus();
 	await act(async () => { f.ui.openMenu(anchor, { items: [{ key: "one", label: "One", onSelect() { changes++; } }] }, { signal: f.lifetime.signal }); });
 	document.querySelector<HTMLElement>('[role="menuitem"]')!.focus();
 	await act(async () => state.select(native.id));

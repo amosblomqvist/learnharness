@@ -16,6 +16,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
 | [MCP servers](../plugins/mcp-servers/README.md) | Core source reference | Per-turn agent tools from external MCP servers, per-agent instructions, a tool renderer, settings dialogs and secret storage |
+| [Session Notes](../plugins/session-notes/README.md) | Core source reference | Session side panel, selection actions, editable Markdown and host syntax colours |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -25,8 +26,8 @@ of replacing these primary examples.
 
 ## Core references are not Community packages
 
-The five IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
-**`rich-code-blocks`** and **`mcp-servers`** are reserved for app-shipped Core plugins, even when a Core
+The IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
+**`rich-code-blocks`**, **`mcp-servers`** and **`session-notes`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
@@ -62,6 +63,7 @@ The downloaded authoring kit preserves the repository layout:
     drawing-pad/
     rich-code-blocks/
     mcp-servers/
+    session-notes/
     ui-showcase/
 ```
 
@@ -75,7 +77,7 @@ install the whole kit as a plugin.
 
 ### TypeScript projects
 
-For Coding questions, Drawing Pad, Rich code blocks, MCP servers and UI Showcase, copy the extracted
+For Coding questions, Drawing Pad, Rich code blocks, MCP Servers, Session Notes and UI Showcase, copy the extracted
 kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
 From the project's `plugins/<id>/` directory in the extracted kit:
 
@@ -254,6 +256,16 @@ the files it stores.
 
 Servers receive what the agent sends them, and local servers run unsandboxed with the
 learner's permissions; the plugin adds no isolation beyond a minimal environment.
+
+### Session Notes: an editable Markdown session panel
+
+Read the [README](../plugins/session-notes/README.md) for what stays editable and what
+is mounted as host Markdown. [`src/main.ts`](../plugins/session-notes/src/main.ts)
+connects the side panel, top-bar action and selection action.
+[`src/editor.ts`](../plugins/session-notes/src/editor.ts) keeps text and selection in
+CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to source.
+[`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
+save lifecycle.
 
 ### UI Showcase: all 27 UI methods
 
