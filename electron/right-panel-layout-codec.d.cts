@@ -1,5 +1,5 @@
 export type PanelViewKey = readonly ["home"] | readonly ["draft", "teaching" | "practice"] | readonly ["session", string] | readonly ["plugin-view", string, string];
-export type PanelIdentity = readonly ["plugin", string, string] | readonly ["plugin-window", string, string] | readonly ["native-side-question"] | readonly ["native-plan"] | readonly ["native-demo", string];
+export type PanelIdentity = readonly ["plugin", string, string] | readonly ["plugin-window", string, string] | readonly ["native-side-question"] | readonly ["native-plan"] | readonly ["native-demo", string] | readonly ["native-structure"];
 export interface PanelIntent {
 	readonly id: PanelIdentity;
 	readonly nativeThread?: { readonly threadId: string; readonly segmentId: string };

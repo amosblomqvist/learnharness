@@ -379,6 +379,37 @@ export function activate(ctx) {
 	assert.equal(outlineBounds.lines.length, 60);
 	assert.equal(outlineBounds.lines[0], outlineBounds.lines[1], 'a long question with inline math stays on one line');
 	console.log('Long Session Structure scrolls within its own panel');
+	await click('[data-session-structure] [aria-label="You: Synthetic lesson"]');
+	const arrival = '.lh-source-highlight';
+	await visible(arrival);
+	const band = await page.$eval(arrival, element => {
+		const r = element.getBoundingClientRect(), parent = element.parentElement;
+		const style = getComputedStyle(element);
+		return { fillsWidth: r.width === parent.clientWidth, radius: style.borderRadius, duration: style.animationDuration, opacity: Number(style.opacity) };
+	});
+	assert.ok(band.fillsWidth);
+	assert.equal(band.radius, '0px');
+	assert.equal(band.duration, '0.65s');
+	await page.waitForFunction(opacity => {
+		const band = document.querySelector('.lh-source-highlight');
+		return band && Number(getComputedStyle(band).opacity) < opacity;
+	}, {}, band.opacity);
+	await page.waitForSelector(arrival, { hidden: true });
+	const switchSession = async id => {
+		await click(`[data-session-id="${id}"]`);
+		await page.waitForFunction(id => location.pathname === `/chat/${id}`, {}, id);
+		await visible('[data-testid="session-structure-chip"]:enabled');
+	};
+	await switchSession('chat_panel_teach');
+	await page.waitForSelector('[data-session-structure]', { hidden: true });
+	await switchSession('chat_panel_outline');
+	await visible('[role="tab"][title="Session structure"][aria-selected="true"]');
+	await click('[aria-label="Hide right panel"]');
+	await page.waitForSelector('[data-right-panel][hidden]');
+	await switchSession('chat_panel_teach');
+	await switchSession('chat_panel_outline');
+	await page.waitForSelector('[data-right-panel][hidden] [data-session-structure]');
+	console.log('Session Structure restores the saved tab and hidden state; arrival fades across the transcript');
 
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');

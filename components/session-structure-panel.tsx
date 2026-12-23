@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, CircleHelpIcon, FilmIcon, MinusIcon, XIcon } from "lucide-react";
 import { derivedNodeStatus, type DerivedPlanStatuses, type Phase3, type PlanNodeStatus, type PlanTree, type PluginSurfaceTarget } from "@/src/core";
 import { cn } from "@/lib/utils";
@@ -9,16 +9,18 @@ import { HostMarkdown } from "./host-markdown";
 import { transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
-import { ARROW_HEAD } from "./plan-block";
+import { ARROW_HEAD, GLOW_BLUR, GLOW_MARGIN } from "./plan-block";
+import type { PanelIntent } from "./right-panel-layout";
 import { overviewPlanVisitTarget, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
 
 const title = "Session structure";
+const structureIntent: PanelIntent = { id: ["native-structure"] };
 const noSubscribe = () => () => {};
 const notShown = () => false;
 
-/** A page-owned tab: reveal the existing entry on repeated Open, but don't
- * serialize either its opening or its content into session data. */
+/** Use the session's remembered layout for the tab, not for its content
+ * or filters. Returning to a session restores it without stealing focus. */
 export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined) {
 	const id = useId();
 	const boundary = findSurfaceBoundary(target);
@@ -29,19 +31,21 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 		const state = panel?.getSnapshot();
 		return state?.active === id && state.visible;
 	}, notShown);
-	useLayoutEffect(() => () => mount.current?.detach(false), [target]);
-
-	const open = (opener: HTMLButtonElement) => {
+	const attach = useCallback((opener: HTMLButtonElement | null) => {
 		const current = findSurfaceBoundary(target);
 		const livePanel = current?.rightPanel;
 		const slot = livePanel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
 		if (!current || !livePanel || !slot || current.signal.aborted || livePanel.getPageLifetime() !== current.signal ||
-			!current.controller.isElementEligible(opener)) return;
+			(opener && !current.controller.isElementEligible(opener))) return;
 		if (mount.current) {
-			livePanel.revealEntry(id);
-			focusFirstControl(mount.current.root, opener);
+			if (opener) {
+				livePanel.revealEntry(id);
+				focusFirstControl(mount.current.root, opener);
+			}
 			return;
 		}
+		const intent = current.panelView?.[0] === "session" ? structureIntent : undefined;
+		if (!opener && (!intent || !livePanel.isLayoutReady() || !livePanel.getLayout().entries.some(entry => entry.id[0] === intent.id[0]))) return;
 		const entry = slot.ownerDocument.createElement("div");
 		entry.className = "relative flex min-h-0 min-w-0 flex-1 flex-col outline-none";
 		entry.dataset.rightPanelEntry = "";
@@ -53,20 +57,34 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 			current.signal.removeEventListener("abort", expire);
 			livePanel.remove(id, restoreFocus);
 			entry.remove();
-			setRoot(null);
+			setRoot(existing => existing === entry ? null : existing);
 		};
 		slot.append(entry);
 		mount.current = { root: entry, detach };
 		current.signal.addEventListener("abort", expire, { once: true });
-		livePanel.add({ id, title, root: entry, opener, close: () => detach(true) });
-		livePanel.revealEntry(id);
+		const panelEntry = { id, title, root: entry, opener, close: () => {
+			if (intent) livePanel.forgetIntent(intent.id);
+			detach(true);
+		} };
+		if (intent) livePanel.attachRemembered(panelEntry, intent, Boolean(opener));
+		else livePanel.add(panelEntry);
 		setRoot(entry);
-		// The portal's first commit paints the controls before focus is sent.
-		entry.ownerDocument.defaultView?.requestAnimationFrame(() => {
-			if (mount.current?.root === entry) focusFirstControl(entry, opener);
-		});
-	};
-	return { open, root, shown };
+		if (opener) {
+			livePanel.revealEntry(id);
+			// First paint the portal, then hand focus over only if still owned.
+			entry.ownerDocument.defaultView?.requestAnimationFrame(() => {
+				if (mount.current?.root === entry) focusFirstControl(entry, opener);
+			});
+		}
+	}, [id, target]);
+	useLayoutEffect(() => {
+		const panel = findSurfaceBoundary(target)?.rightPanel;
+		const restore = () => attach(null);
+		const off = panel?.subscribe(restore);
+		restore();
+		return () => { off?.(); mount.current?.detach(false); };
+	}, [target, attach]);
+	return { open: attach, root, shown };
 }
 
 function focusFirstControl(entry: HTMLElement, opener: HTMLElement) {
@@ -77,7 +95,7 @@ function focusFirstControl(entry: HTMLElement, opener: HTMLElement) {
 
 const phaseLabel: Record<Phase3, string> = { probe: "Probing", plan: "Planning", teach: "Teaching" };
 const options = [["headings", "Headings"], ["subheadings", "Subheadings"], ["learner", "Your messages"],
-	["prose", "Tutor prose"], ["questions", "Questions"], ["demos", "Demos"]] as const;
+	["prose", "Agent prose"], ["questions", "Questions"], ["demos", "Demos"]] as const;
 export type StructureOptions = Record<typeof options[number][0], boolean>;
 const questionIcons: Record<OverviewQuestionStatus, typeof CheckIcon> = {
 	correct: CheckIcon, incorrect: XIcon, answered: MinusIcon, dismissed: MinusIcon, pending: CircleHelpIcon, "did not know": MinusIcon,
@@ -165,18 +183,23 @@ function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: St
 
 // Match the Plan's rectangular boxes, reading font, and status inks.
 function PlanNodeLabel({ title, status, onClick }: { title: string; status: PlanNodeStatus; onClick?: () => void }) {
-	const boxClass = cn("lh-structure-plan-box block w-fit min-w-24 max-w-full border px-4 py-2 text-center wrap-anywhere", reading,
-		status === "upcoming" ? "bg-card text-muted-foreground/80" : "bg-background/50 text-line-strong",
-		status === "current" && "bg-yellow-400/10 font-medium shadow-[0_0_8px_color-mix(in_srgb,var(--color-yellow-400)_30%,transparent)]");
+	const boxClass = cn("lh-structure-plan-box relative block w-fit min-w-24 max-w-full border px-4 py-2 text-center wrap-anywhere", reading,
+		status === "upcoming" ? "bg-card text-muted-foreground/80" : "bg-background/50 text-line-strong", status === "current" && "font-medium");
+	const label = <>
+		{status === "current" && <span aria-hidden="true" className="lh-plan-glow pointer-events-none absolute"
+			style={{ inset: -(GLOW_MARGIN + 1), filter: `blur(${GLOW_BLUR}px)` }} />}
+		<span className="relative">{title}</span>
+	</>;
 	return <h3>{onClick ? <button type="button" data-overview-control="" aria-label={`${title}: Go to this visit`}
 		className={cn(boxClass, "cursor-pointer transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
-		onClick={onClick}>{title}</button> : <span className={boxClass}>{title}</span>}</h3>;
+		onClick={onClick}>{label}</button> : <span className={boxClass}>{label}</span>}</h3>;
 }
 
 function PlanRunArrow() {
-	return <div aria-hidden="true" data-overview-plan-arrow="" className="pointer-events-none absolute inset-y-0 left-3 w-px bg-line-strong">
-		<svg viewBox="0 0 50.2 104" className="absolute -bottom-px left-1/2 h-3 w-1.5 -translate-x-1/2 translate-y-1/4 rotate-90 fill-line-strong">
-			<path d={ARROW_HEAD} />
+	return <div aria-hidden="true" data-overview-plan-arrow="" className="pointer-events-none absolute inset-y-[3px] left-3 w-px">
+		<span className="absolute inset-x-0 top-0 bottom-[3px] bg-line-strong" />
+		<svg viewBox="0 0 104 50.2" className="absolute bottom-0 left-1/2 h-1.5 w-3 -translate-x-1/2 fill-line-strong">
+			<path d={ARROW_HEAD} transform="translate(104 0) rotate(90)" />
 		</svg>
 	</div>;
 }
@@ -199,9 +222,9 @@ export function SessionStructurePanel({ phases, plan = null, planStatus, filters
 			return [<li key={first.kind === "demo" ? first.target.id : first.id} data-overview-plan-node={node.id}>
 				<PlanNodeLabel title={node.title} status={status === "current" && index !== currentRun ? "visited" : status}
 					onClick={target ? () => onJump(target) : undefined} />
-				<div className="relative pb-3">
+				<div className="relative pb-5">
 					{arrowToNext && <PlanRunArrow />}
-					{rows.length > 0 && <ol className="ml-7 space-y-1 pt-1.5">{rows}</ol>}
+					{rows.length > 0 && <ol className="ml-7 space-y-1 pt-2">{rows}</ol>}
 				</div>
 			</li>];
 		}) };

@@ -39,23 +39,37 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 	}
 }
 
-const flashes = new WeakMap<HTMLElement, { target: HTMLElement; timer: number }>();
+const ARRIVAL_MS = 650;
+const flashes = new WeakMap<HTMLElement, { target: HTMLElement; band: HTMLElement; timer: number }>();
 function clearSourceHighlight(scope: HTMLElement) {
 	const flash = flashes.get(scope);
 	if (!flash) return;
 	scope.ownerDocument.defaultView?.clearTimeout(flash.timer);
-	flash.target.classList.remove("lh-source-highlight");
+	flash.target.removeAttribute("data-source-arrival");
+	flash.band.remove();
 	flashes.delete(scope);
 }
 
-export function jumpToSessionTarget(target: HTMLElement, scope: HTMLElement, context: SessionScrollContext): void {
+export function jumpToSessionTarget(target: HTMLElement, scope: HTMLElement, context: SessionScrollContext | null): void {
 	if (!scope.contains(target)) return;
 	scrollSessionTarget(target, scope, context);
-	const view = scope.ownerDocument.defaultView;
-	if (!view) return;
-	clearSourceHighlight(scope);
-	target.classList.add("lh-source-highlight");
-	flashes.set(scope, { target, timer: view.setTimeout(() => clearSourceHighlight(scope), 2_000) });
+	const scroller = context?.scrollRef.current ?? scope;
+	const view = scroller.ownerDocument.defaultView;
+	if (!view || !scroller.contains(target)) return;
+	clearSourceHighlight(scroller);
+	// Paint in the scroller, not in the destination's box. Centered reading
+	// columns, inset cards, and content-visibility must not clip the band.
+	const rect = target.getBoundingClientRect();
+	const top = rect.top - scroller.getBoundingClientRect().top + scroller.scrollTop - scroller.clientTop;
+	const band = scroller.ownerDocument.createElement("div");
+	band.className = "lh-source-highlight";
+	band.setAttribute("aria-hidden", "true");
+	band.style.top = `${Math.max(0, top)}px`;
+	band.style.height = `${Math.max(2, rect.height)}px`;
+	band.style.animationDuration = `${ARRIVAL_MS}ms`;
+	target.setAttribute("data-source-arrival", "");
+	scroller.append(band);
+	flashes.set(scroller, { target, band, timer: view.setTimeout(() => clearSourceHighlight(scroller), ARRIVAL_MS) });
 }
 
 /** Resolve an exact occurrence in this transcript, never a repeated heading
