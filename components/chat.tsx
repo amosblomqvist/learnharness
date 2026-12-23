@@ -124,7 +124,7 @@ import { transcriptEntryIdentity } from "./transcript-entry-identity";
 import { useDemoTranscriptRows, useRestoredDemoPanels } from "./demo-transcript";
 import type { TranscriptEntryDescriptor, TranscriptPluginActionScope } from "./transcript-plugin-entry-actions";
 import { readingThinkingEntry } from "./thinking-block";
-import { PhaseChip, PhaseDivider } from "@/components/phase-divider";
+import { PhaseDivider } from "@/components/phase-divider";
 import {
 	CompactionCutDivider,
 	CompactionMomentDivider,
@@ -291,9 +291,7 @@ export function Chat({
 	initialJobs?: DispatchJobStatus[];
 	/** Memory-only settlement notice supplied on reopening. */
 	initialError?: string;
-	/** The session kind (practice sessions, owner 2026-10-04): practice
-	 *  renders no phase chip (no probe→teach arc applies) and a Practice
-	 *  tag rides the header instead. */
+	/** Practice has no probe→teach arc and shows a Practice tag in the header. */
 	kind?: "teach" | "practice";
 	initialPrompt?: string;
 	/** A teacher turn is running server-side but attached to no client
@@ -2119,8 +2117,8 @@ export function Chat({
 		<CitationActionsContext.Provider value={citationActions}>
 		{/* The session surface: the transcript column (header + scroller) and
 		    the plan-tree panel as full-height SIBLINGS — the panel spans top to
-		    bottom exactly like the left sidebar, and the header (name + phase
-		    chip) spans from the left sidebar's edge to the panel's edge. The
+		    bottom exactly like the left sidebar, and the header spans from
+		    the left sidebar's edge to the panel's edge. The
 		    dock overlays the column bottom (outside the scroller); a spacer in
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
@@ -2205,9 +2203,8 @@ export function Chat({
 							<div className="min-w-4 flex-1" aria-hidden="true" />
 					</>
 					)}
-					{/* The plan chip (owner, plan-placement round): session-level
-					    structure beside the phase chip — access to the full-DAG popup
-					    at every width; the marginalia is the wide-screen glance view. */}
+					{/* The plan chip gives access to the full-DAG popup at every width;
+					    the marginalia is the wide-screen glance view. */}
 					{planTree && (
 						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
 							<button
@@ -2233,14 +2230,9 @@ export function Chat({
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
-					    numbers. Before the phase label — the chips cluster right. */}
-					{/* Practice (owner, 2026-10-04): the coverage ring hides —
-				    practice never extracts, so an ever-filling ring with no
-				    run behind it would lie. */}
+					    numbers. Practice never extracts, so it has no coverage ring. */}
 					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
-					{/* Practice sessions: no phase arc — a quiet Practice tag
-					    instead of the phase chip. */}
-					{kind === "practice" ? (
+					{kind === "practice" && (
 						<span
 							data-testid="phase-chip"
 							data-phase="practice"
@@ -2250,8 +2242,6 @@ export function Chat({
 							<DumbbellIcon className="size-3" />
 							Practice
 						</span>
-					) : (
-						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
