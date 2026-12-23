@@ -7,6 +7,7 @@ import { parseHTML } from "linkedom";
 import { installModalDom } from "./modal-dom.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ModelControl } from "../components/model-picker.tsx";
+import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { defaultOrderLevel } from "../components/thinking-default.ts";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
 
@@ -184,6 +185,34 @@ describe("draft model picker preserves sibling slots", { concurrency: false }, (
 			assert.deepEqual(writes, []);
 		});
 	}
+
+	test("a failed re-read keeps the last confirmed model on screen, but writes nothing until a read succeeds", async () => {
+		install();
+		await render();
+		await releaseSettings(200, { settings: { models: siblings } });
+		assert.match(element("stats-model").textContent ?? "", /kept/);
+		await click("stats-model");
+		assert.ok(document.querySelector('[data-testid="model-menu"]'));
+
+		released = { status: 500, body: {} };
+		await act(async () => { notifySettingsSaved("models"); });
+		await waitFor(() => document.querySelector('[data-testid="model-menu"]') === null, "the failed re-read closes the menu");
+		assert.match(element("stats-model").textContent ?? "", /kept/);
+		assert.match(element("stats-thinking").textContent ?? "", /low/i);
+		await click("stats-model");
+		await dispatch("lh:kbd-cycle-thinking");
+		assert.equal(document.querySelector('[data-testid="model-menu"]'), null);
+		assert.deepEqual(writes, []);
+
+		released = { status: 200, body: { settings: { models: siblings } } };
+		await act(async () => { notifySettingsSaved("models"); });
+		await pick("picked");
+		assert.deepEqual(writes, [{
+			strong: { cacheRetention: "long", model: { provider: "fixture", id: "picked" }, thinkingLevel: "low" },
+			cheap: siblings.cheap,
+			vision: siblings.vision,
+		}]);
+	});
 
 	for (const body of [{ settings: null }, { settings: { version: 1 } }, { settings: { models: {} } }]) {
 		test(`a draft pick after an empty models read ${JSON.stringify(body)} sends only the strong slot`, async () => {

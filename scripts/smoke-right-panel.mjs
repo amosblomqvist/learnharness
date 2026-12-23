@@ -239,15 +239,17 @@ export function activate(ctx) {
 			const fit = inside(ink) && ink.left > area.left && ink.right < area.right && ink.top > area.top && ink.bottom < area.bottom;
 			const hintRect = hint?.getBoundingClientRect();
 			const hintHit = hintRect && document.elementFromPoint(hintRect.x + hintRect.width / 2, hintRect.y + hintRect.height / 2);
-			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(),
+			const obstructed = buttons.filter(button => {
+				const r = button.getBoundingClientRect();
+				return r.width <= 0 || !inside(r) || !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}).map(button => button.getAttribute('aria-label'));
+			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(), obstructed,
 				unboxed: style.borderWidth === '0px' && style.borderRadius === '0px',
 				edgeToEdge: ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(area[edge] - outer[edge]) < 0.5),
 				named: frame.getAttribute('role') === 'region' && frame.getAttribute('aria-label') === 'The full plan',
 				headerless: !frame.textContent.includes('live — statuses derive from your check outcomes') && ![...frame.querySelectorAll('span,h1,h2,h3')].some(node => node.textContent === 'The plan'),
-				controlsHit: buttons.length === 4 && buttons.every(button => {
-					const r = button.getBoundingClientRect();
-					return r.width > 0 && inside(r) && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-				}), hintPassthrough: !!hintRect && inside(hintRect) && canvas.contains(hintHit) && !hint.contains(hintHit) };
+				controlsHit: buttons.length === 5 && buttons.some(button => button.hasAttribute('data-page-widget-pin')) && !obstructed.length,
+				hintPassthrough: !!hintRect && inside(hintRect) && canvas.contains(hintHit) && !hint.contains(hintHit) };
 		});
 		assert.ok(result.fit && result.unboxed && result.edgeToEdge && result.named && result.headerless && result.controlsHit && result.hintPassthrough, `Plan fits its full surface with hittable overlays and a passive hint: ${JSON.stringify(result)}`);
 	};
@@ -333,6 +335,25 @@ export function activate(ctx) {
 			console.error(`${label}: unsafe corner or rightward jump at Show start: ${JSON.stringify(samples)}`);
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
+	await goto('/chat/chat_panel_teach');
+	await click('[aria-label="Panel proof"]'); await visible(panel);
+	// CSS zoom reproduces Chromium's fractional border snapping in layout.
+	// A deviceScaleFactor override alone only changes the output scale.
+	await page.$eval(panel, e => { e.style.zoom = '1.25'; });
+	await click('[aria-label="Hide right panel"]'); await settleMotion();
+	const hiddenBounds = await page.$eval('[data-right-panel][hidden][data-right-panel-retained]', e => {
+		const frame = e.parentElement, root = document.documentElement;
+		return {
+			// The document's integer scrollWidth can round away the overhang.
+			overhang: frame.firstElementChild.getBoundingClientRect().right - frame.getBoundingClientRect().right,
+			viewport: [root.clientWidth, root.clientHeight],
+			page: [root.scrollWidth, root.scrollHeight],
+		};
+	});
+	assert.equal(hiddenBounds.overhang, 0, 'main column ends at the frame edge with the retained panel hidden at fractional zoom');
+	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
+	console.log('Retained panel does not overflow the page at fractional zoom');
+
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');
 	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
@@ -600,7 +621,6 @@ export function activate(ctx) {
 	}), Array(3).fill('cubic-bezier(0.4, 0, 0.2, 1)'), 'explicit motion uses the left sidebar easing on pane and reveal');
 	await page.waitForFunction(() => { const w = document.querySelector('[data-right-panel]').getBoundingClientRect().width; return w > 1 && w < 352; });
 	await settleMotion();
-	assert.equal(await page.$eval('[data-right-panel]', e => e.getBoundingClientRect().width + parseFloat(getComputedStyle(e).marginLeft)), 0);
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await click('[aria-label="Show right panel"]'); await visible(helper);
 	assert.ok(await page.$eval('[data-right-panel]', e => e.hasAttribute('data-right-panel-motion') && !e.inert && !e.hidden));
@@ -1156,8 +1176,8 @@ export function activate(ctx) {
 	// Chrome must preserve real keyboard focus in an already-used fallback.
 	const reading = '[aria-label="Saved reading draft"]', docked = '[data-testid="side-thread-panel"]';
 	await click('[aria-label="Remembered panels"]'); await visible(reading);
-	await click('[data-testid="side-conversation-button"]'); await visible(helper);
-	await click('[aria-label="Dock side conversation"]'); await visible(docked);
+	// The last explicit Pin earlier in this proof remains the preferred mode, even across sessions.
+	await click('[data-testid="side-conversation-button"]'); await visible(docked);
 	assert.equal(await activeTitle(), 'Side question');
 	const savedPracticeSelection = () => page.evaluate(() => {
 		const { active, recent } = JSON.parse(localStorage.getItem('lh:right-panel-layout')).views.find(view => view.key[1] === 'chat_panel_practice').layout;

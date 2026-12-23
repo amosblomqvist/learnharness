@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -15,6 +15,30 @@ import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-sig
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+
+/** A server-read display seed, not the record which authorizes sends/picks. */
+type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[] };
+export const ComposerModelSeed = createContext<ModelDisplaySeed | undefined>(undefined);
+
+export function ComposerModelDisplay({ seed, children }: { seed: ModelDisplaySeed; children: ReactNode }) {
+	return <ComposerModelSeed.Provider value={seed}>{children}</ComposerModelSeed.Provider>;
+}
+
+export function composerModelLabel(id?: string) {
+	return id ? prettyModel(id) : "—";
+}
+
+/** The UI uses a monospace font. For an id that needs font fallback, budget
+ * two cells per non-ASCII code point; the stacked pill still fits the real
+ * painted name and applies ellipsis only when that space actually runs out. */
+export function modelLabelCells(label: string) {
+	return [...label].reduce((cells, char) => cells + (/^[\x20-\x7e—]$/.test(char) ? 1 : 2), 0);
+}
+
+export function longestThinkingLabel(levels?: readonly ThinkingLevel[], level?: ThinkingLevel) {
+	return Math.max(1, level ? (THINKING_LABEL[level] ?? level).length : 0,
+		...(levels ?? Object.keys(THINKING_LABEL)).map(item => (THINKING_LABEL[item] ?? item).length));
+}
 
 /** provider:id → known contextWindow over the cached catalog, mirroring
  * the server's catalogContextLimits join. CLI aliases have no global
@@ -42,11 +66,6 @@ function modelsFromSettingsResponse(body: unknown): ModelsSettings {
 	return models as ModelsSettings;
 }
 
-type ModelsRead =
-	| { status: "pending" }
-	| { status: "error" }
-	| { status: "ready"; models: ModelsSettings };
-
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
  * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
@@ -65,12 +84,20 @@ type ModelsRead =
  * with a strong-only section. Unpicked reads "—" (the no-factory-fallback
  * language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, onModelChange }: { chatId?: string; onModelChange?: (model: string | undefined) => void }) {
+export function ModelControl({ chatId, onModelChange, seed, onFit }: {
+	chatId?: string;
+	onModelChange?: (model: string | undefined) => void;
+	seed?: ModelDisplaySeed;
+	onFit?: (modelCells: number, thinkingCells: number) => void;
+}) {
 	const { catalog, refresh } = useModelCatalog();
-	const [modelsRead, setModelsRead] = useState<ModelsRead>({ status: "pending" });
-	// Pending and failed reads stay unset. Draft compose and the legacy
-	// session fallback both require a models object this control loaded.
-	const models = modelsRead.status === "ready" ? modelsRead.models : undefined;
+	// The last settings this control loaded: undefined until a first read
+	// succeeds. It stays on screen when a later read fails.
+	const [models, setModels] = useState<ModelsSettings>();
+	// Whether `models` may be composed into a write. Only the newest read
+	// decides: after a failure the display keeps `models`, but the saved
+	// cheap and vision slots are no longer known.
+	const [modelsRead, setModelsRead] = useState<"pending" | "ready" | "error">("pending");
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
 	const [session, setSession] = useState<{ settings?: ChatSettings }>();
@@ -104,14 +131,15 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			})
 			.then((loaded) => {
 				if (generation !== settingsGeneration.current) return;
-				setModelsRead({ status: "ready", models: loaded });
+				setModels(loaded);
+				setModelsRead("ready");
 			})
 			.catch(() => {
 				if (generation !== settingsGeneration.current) return;
-				// Not an empty section. Drop whatever we had loaded so a
-				// draft pick cannot compose strong alone over siblings we
-				// no longer know, and leave that menu closed.
-				setModelsRead({ status: "error" });
+				// Not an empty section. Keep the last confirmed settings on
+				// screen, but a draft pick must not write over siblings we
+				// no longer know, so that menu closes.
+				setModelsRead("error");
 				if (!chatId) setOpen(null);
 			});
 	}, [chatId]);
@@ -152,6 +180,29 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
 	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+
+	// Catalog validation and shortcuts still use the live record above. Seed
+	// the paint and row budget together so even the pre-hydration toolbar has
+	// the right height. Learning a ladder from GET /api/models must not restack
+	// it; a different model is the only thing that starts a different budget.
+	const recordReady = chatId
+		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
+		: models !== undefined;
+	const displayModel = recordReady ? override?.model : seed?.model;
+	const displayId = displayModel?.id;
+	const displayProvider = displayModel?.provider;
+	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
+		? defaultOrderLevel(seed.levels) : undefined;
+	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
+	const displayLabel = composerModelLabel(displayId);
+	const thinkingLabel = displayLevel === undefined ? "—" : (THINKING_LABEL[displayLevel] ?? displayLevel);
+	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
+	useLayoutEffect(() => {
+		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
+		if (fitIdentity.current === identity) return;
+		fitIdentity.current = identity;
+		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(entry?.supportedLevels, displayLevel));
+	}, [displayProvider, displayId, displayLabel, entry, displayLevel, onFit]);
 
 	// The intuitive dropdown contract (owner, stats-control round 1): any
 	// click outside the open menu — or an Esc keypress — closes it. The
@@ -201,7 +252,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				const stored = (
 					(await res.json().catch(() => null)) as { settings?: UserSettings } | null
 				)?.settings?.models;
-				setModelsRead({ status: "ready", models: stored ?? next });
+				setModels(stored ?? next);
+				setModelsRead("ready");
 				setOpen(null);
 				notifySettingsSaved("models");
 			} catch {
@@ -252,11 +304,11 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 				void saveChat({ model: { provider, id }, thinkingLevel: level });
 				return;
 			}
-			if (modelsRead.status !== "ready") return;
+			if (modelsRead !== "ready") return;
 			// composeSlotModel's empty-string convention: no level = unset.
-			void save(composeSlotModel(modelsRead.models, "strong", provider, id, level ?? ""));
+			void save(composeSlotModel(models, "strong", provider, id, level ?? ""));
 		},
-		[chatId, modelsRead, save, saveChat],
+		[chatId, models, modelsRead, save, saveChat],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -268,21 +320,21 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
 			// A failed settings read stays closed. Opening before the read
 			// finishes does not write; the pick itself is what would.
-			if (!chatId && modelsRead.status === "error") return;
+			if (!chatId && modelsRead === "error") return;
 			setOpen("model");
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
 		};
 		window.addEventListener("lh:kbd-open-model-picker", onOpenPicker);
 		return () => window.removeEventListener("lh:kbd-open-model-picker", onOpenPicker);
-	}, [refresh, interactions, chatId, modelsRead.status]);
+	}, [refresh, interactions, chatId, modelsRead]);
 
 	useEffect(() => {
 		const onCycleThinking = () => {
 			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
 			// Cycling is a write. Draft mode must not compose the strong
 			// slot until this control has loaded the models section.
-			if (!chatId && modelsRead.status !== "ready") return;
+			if (!chatId && modelsRead !== "ready") return;
 			if (levels.length === 0) return;
 			const idx = effectiveLevel === undefined ? -1 : levels.indexOf(effectiveLevel);
 			const next = levels[(idx + 1) % levels.length];
@@ -291,7 +343,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 		};
 		window.addEventListener("lh:kbd-cycle-thinking", onCycleThinking);
 		return () => window.removeEventListener("lh:kbd-cycle-thinking", onCycleThinking);
-	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions, chatId, modelsRead.status]);
+	}, [levels, effectiveLevel, effectiveProvider, effectiveId, apply, interactions, chatId, modelsRead]);
 
 	// Selecting a model (click and Enter share one path): keep the
 	// thinking level only when the new model supports it — otherwise
@@ -313,16 +365,17 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 	// path above): the cached list shows instantly, the fresh federation
 	// swaps in when it lands.
 	const openMenu = (kind: "model" | "thinking") => {
-		if (!chatId && modelsRead.status === "error") return;
+		if (!chatId && modelsRead === "error") return;
 		setOpen((o) => (o === kind ? null : kind));
 		setError(null);
 		if (kind === "model") refresh();
 	};
 
 	return (
-		<div ref={containerRef} className="relative flex items-center gap-1.5" data-testid="model-control">
+		<div ref={containerRef} className="lh-composer-model relative flex items-center gap-1.5" data-testid="model-control"
+			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			<Hint
-				label={effectiveId ? `${effectiveProvider ? `${effectiveProvider}:` : ""}${effectiveId}` : "Model selector"}
+				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
 				action="open-model-picker"
 				side="bottom"
 			>
@@ -330,7 +383,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					data-testid="stats-model"
 					onClick={() => openMenu("model")}
 					aria-expanded={open === "model"}
-				>{effectiveId ? prettyModel(effectiveId) : "—"}</ModelPickerPill>
+				>{displayLabel}</ModelPickerPill>
 			</Hint>
 			<Hint
 				// "Thinking" + its real shortcut via the registry (owner interlude
@@ -347,7 +400,7 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 						openMenu("thinking");
 					}}
 					aria-expanded={open === "thinking"}
-				>{effectiveLevel === undefined ? "—" : (THINKING_LABEL[effectiveLevel] ?? effectiveLevel)}</ModelPickerPill>
+				>{thinkingLabel}</ModelPickerPill>
 			</Hint>
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
@@ -358,7 +411,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="model-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-[22rem] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
+					fitViewport
+					menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
@@ -380,7 +434,8 @@ export function ModelControl({ chatId, onModelChange }: { chatId?: string; onMod
 					anchorRef={containerRef}
 					testid="thinking-menu" onClose={() => { setOpen(null); return "closed"; }}
 					preferredSide="up"
-					menuClass="flex w-44 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
+					fitViewport
+					menuClass="flex w-44 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 				>
 					<ThinkingMenuList
 						levels={catalog ? levels : []}
