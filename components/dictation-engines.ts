@@ -45,7 +45,7 @@ export const warmDeepgram = () => warmTokens.refresh();
  * A transport that ends itself settles the same promise as an explicit Stop. */
 export interface DictationSession {
 	connect(): void;
-	push(frame: Int16Array): void;
+	push(frame: Int16Array<ArrayBuffer>): void;
 	finish(): void;
 	cancel(): void;
 	result: Promise<string>;
@@ -72,7 +72,7 @@ function completion() {
 function deepgramSession(config: DictationRunConfig, token: Promise<string>, events: SessionEvents): DictationSession {
 	const done = completion();
 	let socket: WebSocket | null = null;
-	let pending: Int16Array[] = [];
+	let pending: Int16Array<ArrayBuffer>[] = [];
 	const finals: string[] = [];
 	let ended = false;
 	let stopping = false;

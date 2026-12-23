@@ -109,7 +109,7 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 
 ```sh
 npm test               # node:test via tsx; injected engines, fixtures, fake transports
-npm run typecheck      # tsc --noEmit
+npm run typecheck      # tsgo --noEmit
 npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
 ```

@@ -290,7 +290,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			workletRef.current = worklet;
 			worklet.port.onmessage = (event) => {
 				if (gen !== genRef.current) return;
-				const msg = event.data as { type: string; rms?: number; buffer?: Int16Array | ArrayBuffer };
+				const msg = event.data as { type: string; rms?: number; buffer?: Int16Array<ArrayBuffer> | ArrayBuffer };
 				if (msg.type === "flushed") flushRef.current?.();
 				else if (msg.type === "level") levelRef.current = msg.rms ?? 0;
 				else if (msg.type === "audio" && msg.buffer) session.push(msg.buffer instanceof Int16Array ? msg.buffer : new Int16Array(msg.buffer));

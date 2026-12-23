@@ -62,7 +62,7 @@ describe("buttonKeepsNativeEnter (the pointer/keyboard Enter split)", () => {
 it("a summary owns Enter only when it is a keyboard-focused host transcript disclosure", () => {
 	const summary = document.createElement("summary");
 	let keyboardFocus = true;
-	summary.matches = selector => selector === ":focus-visible" && keyboardFocus;
+	Object.assign(summary, { matches: (selector: string) => selector === ":focus-visible" && keyboardFocus });
 	assert.equal(transcriptSummaryKeepsNativeEnter(summary), false, "not all summaries change the submit policy");
 	summary.setAttribute("data-transcript-summary", "");
 	assert.equal(transcriptSummaryKeepsNativeEnter(summary), true);
@@ -73,7 +73,7 @@ it("a summary owns Enter only when it is a keyboard-focused host transcript disc
 it("a tool payload keeps Enter away from the dock only with keyboard focus", () => {
 	const region = document.createElement("div");
 	let keyboardFocus = true;
-	region.matches = selector => selector === ":focus-visible" && keyboardFocus;
+	Object.assign(region, { matches: (selector: string) => selector === ":focus-visible" && keyboardFocus });
 	assert.equal(toolPayloadOwnsEnter(region), false, "ordinary focused regions do not change the submit policy");
 	region.setAttribute("data-tool-payload", "");
 	assert.equal(toolPayloadOwnsEnter(region), true);

@@ -103,7 +103,7 @@ test("calculator registers a bounded mount with an anchored content lifetime", a
     const input = open.container.querySelector("input")!, output = open.container.querySelector("output")!;
     for (const [expression, expected] of [["12 * 8", "96"], ["-3.5 − -2", "-1.5"], ["12 / 0", "Cannot divide by zero."]]) {
       input.value = expression!;
-      input.oninput?.(new Event("input"));
+      input.dispatchEvent(new input.ownerDocument.defaultView!.Event("input"));
       assert.equal(output.value, expected);
     }
     life.abort(); cleanup?.(); dispose();
