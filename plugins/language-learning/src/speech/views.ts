@@ -24,7 +24,7 @@ export function combine(cleanups: (() => void)[]): () => void {
   };
 }
 
-export function markdown(container: HTMLElement, ui: Ui, className: string, text: string, signal: AbortSignal): () => void {
+export function markdown(container: HTMLElement, ui: Pick<Ui, "mountMarkdown">, className: string, text: string, signal: AbortSignal): () => void {
   const root = element(container.ownerDocument, "div", className);
   container.append(root);
   const handle = ui.mountMarkdown(root, { text }, { signal });
