@@ -1,7 +1,7 @@
 /**
  * The composer's attach button (issue #285): the picker's twin of a file
  * drop. Picked files become quoted path chips at the caret through the
- * desktop bridge; the browser build explains instead. Same linkedom
+ * desktop bridge; the browser build uploads them instead. Same linkedom
  * shims as file-path-drop-zone.test.tsx (no native Selection there).
  */
 import React, { act } from "react";
@@ -215,7 +215,9 @@ describe("composer attach button", () => {
 		assert.equal(f.byteReads, 0);
 		assert.equal(f.sends, 0);
 		assert.equal(f.doc.querySelector('[role="menu"]'), null);
-		assert.equal(f.doc.querySelector("[webkitdirectory]"), null);
+		// A boolean, not the element: on failure node:assert renders the whole
+		// linkedom tree for its diff, which grew one process past 26 GB.
+		assert.equal(f.doc.querySelector("[webkitdirectory]") === null, true, "desktop mounts no upload folder input");
 	});
 
 	for (const result of [null, "relative/folder", new Error("cancel/failure")]) it(`folder cancellation or error preserves the draft (${String(result)})`, async () => {
@@ -290,12 +292,38 @@ describe("composer attach button", () => {
 		assert.equal(f.sends, 0);
 	});
 
-	it("browser: the button stays inert and the picker never opens", async () => {
+	it("browser: picked files upload to the server and its paths become chips; re-picking the same file works", async () => {
 		const f = await fixture({ desktop: false });
-		assert.equal(f.button.getAttribute("aria-disabled"), "true");
-		await act(async () => { f.button.click(); });
-		assert.equal(f.pickerClicks, 0);
-		await f.pick([f.file("a.pdf", "/a.pdf")]);
-		assert.equal(f.value, "readthis");
+		assert.equal(f.button.getAttribute("aria-disabled"), "false");
+		assert.equal(f.doc.querySelector("[webkitdirectory]") !== null, true, "the web build mounts the folder input");
+		const sent: { url: string; names: string[] }[] = [];
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (url: string, init: RequestInit) => {
+			sent.push({ url, names: JSON.parse(String((init.body as FormData).get("paths"))) as string[] });
+			return Response.json({ paths: ["/data/attachments/a.pdf"] });
+		}) as typeof fetch;
+		try {
+			f.caret(4);
+			await f.pick([f.file("a.pdf")]);
+			assert.deepEqual(sent, [{ url: "/api/attachments", names: ["a.pdf"] }]);
+			assert.equal(f.value, `read ${quoteFilePath("/data/attachments/a.pdf")} this`);
+			assert.equal(f.doc.querySelector<HTMLInputElement>('[data-testid="attach-files-input"]')!.value, "", "cleared, so the same file fires change again");
+			assert.equal(f.sends, 0);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
+
+	it("browser: a refused upload keeps the draft and shows the server's reason", async () => {
+		const f = await fixture({ desktop: false });
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async () => Response.json({ error: "Too large." }, { status: 413 })) as typeof fetch;
+		try {
+			await f.pick([f.file("a.pdf")]);
+			assert.equal(f.value, "readthis");
+			assert.equal(f.doc.querySelector('[role="status"]')?.textContent, "Too large.");
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 });

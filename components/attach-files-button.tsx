@@ -185,17 +185,24 @@ export function AttachFilesButton({ editorRef }: { editorRef: React.RefObject<HT
 				multiple
 				hidden
 				data-testid="attach-files-input"
-				onChange={(e) => { void handlePicked(e.currentTarget.files); }}
+				onChange={(e) => {
+					void handlePicked(e.currentTarget.files); // copies the list before it yields
+					e.currentTarget.value = ""; // allow re-picking the same file
+				}}
 			/>
-			<input
+			{/* Web only: desktop picks folders through the native chooser. */}
+			{!desktop && <input
 				ref={folderRef}
 				type="file"
 				multiple
 				hidden
 				data-testid="attach-folder-input"
 				{...{ webkitdirectory: "" }}
-				onChange={(e) => { void handlePicked(e.currentTarget.files); }}
-			/>
+				onChange={(e) => {
+					void handlePicked(e.currentTarget.files); // copies the list before it yields
+					e.currentTarget.value = ""; // allow re-picking the same file
+				}}
+			/>}
 			<Hint label={uploading ? "Uploading…" : desktop ? "Attach files or a folder" : "Upload files or a folder"}>
 				<button
 					ref={buttonRef}
