@@ -1,4 +1,7 @@
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { QUESTION_TOOLS } from "../../core/pending.ts";
+
+const QUESTION_TOOL_NAMES = new Set<string>(QUESTION_TOOLS);
 
 /** Conservative serialized byte ceiling for eager MCP tool definitions on
  *  Antigravity CLI (`agy`). Observed on `agy` 1.6.1: ~20.6 KB registers all
@@ -155,11 +158,14 @@ export function compressAntigravityMcpTools<T extends AgentTool<any, any>>(
 	let totalBytes = originalBytes;
 	const sectionsByName = new Map<string, string>();
 
-	// Order indices largest-first so we only touch the most verbose tools needed
-	// to get safely under the ceiling.
-	const orderLargestFirst = () =>
+	// Compress non-question tools first (largest-first) so interactive question
+	// schemas (such as `quiz` and `ask_user_question`) stay completely intact
+	// whenever possible. Only touch question tools as a last resort if
+	// compressing every other tool still leaves the payload over `limitBytes`.
+	const orderLargestFirst = (onlyQuestionTools: boolean) =>
 		working
 			.map((_, idx) => idx)
+			.filter(idx => QUESTION_TOOL_NAMES.has(working[idx]!.name) === onlyQuestionTools)
 			.sort((a, b) => currentSizes[b]! - currentSizes[a]! || working[a]!.name.localeCompare(working[b]!.name));
 
 	const passes = [
@@ -167,19 +173,22 @@ export function compressAntigravityMcpTools<T extends AgentTool<any, any>>(
 		{ maxToolDescChars: 96, maxPropDescChars: 0, dropPropDescriptions: true },
 	] as const;
 
-	for (const pass of passes) {
+	for (const onlyQuestionTools of [false, true]) {
 		if (totalBytes <= limitBytes) break;
-		for (const idx of orderLargestFirst()) {
+		for (const pass of passes) {
 			if (totalBytes <= limitBytes) break;
-			// Always compact from the original tool so the addendum retains full untruncated prose.
-			const { tool: compacted, addendumSection, changed } = compactSingleTool(tools[idx]!, pass);
-			if (!changed) continue;
-			const nextBytes = serializedMcpToolBytes(compacted);
-			if (nextBytes >= currentSizes[idx]!) continue;
-			working[idx] = compacted;
-			totalBytes -= currentSizes[idx]! - nextBytes;
-			currentSizes[idx] = nextBytes;
-			if (addendumSection) sectionsByName.set(compacted.name, addendumSection);
+			for (const idx of orderLargestFirst(onlyQuestionTools)) {
+				if (totalBytes <= limitBytes) break;
+				// Always compact from the original tool so the addendum retains full untruncated prose.
+				const { tool: compacted, addendumSection, changed } = compactSingleTool(tools[idx]!, pass);
+				if (!changed) continue;
+				const nextBytes = serializedMcpToolBytes(compacted);
+				if (nextBytes >= currentSizes[idx]!) continue;
+				working[idx] = compacted;
+				totalBytes -= currentSizes[idx]! - nextBytes;
+				currentSizes[idx] = nextBytes;
+				if (addendumSection) sectionsByName.set(compacted.name, addendumSection);
+			}
 		}
 	}
 

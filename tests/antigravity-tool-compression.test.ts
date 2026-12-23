@@ -29,7 +29,7 @@ describe("compressAntigravityMcpTools", () => {
 		assert.equal(res.finalBytes, res.originalBytes);
 	});
 
-	it("compresses largest tools first to bring teacher + session tools under budget while preserving schema structure and moving full text to systemPrompt", () => {
+	it("protects question tools (quiz, ask_user_question) while compressing secondary tools first to stay under budget", () => {
 		const dummy = { chatId: "c1", chatStore: { getChat: () => undefined } as never, jobStore: {} as never, spawn: () => {} };
 		const tools = [
 			...Object.values(createTeacherTools(dummy, { pdf: true })),
@@ -45,9 +45,11 @@ describe("compressAntigravityMcpTools", () => {
 			`Expected finalBytes (${res.finalBytes}) <= ${ANTIGRAVITY_MCP_COMPRESSION_LIMIT_BYTES}`,
 		);
 		assert.equal(res.tools.length, tools.length);
-		assert.ok(res.compressedToolNames.includes("quiz"), "largest tool (quiz) should be compressed first");
+		assert.ok(res.compressedToolNames.includes("query_sessions"), "secondary tool query_sessions should be compressed first");
+		assert.ok(!res.compressedToolNames.includes("quiz"), "quiz schema must remain untouched when secondary tools provide enough savings");
+		assert.ok(!res.compressedToolNames.includes("ask_user_question"), "ask_user_question schema must remain untouched");
 		assert.ok(res.systemPromptAddendum, "full guidance must be moved into systemPrompt addendum");
-		assert.match(res.systemPromptAddendum, /### `quiz`/);
+		assert.match(res.systemPromptAddendum, /### `query_sessions`/);
 
 		// Structural integrity: every tool name, required array, and property key stays intact.
 		for (let i = 0; i < tools.length; i++) {
@@ -63,6 +65,30 @@ describe("compressAntigravityMcpTools", () => {
 			);
 			assert.ok(serializedMcpToolBytes(next) <= serializedMcpToolBytes(orig));
 		}
+	});
+
+	it("still falls back to compressing question tools if non-question tools alone cannot fit the budget", () => {
+		const bigQuiz = {
+			name: "quiz",
+			label: "quiz",
+			description: `Ask a quiz question. ${"Detailed quiz guidance ".repeat(120)}`,
+			parameters: Type.Object({
+				question: Type.String({ description: `Prompt text. ${"More quiz rules ".repeat(40)}` }),
+			}),
+			execute: async () => ({ content: [], details: {} }),
+		};
+		const smallHelper = {
+			name: "helper",
+			label: "helper",
+			description: `Small helper. ${"Extra words ".repeat(40)}`,
+			parameters: Type.Object({ x: Type.String({ description: "Input" }) }),
+			execute: async () => ({ content: [], details: {} }),
+		};
+		const res = compressAntigravityMcpTools([bigQuiz, smallHelper], 800);
+		assert.equal(res.compressed, true);
+		assert.ok(res.finalBytes <= 800);
+		assert.deepEqual(res.compressedToolNames, ["helper", "quiz"]);
+		assert.match(res.systemPromptAddendum ?? "", /### `quiz`/);
 	});
 
 	it("escalates to second pass when many verbose plugin tools push past single-pass savings", () => {
