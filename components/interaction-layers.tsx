@@ -5,7 +5,8 @@ import {
 	useSyncExternalStore, type ReactNode, type RefObject,
 } from "react";
 
-import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { claimEditorTab } from "./plugin-editor-tab";
 
 export type LayerKind = "modal" | "popup" | "view";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
@@ -22,6 +23,8 @@ export interface InteractionLayer {
 	portalRef?: RefObject<HTMLElement | null>;
 	/** Popup origin, for its own explicit thinking/model shortcut only. */
 	anchorRef?: RefObject<HTMLElement | null>;
+	/** A retained popup with a covered or detached origin owns no events. */
+	isAvailable?: () => boolean;
 	focusInitial?: () => void;
 	/** Optional exclusive opening authority, checked before registering DOM. */
 	openingLease?: OpeningLease;
@@ -45,6 +48,7 @@ interface OpeningLeaseState {
 	slot: string;
 	sequence: number;
 	opener: HTMLElement | null;
+	allowInitialMount?: () => boolean;
 	onRevoke: () => void;
 	notified: boolean;
 	exposed: boolean;
@@ -152,7 +156,8 @@ export function createInteractionLayers() {
 		return false;
 	};
 	const eligible = (id: LayerId) => {
-		if (!get(id)) return false;
+		const layer = get(id);
+		if (!layer || layer.isAvailable?.() === false) return false;
 		const modal = activeModal();
 		return !modal || belongsTo(id, modal.id);
 	};
@@ -164,13 +169,67 @@ export function createInteractionLayers() {
 		}
 		return null;
 	};
+	// Follow popup ownership through DOM portals, without crossing a view or
+	// modal into its invocation origin. In particular a global picker must
+	// retain global scope even when launched from a companion control.
+	function* popupAncestry(layer: InteractionLayer) {
+		const seen = new Set<InteractionLayer>();
+		for (let owner: InteractionLayer | null | undefined = layer; owner && !seen.has(owner); ) {
+			seen.add(owner);
+			const root: HTMLElement | null = owner.rootRef.current;
+			const anchor: HTMLElement | null | undefined = owner.kind === "popup" ? owner.anchorRef?.current : undefined;
+			yield { owner, root, anchor };
+			if (owner.kind !== "popup") break;
+			owner = owner.ownerId ? get(owner.ownerId) : ownerOf(anchor ?? null);
+		}
+	}
+	const closestPanel = (node: EventTarget | null | undefined) => (node as Element | null)?.closest?.("[data-right-panel]") ?? null;
+	const panelFor = (target: EventTarget | null) => {
+		const direct = closestPanel(target);
+		if (direct) return direct;
+		const layer = ownerOf(target as Element | null);
+		if (layer?.kind !== "popup") return null;
+		let panel: Element | null = null;
+		for (const { owner, root, anchor } of popupAncestry(layer)) {
+			if (owner.kind !== "popup" || !eligible(owner.id) || !isInteractionElementVisible(root) || (anchor && !isInteractionElementVisible(anchor))) return null;
+			const origin = closestPanel(anchor) ?? closestPanel(root);
+			if (origin && panel && origin !== panel) return null;
+			panel ??= origin;
+		}
+		return panel;
+	};
+	// Views bounded to a page's main body do not own an independent companion.
+	// This is a DOM scope relation, not a second stack: paint order and global
+	// modal/popup ownership remain unchanged. Other view roots (e.g. the
+	// app-wide knowledge picker) still own the whole pane.
+	const topFor = (target: EventTarget | null) => {
+		const panel = panelFor(target);
+		const frame = panel?.parentElement;
+		if (!frame?.hasAttribute("data-page-frame")) return top();
+		const insideMain = (element: HTMLElement | null | undefined) =>
+			element?.closest("[data-page-main-body]")?.closest("[data-page-frame]") === frame;
+		return [...layers].reverse().find(layer => {
+			if (!eligible(layer.id)) return false;
+			if (layer.kind === "view") return !insideMain(layer.rootRef.current);
+			if (layer.kind !== "popup") return true;
+			// Skipping a covering main view must not promote its covered
+			// predecessor's popup. Follow actual popup origins through portals;
+			// stop at the owning view/modal (global picker roots stay global).
+			let mainOrigin = false, covered = false;
+			for (const { root, anchor } of popupAncestry(layer)) {
+				mainOrigin ||= insideMain(root) || insideMain(anchor);
+				covered ||= !isInteractionElementVisible(root) || (!!anchor && !isInteractionElementVisible(anchor));
+			}
+			return !(mainOrigin && covered);
+		}) ?? null;
+	};
 	const elementEligible = (element: HTMLElement | null) => {
 		if (!isInteractionElementVisible(element)) return false;
 		const owner = ownerOf(element);
 		if (owner && !eligible(owner.id)) return false;
 		const modal = activeModal();
 		if (modal && !(owner && belongsTo(owner.id, modal.id))) return false;
-		const foreground = top();
+		const foreground = topFor(element);
 		// A popup owns explicit keyboard actions while open; covered fields
 		// in its otherwise-active modal must not receive global commands.
 		if (foreground?.kind === "popup" && !(owner && belongsTo(owner.id, foreground.id))) return false;
@@ -191,7 +250,7 @@ export function createInteractionLayers() {
 		const key = nativeEvent(event);
 		let snapshot = escapes.get(key);
 		if (!snapshot) {
-			snapshot = { owner: top(), claimed: false, dispatched: false };
+			snapshot = { owner: topFor(key.target), claimed: false, dispatched: false };
 			escapes.set(key, snapshot);
 		}
 		return snapshot;
@@ -205,6 +264,7 @@ export function createInteractionLayers() {
 		observeFocus() { focusRevision++; },
 		getLayer: get,
 		getTopLayer: top,
+		getTopLayerFor: topFor,
 		getActiveModal: activeModal,
 		belongsTo,
 		ownerOf,
@@ -214,7 +274,7 @@ export function createInteractionLayers() {
 		 * to authorize general field cycling or commands into covered fields. */
 		isPopupOrigin(element: HTMLElement | null): boolean {
 			if (!isInteractionElementVisible(element)) return false;
-			const foreground = top();
+			const foreground = topFor(element);
 			if (foreground?.kind !== "popup") return false;
 			const anchor = foreground.anchorRef?.current;
 			if (!anchor || !isInteractionElementVisible(anchor)) return false;
@@ -238,6 +298,11 @@ export function createInteractionLayers() {
 			// replacement uses the same ID in the same controlled-state batch.
 			if (input.openingLease && (!opening || !ownsLease(opening) || (opening.phase !== "claimed" && !reconnecting) ||
 				opening.retiring.size > 0 || (!reconnecting && opening.opener && !elementEligible(opening.opener)))) return () => {};
+			// Async admission can expire between claiming the lease and React's
+			// commit. Reject before publishing a layer that can acquire focus.
+			if (opening && !reconnecting && opening.allowInitialMount?.() === false) {
+				revoke(opening, true); publish(); return () => {};
+			}
 			if (get(input.id)) throw new Error(`Interaction layer already registered: ${input.id}`);
 			const layer = { ...input, order: layers.length + 1 };
 			layers = [...layers, layer];
@@ -287,7 +352,7 @@ export function createInteractionLayers() {
 			return intent.generation === generation && intent.sequence === intentSequence &&
 				(!intent.opener || elementEligible(intent.opener));
 		},
-		reserveOpening(slot: string, options: { opener?: HTMLElement | null; onRevoke: () => void }): OpeningLease | null {
+		reserveOpening(slot: string, options: { opener?: HTMLElement | null; allowInitialMount?: () => boolean; onRevoke: () => void }): OpeningLease | null {
 			const previous = slots.get(slot);
 			const current = typeof document === "undefined" ? null : document.activeElement;
 			const opener = options.opener === undefined && current?.nodeType === 1 ? current as HTMLElement : options.opener ?? null;
@@ -309,7 +374,7 @@ export function createInteractionLayers() {
 				},
 				release() { if (state.phase !== "revoked") { revoke(state, false); publish(); } },
 			};
-			state = { lease, slot, sequence, opener, onRevoke: options.onRevoke, notified: false, exposed: false,
+			state = { lease, slot, sequence, opener, allowInitialMount: options.allowInitialMount, onRevoke: options.onRevoke, notified: false, exposed: false,
 				phase: "pending", generation, retiring };
 			leaseStates.set(lease, state);
 			// Observe synchronous close callbacks too: only the exact old
@@ -352,8 +417,19 @@ export function createInteractionLayers() {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
 			snapshotEscape(event);
-			capturePluginQuestionKey(event);
-			if (event.key === "Tab") event.preventDefault();
+			if (event.key !== "Tab") { capturePluginQuestionKey(event); return; }
+			try {
+				// One gate before any host Tab action, including capture and
+				// delegated handlers. A claim consumes this physical keydown.
+				if (!event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event) && claimEditorTab(event)) {
+					event.stopImmediatePropagation();
+					return;
+				}
+				capturePluginQuestionKey(event);
+			} finally {
+				// Never rely on the event bubbling to cancel native traversal.
+				event.preventDefault();
+			}
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
 		isEscapeOwned(event: KeyEvent): boolean {
@@ -378,7 +454,7 @@ export function createInteractionLayers() {
 			return requestClose(snapshot.owner.id, "escape");
 		},
 		/** Return only while this exact closing generation still owns focus. */
-		restoreFocus(opener: HTMLElement | null, expectedGeneration: number, expectedFocusRevision = focusRevision, openingLease?: OpeningLease) {
+		restoreFocus(opener: HTMLElement | null, expectedGeneration: number, expectedFocusRevision = focusRevision, openingLease?: OpeningLease, fallback?: HTMLElement) {
 			if (generation !== expectedGeneration || focusRevision !== expectedFocusRevision) return false;
 			if (openingLease) {
 				const opening = leaseStates.get(openingLease);
@@ -389,6 +465,7 @@ export function createInteractionLayers() {
 				opener = opening.opener;
 			}
 			if (elementEligible(opener)) { opener!.focus({ preventScroll: true }); return true; }
+			if (fallback && elementEligible(fallback)) { fallback.focus({ preventScroll: true }); return true; }
 			const active = activeModal();
 			active?.focusInitial?.();
 			return !!active;
@@ -439,6 +516,7 @@ export interface UseInteractionLayerOptions {
 	onClose?: InteractionLayer["onClose"];
 	portalRef?: InteractionLayer["portalRef"];
 	anchorRef?: InteractionLayer["anchorRef"];
+	isAvailable?: InteractionLayer["isAvailable"];
 	focusInitial?: InteractionLayer["focusInitial"];
 	openingLease?: OpeningLease;
 }
@@ -463,6 +541,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 			onClose: reason => latest.current.onClose?.(reason),
 			portalRef: latest.current.portalRef,
 			anchorRef: latest.current.anchorRef,
+			isAvailable: () => latest.current.isAvailable?.() ?? true,
 			focusInitial: () => latest.current.focusInitial?.(),
 			openingLease,
 		}, effectOwner.current);

@@ -9,11 +9,11 @@ import { SetupDialog } from "../components/setup-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
-import { useModelCatalog } from "../components/model-catalog.ts";
+import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } from "../components/model-catalog.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
-import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, openModelPicker } from "../components/setup-cta.tsx";
+import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import type { ModelCatalogEntry, ModelCatalogResponse, ModelsSettings } from "../src/core/index.ts";
+import type { ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -27,13 +27,14 @@ const originalFetch = globalThis.fetch;
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;
 let requests: ReturnType<typeof deferred<Response>>[] = [];
+let antigravityRequests: ReturnType<typeof deferred<Response>>[] = [];
 let writes: ModelsSettings[] = [];
 let snapshot: ReturnType<typeof useModelCatalog>;
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((done) => { resolve = done; }); return { resolve, promise }; }
 const provider = { id: "fixture", envVar: "FIXTURE_KEY", label: "Fixture" };
 const a: ModelCatalogEntry = { id: "vendor/model:free", name: "Model free", provider: provider.id, input: ["text", "image"], reasoning: true, supportedLevels: ["off", "low", "high"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
 const b: ModelCatalogEntry = { ...a, id: "claude-opus-5-5", name: "Claude Opus 5.5", supportedLevels: ["off", "medium"] };
-function catalog(connected = true): ModelCatalogResponse {
+function catalog(connected = true): ModelCatalogHttpResponse {
 	return {
 		models: connected ? [a, b] : [], defaults: null,
 		rolePins: { researcher: null, demoBuilder: null, visualMaker: null, extractor: null, auditor: null, sideQuestion: null },
@@ -44,10 +45,11 @@ function catalog(connected = true): ModelCatalogResponse {
 function Reader() { snapshot = useModelCatalog(); return null; }
 function setup(onClose = () => {}, onDone = (_models: ModelsSettings) => {}) { return <SetupDialog open onClose={onClose} onDone={onDone} />; }
 function installFetch() {
-	requests = []; writes = [];
+	requests = []; antigravityRequests = []; writes = [];
 	globalThis.fetch = async (input, init) => {
 		const path = String(input);
 		if (path === "/api/models") { const request = deferred<Response>(); requests.push(request); return request.promise; }
+		if (path === "/api/antigravity?refresh=cached" || path === "/api/antigravity") { const request = deferred<Response>(); antigravityRequests.push(request); return request.promise; }
 		if (path === "/api/settings/models") { writes.push(JSON.parse(String(init?.body))); return Response.json({ settings: { models: writes.at(-1) } }); }
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
 		if (path === "/api/settings/prompts") return Response.json({ prober: [], teacher: [], practice: [] });
@@ -59,7 +61,7 @@ async function render(children: React.ReactNode) {
 	if (!root) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
 	await act(async () => root!.render(<InteractionLayersProvider>{children}</InteractionLayersProvider>));
 }
-async function answer(index: number, body: ModelCatalogResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
+async function answer(index: number, body: ModelCatalogHttpResponse | null) { await act(async () => requests[index]!.resolve(body ? Response.json(body) : new Response("unavailable", { status: 503 }))); }
 function element(testid: string) { const e = document.querySelector<HTMLElement>(`[data-testid="${testid}"]`); assert.ok(e, testid); return e; }
 async function click(testid: string) { await act(async () => element(testid).click()); }
 function levels() { return [...document.querySelectorAll('[data-testid^="thinking-option-"]')].map((e) => e.textContent); }
@@ -80,6 +82,71 @@ test("cold setup is loading, not keyless; failure/Retry does not invent a key st
 	await click("setup-retry"); assert.ok(element("setup-stage-loading"));
 	const empty = catalog(false); empty.slots = { strong: null, cheap: null, vision: null };
 	await answer(1, empty); assert.ok(element("setup-stage-keys"));
+});
+
+test("cold Antigravity discovery hydrates independently, coalesces status readers, and refreshes the shared picker once", async () => {
+	installFetch(); await render(<Reader />);
+	const cold = { ...catalog(), antigravityDiscoveryNeeded: true as const };
+	await answer(0, cold);
+	assert.deepEqual(snapshot.catalog?.models, cold.models, "other providers remain usable while native discovery is pending");
+	assert.equal(antigravityRequests.length, 1);
+	const pinned = { ...cold, slots: { ...cold.slots, strong: { model: { provider: "antigravity", id: "native-fixture" } } } };
+	assert.equal(selectedModelUnavailable(pinned, "antigravity:native-fixture"), false, "pending metadata is not a disconnected saved model");
+	assert.equal(strongKeyless(pinned), false);
+	assert.equal(selectedModelUnavailable(pinned, "other:missing"), true);
+	const status = checkAntigravityStatus();
+	await act(async () => snapshot.refresh());
+	await answer(1, cold);
+	assert.equal(antigravityRequests.length, 1, "concurrent status readers share one probe");
+	await act(async () => antigravityRequests[0]!.resolve(Response.json({ state: "meets-minimum", version: "1.5.28", minimumVersion: "1.5.28", modelCount: 1 })));
+	assert.equal((await status).modelCount, 1);
+	assert.equal(requests.length, 3);
+	const next = { ...cold, models: [...cold.models, { ...a, id: "native-fixture", provider: "antigravity", cost: null }] };
+	await answer(2, next);
+	assert.ok(snapshot.catalog?.models.some(model => model.provider === "antigravity"));
+	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, undefined);
+	assert.equal(antigravityRequests.length, 1, "the hydration follow-up cannot initiate another probe even if the server still needs discovery");
+});
+
+test("explicit remote refresh publishes a cold catalog and hydrates Antigravity without waiting", async () => {
+	installFetch(); await warm();
+	const cold = { ...catalog(), antigravityDiscoveryNeeded: true as const };
+	const priorFetch = globalThis.fetch;
+	globalThis.fetch = async (input, init) => String(input) === "/api/models" && init?.method === "POST"
+		? Response.json({ outcome: "no-providers", catalog: cold }) : priorFetch(input, init);
+	await act(async () => { assert.equal(await refreshRemoteModelCatalog(), "no-providers"); });
+	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, true);
+	assert.deepEqual(snapshot.catalog?.models, cold.models, "other providers remain available");
+	assert.equal(requests.length, 1, "the shared picker does not re-read until native status settles");
+	assert.equal(antigravityRequests.length, 1, "the accepted POST starts native hydration");
+	const status = checkAntigravityStatus();
+	assert.equal(antigravityRequests.length, 1, "a concurrent status reader joins the POST's hydration");
+	await act(async () => antigravityRequests[0]!.resolve(Response.json({ state: "meets-minimum", version: "1.5.28", minimumVersion: "1.5.28", modelCount: 1 })));
+	assert.equal((await status).modelCount, 1);
+	assert.equal(requests.length, 2);
+	await answer(1, { ...cold, models: [...cold.models, { ...a, id: "native-fixture", provider: "antigravity", cost: null }] });
+	assert.ok(snapshot.catalog?.models.some(model => model.provider === "antigravity"));
+	assert.equal(snapshot.catalog?.antigravityDiscoveryNeeded, undefined);
+	assert.equal(antigravityRequests.length, 1, "the follow-up cannot start a second probe");
+});
+
+test("a connected ChatGPT account can report a discovery error and recover on Retry", async () => {
+	installFetch(); await render(setup());
+	const failed = catalog(false);
+	failed.slots = { strong: null, cheap: null, vision: null };
+	failed.providers = [{ id: "chatgpt", envVar: "", keyPresent: true, catalogError: "The ChatGPT account model catalog is unavailable." }];
+	await answer(0, failed);
+	assert.match(element("setup-catalog-error").textContent ?? "", /model catalog is unavailable/);
+	assert.equal(document.querySelector('[data-testid="setup-stage-loading"]'), null);
+	await click("setup-retry");
+	assert.equal(requests.length, 2);
+	const recovered = catalog();
+	recovered.models = recovered.models.map((model) => ({ ...model, provider: "chatgpt" }));
+	recovered.providers = [{ id: "chatgpt", envVar: "", keyPresent: true }];
+	recovered.slots = failed.slots;
+	await answer(1, recovered);
+	assert.ok(element("setup-stage-pickers"));
+	assert.equal(document.querySelector('[data-testid="setup-catalog-error"]'), null);
 });
 
 test("cached setup is immediately usable; fresh metadata/untouched slots update without wiping model or thinking edits; failed refresh still allows exact-ID Save", async () => {
@@ -203,6 +270,43 @@ test("Agent opens with cached thinking metadata; refresh and disconnect never cl
 	await act(async () => notifySettingsSaved("keys")); await answer(2, catalog(false));
 	assert.equal(element("slot-thinking-strong").textContent, "low▾");
 	await click("thinking-option-xhigh"); assert.equal(changed?.strong?.thinkingLevel, "xhigh"); assert.equal(changed?.strong?.model?.id, a.id);
+});
+
+test("settings model menus end at the options and retain guidance for an empty catalog", async () => {
+	installFetch(); await warm();
+	await render(<><Reader /><AgentSection agent={undefined} models={undefined} graph={undefined} compaction={undefined} onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true} /></>);
+	for (const slot of ["strong", "cheap", "vision"] as const) {
+		await click(`slot-model-${slot}`);
+		assert.ok(element("model-option-claude-opus-5-5"));
+		assert.ok(element(`slot-model-menu-${slot}`).lastElementChild === element("model-list"), "no trailing footer or divider");
+		await click(`slot-model-${slot}`);
+	}
+	await answer(1, catalog(false));
+	await click("slot-model-strong");
+	assert.match(element("slot-model-menu-strong").textContent ?? "", /No models — add a provider key in Providers/);
+});
+
+for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session" : "new-session default"} menus end at the options and retain empty-catalog guidance`, async () => {
+	installFetch();
+	const body = catalog();
+	const strong = body.slots.strong;
+	const requestsOnly = globalThis.fetch;
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings") return Response.json({ settings: { models: { strong } } });
+		if (input === "/api/chats/fixture") return Response.json({ settings: strong });
+		return requestsOnly(input, init);
+	};
+	await warm(body);
+	await render(<><Reader /><StatsBar turns={[]} chatId={chatId} /></>);
+	await click("stats-thinking");
+	assert.deepEqual(levels(), ["off", "low✓", "high"]);
+	assert.ok(element("thinking-menu").lastElementChild === element("thinking-option-high"), "no trailing footer or divider");
+	await click("stats-thinking");
+	await click("stats-model");
+	assert.ok(element("model-option-claude-opus-5-5"));
+	assert.ok(element("model-menu").lastElementChild === element("model-list"), "no trailing footer or divider");
+	await answer(requests.length - 1, catalog(false));
+	assert.match(element("model-menu").textContent ?? "", /No models — add a provider key in Providers/);
 });
 
 test("saved completeness follows ordinary repairs and survives temporary connection invalidation", async () => {

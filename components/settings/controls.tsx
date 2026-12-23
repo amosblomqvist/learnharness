@@ -9,8 +9,11 @@
  * control together) and the control itself locks — the row owns the dim.
  */
 
-import { useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { MenuShell } from "@/components/menu-shell";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { registerThinSelectTrigger } from "@/components/thin-select-keys";
 
 /** A section block: pronounced mono heading + content. */
 export function SettingsSection({
@@ -62,7 +65,7 @@ export function SettingsRow({
 	testid,
 	dimmed,
 }: {
-	label: string;
+	label: ReactNode;
 	hint?: ReactNode;
 	children: React.ReactNode;
 	testid?: string;
@@ -103,6 +106,25 @@ export function SettingsMenuTrigger({
 		<span className="min-w-0 flex-1 truncate">{value}</span>
 		<span aria-hidden className="text-muted-foreground">▾</span>
 	</button>;
+}
+
+export function SettingsSegmentedControl<T extends string>({ label, options, value, disabled, testidPrefix, onChange }: {
+	label: string;
+	options: readonly { value: T; label: string; disabled?: boolean }[];
+	value: T;
+	disabled?: boolean;
+	testidPrefix?: string;
+	onChange: (value: T) => void;
+}) {
+	return <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
+		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
+			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}
+			disabled={disabled || option.disabled} onClick={() => onChange(option.value)}
+			className={cn("h-8 rounded-md px-3 text-sm font-medium transition-colors",
+				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+			{option.label}
+		</button>)}
+	</div>;
 }
 
 /** The on/off switch — a plain button in the switch role. */
@@ -170,37 +192,81 @@ export function Toggle({
 	);
 }
 
-/** A thin select — native element, options as given. */
-export function ThinSelect({
-	value,
-	onChange,
-	children,
-	ariaLabel,
-	testid,
-	disabled,
-}: {
-	value: string;
-	onChange: (next: string) => void;
-	children: React.ReactNode;
+/** Controlled dropdown in the app's settings-menu chrome, not an OS select. */
+export function ThinSelect<T extends string>({ value, options, onChange, ariaLabel, id, testid, disabled, className }: {
+	value: T;
+	options: readonly { value: T; label: string; disabled?: boolean }[];
+	onChange: (next: T) => void;
 	ariaLabel: string;
+	id?: string;
 	testid?: string;
 	disabled?: boolean;
+	className?: string;
 }) {
-	return (
-		<select
-			value={value}
-			aria-label={ariaLabel}
-			data-testid={testid}
-			disabled={disabled}
-			onChange={(e) => onChange(e.target.value)}
-			className={cn(
-				"h-7 rounded-sm border border-border bg-background px-1.5 font-ui text-xs text-foreground outline-none",
-				disabled && "cursor-not-allowed",
-			)}
-		>
-			{children}
-		</select>
-	);
+	const [open, setOpen] = useState(false);
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const returnFocusOnClose = useRef(false);
+	const menuId = useId();
+	const controller = useOptionalInteractionLayers();
+	const shown = open && !disabled;
+	const current = options.find(option => option.value === value) ?? options.find(option => !option.disabled);
+	useLayoutEffect(() => {
+		const trigger = triggerRef.current;
+		if (trigger) return registerThinSelectTrigger(trigger);
+	}, []);
+	useLayoutEffect(() => {
+		if (shown || !returnFocusOnClose.current) return;
+		returnFocusOnClose.current = false;
+		// Wait until the popup no longer covers its trigger.
+		const trigger = triggerRef.current;
+		if (trigger && controller?.isElementEligible(trigger)) trigger.focus();
+	}, [shown, controller]);
+	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+	useEffect(() => {
+		if (!shown || !controller) return;
+		const dismiss = (event: PointerEvent) => {
+			const popup = controller.getTopLayer(), target = event.target;
+			if (popup?.kind !== "popup" || popup.anchorRef?.current !== triggerRef.current || !controller.isElementEligible(popup.rootRef.current)) return;
+			if (target instanceof Element && !triggerRef.current?.contains(target) && !popup.rootRef.current?.contains(target)) setOpen(false);
+		};
+		document.addEventListener("pointerdown", dismiss);
+		return () => document.removeEventListener("pointerdown", dismiss);
+	}, [shown, controller]);
+	const closeForTab = () => { returnFocusOnClose.current = true; setOpen(false); };
+	return <>
+		<SettingsMenuTrigger ref={triggerRef} id={id} value={current?.label ?? ""} aria-label={ariaLabel}
+			aria-haspopup="menu" aria-expanded={shown} aria-controls={shown ? menuId : undefined}
+			data-thin-select="" data-testid={testid} disabled={disabled} className={cn("min-w-0", className)}
+			onClick={() => {
+				if (controller?.getTopLayer()?.anchorRef?.current === triggerRef.current && shown) setOpen(false);
+				else if (controller?.isElementEligible(triggerRef.current)) setOpen(true);
+			}}
+			onKeyDown={event => {
+				if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+				if (shown && event.key === "Tab" && controller?.getTopLayer()?.anchorRef?.current === triggerRef.current) {
+					event.preventDefault(); event.stopPropagation(); closeForTab();
+					return;
+				}
+				if (shown || event.defaultPrevented || event.shiftKey) return;
+				if ((event.key === "ArrowDown" || event.key === "ArrowUp") && controller?.isElementEligible(triggerRef.current)) {
+					event.preventDefault(); setOpen(true);
+				}
+			}} />
+		{shown && <MenuShell anchorRef={triggerRef} menuId={menuId} menuLabel={ariaLabel} testid={testid ? `${testid}-menu` : "thin-select-menu"} preferredSide="down" fitViewport
+			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+			onTab={closeForTab}
+			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
+			{options.map(option => <button type="button" key={option.value} value={option.value} role="menuitemradio" aria-checked={option === current} disabled={option.disabled}
+				className={cn("flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground disabled:cursor-not-allowed disabled:opacity-40", option === current && "bg-muted/60")}
+				onClick={event => {
+					if (option.disabled || !controller?.isElementEligible(event.currentTarget)) return;
+					setOpen(false); triggerRef.current?.focus();
+					if (option !== current) onChange(option.value);
+				}}>
+				<span>{option.label}</span>{option === current && <span aria-hidden>✓</span>}
+			</button>)}
+		</MenuShell>}
+	</>;
 }
 
 /** Shared graph/settings range control; the label and value stay paired. */
