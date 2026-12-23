@@ -15,6 +15,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { parseHTML } from "linkedom";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { ProbeDoneCard } from "../components/artifacts/probe-done-card.tsx";
@@ -25,7 +26,9 @@ import type { JobRecord } from "../src/core/contracts.ts";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import {
 	buildAnswer,
+	dismissedAnswer,
 	normalizeOptions,
+	questionDisplayOptions,
 	resolveCorrect,
 	questionNeedsReveal,
 	type QuestionData,
@@ -134,12 +137,12 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 		assert.ok(html.includes('data-testid="dispatch-setup-link"'));
 		assert.ok(html.includes("Set up models"));
 		assert.ok(!html.includes("failed"));
-		assert.ok(!html.includes("text-red-500"));
+		assert.ok(!html.includes("text-error"));
 	});
 
 	it("a key-refused job is INFO: 'needs a provider key', 'Add a key' (zero-keys wave, 66dbea9)", () => {
 		const html = renderToStaticMarkup(
-			inJobs([job({ error: "No OpenRouter key is set — add one in Settings → Keys" })]),
+			inJobs([job({ error: "No OpenRouter key is set — add one in Settings → Providers" })]),
 		);
 		assert.ok(html.includes('data-testid="dispatch-refused"'));
 		assert.ok(html.includes("needs a provider key"));
@@ -152,7 +155,7 @@ describe("DispatchCard — the BYOK refusal tone (owner, 2026-09-22)", () => {
 		const html = renderToStaticMarkup(inJobs([job({ error: "FAILED: headless crashed" })]));
 		assert.ok(html.includes('data-testid="dispatch-settled"'));
 		assert.ok(html.includes("failed"));
-		assert.ok(html.includes("text-red-500"));
+		assert.ok(html.includes("text-error"));
 		assert.ok(!html.includes("dispatch-refused"));
 	});
 
@@ -320,10 +323,8 @@ describe("render smoke tests", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
 		assert.ok(html.includes('data-testid="your-thinking"'), "the thinking row exists");
 		assert.match(html, /YOUR THINKING/, "labeled as the learner's voice (all caps, owner round 3)");
-		// COLLAPSED ARRIVAL (owner round 2, 2026-10-05): the SSR output is the
-		// trigger row only — the thinking text is one click away, never loud.
 		assert.ok(html.includes('data-testid="your-thinking-trigger"'), "the trigger row");
-		assert.ok(html.includes('aria-expanded="false"'), "arrives collapsed");
+		assert.ok(html.includes('aria-expanded="true"'), "arrives expanded");
 		// ONE GEOMETRY, NO BAND IN CARDS (owner round five, 2026-10-07): the
 		// accent lift read too light — rail only, heights match everywhere.
 		const yourRow = html.slice(html.indexOf('data-testid="your-thinking"'));
@@ -333,7 +334,7 @@ describe("render smoke tests", () => {
 		const railAt = html.indexOf("border-l-[calc(3ch-14px)]");
 		const trigAt = html.indexOf("your-thinking-trigger");
 		assert.ok(railAt !== -1 && railAt < trigAt, "the rail opens before the label (same quote)");
-		assert.ok(!html.includes("brightness isn&#x27;t distance"), "the text is hidden until expanded");
+		assert.ok(html.includes("brightness isn&#x27;t distance"), "the text shows on arrival");
 		assert.ok(!html.includes("Note:"), "no longer a muted 'Note:' footnote");
 		// The thinking sits ABOVE the verdict's explanation — the dialogue of
 		// thinking, not an afterthought.
@@ -358,10 +359,56 @@ describe("render smoke tests", () => {
 		assert.match(html, /Somewhat/);
 	});
 
-	it("AnsweredCard renders dismissal as skipped", () => {
-		const answer = { ...buildAnswer(quizQD(), { dontKnow: true }), dismissed: true };
-		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
-		assert.match(html, /skipped/);
+	it("renders a dismissed quiz as a collapsed question without answer UI", () => {
+		const input = { ...quizInput, question: "Which planet is **closest**?", details: "Compare $x^2$." };
+		const toolCallId = "q1";
+		const answer = { ...dismissedAnswer("quiz", input.question), readingThinking: "A saved deliberation" };
+		const html = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} toolName="probe" toolCallId={toolCallId} />);
+		const { document } = parseHTML(html);
+		const card = document.querySelector('details[data-testid="dismissed-question-card"]')!;
+		assert.ok(card);
+		assert.equal(card.hasAttribute("open"), false);
+		assert.equal(card.querySelector("summary")?.textContent, "ProbeDismissed");
+		assert.equal(card.querySelector("strong")?.textContent, "closest");
+		assert.ok(card.querySelector(".katex"), "preserves the prompt's Markdown details");
+		const labels = [...card.querySelectorAll("[data-answered-option-label]")].map(node => node.textContent);
+		assert.deepEqual(labels, questionDisplayOptions(input.options, "quiz", false, toolCallId).options.map(option => option.label));
+		assert.ok(card.querySelector('[data-testid="tucked-explanation"] button'));
+		assert.doesNotMatch(html, /A saved deliberation|answered-confidence|data-mark=|aria-checked|border-primary|didn.t know|Mercury is the innermost/);
+	});
+
+	it("falls back to the saved prompt for a legacy dismissal with unreadable input", () => {
+		const html = renderToStaticMarkup(<AnsweredCard answer={dismissedAnswer("explain", "A saved **recall** prompt")} input={{ correctAnswer: "not a posed question" }} toolName="recall" />);
+		assert.equal(parseHTML(html).document.querySelector("strong")?.textContent, "recall");
+		assert.doesNotMatch(html, /not a posed question|tucked-answer/);
+	});
+
+	it("does not offer the committed Answer for a dismissed recall", () => {
+		const html = renderToStaticMarkup(<AnsweredCard answer={dismissedAnswer("explain", "A saved recall prompt")}
+			input={{ question: "Why?", correctAnswer: "Private reference." }} toolName="recall" />);
+		assert.doesNotMatch(html, /Private reference|tucked-answer/);
+	});
+
+	for (const kind of ["ask", "explain"] as const) it(`puts an option-less ${kind} response on the learner rail without quotes`, () => {
+		const text = "First line\n  second line";
+		const answer = { ...dismissedAnswer(kind, "Why?"), dismissed: false, text, ...(kind === "explain" ? { committed: "The reference answer." } : {}) };
+		const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
+		const rail = document.querySelector('[data-testid="your-answer"]')!;
+		assert.ok(rail.classList.contains("border-l-[calc(3ch-14px)]"));
+		assert.equal(rail.querySelector(".whitespace-pre-wrap")?.textContent, text);
+		assert.equal(rail.textContent, `Your answer${text}`);
+		assert.equal(rail.querySelector("button"), null);
+		assert.equal(document.querySelector('[data-testid="your-thinking"]'), null);
+		assert.equal(!!document.querySelector('[data-testid="tucked-answer"]'), kind === "explain");
+	});
+
+	it("keeps image-only free-form answers on the answer rail", () => {
+		const answer = { ...dismissedAnswer("ask", "Draw it."), dismissed: false, images: { answer: [{ type: "image" as const, mimeType: "image/png", data: "Zml4dHVyZQ==" }] } };
+		const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
+		const images = [...document.querySelectorAll("img")];
+		assert.equal(images.length, 1);
+		assert.equal(images[0]?.closest('[data-testid="your-answer"]')?.textContent, "Your answer");
+		assert.equal(images[0]?.getAttribute("src"), "data:image/png;base64,Zml4dHVyZQ==");
 	});
 });
 
@@ -445,6 +492,32 @@ describe("teach-check reveal (W5 phase separation)", () => {
 		assert.match(html, /Open/, "a clear reveal action");
 	});
 
+	it("renders math in the collapsed teach-check teaser", () => {
+		const html = renderToStaticMarkup(
+			<QuestionDock
+				toolName="quiz"
+				toolCallId="math-teaser"
+				input={{
+					...quizInput,
+					question: String.raw`A gas occupies
+\(4.0\,\text{L}\) at \(3.0\,\text{atm}\) and \(400\,\text{K}\). The temperature is
+changed and the final volume must be calculated from the combined gas law.`,
+				} as never}
+				expanded={false}
+				reveal
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		const bar = html.match(/<button[^>]*data-testid="teach-check-reveal"[\s\S]*?<\/button>/)?.[0];
+		assert.ok(bar, "the collapsed check invitation is rendered");
+		assert.ok(bar.includes('class="katex"'), "math in the teaser renders through KaTeX");
+		assert.ok(!bar.includes("textL") && !bar.includes("textatm"), "LaTeX commands are not shown as plain text");
+		assert.ok(bar.includes("whitespace-nowrap"), "the teaser prevents rendered text from wrapping");
+		assert.ok(bar.includes("data-preview-line") && !bar.includes("text-ellipsis"), "the measured line uses one explicit continuation marker, not a second CSS ellipsis");
+		assert.ok(!bar.includes("<br"), "source newlines are flattened rather than rendered as forced line breaks");
+	});
+
 	it("probe questions keep the plain collapsed bar (no invitation copy)", () => {
 		const html = renderToStaticMarkup(
 				<QuestionDock
@@ -457,6 +530,7 @@ describe("teach-check reveal (W5 phase separation)", () => {
 				/>,
 		);
 		assert.ok(html.includes('data-testid="question-dock-bar"'), "the scroll-collapse strip");
+		assert.match(html, /data-testid="question-dock-bar"[^>]*items-center/, "label and actions are vertically centered beside the fixed-height teaser");
 		assert.ok(!html.includes("Check your understanding"), "no invitation copy outside teach phase");
 		assert.match(html, /Answer/, "the strip keeps its Answer affordance");
 	});
@@ -510,6 +584,20 @@ describe("probe-done card", () => {
 		assert.match(html, /modal logic basics/);
 	});
 
+	it("renders math in the strand, assessment, and summary", () => {
+		const html = renderToStaticMarkup(
+			<ProbeDoneCard part={{ state: "output-available", input: { assessment: {
+				strands: [{ strand: "Compare $x$", assessment: "Understands $y$" }],
+				summary: "Review\n\n$$\nz=1\n$$",
+			} }, output: { ok: true } }} />,
+		);
+		assert.equal((html.match(/class="katex"/g) ?? []).length, 3);
+		assert.ok(html.includes("katex-display"), "display math in the summary renders as display math");
+		assert.match(html, /Compare/);
+		assert.match(html, /Understands/);
+		assert.match(html, /Review/);
+	});
+
 	it("a REJECTED assessment (the stringified live shape) renders the retry note, never the garbage", () => {
 		// The exact live crash: assessment arrived as a string, zod rejected
 		// the call, the model retried — this dead part must not explode.
@@ -548,15 +636,21 @@ describe("AnsweredCard: the explain variant", () => {
 		createdAt: new Date().toISOString(),
 	});
 
-	it("reveals the single committed answer (reasoning inside it) with NO verdict chips", () => {
+	it("tucks the single committed Answer behind a collapsed disclosure, with no verdict chips", () => {
 		const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(explainQD(), { text: "Something about relativity?" })} />);
 		assert.match(html, /Explain/, "labeled as the explain kind");
-		assert.match(html, /The answer:/);
-		assert.match(html, /luminiferous aether/);
-		assert.match(html, /fringe shift/);
-		assert.ok(!html.includes("Why:"), "no separate explanation field — one committed answer (owner 2026-09-27)");
+		assert.match(html, /aria-expanded="false"[^>]*>Answer</);
+		assert.doesNotMatch(html, /The answer:|luminiferous aether|fringe shift|Why:/);
 		assert.ok(!html.includes("incorrect") && !html.includes("correct</"), "no client grading");
 		assert.ok(!html.includes('data-mark="x"') && !html.includes('data-mark="check"'));
+	});
+
+	it("does not offer a disclosure for absent or blank legacy commitments", () => {
+		for (const committedAnswer of [undefined, " \n\t "]) {
+			const qd = { ...explainQD(), committedAnswer };
+			const html = renderToStaticMarkup(<AnsweredCard answer={buildAnswer(qd, { text: "Something about relativity?" })} />);
+			assert.doesNotMatch(html, /tucked-answer/);
+		}
 	});
 
 	it("renders his free text as the answer", () => {
@@ -581,6 +675,7 @@ describe("probe-phase naming: Probe/Recall labels", () => {
 		const html = renderDock({ toolName: "recall", toolCallId: "r1", input: { question: "Explain the chain rule.", correctAnswer: "Outer function times the derivative of the inner." } as never });
 		assert.match(html, /Recall/);
 		assert.ok(!html.includes(">Explain<"), "not the teach label");
+		assert.doesNotMatch(html, /Outer function|tucked-answer/, "the pending dock never shows the commitment");
 	});
 
 	it("an answered probe labels Probe — the phase boundary visible in the transcript", () => {
@@ -686,28 +781,16 @@ describe("predict vs check rendering", () => {
 		assert.ok(!html.includes("Why:"), "no inline explanation — behind the toggle");
 	});
 
-	it("the reading-thinking channel is LIFTED above the card as its own user-side block", () => {
+	it("the card shows only the in-card answer thinking, including legacy notes", () => {
 		const withReading = buildAnswer(quizQD(), {
 			values: ["Mercury"],
 			thinking: "answering thought",
 			readingThinking: "was unsure mid-paragraph",
 		});
 		const html = renderToStaticMarkup(<AnsweredCard answer={withReading} />);
-		// The unified ThinkingBlock (owner round, 2026-10-05; round two
-		// 2026-10-07): the reading thoughts render BEFORE the card as the
-		// banded user-thinking row, arriving EXPANDED (clearly sent).
-		const blockAt = html.indexOf("reading-thinking-block");
-		const cardAt = html.indexOf("answered-card");
-		assert.ok(blockAt !== -1, "the lifted block renders");
-		assert.ok(blockAt < cardAt, "it sits ABOVE the answered card");
-		assert.ok(html.includes("YOUR THINKING"), "the plain label");
-		assert.ok(!html.includes("Your thinking while reading"), "the old verbose label is gone");
-		assert.ok(!html.includes("your-reading-thinking"), "the in-card inset is gone");
-		// EXPANDED ARRIVAL (owner round two, 2026-10-07): transcript rows
-		// render their text; the in-card answer thinking stays collapsed.
+		assert.doesNotMatch(html, /reading-thinking-block|was unsure mid-paragraph/, "the transcript owns the saved reading row");
 		assert.ok(html.includes('data-testid="your-thinking-trigger"'), "the answer thinking stays inside the card");
-		assert.ok(html.includes("was unsure mid-paragraph"), "the lifted row arrives expanded");
-		assert.ok(!html.includes("answering thought"), "the in-card row stays collapsed");
+		assert.ok(html.includes("answering thought"), "the in-card row arrives expanded");
 		const legacy = { ...buildAnswer(quizQD(), { values: ["Mercury"] }), note: "a 2026-09 answer" };
 		const legacyHtml = renderToStaticMarkup(<AnsweredCard answer={legacy} />);
 		assert.ok(legacyHtml.includes("a 2026-09 answer") || legacyHtml.includes('data-testid="your-thinking-trigger"'), "records from before the rename still render");

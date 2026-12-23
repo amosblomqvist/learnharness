@@ -4,10 +4,12 @@ import {
 	accumulateJobUsage,
 	buildSubagentSteer,
 	isSubagentFailure,
+	isWebSourceUrl,
 	piUsageToStep,
+	isBuiltinJobKind,
 	type DemoResult,
 	type DemoToolInput,
-	type JobKind,
+	type BuiltinJobKind,
 	type JobRecord,
 	type JobUsage,
 	type PdfResult,
@@ -19,7 +21,7 @@ import {
 	type VisualResult,
 	type VisualToolInput,
 } from "../../core/contracts.ts";
-import { registerJobAbort, unregisterJobAbort } from "./aborts.ts";
+import { isJobLive, registerJobAbort, unregisterJobAbort } from "./aborts.ts";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -31,6 +33,7 @@ import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
+import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
 
 /**
  * The background job runner (contracts.ts "THE ASYNC PROTOCOL" §2–3), created
@@ -81,6 +84,8 @@ export interface JobRunnerDeps {
 	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
 	 *  of guessing a model. */
 	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	/** Optional native catalog refresh before resolving a saved model pin. */
+	prepareEngine?: (role: ModelRole) => Promise<void> | undefined;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
 	 *  provider fresh per job — server/search.ts composition injected by
 	 *  the wiring; null = honestly unavailable (the researcher's web_search
@@ -119,7 +124,7 @@ interface LoopContext {
 
 /** The kind→role table (model slots wave, 2026-09-20): which ModelRole's
  * engine each sub-agent kind runs — the engineFor injection key. */
-const KIND_ROLE: Record<JobKind, ModelRole> = {
+const KIND_ROLE: Record<BuiltinJobKind, ModelRole> = {
 	research: "researcher",
 	demo: "demoBuilder",
 	visual: "visualMaker",
@@ -169,7 +174,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
 	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: JobKind): PiEngine | undefined {
+	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
@@ -180,7 +185,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	}
 
 	const KIND_RUNNERS: Record<
-		JobKind,
+		BuiltinJobKind,
 		(jobId: string, engine: PiEngine, input: JobToolInput | undefined, loop: LoopContext) => Promise<void>
 	> = {
 		research: (jobId, engine, input, loop) => runResearchJob(jobId, engine, input, loop),
@@ -195,14 +200,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			console.error(`[job ${jobId}] not found — nothing to run`);
 			return;
 		}
-		if (job.status !== "running") return; // already finished / re-run after crash recovery
+		if (job.status !== "running" || !isBuiltinJobKind(job.kind)) return; // plugin tasks never enter the core runner
 		const run = KIND_RUNNERS[job.kind];
 		if (!run) {
 			console.error(`[job ${jobId}] unknown kind: ${job.kind}`);
 			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
 			return;
 		}
-		const engine = pickEngine(job.kind);
 		// The per-need refusal guards (BYOK 2026-09-22 / provider-key
 		// interlude 2026-09-25): no engine for the kind's tier, or the
 		// resolved engine's provider key gone — both refuse through the SAME
@@ -241,6 +245,24 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 								};
 			await finishJob(jobId, failure);
 		};
+		let engine: PiEngine | undefined;
+		try {
+			if (isJobLive(jobId)) return;
+			const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
+			if (preparation) {
+				// Catalog preparation can await; claim liveness so recovery does
+				// not respawn beside it, and abort cannot admit the eventual job.
+				const controller = new AbortController();
+				registerJobAbort(jobId, controller);
+				try { await preparation; }
+				finally { unregisterJobAbort(jobId); }
+				if (controller.signal.aborted || !stillRunning(jobId)) return;
+			}
+			engine = pickEngine(job.kind);
+		} catch (error) {
+			await refuse(error instanceof Error ? error.message : "Model preparation failed");
+			return;
+		}
 		if (!engine) {
 			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
 			const envelope = modelsNotConfigured([tier]);
@@ -456,6 +478,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const input = (passedInput ?? resolveInput(job, passedInput)) as VisualToolInput | undefined;
 		const brief = typeof input?.brief === "string" ? input.brief : "";
 		const imagePath = typeof input?.image === "string" ? input.image : undefined;
+		const pdfInput = input?.pdf && typeof input.pdf.path === "string" && typeof input.pdf.page === "number" ? input.pdf : undefined;
 
 		try {
 			// Annotation (issue #363): the learner image is read once, here,
@@ -465,18 +488,34 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				jobStore.updateJob(jobId, { activity: "loading image" });
 				image = await loadLearnerImage(imagePath, loop.abortSignal);
 			}
-			jobStore.updateJob(jobId, { activity: image ? "annotating image" : "drawing figure" });
-			const result = await runVisualMaker(
-				{ brief, image },
-				{
-					engine: model,
-					abortSignal: loop.abortSignal,
-					chatId: loop.chatId,
-					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-				},
-			);
-			if (image && result.svg && stillRunning(jobId)) chatStore.saveImageSnapshot(job.chatId, image.snapshotId, image);
+			// A PDF page: the maker crops the figure itself, so the stored
+			// image is whichever page or crop it finally annotated.
+			let pdf: PdfFigureSource | undefined;
+			let result: VisualResult;
+			let annotated: LearnerImage | undefined;
+			try {
+				if (pdfInput) {
+					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
+					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal);
+				}
+				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
+				result = await runVisualMaker(
+					{ brief, image, pdf },
+					{
+						engine: model,
+						abortSignal: loop.abortSignal,
+						chatId: loop.chatId,
+						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+					},
+				);
+				annotated = image ?? (result.image ? pdf?.imageFor(result.image.snapshotId) : undefined);
+			} finally {
+				// Release source PDF bytes before saving/delivering the artifact.
+				if (pdf) await pdf.close();
+			}
+			if (pdf) loop.abortSignal.throwIfAborted();
+			if (annotated && result.svg && stillRunning(jobId)) chatStore.saveImageSnapshot(job.chatId, annotated.snapshotId, annotated);
 			if (isVisualFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.notes ?? "visual build failed" });
 			await finishJob(jobId, result);
@@ -562,8 +601,10 @@ function hostOf(url: string | undefined): string {
 	}
 }
 
-/** Sources for the result: markdown links cited in the brief, else fetched URLs. */
-function parseSources(brief: string, fetchedUrls: string[]): ResearchResult["sources"] {
+/** Sources for the result: markdown links cited in the brief, else fetched
+ * URLs. Fetched URLs are recorded before the fetch tool validates their scheme;
+ * only http(s) sources may become links, including in previously saved jobs. */
+export function parseSources(brief: string, fetchedUrls: string[]): ResearchResult["sources"] {
 	const sources: ResearchResult["sources"] = [];
 	const seen = new Set<string>();
 	for (const match of brief.matchAll(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g)) {
@@ -575,7 +616,7 @@ function parseSources(brief: string, fetchedUrls: string[]): ResearchResult["sou
 	}
 	if (sources.length === 0) {
 		for (const url of fetchedUrls) {
-			if (seen.has(url)) continue;
+			if (seen.has(url) || !isWebSourceUrl(url)) continue;
 			seen.add(url);
 			sources.push({ title: hostOf(url), url });
 		}
