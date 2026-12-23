@@ -1,0 +1,710 @@
+import assert from "node:assert/strict";
+import * as fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import type { PluginBackendContext, PluginInstructions, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import { activate, drillAudioInstructions, type ListeningStatus } from "../../src/speech/backend.ts";
+import { definition, listeningInstructions, PROBE_TOOL, TEACH_TOOL } from "../../src/speech/contract.ts";
+import { dialogueDefinition, dialogueInstructions } from "../../src/speech/dialogue-contract.ts";
+import { createElevenLabsProvider } from "../../src/speech/engine/elevenlabs.ts";
+import { SpeechError } from "../../src/speech/engine/limits.ts";
+import type { ModelInfo, TtsProvider, VoiceRef } from "../../src/speech/engine/provider.ts";
+import { KEY, memoryCache } from "../harness.ts";
+
+const flash: ModelInfo = { id: "eleven_flash_v2_5", label: "Flash v2.5", maxTextLength: 50, languages: ["en", "es", "zh"] };
+const other: ModelInfo = { id: "other_model", label: "Other", maxTextLength: 10, languages: ["ja"] };
+const v4: ModelInfo = { id: "eleven_v4", label: "Eleven v4", maxTextLength: 5000, languages: ["en", "es"] };
+const v3: ModelInfo = { id: "eleven_v3", label: "Eleven v3", maxTextLength: 3000, languages: ["en", "es", "zh"] };
+const diego: VoiceRef = { voiceId: "voice-diego", name: "Diego", labels: { gender: "male", age: "middle_aged", accent: "spanish" } };
+const lucia: VoiceRef = { voiceId: "voice-lucia", name: "Lucía", labels: { gender: "female", age: "old" } };
+const rachel: VoiceRef = { voiceId: "voice-rachel", name: "Rachel" };
+const DIALOGUE_DEFAULTS = { modelId: "eleven_v4", voices: [], showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true, ready: false };
+
+async function harness(t: { after(fn: () => Promise<unknown>): unknown }, dataDirectory?: string, synthesize?: TtsProvider["synthesize"]) {
+  const directory = dataDirectory ?? await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  if (!dataDirectory) t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const handlers = new Map<string, (input: unknown) => unknown>();
+  const questions: PluginQuestionTypeDefinition[] = [];
+  const instructions: PluginInstructions[] = [];
+  const events: [string, unknown][] = [];
+  const log: string[] = [];
+  const syntheses: unknown[] = [];
+  const base = createElevenLabsProvider({ fetch: async () => { throw new Error("no network in tests"); } });
+  const models = [other, flash];
+  const voices: VoiceRef[] = [diego, lucia];
+  const lookups: string[] = [];
+  const voiceBehavior: { list?: () => VoiceRef[]; get?: (voiceId: string) => VoiceRef } = {};
+  const provider: TtsProvider = {
+    ...base,
+    listModels: async apiKey => { assert.equal(apiKey, KEY); return [...models]; },
+    listVoices: async apiKey => { assert.equal(apiKey, KEY); return voiceBehavior.list ? voiceBehavior.list() : [...voices]; },
+    getVoice: async (apiKey, voiceId) => {
+      assert.equal(apiKey, KEY);
+      lookups.push(voiceId);
+      if (voiceBehavior.get) return voiceBehavior.get(voiceId);
+      const known = [...voices, rachel].find(voice => voice.voiceId === voiceId);
+      if (!known) throw new SpeechError("voice_not_found", "ElevenLabs can't find this voice in your account. If it's from the Voice Library, add it to My Voices in ElevenLabs first, then paste the ID again. Otherwise, check that you copied the whole Voice ID.");
+      return known;
+    },
+    synthesize: async request => { syntheses.push(request); return synthesize ? synthesize(request) : { audio: new Uint8Array([0xff, 0xfb, 9]), mimeType: "audio/mpeg" }; },
+    synthesizeDialogue: async request => { syntheses.push(request); return { audio: new Uint8Array([0xff, 0xfb, 7]), mimeType: "audio/mpeg", segments: request.lines.map((_, index) => ({ start: index, end: index + 0.5 })) }; },
+  };
+  const controller = new AbortController();
+  const ctx = {
+    dataDirectory: directory,
+    signal: controller.signal,
+    handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => { handlers.delete(name); }; },
+    registerQuestionType(value: PluginQuestionTypeDefinition) {
+      const name = value.id === "listening" ? "question" : "dialogue";
+      questions.push(value); log.push(`${name}+`); return () => { log.push(`${name}-`); };
+    },
+    registerInstructions(value: PluginInstructions) { instructions.push(value); log.push("instructions+"); return () => { log.push("instructions-"); }; },
+    events: { emit(topic: string, data: unknown) { events.push([topic, data]); }, on() { return () => {}; } },
+  } as unknown as PluginBackendContext;
+  const cleanup = activate(ctx, { providers: [provider], cache: memoryCache() });
+  const call = async <T = ListeningStatus>(name: string, input?: unknown) => {
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`No handler ${name}`);
+    return await handler(input) as T;
+  };
+  return { directory, call, questions, instructions, events, log, syntheses, cleanup, handlers, models, voices, lookups, voiceBehavior, host: controller };
+}
+
+async function makeReady(h: Awaited<ReturnType<typeof harness>>) {
+  await h.call("save-key", { apiKey: KEY });
+  await h.call("list-models");
+  return h.call("save-speech-settings", { voiceId: "voice-1" });
+}
+
+test("the type registers at activation; poses are refused and instructions withheld until Ready", async t => {
+  const h = await harness(t);
+  assert.deepEqual(h.log, ["question+", "dialogue+"], "registered at once so pending questions stay answerable");
+  const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[0]!;
+  assert.deepEqual(rest, definition);
+  assert.equal(rest.probe?.toolName, PROBE_TOOL);
+  assert.equal(rest.teach?.toolName, TEACH_TOOL);
+  for (const hook of [validateQuestion, validateAnswer, gradeAnswer]) assert.equal(typeof hook, "function");
+  const pose = () => validateQuestion!({ chatId: "c", variant: "probe", contractVersion: 1, input: { question: "?", payload: { audio: { text: "hola", language: "es" }, format: "recall", correctAnswer: "hi" } } } as never) ?? [];
+  assert.match(pose()[0]!, /isn't set up/);
+  const initial = await h.call("get-status");
+  assert.deepEqual(initial, { providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: false, voiceId: "", modelId: "eleven_flash_v2_5", ready: false, dialogue: DIALOGUE_DEFAULTS, voicesReadable: true });
+  await h.call("save-key", { apiKey: KEY });
+  const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
+  assert.deepEqual(listed.models, [other, flash]);
+  assert.deepEqual(listed.status.model, flash, "the preferred default is chosen and snapshotted");
+  assert.deepEqual(h.log, ["question+", "dialogue+"], "no voice yet");
+  assert.match(pose()[0]!, /isn't set up/);
+  const ready = await h.call("save-speech-settings", { voiceId: "  voice-1  " });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.voiceId, "voice-1");
+  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"]);
+  assert.deepEqual(pose(), []);
+  assert.deepEqual(h.instructions[0], { agents: ["prober", "teacher"], text: listeningInstructions(flash) });
+  assert.ok(h.events.some(([topic]) => topic === "status-changed"));
+  h.cleanup();
+  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+", "instructions-", "dialogue-", "question-"]);
+  assert.equal(h.handlers.size, 0);
+});
+
+test("readiness changes only swap instructions; a pending answer still validates and grades when not Ready", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await h.call("save-speech-settings", { voiceId: "voice-2" });
+  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"], "a voice change keeps the instructions");
+  const switched = await h.call("save-speech-settings", { modelId: other.id });
+  assert.deepEqual(switched.model, other);
+  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+", "instructions-", "instructions+"]);
+  assert.match(h.instructions[1]!.text, /ja/);
+  await assert.rejects(h.call("save-speech-settings", { modelId: "not-listed" }), /Reload the model list/);
+  await assert.rejects(h.call("save-speech-settings", { model: flash }), /Unknown setting/);
+  await assert.rejects(h.call("save-speech-settings", { voiceId: "bad\u007fid" }), /valid Voice ID/, "the shared Voice ID rule applies");
+  await h.call("remove-key");
+  assert.equal(h.log.at(-1), "instructions-");
+  const { validateAnswer, gradeAnswer } = h.questions[0]!;
+  const pending = { chatId: "c", questionId: "q", variant: "probe", contractVersion: 1, input: { question: "?", payload: { audio: { text: "hi", language: "en" }, format: "recall", correctAnswer: "a greeting" } }, answer: { status: "audio_unavailable" }, signal: new AbortController().signal } as never;
+  assert.deepEqual(validateAnswer!(pending), []);
+  assert.deepEqual(await gradeAnswer!(pending), { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" });
+  await h.call("save-key", { apiKey: KEY });
+  assert.equal(h.log.at(-1), "instructions+");
+  await h.call("save-speech-settings", { voiceId: "" });
+  assert.equal(h.log.at(-1), "instructions-");
+  assert.equal(h.log.filter(entry => entry === "question-").length, 0, "the type is never unregistered while active");
+  h.cleanup();
+});
+
+test("a saved model missing from the live list is kept, never replaced silently", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await h.call("save-speech-settings", { modelId: other.id });
+  h.models.splice(0, h.models.length, flash);
+  const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
+  assert.deepEqual(listed.models, [flash]);
+  assert.equal(listed.status.modelId, other.id);
+  assert.deepEqual(listed.status.model, other);
+  assert.equal(listed.status.ready, true);
+  h.cleanup();
+});
+
+test("unreadable saved files fall back to defaults with a notice instead of failing activation", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-corrupt-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "settings.json"), "{ truncated");
+  await fs.writeFile(path.join(directory, "credentials.json"), JSON.stringify({ version: 99, keys: {} }));
+  const h = await harness(t, directory);
+  const status = await h.call("get-status");
+  assert.equal(status.ready, false);
+  assert.match(status.notice!, /settings and API key file could not be read/);
+  await h.call("save-speech-settings", { voiceId: "v" });
+  assert.equal(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8")).voiceId, "v", "the next save rewrites the file");
+  h.cleanup();
+});
+
+test("the reset notice clears once each reset file is saved again", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-notice-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "settings.json"), "{ truncated");
+  await fs.writeFile(path.join(directory, "credentials.json"), "{ truncated");
+  const h = await harness(t, directory);
+  assert.match((await h.call("get-status")).notice!, /settings and API key file could not be read/);
+  const saved = await h.call("save-speech-settings", { voiceId: "v" });
+  assert.match(saved.notice!, /saved speech API key file could not be read/, "the key file is still the default");
+  const ready = await makeReady(h);
+  assert.equal(ready.ready, true);
+  assert.equal(ready.notice, undefined);
+  h.cleanup();
+});
+
+test("loading the model list alone doesn't clear the settings notice", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-notice-models-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "settings.json"), "{ truncated");
+  await fs.writeFile(path.join(directory, "credentials.json"), JSON.stringify({ version: 1, keys: { elevenlabs: KEY } }));
+  const h = await harness(t, directory);
+  const listed = await h.call<{ status: ListeningStatus }>("list-models");
+  assert.match(listed.status.notice!, /saved speech settings file could not be read/, "the settings page loads models on open");
+  assert.deepEqual(listed.status.model, flash, "the snapshot lives in memory");
+  assert.equal(await fs.readFile(path.join(directory, "settings.json"), "utf8"), "{ truncated", "only the learner's save writes the file");
+  assert.equal((await h.call("save-speech-settings", { voiceId: "v" })).notice, undefined);
+  const saved = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
+  assert.equal(saved.voiceId, "v");
+  assert.deepEqual(saved.model, flash);
+  h.cleanup();
+});
+
+test("a save that fails keeps the reset notice", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-notice-failed-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // Neither readable nor replaceable: reading fails with EISDIR, the rename onto it fails too.
+  await fs.mkdir(path.join(directory, "settings.json"));
+  const h = await harness(t, directory);
+  await assert.rejects(h.call("save-speech-settings", { voiceId: "v" }));
+  assert.match((await h.call("get-status")).notice!, /settings file could not be read/, "nothing was saved");
+  h.cleanup();
+});
+
+test("a settings file that fails to read, not only to parse, also falls back with a notice", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-unreadable-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // Reading it fails with EISDIR: stands in for EACCES or EPERM.
+  await fs.mkdir(path.join(directory, "settings.json"));
+  const h = await harness(t, directory);
+  const status = await h.call("get-status");
+  assert.equal(status.ready, false);
+  assert.match(status.notice!, /settings file could not be read/);
+  h.cleanup();
+});
+
+test("the API key is stored owner-only, survives restart and is never returned", async t => {
+  const h = await harness(t);
+  await assert.rejects(h.call("save-key", { apiKey: "short" }), /does not look like/);
+  await assert.rejects(h.call("save-key", {}), /Expected an API key/);
+  const ready = await makeReady(h);
+  assert.equal(JSON.stringify(ready).includes(KEY), false);
+  // Windows ignores POSIX file modes.
+  if (process.platform !== "win32") assert.equal((await fs.stat(path.join(h.directory, "credentials.json"))).mode & 0o777, 0o600);
+  for (const name of ["get-status", "list-models", "save-speech-settings"]) {
+    const value = await h.call<unknown>(name, name === "save-speech-settings" ? {} : undefined);
+    assert.equal(JSON.stringify(value).includes(KEY), false, name);
+  }
+  h.cleanup();
+  const restarted = await harness(t, h.directory);
+  const status = await restarted.call("get-status");
+  assert.equal(status.ready, true);
+  assert.deepEqual(status.model, flash);
+  assert.deepEqual(restarted.log, ["question+", "dialogue+", "instructions+"], "Ready at startup without a network call");
+  restarted.cleanup();
+});
+
+test("validation enforces the model snapshot's languages and length, and option consistency", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const validate = h.questions[0]!.validateQuestion!;
+  const run = (payload: unknown) => validate({ chatId: "c", variant: "probe", contractVersion: 1, input: { question: "What did you hear?", payload } } as never) ?? [];
+  const choice = { audio: { text: "Quiero un café.", language: "es" }, format: "choice", options: [{ label: "Coffee", value: "coffee" }, { label: "Tea" }], explanation: "café = coffee", correctAnswer: "coffee" };
+  assert.deepEqual(run(choice), []);
+  assert.deepEqual(run({ ...choice, correctAnswer: "Tea" }), [], "label fallback");
+  assert.equal(run({ ...choice, audio: { text: "Olá", language: "pt-BR" } }).length, 1);
+  assert.match(run({ ...choice, audio: { text: "Olá", language: "pt-BR" } })[0]!, /not supported.*en, es, zh/);
+  assert.deepEqual(run({ ...choice, audio: { text: "你好", language: "zh-CN" } }), [], "region falls back to the base code");
+  assert.match(run({ ...choice, audio: { text: "a".repeat(51), language: "en" } })[0]!, /at most 50/);
+  assert.match(run({ ...choice, correctAnswer: "juice" })[0]!, /does not match any option/);
+  assert.match(run({ ...choice, options: [{ label: "A" }, { label: "B", value: "A" }], correctAnswer: "A" })[0]!, /same value/);
+  assert.match(run({ ...choice, options: undefined })[0]!, /need options/);
+  const recall = { audio: { text: "Hello there", language: "en" }, format: "recall", correctAnswer: "A greeting" };
+  assert.deepEqual(run(recall), []);
+  assert.match(run({ ...recall, options: choice.options })[0]!, /no options/);
+  assert.match(run({ ...recall, explanation: "x" })[0]!, /no explanation/);
+  h.cleanup();
+});
+
+test("answers are checked against the format, and grading reports observations", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const { validateAnswer, gradeAnswer } = h.questions[0]!;
+  const choicePayload = { audio: { text: "Quiero un café.", language: "es" }, format: "choice", options: [{ label: "Coffee", value: "coffee" }, { label: "Tea" }], correctAnswer: "coffee" };
+  const recallPayload = { audio: { text: "Hello", language: "en" }, format: "recall", correctAnswer: "A greeting" };
+  const context = (payload: unknown, answer: unknown) => ({ chatId: "c", questionId: "q", variant: "teach", contractVersion: 1, input: { question: "?", type: "check", nodeId: "n", payload }, answer, signal: new AbortController().signal }) as never;
+  assert.deepEqual(validateAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), []);
+  assert.match(validateAnswer!(context(choicePayload, { status: "answered", choice: "juice", playbackRates: [1] }))![0]!, /not part/);
+  assert.match(validateAnswer!(context(choicePayload, { status: "answered", text: "x", playbackRates: [1] }))![0]!, /Choose/);
+  assert.match(validateAnswer!(context(recallPayload, { status: "answered", choice: "x", playbackRates: [1] }))![0]!, /Write/);
+  assert.deepEqual(validateAnswer!(context(recallPayload, { status: "audio_unavailable" })), []);
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [0.75, 1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [0.75, 1], slowPlaybackUsed: true });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false });
+  assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "answered", text: "hi", playbackRates: [1] })), { modality: "listening", format: "recall", playbackRates: [1], slowPlaybackUsed: false });
+  assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "audio_unavailable" })), { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" });
+  h.cleanup();
+});
+
+test("synthesize returns base64 audio, caches it and reports readable errors only", async t => {
+  const h = await harness(t);
+  await assert.rejects(h.call("synthesize", { text: "hi", language: "en" }), /not set up yet/);
+  await makeReady(h);
+  const first = await h.call<{ mimeType: string; audioBase64: string; cache: string }>("synthesize", { text: " hi\n", language: "en" });
+  assert.deepEqual(first, { mimeType: "audio/mpeg", audioBase64: Buffer.from([0xff, 0xfb, 9]).toString("base64"), cache: "miss" });
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en" })).cache, "hit");
+  assert.equal(h.syntheses.length, 1);
+  const { lifetime, ...sent } = h.syntheses[0] as { lifetime?: AbortSignal };
+  assert.deepEqual({ ...sent, apiKey: "redacted" }, { text: "hi", language: "en", voiceId: "voice-1", model: flash, apiKey: "redacted" });
+  assert.ok(lifetime instanceof AbortSignal);
+  await assert.rejects(h.call("synthesize", { text: "hi", language: 7 }), /invalid/);
+  await assert.rejects(h.call("synthesize", { text: "a".repeat(51), language: "en" }), /longer than/);
+  h.cleanup();
+});
+
+test("synthesize without a language (Read aloud) sends none and caches the clip apart", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi" })).cache, "miss");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi" })).cache, "hit");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en" })).cache, "miss", "a clip with a language is a different clip");
+  assert.equal(h.syntheses.length, 2);
+  const { lifetime, ...sent } = h.syntheses[0] as { lifetime?: AbortSignal };
+  assert.deepEqual({ ...sent, apiKey: "redacted" }, { text: "hi", voiceId: "voice-1", model: flash, apiKey: "redacted" });
+  assert.ok(lifetime instanceof AbortSignal);
+  h.cleanup();
+});
+
+test("synthesize speaks in another voice when the request names one, cached apart", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en", voiceId: " voice-you " })).cache, "miss");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en", voiceId: "voice-you" })).cache, "hit");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en" })).cache, "miss", "the listening voice's clip is another clip");
+  assert.deepEqual(h.syntheses.map(request => (request as { voiceId: string }).voiceId), ["voice-you", "voice-1"]);
+  await assert.rejects(h.call("synthesize", { text: "hi", language: "en", voiceId: 7 }), /invalid/);
+  h.cleanup();
+});
+
+test("disabling the plugin cancels speech requests still running", async t => {
+  // Like the real provider: hangs until its lifetime ends, then rejects with that reason.
+  const hanging: TtsProvider["synthesize"] = request => new Promise((_, reject) => {
+    request.lifetime!.addEventListener("abort", () => reject(request.lifetime!.reason), { once: true });
+  });
+  for (const disable of ["cleanup", "host"] as const) {
+    const h = await harness(t, undefined, hanging);
+    await makeReady(h);
+    const pending = h.call("synthesize", { text: "hello", language: "en" });
+    // The request reaches the provider after the cache look; wait for that rather than a fixed number of turns.
+    while (h.syntheses.length === 0) await new Promise(r => setTimeout(r, 0));
+    assert.equal(h.syntheses.length, 1, "the request reached the provider");
+    if (disable === "cleanup") h.cleanup(); else h.host.abort();
+    await assert.rejects(pending, { message: "Text-to-speech is disabled." }, disable);
+    assert.equal(((h.syntheses[0] as { lifetime: AbortSignal }).lifetime).aborted, true);
+    if (disable === "host") {
+      await assert.rejects(h.call("get-status"), { message: "Text-to-speech is disabled." }, "the host's abort reason is never shown");
+      h.cleanup();
+    }
+  }
+});
+
+// ── voices and dialogue settings (v0.2.0) ─────────────────────────────────────
+
+async function makeDialogueReady(h: Awaited<ReturnType<typeof harness>>) {
+  h.models.push(v3, v4);
+  await h.call("save-key", { apiKey: KEY });
+  await h.call("list-models");
+  await h.call("choose-voice", { target: "dialogue", voiceId: diego.voiceId });
+  return h.call("choose-voice", { target: "dialogue", voiceId: lucia.voiceId });
+}
+
+test("a v0.1.0 settings file loads unchanged, with dialogue defaults", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ version: 1, provider: "elevenlabs", voiceId: "voice-1", modelId: flash.id, model: flash }));
+  await fs.writeFile(path.join(directory, "credentials.json"), JSON.stringify({ version: 1, keys: { elevenlabs: KEY } }));
+  const h = await harness(t, directory);
+  const status = await h.call("get-status");
+  assert.equal(status.ready, true, "listening questions keep working after the update");
+  assert.equal(status.voiceId, "voice-1");
+  assert.equal(status.voice, undefined);
+  assert.deepEqual(status.dialogue, DIALOGUE_DEFAULTS);
+  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"]);
+  h.cleanup();
+});
+
+test("malformed dialogue settings fall back field by field; extra or duplicate voices are dropped", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({
+    version: 1, provider: "elevenlabs", voiceId: "voice-1", voice: { voiceId: "someone-else", name: "Stale" }, modelId: flash.id,
+    dialogue: { modelId: 7, showQuestions: "sometimes", pauseSeconds: 9, showSpeaker: "no", voices: [diego, diego, { voiceId: "" }, lucia, rachel, { voiceId: "voice-4" }, "junk"] },
+  }));
+  const h = await harness(t, directory);
+  const status = await h.call("get-status");
+  assert.equal(status.voice, undefined, "display details for another voice are ignored");
+  assert.deepEqual(status.dialogue, { modelId: "eleven_v4", voices: [diego, lucia, rachel], showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true, ready: false });
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ version: 1, dialogue: "nope" }));
+  const again = await harness(t, directory);
+  assert.deepEqual((await again.call("get-status")).dialogue, DIALOGUE_DEFAULTS);
+  h.cleanup(); again.cleanup();
+});
+
+test("the model list snapshots a v3/v4 dialogue model, preferring v4, and dialogue readiness stands on its own", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  h.models.push(v3, v4);
+  const listed = await h.call<{ models: ModelInfo[]; dialogueModels: ModelInfo[]; status: ListeningStatus }>("list-models");
+  assert.deepEqual(listed.dialogueModels, [v3, v4]);
+  assert.deepEqual(listed.status.dialogue.model, v4);
+  assert.deepEqual(listed.status.model, flash, "the listening model is unchanged");
+  assert.equal(listed.status.dialogue.ready, false, "no voices yet");
+  await h.call("choose-voice", { target: "dialogue", voiceId: diego.voiceId });
+  assert.equal((await h.call("get-status")).dialogue.ready, false, "one voice is not enough");
+  const ready = await h.call("choose-voice", { target: "dialogue", voiceId: lucia.voiceId });
+  assert.equal(ready.dialogue.ready, true);
+  assert.equal(ready.ready, true);
+  await h.call("save-speech-settings", { voiceId: "" });
+  const status = await h.call("get-status");
+  assert.equal(status.ready, false);
+  assert.equal(status.dialogue.ready, true, "losing the listening voice does not affect dialogues");
+  const switched = await h.call("save-speech-settings", { dialogueModelId: v3.id });
+  assert.deepEqual(switched.dialogue.model, v3);
+  await assert.rejects(h.call("save-speech-settings", { dialogueModelId: flash.id }), /Eleven v3 or v4/);
+  await assert.rejects(h.call("save-speech-settings", { dialogueModelId: "eleven_v5" }), /Reload the model list/);
+  h.cleanup();
+});
+
+test("an account without a v3/v4 model gets no dialogue snapshot; a saved one is kept when it disappears", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  assert.equal((await h.call("get-status")).dialogue.model, undefined);
+  h.models.push(v3);
+  assert.deepEqual((await h.call<{ status: ListeningStatus }>("list-models")).status.dialogue.model, v3, "v3 when v4 is missing");
+  h.models.splice(h.models.indexOf(v3), 1);
+  const listed = await h.call<{ dialogueModels: ModelInfo[]; status: ListeningStatus }>("list-models");
+  assert.deepEqual(listed.dialogueModels, []);
+  assert.deepEqual(listed.status.dialogue.model, v3, "never replaced silently");
+  h.cleanup();
+});
+
+test("choosing voices: listed voices keep their details, pasted IDs are checked, limits are enforced", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const listed = await h.call<{ voices: VoiceRef[]; status: ListeningStatus }>("list-voices");
+  assert.deepEqual(listed.voices, [diego, lucia]);
+  const listening = await h.call("choose-voice", { target: "listening", voiceId: diego.voiceId });
+  assert.equal(listening.voiceId, diego.voiceId);
+  assert.deepEqual(listening.voice, diego);
+  assert.deepEqual(h.lookups, [], "a listed voice needs no lookup");
+  const pasted = await h.call("choose-voice", { target: "listening", voiceId: `  ${rachel.voiceId} ` });
+  assert.deepEqual(pasted.voice, rachel);
+  assert.deepEqual(h.lookups, [rachel.voiceId]);
+  await assert.rejects(h.call("choose-voice", { target: "listening", voiceId: "missing-voice" }), /can't find this voice in your account.*add it to My Voices/);
+  assert.equal((await h.call("get-status")).voiceId, rachel.voiceId, "a failed check saves nothing");
+  const bare = await h.call("save-speech-settings", { voiceId: "typed-id" });
+  assert.equal(bare.voice, undefined, "a bare ID drops stale display details");
+
+  for (const voice of [diego, lucia, rachel]) await h.call("choose-voice", { target: "dialogue", voiceId: voice.voiceId });
+  await assert.rejects(h.call("choose-voice", { target: "dialogue", voiceId: "voice-4" }), /at most 3 voices/);
+  await h.call("remove-dialogue-voice", { voiceId: rachel.voiceId });
+  await assert.rejects(h.call("choose-voice", { target: "dialogue", voiceId: diego.voiceId }), /already one of your dialogue voices/);
+  await assert.rejects(h.call("choose-voice", { target: "practice", voiceId: diego.voiceId }), /Unknown voice target/);
+  await assert.rejects(h.call("choose-voice", { target: "dialogue", voiceId: "bad\u0001id" }), /valid Voice ID/);
+  assert.deepEqual((await h.call("get-status")).dialogue.voices, [diego, lucia]);
+  const restarted = await harness(t, h.directory);
+  assert.deepEqual((await restarted.call("get-status")).dialogue.voices, [diego, lucia], "voices are saved");
+  h.cleanup(); restarted.cleanup();
+});
+
+test("a key without \"Voices: Read\" keeps everything working and saves pasted IDs bare", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const denied = () => { throw new SpeechError("auth_failed", "This API key can't read your ElevenLabs voices.", { missingPermission: "Voices: Read" }); };
+  h.voiceBehavior.list = denied;
+  h.voiceBehavior.get = denied;
+  await assert.rejects(h.call("list-voices"), /can't read your ElevenLabs voices/);
+  const status = await h.call("get-status");
+  assert.equal(status.voicesReadable, false);
+  assert.equal(status.ready, true, "listening questions are unaffected");
+  const saved = await h.call("choose-voice", { target: "dialogue", voiceId: "pasted-id" });
+  assert.deepEqual(saved.dialogue.voices, [{ voiceId: "pasted-id" }]);
+  const listening = await h.call("choose-voice", { target: "listening", voiceId: "pasted-listening" });
+  assert.equal(listening.voiceId, "pasted-listening");
+  assert.equal(listening.voice, undefined);
+  delete h.voiceBehavior.get;
+  const fixed = await h.call("choose-voice", { target: "listening", voiceId: rachel.voiceId });
+  assert.equal(fixed.voicesReadable, true, "a successful lookup shows the permission was turned on since");
+  assert.deepEqual(fixed.voice, rachel);
+  h.voiceBehavior.get = denied;
+  await h.call("choose-voice", { target: "listening", voiceId: "pasted-again" });
+  delete h.voiceBehavior.list;
+  delete h.voiceBehavior.get;
+  assert.equal((await h.call("save-key", { apiKey: KEY })).voicesReadable, true, "a new key is given a fresh chance");
+  h.cleanup();
+});
+
+test("without a key, a pasted voice is saved bare; network failures save nothing", async t => {
+  const h = await harness(t);
+  const saved = await h.call("choose-voice", { target: "listening", voiceId: "voice-1" });
+  assert.equal(saved.voiceId, "voice-1");
+  assert.deepEqual(h.lookups, []);
+  await h.call("save-key", { apiKey: KEY });
+  h.voiceBehavior.get = () => { throw new Error("socket hang up"); };
+  await assert.rejects(h.call("choose-voice", { target: "dialogue", voiceId: "voice-2" }), /Couldn't check this voice/);
+  assert.deepEqual((await h.call("get-status")).dialogue.voices, []);
+  await assert.rejects(h.call("list-voices").then(() => h.call("remove-key")).then(() => h.call("list-voices")), /API key first/);
+  h.cleanup();
+});
+
+test("\"Show questions\" accepts its two choices only", async t => {
+  const h = await harness(t);
+  assert.equal((await h.call("save-speech-settings", { showQuestions: "after_playback" })).dialogue.showQuestions, "after_playback");
+  await assert.rejects(h.call("save-speech-settings", { showQuestions: "never" }), /Show questions/);
+  const restarted = await harness(t, h.directory);
+  assert.equal((await restarted.call("get-status")).dialogue.showQuestions, "after_playback");
+  h.cleanup(); restarted.cleanup();
+});
+
+test("a dialogue setup is ready with a key, a v4 model and two voices", async t => {
+  const h = await harness(t);
+  await makeDialogueReady(h);
+  const status = await h.call("get-status");
+  assert.equal(status.dialogue.ready, true);
+  h.cleanup();
+});
+
+test("synthesize-dialogue voices the saved lines with the dialogue model and returns line timings", async t => {
+  const h = await harness(t);
+  const lines = [{ text: "¿Vienes?", voiceId: "saved-in-question-1" }, { text: "No sé.", voiceId: "saved-in-question-2" }];
+  await assert.rejects(h.call("synthesize-dialogue", { lines, language: "es" }), /not set up yet/);
+  await makeDialogueReady(h);
+  const result = await h.call<{ mimeType: string; audioBase64: string; segments: unknown; cache: string }>("synthesize-dialogue", { lines, language: "es-MX" });
+  assert.equal(result.mimeType, "audio/mpeg");
+  assert.deepEqual([...Buffer.from(result.audioBase64, "base64")], [0xff, 0xfb, 7]);
+  assert.deepEqual(result.segments, [{ start: 0, end: 0.5 }, { start: 1, end: 1.5 }]);
+  assert.equal(result.cache, "miss");
+  const { lifetime, ...sent } = h.syntheses.at(-1) as { lifetime?: AbortSignal };
+  assert.deepEqual(sent, { lines, language: "es", model: v4, apiKey: KEY }, "voices come from the request, not settings");
+  assert.ok(lifetime instanceof AbortSignal, "dialogue generation is cancelled with the plugin");
+  await assert.rejects(h.call("synthesize-dialogue", { lines: lines.slice(0, 1), language: "es" }), /dialogue audio request was invalid/);
+  h.cleanup();
+});
+
+test("synthesize and synthesize-dialogue pass regenerate through: a new take, then the cache serves it", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await makeDialogueReady(h);
+  await h.call("synthesize", { text: "hi", language: "en" });
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en", regenerate: true })).cache, "miss");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "hi", language: "en" })).cache, "hit");
+  const lines = [{ text: "¿Vienes?", voiceId: "v1" }, { text: "No sé.", voiceId: "v2" }];
+  await h.call("synthesize-dialogue", { lines, language: "es" });
+  assert.equal((await h.call<{ cache: string }>("synthesize-dialogue", { lines, language: "es", regenerate: true })).cache, "miss");
+  assert.equal(h.syntheses.length, 4, "each regenerate reached the provider");
+  await assert.rejects(h.call("synthesize", { text: "hi", language: "en", regenerate: "yes" }), /invalid/);
+  h.cleanup();
+});
+
+test("the dialogue type registers at activation; poses need dialogue readiness and its own instructions", async t => {
+  const h = await harness(t);
+  const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[1]!;
+  assert.deepEqual(rest, dialogueDefinition);
+  const payload = {
+    language: "es",
+    speakers: [{ role: "Friend 1", voiceId: diego.voiceId }, { role: "Friend 2", voiceId: lucia.voiceId }],
+    lines: [{ speaker: "Friend 1", text: "¿Vienes?" }, { speaker: "Friend 2", text: "[sighs] Ya veremos." }],
+    questions: [{ format: "recall", prompt: "Is Friend 2 coming?", correctAnswer: "Probably not." }],
+  };
+  const pose = (value: unknown = payload) => validateQuestion!({ chatId: "c", variant: "teach", contractVersion: 1, input: { question: "Two friends.", payload: value } } as never) ?? [];
+  assert.match(pose()[0]!, /Dialogue questions aren't set up/);
+  await makeReady(h);
+  assert.deepEqual(h.instructions.map(entry => entry.text), [listeningInstructions(flash)], "only listening instructions while dialogues aren't ready");
+  await makeDialogueReady(h);
+  assert.deepEqual(pose(), []);
+  assert.match(pose({ ...payload, speakers: [payload.speakers[0], { role: "Friend 2", voiceId: rachel.voiceId }] }).join(), /not one of the dialogue voices/);
+  const texts = () => h.log.filter(entry => entry.startsWith("instructions")).length;
+  const latest = h.instructions.slice(-2).map(entry => entry.text);
+  assert.ok(latest.includes(dialogueInstructions(v4, [diego, lucia])), "dialogue instructions name the voices");
+  assert.ok(latest.includes(listeningInstructions(flash, { dialogues: true })), "listening instructions point to dialogues");
+  const before = texts();
+  await h.call("save-speech-settings", { showQuestions: "after_playback" });
+  assert.equal(texts(), before, "a display preference changes no instructions");
+  await h.call("remove-dialogue-voice", { voiceId: lucia.voiceId });
+  assert.match(pose()[0]!, /aren't set up/);
+  assert.equal(h.instructions.at(-1)!.text, listeningInstructions(flash), "back to plain listening instructions");
+  const pending = { chatId: "c", questionId: "q", variant: "teach", contractVersion: 1, input: { question: "Two friends.", payload }, answer: { status: "audio_unavailable" }, signal: new AbortController().signal } as never;
+  assert.deepEqual(validateAnswer!(pending), [], "a pending dialogue stays answerable when not ready");
+  assert.deepEqual(await gradeAnswer!(pending), { modality: "listening", kind: "dialogue", outcome: "audio_unavailable", assessment: "unassessed" });
+  h.cleanup();
+  assert.deepEqual(h.log.slice(-3), ["instructions-", "dialogue-", "question-"]);
+});
+
+test("the pause between lines is a 0–1.5 s slider value in 0.1 s steps, saved with the dialogue settings", async t => {
+  const h = await harness(t);
+  assert.equal((await h.call("save-speech-settings", { pauseSeconds: 0.7000000001 })).dialogue.pauseSeconds, 0.7);
+  assert.equal((await h.call("save-speech-settings", { pauseSeconds: 0 })).dialogue.pauseSeconds, 0, "0 keeps ElevenLabs' timing");
+  assert.equal((await h.call("save-speech-settings", { pauseSeconds: 1.5 })).dialogue.pauseSeconds, 1.5);
+  for (const bad of [1.6, -0.1, "0.4", Number.NaN]) await assert.rejects(h.call("save-speech-settings", { pauseSeconds: bad }), /0–1\.5 seconds/);
+  const restarted = await harness(t, h.directory);
+  assert.equal((await restarted.call("get-status")).dialogue.pauseSeconds, 1.5);
+  h.cleanup(); restarted.cleanup();
+});
+
+test("\"Show who's speaking\" is on by default, saved with the dialogue settings, and must be a boolean", async t => {
+  const h = await harness(t);
+  assert.equal((await h.call("get-status")).dialogue.showSpeaker, true);
+  assert.equal((await h.call("save-speech-settings", { showSpeaker: false })).dialogue.showSpeaker, false);
+  for (const bad of ["false", 0, null]) await assert.rejects(h.call("save-speech-settings", { showSpeaker: bad }), /Show who's speaking/);
+  const restarted = await harness(t, h.directory);
+  assert.equal((await restarted.call("get-status")).dialogue.showSpeaker, false);
+  const saved = JSON.parse(await fs.readFile(path.join(h.directory, "settings.json"), "utf8"));
+  assert.equal(saved.version, 1, "an added field keeps the file at version 1");
+  // A file saved before this setting existed reads as on.
+  delete saved.dialogue.showSpeaker;
+  await fs.writeFile(path.join(h.directory, "settings.json"), JSON.stringify(saved));
+  const older = await harness(t, h.directory);
+  assert.equal((await older.call("get-status")).dialogue.showSpeaker, true);
+  h.cleanup(); restarted.cleanup(); older.cleanup();
+});
+
+test("pause values snap to the slider step without float noise", async () => {
+  const { readLinePause } = await import("../../src/speech/settings-shape.ts");
+  assert.equal(readLinePause(0.30000000000000004), 0.3);
+  assert.equal(readLinePause(1.25), 1.3);
+  assert.equal(readLinePause(0.04), 0);
+  assert.equal(readLinePause(1.51), undefined);
+});
+
+test("the practice note gives a drill dialogue the limit of the dialogue voices' model, the one its check uses", () => {
+  const oneVoice = { id: "one", label: "One voice", maxTextLength: 5000, languages: ["es"] } as ModelInfo;
+  const dialogue = { id: "two", label: "Dialogue", maxTextLength: 1200, languages: ["es"] } as ModelInfo;
+  const text = drillAudioInstructions(oneVoice, [{ voiceId: "v1", name: "One" }], dialogue);
+  assert.match(text, /Keep a drill dialogue to at most 1,200 characters/);
+  assert.match(text, /Keep a passage to at most 2,000 characters/, "a dictogloss passage uses the one-voice model");
+});
+
+// ── One voice per language ────────────────────────────────
+
+test("a request in a language with its own voice uses that voice; another language and Read aloud use the listening voice; the cache keys the voice used", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const chosen = await h.call("set-language-voice", { language: "es", voiceId: diego.voiceId });
+  assert.deepEqual(chosen.languageVoices, { es: diego }, "a listed voice keeps its details");
+  await h.call("synthesize", { text: "Casa", language: "es" });
+  await h.call("synthesize", { text: "Casa", language: "es-MX" });
+  await h.call("synthesize", { text: "家", language: "zh" });
+  await h.call("synthesize", { text: "hi" });
+  assert.deepEqual(h.syntheses.map(request => (request as { voiceId: string }).voiceId), [diego.voiceId, "voice-1", "voice-1"],
+    "es-MX is es: the same clip from the cache; zh and no language take the listening voice");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "Casa", language: "es", voiceId: "voice-1" })).cache, "miss", "the listening voice's clip of the same text is another clip");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "Casa", language: "es", voiceId: " voice-you " })).cache, "miss", "a voice named in the request still wins (a scene's reply)");
+  const removed = await h.call("remove-language-voice", { language: "es" });
+  assert.equal(removed.languageVoices, undefined, "no language voices left");
+  assert.equal((await h.call<{ cache: string }>("synthesize", { text: "Casa", language: "es" })).cache, "hit", "without its own voice, es uses the listening voice again");
+  assert.equal(removed.ready, true, "readiness does not depend on the language voices");
+  h.cleanup();
+});
+
+test("a language voice needs a base code and a valid Voice ID, a pasted one is checked, and it survives a restart", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await assert.rejects(h.call("set-language-voice", { language: "pt-BR", voiceId: diego.voiceId }), /language/i);
+  await assert.rejects(h.call("set-language-voice", { language: 7, voiceId: diego.voiceId }), /language/i);
+  await assert.rejects(h.call("set-language-voice", { language: "es", voiceId: "bad\u0001id" }), /valid Voice ID/);
+  await assert.rejects(h.call("set-language-voice", { language: "es", voiceId: "missing-voice" }), /can't find this voice/);
+  await assert.rejects(h.call("remove-language-voice", { language: "pt-BR" }), /language/i);
+  const pasted = await h.call("set-language-voice", { language: "zh", voiceId: ` ${rachel.voiceId} ` });
+  assert.deepEqual(pasted.languageVoices, { zh: rachel });
+  assert.deepEqual(h.lookups, ["missing-voice", rachel.voiceId], "a pasted voice is checked with the provider");
+  const restarted = await harness(t, h.directory);
+  assert.deepEqual((await restarted.call("get-status")).languageVoices, { zh: rachel }, "saved");
+  h.cleanup(); restarted.cleanup();
+});
+
+test("a settings file in today's shape, without language voices, loads unchanged, and a save keeps the language voices", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-backend-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const today = { version: 1, provider: "elevenlabs", voiceId: "voice-1", modelId: flash.id, model: flash, dialogue: { modelId: "eleven_v4", voices: [], showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true } };
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify(today));
+  await fs.writeFile(path.join(directory, "credentials.json"), JSON.stringify({ version: 1, keys: { elevenlabs: KEY } }));
+  const h = await harness(t, directory);
+  const status = await h.call("get-status");
+  assert.equal(status.ready, true);
+  assert.equal(status.languageVoices, undefined);
+  await h.call("synthesize", { text: "Casa", language: "es" });
+  assert.equal((h.syntheses[0] as { voiceId: string }).voiceId, "voice-1", "the listening voice speaks every language");
+  await h.call("set-language-voice", { language: "es", voiceId: lucia.voiceId });
+  await h.call("save-speech-settings", { showSpeaker: false });
+  const saved = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
+  assert.equal(saved.version, 1, "the settings version stays 1");
+  assert.deepEqual(saved.languageVoices, { es: lucia }, "another save keeps the language voices");
+  // Malformed entries are dropped one by one; the rest of the file still loads.
+  await fs.writeFile(path.join(directory, "settings.json"), JSON.stringify({ ...today, languageVoices: { es: lucia, "pt-BR": diego, fr: { voiceId: "" }, de: "x" } }));
+  const again = await harness(t, directory);
+  assert.deepEqual((await again.call("get-status")).languageVoices, { es: lucia });
+  h.cleanup(); again.cleanup();
+});
+
+test("dialogues keep the voices of their lines, whatever the language voices", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await makeDialogueReady(h);
+  await h.call("set-language-voice", { language: "es", voiceId: diego.voiceId });
+  const lines = [{ text: "¿Vienes?", voiceId: "v1" }, { text: "No sé.", voiceId: "v2" }];
+  await h.call("synthesize-dialogue", { lines, language: "es" });
+  assert.deepEqual((h.syntheses.at(-1) as { lines: unknown }).lines, lines);
+  h.cleanup();
+});
+
+test("cleanup unregisters everything even when unregistering throws, and rethrows the last error", async t => {
+  for (const throwing of [["instructions", "dialogue", "question"], ["instructions"], ["dialogue"]]) {
+    const h = await harness(t);
+    await makeReady(h);
+    const calls: string[] = [];
+    const ctx = {
+      dataDirectory: h.directory,
+      signal: new AbortController().signal,
+      handle: () => () => {},
+      registerQuestionType: (value: PluginQuestionTypeDefinition) => { const name = value.id === "listening" ? "question" : "dialogue"; return () => { calls.push(name); if (throwing.includes(name)) throw new Error(name); }; },
+      registerInstructions: () => () => { calls.push("instructions"); if (throwing.includes("instructions")) throw new Error("instructions"); },
+      events: { emit() {}, on() { return () => {}; } },
+    } as unknown as PluginBackendContext;
+    const providers = [{ ...createElevenLabsProvider({ fetch: async () => { throw new Error("no network in tests"); } }), isReady: () => true }];
+    const cleanup = activate(ctx, { providers, cache: memoryCache() });
+    assert.throws(cleanup, { message: throwing.at(-1) }, throwing.join());
+    assert.deepEqual(calls, ["instructions", "dialogue", "question"], throwing.join());
+    h.cleanup();
+  }
+});

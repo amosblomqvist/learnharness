@@ -1,0 +1,201 @@
+/** The player of the listening, dialogue and drill cards and of the lesson summary: `mountAudioControl` wires its
+ * parts. The control's pure state is in `audio-control-state.ts`, its DOM parts in `audio-control-parts.ts` and the
+ * waveform in `waveform-view.ts`; the speech player (`player.ts`) plays. */
+import { decodeInBrowser, type PcmAudio } from "./dialogue-audio.ts";
+import { createSpeechPlayer, type LineRange, type LoadedAudio, type LoadOptions, type PlaybackSlot, type PlayerMedia } from "./player.ts";
+import type { PlaybackRate } from "./engine/limits.ts";
+import { changesSpeedNow, INITIAL_CONTROL, isNewFailure, playerChanged, playerStatus, playPressed, rateChosen, regenerateStarted, shownRate, takeAfter, type ControlMode, type ControlSubject } from "./audio-control-state.ts";
+import { compactButtons, fullPlayer, lineRows, statusLine } from "./audio-control-parts.ts";
+import { mountWaveform } from "./waveform-view.ts";
+
+/** Single-line replay for dialogues. Buttons name the line and speaker, never its words. */
+export interface LineControls {
+  /** "Line 1 · Waiter", one per line. */
+  labels: string[];
+  /** Each line's speaker name, the end of its label, drawn in a span of its own with `lang`
+   * when the name is written in the language's script. The label reads the same. */
+  speakers?: readonly { name: string; lang?: string }[];
+  /** Whether line buttons are offered right now (after one full playback while pending). */
+  available(): boolean;
+  /** Where the line sits in `clip`, the audio being played. */
+  range(line: number, clip: LoadedAudio): LineRange | undefined;
+  onLineStarted?(line: number, rate: PlaybackRate): void;
+  /** Pending dialogues mark who is speaking: each line's speaker (its place in speakers) for
+   * the row's colour, and every change of the line being heard or of Pause. The playing row
+   * gets data-speaking; whether it shows is up to the page's CSS ("Show who's speaking"). */
+  speaking?: {
+    speakers: readonly (number | undefined)[];
+    changed(line: number | undefined, paused: boolean): void;
+  };
+}
+
+export interface AudioControlOptions {
+  load(options?: LoadOptions): Promise<LoadedAudio>;
+  signal: AbortSignal;
+  slot: PlaybackSlot;
+  subject?: ControlSubject;
+  lines?: LineControls;
+  mode: ControlMode;
+  completed?(): boolean;
+  /** The learner chose Continue another way. */
+  unavailable?(): boolean;
+  /** The status while Submit waits for one full playback; the default is about a single clip. */
+  lockedText?: string;
+  /** Ask for the clip as soon as the card mounts (open cards), quietly. */
+  preload?: boolean;
+  /** In place of the large Play, the waveform, the time and the speed switch: the small Play and Slower buttons of a
+   * dialogue's line rows, which play the whole clip (the lesson summary's rows). */
+  compact?: boolean;
+  /** The page's audio, object URLs, decoder and frame timer; the browser's by default. */
+  environment?: PlayerEnvironment;
+  /** A whole playback ran at this speed: at its start, a resume, or a switch while it played. */
+  onStarted?(rate: PlaybackRate): void;
+  onEnded?(rate: PlaybackRate): void;
+  onFailed?(): void;
+  /** A new take is ready; pending questions reset the full-playback gate. */
+  onRegenerated?(): void;
+  /** Shown after two failures, while audio is failing. */
+  continueAnotherWay?: { available(): boolean; run(): void };
+}
+
+/** What the player needs from the page; tests give fakes. */
+export interface PlayerEnvironment {
+  audio(): PlayerMedia;
+  createURL(blob: Blob): string;
+  revokeURL(url: string): void;
+  /** Decodes a clip for its waveform; undefined (or a throw) where the browser can't. */
+  decode(blob: Blob): Promise<PcmAudio | undefined>;
+  /** Calls `tick` often while audio plays, for the waveform's fill; returns a cancel function. */
+  watch(tick: () => void): () => void;
+}
+
+function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEnvironment {
+  return {
+    audio: () => new Audio(),
+    createURL: blob => URL.createObjectURL(blob),
+    revokeURL: url => URL.revokeObjectURL(url),
+    decode: decodeInBrowser,
+    watch: tick => {
+      if (view?.requestAnimationFrame) {
+        let frame = 0;
+        const loop = () => { tick(); frame = view.requestAnimationFrame(loop); };
+        frame = view.requestAnimationFrame(loop);
+        return () => view.cancelAnimationFrame(frame);
+      }
+      const timer = setInterval(tick, 50);
+      return () => clearInterval(timer);
+    },
+  };
+}
+
+/** Intentionally never renders the spoken text: it is a post-answer transcript. */
+export function mountAudioControl(container: HTMLElement, options: AudioControlOptions): () => void {
+  const document = container.ownerDocument;
+  const view = document.defaultView;
+  const env = options.environment ?? browserEnvironment(view as (Window & typeof globalThis) | null);
+  let control = INITIAL_CONTROL;
+  let disposed = false;
+  /** The dialogue line being heard, as the speech player last said. */
+  let speakingLine: number | undefined;
+
+  const pressPlay = () => {
+    const press = playPressed(control);
+    if (press === "pause") player.pause();
+    else if (press === "resume") void player.resume();
+    else if (press === "play") void player.play(control.chosen);
+  };
+  const choose = (rate: PlaybackRate) => {
+    control = rateChosen(control, rate);
+    if (changesSpeedNow(control.player)) player.setRate(rate);
+    render();
+  };
+  // A new take of the same text. It never plays on its own: the learner presses Play.
+  const regenerate = () => {
+    const started = disposed ? undefined : regenerateStarted(control);
+    if (!started) return;
+    control = started;
+    render();
+    void player.regenerate().then(result => {
+      if (disposed) return;
+      const take = takeAfter(result, options.onRegenerated);
+      control = { ...control, take };
+      render();
+    });
+  };
+
+  const root = document.createElement("div");
+  root.className = `lh-player${options.compact ? " lh-player--compact" : options.mode === "pending" ? "" : " lh-player--small"}`;
+  root.dataset.testid = "listening-audio";
+  const full = options.compact ? undefined : fullPlayer(document, { play: pressPlay, choose });
+  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, regenerate });
+  const compact = options.compact ? compactButtons(document, rate => { void player.play(rate); }) : undefined;
+  root.append(full?.element ?? compact!.element, ...status.elements);
+  const rows = options.lines ? lineRows(document, options.lines, (rate, line) => { void player.play(rate, line); }) : undefined;
+  if (rows) root.append(rows.element);
+  container.append(root);
+  // The compact buttons draw no waveform, so nothing is decoded.
+  const wave = full && mountWaveform(document, full.wave, full.time, {
+    decode: blob => env.decode(blob),
+    watch: tick => env.watch(tick),
+    position: () => player.position(),
+    rate: () => shownRate(control),
+  });
+  const markSpeaking = () => rows?.markSpeaking(speakingLine, control.player.phase === "paused");
+
+  const render = () => {
+    full?.render(control);
+    status.render(playerStatus({
+      take: control.take, mode: options.mode, subject: options.subject, state: control.player,
+      completed: options.completed?.() ?? false,
+      unavailable: options.unavailable?.() ?? false,
+      continueAvailable: options.continueAnotherWay?.available() ?? false,
+      loadedOnce: control.loadedOnce, lockedText: options.lockedText,
+    }));
+    rows?.render(control, options.lines!.available());
+    compact?.render(control);
+    wave?.draw();
+    wave?.follow(control.player.phase === "playing");
+  };
+  const player = createSpeechPlayer({
+    load: request => options.load(request),
+    lineRange: (line, clip) => options.lines?.range(line, clip),
+    lineStarted: (line, rate) => options.lines?.onLineStarted?.(line, rate),
+    ...(options.lines?.speaking ? {
+      lineCount: options.lines.labels.length,
+      speakingChanged: (line: number | undefined) => { speakingLine = line; markSpeaking(); },
+    } : {}),
+    audio: () => env.audio(),
+    createURL: blob => env.createURL(blob),
+    revokeURL: url => env.revokeURL(url),
+    slot: options.slot,
+    loaded: clip => wave?.clipLoaded(clip),
+    changed: next => {
+      if (isNewFailure(control.player, next)) options.onFailed?.();
+      control = playerChanged(control, next);
+      render();
+      markSpeaking();
+    },
+    rateUsed: rate => options.onStarted?.(rate),
+    ended: rate => { options.onEnded?.(rate); render(); },
+  });
+  // Space/Enter on these buttons must not reach the host's submit shortcut.
+  root.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); });
+  const onPageHide = () => { player.stop(); };
+  view?.addEventListener("pagehide", onPageHide);
+  render();
+  // An open card asks for its clip at once, so Play starts without a wait. A failure here is quiet.
+  if (options.preload) void player.preload();
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    options.signal.removeEventListener("abort", dispose);
+    view?.removeEventListener("pagehide", onPageHide);
+    wave?.dispose();
+    player.dispose();
+    root.remove();
+  };
+  if (options.signal.aborted) dispose();
+  else options.signal.addEventListener("abort", dispose, { once: true });
+  return dispose;
+}

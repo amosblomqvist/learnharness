@@ -1,0 +1,518 @@
+.lr-muted { color: var(--muted-foreground); font-size: 0.9rem; margin: 4px 0; }
+.lr-error { color: var(--lh-error, var(--destructive)); font-size: 0.9rem; margin: 4px 0; }
+.lr-error:empty { display: none; }
+.lr-table-wrap { overflow-x: auto; }
+.lr-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.lr-table th, .lr-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.lr-table th { color: var(--muted-foreground); font-weight: 500; }
+.lr-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.lr-settings { display: flex; flex-direction: column; gap: 12px; }
+/* The language pick list. */
+.lr-languages { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lr-languages__label { font-size: 0.875rem; font-weight: 500; }
+.lr-languages__chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; min-width: 0; }
+.lr-languages__chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; box-sizing: border-box; max-width: 100%; min-width: 0; padding: 2px 4px 2px 10px; border: 1px solid var(--border); border-radius: 14px; font-size: 0.875rem; }
+.lr-languages__head { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; min-width: 0; }
+.lr-languages__name { white-space: nowrap; }
+.lr-languages__option .lr-languages__name { white-space: normal; }
+.lr-languages__code { color: var(--muted-foreground); font-size: 0.8rem; }
+.lr-languages__voice { font-size: 0.75rem; color: var(--muted-foreground); }
+.lr-languages__support { font-size: 0.75rem; color: var(--muted-foreground); white-space: nowrap; }
+.lr-languages__voice[data-voice="cannot"] { color: var(--lh-error, var(--destructive)); }
+.lr-languages__region-group { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+.lr-languages__region-label { font-size: 0.75rem; color: var(--muted-foreground); }
+.lr-languages__region { min-width: 0; max-width: 100%; padding: 0 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; font-size: 0.8rem; }
+.lr-languages__remove { width: 22px; height: 22px; flex: none; margin-left: auto; border: none; border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; line-height: 1; cursor: pointer; }
+.lr-languages__remove:hover { background: var(--accent); color: var(--foreground); }
+.lr-languages__remove:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.lr-languages__remove:disabled { cursor: default; opacity: 0.5; }
+.lr-languages__box { position: relative; min-width: 0; }
+.lr-languages__input { box-sizing: border-box; width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--foreground); font: inherit; font-size: 0.875rem; }
+.lr-languages__input:focus { outline: 1px solid var(--muted-foreground); }
+.lr-languages__list { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: start; position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 4px); max-height: 240px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--border); border-radius: 6px; background: var(--popover, var(--background)); color: var(--popover-foreground, var(--foreground)); box-shadow: 0 4px 16px rgb(0 0 0 / 0.2); }
+.lr-languages__option { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; gap: 8px; padding: 6px 8px; border-radius: 4px; font-size: 0.875rem; cursor: pointer; }
+.lr-languages__option[aria-selected="true"], .lr-languages__option:hover { background: var(--accent); }
+.lr-languages__option .lr-languages__support { justify-self: end; }
+.lr-languages__list[hidden] { display: none; }
+@media (max-width: 640px) { .lr-languages__chips { flex-direction: column; } .lr-languages__chip { display: flex; width: 100%; } }
+
+/* The lesson summary card, layout A. */
+.lh-summary { border: 1px solid var(--border); border-radius: 16px; background: var(--card); padding: 16px; font-size: 12.5px; min-width: 0; }
+.lh-summary__title { font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); margin-bottom: 12px; }
+.lh-summary__section + .lh-summary__section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.lh-summary__label { font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); margin-bottom: 8px; }
+.lh-summary__word { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 3fr) minmax(0, 4fr) auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); overflow-wrap: anywhere; }
+.lh-summary__form { font-size: 17px; line-height: 1.3; }
+/* The app's mono font has no ǐ, ǒ, ǔ or ǖ to ǜ; the reading font (Source Sans 3 by default) has every tone letter. */
+.lh-summary__reading { color: var(--muted-foreground); font-size: 14px; font-family: var(--font-prose); }
+.lh-summary__meaning { font-size: 14px; }
+.lh-summary__more { margin-top: 6px; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; text-decoration: underline; cursor: pointer; }
+.lh-summary__pattern { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.lh-summary__pattern + .lh-summary__pattern { margin-top: 6px; }
+.lh-summary__pattern-head { font-weight: 600; font-size: 15px; }
+.lh-summary__example { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+.lh-summary__example-text { flex: 1 1 auto; min-width: 0; }
+.lh-summary__example .lh-summary__meaning { color: var(--muted-foreground); }
+.lh-summary__play:empty { display: none; }
+/* The small Play and Slower sit at the end of the word's row and of the example's line; a status line (an error, the
+   quiet Regenerate link) takes the full width under them. */
+.lh-summary__example { flex-wrap: wrap; }
+.lh-summary__play, .lh-summary__play .lh-player--compact { display: contents; }
+.lh-summary__play .lh-player__status { grid-column: 1 / -1; flex-basis: 100%; }
+.lh-summary__outcomes { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.lh-summary__outcomes li { display: flex; gap: 8px; padding: 3px 0; }
+.lh-summary__outcomes li::before { content: "✓"; color: var(--lh-success, #22c55e); }
+
+/* The correction scene. Bubbles like a chat: the other speakers on the left,
+   the learner on the right. The awkward part is underlined in the warning colour, the natural part tinted in the
+   success colour, as a pair. Colours come from the host's theme variables, so both themes follow. */
+.lh-scene { min-width: 0; }
+/* The title reads like the question on the app's own cards; the setting under it like the app's context line.
+   Content (titles, the setting, lines, the turn) is in the app's reading font through .lh-prose; tags and buttons stay
+   in the base font. */
+.lh-scene__title { margin-bottom: 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
+.lh-scene__setting { margin-bottom: 0.25rem; color: var(--muted-foreground, #8d8d8d); overflow-wrap: anywhere; }
+.lh-scene__bubbles { display: flex; flex-direction: column; gap: 0.5rem; margin: 0.5rem 0 0; padding: 0; list-style: none; min-width: 0; }
+.lh-scene-bubble { max-width: 86%; min-width: 0; padding: 0.375rem 0.75rem 0.5rem; border: 1px solid var(--border, #434343); border-radius: 0.875rem; overflow-wrap: anywhere; }
+.lh-scene-bubble--other { align-self: flex-start; background: var(--card, transparent); border-bottom-left-radius: 0.25rem; }
+.lh-scene-bubble--me { align-self: flex-end; border-left-width: 3px; border-bottom-right-radius: 0.25rem; }
+.lh-scene-bubble__who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-scene-bubble__text { display: block; white-space: pre-wrap; }
+.lh-scene-bubble__why { margin-top: 0.25rem; padding-left: 0.5rem; border-left: 2px solid var(--lh-success, #22c55e); color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; }
+.lh-scene-mark { padding: 0 1px; border-radius: 3px; background: transparent; color: inherit; }
+.lh-scene-mark--natural { background: color-mix(in srgb, var(--lh-success, #22c55e) 20%, transparent); box-shadow: inset 0 -2px 0 var(--lh-success, #22c55e); }
+.lh-scene-mark--awkward { text-decoration: underline wavy var(--lh-warning, #f59e0b); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
+.lh-scene-turn { margin-top: 0.75rem; padding-top: 0.625rem; border-top: 1px solid var(--border, #434343); }
+.lh-scene-turn__label { color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.lh-scene-turn__text { margin: 0.125rem 0 0.375rem; font-style: italic; overflow-wrap: anywhere; }
+.lh-scene__committed { margin-top: 0.75rem; }
+
+/* The scene's audio. One control row above the bubbles: "Play all" (Pause, Resume) on the left, the speed
+   switch at the right end; one status line under it. Each voiced bubble has a small Play button in its top corner. The
+   bubble being spoken is outlined and its mark pulses; without motion the mark stays at its strongest. */
+.lh-scene__audio:empty { display: none; }
+.lh-scene-audio { margin-top: 0.75rem; }
+.lh-scene-audio__row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.lh-scene-audio__main { display: inline-flex; }
+.lh-scene-speed { display: inline-flex; margin-left: auto; border: 1px solid var(--border, #434343); border-radius: 0.375rem; overflow: hidden; }
+.lh-scene-speed .lh-scene-speed__option { height: 2rem; padding: 0 0.625rem; border: 0; border-radius: 0; font-size: 0.875rem; font-weight: 500; }
+.lh-scene-speed .lh-scene-speed__option + .lh-scene-speed__option { border-left: 1px solid var(--border, #434343); }
+.lh-scene-speed .lh-scene-speed__option[aria-pressed="true"] { background: var(--secondary, #262626); color: var(--secondary-foreground, var(--foreground, #e6e6e6)); }
+.lh-scene-audio__status { margin: 0.375rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.lh-scene-audio__status:empty { display: none; }
+.lh-scene__note { margin: 0.5rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
+.lh-scene-bubble { position: relative; }
+.lh-scene-bubble--playable { padding-right: 2rem; }
+.lh-scene-bubble__play { position: absolute; top: 0.25rem; right: 0.25rem; display: inline-flex; }
+.lh-scene-bubble[data-speaking="true"] { border-color: var(--foreground, #e6e6e6); }
+.lh-scene-bubble[data-speaking="true"] .lh-scene-mark--natural { animation: lh-scene-pulse-natural 1.1s ease-in-out infinite; }
+.lh-scene-bubble[data-speaking="true"] .lh-scene-mark--awkward { animation: lh-scene-pulse-awkward 1.1s ease-in-out infinite; }
+@keyframes lh-scene-pulse-natural {
+  0%, 100% { background: color-mix(in srgb, var(--lh-success, #22c55e) 20%, transparent); }
+  50% { background: color-mix(in srgb, var(--lh-success, #22c55e) 45%, transparent); }
+}
+@keyframes lh-scene-pulse-awkward {
+  0%, 100% { background: transparent; }
+  50% { background: color-mix(in srgb, var(--lh-warning, #f59e0b) 25%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lh-scene-bubble[data-speaking="true"] .lh-scene-mark--natural { animation: none; background: color-mix(in srgb, var(--lh-success, #22c55e) 45%, transparent); }
+  .lh-scene-bubble[data-speaking="true"] .lh-scene-mark--awkward { animation: none; background: color-mix(in srgb, var(--lh-warning, #f59e0b) 25%, transparent); }
+}
+
+/* The typed task's kind, above the task. */
+.lh-typed-kind { margin-bottom: 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* "I don't know" at the bottom right of the scene, right above the host's "Submit answer", in the look of the
+   host's outline button. */
+.lh-scene-editor .lh-typed-actions { justify-content: flex-end; }
+.lh-scene-editor .lh-dont-know { height: 2.25rem; padding: 0 0.875rem; border-radius: 6px; font-weight: 500; }
+
+/* ─── lr-words: the word page ───────────────────────────────────────────
+   Colours come from the app's theme variables, so light and dark follow. Words, meanings and quotes are in the
+   app's reading font (--font-prose); labels, tags and buttons stay in the base font. Nested grid and flex children
+   get min-width: 0 so nothing scrolls sideways at 360px. */
+.lr-words { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; padding: 16px 24px 32px; max-width: 1440px; margin: 0 auto; color: var(--foreground); font-size: 12.5px; }
+@media (max-width: 640px) { .lr-words { padding: 12px 16px 24px; } }
+.lr-words__main { min-width: 0; }
+.lr-words-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lr-words-toolbar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 6px; }
+.lr-words-toolbar > * { min-width: 0; max-width: 100%; }
+/* The language and sort menus: the search field's height, font, border and radius, with a drawn chevron in the
+   theme's colours instead of the browser's own arrow. */
+.lr-words-select { appearance: none; -webkit-appearance: none; height: 36px; max-width: 100%; min-width: 0; padding: 0 30px 0 10px; border: 1px solid var(--border); border-radius: 8px;
+  background-color: var(--background); color: var(--foreground); font-family: var(--font-prose); font-size: 15px; line-height: normal; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%), linear-gradient(135deg, var(--muted-foreground) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
+.lr-words-select:hover { border-color: var(--ring); }
+/* As wide as the option chosen (a script sets the width where field-sizing is missing). */
+.lr-words-select, .lr-words-chip--select { field-sizing: content; }
+.lr-words-select { min-width: 88px; }
+/* The chips' focus ring, on the keyboard only. */
+.lr-words-select:focus, .lr-words-chip--select:focus { outline: none; }
+.lr-words-select:focus-visible, .lr-words-chip--select:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-select[data-pointer]:focus-visible, .lr-words-chip--select[data-pointer]:focus-visible { outline: none; }
+.lr-words-select option { background-color: var(--background); color: var(--foreground); }
+.lr-words-search { display: flex; align-items: center; flex: 1 1 220px; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.lr-words-search:focus-within { border-color: var(--ring); }
+.lr-words-search__input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--foreground); font-family: var(--font-prose); font-size: 15px; }
+.lr-words-search__input:focus { outline: none; }
+.lr-words-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+.lr-words-switch input { appearance: none; -webkit-appearance: none; position: relative; flex-shrink: 0; width: 28px; height: 16px; margin: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--accent); cursor: pointer; }
+.lr-words-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted-foreground); transition: left 150ms; }
+.lr-words-switch input:checked { background: var(--primary); border-color: var(--primary); }
+.lr-words-switch input:checked::after { left: 14px; background: var(--primary-foreground); }
+.lr-words-switch input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-switch:has(input:checked) { color: var(--foreground); }
+.lr-words-hint { margin: 0 0 8px; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+.lr-words-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.lr-words-chip:hover { color: var(--foreground); }
+.lr-words-chip:focus-visible, .lr-words-clear:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-chip[aria-pressed="true"], .lr-words-chip--select[data-on="true"] { background-color: var(--accent); color: var(--foreground); border-color: var(--ring); }
+/* The Level menu: chip height, with the same drawn chevron as the language and sort menus. */
+.lr-words-chip--select { appearance: none; -webkit-appearance: none; height: auto; min-width: 0; padding-right: 24px; line-height: 18px; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
+.lr-words-chip--select option { background-color: var(--background); color: var(--foreground); }
+.lr-words-chip__count { color: var(--foreground); font-variant-numeric: tabular-nums; }
+.lr-words-chip__sub { color: var(--lh-warning); }
+.lr-words-clear { padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.lr-words-clear:hover { color: var(--foreground); }
+.lr-words-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-bottom: 4px; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-legend__item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.lr-words-rule { margin: 0 0 10px; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.lr-words-count { margin: 0 0 8px; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-group__title { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin: 18px 0 8px; font-size: 14px; font-weight: 700; }
+.lr-words-group:first-of-type .lr-words-group__title { margin-top: 0; }
+.lr-words-group__count { font-size: 11px; font-weight: 400; color: var(--muted-foreground); }
+.lr-words-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); gap: 10px; }
+@media (max-width: 440px) { .lr-words-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+.lr-words-tile { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); transition: border-color 150ms; }
+.lr-words-tile:hover { border-color: var(--ring); }
+.lr-words-tile[data-open="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.lr-words-tile__open { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; height: 100%; padding: 10px 10px 10px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.lr-words-tile__open:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-tile__open > * { min-width: 0; max-width: 100%; }
+.lr-words-tile__form { padding-right: 30px; font-family: var(--font-prose); font-size: 22px; line-height: 1.25; overflow-wrap: anywhere; }
+.lr-words-tile__pron { font-family: var(--font-prose); font-size: 13px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.lr-words-tile__meaning { overflow: hidden; font-family: var(--font-prose); font-size: 13px; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.lr-words-tile__tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.lr-words-tile__play { position: absolute; top: 8px; right: 8px; display: inline-flex; }
+.lr-words-tile__play:empty { display: none; }
+.lr-words-tag { padding: 0 4px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted-foreground); font-size: 10px; line-height: 1.5; white-space: nowrap; }
+.lr-words-tag[data-tag="due"] { color: var(--foreground); border-color: var(--foreground); }
+.lr-words-tag[data-tag="overdue"] { color: var(--lh-warning); border-color: var(--lh-warning); }
+.lr-words-tag[data-tag="said-unknown"] { border-style: dashed; }
+.lr-words-stale { display: inline-flex; align-items: center; color: var(--lh-warning); }
+.lr-words-stale svg { width: 11px; height: 11px; }
+.lr-words-tracks { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 6px; align-items: center; margin-top: 4px; }
+.lr-words-tracks__name { font-size: 9.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+.lr-words-bar { display: inline-flex; gap: 2px; align-items: center; min-width: 0; }
+.lr-words-bar__step { display: block; width: 14px; height: 6px; border: 1px solid var(--muted-foreground); border-radius: 1px; }
+/* Full when reliable, half when passed, empty with no pass. The fill is the shape that tells the state. */
+.lr-words-bar__step[data-fill="half"] { border-color: var(--foreground); background: linear-gradient(90deg, var(--foreground) 50%, transparent 50%); }
+.lr-words-bar__step[data-fill="full"] { border-color: var(--foreground); background: var(--foreground); }
+.lr-words-bar__miss { display: block; width: 3px; height: 10px; margin-left: 3px; border-radius: 1px; background: var(--lh-error); }
+.lr-words-empty { padding: 28px 16px; border: 1px dashed var(--border); border-radius: 12px; color: var(--muted-foreground); font-family: var(--font-prose); font-size: 16px; text-align: center; }
+.lr-words-skeleton { height: 124px; border-radius: 12px; background: linear-gradient(90deg, var(--card) 0%, var(--accent) 50%, var(--card) 100%); background-size: 200% 100%; animation: lr-words-shimmer 1.2s linear infinite; }
+@keyframes lr-words-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .lr-words *, .lr-words *::before, .lr-words *::after { animation: none !important; transition: none !important; }
+}
+
+/* The side panel. On a wide screen it is a column beside the grid that stays in view while the grid
+   scrolls; on a narrower one it lies over the right of the page; on a phone it takes the full width. */
+.lr-words__side:empty { display: none; }
+.lr-words__side { min-width: 0; }
+.lr-words-panel { position: fixed; top: 0; right: 0; bottom: 0; z-index: 40; width: min(480px, 100vw); overflow-x: hidden; overflow-y: auto; border-left: 1px solid var(--border); background: var(--background); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); animation: lr-words-slide 200ms ease-out; }
+@keyframes lr-words-slide { from { transform: translateX(40px); opacity: 0; } }
+@media (min-width: 1000px) {
+  .lr-words[data-panel="open"] { grid-template-columns: minmax(0, 1fr) minmax(0, min(480px, 42%)); }
+  .lr-words-panel { position: sticky; top: 0; z-index: auto; width: auto; max-height: calc(100dvh - 3.25rem); border: 1px solid var(--border); border-radius: 12px; box-shadow: none; }
+}
+.lr-words-panel__top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--background); }
+.lr-words-panel__nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-panel__position { min-width: 0; }
+.lr-words-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--foreground); cursor: pointer; }
+.lr-words-icon svg { width: 14px; height: 14px; }
+.lr-words-icon:hover { background: var(--accent); }
+.lr-words-icon:disabled { opacity: 0.5; cursor: default; }
+.lr-words-icon:focus-visible, .lr-words-more:focus-visible, .lr-words-session:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-panel:focus, .lr-words-results:focus { outline: none; }
+.lr-words-panel__body { min-width: 0; padding: 12px 18px 32px; }
+@media (max-width: 480px) { .lr-words-panel__body { padding: 12px 16px 32px; } }
+.lr-words-panel__word { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lr-words-panel__form { min-width: 0; font-family: var(--font-prose); font-size: 36px; line-height: 1.15; overflow-wrap: anywhere; }
+.lr-words-panel__play { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.lr-words-panel__play:empty { display: none; }
+/* The word's Play and Slower: fixed sizes, never growing with any text. */
+.lr-words-panel__play .lr-words-play { width: 28px; height: 28px; background: transparent; }
+.lr-words-panel__play .lr-words-play svg { width: 10px; height: 10px; }
+.lr-words-panel__play .lr-words-play[data-state="loading"] svg { display: none; }
+.lr-words-panel__play .lr-words-play[data-state="loading"]::after { content: ""; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: lr-words-spin 0.8s linear infinite; }
+.lr-words-speed { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; height: 28px; padding: 0 7px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
+.lr-words-speed:hover { background: var(--accent); color: var(--foreground); }
+.lr-words-speed:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-speed[data-state="playing"], .lr-words-speed[data-state="loading"] { border-color: var(--primary); background: var(--accent); color: var(--foreground); }
+.lr-words-panel__play button:disabled { cursor: default; }
+.lr-words-panel__more:empty, .lr-words-panel__audio[hidden], .lr-words-regenerate[hidden] { display: none; }
+.lr-words-panel__audio { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 6px 0 0; }
+.lr-words-panel__audio .lr-words-small:empty { display: none; }
+.lr-words-panel__meaning { margin: 4px 0; font-family: var(--font-prose); font-size: 16px; overflow-wrap: anywhere; }
+.lr-words-panel__sub { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-panel__sub > *, .lr-words-entry__meta > * { min-width: 0; overflow-wrap: anywhere; }
+.lr-words-panel__spelling { font-family: var(--font-prose); font-size: 13px; }
+.lr-words-section { margin-top: 20px; min-width: 0; }
+.lr-words-section__label { margin: 0 0 8px; font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); }
+.lr-words-section__note { letter-spacing: 0; text-transform: none; }
+.lr-words-small { margin: 0; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-level { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.lr-words-level > * { min-width: 0; }
+.lr-words-level__name { font-size: 14px; font-weight: 700; }
+.lr-words-oneday { margin: 10px 0 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--lh-warning) 55%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--lh-warning) 10%, transparent); font-family: var(--font-prose); font-size: 14px; }
+.lr-words-ladders { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.lr-words-ladder { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.lr-words-ladder__title { margin-bottom: 6px; font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); }
+.lr-words-steps { margin: 0; padding: 0; list-style: none; }
+.lr-words-step { display: grid; grid-template-columns: 18px minmax(0, 1fr) 112px 64px; gap: 2px 8px; align-items: baseline; padding: 5px 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.lr-words-step:first-child { border-top: 0; }
+.lr-words-step__number { font-size: 11px; color: var(--muted-foreground); }
+.lr-words-step__name { min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.lr-words-step__name .lr-words-mark { vertical-align: 1px; }
+/* The three-state mark before the ability's name (a ring: empty, half, full). */
+.lr-words-step__mark { display: inline-flex; margin-right: 6px; color: var(--foreground); vertical-align: -1px; }
+.lr-words-step__mark svg { width: 11px; height: 11px; }
+.lr-words-step__status { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-start; min-width: 0; }
+.lr-words-step__date { min-width: 0; font-size: 11px; color: var(--muted-foreground); text-align: right; white-space: nowrap; }
+.lr-words-step__note { display: flex; flex-direction: column; gap: 3px; grid-column: 2 / 5; min-width: 0; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.lr-words-step__note > [data-kind="miss"] { font-family: var(--font-prose); font-size: 12.5px; }
+.lr-words-step__note > [data-kind="need"] { font-family: var(--font-prose); font-size: 14px; color: var(--foreground); }
+/* A narrow panel: the chips go under the ability's name, the date stays on the right. */
+@media (max-width: 420px) {
+  .lr-words-step { grid-template-columns: 18px minmax(0, 1fr) auto; }
+  .lr-words-step__status { grid-column: 2; grid-row: 2; }
+  .lr-words-step__date { grid-column: 3; grid-row: 1; }
+  .lr-words-step__note { grid-column: 2 / 4; }
+}
+.lr-words-mark { padding: 0 4px; border: 1px solid; border-radius: 4px; font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+.lr-words-mark[data-mark="reliable"], .lr-words-mark[data-mark="fixed"], .lr-words-mark[data-mark="right"] { color: var(--lh-success); }
+.lr-words-mark[data-mark="passed"] { color: var(--foreground); }
+.lr-words-mark[data-mark="not-passed"] { color: var(--muted-foreground); }
+.lr-words-mark[data-mark="missed"], .lr-words-mark[data-mark="wrong"] { color: var(--lh-error); }
+.lr-words-mark[data-mark="partial"] { color: var(--lh-warning); }
+.lr-words-mark[data-mark="unnatural"] { color: var(--lh-warning); border-style: dashed; }
+.lr-words-mark[data-mark="helped"] { color: var(--muted-foreground); border-style: dashed; }
+.lr-words-mark[data-mark="next"] { color: var(--foreground); }
+.lr-words-mark[data-mark="untested"] { color: var(--muted-foreground); border-color: color-mix(in srgb, var(--muted-foreground) 45%, transparent); }
+.lr-words-ladder__next { margin: 8px 0 0; font-size: 12.5px; }
+.lr-words-unprompted { margin: 6px 0 0; font-family: var(--font-prose); font-size: 14px; }
+.lr-words-entry { min-width: 0; margin-bottom: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.lr-words-entry[data-fixed="true"] { opacity: 0.72; }
+.lr-words-pair { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 2px 8px; align-items: baseline; }
+.lr-words-pair > * { min-width: 0; }
+@media (max-width: 400px) { .lr-words-pair { grid-template-columns: minmax(0, 1fr); } }
+.lr-words-pair__key { font-size: 11px; color: var(--muted-foreground); }
+.lr-words-pair__value { font-family: var(--font-prose); font-size: 16px; overflow-wrap: anywhere; }
+.lr-words-pair__value[data-kind="wrong"] { color: var(--lh-error); text-decoration: line-through; text-decoration-thickness: 1px; }
+.lr-words-entry__quote { display: flex; gap: 8px; align-items: flex-start; }
+.lr-words-quote { flex: 1; min-width: 0; font-family: var(--font-prose); font-size: 17px; overflow-wrap: anywhere; }
+.lr-words-quote[data-kind="wrong"] { color: var(--lh-error); }
+.lr-words-entry__play { display: inline-flex; flex-shrink: 0; }
+.lr-words-entry__play:empty { display: none; }
+.lr-words-entry__fix { margin: 4px 0 0; font-family: var(--font-prose); font-size: 14px; color: var(--muted-foreground); }
+.lr-words-claim { margin: 0; font-family: var(--font-prose); font-size: 14px; }
+.lr-words-entry__meta { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 5px; font-size: 11px; color: var(--muted-foreground); }
+.lr-words-session, .lr-words-more { padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: 11px; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.lr-words-session:hover, .lr-words-more:hover { color: var(--foreground); }
+.lr-words-session--gone { text-decoration: none; cursor: default; }
+.lr-words-schedule { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 10px; font-family: var(--font-prose); font-size: 14px; }
+.lr-words-schedule > * { min-width: 0; overflow-wrap: anywhere; }
+.lr-words-schedule__key { color: var(--muted-foreground); }
+@media (max-width: 400px) { .lr-words-schedule { grid-template-columns: minmax(0, 1fr); gap: 0; } .lr-words-schedule__key { margin-top: 6px; } }
+.lr-words-decided > summary { font-size: 12.5px; color: var(--muted-foreground); cursor: pointer; }
+.lr-words-decided > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-card { margin-top: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: 8px; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.lr-words-card b { color: var(--foreground); font-weight: 500; }
+.lr-words-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin-top: 4px; }
+.lr-words-kv > * { min-width: 0; overflow-wrap: anywhere; }
+.lr-words-pron { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
+.lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; }
+.lr-words-pron td { padding: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: top; overflow-wrap: anywhere; }
+.lr-words-pron__value { font-family: var(--font-prose); font-size: 16px; }
+.lr-words-pron__meaning { font-family: var(--font-prose); font-size: 14px; }
+.lr-words-pron[data-old="true"] { opacity: 0.7; }
+
+/* The pronunciation box in the panel and the many-words bar above the grid. */
+.lr-words-button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; padding: 2px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--foreground); font: inherit; font-size: 12px; text-align: left; white-space: normal; cursor: pointer; }
+.lr-words-button:hover { background: var(--accent); }
+.lr-words-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-button--primary { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.lr-words-button--primary:hover { background: var(--primary); opacity: 0.9; }
+.lr-words-pbox { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 12px; }
+.lr-words-pbox[data-state="stale"] { border-color: color-mix(in srgb, var(--lh-warning) 60%, transparent); }
+.lr-words-pbox[data-state="failed"] { border-color: color-mix(in srgb, var(--lh-error) 60%, transparent); }
+.lr-words-pbox__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.lr-words-pbox__row:first-child { margin-top: 0; }
+.lr-words-pbox__row > * { min-width: 0; }
+.lr-words-pbox__message { margin: 0 0 8px; font-family: var(--font-prose); font-size: 14px; }
+.lr-words-pbox__row .lr-words-pbox__message { margin: 0; }
+.lr-words-pbox__message--error { color: var(--lh-error); }
+.lr-words-pbox__note { margin-top: 8px; }
+.lr-words-spin { display: inline-block; flex-shrink: 0; width: 12px; height: 12px; margin-right: 6px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -2px; animation: lr-words-spin 0.8s linear infinite; }
+@keyframes lr-words-spin { to { transform: rotate(360deg); } }
+.lr-words-many { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 12px; }
+.lr-words-many[data-state="failed"] { border-color: color-mix(in srgb, var(--lh-error) 60%, transparent); }
+.lr-words-many[data-state="done"] { border-color: color-mix(in srgb, var(--lh-success) 60%, transparent); }
+.lr-words-many__text { flex: 1 1 240px; min-width: 0; font-family: var(--font-prose); font-size: 14px; }
+.lr-words-many__actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.lr-words-many__progress { display: block; width: 100%; height: 4px; overflow: hidden; border-radius: 2px; background: var(--accent); }
+.lr-words-many__progress i { display: block; height: 100%; background: var(--foreground); transition: width 300ms; }
+
+/* The small Play on tiles and quotes. */
+.lr-words-play { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); cursor: pointer; }
+.lr-words-play svg { width: 11px; height: 11px; }
+.lr-words-play:hover { background: var(--accent); }
+.lr-words-play:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.lr-words-play[data-state="playing"], .lr-words-play[data-state="loading"] { border-color: var(--primary); background: var(--accent); }
+.lr-words-play[data-state="error"] { border-color: var(--lh-error); color: var(--lh-error); }
+.lr-words-setup { font-size: 12px; }
+
+/* The status line and Process now, small, at the top; the folded Processing details at the bottom. */
+.lr-words-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 12px; }
+.lr-words-head > * { min-width: 0; }
+.lr-words-status { flex: 1 1 220px; margin: 0; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.lr-words-head .lr-error { flex-basis: 100%; margin: 0; }
+.lr-words-processing { margin-top: 24px; padding-top: 10px; border-top: 1px solid var(--border); }
+.lr-words-processing > summary { font-size: 12.5px; color: var(--muted-foreground); cursor: pointer; }
+.lr-words-processing__body { margin-top: 8px; }
+/* The story relay card. The story reads as one page. The learner's lines are underlined, not told by
+ * colour alone, and named for screen readers. The rest follows the drill's card (lh-listening-*, lh-typed-actions). */
+.lh-story__heading { margin: 0 0 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
+.lh-story__text { margin: 0 0 0.75rem; padding: 0; list-style: none; color: var(--foreground, #e6e6e6); font-size: var(--lh-prose-size, 16px); line-height: 1.9; overflow-wrap: anywhere; }
+.lh-story__line { display: inline; }
+.lh-story__line + .lh-story__line::before { content: " "; }
+.lh-story__line[data-by="learner"] .lh-story__said {
+  padding: 0 2px;
+  border-bottom: 2px solid var(--muted-foreground, #8d8d8d);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 13%, transparent);
+}
+.lh-story__who { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* A missed sentence struck through before the tutor's fix, at the story's own size and
+   close to its text colour so it reads in dark and light, the turn's word in bold, and the legend above the story: the
+   learner's tint for "Yours", plain text for "The tutor wrote it". */
+.lh-story__struck { margin-inline-end: 0.25em; color: color-mix(in srgb, var(--foreground, #e6e6e6) 80%, transparent); text-decoration: line-through; text-decoration-color: var(--lh-error, #ef4444); text-decoration-thickness: 2px; }
+.lh-story__word { font-weight: 700; }
+.lh-story__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.875rem; margin: 0 0 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
+.lh-story__legend[hidden] { display: none; }
+.lh-story__key { display: inline-flex; align-items: center; gap: 0.3rem; }
+/* Each swatch looks like its line: the learner's underline and tint; for the tutor's plain lines, only a faint frame. */
+.lh-story__swatch { display: inline-block; box-sizing: border-box; width: 1.25rem; height: 0.75rem; border-radius: 3px; }
+.lh-story__key[data-by="learner"] .lh-story__swatch { border-bottom: 2px solid var(--muted-foreground, #8d8d8d); background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 13%, transparent); }
+.lh-story__key[data-by="tutor"] .lh-story__swatch { border: 1px solid var(--border, #434343); }
+.lh-story__task { margin: 0 0 0.25rem; font-size: 0.875rem; }
+.lh-story__cue { margin: 0 0 0.5rem; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
+.lh-story__chip {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-start: 0.25rem;
+  padding: 0 0.625rem;
+  border: 1px solid var(--foreground, #e6e6e6);
+  border-radius: 999px;
+  color: var(--foreground, #e6e6e6);
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+.lh-story__helped { margin: 0.375rem 0 0; color: var(--foreground, #e6e6e6); font-size: 12px; font-weight: 500; }
+.lh-story__helped[hidden] { display: none; }
+.lh-story__actions { flex-wrap: wrap; }
+/* The hinge reading card. The text stays on screen in one card; its words are buttons, pronunciation
+ * above each word, hidden until the toggle. A looked-up word is underlined with dots, not told by colour alone. The
+ * questions follow the drill's card (lh-listening-*, lh-typed-actions). */
+.lh-hinge__card { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border, #434343); border-radius: 0.75rem; background: var(--card, transparent); min-width: 0; }
+.lh-hinge__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem 0.75rem; margin-bottom: 0.375rem; }
+.lh-hinge__head > * { min-width: 0; }
+.lh-hinge__heading { margin: 0; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
+.lh-hinge__toggle { font-size: 12px; padding: 0.2rem 0.6rem; }
+.lh-hinge__text { display: flex; flex-wrap: wrap; align-items: flex-end; row-gap: 0.375rem; column-gap: 0; color: var(--foreground, #e6e6e6); font-size: var(--lh-prose-size, 16px); line-height: 1.4; min-width: 0; }
+.lh-hinge__sentence { display: contents; }
+/* A space only where the text has one: none before punctuation, none in a script written without spaces. */
+.lh-hinge__text [data-space="before"] { margin-inline-start: 0.3em; }
+.lh-hinge__text[data-spaced="false"] .lh-hinge__word { padding-inline: 0; border-inline-width: 0; }
+.lh-hinge__text[data-pronunciation="hidden"] .lh-hinge__pron { width: 0; }
+.lh-hinge__word {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.lh-hinge__word:hover { background: var(--accent, #262626); border-color: var(--border, #434343); }
+.lh-hinge__word:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 1px; }
+.lh-hinge__word[data-looked="true"] .lh-hinge__w { text-decoration: underline dotted; text-underline-offset: 4px; }
+.lh-hinge__pron { visibility: hidden; color: var(--muted-foreground, #8d8d8d); font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
+.lh-hinge__text[data-pronunciation="shown"] .lh-hinge__pron { visibility: visible; }
+.lh-hinge__w { overflow-wrap: anywhere; }
+.lh-hinge__punct { display: inline-flex; align-items: flex-end; padding-bottom: 2px; }
+.lh-hinge__lookup { display: flex; flex-wrap: wrap; gap: 0.25rem 0.75rem; margin: 0.5rem 0 0; padding: 0.375rem 0.625rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; font-size: 0.875rem; overflow-wrap: anywhere; }
+.lh-hinge__lookup[hidden] { display: none; }
+.lh-hinge__helped { width: 100%; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
+.lh-hinge__qhead { margin: 0.5rem 0 0.25rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
+.lh-hinge__question { margin: 0 0 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
+.lh-hinge__all { margin: 0.5rem 0 0; font-size: 0.875rem; }
+.lh-hinge__actions { flex-wrap: wrap; }
+/* A focused option shows the keyboard outline the card's buttons show, on its whole row. */
+.lh-hinge label.lh-listening-option:has(input:focus-visible) { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
+
+/* A result in the five result words, coloured with the host's tokens so light and dark follow the
+   app. Right green, Right with help amber, Miss red, Said another way and Didn't know grey with a dashed outline;
+   Checking… and Not checked. are plain grey text. */
+.lh-result { display: inline-flex; align-items: center; padding: 0.05rem 0.5rem; border: 1px solid transparent; border-radius: 999px; font-size: 12px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
+.lh-result[data-result="right"] { color: var(--lh-success, #22c55e); border-color: color-mix(in srgb, var(--lh-success, #22c55e) 50%, transparent); background: color-mix(in srgb, var(--lh-success, #22c55e) 12%, transparent); }
+.lh-result[data-result="helped"] { color: var(--lh-warning, #f59e0b); border-color: color-mix(in srgb, var(--lh-warning, #f59e0b) 50%, transparent); background: color-mix(in srgb, var(--lh-warning, #f59e0b) 12%, transparent); }
+.lh-result[data-result="miss"] { color: var(--lh-error, var(--destructive, #ef4444)); border-color: color-mix(in srgb, var(--lh-error, var(--destructive, #ef4444)) 50%, transparent); background: color-mix(in srgb, var(--lh-error, var(--destructive, #ef4444)) 12%, transparent); }
+.lh-result[data-result="saidAnotherWay"], .lh-result[data-result="didntKnow"] { color: var(--muted-foreground, #8d8d8d); border: 1px dashed var(--muted-foreground, #8d8d8d); }
+.lh-result[data-result="checking"], .lh-result[data-result="not_checked"] { padding: 0; border: none; border-radius: 0; color: var(--muted-foreground, #8d8d8d); font-weight: 400; }
+.lh-result-later { margin: 0.25rem 0 0; color: var(--muted-foreground, #8d8d8d); font-size: 0.875rem; overflow-wrap: anywhere; }
+
+/* The hinge reading's submitted card. The options as the editor showed them, the pick green
+   when right and red when wrong, the right option green; no colours when the answer was not checked. The result line
+   takes the colour of its result. The question's sentence with its word lit in the accent colour. */
+.lh-hinge-result { min-width: 0; }
+.lh-hinge__options { display: flex; flex-direction: column; gap: 0.375rem; margin: 0 0 0.5rem; }
+.lh-hinge__option { display: flex; align-items: baseline; gap: 0.5rem; }
+.lh-hinge__option[data-right="true"] { border-color: color-mix(in srgb, var(--lh-success, #22c55e) 60%, transparent); background: color-mix(in srgb, var(--lh-success, #22c55e) 10%, transparent); }
+.lh-hinge__option[data-right="true"] .lh-listening-option__mark { color: var(--lh-success, #22c55e); }
+.lh-hinge__option[data-pick="true"][data-right="false"] { border-color: color-mix(in srgb, var(--lh-error, #ef4444) 60%, transparent); background: color-mix(in srgb, var(--lh-error, #ef4444) 10%, transparent); }
+.lh-hinge__option[data-pick="true"][data-right="false"] .lh-listening-option__mark { color: var(--lh-error, #ef4444); }
+.lh-hinge__option[data-pick="true"]:not([data-right]) { border-color: var(--primary, #e6e6e6); }
+.lh-hinge__sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.lh-hinge__result { margin: 0 0 0.5rem; font-weight: 500; overflow-wrap: anywhere; }
+.lh-hinge__result[data-result="right"] { color: var(--lh-success, #22c55e); }
+.lh-hinge__result[data-result="helped"] { color: var(--lh-warning, #f59e0b); }
+.lh-hinge__result[data-result="miss"] { color: var(--lh-error, var(--destructive, #ef4444)); }
+.lh-hinge__result[data-result="didntKnow"], .lh-hinge__result[data-result="not_checked"] { color: var(--muted-foreground, #8d8d8d); }
+.lh-hinge__box { margin: 0 0 0.25rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
+.lh-hinge__label { display: block; margin-bottom: 0.25rem; color: var(--muted-foreground, #8d8d8d); font-size: 11px; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; }
+.lh-hinge__shown { display: flex; flex-wrap: wrap; margin: 0 0 0.25rem; font-size: var(--lh-prose-size, 16px); line-height: 1.5; overflow-wrap: anywhere; }
+.lh-hinge__shown [data-space="before"] { margin-inline-start: 0.3em; }
+.lh-hinge__tok[data-lit="true"], .lh-hinge__word[data-lit="true"] { border-radius: 0.25rem; background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 18%, transparent); box-shadow: inset 0 -2px 0 var(--muted-foreground, #8d8d8d); }
+.lh-hinge__wordline { margin: 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.lh-hinge__wordline:empty { display: none; }
+/* In the editor's text an answered question's word is lit quietly and is no longer a button. */
+.lh-hinge__word[data-lit="true"] { cursor: default; border-color: transparent; }
+/* Its box hugs the characters while pronunciation is hidden; shown, the pronunciation sits inside it. */
+.lh-hinge__text[data-pronunciation="hidden"] .lh-hinge__word[data-lit="true"] .lh-hinge__pron { display: none; }
+
+/* The turn's result below the sentence on its submitted card. */
+.lh-story-result { margin: 0.375rem 0 0; min-width: 0; }
+.lh-story-result__row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.625rem; margin: 0; }
+.lh-story-result__word { overflow-wrap: anywhere; }

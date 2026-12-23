@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "language-learning",
+  "name": "Language Learning",
+  "version": "1.0.0",
+  "minAppVersion": "0.7.0",
+  "description": "Lesson and practice sessions for each language that save the words a learner uses, so agents can look them up. Listening and dialogue questions play synthesized speech made with your own ElevenLabs API key. Spoken text is sent to ElevenLabs when its audio is not already cached.",
+  "main": "main.js",
+  "backend": "backend.cjs",
+  "styles": "styles.css"
+}

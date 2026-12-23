@@ -1,0 +1,205 @@
+/** The drill's editor and submitted card. Hear drills carry the player in the editor, as plugin problems have no
+ * problem mount of their own. The spoken text is never shown here: the learner sees it when the drill concludes, in
+ * the host's conclusion, which shows modelSolution. A dialogue plays with two voices. */
+import type { JsonValue, PluginProblemEditorHandle, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
+import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
+import type { LoadDialogue } from "./dialogue-views.ts";
+import { element } from "./dom.ts";
+import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
+import { shuffleOptions } from "./editor.ts";
+import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
+import { audioGate, mountGatedAudio } from "./practice-audio.ts";
+import type { LoadedAudio, LoadOptions } from "./player.ts";
+import type { PlayerEnvironment } from "./audio-control.ts";
+import { audioUnavailableNote, combine, mountBadge, type Ui } from "./views.ts";
+import { DRILL_TYPE_ID, FORM_TESTS, type DrillPayload, type DrillSubmission } from "../repository/questions/drill.ts";
+import { ownDirection } from "../repository/page/words-nodes.ts";
+
+type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
+export type DrillDeps = { ui: Ui; load: Load; loadDialogue: LoadDialogue; store: PlaybackStore; environment?: PlayerEnvironment };
+
+/** What a hear drill plays: one voice or a two-voice dialogue. Null for read and write drills. */
+export type DrillAudioSource =
+  | { kind: "voice"; text: string; language: string }
+  | { kind: "dialogue"; language: string; lines: { text: string; voiceId: string }[] }
+  | null;
+
+export function drillAudioSource(payload: DrillPayload): DrillAudioSource {
+  if (!FORM_TESTS[payload.form].audio) return null;
+  if (payload.audio) return { kind: "voice", text: payload.audio.text, language: payload.audio.language };
+  if (payload.dialogue) return { kind: "dialogue", language: payload.dialogue.language, lines: voicedLines(payload.dialogue as unknown as DialoguePayload) };
+  return null;
+}
+
+type Draft = { choice?: string; text?: string; dontKnow?: true };
+
+/** Adopt the host's value when it carries a choice, text or a press of "I don't know"; its echo of audio unavailable
+ * keeps the draft. */
+export function readDrillDraft(submission: PluginProblemSubmissionState, current: Draft): Draft {
+  if (submission.status === "empty" || !submission.value || typeof submission.value !== "object" || Array.isArray(submission.value)) return current;
+  const value = submission.value as Record<string, JsonValue>;
+  if (typeof value.choice === "string") return { choice: value.choice };
+  if (typeof value.text === "string") return { text: value.text };
+  if (value.dontKnow === true) return { dontKnow: true };
+  return current;
+}
+
+/** A read or write drill is ready once answered; a hear drill also needs one full playback, or Continue another way.
+ * "I don't know" is an answer, with the same gate. */
+export function drillState(payload: DrillPayload, draft: Draft, record: PlaybackRecord): PluginProblemSubmissionState {
+  const test = FORM_TESTS[payload.form];
+  const gate = test.audio ? audioGate(record) : null;
+  if (gate?.unavailable) return { status: "ready", value: { status: "audio_unavailable" } };
+  const audio: Record<string, JsonValue> = gate ? { playbackRates: gate.playbackRates } : {};
+  const listened = !gate || gate.listened;
+  if (draft.dontKnow) return { status: listened ? "ready" : "unready", value: { status: "answered", dontKnow: true, ...audio } };
+  if (test.answer === "pick") {
+    if (draft.choice === undefined) return { status: "empty" };
+    return { status: listened ? "ready" : "unready", value: { status: "answered", choice: draft.choice, ...audio } };
+  }
+  const text = draft.text ?? "";
+  if (text === "") return { status: "empty" };
+  return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, ...audio } };
+}
+
+/** The player for a hear drill: gated while open, a plain replay on the submitted card, which lets the open drill's
+ * kept clip go. */
+function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSource, null>, problemId: string, mode: "pending" | "replay", signal: AbortSignal, deps: DrillDeps): () => void {
+  const load = (options?: LoadOptions): Promise<LoadedAudio> => source.kind === "voice" ? deps.load(source.text, source.language, options) : deps.loadDialogue(source.lines, source.language, options);
+  const subject = source.kind === "dialogue" ? "dialogue" as const : "listening" as const;
+  if (mode === "replay") deps.store.forgetClip(problemId);
+  return mountGatedAudio(container, { load, subject, id: problemId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}) }, mode, signal);
+}
+
+export function mountDrillEditor(container: HTMLElement, props: PluginProblemEditorProps<DrillPayload>, deps: DrillDeps): PluginProblemEditorHandle {
+  const document = container.ownerDocument;
+  const payload = props.input.payload;
+  const test = FORM_TESTS[payload.form];
+  const source = drillAudioSource(payload);
+  const root = element(document, "div", "lh-listening-editor");
+  container.append(root);
+  const cleanups: (() => void)[] = [() => root.remove()];
+  const release = combine(cleanups);
+  let disposed = false;
+  let active = props.active;
+  let draft = readDrillDraft(props.submission, {});
+  const radios: HTMLInputElement[] = [];
+  let textarea: HTMLTextAreaElement | undefined;
+  /** The text typed before "I don't know" was pressed, given back when the press is undone. */
+  let typed = draft.text ?? "";
+  const record = () => deps.store.get(props.problemId);
+  const publish = () => {
+    if (disposed || props.signal.aborted) return;
+    props.onChange(drillState(payload, draft, record()));
+  };
+
+  if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, "pending", props.signal, deps));
+  if (test.answer === "pick") {
+    const group = element(document, "div", "lh-listening-options");
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", "Answer options");
+    for (const option of shuffleOptions(payload.options ?? [], props.problemId)) {
+      const label = element(document, "label", "lh-listening-option");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = `lh-drill-${props.problemId}`;
+      input.value = option.label;
+      label.append(input, ownDirection(element(document, "span", "", option.label)));
+      group.append(label);
+      radios.push(input);
+      input.addEventListener("change", () => { if (input.checked && active && !draft.dontKnow) { draft = { choice: input.value }; publish(); } });
+    }
+    root.append(group);
+  } else {
+    textarea = document.createElement("textarea");
+    textarea.className = "lh-listening-recall";
+    textarea.rows = 3;
+    textarea.placeholder = "Type your answer";
+    textarea.setAttribute("aria-label", "Your answer");
+    ownDirection(textarea);
+    textarea.addEventListener("input", () => { if (active && textarea && !draft.dontKnow) { draft = { text: textarea.value }; typed = textarea.value; publish(); } });
+    root.append(textarea);
+  }
+  // "I don't know" beside the options or the box, a toggle that locks them while pressed.
+  const dontKnow = dontKnowButton(document, () => {
+    if (!active || (!!source && record().audioUnavailable)) return;
+    draft = draft.dontKnow ? (textarea ? { text: typed } : {}) : { dontKnow: true };
+    apply();
+    publish();
+  });
+  const actions = element(document, "div", "lh-typed-actions");
+  actions.append(dontKnow.button);
+  root.append(actions);
+
+  const apply = () => {
+    const unavailable = !!source && record().audioUnavailable;
+    for (const radio of radios) { radio.checked = radio.value === draft.choice; radio.disabled = !active || unavailable || !!draft.dontKnow; }
+    if (textarea) {
+      if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
+      textarea.disabled = !active || unavailable || !!draft.dontKnow;
+    }
+    dontKnow.set(!!draft.dontKnow, !active || unavailable);
+  };
+  if (source) cleanups.push(deps.store.subscribe(props.problemId, () => { apply(); publish(); }));
+  apply();
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    props.signal.removeEventListener("abort", dispose);
+    release();
+  };
+  if (props.signal.aborted) dispose();
+  else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); }
+  return {
+    update(next) {
+      if (disposed) return;
+      active = next.active;
+      draft = readDrillDraft(next.submission, draft);
+      apply();
+    },
+    focus() {
+      if (disposed || !active) return;
+      (textarea ?? radios.find(radio => radio.checked) ?? radios[0])?.focus();
+    },
+    dispose,
+  };
+}
+
+/** A submitted answer: the picked option, the typed text or "I don't know", and for hear drills a replay. No verdict
+ * and no transcript: the practice agent concludes the drill. */
+export function mountDrillSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<DrillPayload, DrillSubmission>["mountSubmitted"]>>[1], deps: DrillDeps): () => void {
+  if (props.signal.aborted) return () => {};
+  const document = container.ownerDocument;
+  const { submission, signal } = props;
+  const cleanups: (() => void)[] = [];
+  const dispose = combine(cleanups);
+  try {
+    const body = element(document, "div", "lh-listening-answered");
+    container.append(body);
+    cleanups.push(() => body.remove());
+    if (submission.status === "audio_unavailable") {
+      cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, "audio unavailable", undefined, signal));
+      body.append(audioUnavailableNote(document));
+    } else if ("dontKnow" in submission) body.append(element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL));
+    else body.append(ownDirection(element(document, "p", "lh-listening-recall-answer", `“${"choice" in submission ? submission.choice : submission.text}”`)));
+    const source = drillAudioSource(props.input.payload);
+    if (source) {
+      const footer = props.footerContainer ?? container;
+      const replay = element(document, "div", "lh-listening-transcript");
+      footer.append(replay);
+      cleanups.push(() => replay.remove());
+      cleanups.push(mountDrillAudio(replay, source, props.problemId, "replay", signal, deps));
+    }
+  } catch (error) { dispose(); throw error; }
+  return dispose;
+}
+
+export function drillRenderer(deps: DrillDeps): PluginProblemRenderer<DrillPayload, DrillSubmission> {
+  return {
+    id: DRILL_TYPE_ID,
+    supportedContractVersions: [1],
+    mountSubmissionEditor: (container, props) => mountDrillEditor(container, props, deps),
+    mountSubmitted: (container, props) => mountDrillSubmitted(container, props, deps),
+  };
+}

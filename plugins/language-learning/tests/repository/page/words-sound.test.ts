@@ -1,0 +1,240 @@
+/** Sound on the word page, with a fake speech part: Play on tiles that never opens the panel, Play with Slower in
+ * the panel, Play only on right, natural quotes, one playback slot, and the page without speech. */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mountWordsView } from "../../../src/repository/page/words-view.ts";
+import type { WordSound } from "../../../src/repository/page/word-sound.ts";
+import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
+import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
+import type { PlayerMedia } from "../../../src/speech/player.ts";
+import { HEARING_NEEDS_SPEECH, PRONUNCIATION, REGENERATE_AUDIO, SET_UP_SPEECH, SLOW_PLAY, pauseLabel, resumeLabel, slowLabel } from "../../../src/repository/page/words-text.ts";
+import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
+import { change, fakeDeps, flush, newDocument, overview } from "../words-dom.ts";
+import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
+
+const text = (node: Element | null) => node?.textContent ?? "";
+function fakeSound(speaks: boolean) {
+  const loads: [string, string][] = [];
+  const regenerates: string[] = [];
+  const store = createPlaybackStore();
+  let claims = 0, pauses = 0;
+  /** While set, loads wait until `release()`. */
+  let held: (() => void)[] | null = null;
+  const claim = store.claimPlayback;
+  store.claimPlayback = stop => { claims++; claim(stop); };
+  const made: PlayerMedia[] = [];
+  const media = (): PlayerMedia => {
+    const m = { play: async () => {}, pause() { pauses++; }, load() {}, currentTime: 0, onended: null, onerror: null, src: "", playbackRate: 1, preservesPitch: true } as unknown as PlayerMedia;
+    made.push(m);
+    return m;
+  };
+  const sound: WordSound = {
+    load: async (t, l, options) => {
+      if (options?.regenerate) regenerates.push(t); else loads.push([t, l]);
+      if (held) await new Promise<void>(resolve => held!.push(resolve));
+      return { blob: new Blob(["x"], { type: "audio/mpeg" }) };
+    },
+    store, speaks: async () => speaks, media,
+  };
+  return { sound, loads, regenerates, made, claims: () => claims, pauses: () => pauses,
+    hold: () => { held = []; }, release: () => { const waiting = held ?? []; held = null; for (const resolve of waiting) resolve(); } };
+}
+
+async function mounted(speaks: boolean | null, details: (id: number, form: string) => WordDetail = (id, form) => (form === "买单" ? billDetail(id) : plainDetail(id, form))) {
+  const document = newDocument();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const data = overview();
+  const forms = new Map(data.items.map(w => [w.id, w.form]));
+  const fake = fakeSound(speaks ?? false);
+  const deps = fakeDeps(document, { overview: () => data, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } },
+    speaks === null ? {} : { sound: fake.sound });
+  const mount = new AbortController();
+  mountWordsView(container, mount.signal, deps);
+  await flush();
+  const tile = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => text(t.querySelector(".lr-words-tile__form")) === form)!;
+  const open = async (form: string) => { (tile(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
+  return { container, deps, fake, tile, open, unmount: () => mount.abort() };
+}
+
+test("each tile has a Play that speaks the written form and does not open the panel", async () => {
+  const page = await mounted(true);
+  const play = page.tile("买单").querySelector(".lr-words-play") as HTMLButtonElement;
+  assert.equal(play.getAttribute("aria-label"), "Play 买单");
+  assert.equal(play.closest(".lr-words-tile__open"), null, "beside the open button, not inside it");
+  play.click();
+  await flush();
+  assert.deepEqual(page.fake.loads, [["买单", "zh"]]);
+  assert.equal(page.container.querySelector(".lr-words-panel"), null, "the panel stays shut");
+  assert.ok(page.fake.claims() >= 1, "it plays through the speech part's one playback slot");
+});
+
+test("next to the word: a small icon Play and a Slower button, with no audio card; the meaning and the language name under them", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const row = panel.querySelector(".lr-words-panel__word")!;
+  const buttons = [...row.querySelectorAll("button")];
+  assert.equal(buttons.length, 2, "two buttons on the word's row");
+  const [play, slow] = buttons as HTMLButtonElement[];
+  assert.ok(play!.classList.contains("lr-words-play"), "the icon Play of the tiles");
+  assert.equal(play!.getAttribute("aria-label"), "Play 买单");
+  assert.equal(text(play!), "", "icon only");
+  assert.ok(play!.innerHTML.includes("<polygon"), "the play triangle");
+  assert.equal(text(slow!), SLOW_PLAY);
+  assert.equal(SLOW_PLAY, "Slower");
+  assert.equal(slow!.getAttribute("title"), "0.75 times normal speed");
+  assert.equal(slow!.getAttribute("aria-label"), slowLabel("买单"));
+  assert.equal(row.firstElementChild!.classList.contains("lr-words-panel__form"), true, "the word comes first");
+  assert.equal(panel.querySelector('[data-testid="listening-audio"]'), null, "no audio card");
+  const head = panel.querySelector(".lr-words-panel__head")!;
+  assert.equal(text(head).includes("Audio"), false);
+  assert.equal(text(head).includes("Replay at"), false);
+  const regenerate = [...head.querySelectorAll("button")].find(b => text(b) === REGENERATE_AUDIO);
+  assert.ok(!regenerate || regenerate.hidden || regenerate.closest("[hidden]"), "Regenerate waits for a first Play");
+  const order = [...head.children].map(c => c.className);
+  assert.deepEqual(order.slice(0, 3), ["lr-words-panel__word", "lr-words-panel__meaning", "lr-words-panel__sub"]);
+  assert.equal(text(head.querySelector(".lr-words-panel__language")), "Chinese", "the language name on the line under the meaning");
+});
+
+test("the word's Play: a busy state while loading, then Pause while playing and Resume once paused; Slower plays at 0.75×", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const [play, slow] = [...panel.querySelectorAll(".lr-words-panel__word button")] as HTMLButtonElement[];
+  page.fake.hold();
+  play!.click();
+  await flush();
+  assert.equal(play!.dataset.state, "loading");
+  assert.equal(play!.getAttribute("aria-busy"), "true");
+  page.fake.release();
+  await flush();
+  assert.deepEqual(page.fake.loads.at(-1), ["买单", "zh"], "it speaks the written form");
+  assert.equal(play!.dataset.state, "playing");
+  assert.equal(play!.hasAttribute("aria-busy"), false);
+  assert.equal(play!.getAttribute("aria-label"), pauseLabel("买单"));
+  assert.ok(play!.innerHTML.includes("<rect"), "the icon swaps to Pause");
+  const before = page.fake.pauses();
+  play!.click();
+  await flush();
+  assert.ok(page.fake.pauses() > before, "pressed again, it pauses");
+  assert.equal(play!.dataset.state, "paused");
+  assert.equal(play!.getAttribute("aria-label"), resumeLabel("买单"));
+  assert.ok(play!.innerHTML.includes("<polygon"));
+  play!.click();
+  await flush();
+  assert.equal(play!.dataset.state, "playing", "and resumes");
+  slow!.click();
+  await flush();
+  assert.equal(page.fake.made.at(-1)!.playbackRate, 0.75);
+  assert.equal(slow!.dataset.state, "playing", "Slower marks itself while it plays");
+});
+
+test("Regenerate audio: a quiet link under the heading once the word has played, with no explanation, asking for a new take", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const play = panel.querySelector(".lr-words-panel__word .lr-words-play") as HTMLButtonElement;
+  play.click();
+  await flush();
+  const link = [...panel.querySelectorAll(".lr-words-panel__head button")].find(b => text(b) === REGENERATE_AUDIO) as HTMLButtonElement;
+  assert.ok(link && !link.hidden && !link.closest("[hidden]"), "the link shows after a Play");
+  assert.equal(link.closest(".lr-words-panel__word"), null, "under the heading, not on the word's row");
+  assert.equal(text(panel).includes(REGENERATE_NOTE), false, "no explanatory paragraph");
+  link.click();
+  await flush();
+  assert.deepEqual(page.fake.regenerates, ["买单"]);
+});
+
+test("the word's Play stops when the panel steps to another word or closes", async () => {
+  const page = await mounted(true);
+  for (const leave of ["next", "close"] as const) {
+    const panel = await page.open("买单");
+    (panel.querySelector(".lr-words-panel__word .lr-words-play") as HTMLButtonElement).click();
+    await flush();
+    const before = page.fake.pauses();
+    (page.container.querySelector(leave === "next" ? '.lr-words-panel button[aria-label="Next word"]' : ".lr-words-panel__close") as HTMLButtonElement).click();
+    await flush();
+    assert.ok(page.fake.pauses() > before, `${leave} stops it`);
+  }
+});
+
+test("quotes from right answers get the same small icon Play, and only those", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const entries = [...panel.querySelectorAll('[data-section="met"] .lr-words-entry')];
+  const playable = entries.map(e => !!e.querySelector(".lr-words-play"));
+  // newest first: hear_type right, helped right, wrong, a right pick, unnatural (the 买单 fixture rebuilt)
+  assert.deepEqual(playable, [true, true, false, true, false]);
+  assert.equal(panel.querySelector('[data-section="met"] [data-testid="listening-audio"]'), null);
+  (entries[0]!.querySelector(".lr-words-play") as HTMLButtonElement).click();
+  await flush();
+  assert.deepEqual(page.fake.loads.at(-1), ["我来买单。", "zh"], "a quote speaks its sentence");
+  assert.equal(panel.querySelector(".lr-words-setup"), null);
+  assert.equal(panel.querySelector('[data-section="ladders"]')!.textContent!.includes(HEARING_NEEDS_SPEECH), false);
+});
+
+test("without speech: no Play on tiles or quotes, a Set up speech link in the panel, and the heard next test with its note", async () => {
+  for (const speaks of [false, null]) {
+    const page = await mounted(speaks);
+    assert.equal(page.container.querySelector(".lr-words-tile .lr-words-play"), null, "no button on tiles");
+    let panel = await page.open("买单");
+    assert.equal(panel.querySelector(".lr-words-play"), null, "no Play on quotes");
+    assert.equal(panel.querySelector('[data-testid="listening-audio"]'), null);
+    assert.equal(panel.querySelector(".lr-words-speed"), null, "no Slower");
+    const link = panel.querySelector(".lr-words-setup") as HTMLButtonElement;
+    assert.equal(text(link), SET_UP_SPEECH);
+    assert.ok(link.closest(".lr-words-panel__word"), "where Play would be, on the word's row");
+    link.click();
+    assert.equal(page.deps.settingsOpened(), 1);
+    panel = await page.open("刷卡");
+    const heard = panel.querySelector('.lr-words-ladder[data-track="heard"]')!;
+    assert.ok(text(heard).includes("Next test: Write down what you heard"), "the heard next test still shows");
+    assert.ok(text(heard).includes(HEARING_NEEDS_SPEECH));
+  }
+});
+
+test("a speech settings change asks again whether speech speaks the language", async () => {
+  const page = await mounted(false);
+  assert.equal(page.container.querySelector(".lr-words-tile .lr-words-play"), null);
+  page.fake.sound.speaks = async () => true;
+  page.deps.notify("status-changed");
+  await flush();
+  assert.ok(page.container.querySelector(".lr-words-tile .lr-words-play"));
+});
+
+test("audio the panel started stops when the panel closes, steps to another word or the page goes away", async () => {
+  const page = await mounted(true);
+  const playQuote = async () => {
+    const panel = page.container.querySelector(".lr-words-panel")!;
+    const play = panel.querySelector('[data-section="met"] .lr-words-play') as HTMLButtonElement;
+    play.click();
+    await flush();
+    assert.equal(play.dataset.state, "playing");
+    return page.fake.pauses();
+  };
+  await page.open("买单");
+  let before = await playQuote();
+  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  await flush();
+  assert.ok(page.fake.pauses() > before, "closing the panel stops it");
+  await page.open("买单");
+  before = await playQuote();
+  (page.container.querySelector('.lr-words-panel button[aria-label="Next word"]') as HTMLButtonElement).click();
+  await flush();
+  assert.ok(page.fake.pauses() > before, "stepping to another word stops it");
+  await page.open("买单");
+  before = await playQuote();
+  page.unmount();
+  assert.ok(page.fake.pauses() > before, "unmounting stops it");
+});
+
+test("the note on what Play says for a word with several pronunciations shows only where speech can play it", async () => {
+  for (const speaks of [true, false]) {
+    const page = await mounted(speaks, (id, form) => {
+      const word = overview().items.find(w => w.form === form)!;
+      return plainDetail(id, form, { pronunciations: word.pronunciations, pronunciationsFetchedAt: word.pronunciationsFetchedAt, pronunciationsStale: word.pronunciationsStale });
+    });
+    change(page.container.querySelector('select[data-control="language"]') as HTMLSelectElement, "ru");
+    await flush();
+    const panel = await page.open("замок");
+    assert.equal(text(panel.querySelector('[data-section="pronunciation"]')).includes(PRONUNCIATION.multiple), speaks, `speech ${speaks ? "set up" : "not set up"}`);
+  }
+});
