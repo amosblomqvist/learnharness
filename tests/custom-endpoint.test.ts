@@ -16,6 +16,7 @@ import {
 	customProviderUsable,
 	normalizeBaseUrl,
 	parseModelIds,
+	parseThinkingLevels,
 	sanitizeCustomModelOverrides,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
@@ -86,6 +87,29 @@ describe("sanitizeUserSettings — customProvider", () => {
 			},
 		});
 		assert.deepEqual(out?.customProvider?.models, [{ id: "thinker", reasoning: true }, { id: "plain" }]);
+	});
+	it("keeps known thinking levels and loads a saved file without them (#1184)", () => {
+		const out = sanitizeUserSettings({
+			customProvider: {
+				baseUrl: "https://h/v1",
+				models: [
+					{ id: "old", reasoning: true }, // saved before thinkingLevels existed
+					{ id: "sol", reasoning: true, thinkingLevels: ["max", "low", "auto", "low", "off"] },
+					{ id: "junk", reasoning: true, thinkingLevels: "high" },
+				],
+			},
+		});
+		assert.deepEqual(out?.customProvider?.models, [
+			{ id: "old", reasoning: true },
+			{ id: "sol", reasoning: true, thinkingLevels: ["low", "max"] },
+			{ id: "junk", reasoning: true },
+		]);
+		const [old] = buildOpenAiCompatibleProvider({ baseUrl: "https://h/v1", models: out!.customProvider!.models! }).getModels();
+		assert.deepEqual(getSupportedThinkingLevels(old!), ["off", "minimal", "low", "medium", "high"], "no field → the default set, as before");
+	});
+	it("parseThinkingLevels keeps known names in pi's order, without off, unknowns or dupes", () => {
+		assert.deepEqual(parseThinkingLevels(["max", "none", "high", "auto", "off", "high", 3]), ["high", "max"]);
+		assert.deepEqual(parseThinkingLevels("high"), []);
 	});
 });
 
@@ -449,6 +473,71 @@ describe("discoverModels", () => {
 		assert.equal(byId["thinking-flag"], true);
 		assert.equal(byId["cap-reasoner"], true);
 		assert.equal(byId["deepseek-r1-distill"], false, "name guessing would risk sending reasoning_effort to a server that rejects it");
+	});
+
+	it("detects reasoning from a capabilities object (9Router, #1184)", async () => {
+		stubFetch(() => ({
+			status: 200,
+			body: {
+				data: [
+					{ id: "cx/gpt-6.2-sol", capabilities: { reasoning: true } },
+					{ id: "cx/plain", capabilities: { reasoning: false } },
+				],
+			},
+		}));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const byId = Object.fromEntries(r.models.map((m) => [m.id, Boolean(m.reasoning)]));
+		assert.equal(byId["cx/gpt-6.2-sol"], true);
+		assert.equal(byId["cx/plain"], false);
+		const provider = buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models });
+		const sol = provider.getModels().find((m) => m.id === "cx/gpt-6.2-sol")!;
+		assert.notDeepEqual(getSupportedThinkingLevels(sol), ["off"], "more than Off in the picker");
+	});
+
+	it("offers exactly the advertised thinking_levels and sends them unchanged (#1184)", async () => {
+		stubFetch(() => ({
+			status: 200,
+			body: {
+				data: [
+					{ id: "cx/gpt-6.2-sol", capabilities: { reasoning: true }, thinking_levels: ["low", "medium", "high", "xhigh", "max"] },
+					{ id: "levels-only", thinking_levels: ["high", "low"] }, // a known level is itself a reasoning claim
+					{ id: "unknown-only", thinking_levels: ["none", "auto", "off"] }, // nothing known → no claim
+				],
+			},
+		}));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const byId = Object.fromEntries(r.models.map((m) => [m.id, m]));
+		assert.deepEqual(byId["cx/gpt-6.2-sol"], { id: "cx/gpt-6.2-sol", reasoning: true, thinkingLevels: ["low", "medium", "high", "xhigh", "max"] });
+		assert.deepEqual(byId["levels-only"], { id: "levels-only", reasoning: true, thinkingLevels: ["low", "high"] });
+		assert.deepEqual(byId["unknown-only"], { id: "unknown-only" });
+
+		const levels = (overrides?: Record<string, { reasoning?: boolean }>) => Object.fromEntries(
+			buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models, overrides }).getModels().map((m) => [m.id, getSupportedThinkingLevels(m)]),
+		);
+		const picker = levels();
+		assert.deepEqual(picker["cx/gpt-6.2-sol"], ["off", "low", "medium", "high", "xhigh", "max"]);
+		assert.deepEqual(picker["levels-only"], ["off", "low", "high"]);
+		assert.deepEqual(picker["unknown-only"], ["off"]);
+		// The user's pin still wins over the endpoint's claim.
+		assert.deepEqual(levels({ "cx/gpt-6.2-sol": { reasoning: false } })["cx/gpt-6.2-sol"], ["off"]);
+		assert.deepEqual(levels({ "unknown-only": { reasoning: true } })["unknown-only"], ["off", "minimal", "low", "medium", "high"]);
+
+		const models = piModels();
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		globalThis.fetch = async () => { throw new Error("CLOSED: unexpected inference fetch"); };
+		try {
+			models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models }));
+			for (const level of ["xhigh", "max"] as const) {
+				let payload: unknown;
+				const reply = await models.streamSimple(models.getModel("custom", "cx/gpt-6.2-sol")!, context, {
+					reasoning: level, onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
+				}).result();
+				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
+				assert.equal((payload as { reasoning_effort?: string }).reasoning_effort, level);
+			}
+		} finally { models.deleteProvider("custom"); }
 	});
 
 	it("guards the scheme before any fetch", async () => {
