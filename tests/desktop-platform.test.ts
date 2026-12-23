@@ -26,6 +26,7 @@ function windowOptions(platform: string, env: Record<string, string> = {}, repor
 		app: { setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {} },
 		BrowserWindow: FakeWindow,
 		nativeTheme: { shouldUseDarkColors: true, themeSource: "system", on() {} },
+		screen: { getAllDisplays: () => [] },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 	};
 	const context = {
@@ -61,6 +62,7 @@ describe("desktop development startup", () => {
 			nativeTheme: { themeSource: "system" },
 			Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
 			ipcMain: { handle() {}, on() {} },
+			screen: { getAllDisplays: () => [] },
 			session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 		};
 		const context = {
@@ -120,6 +122,7 @@ describe("desktop appearance boot and IPC", () => {
 					Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
 					shell: { openPath: async (target: string) => { opened.push(target); return ""; } },
 					ipcMain: { handle: (name: string, fn: (event: unknown, value?: unknown) => Promise<void>) => invokes.set(name, fn), on: (name: string, fn: (event: unknown, value: unknown) => void) => handlers.set(name, fn) },
+					screen: { getAllDisplays: () => [] },
 					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 				};
 				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };

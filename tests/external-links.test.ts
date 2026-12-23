@@ -42,6 +42,7 @@ function appWindow() {
 		app, BrowserWindow: FakeWindow,
 		Menu: { buildFromTemplate: (value: unknown) => value, setApplicationMenu() {} },
 		ipcMain: { on() {}, handle() {} },
+		screen: { getAllDisplays: () => [] },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 		shell: { openExternal: async (target: string) => { opened.push(target); } },
 	};
