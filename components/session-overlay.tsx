@@ -1,5 +1,6 @@
 "use client";
 
+import { attachPinchZoom } from "@/components/pinch-zoom";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -226,7 +227,16 @@ export function MermaidOverlay({
 			userAdjustedRef.current = true;
 		};
 		frame.addEventListener("wheel", onWheel, { passive: false });
-		return () => frame.removeEventListener("wheel", onWheel);
+		const offPinch = attachPinchZoom(viewport, {
+			// The second finger takes over from the first one's pan.
+			start: () => { dragRef.current = null; setPanning(true); },
+			zoom: (factor, anchor) => {
+				setView((v) => zoomedGraphView(v, factor, fitZoom, anchor, box, size));
+				userAdjustedRef.current = true;
+			},
+			end: () => setPanning(false),
+		});
+		return () => { frame.removeEventListener("wheel", onWheel); offPinch(); };
 	}, [fitZoom, box, size]);
 
 	const dragRef = useRef<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
@@ -331,7 +341,7 @@ export function MermaidOverlay({
 							)}
 						</div>
 						<div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-2 p-2">
-							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<span className="min-w-0 text-xs text-muted-foreground/60 pointer-coarse:hidden">Drag to pan · scroll to zoom</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
 								<Hint label="Zoom out" side="bottom">
 <button
