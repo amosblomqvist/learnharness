@@ -10,7 +10,7 @@ import { transcriptLearnerSurfaceClass } from "./transcript-entry";
 import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { ARROW_HEAD } from "./plan-block";
-import type { OverviewChild, OverviewDestination, OverviewEntry, OverviewPhase, OverviewQuestionStatus } from "./session-overview-model";
+import { overviewPlanVisitTarget, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
 
 const title = "Session structure";
@@ -164,12 +164,13 @@ function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: St
 }
 
 // Match the Plan's rectangular boxes, reading font, and status inks.
-function PlanNodeLabel({ title, status }: { title: string; status: PlanNodeStatus }) {
-	return <h3 className={cn("relative w-fit min-w-8 max-w-full border px-3 py-1.5 text-center font-prose text-xs wrap-anywhere",
-		status === "upcoming" ? "border-border bg-card text-muted-foreground/80" : "border-line-strong bg-background/50 text-line-strong",
-		status === "current" && "bg-yellow-400/10 font-medium shadow-[0_0_8px_color-mix(in_srgb,var(--color-yellow-400)_30%,transparent)]")}>
-		{title}
-	</h3>;
+function PlanNodeLabel({ title, status, onClick }: { title: string; status: PlanNodeStatus; onClick?: () => void }) {
+	const boxClass = cn("lh-structure-plan-box block w-fit min-w-24 max-w-full border px-4 py-2 text-center wrap-anywhere", reading,
+		status === "upcoming" ? "bg-card text-muted-foreground/80" : "bg-background/50 text-line-strong",
+		status === "current" && "bg-yellow-400/10 font-medium shadow-[0_0_8px_color-mix(in_srgb,var(--color-yellow-400)_30%,transparent)]");
+	return <h3>{onClick ? <button type="button" data-overview-control="" aria-label={`${title}: Go to this visit`}
+		className={cn(boxClass, "cursor-pointer transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
+		onClick={onClick}>{title}</button> : <span className={boxClass}>{title}</span>}</h3>;
 }
 
 function PlanRunArrow() {
@@ -194,8 +195,10 @@ export function SessionStructurePanel({ phases, plan = null, planStatus, filters
 			if (!node) return rows;
 			const status = planStatus ? derivedNodeStatus(planStatus, node.id) : "visited";
 			const first = runEntries[0]!;
+			const target = overviewPlanVisitTarget(runEntries);
 			return [<li key={first.kind === "demo" ? first.target.id : first.id} data-overview-plan-node={node.id}>
-				<PlanNodeLabel title={node.title} status={status === "current" && index !== currentRun ? "visited" : status} />
+				<PlanNodeLabel title={node.title} status={status === "current" && index !== currentRun ? "visited" : status}
+					onClick={target ? () => onJump(target) : undefined} />
 				<div className="relative pb-3">
 					{arrowToNext && <PlanRunArrow />}
 					{rows.length > 0 && <ol className="ml-7 space-y-1 pt-1.5">{rows}</ol>}

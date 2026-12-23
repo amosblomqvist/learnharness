@@ -34,6 +34,7 @@ export interface OverviewTurn {
 	kind: "turn";
 	id: string;
 	heading?: Extract<OverviewChild, { kind: "heading" }>;
+	passage?: OverviewDestination;
 	items: OverviewTurnItem[];
 }
 
@@ -42,6 +43,23 @@ export type OverviewEntry = (OverviewTurn | OverviewLearner | OverviewDemo) & { 
 export interface OverviewPhase {
 	phase: Phase3;
 	entries: OverviewEntry[];
+}
+
+/** A box jumps to this visit, even when the passage's outline rows are
+ * filtered out. A live prediction may not have prose to jump to yet. */
+export function overviewPlanVisitTarget(entries: readonly OverviewEntry[]): OverviewDestination | undefined {
+	let question: OverviewDestination | undefined;
+	let fallback: OverviewDestination | undefined;
+	for (const entry of entries) {
+		if (entry.kind !== "turn") {
+			fallback ??= entry.target;
+			continue;
+		}
+		if (entry.passage) return entry.passage;
+		question ??= entry.items.find(item => item.kind === "question")?.target;
+		fallback ??= entry.items[0]?.target;
+	}
+	return question ?? fallback;
 }
 
 type SourceIdentifier = (source: LhViewMessage | LhViewPart) => string | undefined;
@@ -85,6 +103,7 @@ function question(part: LhViewPart): { text: string; status: OverviewQuestionSta
 type ProtoTurn = {
 	id: string;
 	planNodeId?: string;
+	passage?: OverviewDestination;
 	items: OverviewTurnItem[];
 	hasProse: boolean;
 };
@@ -100,13 +119,13 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 	let turn: ProtoTurn | undefined;
 	const flush = () => {
 		if (!turn) return;
-		const { id, items, planNodeId } = turn;
+		const { id, items, planNodeId, passage } = turn;
 		turn = undefined;
 		let heading: OverviewTurn["heading"];
 		for (const item of items) {
 			if (item.kind === "heading" && (!heading || item.depth < heading.depth)) heading = item;
 		}
-		if (items.length) section.entries.push({ kind: "turn", id, heading, items, planNodeId });
+		if (items.length || (planNodeId && passage)) section.entries.push({ kind: "turn", id, heading, passage, items, planNodeId });
 	};
 	const phase = (next: Phase3) => {
 		if (next === section.phase) return;
@@ -132,6 +151,7 @@ export function sessionOverview(rows: readonly LhViewMessage[], entriesAtAnswer:
 					const id = identify(part);
 					if (!id) continue;
 					const current = start(id, part);
+					current.passage ??= { id };
 					const summary = summarize(part, part.text);
 					const prose = !current.hasProse && summary.preview ? { kind: "prose" as const, text: summary.preview, markdown: summary.previewMarkdown, target: { id } } : undefined;
 					let added = false;

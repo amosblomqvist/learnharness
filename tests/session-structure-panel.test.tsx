@@ -72,6 +72,9 @@ describe("session structure presentation", () => {
 		const boxes = Array.from(doc.querySelectorAll("[data-overview-plan-node]"));
 		assert.deepEqual(boxes.map(box => box.querySelector("h3")?.textContent), ["A", "B", "A"]);
 		assert.deepEqual(boxes.map(box => !!box.querySelector("[data-overview-plan-arrow]")), [true, false, false]);
+		assert.deepEqual(boxes.map(box => box.querySelector("h3 button")?.getAttribute("aria-label")), ["A: Go to this visit", "B: Go to this visit", "A: Go to this visit"]);
+		const onlyBoxes = render(none, [{ phase: "teach", entries: visits }], tree);
+		assert.equal(onlyBoxes.querySelectorAll("[data-overview-plan-node] h3 button").length, 3, "filters do not remove node navigation");
 		assert.ok(boxes[0]?.querySelector('ol ol [data-overview-question="incorrect"]'));
 		assert.ok(boxes[0]?.querySelector('[role="heading"][aria-level="4"]'));
 		assert.ok(boxes[0]?.querySelector('[role="heading"][aria-level="5"]'));

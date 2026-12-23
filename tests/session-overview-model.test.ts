@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newAnswerResult, phaseTimeline, projectView, sideEntryPoints, type LhMessage } from "../src/core";
-import { sessionOverview } from "../components/session-overview-model";
+import { overviewPlanVisitTarget, sessionOverview } from "../components/session-overview-model";
 import { overviewPlanRuns } from "../components/session-overview-plan";
 import { transcriptEntryIdentity } from "../components/transcript-entry-identity";
 
@@ -78,6 +78,21 @@ describe("session overview", () => {
 			["a", false, ["Back to A", "Check A again?"]],
 			[undefined, false, ["An old topic", "Check the old topic?"]],
 		]);
+		const targets = runs.slice(0, 3).map(run => overviewPlanVisitTarget(run.entries));
+		assert.deepEqual(targets, runs.slice(0, 3).map(run => {
+			const heading = run.entries.flatMap(entry => entry.kind === "turn" ? entry.items : []).find(item => item.kind === "heading");
+			return { id: heading?.target.id };
+		}));
+		assert.ok(targets.every(Boolean));
+		assert.notEqual(targets[0]?.id, targets[2]?.id, "the revisit jumps to its own passage");
+	});
+
+	it("can jump to a new visit's prediction before its teaching passage exists", () => {
+		const question = { id: "waiting" };
+		assert.equal(overviewPlanVisitTarget([
+			{ kind: "turn", id: "first", planNodeId: "node", items: [{ kind: "question", status: "pending", text: "Predict?", markdown: "Predict?", target: question }] },
+			{ kind: "demo", text: "Background delivery", target: { id: "demo" }, planNodeId: "node" },
+		]), question);
 	});
 
 	it("uses neutral statuses for a dismissal or an ungraded question and places a playable demo at delivery", () => {
