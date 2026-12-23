@@ -37,7 +37,7 @@ const dock = (input: { statement: string }, expanded = true) => (
 function math(html: string) {
 	const { document } = parseHTML(html);
 	return {
-		annotations: [...document.querySelectorAll('annotation[encoding="application/x-tex"]')].map((n) => n.textContent),
+		annotations: [...document.querySelectorAll('.katex[data-tex]')].map((n) => n.getAttribute('data-tex')),
 		glyphs: [...document.querySelectorAll(".katex-html")].map((n) => n.textContent).join(""),
 		errors: document.querySelectorAll(".katex-error").length,
 	};
@@ -248,5 +248,58 @@ describe("practice display surfaces", () => {
 		assertMath(revealHtml, [tex, tex]);
 		assert.deepEqual(concluded, before);
 		assert.deepEqual(toLlmMessages(concluded), history);
+	});
+
+	it("renders over-escaped unit control spaces in quiz cards without KaTeX line breaks", () => {
+		const unitQuestion = String.raw`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;
+		const expectedAnnotations = [
+			String.raw`\sigma = 10^{6}\ \text{S/m}`,
+			String.raw`l = 2\ \text{m}`,
+			String.raw`A = 10^{-6}\ \text{m}^2`,
+			String.raw`1\ \text{mm}^2`,
+			"R",
+		];
+
+		const proseHtml = renderToStaticMarkup(<ToolContentResponse>{unitQuestion}</ToolContentResponse>);
+		const proseParsed = parseHTML(proseHtml);
+		assert.equal(proseParsed.document.querySelectorAll(".katex-newline").length, 0);
+		assertMath(proseHtml, expectedAnnotations, ["S/m", "m", "mm"]);
+
+		const input = {
+			type: "check" as const,
+			question: unitQuestion,
+			options: [
+				{ value: "a", label: String.raw`$R = 0.5\\ \\Omega$` },
+				{ value: "d", label: String.raw`$R = 2\\ \\Omega$` },
+			],
+			explanation: String.raw`$R = \rho\frac{l}{A} = 2\\ \\Omega$`,
+			correctAnswer: "d",
+		};
+		const before = structuredClone(input);
+		const quizHtml = renderToStaticMarkup(
+			<QuestionDock
+				toolName="quiz"
+				toolCallId="quiz_units"
+				input={input}
+				expanded
+				onExpand={() => {}}
+				onSubmit={() => {}}
+			/>,
+		);
+		const quizParsed = parseHTML(quizHtml);
+		assert.equal(quizParsed.document.querySelectorAll(".katex-newline").length, 0);
+		assert.equal(quizParsed.document.querySelectorAll(".katex-error").length, 0);
+		const quizMath = math(quizHtml);
+		for (const expected of [...expectedAnnotations, String.raw`R = 0.5\ \Omega`, String.raw`R = 2\ \Omega`]) {
+			assert.ok(quizMath.annotations.includes(expected), `missing expected annotation: ${expected}`);
+		}
+		assert.ok(quizMath.glyphs.includes("S/m"));
+		assert.ok(quizMath.glyphs.includes("Ω"));
+		assert.deepEqual(input, before, "display never rewrites question or option source");
+		const parsed = parseQuizInput(input)!;
+		assert.equal(parsed.question, before.question);
+		assert.deepEqual(parsed.options, before.options);
+		assert.equal(parsed.correctAnswer, before.correctAnswer);
+		assert.equal(parsed.explanation, before.explanation);
 	});
 });

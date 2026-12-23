@@ -16,7 +16,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { after, describe, it } from "node:test";
+import { after, describe, it, type TestContext } from "node:test";
 
 // ── the seam, BEFORE any config-loading import (the birth-stamp discipline) ─
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-compaction-"));
@@ -32,9 +32,11 @@ const {
 	projectedContextTokens,
 } = await import("../src/server/compaction.ts");
 import type { CompactionDeps } from "../src/server/compaction.ts";
-import { createFauxCore, fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, type ToolCall } from "@earendil-works/pi-ai";
 const { subscribe } = await import("../src/core/events.ts");
-const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContextTokens, toLlmMessages, COMPACTED_HISTORY_HEADER } = await import("../src/core/index.ts");
+const { activeCompactionOf, newCompactionMarker, newUserMessage, measuredContextTokens, toLlmMessages, COMPACTED_HISTORY_HEADER, activeProblemOf, buildSubagentSteer, danglingQuestionOf, dismissedAnswer, endsInDismissal, newMessageId } = await import("../src/core/index.ts");
+const dismissRoute = await import("../app/api/chats/[id]/dismiss/route.ts");
+const artifactUiRoute = await import("../app/api/chats/[id]/artifact-ui/route.ts");
 import type { LhMessage } from "../src/core/index.ts";
 const { claimPreparingTurn } = await import("../src/server/turn-preparation.ts");
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
@@ -78,6 +80,21 @@ const depsOf = (chatId: string, thresholdTokens: number): CompactionDeps => ({
 // ── the laws ────────────────────────────────────────────────────────────────
 
 describe("the compaction service", () => {
+	for (const includeReasoning of [false, true]) for (const nativeUnderestimates of [false, true]) {
+		it(`ordinary preflight after Antigravity uses the legacy usage anchor (reasoning=${includeReasoning}, native occupancy ${nativeUnderestimates ? "below" : "above"} threshold)`, async () => {
+			const chat = chatStore.createChat("Context after Antigravity");
+			const input = nativeUnderestimates ? 100_000 : 2_000;
+			const agy: LhMessage = { ...fauxAssistantMessage("Reported native context"), id: "former-native", provider: "antigravity", api: "antigravity-acp", model: "fixture",
+				usage: { ...fauxAssistantMessage("").usage, input, totalTokens: input }, cliContextUsed: nativeUnderestimates ? 2_000 : 100_000, cliContextWindow: 200_000 };
+			chatStore.saveMessages(chat.id, [big("earliest"), big("second"), agy]);
+			const deps = depsOf(chat.id, 50_000);
+			const before = summarizeCalls;
+			await ensureCompacted({ ...deps, includeReasoning }, chat.id);
+			assert.equal(summarizeCalls - before, Number(nativeUnderestimates));
+			assert.equal(activeCompactionOf(chatStore.getChat(chat.id)!.messages)?.details.tokensBefore, nativeUnderestimates ? input : undefined);
+		});
+	}
+
 	it("compares identical pre-compaction snapshots with reasoning accounting off and on", async (t) => {
 		// A controlled comparison, not a claim about actual provider input tokens.
 		// Both modes compact; the snapshot, model, threshold and summary are fixed.
@@ -663,6 +680,26 @@ describe("the compaction service", () => {
 		assert.equal(measuredContextTokens(chatStore.getChat(chat.id)!.messages), 120_001);
 	});
 
+	it("does not replace a checkpoint when an oversized completed exchange pins the cut before a failure", async () => {
+		const chat = chatStore.createChat("pinned compaction fixture");
+		const call = {
+			...fauxAssistantMessage([{ type: "toolCall", id: "read", name: "offline_read", arguments: {} }], { stopReason: "toolUse" }),
+			id: "caller",
+		};
+		const marker = newCompactionMarker("Prior summary", { firstKeptMessageId: call.id, tokensBefore: 100_000, at: "fixture" });
+		chatStore.saveMessages(chat.id, [big("summarized lesson"), call, {
+			id: "read_result", role: "toolResult", toolCallId: "read", toolName: "offline_read",
+			content: [{ type: "text", text: "r".repeat(180_000) }], details: null, isError: false, timestamp: 2,
+		}, marker, { ...fauxAssistantMessage("", { stopReason: "error" }), id: "failed" }]);
+		const before = chatStore.getChat(chat.id)!;
+		const deps = depsOf(chat.id, 40_000);
+		assert.ok(projectedContextTokens(before.messages, deps.systemPromptTokens) > deps.thresholdTokens);
+		const calls = summarizeCalls;
+		await ensureCompacted(deps, chat.id);
+		assert.equal(summarizeCalls, calls, "do not summarize if only an errored assistant could advance the cut");
+		assert.deepEqual(chatStore.getChat(chat.id), before, "preserve the existing marker, transcript, and usage");
+	});
+
 	it("starting/failing compaction preserves the meter; committing its marker clears it, regardless of summary usage", async () => {
 		const id = overThresholdChat("meter validity fixture");
 		const assistant = { id: "measured", role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", usage: { input: 120_000, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 120_001 }, timestamp: 1 } as LhMessage;
@@ -698,5 +735,115 @@ describe("the compaction service", () => {
 		await ensureCompacted(depsOf(chatId, 40_000), chatId);
 		assert.ok(activeCompactionOf(chatStore.getChat(chatId)!.messages));
 		assert.equal(summarizeCalls, before + 1);
+	});
+
+	it("compacts an over-threshold chat with an image-bearing learner message before the cut", async () => {
+		const chat = chatStore.createChat("compact: image learner message");
+		const img = { type: "image" as const, data: "BASE64DATA", mimeType: "image/png" };
+		chatStore.saveMessages(chat.id, [
+			newUserMessage("Explain this diagram", [img]),
+			big("m1"),
+			big("m2"),
+			big("m3"),
+			newUserMessage("recent"),
+		]);
+		let seenPrompt = "";
+		const baseDeps = depsOf(chat.id, 40_000);
+		const deps: CompactionDeps = {
+			...baseDeps,
+			summarize: async (prompt, engine) => {
+				seenPrompt = prompt;
+				return baseDeps.summarize!(prompt, engine);
+			},
+		};
+		await ensureCompacted(deps, chat.id);
+		assert.ok(activeCompactionOf(chatStore.getChat(chat.id)!.messages), "compaction marker appended");
+		assert.ok(seenPrompt.includes("Explain this diagram"), "prompt includes learner text");
+		assert.ok(seenPrompt.includes("[image]"), "prompt includes [image] placeholder");
+		assert.ok(!seenPrompt.includes("BASE64DATA"), "prompt omits raw base64 image data");
+	});
+});
+
+// Issue #518: the learner can skip or toggle while the summary call runs.
+describe("learner writes while compaction runs", () => {
+	/** Over-threshold chat ending in `tail`, with a kicked compaction held
+	 *  inside its summary call until `finish()`. */
+	async function compactingChat(t: TestContext, label: string, ...tail: LhMessage[]) {
+		const id = overThresholdChat(label);
+		const original = [...chatStore.getChat(id)!.messages, ...tail];
+		chatStore.saveMessages(id, original);
+		let release!: () => void, entered!: () => void;
+		const gate = new Promise<void>((done) => { release = done; });
+		const started = new Promise<void>((done) => { entered = done; });
+		const deps = depsOf(id, 40_000);
+		// A failed route/assertion must not strand this chat's compaction.
+		t.after(async () => { release(); await awaitCompaction(id); });
+		kickCompaction(() => ({
+			...deps,
+			summarize: async (prompt, engine) => { entered(); await gate; return deps.summarize!(prompt, engine); },
+		}), id);
+		await started;
+		return { id, finish: async () => {
+			const savedDuringSummary = chatStore.getChat(id)!.messages;
+			assert.equal(compactionInFlight(id), true, "the learner's save preceded summary completion");
+			release();
+			await awaitCompaction(id);
+			const record = chatStore.getChat(id)!;
+			const marker = activeCompactionOf(record.messages);
+			assert.ok(marker, "compaction landed");
+			assert.equal(record.messages[original.length]!.id, marker.id, "the marker stays at the original transcript boundary");
+			assert.deepEqual(record.messages.slice(0, original.length), savedDuringSummary.slice(0, original.length), "in-place edits and the original transcript survive");
+			assert.deepEqual(record.messages.slice(original.length + 1), savedDuringSummary.slice(original.length), "all concurrent appends survive after the marker, in order");
+			assert.ok(record.turns?.some((turn) => turn.messageId === marker.id), "summary usage still keys to the committed marker");
+		} };
+	}
+	const post = (route: typeof dismissRoute, id: string, input: unknown) =>
+		route.POST(new Request(`http://test/api/chats/${id}`, { method: "POST", body: JSON.stringify({ input }) }), { params: Promise.resolve({ id }) });
+	const toolCallMessage = (callId: string, name: string, args: ToolCall["arguments"]): LhMessage =>
+		({ ...fauxAssistantMessage({ type: "toolCall", id: callId, name, arguments: args }), id: newMessageId() });
+	const quiz = (callId: string) =>
+		toolCallMessage(callId, "quiz", { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is right." });
+
+	it("a skipped question stays skipped", async (t) => {
+		const { id, finish } = await compactingChat(t, "518: question skip", quiz("q-518"));
+		const res = await post(dismissRoute, id, { type: "dismiss", toolCallId: "q-518", answer: dismissedAnswer("quiz", "Q?") });
+		assert.equal(res.status, 200);
+		await finish();
+		const messages = chatStore.getChat(id)!.messages;
+		assert.ok(activeCompactionOf(messages), "compaction landed");
+		assert.equal(danglingQuestionOf(messages), null, "the skip survived compaction");
+	});
+
+	it("a skip during compaction leaves the chat paused, same as a skip after it", async (t) => {
+		const { id, finish } = await compactingChat(t, "518: skip pause", quiz("q-518-pause"));
+		const res = await post(dismissRoute, id, { type: "dismiss", toolCallId: "q-518-pause", answer: dismissedAnswer("quiz", "Q?") });
+		assert.equal(res.status, 200);
+		assert.equal(endsInDismissal(chatStore.getChat(id)!.messages), true, "the saved skip pauses the chat before compaction commits");
+		await finish();
+		assert.equal(endsInDismissal(chatStore.getChat(id)!.messages), true, "job deliveries still hold until the learner speaks");
+	});
+
+	it("a discarded practice problem stays discarded", async (t) => {
+		const problem = toolCallMessage("p-518", "problem", { statement: "Prove |G|=p ⇒ cyclic", mode: "recall" });
+		const posed: LhMessage = { id: newMessageId(), role: "toolResult", toolCallId: "p-518", toolName: "problem", content: [{ type: "text", text: "Problem posed." }], details: null, isError: false, timestamp: Date.now() };
+		const { id, finish } = await compactingChat(t, "518: problem skip", problem, posed);
+		const res = await post(dismissRoute, id, { type: "dismiss-problem", problemCallId: "p-518" });
+		assert.equal(res.status, 200);
+		await finish();
+		const messages = chatStore.getChat(id)!.messages;
+		assert.ok(activeCompactionOf(messages), "compaction landed");
+		assert.equal(activeProblemOf(messages), null, "the discard survived compaction");
+	});
+
+	it("the invert switch stays on", async (t) => {
+		const steer = buildSubagentSteer({ id: "j-518", kind: "demo", toolCallId: "c-518" }, { title: "T", html: "<p>x</p>", tested: true });
+		const { id, finish } = await compactingChat(t, "518: invert", steer);
+		const res = await post(artifactUiRoute, id, { messageId: steer.id, inverted: true });
+		assert.equal(res.status, 200);
+		await finish();
+		const messages = chatStore.getChat(id)!.messages;
+		const saved = messages.find((m) => m.id === steer.id) as { details: { ui?: { inverted?: boolean } } };
+		assert.ok(activeCompactionOf(messages), "compaction landed");
+		assert.equal(saved.details.ui?.inverted, true, "the switch survived compaction");
 	});
 });

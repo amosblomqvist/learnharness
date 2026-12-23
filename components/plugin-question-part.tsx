@@ -5,24 +5,45 @@ import { readPluginQuestionAnswer, readPluginQuestionCancellation } from "@/src/
 import { usePlugins } from "./plugins";
 import { SubmittedImages } from "./submitted-images";
 import { PluginQuestionAnswered } from "./plugin-question-slots";
+import { DismissedQuestionCard } from "./dismissed-question-card";
 
-/** Visibility boundary precedes all generic tool/input/error rendering. */
-export function PluginQuestionPart({ part, chatId }: { part: LhViewPart; chatId: string }) {
-	const { snapshot: plugins } = usePlugins();
+export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean) {
 	const annotation = part.pluginQuestion;
-	if (!annotation) return null;
+	if (!annotation) return { kind: "hidden" as const };
+	const details = part.result?.details ?? part.output;
 	if (annotation.status === "posed") {
 		const snapshot = annotation.snapshot;
-		const answer = readPluginQuestionAnswer(part.result?.details ?? part.output, snapshot);
-		if (answer) {
-			const registration = plugins.questionRenderers?.find(entry => entry.pluginId === snapshot.pluginId && entry.renderer.id === snapshot.typeId && entry.renderer.supportedContractVersions.includes(snapshot.contractVersion));
-			return <>
-				<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} />
-				<SubmittedImages images={answer.images?.answer} />
-			</>;
-		}
-		const cancellation = readPluginQuestionCancellation(part.result?.details ?? part.output, snapshot);
-		if (cancellation) return <p className="py-1 text-xs text-muted-foreground">Question dismissed</p>;
+		const answer = readPluginQuestionAnswer(details, snapshot);
+		if (answer) return { kind: "answered" as const, answer, snapshot };
+		const cancellation = readPluginQuestionCancellation(details, snapshot);
+		if (cancellation) return cancellation.reason === "dismissed"
+			? { kind: "dismissed" as const, label: snapshot.label, question: snapshot.input.question }
+			: { kind: "status" as const, unavailable: true };
+		if (shownInDock && part.state !== "output-error") return { kind: "hidden" as const };
+	} else if (annotation.status === "unreadable" && part.state === "output-available") {
+		// The view binds plugin cancellations to their exact occurrence. An
+		// explicit dismissal still belongs in history; don't recover its text
+		// from untrusted tool arguments when the saved prompt is unreadable.
+		if (readPluginQuestionCancellation(details)?.reason === "dismissed") return { kind: "dismissed" as const, label: "Question", question: undefined };
 	}
-	return <p role="status" className="py-1 text-xs text-muted-foreground">{annotation.status === "unreadable" || part.state === "output-error" ? "Question unavailable" : "Preparing question…"}</p>;
+	return { kind: "status" as const, unavailable: annotation.status === "unreadable" || part.state === "output-error" };
+}
+
+/** Visibility boundary precedes all generic tool/input/error rendering.
+ *  `shownInDock`: this part is the pending question the dock is showing.
+ *  The dock then carries it, so the transcript shows nothing for it. */
+export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part: LhViewPart; chatId: string; shownInDock?: boolean }) {
+	const { snapshot: plugins } = usePlugins();
+	const presentation = pluginQuestionTranscript(part, shownInDock);
+	if (presentation.kind === "hidden") return null;
+	if (presentation.kind === "answered") {
+		const { snapshot, answer } = presentation;
+		const registration = plugins.questionRenderers?.find(entry => entry.pluginId === snapshot.pluginId && entry.renderer.id === snapshot.typeId && entry.renderer.supportedContractVersions.includes(snapshot.contractVersion));
+		return <>
+			<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} />
+			<SubmittedImages images={answer.images?.answer} />
+		</>;
+	}
+	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} />;
+	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? "Question unavailable" : "Preparing question…"}</p>;
 }
