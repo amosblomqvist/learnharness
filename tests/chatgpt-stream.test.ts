@@ -1,6 +1,6 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeContext, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
+import { normalizeContext, type AssistantMessage, type ImageContent, type Message, type Model, type UserMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import * as fs from "node:fs";
 import os from "node:os";
@@ -8,7 +8,8 @@ import path from "node:path";
 import { backgroundCaptureDir, backgroundCaptureStream, createBackgroundCapture } from "../src/agent/background-capture.ts";
 import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
-import { chatGPTHistory, chatGPTPayload } from "../src/agent/chatgpt-stream.ts";
+import { CHATGPT_IMAGE_BYTE_BUDGET, chatGPTHistory, chatGPTPayload, chatGPTStreamError, trimChatGPTImagesToBudget } from "../src/agent/chatgpt-stream.ts";
+import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -20,6 +21,8 @@ let requests: { authorization: string | null; body: Record<string, any>; url: st
 let responseEvents: unknown[] = [];
 const ipc = (value: unknown) => (process.emit as (name: string, value: unknown) => boolean)("message", value);
 const model = piModels().getModel("openai", "gpt-5") as Model<"openai-responses">;
+const originalOffers = [{ id: model.id, name: "Scratch account model" }, { id: "unknown-capabilities", name: "Do not invent capabilities" }];
+let offers = originalOffers;
 const status = { available: true, pending: false, allowBackgroundUse: false, activeId: "scratch-account", accounts: [{ id: "scratch-account", email: "dummy@example.invalid", registration: "oaiapp_scratch", connected: true, planEnabled: true, background: false }], error: null };
 before(async () => {
 	process.env.LH_DESKTOP_SERVER = "1"; process.env.LH_DESKTOP_API_SECRET = "d".repeat(64);
@@ -29,7 +32,7 @@ before(async () => {
 	Object.defineProperty(process, "send", { configurable: true, value: (message: any, callback?: () => void) => {
 		queueMicrotask(() => {
 			ipc({ channel: "lh:chatgpt", id: message.id, op: message.op,
-				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: [{ id: model.id, name: "Scratch account model" }, { id: "unknown-capabilities", name: "Do not invent capabilities" }] } }),
+				...(message.op === "lease" && leaseError ? { ok: false, error: leaseError, stamp: { epoch: 1, authorityRevision: 1, revision: 1 } } : { ok: true, value: message.op === "lease" ? { accessToken: "scratch-oauth-only", accountId: "scratch-account", epoch: 1, authorityRevision: 1, revision: 1 } : { epoch: 1, authorityRevision: 1, revision: 1, status, accountId: "scratch-account", models: offers } }),
 			});
 		});
 		callback?.(); return true;
@@ -92,6 +95,70 @@ test("alias resolves only OAuth; native Responses body is stateless/namespaced, 
 	assert(replay.some((item: any) => item.type === "function_call_output" && item.call_id === "call_scratch"));
 });
 
+const omittedImage = "[Image omitted to stay within request size limit.]";
+const image = (data: string): ImageContent => ({ type: "image", data, mimeType: "image/png" });
+const imageUser = (text: string, data: string): UserMessage => ({ role: "user", content: [{ type: "text", text }, image(data)], timestamp: 1 });
+
+test("image budget leaves fitting history untouched and retains a newest-first suffix of images", () => {
+	const old = imageUser("old text", "AAAA");
+	const latest: UserMessage = { role: "user", content: [image("BBBB"), { type: "text", text: "latest text" }, image("CCCC")], timestamp: 2 };
+	const history: Message[] = [old, latest];
+	const original = structuredClone(history);
+	assert.equal(trimChatGPTImagesToBudget(history, 12), history);
+	assert.deepEqual(trimChatGPTImagesToBudget(history, 4), [
+		{ ...old, content: [{ type: "text", text: "old text" }, { type: "text", text: omittedImage }] },
+		{ ...latest, content: [{ type: "text", text: omittedImage }, { type: "text", text: "latest text" }, image("CCCC")] },
+	]);
+	// Even the newest image can be too large. Its note must not claim it is historical.
+	assert.deepEqual(trimChatGPTImagesToBudget([imageUser("small older image", "AAAA"), imageUser("large latest image", "BBBBBBBB")], 4).map((msg) => msg.content), [
+		[{ type: "text", text: "small older image" }, { type: "text", text: omittedImage }],
+		[{ type: "text", text: "large latest image" }, { type: "text", text: omittedImage }],
+	]);
+	assert.deepEqual(history, original);
+});
+
+test("outgoing ChatGPT replay bounds image bytes, preserves tool pairs and text, and leaves source history intact", async () => {
+	const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, false);
+	const chunk = 10 * 1024 * 1024;
+	const data = "A".repeat(chunk);
+	const toolPair = (id: string): [AssistantMessage, ToolResultMessage] => [
+		{ role: "assistant", provider: "chatgpt", api: "openai-responses", model: model.id, stopReason: "toolUse", timestamp: 2,
+			usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			content: [{ type: "toolCall", id: `call_${id}|fc_${id}`, name: "scratch_tool", namespace: "learnharness", arguments: { value: id } }] },
+		{ role: "toolResult", toolCallId: `call_${id}|fc_${id}`, toolName: "scratch_tool", isError: false, timestamp: 3,
+			content: [{ type: "text", text: `${id} tool text` }, image(data)] },
+	];
+	const messages = [imageUser("old user text", data), ...toolPair("old"), imageUser("recent user text", data), ...toolPair("recent"), imageUser("latest user text", data)];
+	const original = structuredClone(messages);
+	const history = normalizeContext({ messages: [context().messages[0]!, ...messages] });
+	requests = [];
+	responseEvents = [complete()];
+	try {
+		assert.equal((await engine.streamFn(engine.model, history).result()).stopReason, "stop");
+		assert.equal(requests.length, 1);
+		const input = requests[0]!.body.input as any[];
+		const users = input.filter((item) => item.role === "user");
+		assert.deepEqual(users[0].content, [{ type: "input_text", text: "old user text" }, { type: "input_text", text: omittedImage }]);
+		assert.equal(users[1].content[0].text, "recent user text");
+		assert.equal(users[2].content[0].text, "latest user text");
+		const calls = input.filter((item) => item.type === "function_call");
+		const results = input.filter((item) => item.type === "function_call_output");
+		assert.deepEqual(calls.map((item) => item.call_id), ["call_old", "call_recent"]);
+		assert.deepEqual(results.map((item) => item.call_id), ["call_old", "call_recent"]);
+		assert(input.indexOf(calls[0]) < input.indexOf(results[0]));
+		assert(input.indexOf(calls[1]) < input.indexOf(results[1]));
+		assert.equal(results[0].output, `old tool text\n${omittedImage}`);
+		assert.equal(results[1].output[0].text, "recent tool text");
+		const imageParts = input.flatMap((item) => Array.isArray(item.content) ? item.content : Array.isArray(item.output) ? item.output : []).filter((part) => part.type === "input_image");
+		assert.equal(imageParts.length, 3);
+		assert.equal(imageParts.reduce((bytes, part) => bytes + part.image_url.split(",")[1].length, 0), CHATGPT_IMAGE_BYTE_BUDGET);
+		assert(imageParts.every((part) => part.image_url === `data:image/png;base64,${data}`));
+		assert.deepEqual(history.messages.slice(1), original);
+	} finally {
+		requests = [];
+	}
+});
+
 test("mixed history never blanket-relabels API providers or reuses foreign reasoning signatures", () => {
 	const native: AssistantMessage = { role: "assistant", provider: "openai", api: "openai-responses", model: model.id, content: [{ type: "thinking", thinking: "", thinkingSignature: '{"encrypted_content":"API-only"}', redacted: true }], stopReason: "stop", usage: { input: 1, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 1, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, timestamp: 1 };
 	const own = { ...native, provider: "chatgpt", content: [{ type: "thinking" as const, thinking: "", thinkingSignature: '{"encrypted_content":"ChatGPT-only"}', redacted: true }] };
@@ -113,6 +180,24 @@ test("no terminal completed is never success; late quota/incomplete streams are 
 	}
 });
 
+test("request-too-large errors are actionable without echoing provider details", async (t) => {
+	const expected = "ChatGPT request exceeded the size limit (HTTP 413). Start a new session or use smaller images. No API-key fallback was used.";
+	for (const sample of ["413 Payload Too Large", "HTTP status 413", "request too large", "Entity Too Large", "body too large", "error code: request_too_large"]) {
+		assert.equal(chatGPTStreamError(sample), expected);
+	}
+	const logged = t.mock.method(console, "error", () => {});
+	const privateText = "private scratch lesson echoed in error";
+	const engine = piEngineForSpec({ provider: "chatgpt", id: model.id }, false);
+	const result = await engine.streamFn(engine.model, context(), {
+		fetch: async () => new Response(JSON.stringify({ error: { code: "request_too_large", message: `Request Entity Too Large: ${privateText}`, token: "scratch-oauth-only", payload: "c2NyYXRjaA==" } }), {
+			status: 413, headers: { "content-type": "application/json" },
+		}),
+	}).result();
+	assert.equal(result.stopReason, "error");
+	assert.equal(result.errorMessage, expected);
+	assert.equal(logged.mock.callCount(), 0, "provider error must not be logged");
+});
+
 test("OAuth failure and background denial NEVER use ambient OPENAI_API_KEY", async () => {
 	requests = [];
 	for (const error of ["expired ChatGPT session", "Background use is off", "catalog unavailable", "quota exceeded"]) {
@@ -122,6 +207,32 @@ test("OAuth failure and background denial NEVER use ambient OPENAI_API_KEY", asy
 	}
 	leaseError = null;
 	assert.equal(requests.length, 0);
+});
+
+test("account-offered GPT-6.2 models use the ChatGPT lease, not the configured API key", async () => {
+	const models = [{ id: "gpt-6.2-sol", name: "Sol" }, { id: "gpt-6.2-astra", name: "Astra" }];
+	offers = [...originalOffers, ...models];
+	try {
+		await refreshConnectionCatalog("chatgpt");
+		for (const { id } of models) {
+			requests = []; responseEvents = [complete()];
+			const engine = piEngineForSpec({ provider: "chatgpt", id });
+			const result = await engine.streamFn(engine.model, context()).result();
+			assert.equal(result.stopReason, "stop");
+			assert.equal(result.provider, "chatgpt");
+			assert.equal(requests.length, 1);
+			assert.equal(requests[0]!.url, "https://api.openai.com/v1/responses");
+			assert.equal(requests[0]!.authorization, "Bearer scratch-oauth-only");
+			const { body } = requests[0]!;
+			assert.equal(body.model, id);
+			assert.equal(body.store, false);
+			assert.ok(body.input.find((item: any) => item.role === "user")?.content.some((part: any) => part.type === "input_image"));
+			assert.ok(body.input.find((item: any) => item.type === "additional_tools")?.tools.some((tool: any) => tool.name === "scratch_tool"));
+		}
+	} finally {
+		offers = originalOffers;
+		await refreshChatGPTModels([model]);
+	}
 });
 
 test("consent revocation cancels only applicable background streams and preserves foreground", () => {
@@ -154,7 +265,7 @@ test("native identity/session/cache/fetch and awaited caller observers survive e
 	const events = []; for await (const event of stream) events.push(event);
 	assert.equal(delegated, 1); assert.equal(observed, 1); assert.equal(responses, 1);
 	assert.equal(headers.get("user-agent"), APP_IDENTITY.userAgent.custom);
-	assert.equal(headers.get("session_id"), "exact-native-chat-session");
+	assert.equal(headers.get("session-id"), "exact-native-chat-session");
 	assert.equal(headers.get("x-client-request-id"), "exact-native-chat-session");
 	assert.equal(headers.get("x-native-observer"), "retained"); assert.equal(headers.get("x-suppressed"), null);
 	assert.equal(payload.prompt_cache_key, "exact-native-chat-session"); assert.equal(payload.model, model.id); assert.equal(payload.metadata, undefined);

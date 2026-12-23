@@ -30,6 +30,27 @@ import { buildProbeHandoffSteer, buildSubagentSteer } from "../src/core/contract
 import { dismissedAnswer } from "../src/core/question-core.ts";
 import { buildAnswer, type QuestionData } from "../src/core/question-core.ts";
 
+it("usage-only reads neither adopt a transcript nor supersede a canonical read", async () => {
+	const transcript = Promise.withResolvers<Response>();
+	const lateStats = Promise.withResolvers<Response>();
+	let calls = 0;
+	const m = new SessionModel({ chatId: "chat_stats", initialMessages: [], fetch: async url => {
+		if (url === "/api/chats/chat_stats") return transcript.promise;
+		assert.equal(url, "/api/chats/chat_stats?view=stats");
+		return ++calls === 1 ? Response.json({ turns: [], messages: [newUserMessage("not canonical")] }) : lateStats.promise;
+	} });
+	const adoption = m.readRecord();
+	assert.deepEqual((await m.readStats())?.turns, []);
+	assert.deepEqual(m.getState().nativeMessages, []);
+	transcript.resolve(Response.json({ messages: [newUserMessage("canonical")] }));
+	assert.ok(await adoption, "a newer stats request did not invalidate the canonical read");
+	const cancel = new AbortController();
+	const read = m.readStats(cancel.signal);
+	cancel.abort();
+	lateStats.resolve(Response.json({ turns: [] }));
+	assert.equal(await read, undefined, "ignore a late stats response even if the fetch completed despite cancellation");
+});
+
 const realFetch = globalThis.fetch;
 afterEach(() => {
 	globalThis.fetch = realFetch;
@@ -311,10 +332,13 @@ describe("send (one input event, verbatim consumption)", () => {
 		// remount of the whole transcript, mermaid included).
 		const idMid = (assistants[0] as { id?: string }).id;
 		assert.match(idMid ?? "", /^c_/, "client-minted slot id");
+		assert.equal(m.getState().activeMarkdownPartId, `${idMid}-t0`);
 
 		push({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Hello world" }], stopReason: "stop" } });
 		await settle();
 		assert.equal(m.getState().nativeMessages.at(-1)?.id, idMid, "same live slot through message_end, before canonical adoption");
+		assert.equal(m.getState().status, "streaming", "the turn has not settled yet");
+		assert.equal(m.getState().activeMarkdownPartId, undefined, "message_end makes completed prose static immediately");
 		push({ type: "agent_end", messages: [] });
 		push("[DONE]");
 		await done;
@@ -1469,10 +1493,11 @@ function userText(id: string, text: string): LhMessage {
 
 describe("adoptRecord — append-only adoption", () => {
 	it("splices a server-added steer between the record and the live tail", () => {
-		const m = model({ initialMessages: [userText("u1", "topic")] });
+		const u1 = userText("u1", "topic");
+		const m = model({ initialMessages: [u1] });
 		m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "streaming" }] } });
 		const steer = { ...newUserMessage("steered content"), id: "steer_1" } as LhMessage & { role: "user" };
-		const record = [userText("u1", "topic"), steer];
+		const record = [u1, steer];
 		m.adoptRecord(record);
 		const ids = m.getState().nativeMessages.map((x) => x.id);
 		assert.deepEqual(ids.slice(0, 2), ["u1", "steer_1"], "the steer shows NOW");
@@ -1480,15 +1505,18 @@ describe("adoptRecord — append-only adoption", () => {
 	});
 
 	it("drops a staged steer from the live tail when adoption returns the same server id", () => {
-		const m = model({ initialMessages: [userText("u1", "topic")] });
+		const u1 = userText("u1", "topic");
+		const m = model({ initialMessages: [u1] });
 		const steer = userText("steer_probe_chat_1", "plan the next step");
 		m.applyWireEvent({ type: "message_start", message: steer });
 		m.applyWireEvent({ type: "message_end", message: steer });
 		m.applyWireEvent({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "planning" }] } });
 
-		m.adoptRecord([userText("u1", "topic"), steer]);
+		m.adoptRecord([u1, steer]);
 
-		const ids = m.getState().nativeMessages.map((x) => x.id);
+		const state = m.getState();
+		assert.deepEqual(state.canonicalMessages, [u1, steer], "the steer was adopted, not just left in the live tail");
+		const ids = state.nativeMessages.map((x) => x.id);
 		assert.deepEqual(ids.slice(0, 2), ["u1", "steer_probe_chat_1"], "the server-stamped steer appears exactly once");
 		assert.match(ids[2] ?? "", /^c_/, "the unrelated live assistant tail stays last");
 		assert.equal(ids.length, 3);

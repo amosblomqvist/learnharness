@@ -8,6 +8,9 @@
   min-height: 48px; padding: 8px 12px; overflow-x: auto; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
+/* Keep the opacity of each edit button that was enabled before the gesture. */
+.drawing-pad-tools[data-undo-gesture-lock] > [data-tool="Undo"] button:disabled,
+.drawing-pad-tools[data-clear-gesture-lock] > [data-tool="Clear"] button:disabled { opacity: 1; }
 .drawing-pad-viewport { position: absolute; inset: 0; min-width: 0; min-height: 0; overflow: hidden; }
 .drawing-pad-paper { position: absolute; inset: 0; overflow: hidden; }
 .drawing-pad-background { position: absolute; max-width: none; max-height: none; pointer-events: none; user-select: none; }
@@ -18,11 +21,17 @@
 /* Native dock: 46rem column - 2rem outer padding - 2px shell borders
    - 2rem question padding. Match its normal content width, never the window. */
 .drawing-pad-reference { position: absolute; left: -100000px; top: 0; width: calc(42rem - 2px); box-sizing: border-box; color: inherit; }
+/* Offscreen, content-visibility:auto never renders and collapses to its intrinsic placeholder size. */
+.drawing-pad-reference * { content-visibility: visible !important; }
 .drawing-pad-reference-label { margin-bottom: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
 .drawing-pad-reference-question { margin-bottom: 12px; font-weight: 500; }
 .drawing-pad-reference-context { margin-bottom: 12px; font-size: 13px; color: var(--muted-foreground); }
 .drawing-pad-reference-option { display: flex; align-items: flex-start; gap: 12px; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px; padding: 8px 12px; font-size: 13px; }
 .drawing-pad-reference-mark { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 2px; border: 1px solid var(--muted-foreground); border-radius: 50%; box-sizing: border-box; }
 .drawing-pad-reference-mark[data-multiple="true"] { border-radius: 2px; }
+/* The snapshot keeps each box's measured width but lays the text out again at zoom 1, where
+   a line can come out a fraction of a pixel wider than on a scaled display. A label body
+   shrink-wrapped to its text then wraps its last word below the box; filling the row leaves room. */
+.drawing-pad-reference-option-body { flex-grow: 1; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }

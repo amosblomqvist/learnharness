@@ -11,7 +11,6 @@ import { appearanceVars, resolveAppearance, staleVarNames } from "../components/
 import { clearColorOverrides, colorOverride, composeColorOverride } from "../components/settings/appearance-section.tsx";
 import { BUILTIN_THEMES, DEFAULT_THEME } from "../src/core";
 import {
-	PROMPT_IN_USE_HINT,
 	composePromptSwitch,
 	composeSearchEngine,
 	composeSlotModel,
@@ -21,7 +20,8 @@ import {
 	sectionedSegments,
 } from "../components/settings/agent-section.tsx";
 import { nextOverrides } from "../components/settings/keyboard-section.tsx";
-import { classifyKeys, keyStatusLine, type ProviderKeyInfo } from "../components/settings/keys-section.tsx";
+import { classifyKeys, keyStatusLine, providerKeyLabel, type ProviderKeyInfo } from "../components/settings/keys-section.tsx";
+import { AUTH_KEYS, AUTH_PROVIDER_KEYS } from "../src/core/auth-keys.ts";
 import type { AgentSettings, AuthKeyStatus, ModelsSettings } from "../src/core";
 import { resolveSettings, slotsConfigured } from "../src/core";
 import { setupStage } from "../components/setup-dialog.tsx";
@@ -279,6 +279,17 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 		{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
 	];
 
+	it("DeepSeek Search leaves the model key independently addable or editable", () => {
+		const tools = AUTH_KEYS.map(({ id }) => synth(id, id === "DEEPSEEK_SEARCH_API_KEY"));
+		const absent = classifyKeys(tools, providers);
+		const stored = classifyKeys([...tools, synth("DEEPSEEK_API_KEY", true)], providers);
+		assert.ok(absent.addable.some((p) => p.id === "deepseek"));
+		assert.deepEqual(stored.providerRows.map((row) => row.id), ["DEEPSEEK_API_KEY"]);
+		for (const group of [absent, stored]) {
+			assert.ok(group.toolRows.some((row) => row.id === "DEEPSEEK_SEARCH_API_KEY" && row.present));
+		}
+	});
+
 	it("OpenRouter is UN-pinned (wave-5 owner ruling): no row when absent, a row when stored", () => {
 		const none = classifyKeys([], providers);
 		assert.equal(none.providerRows.length, 0); // nothing synthesized
@@ -307,9 +318,23 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 			"EXA_API_KEY",
 			"FIRECRAWL_API_KEY",
 			"OLLAMA_API_KEY",
+			"DEEPSEEK_SEARCH_API_KEY",
 		]);
 		assert.ok(out.toolRows[0]!.present);
 		assert.ok(!out.toolRows[1]!.present);
+	});
+
+	it("stored Qwen regional keys stay in the editable provider group; Add offers the plan-specific keys", () => {
+		const known = AUTH_PROVIDER_KEYS.filter(({ id }) => id.startsWith("qwen-token-plan"));
+		const regional = ["QWEN_TOKEN_PLAN_API_KEY", "QWEN_TOKEN_PLAN_CN_API_KEY"];
+		const out = classifyKeys(regional.map((id) => synth(id, true)), known);
+		assert.deepEqual(out.providerRows.map(({ id }) => id), regional);
+		assert.deepEqual(out.unknownRows, []);
+		assert.deepEqual(out.addable.map(({ envVar }) => envVar), [
+			"QWEN_TOKEN_PLAN_TEAM_API_KEY", "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY",
+			"QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY", "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY",
+		]);
+		assert.deepEqual(regional.map((id) => providerKeyLabel(id, known)), ["Qwen Token Plan", "Qwen Token Plan CN"]);
 	});
 
 	it("unknown file vars surface read-only, out of the provider rows", () => {
@@ -443,9 +468,6 @@ describe("sectionedSegments — actual per-agent prompt membership", () => {
 		assert.equal(sectionedSegments({ teacher: [], prober: [], practice: [fragment] }).at(-1)!.segments[0]!.usageHint, "Used by Practice");
 	});
 
-	it("the indicator copy is pinned — it states WHICH VERSION IS IN USE (refined 2026-09-26)", () => {
-		assert.equal(PROMPT_IN_USE_HINT, "Your version is in use");
-	});
 });
 
 // ─── the quizzing-mechanics segmented control (owner 2026-09-27) ───────────
