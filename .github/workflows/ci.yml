@@ -31,6 +31,7 @@ jobs:
       - run: npm run plugins:setup
       - run: npm run typecheck
       - run: npm test
+      - run: python3 -B -m unittest discover -s tests/skills -v
       - run: npm run lint
 
   standalone:
@@ -67,5 +68,7 @@ jobs:
       - run: npm run build
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
+      # Plan map labels fit their boxes in real Chrome, in any font (#671).
+      - run: node scripts/smoke-plan-labels.mjs
       - run: node scripts/build-server.mjs
       - run: node scripts/smoke-server.mjs --electron

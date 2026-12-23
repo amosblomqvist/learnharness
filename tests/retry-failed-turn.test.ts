@@ -236,30 +236,34 @@ describe("failed-response Retry (issue #110)", () => {
 		assert.deepEqual(contexts.at(-1), ["user"], "the plan block remains UI-only");
 	});
 
-	it("does not reexecute completed tools before a later model failure", async () => {
+	it("persists multi-step output only at settlement and does not reexecute completed tools on Retry", async () => {
 		let executions = 0;
+		const chat = createConfiguredChat("Test: no completed tool replay");
+		const observed: string[][] = [];
 		const { engine, contexts } = scripted([
 			() => fauxAssistantMessage([fauxToolCall("save_note", {}, { id: "note-1" })], { stopReason: "toolUse" }),
-			networkFailure,
-			() => fauxAssistantMessage("The saved note is ready."),
+			() => { observed.push(roles(chat.id)); throw new Error("fetch failed"); },
+			() => { observed.push(roles(chat.id)); return fauxAssistantMessage("The saved note is ready."); },
 		]);
 		const tools: AgentBuildOptions["tools"] = {
 			save_note: {
 				name: "save_note", label: "save_note", description: "Record one fixture side effect.", parameters: Type.Object({}),
 				execute: async () => {
 					executions++;
+					observed.push(roles(chat.id));
 					return { content: [{ type: "text", text: "Note saved" }], details: { saved: true } };
 				},
 			},
 		};
 		const factory: AgentFactory = (opts) => createTeacherAgent(undefined, { ...opts, engine, tools });
-		const chat = createConfiguredChat("Test: no completed tool replay");
 		await turn(engine, chat.id, { type: "text", text: "save a note" }, factory);
 		assert.equal(executions, 1);
 		const before = chatStore.getChat(chat.id)!.messages;
 		assert.deepEqual(roles(chat.id), ["user", "assistant", "toolResult", "assistant"]);
 		assert.equal((await turn(engine, chat.id, { type: "retry" }, factory)).status, 200);
 		assert.equal(executions, 1, "Retry requests another response, not execution of stored calls");
+		assert.deepEqual(observed, [["user"], ["user"], ["user", "assistant", "toolResult", "assistant"]],
+			"tool execution and the next model step see only write-ahead input on disk; Retry starts from the intact prior attempt");
 		assertPreserved(before, chatStore.getChat(chat.id)!.messages);
 		assert.deepEqual(contexts.at(-1), ["user", "assistant", "toolResult"]);
 	});
@@ -294,7 +298,6 @@ describe("failed-response Retry (issue #110)", () => {
 		const { engine, histories } = scripted([
 			() => fauxAssistantMessage([fauxToolCall("probe_done", input, { id: "failed-probe" })], { stopReason: "error", errorMessage: "cut off" }),
 			() => fauxAssistantMessage([fauxToolCall("probe_done", input, { id: "fresh-probe" })], { stopReason: "toolUse" }),
-			() => fauxAssistantMessage("Assessment ready."),
 			() => fauxAssistantMessage("Now planning the lesson."),
 		]);
 		const chat = createConfiguredChat("Test: failed probe recovery");
@@ -323,11 +326,14 @@ describe("failed-response Retry (issue #110)", () => {
 		assert.equal(delivered.length, 1, "the full retained-store guard accepts the fresh conclusion");
 		assert.deepEqual(recovered.filter((m) => m.role === "toolResult").map((m) => m.role === "toolResult" && m.toolCallId), ["fresh-probe"]);
 		assert.doesNotMatch(histories[1]!, /failed-probe/, "the failed call is omitted only from temporary Retry history");
+		assert.equal(histories.length, 2, "no extra model call after the recovered conclusion");
 
 		assert.equal((await turn(engine, chat.id, { type: "text", text: "go on" }, factory)).status, 200);
 		assert.deepEqual(selections, [false, false, true]);
 		assert.equal(delivered.length, 1, "later turns do not replay either saved call");
-		assertPreserved(recovered, chatStore.getChat(chat.id)!.messages);
+		const saved = chatStore.getChat(chat.id)!.messages;
+		assertPreserved(recovered, saved);
+		assert.match(JSON.stringify(saved.at(-1)), /Now planning the lesson/);
 	});
 
 	for (const kind of ["prober", "teacher", "practice"] as const) {

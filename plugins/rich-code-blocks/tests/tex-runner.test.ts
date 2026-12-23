@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TexRunner, type WorkerLike } from "../src/tex-runner.ts";
 import { SVG_LIMIT, TEX_QUEUE_LIMIT } from "../src/contract.ts";
+import { TEX_ERROR_BYTES } from "../src/tex-diagnostics.ts";
 
 class FakeWorker implements WorkerLike {
   onmessage: WorkerLike["onmessage"] = null;
@@ -25,9 +26,11 @@ function fixture(timeout = 1_000) {
 
 test("TeX is lazy and serial, ignores stale identities, and reuses one worker on success", async () => {
   const host = fixture(); assert.equal(host.workers.length, 0);
-  const first = host.render("one"), second = host.render("two");
+  const bare = String.raw`\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}`;
+  const first = host.render(bare), second = host.render("two");
   const worker = host.workers[0]!;
   assert.equal(worker.messages.length, 1); assert.equal(worker.messages[0]!.resourcesUrl, "http://local/assets/tex/");
+  assert.equal(worker.messages[0]!.source, bare, "Only the Worker’s compilation copy gets wrapped.");
   worker.reply({ id: 0, svg: "stale" }); assert.equal(worker.messages.length, 1);
   worker.reply({ svg: "first" }); assert.equal(await first, "first");
   assert.equal(worker.messages.length, 2); worker.reply({ svg: "second" }); assert.equal(await second, "second");
@@ -55,6 +58,23 @@ test("deadline forcibly terminates an unresponsive worker; errors/output bounds 
   assert.equal(host.workers[1]!.terminated, 1);
   const huge = assert.rejects(host.render(), /2 MiB/); host.workers[2]!.reply({ svg: "x".repeat(SVG_LIMIT + 1) }); await huge;
   const valid = host.render(); host.workers[3]!.reply({ svg: "recovered" }); assert.equal(await valid, "recovered");
+  host.runner.dispose();
+});
+
+test("worker errors are bounded and plain text while the next queued job gets a fresh engine", async () => {
+  const host = fixture();
+  const first = assert.rejects(host.render(), error => {
+    assert.ok(error instanceof Error);
+    assert.ok(new TextEncoder().encode(error.message).length <= TEX_ERROR_BYTES);
+    assert.ok(error.message.startsWith("<script>not markup</script>"));
+    return true;
+  });
+  const next = host.render("next");
+  host.workers[0]!.reply({ error: "<script>not markup</script>" + "🙂".repeat(2000) });
+  await first;
+  assert.equal(host.workers[0]!.terminated, 1);
+  assert.equal(host.workers[1]!.messages[0]!.source, "next");
+  host.workers[1]!.reply({ svg: "recovered" }); assert.equal(await next, "recovered");
   host.runner.dispose();
 });
 
