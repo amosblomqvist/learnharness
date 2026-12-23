@@ -96,9 +96,9 @@ export function activate(ctx) {
 			{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content: outlineMessages, stopReason: "toolUse", timestamp: 2 },
 		],
 	}));
-	// Dedicated cramped-session fixtures carry a real completed plan tool
-	// turn as well as phase/action chrome (the earlier native tests retain
-	// their original, minimal transcript).
+	// Dedicated cramped-session fixtures carry a completed plan tool turn
+	// to exercise the header controls. The earlier native tests retain
+	// their original, minimal transcript.
 	const planNodes = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'].map((title, i) => ({ id: `node${i}`, title }));
 	const plan = { nodes: planNodes, edges: planNodes.slice(1).map((node, i) => ({ from: planNodes[i].id, to: node.id })), version: 1 };
 	for (const id of ['chat_panel_teach', 'chat_panel_practice', 'chat_panel_question']) {
@@ -520,10 +520,11 @@ export function activate(ctx) {
 	assert.deepEqual(await anchorCounts(), [beforeEscape[0] + 1, 1]);
 	console.log('Anchors follow position-only moves, retain across exact host covers, and silently expire on local hiding');
 
-	// The pre-portal inline coverage card used to follow its ring when the
-	// decoration next to it changed width. Test settled wide and narrow rows
-	// without changing the viewport, header or ring dimensions mid-move.
+	// The coverage card must follow its ring when the adjacent plugin actions
+	// change width without changing the viewport, header or ring dimensions.
 	const coverageRing = '[data-testid="coverage-ring"]', coverageCard = '[data-testid="coverage-ring-popover"]';
+	const pluginActions = '[data-testid="plugin-top-bar-actions"]';
+	const widenPluginActions = () => page.$eval(pluginActions, node => { node.style.paddingInlineEnd = '48px'; });
 	const coverageGeometry = () => {
 		const trigger = document.querySelector('[data-testid="coverage-ring"]');
 		const card = document.querySelector('[data-testid="coverage-ring-popover"]');
@@ -533,25 +534,25 @@ export function activate(ctx) {
 	};
 	for (const width of [1440, 640]) {
 		await page.setViewport({ width, height: 900 }); await goto('/chat/chat_panel_teach');
-		await page.waitForSelector('[data-testid="plugin-top-bar-actions"]');
+		await visible(pluginActions);
 		await click(coverageRing); await visible(coverageCard); await paint();
 		const before = await page.evaluate(coverageGeometry);
 		assert.ok(Math.abs(before.anchorRight - before.cardRight) <= 1, `Coverage starts aligned at ${width}: ${JSON.stringify(before)}`);
-		await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+		await widenPluginActions();
 		await paint();
 		const after = await page.evaluate(coverageGeometry);
 		assert.deepEqual([after.anchorWidth, after.headerWidth, after.viewport], [before.anchorWidth, before.headerWidth, width], 'only position changes for the anchor');
-		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The phase reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
+		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The plugin action reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
 		assert.ok(Math.abs(after.anchorRight - after.cardRight) <= 1, `Coverage follows the ring at ${width} without a scroll/resize: ${JSON.stringify({ before, after })}`);
 		assert.deepEqual([after.cardWidth, after.gap, after.focused], [256, 6, true], 'native width, gap and passive focus survive reflow');
 		await click(coverageRing); await page.waitForSelector(coverageCard, { hidden: true });
 	}
 	await page.setViewport({ width: 1440, height: 900 });
-	console.log('Native extraction coverage follows adjacent phase reflow at 1440px and 640px');
+	console.log('Native extraction coverage follows adjacent plugin action reflow at 1440px and 640px');
 
 	// Identify only the recurring frame that reads this exact ring's rect;
 	// unrelated app and test frames don't count toward the modal cadence.
-	await goto('/chat/chat_panel_teach'); await visible(coverageRing);
+	await goto('/chat/chat_panel_teach'); await visible(coverageRing); await visible(pluginActions);
 	await page.$eval(coverageRing, ring => {
 		const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
 		const pending = new Map(), trackers = new Set(), rect = ring.getBoundingClientRect.bind(ring);
@@ -588,7 +589,7 @@ export function activate(ctx) {
 	const ringModal = '[aria-modal="true"][aria-label="Panel proof modal"]';
 	await page.$eval('[aria-label="Panel proof modal"]', button => button.click()); await visible(ringModal); await paint();
 	assert.deepEqual(await ringPresentation(), parkedCard);
-	await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+	await widenPluginActions();
 	const coveredCadence = await cadence(); await paint(); await paint(); const coveredLater = await cadence();
 	await page.keyboard.press('Escape'); await visible(coverageCard);
 	assert.deepEqual(await ringPresentation(), shownCard, 'modal cover retains the card');
@@ -1106,7 +1107,7 @@ export function activate(ctx) {
 			}
 		}
 		if (session) {
-			for (const selector of ['[data-testid="plan-chip"]', '[data-testid="phase-chip"]', '[data-testid="plugin-top-bar-actions"]']) await visible(selector);
+			await visible('[data-testid="plan-chip"]'); await visible(pluginActions);
 			await click('[data-testid="plan-chip"]'); await visible(planClose); await settleMotion(); await assertPlanFit();
 			if (label === 'Teaching') {
 				await assertPlanInteraction();
@@ -1117,6 +1118,8 @@ export function activate(ctx) {
 				await assertPlanFit();
 			}
 			await click(planClose); await page.waitForSelector(planFrame, { hidden: true });
+			// Force real rail overflow in the cramped case even as session chrome changes.
+			await page.$eval('[data-testid="plan-chip"]', node => { node.style.minWidth = `${node.getBoundingClientRect().width + 72}px`; });
 		}
 		await syntheticWco(69); await page.setViewport({ width: 320, height: 600 }); await waitHidden(); await delay(500);
 		await assertRevealClear(69, graph);
