@@ -1392,6 +1392,8 @@ try {
   assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), false, "a refused send changes nothing on screen");
   group("a submission for another question never carries the pad's question picture");
 
+  // The pinned place is remembered across reloads; start this one floating.
+  await run(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
   await call("setInput", firstQuestion); await open(); await stroke();
   const zoomLevel = () => run(() => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent);
