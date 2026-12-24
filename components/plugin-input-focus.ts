@@ -30,11 +30,12 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 
 /** Shown on the current page and not behind a full-page view, dialog or menu.
  * Unlike command scope, focus in a floating window or the right panel does not
- * hide the page, and neither does being scrolled away or partly covered. */
+ * hide the page, and neither does being scrolled away or partly behind a
+ * floating window. */
 export function isShownOnPage(scope: HTMLElement | null, controller?: InteractionLayersController | null): boolean {
 	if (!isInteractionElementVisible(scope)) return false;
 	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
-	return controller.isElementEligible(scope);
+	return controller.isElementEligible(scope) && !controller.coverOf(scope);
 }
 
 // A native question owns its global row/rail shortcuts except when the

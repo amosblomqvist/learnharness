@@ -35,8 +35,8 @@ be rebound to a single key such as **/**.
 ## Where shortcuts work
 
 A **global** shortcut works wherever focus is, including the side panel, plugin
-windows and full-page plugin views, unless a dialog such as Settings or a menu
-is open. A **chat** shortcut (model selector, thinking level, rename, the
+windows and full-page views, unless a dialog such as Settings or a menu is
+open. A **chat** shortcut (model selector, thinking level, rename, the
 disclosure toggles, side question, Session Structure) works anywhere on a chat
 page, including its side panel, while the chat is not behind a full-page view.
 The model selector and thinking level need their control on screen.
@@ -232,7 +232,7 @@ While a select question is expanded and active:
 
 - **↑/↓** walk answer rows: options first, then **I don't know** (quiz) or
   **Other…** (ask). The walk stops at either end; it does not wrap.
-- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits also work from the side panel and floating plugin windows while the question is visible, unless the focused content uses them. Digits keep their normal meaning in input fields, side questions and during composition. Space, arrows and Tab stay with the side panel or window that has focus.
+- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits also work from the side panel and floating plugin windows while the question is visible, unless the focused content uses them. Digits keep their normal meaning in text fields, drop-down lists, side questions and during composition; a focused checkbox, radio button or slider does not use them. Space, arrows and Tab stay with the side panel or window that has focus.
 - **Space** acts like clicking the walked row: toggles a multi-select option or
   picks a single-select option. Selecting Other focuses its input; Space on an
   already selected Other row deselects it without erasing its text.

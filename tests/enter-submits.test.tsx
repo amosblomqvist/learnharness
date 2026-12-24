@@ -10,6 +10,7 @@ import { afterEach, describe, it } from "node:test";
 import React, { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Composer } from "../components/composer.tsx";
+import { PluginComposer } from "../components/plugin-composer.tsx";
 import { useEnterSubmits, type EnterOptions } from "../components/enter-submits.ts";
 import { focusKeepsKey } from "../src/core/keyboard.ts";
 import { MOUSE_FOCUS_ATTRIBUTE } from "../components/focus-origin.ts";
@@ -21,7 +22,7 @@ afterEach(async () => { await cleanup?.(); cleanup = undefined; });
 
 interface Main extends EnterOptions { name: string; ready?: boolean }
 
-async function page(html: string, mains: Main[] = [{ name: "send" }], extra: React.ReactNode = null) {
+async function page(html: string, mains: Main[] = [{ name: "send" }], extra: React.ReactNode = null, { layers = true } = {}) {
 	const dom = parseHTML(`<html><body><div id="root"></div><div id="page">${html}</div></body></html>`);
 	const { window, document } = dom;
 	const globals: Record<string, unknown> = { window, document, Node: window.Node, Element: window.Element, HTMLElement: window.HTMLElement,
@@ -44,11 +45,13 @@ async function page(html: string, mains: Main[] = [{ name: "send" }], extra: Rea
 		else remove(type, listener);
 	}) as typeof window.removeEventListener;
 
-	function fire(type: string, target: EventTarget, extra: Record<string, unknown> = {}) {
+	function fire(type: string, target: EventTarget, extra: Record<string, unknown> = {}, within?: EventTarget[]) {
 		const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), extra);
-		const path: unknown[] = [];
-		for (let node = target as Node | null; node; node = node.parentNode) path.push(node);
-		path.push(window);
+		const path: unknown[] = within ?? [];
+		if (!within) {
+			for (let node = target as Node | null; node; node = node.parentNode) path.push(node);
+			path.push(window);
+		}
 		Object.defineProperty(event, "composedPath", { value: () => path });
 		Object.defineProperty(event, "target", { configurable: true, get: () => target, set() {} });
 		for (const listener of capture.get(type) ?? []) {
@@ -78,7 +81,8 @@ async function page(html: string, mains: Main[] = [{ name: "send" }], extra: Rea
 	let root!: Root;
 	await act(async () => {
 		root = createRoot(document.getElementById("root")!);
-		root.render(<InteractionLayersProvider>{mains.map(main => <Action key={main.name} {...main} />)}{extra}</InteractionLayersProvider>);
+		const content = <>{mains.map(main => <Action key={main.name} {...main} />)}{extra}</>;
+		root.render(layers ? <InteractionLayersProvider>{content}</InteractionLayersProvider> : content);
 	});
 	cleanup = async () => {
 		await act(async () => root.unmount());
@@ -278,6 +282,27 @@ describe("the page's main action", () => {
 		assert.deepEqual(f.runs, []);
 	});
 
+	it("a composing Enter is left to the editor, with or without the interaction layers", async () => {
+		for (const layers of [true, false]) {
+			const f = await page("", [{ name: "send" }], null, { layers });
+			for (const extra of [{ isComposing: true }, { keyCode: 229 }]) {
+				assert.equal(f.press("Enter", extra).defaultPrevented, false, `${layers} ${JSON.stringify(extra)}`);
+			}
+			assert.deepEqual(f.runs, []);
+			await cleanup!();
+			cleanup = undefined;
+		}
+	});
+
+	it("Enter on a dialog's or menu's own content does not reach the page", async () => {
+		const f = await page(`<div role="dialog"><div id="a" tabindex="-1"></div></div><div data-lh-menu><div id="b" tabindex="-1"></div></div>`);
+		for (const id of ["a", "b"]) {
+			f.click(f.get(id));
+			assert.equal(f.press("Enter").defaultPrevented, false, id);
+		}
+		assert.deepEqual(f.runs, []);
+	});
+
 	it("a held Enter runs the action once and reaches nothing it focused", async () => {
 		const f = await page(`<textarea id="text"></textarea>`);
 		assert.equal(f.down("Enter").defaultPrevented, true);
@@ -304,6 +329,30 @@ describe("the message box's Enter from elsewhere", () => {
 			onSend={() => { calls.push("send"); }} onStop={() => { calls.push("stop"); }} onNext={() => { calls.push("next"); }} />);
 		assert.equal(f.press("Enter").defaultPrevented, expected.length > 0);
 		assert.deepEqual(calls, expected);
+	});
+});
+
+describe("a plugin's own controls", () => {
+	it("focus moving inside a shadow root, which the window never hears, is recorded", async () => {
+		const f = await page(`<div id="host"></div><button id="first"></button><button id="second"></button>`);
+		const listeners: ((event: Event) => void)[] = [];
+		const root = { nodeType: 11, host: f.get("host"), addEventListener: (_type: string, listener: (event: Event) => void) => { listeners.push(listener); }, removeEventListener() {} };
+		const within = (inner: HTMLElement) => ({ composedPath: () => [inner, root, root.host, f.document.body] }) as unknown as Event;
+		f.walk(f.get("first"));
+		f.fire("focusin", root.host, {}, within(f.get("first")).composedPath());
+		assert.equal(listeners.length, 1);
+		f.down("Tab");
+		listeners[0]!(within(f.get("second")));
+		f.up("Tab");
+		f.get("second").focus();
+		pressesControl(f, true, "walked to inside the root");
+	});
+
+	it("the plugin composer's draft is not sent by Enter from elsewhere", async () => {
+		let sent = 0;
+		const f = await page("", [], <PluginComposer value="draft" onChange={() => {}} onSend={() => { sent++; }} />);
+		assert.equal(f.press("Enter").defaultPrevented, false);
+		assert.equal(sent, 0);
 	});
 });
 

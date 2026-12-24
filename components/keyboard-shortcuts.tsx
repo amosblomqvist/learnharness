@@ -40,7 +40,7 @@ import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-ques
 import { closeFocusedRightPanel, cycleRightPanelTabs, rightPanelOrigin } from "./right-panel-state";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 import { isDictationActive } from "@/components/dictation";
-import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isShownOnPage } from "@/components/plugin-input-focus";
+import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground } from "@/components/plugin-input-focus";
 import { installEnterDispatch } from "./enter-submits";
 import { claimHeldKey } from "./held-keys";
 import { scrollByKey } from "./key-scroll";
@@ -240,8 +240,10 @@ export function KeyboardShortcuts() {
 				default:
 					if (dispatchFocusedPluginShortcut(action, controller)) break;
 					// Core dictation is a background-page service, not a modal
-					// command. A foreground plugin gets its focused claim above.
-					if (action === "toggle-dictation" && !isShownOnPage(document.body, controller)) return;
+					// command: a dialog or menu stops it, a full-page view does
+					// not. A foreground plugin gets its focused claim above.
+					if (action === "toggle-dictation" && (controller ? !controller.isElementEligible(document.body)
+						: hasLegacyInteractionForeground(document, document.body))) return;
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 			}
 			claimHeldKey(e);
