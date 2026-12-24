@@ -46,6 +46,8 @@ import {
 	type QuizToolInput,
 	type SelectMode,
 	type Phase3,
+	isTypingSurface,
+	keyOrigin,
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
@@ -678,11 +680,13 @@ function QuestionDockForm({
 			// thinking/answer fields, search boxes, renames — never a range
 			// input, whose focus after a click or drag must not kill the
 			// arrow cycling. Everywhere else the arrows act.
+			// The real origin, so a field in a plugin's open shadow root counts.
+			const origin = keyOrigin(e);
 			const typing =
-				!!t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-					t.tagName === "TEXTAREA" ||
-					t.isContentEditable);
+				!!origin &&
+				((origin.tagName === "INPUT" && (origin as HTMLInputElement).type !== "range") ||
+					origin.tagName === "TEXTAREA" ||
+					origin.isContentEditable);
 			// Alt/Cmd/Ctrl combos are never ours (Alt+arrows cycle sessions
 			// globally — they must not ALSO walk the question rows).
 			const modded = e.altKey || e.metaKey || e.ctrlKey;
@@ -710,14 +714,13 @@ function QuestionDockForm({
 				return;
 			}
 			// Keys from a typing surface keep their meaning (arrows move
-			// the caret, space types).
-			if (typing || modded || e.isComposing || isFocusedThinSelectKey(e, controller) || isPluginWidgetLocalKey(e)) return;
+			// the caret, space types). A digit is kept only where it types
+			// or picks an option: checkboxes, radios and sliders ignore it.
+			if ((digit ? isTypingSurface(e) : typing) || modded || e.isComposing || isFocusedThinSelectKey(e, controller) || isPluginWidgetLocalKey(e)) return;
 			if (/^[1-9]$/.test(e.key)) {
 				// Number keys pick the row at that on-screen position; Enter still submits.
 				// Respect leaf claims and the shared IME fallback, just like global shortcuts.
 				if (e.defaultPrevented || pluginQuestionKeySuppressed(e) || composingQuestionKey(e)) return;
-				// Range inputs and selects are controls too: digits belong to them.
-				if (t?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
 				const idx = Number(e.key) - 1;
 				if (idx >= rowCount) return;
 				// A focused plugin view's own action goes before the question.

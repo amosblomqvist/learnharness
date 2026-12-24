@@ -26,6 +26,8 @@ export interface InteractionLayer {
 	/** A retained popup with a covered or detached origin owns no events. */
 	isAvailable?: () => boolean;
 	focusInitial?: () => void;
+	/** A full-page view: what it is painted over is not on screen. */
+	coversPage?: boolean;
 	/** Optional exclusive opening authority, checked before registering DOM. */
 	openingLease?: OpeningLease;
 	order: number;
@@ -223,6 +225,24 @@ export function createInteractionLayers() {
 			return !(mainOrigin && covered);
 		}) ?? null;
 	};
+	/** The topmost full-page view painted over an element. A view in the page's
+	 * main body leaves the companion beside it uncovered, and one inside the
+	 * companion leaves the page. */
+	const coverOf = (element: HTMLElement) => {
+		const own = ownerOf(element);
+		const below = own ? layers.indexOf(own) : -1;
+		const panel = closestPanel(element);
+		for (let index = layers.length - 1; index > below; index--) {
+			const layer = layers[index]!;
+			const root = layer.rootRef.current;
+			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || root.contains(element)) continue;
+			const rootPanel = closestPanel(root);
+			if (rootPanel ? rootPanel !== panel
+				: !!panel && panel.parentElement === root.closest("[data-page-main-body]")?.closest("[data-page-frame]")) continue;
+			return layer;
+		}
+		return null;
+	};
 	const elementEligible = (element: HTMLElement | null) => {
 		if (!isInteractionElementVisible(element)) return false;
 		const owner = ownerOf(element);
@@ -270,6 +290,7 @@ export function createInteractionLayers() {
 		ownerOf,
 		isLayerEligible: eligible,
 		isElementEligible: elementEligible,
+		coverOf,
 		/** Narrow opt-in for a popup's own originating control. Never use this
 		 * to authorize general field cycling or commands into covered fields. */
 		isPopupOrigin(element: HTMLElement | null): boolean {
@@ -518,6 +539,7 @@ export interface UseInteractionLayerOptions {
 	anchorRef?: InteractionLayer["anchorRef"];
 	isAvailable?: InteractionLayer["isAvailable"];
 	focusInitial?: InteractionLayer["focusInitial"];
+	coversPage?: boolean;
 	openingLease?: OpeningLease;
 }
 export function useInteractionLayer(options: UseInteractionLayerOptions) {
@@ -543,6 +565,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 			anchorRef: latest.current.anchorRef,
 			isAvailable: () => latest.current.isAvailable?.() ?? true,
 			focusInitial: () => latest.current.focusInitial?.(),
+			coversPage: latest.current.coversPage,
 			openingLease,
 		}, effectOwner.current);
 	}, [controller, id, enabled, kind, rootRef, explicitOwner, inheritedOwner, openingLease]);

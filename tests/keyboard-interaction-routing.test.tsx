@@ -5,7 +5,7 @@ import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
-import { formatBinding } from "../src/core/keyboard.ts";
+import { formatBinding, saveOverrides } from "../src/core/keyboard.ts";
 import { parseHTML } from "linkedom";
 import {
 	InteractionLayersProvider, useInteractionLayers, type InteractionLayersController,
@@ -697,4 +697,47 @@ it("digits reach a visible question from the side panel; Space, arrows and a sid
 	assert.equal(checked(), null);
 	assert.equal((await f.key(get("content"), "2")).defaultPrevented, true);
 	assert.equal(checked(), "1");
+});
+
+it("digits type in a plugin's shadow-root field and a select, and answer past a checkbox, radio or slider", async () => {
+	const f = fixture();
+	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
+		<div data-testid="host" /><input data-testid="checkbox" type="checkbox" /><input data-testid="radio" type="radio" /><input data-testid="range" type="range" /><select data-testid="select" /></>);
+	const checked = () => get("question-dock").querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+	// An open shadow root: the window sees the host as the target, the path holds the field.
+	const field = document.createElement("input");
+	const fromField = { composedPath: () => [field, get("host")] };
+	for (const key of ["2", " ", "ArrowDown"]) {
+		assert.equal((await f.key(get("host"), key, fromField)).defaultPrevented, false, key);
+	}
+	assert.equal(checked(), null, "the field keeps its keys");
+	await f.key(get("select"), "2");
+	assert.equal(checked(), null, "a select keeps digits");
+	for (const [id, digit, row] of [["checkbox", "2", "1"], ["radio", "1", "0"], ["range", "2", "1"]] as const) {
+		await f.key(get(id), digit);
+		assert.equal(checked(), row, id);
+	}
+});
+
+it("a dialog keeps Open Session Structure from the page under it", async () => {
+	const f = fixture();
+	const values = new Map<string, string>();
+	Object.defineProperty(window, "localStorage", { configurable: true, value: {
+		getItem: (name: string) => values.get(name) ?? null, setItem: (name: string, value: string) => values.set(name, value), removeItem: (name: string) => values.delete(name),
+	} });
+	saveOverrides({ "open-session-structure": "mod+alt+u" });
+	await f.render(<><Shortcuts /><div data-testid="dialog"><button data-testid="inside" /></div></>);
+	let opened = 0;
+	const onOpen = () => { opened++; };
+	window.addEventListener("lh:kbd-open-session-structure", onOpen);
+	try {
+		const press = () => f.key(get("inside"), "u", { code: "KeyU", metaKey: true, altKey: true });
+		let close!: () => void;
+		await act(async () => { close = f.addLayer("dialog", "modal", get("dialog")); });
+		await press();
+		assert.equal(opened, 0);
+		await act(async () => close());
+		await press();
+		assert.equal(opened, 1);
+	} finally { window.removeEventListener("lh:kbd-open-session-structure", onOpen); saveOverrides({}); }
 });
