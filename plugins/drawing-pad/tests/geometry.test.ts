@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { ZOOM_STEPS, exportBounds, snapZoom, zoomStep, exportRaster, inkBounds, referenceBounds, viewOrigin, zoomAt } from "../src/geometry.ts";
+import { ZOOM_STEPS, exportBounds, catchZoom, wheelZoom, zoomStep, exportRaster, inkBounds, referenceBounds, viewOrigin, zoomAt } from "../src/geometry.ts";
 import type { Stroke } from "../src/strokes.ts";
 const pen = (x: number, y: number, pressure = .5): Stroke => ({ tool: "pen", points: [{ x, y, pressure }] });
 it("resize changes translation, never world scale; widening reveals both sides", () => {
@@ -76,7 +76,28 @@ it("zoomStep moves to the neighbouring level from any zoom; zoomAt keeps the cur
   assert.ok(Math.abs(camera.pan.x + 300) < 1e-9 && Math.abs(camera.pan.y - 50) < 1e-9, "back to 100% returns to the exact view");
   assert.equal(zoomAt(camera.pan, camera.zoom, .1, cursor).zoom, ZOOM_STEPS[0]);
 });
-it("snapZoom lands a zoom within 2% of a step on it and leaves others alone", () => {
-  assert.equal(snapZoom(.997), 1); assert.equal(snapZoom(1.016), 1); assert.equal(snapZoom(1.23), 1.25); assert.equal(snapZoom(.495), .5);
-  assert.equal(snapZoom(1.05), 1.05); assert.equal(snapZoom(1.37), 1.37);
+it("wheelZoom gives a notched wheel one even click on every platform and follows pixel scrolling and pinches", () => {
+  const click = Math.log(1.1), wheel = (deltaY: number, wheelDeltaY: number, ctrlKey = false, deltaMode = 0) =>
+    wheelZoom({ deltaY, wheelDeltaY, ctrlKey, deltaMode });
+  // Notches: Windows/Linux, a slow macOS click, one with the app zoomed, a line-mode (Firefox) wheel.
+  for (const [deltaY, legacy, mode] of [[-100, 120, 0], [-4.000244, 120, 0], [-3.2, 96, 0], [-3, 0, 1]] as const) {
+    assert.equal(wheel(deltaY, legacy, false, mode), click); assert.equal(wheel(-deltaY, -legacy, false, mode), -click);
+  }
+  // Pixel scrolling (macOS trackpad, including an exact multiple of 120) is proportional.
+  assert.ok(Math.abs(wheel(-40, 120) - .4 * click) < 1e-12); assert.ok(Math.abs(wheel(2, -6) + .02 * click) < 1e-12);
+  // A pinch reports 100 × ln(scale), so it follows the fingers.
+  assert.equal(wheel(-1.5, 120, true), .015); assert.equal(wheel(3, -120, true), -.03);
+  assert.equal(wheel(0, 0), 0);
+});
+it("catchZoom is continuous, stops on 100% and needs a little more pinch to leave it", () => {
+  const click = Math.log(1.1);
+  assert.deepEqual(catchZoom(1.2, .03, 0), { zoom: 1.2 * Math.exp(.03), held: 0 });
+  assert.equal(catchZoom(1.03, -.1, 0).zoom, 1, "passing 100% stops on it");
+  assert.equal(catchZoom(.95, .04, 0).zoom, 1, "so does arriving just short of it");
+  assert.equal(catchZoom(1.1, -click, 0).zoom, 1);
+  let at = catchZoom(1.03, -.04, 0), steps = 0;
+  while (at.zoom === 1) { at = catchZoom(at.zoom, -.01, at.held); steps++; }
+  assert.ok(steps > 1 && steps < 8 && at.zoom < 1, `left after ${steps} small inputs`);
+  assert.equal(catchZoom(1, click, .05).zoom, 1.1, "a wheel click leaves at once");
+  assert.equal(catchZoom(1.9, 1, 0).zoom, 2); assert.equal(catchZoom(.55, -1, 0).zoom, .5);
 });

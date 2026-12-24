@@ -672,62 +672,98 @@ try {
 
   await call("navigate", "zoom", "teaching", question); await open(); await stroke();
   const zoomImage = images(await call("submit", { accept: false }))[0].data, zoomInk = await ink(), unzoomed = await refPosition();
-  const zoomBox = await (await page.$(".drawing-pad-ink")).boundingBox();
-  const zx = zoomBox.x + zoomBox.width / 2, zy = zoomBox.y + zoomBox.height / 2;
-  const zoomBy = async (deltaY, times = 1, ctrl = true) => {
-    await page.mouse.move(zx, zy); if (ctrl) await page.keyboard.down("Control");
-    for (let i = 0; i < times; i++) await page.mouse.wheel({ deltaY });
-    if (ctrl) await page.keyboard.up("Control");
-    await page.evaluate(() => new Promise(requestAnimationFrame));
+  const zoomArea = await (await page.$(".drawing-pad-ink")).boundingBox();
+  const zx = zoomArea.x + zoomArea.width / 2, zy = zoomArea.y + zoomArea.height / 2;
+  const nextFrame = () => page.evaluate(() => new Promise(requestAnimationFrame));
+  const wheel = async (init, times = 1) => {
+    await page.evaluate((init, times, x, y) => {
+      const viewport = document.querySelector(".drawing-pad-viewport");
+      for (let i = 0; i < times; i++) viewport.dispatchEvent(new WheelEvent("wheel", { clientX: x, clientY: y, bubbles: true, cancelable: true, ...init }));
+    }, init, times, zx, zy);
+    await nextFrame();
   };
   const zoomedAround = zoom => [zx - (zx - unzoomed[0]) * zoom, zy - (zy - unzoomed[1]) * zoom, unzoomed[2] * zoom, unzoomed[3] * zoom];
   const near = (actual, expected) => assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) < .05), `${actual} is not within .05px of ${expected}`);
-  await zoomBy(-100); near(await refPosition(), zoomedAround(1.1));
-  await zoomBy(-10); near(await refPosition(), zoomedAround(1.1 * Math.exp(.1)));
-  await zoomBy(10); near(await refPosition(), zoomedAround(1.1));
-  await zoomBy(-100); near(await refPosition(), zoomedAround(1.25));
-  await zoomBy(-100, 8); near(await refPosition(), zoomedAround(2)); assert.ok(await ink() > zoomInk);
+  const level = () => run(() => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent);
+  const zoomButton = async label => {
+    await page.evaluate(label => [...document.querySelectorAll(".drawing-pad-zoom button")]
+      .find(button => (button.getAttribute("aria-label") ?? button.textContent) === label).click(), label);
+    await nextFrame();
+  };
+  const zoomDisabled = () => run(() => [...document.querySelectorAll(".drawing-pad-zoom button")].map(button => button.disabled));
+  assert.equal(await level(), "100%");
+  await page.mouse.move(zx, zy); await page.mouse.wheel({ deltaY: -100 }); await nextFrame();
+  near(await refPosition(), zoomedAround(1.1)); assert.equal(await level(), "110%");
+  await wheel({ deltaY: -4, wheelDeltaY: 120 }); near(await refPosition(), zoomedAround(1.21));
+  await wheel({ deltaY: 4, wheelDeltaY: -120 }, 2); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: -10, ctrlKey: true }); near(await refPosition(), zoomedAround(Math.exp(.1)));
+  await wheel({ deltaY: 13, ctrlKey: true }); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: 1, ctrlKey: true }, 3); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: 6, ctrlKey: true }); near(await refPosition(), zoomedAround(Math.exp(-.06)));
+  await zoomButton("94%"); near(await refPosition(), unzoomed); assert.equal(await level(), "100%");
+  await wheel({ deltaY: -100 }, 20); near(await refPosition(), zoomedAround(2)); assert.ok(await ink() > zoomInk);
+  assert.deepEqual(await zoomDisabled(), [false, false, true]);
   assert.equal(images(await call("submit", { accept: false }))[0].data, zoomImage);
-  await zoomBy(100, 5); assert.deepEqual(await refPosition(), unzoomed);
-  await zoomBy(-1); near(await refPosition(), zoomedAround(Math.exp(.01)));
-  await new Promise(resolve => setTimeout(resolve, 300)); assert.deepEqual(await refPosition(), unzoomed, "a paused pinch just off 100% lands on it");
-  await zoomBy(100, 9); near(await refPosition(), zoomedAround(.5));
-  await zoomBy(-100, 1, false); near(await refPosition(), zoomedAround(.5));
-  const lineWheel = deltaY => page.evaluate((deltaY, x, y) => {
-    document.querySelector(".drawing-pad-viewport").dispatchEvent(new WheelEvent("wheel",
-      { deltaY, deltaMode: WheelEvent.DOM_DELTA_LINE, ctrlKey: true, clientX: x, clientY: y, bubbles: true, cancelable: true }));
-    return new Promise(requestAnimationFrame);
-  }, deltaY, zx, zy);
-  await lineWheel(-3); near(await refPosition(), zoomedAround(.67));
-  await lineWheel(3); near(await refPosition(), zoomedAround(.5));
-  await lineWheel(-3); await lineWheel(0); near(await refPosition(), zoomedAround(.67));
-  await lineWheel(3);
+  await zoomButton("Zoom out"); near(await refPosition(), zoomedAround(1.75));
+  for (let i = 0; i < 9; i++) await zoomButton("Zoom out");
+  near(await refPosition(), zoomedAround(.5)); assert.deepEqual(await zoomDisabled(), [true, false, false]);
+  assert.equal(await run(() => document.activeElement?.className), "drawing-pad-viewport", "a zoom button that disables itself hands focus to the sheet");
+  await zoomButton("Zoom in"); near(await refPosition(), zoomedAround(.67));
+  await zoomButton("Zoom out");
   assert.equal(images(await call("submit", { accept: false }))[0].data, zoomImage);
-  group("Ctrl+wheel steps 50%-200% around the cursor, back to exactly 100%; a line-mode (Firefox) notch steps too; pinch deltas zoom smoothly and settle onto a nearby step; plain wheel does not zoom; export ignores zoom");
+  group("plain scroll zooms 50%-200% around the cursor, one even click per wheel notch; pinch follows the fingers and catches on 100%; the buttons step; export ignores zoom");
   const alphaAt = (x, y) => page.evaluate((x, y) => {
     const canvas = document.querySelector(".drawing-pad-ink"), r = canvas.getBoundingClientRect();
     return canvas.getContext("2d").getImageData(Math.round(x - r.x), Math.round(y - r.y), 1, 1).data[3];
   }, x, y);
   await page.mouse.click(zx, zy); await page.mouse.click(zx + 40, zy);
-  await zoomBy(-100, 10); assert.ok(await alphaAt(zx, zy) > 0); assert.ok(await alphaAt(zx + 160, zy) > 0);
+  await wheel({ deltaY: -100 }, 20); assert.ok(await alphaAt(zx, zy) > 0); assert.ok(await alphaAt(zx + 160, zy) > 0);
   assert.equal(await alphaAt(zx + 40, zy), 0);
-  await close(); await open(); near(await refPosition(), zoomedAround(2));
-  await zoomBy(100, 5); near(await refPosition(), unzoomed);
-  assert.equal(await run(() => document.querySelector(".drawing-pad-zoom").textContent), "100%");
-  await page.waitForFunction(() => document.querySelector(".drawing-pad-zoom").hidden, { timeout: 3000 });
-  await zoomBy(-100); await call("navigate", "zoom-reset", "teaching", question); await open(); assert.deepEqual(await refPosition(), unzoomed);
-  group("pointer input maps through zoom; zoom survives close/remount; zoom label shows then hides; new sheet resets");
+  await close(); await open(); near(await refPosition(), zoomedAround(2)); assert.equal(await level(), "200%");
+  await call("navigate", "zoom-reset", "teaching", question); await open(); assert.deepEqual(await refPosition(), unzoomed);
+  assert.equal(await level(), "100%");
+  group("pointer input maps through zoom; zoom survives close/remount; a new sheet resets it");
 
-  await call("navigate", "zoom-gestures", "teaching", question); await open();
-  const zoomLabelHidden = () => run(() => document.querySelector(".drawing-pad-zoom").hidden);
-  await zoomBy(-1); const pinched = await refPosition(); await page.mouse.down();
-  await new Promise(resolve => setTimeout(resolve, 300));
-  assert.deepEqual(await refPosition(), pinched, "a stroke begun before a pinch settles keeps its view"); await page.mouse.up();
-  await call("navigate", "zoom-label", "teaching", question); await open(); const blank = await refPosition();
-  await zoomBy(-100); await page.waitForFunction(() => document.querySelector(".drawing-pad-zoom").hidden, { timeout: 3000 });
-  await close(); await open(); assert.deepEqual(await refPosition(), blank, "reopening an untouched sheet starts a new one at 100%");
-  await button("Hand"); await panBy(40, 0); assert.equal(await zoomLabelHidden(), true, "a pan shows no zoom label");
-  group("a pinch never snaps under an active stroke; only a zoom change shows the label, not a pan after a new sheet reset zoom");
+  await call("navigate", "box-zoom", "teaching", question); await open(); await stroke();
+  const boxImage = images(await call("submit", { accept: false }))[0].data, fitted = await refPosition();
+  const area = await (await page.$(".drawing-pad-ink")).boundingBox();
+  const middle = [area.x + area.width / 2, area.y + area.height / 2];
+  // A box .625 of the view wide and half as tall: its width is the tighter side, so it fits at 160%.
+  const from = [area.x + area.width * .1375, area.y + area.height * .3], size = [area.width * .625, area.height * .5];
+  const centre = [from[0] + size[0] / 2, from[1] + size[1] / 2];
+  const about = (position, [x, y], factor, [toX, toY] = [x, y]) =>
+    [toX + (position[0] - x) * factor, toY + (position[1] - y) * factor, position[2] * factor, position[3] * factor];
+  const drawnBox = () => run(() => {
+    const box = document.querySelector(".drawing-pad-box"); if (box.hidden) return null;
+    const r = box.getBoundingClientRect(); return [r.width, r.height];
+  });
+  await button("Box zoom"); assert.equal(await selectedTool(), "Box zoom");
+  await button("Box zoom"); assert.equal(await selectedTool(), "Pen", "choosing Box zoom again returns the tool before it");
+  await button("Eraser"); await button("Box zoom");
+  await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(from[0] + size[0], from[1] + size[1], { steps: 4 });
+  near(await drawnBox(), size); await page.mouse.up(); await nextFrame();
+  const boxed = await refPosition(); near(boxed, about(fitted, centre, 1.6, middle));
+  assert.equal(await drawnBox(), null); assert.equal(await selectedTool(), "Eraser"); assert.equal(await level(), "160%");
+  const tap = [middle[0] - 120, middle[1] + 60];
+  await button("Box zoom"); await page.mouse.click(...tap); await nextFrame();
+  near(await refPosition(), about(boxed, tap, 1.75 / 1.6)); assert.equal(await selectedTool(), "Eraser");
+  await zoomButton("175%"); await button("Pen");
+  const reset = await refPosition();
+  await button("Box zoom");
+  await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move(from[0] + 100, from[1] + 80);
+  await run(() => document.querySelector(".drawing-pad-ink").dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1, pointerType: "mouse", bubbles: true })));
+  await page.mouse.up(); await nextFrame();
+  near(await refPosition(), reset); assert.equal(await drawnBox(), null); assert.equal(await selectedTool(), "Box zoom");
+  const boxPen = await page.createCDPSession();
+  const penSend = (type, [x, y], extra) => boxPen.send("Input.dispatchMouseEvent", { type, x, y, pointerType: "pen", ...extra });
+  await penSend("mousePressed", from, { button: "left", buttons: 1, force: .8 });
+  await penSend("mouseMoved", [from[0] + size[0], from[1] + size[1]], { buttons: 1, force: .8 });
+  await penSend("mouseReleased", [from[0] + size[0], from[1] + size[1]], { button: "left", force: 0 });
+  await boxPen.detach(); await nextFrame();
+  near(await refPosition(), about(reset, centre, 1.6, middle)); assert.equal(await selectedTool(), "Pen");
+  assert.equal(images(await call("submit", { accept: false }))[0].data, boxImage, "boxes draw no ink");
+  await run(() => document.querySelector(".drawing-pad-viewport").focus());
+  group("box zoom fits the drawn box without stretching and returns the previous tool; a tap steps in; a cancelled box does nothing; a pen works");
 
   await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 });
   await call("navigate", "retina-world", "teaching", question); await open();

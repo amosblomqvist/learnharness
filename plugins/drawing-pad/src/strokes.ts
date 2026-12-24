@@ -3,7 +3,7 @@
 export interface Point { x: number; y: number; pressure: number }
 /** A "clear" entry has no points: it hides everything before it, and Undo removes it. */
 export interface Stroke { tool: "pen" | "eraser" | "clear"; points: Point[] }
-export type Tool = "pen" | "eraser" | "hand";
+export type Tool = "pen" | "eraser" | "hand" | "zoom";
 /** True when the history's newest entry is a Clear. */
 export function endsInClear(history: readonly Stroke[]): boolean { return history.at(-1)?.tool === "clear"; }
 

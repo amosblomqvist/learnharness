@@ -58,19 +58,23 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   switching tools, drawing/erasing, or adding an Undo entry. Pointer capture keeps
   panning/release working outside the canvas. Stylus-eraser behavior is unchanged.
   No Redo.
-- **Ctrl+wheel** zooms the camera around the cursor, from 50% to 200%. A mouse-wheel
-  notch moves one step (50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200%), always
-  passing through exactly 100%. A trackpad pinch zooms smoothly and, when it pauses
-  within 2% of a step, settles onto it. A small label shows the level while it
-  changes. Plain wheel does not zoom, and wheel input is ignored during a stroke or pan.
-  Cmd/Ctrl+0, + and - remain the app's own zoom; the pad has no zoom shortcut.
-  Strokes keep their width in drawing coordinates, so they look thicker zoomed in,
-  and export ignores zoom. The 200% cap keeps ink written while zoomed in large
-  enough to stay readable in the exported image.
+- **Scrolling** over the sheet, or a trackpad pinch, zooms continuously around the
+  cursor, from 50% to 200%. A mouse-wheel click is about 10%. Zoom catches gently
+  on 100%: it stops there on the way past, and a little more pinch or trackpad
+  scrolling is needed to leave.
+- **− 100% +** at the bottom right steps through 50, 67, 75, 80, 90, 100, 110, 125,
+  150, 175 and 200% around the middle of the view. The percentage resets to 100%.
+- **Box zoom** is a one-shot tool: drag a box with the mouse or pen and the view
+  fits it without stretching, as far as 200% allows; tap to zoom one step in at that
+  point. Either way the previous tool returns. Choosing Box zoom again cancels it.
+- Zooming is ignored during a stroke, pan or box. There is no zoom shortcut yet;
+  Cmd/Ctrl+0, + and - remain the app's own zoom. Strokes keep their width in drawing
+  coordinates, so they look thicker zoomed in, and export ignores zoom. The 200% cap
+  keeps ink written while zoomed in large enough to stay readable in the exported image.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
-  Pen, Eraser, Hand, and Undo are icon-only controls with accessible names and tooltips;
-  Clear remains text. Controls form a compact top-left floating cluster, not a reserved
+  Pen, Eraser, Hand, Box zoom, Undo, and the zoom buttons are icon-only controls with
+  accessible names and tooltips; Clear and the percentage remain text. Controls form a compact top-left floating cluster, not a reserved
   toolbar row: the canvas fills the surface, and transparent gaps/padding pass pointer
   input through. Actual controls remain clickable above the ink. A held stylus eraser
   button temporarily selects Eraser while using Pen/Eraser; Hand gestures pan rather
@@ -258,7 +262,7 @@ The fixture uses actual host Markdown/math/Mermaid and action/shortcut/Keyboard
 components. Surface shells, preference fields, submission acceptance and event
 transport remain adapters, not an installed app. It inspects canvas pixels and
 composite PNGs, export limits, camera-independent geometry, practice image suppression,
-remount/cancellation cleanup, fonts, shortcuts, zoom and right-drag/pen gestures. `--built`
+remount/cancellation cleanup, fonts, shortcuts, zoom, box zoom and right-drag/pen gestures. `--built`
 loads `dist/main.js`; source-mode tests do not regenerate the bundle.
 
 Use disposable data and loopback fixtures, not real learning profiles or paid providers.

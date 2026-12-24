@@ -10,31 +10,51 @@ export function exportRaster(bounds: Bounds, pixelRatio: number, imageScale: num
   return { width: Math.max(1, Math.min(2000, Math.round(bounds.width * scale))),
     height: Math.max(1, Math.min(2000, Math.round(bounds.height * scale))) };
 }
-/** Where world (0, 0) sits on screen; a point lands at origin + zoom * world. A
- * sheet opened for a question anchors the origin 24px above the bottom edge; other
- * blank sheets center it. Neither depends on the question's size, so ink never
- * moves when its picture arrives. */
+/** A camera translation; zoom scales around it. World (0, 0) is shown here and a
+ * point lands at origin + zoom * world. A sheet opened for a question anchors the
+ * origin 24px above the bottom edge; other blank sheets center it. Neither depends
+ * on the question's size, so ink never moves when its picture arrives. */
 export function viewOrigin(width: number, height: number, pan: Offset, anchored = false): Offset {
   return { x: width / 2 + pan.x, y: (anchored ? height - 24 : height / 2) + pan.y };
 }
-/** Camera zoom levels, one per wheel notch, always passing through 100%.
- * Capping zoom-in keeps ink written while zoomed in large enough in world
- * units to stay readable in the exported image. */
+/** The levels the zoom buttons step through. The ends are the camera's limits:
+ * capping zoom-in keeps ink written while zoomed in large enough in world units
+ * to stay readable in the exported image. */
 export const ZOOM_STEPS = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2] as const;
+const clampZoom = (zoom: number) => Math.min(ZOOM_STEPS.at(-1)!, Math.max(ZOOM_STEPS[0], zoom));
 /** The next zoom step in (direction < 0) or out from any zoom, stepped or not. */
 export function zoomStep(zoom: number, direction: number): number {
   return direction < 0 ? ZOOM_STEPS.find(step => step > zoom + 1e-6) ?? ZOOM_STEPS.at(-1)!
     : ZOOM_STEPS.findLast(step => step < zoom - 1e-6) ?? ZOOM_STEPS[0];
 }
-/** A zoom within 2% of a step, snapped onto it; any other zoom unchanged. */
-export function snapZoom(zoom: number): number {
-  return ZOOM_STEPS.find(step => Math.abs(zoom / step - 1) < .02) ?? zoom;
+/** One wheel click, as a natural-log change of zoom (about 10%). */
+const CLICK = Math.log(1.1);
+/** What one wheel event asks for, as a natural-log change of zoom. */
+export function wheelZoom(event: { deltaY: number; deltaMode: number; ctrlKey: boolean; wheelDeltaY?: number }): number {
+  const { deltaY, deltaMode, ctrlKey, wheelDeltaY = 0 } = event;
+  if (!deltaY) return 0;
+  // A trackpad pinch arrives as Ctrl+wheel with deltaY = -100 × ln(finger scale).
+  if (ctrlKey && !deltaMode && Math.abs(deltaY) < 50) return -deltaY / 100;
+  // A notched wheel gives one even click however far the platform says it went
+  // (macOS reports a slow click as about 4 pixels). Chromium reports pixel
+  // scrolling with wheelDeltaY = -3 × deltaY; notches break that ratio and are large.
+  const notch = deltaMode !== 0 || (Math.abs(wheelDeltaY) >= 50 && Math.abs(wheelDeltaY + 3 * deltaY) > 3);
+  return notch ? -Math.sign(deltaY) * CLICK : -deltaY / 100 * CLICK;
 }
-/** Zoom to `target` (clamped to the step range), keeping the world point under
+const CATCH = .05, NEAR = .02;
+/** Continuous zoom with a gentle catch at 100%: a change that reaches or passes it
+ * stops on it, and the next little pinch or scroll input is used up (`held`)
+ * before the zoom moves again. A wheel click is larger and leaves at once. */
+export function catchZoom(zoom: number, change: number, held: number): { zoom: number; held: number } {
+  if (zoom === 1 && Math.abs(change) < held) return { zoom, held: held - Math.abs(change) };
+  const next = clampZoom(zoom * Math.exp(change)), from = Math.log(zoom), to = Math.log(next);
+  const arrives = zoom !== 1 && (from * to <= 0 || (Math.abs(to) < NEAR && Math.abs(from) >= NEAR));
+  return arrives ? { zoom: 1, held: CATCH } : { zoom: next, held: 0 };
+}
+/** Zoom to `target` (clamped to the limits), keeping the world point under
  * `cursor` (screen position relative to the unpanned viewOrigin) fixed. */
 export function zoomAt(pan: Offset, zoom: number, target: number, cursor: Offset): { pan: Offset; zoom: number } {
-  const next = Math.min(ZOOM_STEPS.at(-1)!, Math.max(ZOOM_STEPS[0], target));
-  const ratio = next / zoom;
+  const next = clampZoom(target), ratio = next / zoom;
   return { zoom: next, pan: { x: cursor.x - (cursor.x - pan.x) * ratio, y: cursor.y - (cursor.y - pan.y) * ratio } };
 }
 /** A reference sits centered on top of the world origin. */

@@ -1,9 +1,9 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
-import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
+import { PEN, ERASER, HAND, UNDO, ZOOM_BOX, MINUS, PLUS } from "./icons.ts";
 import { referenceFor, mountReference, questionOccurrence } from "./reference.ts";
-import { referenceBounds, snapZoom, viewOrigin, zoomAt, zoomStep, type Offset } from "./geometry.ts";
+import { catchZoom, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
 import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
 import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
@@ -31,12 +31,18 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const canvas = document.createElement("canvas"); canvas.className = "drawing-pad-ink";
   canvas.setAttribute("aria-label", "Draw with a mouse or pen; pan with Hand or a right mouse drag");
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
-  const zoomLabel = document.createElement("div"); zoomLabel.className = "drawing-pad-zoom"; zoomLabel.hidden = true;
-  paper.append(background, canvas); viewport.append(paper, status, zoomLabel); root.append(toolbar, viewport); container.append(root);
+  const zoomBox = document.createElement("div"); zoomBox.className = "drawing-pad-box"; zoomBox.hidden = true;
+  const zoomControls = document.createElement("div"); zoomControls.className = "drawing-pad-zoom";
+  zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", "Zoom");
+  paper.append(background, canvas, zoomBox); viewport.append(paper, status); root.append(toolbar, viewport, zoomControls); container.append(root);
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
   let disposed = false, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
   let panDrag: { x: number; y: number; pan: SessionSheet["pan"]; rightButton: boolean } | undefined;
+  /** The box being drawn with Box zoom, in client coordinates. */
+  let boxDrag: { x0: number; y0: number; x1: number; y1: number } | undefined;
+  /** Input still to use up before a zoom caught at 100% moves again. */
+  let held = 0;
   let preparation: AbortController | undefined;
   /** Only a mount that found no sheet makes one, from the input it was opened with. */
   let opening = !state.draft;
@@ -62,15 +68,16 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     pixelsWide: number; pixelsHigh: number; visible: readonly Stroke[] } | undefined;
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
-  const toolButton = (label: string, onClick: () => void, icon?: string) => {
-    const target = document.createElement("span"); target.dataset.tool = label; toolbar.append(target);
-    const handle = ctx.ui.mountButton(target, { label, title: label, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
+  const toolButton = (label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title = label) => {
+    const target = document.createElement("span"); target.dataset.tool = label; parent.append(target);
+    const handle = ctx.ui.mountButton(target, { label, title, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
     buttons.push(handle); return handle;
   };
   const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
   const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
   const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
+  const boxZoom = toolButton("Box zoom", () => toggleBoxZoom(), ZOOM_BOX);
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
   const editable = () => !disposed && !signal.aborted && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
@@ -84,10 +91,21 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
   const togglePenEraser = () => { if (editable()) sheets.setTool(state, state.tool === "pen" ? "eraser" : "pen"); };
   const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
-  let zoomTimer: ReturnType<typeof setTimeout> | undefined;
-  const showZoom = () => {
-    zoomLabel.textContent = `${Math.round(state.zoom * 100)}%`; zoomLabel.hidden = false;
-    clearTimeout(zoomTimer); zoomTimer = setTimeout(() => { zoomLabel.hidden = true; }, 1000);
+  const toggleBoxZoom = () => { if (editable()) sheets.toggleBoxZoom(state); };
+  /** A client position relative to the unpanned origin, which zoomAt works in. */
+  const fromOrigin = (clientX: number, clientY: number): Offset => {
+    const rect = canvas.getBoundingClientRect(), base = viewOrigin(rect.width, rect.height, { x: 0, y: 0 }, state.draft!.anchored);
+    return { x: clientX - rect.left - base.x, y: clientY - rect.top - base.y };
+  };
+  const zoomTo = (target: number, cursor: Offset) => {
+    const next = zoomAt(state.pan, state.zoom, target, cursor);
+    if (next.zoom !== state.zoom) sheets.setCamera(state, next.pan, next.zoom);
+  };
+  /** The buttons zoom around the middle of the view. */
+  const zoomFromMiddle = (target: () => number) => () => {
+    if (!editable()) return;
+    const rect = canvas.getBoundingClientRect();
+    held = 0; zoomTo(target(), fromOrigin(rect.left + rect.width / 2, rect.top + rect.height / 2));
   };
   // Undo disables itself once the history is empty and Clear right after a
   // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
@@ -97,6 +115,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   // The label names what pressing it does, so the current state needs no other cue.
   const questionLabel = () => sheets.showQuestion ? "Hide question" : "Show question";
   const question = toolButton(questionLabel(), () => toggleQuestion());
+  const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
+  const zoomOut = toolButton("Zoom out", refocus(zoomFromMiddle(() => zoomStep(state.zoom, 1)), () => zoomLimit(1)), MINUS, zoomControls);
+  const zoomLevel = toolButton("100%", zoomFromMiddle(() => 1), undefined, zoomControls, "Reset zoom to 100%");
+  const zoomIn = toolButton("Zoom in", refocus(zoomFromMiddle(() => zoomStep(state.zoom, -1)), () => zoomLimit(-1)), PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
     props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
@@ -104,17 +126,26 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (last && last.variant === props.variant && last.disabled === props.disabled && last.label === props.label) return;
     sent.set(handle, { ...last, ...props }); handle.update(props);
   };
+  const renderZoom = () => {
+    if (disposed) return;
+    zoomControls.hidden = !state.draft;
+    setButton(zoomOut, { disabled: zoomLimit(1) });
+    setButton(zoomLevel, { label: `${Math.round(state.zoom * 100)}%`, disabled: !state.draft });
+    setButton(zoomIn, { disabled: zoomLimit(-1) });
+  };
   const renderChrome = () => {
     if (disposed) return;
     const draft = state.draft;
-    toolbar.setAttribute("aria-label", `Drawing tools. ${state.tool === "pen" ? "Pen" : state.tool === "eraser" ? "Eraser" : "Hand"} selected.`);
+    toolbar.setAttribute("aria-label", `Drawing tools. ${{ pen: "Pen", eraser: "Eraser", hand: "Hand", zoom: "Box zoom" }[state.tool]} selected.`);
     setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: !draft });
     setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: !draft });
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: !draft });
+    setButton(boxZoom, { variant: state.tool === "zoom" ? "secondary" : "outline", disabled: !draft });
+    renderZoom();
     setButton(undo, { disabled: !canUndo() });
     setButton(clear, { disabled: !canClear() });
     setButton(question, { label: questionLabel(), title: questionLabel() });
-    canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
+    canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : state.tool === "zoom" ? "zoom-in" : "default";
     const error = (!draft || questionMissing()) && failed?.key === renderKey() ? failed.message : undefined;
     status.hidden = draft ? !questionMissing() : !opening;
     status.setAttribute("role", error ? "alert" : "status");
@@ -209,7 +240,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const flush = () => {
     const stroke = active, id = activeDraftId;
-    active = undefined; activeDraftId = undefined; panDrag = undefined;
+    active = undefined; activeDraftId = undefined; panDrag = undefined; boxDrag = undefined; zoomBox.hidden = true;
     const draft = state.draft;
     if (stroke && draft && draft.id === id) commitHistory([...draft.strokes, stroke]);
     // A discarded live stroke is still on the canvas: the next sync repaints.
@@ -217,7 +248,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     livePainted = undefined;
   };
   const start = (event: PointerEvent) => {
-    if (!state.draft || state.tool === "hand") return;
+    if (!state.draft || state.tool === "hand" || state.tool === "zoom") return;
     applyScheduledInk(); syncInk();
     activeDraftId = state.draft.id;
     active = { tool: (event.buttons & 32) !== 0 ? "eraser" : state.tool, points: [point(event)] };
@@ -227,6 +258,27 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     }
     else if (active.tool === "eraser") syncInk();
     renderChrome();
+  };
+  const drawBox = (event: PointerEvent) => {
+    const rect = canvas.getBoundingClientRect(), box = boxDrag!;
+    box.x1 = Math.min(rect.right, Math.max(rect.left, event.clientX)); box.y1 = Math.min(rect.bottom, Math.max(rect.top, event.clientY));
+    zoomBox.style.left = `${Math.min(box.x0, box.x1) - rect.left}px`; zoomBox.style.top = `${Math.min(box.y0, box.y1) - rect.top}px`;
+    zoomBox.style.width = `${Math.abs(box.x1 - box.x0)}px`; zoomBox.style.height = `${Math.abs(box.y1 - box.y0)}px`;
+    zoomBox.hidden = false;
+  };
+  /** Fill the view with the box without stretching it, as far as the zoom limit
+   * allows; a tap zooms one step in where it landed. */
+  const zoomToBox = ({ x0, y0, x1, y1 }: NonNullable<typeof boxDrag>) => {
+    if (!state.draft) return;
+    const rect = canvas.getBoundingClientRect(), width = Math.abs(x1 - x0), height = Math.abs(y1 - y0);
+    const x = (x0 + x1) / 2, y = (y0 + y1) / 2, cursor = fromOrigin(x, y);
+    held = 0;
+    if (width < 8 && height < 8) zoomTo(zoomStep(state.zoom, -1), cursor);
+    else {
+      const next = zoomAt(state.pan, state.zoom, state.zoom * Math.min(rect.width / width, rect.height / height), cursor);
+      sheets.setCamera(state, { x: next.pan.x + rect.left + rect.width / 2 - x, y: next.pan.y + rect.top + rect.height / 2 - y }, next.zoom);
+    }
+    sheets.toggleBoxZoom(state);
   };
   const down = (event: PointerEvent) => {
     const rightButton = event.pointerType === "mouse" && event.button === 2;
@@ -241,6 +293,9 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (rightButton || state.tool === "hand") {
       panDrag = { x: event.clientX, y: event.clientY, pan: state.pan, rightButton }; render();
     }
+    else if (state.tool === "zoom") {
+      boxDrag = { x0: event.clientX, y0: event.clientY, x1: event.clientX, y1: event.clientY }; renderChrome();
+    }
     else if (event.pointerType !== "pen" || event.pressure > 0) { measure(); start(event); }
     else renderChrome();
   };
@@ -254,7 +309,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         { x: panDrag.pan.x + event.clientX - panDrag.x, y: panDrag.pan.y + event.clientY - panDrag.y });
       return;
     }
-    if (state.tool === "hand") return;
+    if (boxDrag) { if (event.pointerType !== "pen" || event.pressure > 0) drawBox(event); return; }
+    if (state.tool === "hand" || state.tool === "zoom") return;
     const coalesced = event.getCoalescedEvents?.() ?? [];
     for (const sample of coalesced.length ? coalesced : [event]) {
       if (sample.pointerType === "pen" && sample.pressure <= 0) { flush(); continue; }
@@ -278,10 +334,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       if (active.tool === "pen" && active === livePainted && state.draft) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
       active.points.push(next);
     }
+    if (boxDrag && event.type === "pointerup" && event.pointerType !== "pen") drawBox(event);
+    // A cancelled box zooms nothing.
+    const box = event.type === "pointerup" ? boxDrag : undefined;
     flush(); pointerId = undefined;
     toolbar.removeAttribute("data-undo-gesture-lock");
     toolbar.removeAttribute("data-clear-gesture-lock");
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+    if (box) zoomToBox(box);
     applyScheduledInk(); renderChrome(); syncInk();
   };
   // Context restoration resets both pixels and drawing state without changing
@@ -293,29 +353,19 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   canvas.addEventListener("pointermove", move, { signal });
   for (const name of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(name, finish, { signal });
   canvas.addEventListener("contextmenu", event => event.preventDefault(), { signal });
-  const zoomTo = (target: number, cursor: Offset) => {
-    const next = zoomAt(state.pan, state.zoom, target, cursor);
-    if (next.zoom !== state.zoom) { sheets.setCamera(state, next.pan, next.zoom); showZoom(); }
-  };
-  let snapTimer: ReturnType<typeof setTimeout> | undefined;
   viewport.addEventListener("wheel", event => {
     event.preventDefault();
-    // Ctrl+wheel, which is also how a trackpad pinch arrives, zooms around the cursor.
-    if (!event.ctrlKey || pointerId !== undefined || !state.draft) return;
-    const rect = canvas.getBoundingClientRect(), base = viewOrigin(rect.width, rect.height, { x: 0, y: 0 }, state.draft.anchored);
-    const cursor = { x: event.clientX - rect.left - base.x, y: event.clientY - rect.top - base.y };
-    clearTimeout(snapTimer);
-    // A mouse notch moves one step: |deltaY| >= 50 pixels, or any line/page delta (Firefox).
-    if (event.deltaMode !== 0 || Math.abs(event.deltaY) >= 50) { if (event.deltaY) zoomTo(zoomStep(state.zoom, event.deltaY), cursor); return; }
-    // A pinch's small deltas zoom smoothly; when it pauses, a zoom just off a step lands on it.
-    zoomTo(state.zoom * Math.exp(-event.deltaY / 100), cursor);
-    snapTimer = setTimeout(() => { if (editable()) zoomTo(snapZoom(state.zoom), cursor); }, 150);
+    if (!editable()) return;
+    const change = wheelZoom(event as WheelEvent & { wheelDeltaY?: number });
+    if (!change) return;
+    const next = catchZoom(state.zoom, change, held); held = next.held;
+    zoomTo(next.zoom, fromOrigin(event.clientX, event.clientY));
   }, { signal, passive: false });
   const changed = (reason: PublishReason) => {
     if (disposed) return;
     if (reason === "tool") { applyScheduledInk(); renderChrome(); syncInk(); }
     // Reference image and ink move together, in the same frame.
-    else if (reason === "camera") { geometry = undefined; scheduleInk(); }
+    else if (reason === "camera") { geometry = undefined; renderZoom(); scheduleInk(); }
     else if (reason === "ink") { applyScheduledInk(); renderChrome(); syncInk(); }
     else {
       // Turning the question off and on again retries a failed render.
@@ -381,7 +431,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const resize = new ResizeObserver(() => { render(); prepare(); }); resize.observe(viewport);
   const dispose = () => {
     if (disposed) return;
-    disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk(); clearTimeout(zoomTimer); clearTimeout(snapTimer);
+    disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
     unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
