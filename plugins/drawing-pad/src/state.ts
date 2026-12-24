@@ -1,3 +1,5 @@
+import type { PluginSubmissionOccurrence } from "learnharness-plugin-api";
+import { occurrenceIdentity } from "./poses.ts";
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
 import type { Reference } from "./reference.ts";
 import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
@@ -13,7 +15,7 @@ export interface Draft {
   /** Original learner-visible content and the palette used for this raster. */
   reference?: Reference;
   /** Which question `reference` shows. */
-  question?: string;
+  question?: PluginSubmissionOccurrence;
   /** Opened for a question: fixes the camera anchor for the sheet's lifetime. */
   anchored: boolean;
   palette?: string;
@@ -148,16 +150,18 @@ export class Sheets {
   }
   /** `answering` is the question or problem being submitted; another one's picture is
    * left out. A plain message has none: in teaching any question still on the sheet
-   * is then out of date, while a practice problem stays the subject of follow-ups. */
-  capture(state: SessionSheet, answering?: string): Capture | undefined {
+   * is then out of date, while a practice problem stays the subject of follow-ups.
+   * `messages` is the session history, which tells occurrences apart. */
+  capture(state: SessionSheet, answering?: PluginSubmissionOccurrence, messages: readonly unknown[] = []): Capture | undefined {
     const draft = state.draft;
     if (!draft) return undefined;
     const signature = this.signature(state);
     return { session: state, draft, color: draft.color, imageScale: this.imageScale, signature,
       sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature),
-      includeQuestion: this.showQuestion && (answering ? draft.question === answering : state.kind === "practice") };
+      includeQuestion: this.showQuestion && (answering ? !!draft.question &&
+        occurrenceIdentity(messages, draft.question) === occurrenceIdentity(messages, answering) : state.kind === "practice") };
   }
-  accepted(captured: Capture, answering?: string): void {
+  accepted(captured: Capture, answering?: PluginSubmissionOccurrence): void {
     const state = captured.session;
     if (state.draft?.id !== captured.draft.id) return; // A new problem/sheet supersedes this acceptance.
     if (state.kind === "practice") {

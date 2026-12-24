@@ -9,6 +9,22 @@ function object(value: unknown): Record<string, unknown> | undefined {
 export function occurrenceKey(occurrence: PluginSubmissionOccurrence): string {
   return JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId, occurrence.toolName]);
 }
+/** Which question or problem an occurrence is, within its session history. A live
+ * message's local `c_` id is replaced by its saved id, so the tool call id is the
+ * identity, qualified by position only where saved history reuses that id. This is
+ * the host's nativeSubmissionDraftKey rule. */
+export function occurrenceIdentity(messages: History, occurrence: PluginSubmissionOccurrence): string {
+  let uses = 0;
+  for (const value of messages) {
+    const message = object(value);
+    if (!message || message.role !== "assistant" || typeof message.id !== "string" || message.id.startsWith("c_") || !Array.isArray(message.content)) continue;
+    for (const part of message.content as unknown[]) {
+      const call = object(part);
+      if (call?.type === "toolCall" && call.id === occurrence.toolCallId) uses++;
+    }
+  }
+  return uses > 1 ? JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId]) : occurrence.toolCallId;
+}
 /** Observe pose ACKNOWLEDGMENTS only, never infer active input, shuffle options,
  * read solutions, or interpret conclude/dismissal/model prose. Custom identities
  * come from host-persisted details.pluginProblem, not arbitrary custom tool names. */

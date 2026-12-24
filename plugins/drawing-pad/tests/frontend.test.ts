@@ -156,7 +156,7 @@ const refreshBundle = await build({ stdin: { contents: `export {activate} from $
   resolveDir: project, loader: "ts" }, bundle: true, write: false, platform: "node", format: "esm",
   plugins: [{ name: "controlled-mount-and-export", setup(builder) {
     builder.onLoad({ filter: /\/src\/capture\.ts$/ }, () => ({ loader: "js", contents: `
-      export const exportSheet=async()=>({type:'image',mimeType:'image/png',data:'controlled-png'});
+      export const exportSheet=async captured=>{globalThis.__drawingRefreshProbe.captured=captured;return {type:'image',mimeType:'image/png',data:'controlled-png'};};
       export const captureBackground=async()=>{throw new Error('not used');};` }));
     builder.onLoad({ filter: /\/src\/sheet\.ts$/ }, () => ({ loader: "js", contents: `
       export const mountSheet=(_container,_ctx,sheets,state,input,signal)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state,input,signal});
@@ -234,6 +234,34 @@ it("submission from a restored pad flushes the same sheet and appends its workin
     assert.equal(probe.sheets!.pending(state), true);
     for (const fn of accepted) fn();
     assert.equal(probe.sheets!.pending(state), false);
+  } finally { scope.abort(); off(); }
+});
+it("the question on the sheet goes with its own answer: across the live-to-saved message id, never across a reused call id", async () => {
+  const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined, captured: undefined as { includeQuestion: boolean } | undefined };
+  Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
+  const f = fixture(true), off = await activateControlled(f.ctx);
+  const scope = new AbortController();
+  try {
+    await f.registration()!.mount({} as HTMLElement, { surface: "session", sessionId: "a", kind: "teaching", surfaceTarget: {}, signal: scope.signal,
+      view: { messages: [], input: { type: "text" } } } as never);
+    const sheets = probe.sheets!, state = probe.state!;
+    sheets.setShowQuestion(true);
+    const asked = (messageId: string, toolName: string, toolCallId = "call") => ({ messageId, contentIndex: 0, toolCallId, toolName });
+    const saved = (id: string, toolName: string) => ({ role: "assistant", id, content: [{ type: "toolCall", id: "call", name: toolName }] });
+    for (const [type, toolName] of [["answer", "quiz"], ["plugin-question-answer", "code_question"]] as const) {
+      const sends = async (shown: ReturnType<typeof asked>, answered: ReturnType<typeof asked>, messages: unknown[]) => {
+        sheets.create(state, { background: "question", backgroundColor: "#141414", width: 1, height: 1, pixelRatio: 1, palette: appPalette().key,
+          reference: { label: "Question", question: "Q", options: [], multiple: false }, question: shown });
+        sheets.update(state, [{ tool: "pen", points: [{ x: 2, y: 3, pressure: .5 }] }]);
+        await f.interception()!.intercept({ type, answer: { images: [] }, answerImages: [] } as never,
+          { type, question: { occurrence: answered }, sessionId: "a", surfaceTarget: {}, signal: scope.signal, messages, onAccepted() {} } as never);
+        return probe.captured!.includeQuestion;
+      };
+      assert.equal(await sends(asked("c_live", toolName), asked("msg_saved", toolName), [saved("msg_saved", toolName)]), true, `${type}: renamed message`);
+      assert.equal(await sends(asked("m1", toolName), asked("m2", toolName), [saved("m1", toolName), saved("m2", toolName)]), false, `${type}: reused call id`);
+      assert.equal(await sends(asked("m2", toolName), asked("m2", toolName), [saved("m1", toolName), saved("m2", toolName)]), true, `${type}: the reusing question itself`);
+      assert.equal(await sends(asked("m1", toolName), asked("m3", toolName, "other"), []), false, `${type}: another question`);
+    }
   } finally { scope.abort(); off(); }
 });
 async function refreshFixture(kind: "teaching" | "practice") {
