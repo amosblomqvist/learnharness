@@ -1,6 +1,8 @@
 /** Keyless browser proof that Enter runs the page's main action. Real Chrome is
  * needed: it turns :focus-visible on during the Enter keydown, which linkedom
  * cannot show. No model calls, real profile or external browser traffic.
+ * Typed text only sends with a model connected, so a keyless custom provider on
+ * loopback stands in for one.
  * CHROME_PATH must name a Chrome for Testing or Chromium binary.
  * Set LH_KEYBOARD_SMOKE_PORT to use a specific loopback port. */
 import assert from "node:assert/strict";
@@ -8,6 +10,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import { createServer } from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -21,10 +24,17 @@ assert.ok(chrome && fs.existsSync(chrome), "Set CHROME_PATH to a local Chrome fo
 const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-keyboard-"));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 let server, browser, logs = "", cleaned;
+const model = "keyboard-proof-model";
+const provider = createServer((request, response) => {
+	if (request.method !== "GET" || request.url !== "/v1/models") { response.writeHead(404).end(); return; }
+	response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
+});
 const cleanup = () => cleaned ??= (async () => {
 	await boundedSmokeOperation(() => browser?.close(), 5000);
 	browser?.process()?.kill("SIGKILL");
 	if (server) await stopOwnedSmokeServer(server);
+	provider.closeAllConnections();
+	provider.close();
 	fs.rmSync(home, { recursive: true, force: true });
 })();
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => void cleanup().finally(() => process.exit(1)));
@@ -78,7 +88,19 @@ try {
 	server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
-	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	provider.listen(0, "127.0.0.1"); await once(provider, "listening");
+	const request = async (endpoint, method = "GET", body, headers = {}) => {
+		const response = await fetch(origin + endpoint, { method, headers: { origin, "content-type": "application/json", ...headers }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
+		assert.ok(response.ok, `${method} ${endpoint}: ${response.status}`);
+		return response;
+	};
+	const settings = await request("/api/custom-provider");
+	await request("/api/custom-provider", "POST", { baseUrl: `http://127.0.0.1:${provider.address().port}/v1`, authMode: "keyless" }, { "if-match": settings.headers.get("etag") });
+	const slot = { model: { provider: "custom", id: model } };
+	await request("/api/settings/models", "PUT", { strong: slot, cheap: slot, vision: slot });
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--disable-default-apps",
+		// Request interception misses Chrome's own background calls; a dead proxy stops those.
+		"--proxy-server=http://127.0.0.1:9", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"] });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1280, height: 800 });
 	// Every send is recorded and cut off before it reaches the server.
@@ -111,7 +133,10 @@ try {
 	const press = async key => { await page.keyboard.press(key); await delay(900); };
 	const openPad = async () => { await page.evaluate(() => window.__openProofPad()); await delay(700); };
 	const settingsOpen = () => page.$('[data-testid="settings-dialog"]').then(Boolean);
-	const sentOnce = () => assert.deepEqual(sends.map(send => send.path), ["/api/chat"], "Enter sends exactly once");
+	const sentOnce = (path = "/api/chat") => {
+		const paths = sends.map(send => send.path);
+		assert.deepEqual(paths, [path], `Enter sends exactly once to ${path}, sent ${JSON.stringify(paths)}`);
+	};
 
 	const cases = [
 		["a clicked answer does not take Enter from the question", async () => {
@@ -121,7 +146,7 @@ try {
 		}],
 		["a clicked confidence slider does not take Enter", async () => {
 			await open("/chat/chat_question", answer);
-			await press("1"); await click('[data-testid="confidence-slider"]'); await press("Enter");
+			await click(answer); await click('[data-testid="confidence-slider"]'); await press("Enter");
 			sentOnce();
 		}],
 		["Enter submits from a plugin window in the side panel", async () => {
@@ -142,8 +167,7 @@ try {
 		["Enter starts a new session after a click outside the message box", async () => {
 			await open("/chat/new", composer);
 			await click(composer); await page.keyboard.type("hello"); await clickText("h3", "New session"); await press("Enter");
-			// Without a model this opens setup; with one it creates the chat.
-			assert.ok(sends.some(send => send.path === "/api/chats") || await page.$('[role="dialog"]'), "Enter starts the session");
+			sentOnce("/api/chats");
 		}],
 		["typed text goes before the next problem", async () => {
 			await open("/chat/chat_between", composer);
@@ -158,7 +182,7 @@ try {
 		}],
 		["Enter after closing a clicked-open Settings submits instead of reopening it", async () => {
 			await open("/chat/chat_question", answer);
-			await press("1"); await click('[data-testid="settings-entry"]'); await press("Escape");
+			await click(answer); await click('[data-testid="settings-entry"]'); await press("Escape");
 			assert.equal(await settingsOpen(), false, "Escape closes Settings");
 			await press("Enter");
 			assert.equal(await settingsOpen(), false, "Enter does not reopen Settings");
