@@ -24,6 +24,29 @@ it("conclusion, dismissal and model prose do not erase accepted-pose identity", 
 it("orders multiple accepted native/custom poses by their source occurrences", () => {
   assert.equal(acceptedPoseKeys([call("a"), ack("a"), call("b"), ack("b")]).length, 2);
 });
+it("acknowledges only one repeated call id per result within one assistant message", () => {
+  const batch = (results: number) => [
+    { role: "assistant", id: "m", content: [
+      { type: "toolCall", id: "p", name: "problem", arguments: {} },
+      { type: "toolCall", id: "p", name: "problem", arguments: {} }
+    ] },
+    ...Array.from({ length: results }, () => ack())
+  ];
+  assert.deepEqual(acceptedPoseKeys(batch(1)), [occurrenceKey({ messageId: "m", contentIndex: 0, toolCallId: "p", toolName: "problem" })]);
+  assert.deepEqual(acceptedPoseKeys(batch(2)), [
+    occurrenceKey({ messageId: "m", contentIndex: 0, toolCallId: "p", toolName: "problem" }),
+    occurrenceKey({ messageId: "m", contentIndex: 1, toolCallId: "p", toolName: "problem" })
+  ]);
+});
+it("acknowledges a repeated call id only in the assistant message whose result batch it follows", () => {
+  const first = { role: "assistant", id: "m1", content: [{ type: "toolCall", id: "p", name: "problem", arguments: {} }] };
+  const second = { role: "assistant", id: "m2", content: [{ type: "toolCall", id: "p", name: "problem", arguments: {} }] };
+  assert.deepEqual(acceptedPoseKeys([first, second, ack()]), [occurrenceKey({ messageId: "m2", contentIndex: 0, toolCallId: "p", toolName: "problem" })]);
+  assert.deepEqual(acceptedPoseKeys([first, ack(), second, ack()]), [
+    occurrenceKey({ messageId: "m1", contentIndex: 0, toolCallId: "p", toolName: "problem" }),
+    occurrenceKey({ messageId: "m2", contentIndex: 0, toolCallId: "p", toolName: "problem" })
+  ]);
+});
 it("does not inspect model solutions, custom input, or tool text", () => {
   const args = Object.defineProperty({}, "modelSolution", { get() { assert.fail("read committed solution"); } });
   const message = call(); message.content[0]!.arguments = args as { modelSolution: string };
