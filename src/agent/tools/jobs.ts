@@ -159,6 +159,12 @@ async function checkPdfPath(absolute: string): Promise<void> {
 	}
 }
 
+/** A path slot a model filled with a placeholder: empty/whitespace, or only dots and separators. */
+export function isBlankAnnotationPath(value: string | undefined): boolean {
+	const trimmed = (value ?? "").trim();
+	return trimmed === "" || /^[./\\]+$/.test(trimmed);
+}
+
 /**
  * Per-request job tool registry: each tool closes over the composition root's
  * context (chatId + jobStore + the spawn seam), so concurrent chats never
@@ -192,9 +198,13 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			parameters: visualInputSchema,
 			// An unusable image path, PDF or page fails the CALL (no job is
 			// created), so the teacher corrects it in the same turn. A blank
-			// image path means no image: models fill optional fields with "".
-			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
-				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
+			// annotation slot ("", " /", ".", "./") means absent: models fill
+			// optional fields with placeholders. Healed before the either/or
+			// guard so placeholders never reach the job record or the maker.
+			execute: serverExecute("visual", visualInputSchema, async (raw, { toolCallId, signal }) => {
+				const image = isBlankAnnotationPath(raw.image) ? undefined : raw.image;
+				const pdf = isBlankAnnotationPath(raw.pdf?.path) ? undefined : raw.pdf;
+				const input: VisualInput = { brief: raw.brief, ...(image !== undefined ? { image } : {}), ...(pdf !== undefined ? { pdf } : {}) };
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);
