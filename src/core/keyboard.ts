@@ -153,8 +153,11 @@ export function saveOverrides(overrides: KeymapOverrides): void {
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
-	for (const def of KEYBOARD_ACTIONS) {
+	// Saved keys go in last: a default, such as a newly added one, never takes
+	// a key the learner chose for something else.
+	for (const saved of [false, true]) for (const def of KEYBOARD_ACTIONS) {
 		if (def.displayOnly) continue; // surface-owned, never dispatched
+		if ((overrides[def.id] !== undefined) !== saved) continue;
 		const binding = overrides[def.id] ?? def.binding;
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}

@@ -244,6 +244,15 @@ describe("panel focus shortcuts", () => {
 		assert.equal(rebound.focused(), "main");
 	});
 
+	it("never takes a key the learner saved for another action", async () => {
+		const f = await page({ "toggle-dictation": "alt+arrowleft" });
+		let dictation = 0;
+		f.window.addEventListener("lh:kbd-toggle-dictation", () => { dictation++; });
+		f.arrow("Left");
+		assert.equal(dictation, 1);
+		assert.equal(f.focused(), "");
+	});
+
 	it("does nothing behind a dialog", async () => {
 		const f = await page();
 		await act(async () => { f.down("?", { code: "Slash" }); });
