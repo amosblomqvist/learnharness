@@ -64,6 +64,72 @@ test("full, denied or missing storage still applies choices for the visit", () =
 	}
 });
 
+/** Storage whose writes can be made to fail. */
+function flaky(storage = new Map<string, string>()) {
+	const state = { failing: false };
+	return { state, ...browser(storage, { setItem(name, value) {
+		if (state.failing) throw new Error("QuotaExceededError");
+		storage.set(name, value);
+	} }) };
+}
+
+test("a choice whose write failed goes out with the next save", () => {
+	const { document, storage, state } = flaky();
+	state.failing = true;
+	rememberStructureFilters(document, "a", demos);
+	assert.equal(storage.size, 0);
+	state.failing = false;
+	rememberStructureFilters(document, "b", prose);
+	assert.deepEqual(saved(storage), { a: demos, b: prose });
+	const reloaded = browser(storage);
+	assert.deepEqual(structureFiltersFor(reloaded.document, "a"), demos);
+	assert.deepEqual(structureFiltersFor(reloaded.document, "b"), prose);
+	// Once confirmed it isn't held, so it can't undo a later change elsewhere.
+	rememberStructureFilters(reloaded.document, "a", prose);
+	rememberStructureFilters(document, "b", demos);
+	assert.deepEqual(saved(storage), { a: prose, b: demos });
+});
+
+test("a held choice gives way to a newer save of its session from another window", () => {
+	for (const start of [undefined, { ...defaults, headings: false }]) {
+		const first = flaky(), second = browser(first.storage);
+		if (start) rememberStructureFilters(second.document, "a", start);
+		first.state.failing = true;
+		rememberStructureFilters(first.document, "a", demos);
+		assert.deepEqual(structureFiltersFor(first.document, "a"), demos);
+		rememberStructureFilters(second.document, "a", prose);
+		first.state.failing = false;
+		rememberStructureFilters(first.document, "b", demos);
+		assert.deepEqual(saved(first.storage), { a: prose, b: demos }, "the retry doesn't overwrite it");
+		assert.deepEqual(structureFiltersFor(first.document, "a"), prose);
+	}
+	const first = flaky(), second = browser(first.storage);
+	first.state.failing = true;
+	rememberStructureFilters(first.document, "a", demos);
+	rememberStructureFilters(second.document, "a", prose);
+	assert.deepEqual(structureFiltersFor(first.document, "a"), prose, "nor hide it before any retry");
+});
+
+test("a rejected desktop write is retried with the next save", async () => {
+	let raw: string | null = null, rejecting = true;
+	const document = { defaultView: { lh: { uiPreferences: {
+		read: () => raw,
+		write: async (_name: string, value: string) => {
+			if (rejecting) throw new Error("disk full");
+			raw = value;
+		},
+	} } } } as unknown as Document;
+	const tick = () => new Promise(resolve => setImmediate(resolve));
+	rememberStructureFilters(document, "a", demos);
+	await tick();
+	assert.equal(raw, null);
+	assert.deepEqual(structureFiltersFor(document, "a"), demos);
+	rejecting = false;
+	rememberStructureFilters(document, "b", prose);
+	await tick();
+	assert.deepEqual(Object.fromEntries(readStructureFilters(raw)!), { a: demos, b: prose });
+});
+
 test("the saved value is bounded, dropping the least recently changed sessions", () => {
 	const sessions = new Map(Array.from({ length: MAX_SESSIONS + 2 }, (_, index) => [`chat_${index}`, { ...defaults }]));
 	const kept = readStructureFilters(writeStructureFilters(sessions))!;

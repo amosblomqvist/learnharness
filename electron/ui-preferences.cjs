@@ -103,8 +103,8 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 function registerUIPreferences({ ipcMain, BrowserWindow, trustedAppWindows, origin, profile }) {
 	const store = desktopUIPreferences(profile);
 	// Prime the profile before the first window can run any renderer JS. The
-	// one synchronous read per document below serves memory only; even its
-	// first explicit open must be able to commit without awaiting hydration.
+	// synchronous reads below then serve memory only; even a document's first
+	// explicit open must be able to commit without awaiting hydration.
 	store.prime();
 	const requireTrusted = event => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, origin, BrowserWindow)) {
