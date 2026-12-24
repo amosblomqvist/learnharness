@@ -61,14 +61,28 @@ function seed(data) {
 		assistant("a", [{ type: "text", text: lesson }], "stop"),
 	]);
 
-	// A dockable page window, so focus can sit inside a plugin placement, and a
-	// full-page one that covers the chat.
+	// A dockable page window, so focus can sit inside a plugin placement, with
+	// controls in an open shadow root; a second one to put in front of it; and two
+	// full-page ones that cover the chat, one with its own shadow-root list.
 	const plugin = path.join(data, "plugins/keyboard-proof/dist");
 	fs.mkdirSync(plugin, { recursive: true });
 	fs.writeFileSync(path.join(plugin, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "keyboard-proof", name: "Keyboard proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
 	fs.writeFileSync(path.join(plugin, "main.js"), `export function activate(ctx) {
-  const pad = ctx.registerPageWindow({ id: 'pad', title: 'Pad', dockable: true, mount(host) { const body = document.createElement('div'); body.dataset.proofPad = ''; body.tabIndex = 0; body.textContent = 'Pad'; body.style.padding = '30px'; host.append(body); } });
+  window.__shadow = {};
+  const list = () => { const el = document.createElement('div'); el.tabIndex = 0; el.style.cssText = 'height:100px;overflow:auto'; el.innerHTML = '<div style="height:2000px">List</div>'; return el; };
+  const pad = ctx.registerPageWindow({ id: 'pad', title: 'Pad', dockable: true, mount(host) {
+    const body = document.createElement('div'); body.dataset.proofPad = ''; body.tabIndex = 0; body.textContent = 'Pad'; body.style.padding = '30px';
+    const inner = document.createElement('div'), root = inner.attachShadow({ mode: 'open' }), button = document.createElement('button');
+    button.textContent = 'Shadow button'; button.style.padding = '8px'; window.__shadow.button = button; window.__shadow.list = list();
+    root.append(button, window.__shadow.list); host.append(body, inner);
+  } });
   window.__openProofPad = () => pad.open();
+  const other = ctx.registerPageWindow({ id: 'other', title: 'Other', dockable: true, mount(host) { const body = document.createElement('div'); body.textContent = 'Other'; host.append(body); } });
+  window.__openProofOther = () => other.open();
+  const listed = ctx.registerPageWindow({ id: 'listed', title: 'Listed', presentation: 'surface', background: 'opaque', mount(host) {
+    const inner = document.createElement('div'); window.__shadow.covering = list(); inner.attachShadow({ mode: 'open' }).append(window.__shadow.covering); host.append(inner);
+  } });
+  window.__openProofList = () => listed.open();
   const cover = ctx.registerPageWindow({ id: 'cover', title: 'Cover', presentation: 'surface', background: 'opaque', mount(host) { const body = document.createElement('div'); body.textContent = 'Cover'; host.append(body); } });
   window.__openProofCover = () => cover.open();
 }`);
@@ -150,6 +164,11 @@ try {
 		await press("Escape");
 		assert.equal(await page.$("[data-page-surface-frame]"), null, "Escape closes the view");
 	};
+	const clickShadow = async name => { await (await page.evaluateHandle(name => window.__shadow[name], name)).asElement().click(); await delay(350); };
+	const shadowFocused = name => page.evaluate(name => window.__shadow[name].getRootNode().activeElement === window.__shadow[name], name);
+	const scrolled = name => page.evaluate(name => window.__shadow[name].scrollTop, name);
+	const shot = name => process.env.LH_KEYBOARD_SMOKE_SHOTS
+		? page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, name) }) : undefined;
 	const settingsOpen = () => page.$('[data-testid="settings-dialog"]').then(Boolean);
 	const sentOnce = (path = "/api/chat") => {
 		const paths = sends.map(send => send.path);
@@ -265,6 +284,71 @@ try {
 			assert.equal(await page.$$eval(answer, rows => rows.filter(row => row.getAttribute("aria-checked") === "true").length), 0, "the digit picked nothing");
 			await press("1"); await press("Enter");
 			sentOnce();
+		}],
+		["Alt+arrows return to a control inside a plugin's shadow root, also beside a full-page view", async () => {
+			await open("/chat/chat_idle", composer);
+			await pinPad(); await clickShadow("button");
+			await altArrow("Left"); await altArrow("Right");
+			assert.equal(await shadowFocused("button"), true);
+			await altArrow("Left");
+			await openCover();
+			await altArrow("Right");
+			assert.equal(await shadowFocused("button"), true, "beside the view");
+		}],
+		["Alt+arrows do not return into a shadow root whose tab is in the background", async () => {
+			await open("/chat/chat_idle", composer);
+			await pinPad(); await page.evaluate(() => window.__openProofOther()); await delay(700); await click("[data-page-widget-pin]");
+			await click('[data-right-panel-tab][title="Pad"]'); await clickShadow("button");
+			await altArrow("Left");
+			await page.evaluate(() => window.__openProofOther()); await delay(700);
+			await altArrow("Right");
+			assert.equal(await focusedPanel(), "side", "focus reaches the panel with the outline");
+			assert.equal(await shadowFocused("button"), false);
+			assert.deepEqual(await outlined(), ["side"]);
+		}],
+		["shadow-root lists scroll beside a full-page view and inside one", async () => {
+			await open("/chat/chat_idle", composer, { "scroll-half-down": "]" });
+			await pinPad(); await click(composer); await altArrow("Right"); await press("]");
+			assert.equal(await scrolled("list"), 50, "the side panel's shadow list, with no focus in it");
+			await page.evaluate(() => window.__openProofList()); await delay(900);
+			await clickShadow("button"); await press("]");
+			assert.equal(await scrolled("list"), 100, "beside the view");
+			await clickShadow("covering"); await press("]");
+			assert.equal(await scrolled("covering"), 50, "the view's own list");
+		}],
+		["the outline goes around a column covered by a view, under a dialog", async () => {
+			await open("/chat/chat_idle", composer);
+			await clickTranscript(); await openCover();
+			await altArrow("Left"); await altArrow("Right");
+			assert.deepEqual(await outlined(), ["main"]);
+			const layers = () => page.evaluate(() => {
+				const z = (selector, pseudo) => { const node = document.querySelector(selector); return node ? Number(getComputedStyle(node, pseudo).zIndex) : null; };
+				// A view's rank is on whichever box around its frame sets one.
+				let view = document.querySelector("[data-page-surface-frame]"), rank = 0;
+				for (; view && view.dataset.lhPanel !== "main"; view = view.parentElement) rank = Math.max(rank, Number(getComputedStyle(view).zIndex) || 0);
+				return { outline: z('[data-lh-panel="main"]', "::after"), view: rank, dialog: z('[role="dialog"][data-interaction-layer]') };
+			});
+			const covered = await layers();
+			await shot("panel-covered.png");
+			assert.ok(covered.outline >= covered.view && covered.view > 100, `outline ${covered.outline}, view ${covered.view}`);
+			await page.keyboard.down("Meta"); await page.keyboard.press("Comma"); await page.keyboard.up("Meta"); await delay(900);
+			assert.equal(!!await settingsOpen(), true, "Settings opens");
+			const under = await layers();
+			await shot("panel-covered-dialog.png");
+			assert.ok(under.dialog > (under.outline ?? 0), `dialog ${under.dialog}, outline ${under.outline}`);
+		}],
+		["a floating window over a covered column", async () => {
+			await open("/chat/chat_idle", composer);
+			await clickTranscript(); await openCover(); await openPad();
+			const hit = () => page.$eval('[data-testid="plugin-floating-window"]', node => {
+				const box = node.getBoundingClientRect(), top = document.elementFromPoint(box.x + box.width / 2, box.y + 20);
+				return { visible: node.contains(top), z: getComputedStyle(node.closest("[data-plugin-floating-window]")).zIndex };
+			});
+			const before = await hit();
+			await altArrow("Left"); await altArrow("Right");
+			await shot("panel-covered-window.png");
+			console.log(`  floating window over the view: ${JSON.stringify(before)}, outline ${await page.$eval('[data-lh-panel="main"]', node => getComputedStyle(node, "::after").zIndex)}`);
+			assert.equal(before.visible, false, "the view paints over floating windows, so the outline covers none");
 		}],
 		["half a page jumps, and scrolling up stops the transcript following", async () => {
 			await open("/chat/chat_idle", composer, { "scroll-half-up": "[", "scroll-half-down": "]" });
