@@ -90,10 +90,18 @@ async function page(html: string, mains: Main[] = [{ name: "send" }], extra: Rea
 		}
 	};
 	const get = (id: string) => document.getElementById(id) as HTMLElement;
+	/** Focus leaving a control inside a shadow root, as the window sees it. */
+	const leaveShadow = (inner: HTMLElement, host: HTMLElement) => {
+		const event = new window.Event("focusout", { bubbles: true });
+		Object.defineProperty(event, "composedPath", { value: () => [inner, host, document.body] });
+		Object.defineProperty(event, "target", { get: () => host });
+		for (const listener of capture.get("focusout") ?? []) listener.call(window, event);
+		active = document.body;
+	};
 	const down = (key: string, extra: Record<string, unknown> = {}) => fire("keydown", active, { key, ...extra });
 	const up = (key: string) => fire("keyup", active, { key });
 	return {
-		document, get, runs, down, up,
+		document, get, runs, down, up, fire, leaveShadow,
 		/** A whole key press on whatever is focused; returns the keydown. */
 		press(key: string, extra: Record<string, unknown> = {}) { const event = down(key, extra); up(key); return event; },
 		click(element: HTMLElement) { fire("pointerdown", element); element.focus(); },
@@ -175,6 +183,16 @@ describe("which focused control Enter presses", () => {
 		f.press("Escape");
 		next.focus();
 		pressesControl(f, false, "a new element");
+	});
+
+	it("a shadow-root control left for the page is judged afresh when focus returns", async () => {
+		const f = await page(`<div id="host"></div><button id="inner"></button>`);
+		const inner = f.get("inner");
+		f.walk(inner);
+		f.leaveShadow(inner, f.get("host"));
+		f.fire("pointerdown", f.document.body);
+		inner.focus();
+		pressesControl(f, false, "the mouse was used in between");
 	});
 
 	it("dialogs and menus keep native Enter on mouse-focused controls", async () => {

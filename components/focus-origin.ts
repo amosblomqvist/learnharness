@@ -83,7 +83,8 @@ export function trackFocusOrigin(win: Window): () => void {
 		plugin = owner;
 		record(element, keyboard);
 	};
-	const onBlur = (event: Event) => { if (event.target === current) current = null; };
+	// From outside a shadow root, the target is only its host.
+	const onBlur = (event: Event) => { if ((event.composedPath?.()[0] ?? event.target) === current) current = null; };
 	const onPointerDown = (event: Event) => {
 		pointers++;
 		pressed = event.composedPath?.() ?? [];
