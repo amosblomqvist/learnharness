@@ -188,7 +188,7 @@ it("exposes read-only pose identities, never solutions or learner input", () => 
       { role: "assistant", id: "m", content: [{ type: "toolCall", name: "problem", id: "p", arguments: { statement: "secret", modelSolution: "secret" } }] },
       { role: "toolResult", toolName: "problem", toolCallId: "p" },
     ] }); f.start();
-    assert.deepEqual(f.call("get-session-poses", { sessionId: "a" }), { sessionId: "a", poses: ['["m",0,"p","problem"]'] });
+    assert.deepEqual(f.call("get-session-poses", { sessionId: "a" }), { sessionId: "a", poses: ['p'] });
     assert.equal(fs.existsSync(f.directory), false); assert.equal(f.events.length, 0);
     for (const input of [null, { sessionId: "../a" }, { sessionId: "a", extra: 1 }]) assert.throws(() => f.call("get-session-poses", input));
   } finally { f.close(); }

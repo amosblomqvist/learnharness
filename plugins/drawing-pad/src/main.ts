@@ -1,7 +1,7 @@
 import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginPageWindowRegistration, PluginSettingsSchema, PluginSidePanelContext, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetHandle } from "learnharness-plugin-api";
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
-import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
+import { acceptedPoseKeys, observedPose, parsePoseResponse } from "./poses.ts";
 import { questionOccurrence } from "./reference.ts";
 import { colorError, imageScaleError, parseSettings, type Settings } from "./settings.ts";
 import { mountSheet, type MountedSheet } from "./sheet.ts";
@@ -305,7 +305,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         const state = sheets.sessions.get(target.sessionId);
         if (!state || !sheets.pending(state)) return false;
         if (state.kind === "practice" && (target.type === "thinking" || target.type === "plugin-problem-submission") &&
-          !state.seenPoses.has(occurrenceKey(target.problem.occurrence))) return false;
+          !observedPose(state.seenPoses, target.problem.occurrence)) return false;
         return target.type === "text" || target.type === "thinking" || (target.type === "answer" && target.question.mode === "text");
       },
       async intercept(input, context) {

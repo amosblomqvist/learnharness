@@ -6,8 +6,8 @@ type History = readonly unknown[];
 function object(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
-export function occurrenceKey(occurrence: PluginSubmissionOccurrence): string {
-  return JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId, occurrence.toolName]);
+function positionKey(occurrence: PluginSubmissionOccurrence): string {
+  return JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId]);
 }
 /** Which question or problem an occurrence is, within its session history. A live
  * message's local `c_` id is replaced by its saved id, so the tool call id is the
@@ -23,7 +23,11 @@ export function occurrenceIdentity(messages: History, occurrence: PluginSubmissi
       if (call?.type === "toolCall" && call.id === occurrence.toolCallId) uses++;
     }
   }
-  return uses > 1 ? JSON.stringify([occurrence.messageId, occurrence.contentIndex, occurrence.toolCallId]) : occurrence.toolCallId;
+  return uses > 1 ? positionKey(occurrence) : occurrence.toolCallId;
+}
+/** For callers without the history: whether either form of an occurrence's identity was observed. */
+export function observedPose(seen: ReadonlySet<string>, occurrence: PluginSubmissionOccurrence): boolean {
+  return seen.has(occurrence.toolCallId) || seen.has(positionKey(occurrence));
 }
 /** Observe pose ACKNOWLEDGMENTS only, never infer active input, shuffle options,
  * read solutions, or interpret conclude/dismissal/model prose. Custom identities
@@ -50,7 +54,7 @@ export function acceptedPoseKeys(messages: History): string[] {
       if (!part || part.type !== "toolCall" || typeof part.id !== "string" || typeof part.name !== "string") return;
       const ack = results.get(JSON.stringify([part.id, part.name]));
       if (!ack || ack.index <= index || (!ack.native && !ack.custom)) return;
-      poses.push(occurrenceKey({ messageId, contentIndex, toolCallId: part.id, toolName: part.name }));
+      poses.push(occurrenceIdentity(messages, { messageId, contentIndex, toolCallId: part.id, toolName: part.name }));
     });
   });
   return poses;

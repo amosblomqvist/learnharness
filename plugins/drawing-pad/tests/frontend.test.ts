@@ -8,6 +8,7 @@ import { activate } from "../src/main.ts";
 import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
+import { acceptedPoseKeys } from "../src/poses.ts";
 function fixture(supportsDocking = false, supportsClose = true) {
   const signal = new AbortController(), notifications = new Set<(event: PluginNotification) => void>(), events = new Set<(event: unknown) => void>(), resyncs = new Set<() => void>();
   const actions = new Map<string, PluginAction>(); let schema: PluginSettingsSchema | undefined, surface: PluginSurfaceProps | undefined;
@@ -264,7 +265,7 @@ it("the question on the sheet goes with its own answer: across the live-to-saved
     }
   } finally { scope.abort(); off(); }
 });
-async function refreshFixture(kind: "teaching" | "practice") {
+async function refreshFixture(kind: "teaching" | "practice", messages: unknown[] = []) {
   const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined };
   Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
   const actions = new Map<string, PluginAction>(), appEvents = new Set<(event: unknown) => void>(), owner = new AbortController();
@@ -287,12 +288,12 @@ async function refreshFixture(kind: "teaching" | "practice") {
     },
   } as unknown as PluginFrontendContext;
   const off = await activateControlled(ctx);
-  await actions.get("draw")!.run({ surface: "session", surfaceTarget: {}, sessionId: "s", kind, view: { messages: [], input: { type: "text" } } } as never);
+  await actions.get("draw")!.run({ surface: "session", surfaceTarget: {}, sessionId: "s", kind, view: { messages, input: { type: "text" } } } as never);
   const sheets = probe.sheets!, state = probe.state!;
   const create = () => sheets.create(state, { background: "", backgroundColor: "#141414", width: 0, height: 0, pixelRatio: 1, palette: appPalette().key });
   create();
   const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-  return { sheets, state, actions, off, create,
+  return { sheets, state, actions, off, create, interception: () => interceptor,
     pairs() { assert.equal(refreshes.actions, refreshes.submissions, "refreshActions and refreshSubmissions stay paired"); return refreshes.actions; },
     reset() { refreshes.actions = 0; refreshes.submissions = 0; },
     draw(x: number): Stroke { const stroke: Stroke = { tool: "pen", points: [{ x, y: 10, pressure: .5 }, { x: x + 5, y: 12, pressure: .5 }] };
@@ -326,6 +327,24 @@ it("practice: sending, the next stroke, and Undo back to the sent drawing each r
     await f.send(); assert.equal(f.sheets.pending(f.state), false); assert.equal(f.pairs(), 1, "send accepted");
     f.reset(); f.draw(40); assert.equal(f.sheets.pending(f.state), true); assert.equal(f.pairs(), 1, "next stroke");
     f.reset(); f.sheets.undo(f.state); assert.equal(f.sheets.pending(f.state), false); assert.equal(f.pairs(), 1, "undo back to the sent drawing");
+  } finally { f.off(); }
+});
+it("practice: saving a live problem's message keeps the board and its drawing; a new problem still resets it", async () => {
+  const history = (messageId: string, id: string) => [{ role: "assistant", id: messageId, content: [{ type: "toolCall", id, name: "problem" }] },
+    { role: "toolResult", toolCallId: id, toolName: "problem" }];
+  const saved = history("msg_saved", "p1");
+  const f = await refreshFixture("practice", history("c_live", "p1"));
+  try {
+    f.draw(0);
+    f.setPoses(acceptedPoseKeys(saved)); await f.event("turn-settled");
+    assert.equal(f.state.draft?.strokes.length, 1, "the same problem under its saved message id");
+    const target = { type: "thinking", sessionId: "s", problem: { occurrence: { messageId: "msg_saved", contentIndex: 0, toolCallId: "p1", toolName: "problem" } } };
+    assert.equal(f.interception().hasPendingInput!(target as never), true);
+    const result = await f.interception().intercept({ type: "thinking", content: { text: "four", images: [] } } as never,
+      { ...target, messages: saved, signal: new AbortController().signal, onAccepted() {} } as never);
+    assert.equal((result as unknown as { content: { images: unknown[] } }).content.images.length, 1);
+    f.setPoses(acceptedPoseKeys([...saved, ...history("msg_next", "p2")])); await f.event("turn-settled");
+    assert.equal(f.state.draft, undefined, "an accepted new problem resets the board");
   } finally { f.off(); }
 });
 it("practice: a silently backfilled pose reaches the host with the next stroke", async () => {
