@@ -1,56 +1,10 @@
 import type { Phase3 } from "@/src/core";
 import { TranscriptCut } from "@/components/transcript-entry";
 
-/**
- * The in-session phase presentation (owner, minimal-color round —
- * monochrome now): the header chip next to the session title, and the
- * dotted boundary rule the transcript draws where the session moves into a
- * new phase. Phase COLOR is retired app-wide (phases only advance, so
- * color-as-signal was decoration); the label text carries the phase, and
- * the chip's old dot slot is repurposed for the braille spinner while a
- * turn is in flight — motion is the honest state signal. Replaces the old
- * inline plan-divider (artifact registry): the boundary is a MESSAGE-level
- * seam, so chat.tsx renders it at the message where the phase changes, not
- * inside a tool part.
- *
- * Quiet register (matches the old divider): hairline rules, small chips —
- * never a banner. Probe never renders a divider: phases only advance, so
- * probe is the start of the transcript and "Planning"/"Teaching" are the two
- * visible seams.
- *
- * Owner, minimal-color round 2: the chip is LABEL-ONLY, deliberately — a
- * working-state spinner was tried here and rejected: the pill's curve and
- * the square braille cell fought for space, and the chat surface already
- * shows in-flight work (thinking shimmer, the dock). The chip states the
- * phase; work-state is the sidebar row's spinner.
- */
-
-/** Header-chip labels: the phases as the learner thinks of them. */
-const CHIP_LABEL: Record<Phase3, string> = {
-	probe: "Probing",
+const DIVIDER_LABEL = {
 	plan: "Planning",
 	teach: "Teaching",
 };
-
-/** The header label: the phase as a quiet flat tag (owner,
- *  extraction-UX redesign 2026-09-24 — the UN-PILL round): no border, no
- *  pill chrome, no padding — the Plan chip is the only button-shaped thing
- *  in the top bar now. Still pure decoration (owner ask, 2026-09-17): no
- *  tooltip, not selectable, not interactive in any way — no pointer events
- *  at all, so it is part of the drag surface instead of a carved-out
- *  target. */
-export function PhaseChip({ phase }: { phase: Phase3 }) {
-	return (
-		<span
-			data-testid="phase-chip"
-			data-phase={phase}
-			aria-hidden="true"
-			className="pointer-events-none flex shrink-0 select-none items-center text-xs font-medium uppercase tracking-wide text-muted-foreground"
-		>
-			{CHIP_LABEL[phase]}
-		</span>
-	);
-}
 
 /**
  * The transcript boundary: a monochrome dotted rule at the message where
@@ -65,7 +19,7 @@ export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: 
 	const label =
 		phase === "plan" && nodeCount
 			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
-			: CHIP_LABEL[phase];
+			: DIVIDER_LABEL[phase];
 	return <TranscriptCut testId={`phase-divider-${phase}`}>{label}</TranscriptCut>;
 }
 

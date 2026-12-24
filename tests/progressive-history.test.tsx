@@ -490,7 +490,7 @@ describe("progressive history", () => {
 		await act(async () => { assert.equal(openCitation(cite("m1")), "missing"); });
 		assert.equal(state.renderFrom, 1);
 		assert.equal(host.scrollTop, 84);
-		assert.equal(host.querySelector(`#${messageAnchorId("m1")}`)?.classList.contains("lh-source-highlight"), true);
+		assert.equal(host.querySelector(`#${messageAnchorId("m1")}`)?.hasAttribute("data-source-arrival"), true);
 		assert.equal(releases, 1);
 
 		// Programmatic jump scroll <= 160 must not trigger loadOlderFromScroll.
@@ -518,7 +518,7 @@ describe("progressive history", () => {
 		await act(async () => { assert.equal(openCitation(cite("m0")), "missing"); });
 		assert.equal(state.renderFrom, 0);
 		assert.equal(shown()[0], "m0");
-		assert.equal(host.querySelector(`#${messageAnchorId("m0")}`)?.classList.contains("lh-source-highlight"), true);
+		assert.equal(host.querySelector(`#${messageAnchorId("m0")}`)?.hasAttribute("data-source-arrival"), true);
 		assert.equal(host.querySelector("button"), null);
 	});
 });

@@ -319,13 +319,11 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
 }
 
 /**
- * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
- * close this session is to its next extraction run. Click → the exact
- * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
+ * The top-bar ring meter shows how close this session is to its next
+ * extraction run. Click for the exact numbers (covered/uncovered tokens,
+ * messages, the threshold, the last fold). Vanishes while the graph is
+ * disabled or before the first successful read. The ring pulses while
+ * a run is in flight.
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running

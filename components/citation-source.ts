@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { messageAnchorId, type TutorCitation } from "@/src/core";
-import { scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
+import { jumpToSessionTarget, scrollSessionTarget, type SessionScrollContext } from "./session-navigation";
 import { resolveCitationRange, sourceElements } from "./selection-text";
 
 /**
@@ -108,9 +108,7 @@ export function revealCitationSource({ transcript, scroll, citation, currentChat
 		scrollCitationTarget(range!, transcript, scroll, onJumpScroll);
 		pulse(range!, window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
 	} else if (plan === "message" && transcript && message instanceof HTMLElement) {
-		scrollCitationTarget(message, transcript, scroll, onJumpScroll);
-		message.classList.add("lh-source-highlight");
-		window.setTimeout(() => message.classList.remove("lh-source-highlight"), 2_000);
+		jumpToSessionTarget(message, transcript, scroll, onJumpScroll);
 	}
 	return plan;
 }
