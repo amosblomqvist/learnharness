@@ -6,7 +6,7 @@ import type { LhMessage } from "./native-messages.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
 import {
   clonePluginQuestionJson, freezePluginQuestionValue, preparePluginQuestionType, preparePluginQuestionSchema, createPluginQuestionParameters,
-  type JsonValue, type PluginQuestionEditorKey, type PluginQuestionOccurrence, type PluginQuestionValidationResult,
+  type JsonValue, type PluginRegisterEditorSelection, type PluginQuestionEditorKey, type PluginQuestionOccurrence, type PluginQuestionValidationResult,
 } from "./plugin-questions.ts";
 import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
 import { copyImmutableData, ImmutableReadCache } from "./immutable-data.ts";
@@ -51,6 +51,8 @@ export type PluginProblemSubmissionState = { status: "empty" } | { status: "unre
 export interface PluginProblemMountContext<Q = JsonValue> extends PluginProblemValidationContext<Q> {
   readonly problemId: string;
   readonly signal: AbortSignal;
+  /** Optional host capability for a bundled editor. Feature-detect on older hosts. */
+  readonly registerEditorSelection?: PluginRegisterEditorSelection;
 }
 export interface PluginProblemEditorProps<Q = JsonValue> extends PluginProblemMountContext<Q> {
   readonly active: boolean;

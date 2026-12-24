@@ -140,6 +140,21 @@ const selectionAction: PluginSelectionAction = {
 };
 const unregisterSelection = frontend.registerSelectionAction(selectionAction);
 frontend.refreshActions(); unregisterSelection();
+frontend.registerSelectionAction({ id:"expanded", name:"Expanded", sources: ["side-message", "plugin-question", "plugin-problem"],
+  run(selection) {
+    const source = selection.source;
+    if (source.kind === "side-message") {
+      const threadId: string = source.threadId;
+      const role: "assistant" | "user" = source.role;
+    } else if (source.kind === "plugin-question") {
+      const questionId: string = source.questionId;
+    } else if (source.kind === "plugin-problem") {
+      const problemId: string = source.problemId;
+    }
+  },
+});
+// @ts-expect-error Selection source kinds are host-defined.
+frontend.registerSelectionAction({ id:"bad", name:"Bad", sources: ["my-arbitrary-dom"], run() {} });
 // @ts-expect-error Selection predicates must be synchronous.
 frontend.registerSelectionAction({ id:"bad", name:"Bad", visible:async () => true, run() {} });
 // @ts-expect-error No result-controlled keep-open behavior.

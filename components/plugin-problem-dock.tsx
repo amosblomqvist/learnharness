@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey,
   type ChatInput, type PluginProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
 import { PracticeDock } from "./practice-dock";
+import { editorSelectionRegistration, registerSelectionSource, type ScopedSelectionSource } from "./selection-text";
 import type { PluginProblemDraft } from "./session-core";
 import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
@@ -45,6 +46,12 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     return () => { if (owner.current === read) owner.current = null; };
   });
   useLayoutEffect(() => { props.viewReader?.changed?.(); }, [props.viewReader, draft.submission, draft.thinking, failed, available, registration]);
+  const { problemId, pluginId } = snapshot;
+  const { messageId } = occurrence;
+  const scope = useMemo((): ScopedSelectionSource => ({ kind: "plugin-problem", problemId, pluginId, messageId }), [problemId, pluginId, messageId]);
+  const statementRef = useCallback((element: HTMLDivElement | null) => {
+    if (element) return registerSelectionSource(element, scope, chatId);
+  }, [scope, chatId]);
   const sameLease = !!lease.current && !!registration && owner.current === registration && ownerKey.current === key;
   const mountRegistration = ((reconciliation === "ready" && ready && available) || (sameLease && (reconciliation !== "ready" || available))) ? registration : undefined;
   useEffect(() => {
@@ -54,6 +61,10 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     const generation = createProblemEditorLease({
       props: { ...problemMountContext(snapshot, chatId, new AbortController().signal), submission: draft.submission,
         active: expanded && ready && reconciliation === "ready", onChange() {} },
+      selection: mountRegistration.allowEditorSelection ? signal => editorSelectionRegistration({ container, signal, scope, sessionId: chatId,
+        current: () => { const now = current.current; return now.registration === mountRegistration && mountRegistration.isCurrent?.() !== false &&
+          now.key === key && now.expanded && now.ready && now.reconciliation === "ready" && now.available; },
+      }) : undefined,
       publish(value) { const now = current.current; if (now.key === key && now.registration === mountRegistration && now.available) draft.submission = value; },
       changed: render, failed: () => setFailed(true),
     });
@@ -61,7 +72,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     try { Promise.resolve(mountRegistration.renderer.mountSubmissionEditor(container, generation.props)).then(handle => generation.adopt(handle), () => generation.fail()); }
     catch { generation.fail(); }
     return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); };
-  }, [key, chatId, mountRegistration]);
+  }, [key, chatId, mountRegistration, scope]);
   useLayoutEffect(() => {
     if (lease.current && (owner.current !== registration || ownerKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
     lease.current?.update(draft.submission, expanded && ready && reconciliation === "ready" && available && !failed);
@@ -115,7 +126,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
   const unavailable = reconciliation === "ready" && (!available || !registration || failed);
   return <div ref={root} data-testid="plugin-problem-dock">
-    <PracticeDock problemCallId={occurrence.toolCallId} input={snapshot.input} expanded={expanded} onExpand={props.onExpand}
+    <PracticeDock statementRef={statementRef} problemCallId={occurrence.toolCallId} input={snapshot.input} expanded={expanded} onExpand={props.onExpand}
       onSubmit={() => {}} preparing={props.preparing || submitting || !ready} compactionRunning={props.compactionRunning} onEscape={props.onEscape}
       customInput={{ thinking: draft.thinking, onThinkingChange(value) { draft.thinking = value; thinkingRevision.current++; render(); }, ready: canSubmit,
         editor: <div className="px-4 py-2">

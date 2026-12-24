@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactPortal, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactPortal, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { freezePluginQuestionValue, clonePluginQuestionJson, pluginQuestionOccurrenceKey, type PluginQuestionMountContext, type PluginQuestionAnswer, type PluginQuestionSnapshot, type PluginQuestionGradingOutcome } from "@/src/core";
 import type { PluginCleanup } from "@/src/core";
@@ -9,6 +9,7 @@ import { ToolContentResponse } from "./ai-elements/message";
 import { ThinkingBlock } from "./thinking-block";
 import { StatusBadge } from "./ui/status-badge";
 import { readOutcomeBadge } from "./plugin-badge";
+import { editorSelectionRegistration, registerSelectionSource, type ScopedSelectionSource } from "./selection-text";
 
 export function questionMountContext(snapshot: PluginQuestionSnapshot, chatId: string, signal: AbortSignal): PluginQuestionMountContext {
 	return Object.freeze({ input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginQuestionSnapshot["input"], chatId, questionId: snapshot.questionId, contractVersion: snapshot.contractVersion, variant: snapshot.variant, signal });
@@ -27,6 +28,11 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 	const savedGrading = boundAnswer && snapshot.requiresGrading ? answer?.grading : undefined;
 	const format = savedGrading !== undefined ? renderer?.formatGradingBadge : undefined;
 	const occurrenceKey = pluginQuestionOccurrenceKey(snapshot.occurrence);
+	const { questionId, pluginId, occurrence: { messageId } } = snapshot;
+	const source = useMemo((): ScopedSelectionSource => ({ kind: "plugin-question", questionId, pluginId, messageId }), [questionId, pluginId, messageId]);
+	const promptRef = useCallback((element: HTMLElement | null) => {
+		if (element) return registerSelectionSource(element, source, chatId);
+	}, [source, chatId]);
 	// Use stable saved identity rather than a new canonical object on each GET.
 	const owner = useMemo(() => ({}), [mount, format, registration, snapshot.questionId, snapshot.contractVersion, occurrenceKey, answer?.answeredAt, chatId]);
 	const failure = useRef(failed); failure.current = failed;
@@ -58,10 +64,13 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 		root.current.append(container);
 		const footerContainer = answer && footerRoot?.current ? ownerDocument.createElement("div") : undefined;
 		if (footerContainer) footerRoot!.current!.append(footerContainer);
+		const selectionCurrent = () => !controller.signal.aborted && registration?.isCurrent?.() !== false;
+		const offSource = registerSelectionSource(container, source, chatId, selectionCurrent);
+		const offFooter = footerContainer ? registerSelectionSource(footerContainer, source, chatId, selectionCurrent) : undefined;
 		let cleanup: void | PluginCleanup;
 		const dispose = (value: void | PluginCleanup) => { try { if (value) void Promise.resolve(value()).catch(() => {}); } catch {} };
 		const release = () => {
-			controller.abort();
+			controller.abort(); offSource(); offFooter?.();
 			const value = cleanup; cleanup = undefined;
 			dispose(value);
 			container.remove(); suffix?.remove(); footerContainer?.remove();
@@ -71,7 +80,10 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 			release(); setHostBadge(null); setUnavailable(true); failure.current?.();
 		};
 		try {
-			const context = questionMountContext(snapshot, chatId, controller.signal);
+			const base = questionMountContext(snapshot, chatId, controller.signal);
+			const context = registration?.allowEditorSelection && boundAnswer ? Object.freeze({ ...base,
+				registerEditorSelection: editorSelectionRegistration({ container, scope: source, sessionId: chatId, signal: controller.signal, current: selectionCurrent }),
+			}) : base;
 			Promise.resolve(mount(container, answer ? Object.freeze({ ...context, answer: freezePluginQuestionValue(clonePluginQuestionJson(answer.answer)),
 				...(grading !== undefined ? { grading } : {}), ...(!badge && suffix ? { headerContainer: suffix } : {}), ...(footerContainer ? { footerContainer } : {}),
 			}) : context as never)).then(value => {
@@ -79,7 +91,7 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 			}, fail);
 		} catch { fail(); }
 		return release;
-	}, [owner, headerRoot, footerRoot]);
+	}, [owner, headerRoot, footerRoot, source]);
 	const fallback = !mount || unavailable;
 	return <>
 		{hostBadge?.owner === owner && current && hostBadge.portal}
@@ -88,7 +100,7 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 		<div ref={root} hidden={fallback} />
 		{fallback && (answer
 			? <div className="whitespace-pre-wrap text-sm">{typeof answer.answer === "string" ? answer.answer : JSON.stringify(answer.answer, null, 2)}</div>
-			: <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>)}
+			: <div ref={promptRef}><ToolContentResponse>{snapshot.input.question}</ToolContentResponse></div>)}
 	</>;
 }
 

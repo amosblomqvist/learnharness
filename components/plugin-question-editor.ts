@@ -2,7 +2,7 @@ import {
 	clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswerState, type PluginQuestionEditorHandle,
 	type PluginQuestionEditorKey, type PluginQuestionEditorProps,
-	type PluginProblemEditorHandle, type PluginProblemEditorProps,
+	type PluginProblemEditorHandle, type PluginProblemEditorProps, type PluginRegisterEditorSelection,
 } from "../src/core/index.ts";
 
 export function controlledPluginAnswer(value: PluginQuestionAnswerState): PluginQuestionAnswerState {
@@ -68,23 +68,25 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 }
 export function createQuestionEditorLease(options: {
 	props: PluginQuestionEditorProps;
+	selection?: (signal: AbortSignal) => PluginRegisterEditorSelection;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
 	return createEditorLease<PluginQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
-		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
+		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange, ...(options.selection ? { registerEditorSelection: options.selection(signal) } : {}) }),
 		update: (handle, answer, active) => handle.update({ answer, active }),
 	});
 }
 export function createProblemEditorLease(options: {
 	props: PluginProblemEditorProps;
+	selection?: (signal: AbortSignal) => PluginRegisterEditorSelection;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
 	return createEditorLease<PluginProblemEditorProps, PluginProblemEditorHandle>({ ...options,
-		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
+		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange, ...(options.selection ? { registerEditorSelection: options.selection(signal) } : {}) }),
 		update: (handle, submission, active) => handle.update({ submission, active }),
 	});
 }

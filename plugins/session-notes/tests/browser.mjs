@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { stopOwnedSmokeServer } from "../../../scripts/lib/owned-smoke-lifetime.mjs";
+import { definition as codingQuestion } from "../../coding-questions/src/contract.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 const plugin = path.join(root, "core-plugins/session-notes");
@@ -63,6 +64,75 @@ try {
       { id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "stop", timestamp: 2, content: [{ type: "text", text: [richPassage, passage, details, nativeProse, labeledLink, footnote].join("\n\n") }] },
     ] }));
   }
+  const writeLesson = (name, record) => {
+    const id = "chat_notes_" + name;
+    fs.writeFileSync(path.join(data, "chats", id + ".json"), JSON.stringify({
+      version: 1, id, kind: "teach", title: "Notes " + name.replaceAll("_", " "), createdAt: at, updatedAt: at,
+      tree: { nodes: [], edges: [], version: 1 }, ...record,
+    }));
+    return path.join(notesData, id + ".md");
+  };
+  const assistantMessage = (id, content, timestamp, extra = {}) => ({
+    id, role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic",
+    usage, stopReason: "stop", timestamp, content, ...extra,
+  });
+  const sideLearner = "Side learner hypothesis";
+  const sidePhrase = "side helper detail";
+  const sideParent = "A synthetic lesson with a settled side discussion.";
+  const sourceSide = writeLesson("side_sources", {
+    messages: [
+      { id: "side_start", role: "user", content: "Synthetic lesson", timestamp: 1 },
+      assistantMessage("side_parent", [{ type: "text", text: sideParent }], 2),
+    ],
+    sideChats: [{
+      id: "side_notes_proof", anchor: { messageId: "side_parent", partId: "side_parent-t0", blockIndex: 0, blockText: sideParent },
+      open: false, createdAt: at, messages: [
+        { id: "side_user", role: "user", text: sideLearner, at },
+        { id: "side_helper", role: "assistant", text: "Keep **" + sidePhrase + "** here.", at },
+      ],
+    }],
+  });
+  const historicalPrompt = "saved prompt fragment";
+  const solutionPhrase = "revealed solution fragment";
+  const savedCode = "savedKeep";
+  const draftCode = "draftKeep";
+  const makeQuestion = (id, timestamp, question, starterCode, modelSolution) => {
+    const toolName = codingQuestion.teach.toolName, callId = "call_" + id;
+    const input = {
+      type: "predict", nodeId: "notes_fixture_node", question,
+      payload: { language: "javascript", starterCode, modelSolution, tests: { program: "node", args: ["-"], code: "process.exit(1)" } },
+    };
+    const identity = { questionId: "q_" + id, pluginId: "coding-questions", typeId: codingQuestion.id, contractVersion: codingQuestion.contractVersion };
+    const snapshot = {
+      ...identity, protocolVersion: 2, requiresGrading: true, label: codingQuestion.label, variant: "teach",
+      occurrence: { messageId: id, contentIndex: 0, toolCallId: callId, toolName },
+      input, questionSchema: codingQuestion.questionSchema, answerSchema: codingQuestion.answerSchema,
+      showThinking: true, requiresAnswerRefinement: false,
+    };
+    return {
+      identity, toolName, callId, occurrence: snapshot.occurrence,
+      pose: assistantMessage(id, [{ type: "toolCall", id: callId, name: toolName, arguments: input }], timestamp,
+        { stopReason: "toolUse", lhQuestions: { 0: snapshot } }),
+    };
+  };
+  const answered = makeQuestion("notes_answered", 2, "Read the **" + historicalPrompt + "** now.", "", "Keep **" + solutionPhrase + "**.");
+  const pending = makeQuestion("notes_pending", 5, "Select code without submitting.", "const draftKeep = 3;\nconst DRAFT_NOT_HIGHLIGHTED = 4;", "PENDING_SOLUTION_MUST_STAY_HIDDEN");
+  const sourceCoding = writeLesson("coding_sources", {
+    messages: [
+      { id: "coding_start", role: "user", content: "Synthetic coding lesson", timestamp: 1 },
+      answered.pose,
+      { id: "saved_answer", role: "toolResult", toolCallId: answered.callId, toolName: answered.toolName, content: [{ type: "text", text: "Saved answer" }],
+        details: { ...answered.identity, kind: "plugin-question", answer: "const savedKeep = 1;\nconst SAVED_NOT_HIGHLIGHTED = 2;", answeredAt: at,
+          grading: { error: "Synthetic historical outcome" } }, lhQuestionOccurrence: answered.occurrence, timestamp: 3, isError: false },
+      assistantMessage("notes_reviewed", [{ type: "text", text: "The saved answer has been reviewed." }], 4),
+    ],
+  });
+  const sourceDraft = writeLesson("coding_draft", {
+    messages: [
+      { id: "coding_draft_start", role: "user", content: "Synthetic coding draft", timestamp: 1 },
+      pending.pose,
+    ],
+  });
   const teach = path.join(notesData, "chat_notes_teach.md"), practice = path.join(notesData, "chat_notes_practice.md");
   const source = ["# Proof heading", "Inline $x^2$ and `one` followed by words.", "```ts\nconst answer = 42;\n```", "$$\ny^2 = z\n$$",
     "| Key | Value |\n|---|---|\n| Proof | 42 |", "```mermaid\nflowchart LR\nA-->B\n```", "Last plain text."].join("\n\n");
@@ -94,7 +164,9 @@ try {
   page.on("request", request => {
     const url = new URL(request.url());
     if (url.origin !== origin) return request.abort();
-    if (request.method() === "POST" && /^\/api\/(?:chat|stt|chats\/[^/]+\/side-chats)(?:\/|$)/.test(url.pathname)) { forbidden.push(url.pathname); return request.abort(); }
+    if (request.method() === "POST" && /^\/api\/(?:chat|stt|chats\/[^/]+\/side-chats)(?:\/|$)/.test(url.pathname)) {
+      forbidden.push({ path: url.pathname, body: request.postData() }); return request.abort();
+    }
     if (url.pathname === "/api/plugins/session-notes/call") {
       const op = JSON.parse(request.postData() ?? "{}").operation;
       if (op === "read-note" && holdRead) {
@@ -506,6 +578,63 @@ try {
   await noError(); await lineIncludes("Other window won");
   assert.equal(fs.readFileSync(practice, "utf8"), "Other window won");
 
+  // Physical selection in the real popover, companion and bundled coding
+  // renderer: save only the marked fragment, without opening Notes or sending.
+  await goto("side_sources"); await visible(action);
+  await click('[data-testid="side-conversation-button"][data-has-history="true"]');
+  await visible('[data-testid="side-thread-popover"]');
+  await visible('[data-testid="side-helper-message"] strong');
+  await page.evaluate(() => {
+    const start = document.querySelector('[data-testid="side-learner-message"] p').firstChild;
+    const end = document.querySelector('[data-testid="side-helper-message"] strong').firstChild;
+    getSelection().setBaseAndExtent(start, 0, end, end.length);
+  });
+  await settlePaint();
+  await page.waitForSelector(addAction, { hidden: true });
+  assert.equal(fs.existsSync(sourceSide), false, "cross-message selections are not an action source");
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await dragSubstring('[data-testid="side-helper-message"] strong', sidePhrase, 0, sidePhrase.length, null);
+  await addOnlyToNotes(sourceSide, "**" + sidePhrase + "**");
+  await click('[aria-label="Dock side conversation"]');
+  await visible('[data-testid="side-thread-panel"]');
+  await dragSubstring('[data-testid="side-learner-message"] p', sideLearner, 0, sideLearner.length, null);
+  await addOnlyToNotes(sourceSide, "**" + sidePhrase + "**\n\n" + sideLearner);
+  await page.evaluate(async () => {
+    const response = await fetch("/api/plugins/coding-questions", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: true }),
+    });
+    if (!response.ok) throw new Error(await response.text());
+  });
+  await goto("coding_sources"); await visible(action);
+  const answeredCard = '[data-testid="plugin-question-answered"]';
+  await dragSubstring(answeredCard + ' .lh-coding-prompt strong', historicalPrompt, 0, historicalPrompt.length, null);
+  const afterPrompt = "**" + historicalPrompt + "**";
+  await addOnlyToNotes(sourceCoding, afterPrompt);
+  assert.equal(await page.$(answeredCard + ' .lh-coding-model-solution [aria-expanded="true"]'), null);
+  await click(answeredCard + ' .lh-coding-model-solution button');
+  await dragSubstring(answeredCard + ' .lh-coding-model-solution strong', solutionPhrase, 0, solutionPhrase.length, null);
+  const afterSolution = afterPrompt + "\n\n**" + solutionPhrase + "**";
+  await addOnlyToNotes(sourceCoding, afterSolution);
+  const savedEditor = answeredCard + ' [aria-label="Submitted code"] .cm-line:first-child';
+  await dragSubstring(savedEditor, savedCode, 0, savedCode.length, null);
+  const afterSavedCode = afterSolution + "\n\n" + fence(savedCode);
+  await addOnlyToNotes(sourceCoding, afterSavedCode);
+  assert.deepEqual(forbidden, [], "copying historical code makes no model or submission request");
+  await goto("coding_draft"); await visible(action);
+  const codingDock = '[data-testid="plugin-question-dock"]';
+  const dockStrip = await page.$(codingDock + ' [data-testid="question-dock-bar"]');
+  if (dockStrip && await dockStrip.isVisible()) await dockStrip.click();
+  const codingEditor = codingDock + ' [aria-label="Code answer"][contenteditable="true"]';
+  await visible(codingEditor);
+  await dragSubstring(codingEditor + ' .cm-line:first-child', draftCode, 0, draftCode.length, null);
+  await addOnlyToNotes(sourceDraft, fence(draftCode), true);
+  assert.deepEqual(forbidden, [], "selected coding text is saved without submitting an answer or invoking a provider");
+  await visible(codingEditor);
+  assert.equal(await page.evaluate(() => document.body.innerText.includes("PENDING_SOLUTION_MUST_STAY_HIDDEN")), false);
+  await saved(sourceCoding, afterSavedCode);
+  assert.equal(fs.readFileSync(practice, "utf8"), "Other window won", "selection destinations are the exact originating sessions");
+  await goto("practice"); await visible(action); await click(action); await focused(edit);
+
   // Dismissing a page despite its warning is not an acknowledged save.
   rejectSaves = true;
   await replaceNote("Unsaved text to discard");
@@ -521,15 +650,38 @@ try {
   assert.equal(fs.existsSync(path.join(data, "plugins/session-notes")), false, "Core Notes does not copy or store code/data in a Community folder");
   console.log(`Session Notes: disabled Core discovery and activation, actual right panel (${Math.round(initial.width)}px; block gaps ${initial.topGap}/${initial.leftGap}/${initial.rightGap}px), Open Notes focus/default shortcut including empty and delayed reads, host rendering and source caret offsets, tall-block anchoring, drag/clipboard/undo/IME/Tab, spacing, early save and native dirty warning, error-only recovery, panel close/session switch, closed append and restoration.`);
 
+  function fence(code) { return "\x60\x60\x60javascript\n" + code + "\n\x60\x60\x60"; }
+  async function addOnlyToNotes(file, expected, keyboard = false) {
+    const button = await visible(addAction);
+    assert.deepEqual(await page.$$eval('[data-testid="selection-toolbar"] button', buttons => buttons.map(button => button.textContent.trim())), ["Add to Notes"]);
+    assert.ok(await button.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), "the action is not covered by its source surface");
+    if (keyboard) {
+      await page.keyboard.press("Tab");
+      await focused(addAction);
+      await page.keyboard.press("Enter");
+    } else await button.click();
+    await saved(file, expected);
+    assert.equal(await page.$(edit), null);
+  }
   async function replaceNote(text) {
     await page.focus(edit); await chord("a");
     await page.evaluate(text => navigator.clipboard.writeText(text), text);
     await chord("v", false, ["Paste"]);
   }
-  async function dragSubstring(selector, text, from, to) {
-    await page.focus(close);
+  async function dragSubstring(selector, text, from, to, focus = close) {
+    if (focus) await page.focus(focus);
     const node = await visible(selector);
     await node.scrollIntoView();
+    if (!focus) {
+      await node.evaluate(async n => {
+        await n.ownerDocument.fonts.ready;
+        n.scrollIntoView({ block: "center", behavior: "instant" });
+      });
+      await settlePaint();
+    }
     const [start, end] = await node.evaluate((node, { text, from, to }) => {
       const start = node.textContent.indexOf(text);
       if (start < 0) throw new Error(`Missing editable text: ${text}`);

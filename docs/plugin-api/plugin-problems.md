@@ -280,15 +280,17 @@ Public SDK type, exported as `PluginProblemMountContext`. Import with `import ty
 export interface PluginProblemMountContext<Q = JsonValue> extends PluginProblemValidationContext<Q> {
     readonly problemId: string;
     readonly signal: AbortSignal;
+    readonly registerEditorSelection?: PluginRegisterEditorSelection;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext), [PluginRegisterEditorSelection](plugin-questions.md#pluginregistereditorselection).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [problemId](#pluginproblemmountcontext-problemid)
 - [signal](#pluginproblemmountcontext-signal)
+- [registerEditorSelection](#pluginproblemmountcontext-registereditorselection)
 
 ### PluginProblemMountContext problemId
 
@@ -300,6 +302,14 @@ readonly problemId: string;
 
 ```ts
 readonly signal: AbortSignal;
+```
+
+### PluginProblemMountContext registerEditorSelection
+
+Optional host capability for a bundled editor. Feature-detect on older hosts.
+
+```ts
+readonly registerEditorSelection?: PluginRegisterEditorSelection;
 ```
 
 ## PluginProblemProcessingContext

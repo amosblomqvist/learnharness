@@ -1901,7 +1901,8 @@ export function Chat({
 			// transcript is still a destination, without adding spacing or UI.
 			return id ? [{ key: `question-anchor:${key}`, kind: "anchor", node: <span data-session-overview-entry={id} data-transcript-anchor="" /> }] : [];
 		};
-		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />, "block", "problem");
+		if (part.pluginProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }}
+			selection={part.sourceMessageId ? { chatId, messageId: part.sourceMessageId, problemId: part.pluginProblem.problemId, pluginId: part.pluginProblem.pluginId } : undefined} />, "block", "problem");
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
@@ -2088,7 +2089,7 @@ export function Chat({
 						node = <CompactionCutDivider data={part.data as CompactionDividerData} />; flowKind = "cut"; actionKind = "notice"; break;
 					case "data-plugin-problem-submission": {
 						const submitted = readPluginProblemSubmission(part.data);
-						node = <PluginProblemSubmitted data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
+						node = <PluginProblemSubmitted messageId={m.id} data={part.data} snapshot={submitted ? pluginProblemById(nativeMessages, submitted.problemId) : null} chatId={chatId} />;
 						actionKind = "problem"; author = "learner"; break;
 					}
 					case "data-practice-thinking": node = <ThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;
