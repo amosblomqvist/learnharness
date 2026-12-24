@@ -149,7 +149,7 @@ try {
 	};
 	const focusedPanel = () => page.evaluate(() => document.activeElement.closest("[data-lh-panel]")?.dataset.lhPanel ?? null);
 	const outlined = () => page.evaluate(() => [...document.querySelectorAll("[data-lh-panel]")]
-		.filter(panel => getComputedStyle(panel).outlineStyle === "solid").map(panel => panel.dataset.lhPanel));
+		.filter(panel => getComputedStyle(panel, "::after").borderTopStyle === "solid").map(panel => panel.dataset.lhPanel));
 	const inComposer = () => page.evaluate(selector => document.activeElement.matches(selector), composer);
 	const pinPad = async () => { await openPad(); await click("[data-page-widget-pin]"); };
 	const transcript = body => page.evaluate(body => {
@@ -233,13 +233,14 @@ try {
 			assert.equal(await top(), released, "no movement after release");
 			assert.ok(start - released > 300 && start - released < 800, `scrolled ${start - released} in about 0.6 s`);
 		}],
-		["a clicked text field keeps its focus border", async () => {
+		["a clicked text field keeps its focus ring", async () => {
 			await open("/chat/chat_idle", composer);
 			const field = '[data-testid="session-search"]';
-			const border = () => page.$eval(field, node => getComputedStyle(node).borderTopColor);
-			const before = await border();
+			// The ring is a box shadow; an app-wide rule keeps the border colour as it is.
+			const ring = () => page.$eval(field, node => getComputedStyle(node).boxShadow);
+			const before = await ring();
 			await click(field);
-			assert.notEqual(await border(), before);
+			assert.notEqual(await ring(), before);
 		}],
 		["a clicked answer does not take Enter from the question", async () => {
 			await open("/chat/chat_question", answer);

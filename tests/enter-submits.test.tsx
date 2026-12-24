@@ -136,7 +136,7 @@ describe("which focused control Enter presses", () => {
 		assert.equal(f.press("Enter").defaultPrevented, true);
 	});
 
-	it("a clicked text field is not marked, so it keeps its focus border", async () => {
+	it("a clicked text field is not marked, so it keeps its focus ring", async () => {
 		const f = await page(`<input id="bare"><input id="search" type="search"><textarea id="area"></textarea>`);
 		for (const id of ["bare", "search", "area"]) {
 			f.click(f.get(id));

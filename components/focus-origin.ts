@@ -14,7 +14,7 @@
  * does moving to another panel by shortcut. Outside
  * dialogs and menus, a mouse-focused control is marked so that
  * focus-visible styles skip it. A text field is never marked: its focus
- * border shows where typing goes, however focus got there.
+ * ring shows where typing goes, however focus got there.
  */
 
 import { isTextField } from "@/src/core";

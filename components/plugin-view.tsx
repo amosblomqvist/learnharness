@@ -31,7 +31,7 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 		? { surface: "plugin-view", pluginId, viewId } : undefined);
 	const unavailable = !plugin ? "Plugin is not installed." : !plugin.info.enabled ? "This plugin is disabled." : "This plugin view is not available.";
 	return <div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-		<div data-lh-panel="main" className="flex min-w-0 flex-1 flex-col">
+		<div data-lh-panel="main" className="relative flex min-w-0 flex-1 flex-col">
 		<TopBar companionReveal={<RightPanelRevealButton target={surfaceTarget} />}>
 			<h1 data-plugin-chrome-title className="min-w-0 truncate font-title text-3xl tracking-tight">{view?.name ?? plugin?.info.manifest?.name ?? "Plugin"}</h1>
 			<div className="min-w-4 flex-1" aria-hidden="true" />
