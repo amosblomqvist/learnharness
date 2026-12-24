@@ -354,7 +354,7 @@ try {
 			await shot("panel-covered-dialog.png");
 			assert.ok(under.dialog > under.outline, JSON.stringify(under));
 			await press("Escape");
-			assert.equal(await settingsOpen(), null, "Settings closes");
+			assert.equal(await settingsOpen(), false, "Settings closes");
 			assert.deepEqual(await outlined(), ["main"]);
 			await aroundColumn(1, "after the dialog");
 		}],
