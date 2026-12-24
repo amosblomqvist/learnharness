@@ -54,8 +54,9 @@ export function containsThroughShadow(outer: Element, element: Element): boolean
 }
 
 /** Focus moving inside a shadow root never reaches the window, so listen in
- *  each root an event passed through. The caller removes the listeners. */
-export function followShadowRoots(path: readonly EventTarget[], roots: Set<ShadowRoot>, listener: EventListener): void {
+ *  each root an event passed through. The roots are held weakly, so a closed
+ *  view can be collected; the listener must do nothing once its owner is gone. */
+export function followShadowRoots(path: readonly EventTarget[], roots: WeakSet<ShadowRoot>, listener: EventListener): void {
 	for (const node of path) {
 		const root = node as ShadowRoot;
 		if (root?.nodeType !== 11 || !root.host || roots.has(root)) continue;
@@ -97,7 +98,8 @@ export function trackFocusOrigin(win: Window): () => void {
 	let keyed = false;
 	let plugin: Element | null = null;
 	let current: Element | null = null;
-	const roots = new Set<ShadowRoot>();
+	const roots = new WeakSet<ShadowRoot>();
+	let released = false;
 
 	const record = (element: Element, keyboard: boolean) => {
 		records.set(element, { keyboard, pointers });
@@ -105,6 +107,7 @@ export function trackFocusOrigin(win: Window): () => void {
 		else element.setAttribute(MOUSE_FOCUS_ATTRIBUTE, "");
 	};
 	const onFocus = (event: Event) => {
+		if (released) return;
 		const path = event.composedPath?.() ?? [event.target];
 		followShadowRoots(path, roots, onFocus);
 		const element = path[0] as Element | undefined;
@@ -140,12 +143,12 @@ export function trackFocusOrigin(win: Window): () => void {
 	win.addEventListener("keydown", onKeyDown, { capture: true });
 	win.addEventListener("keyup", onKeyUp, { capture: true });
 	return () => {
+		released = true;
 		tracked.delete(doc);
 		win.removeEventListener("focusin", onFocus, { capture: true });
 		win.removeEventListener("focusout", onBlur, { capture: true });
 		win.removeEventListener("pointerdown", onPointerDown, { capture: true });
 		win.removeEventListener("keydown", onKeyDown, { capture: true });
 		win.removeEventListener("keyup", onKeyUp, { capture: true });
-		for (const root of roots) root.removeEventListener("focusin", onFocus, true);
 	};
 }

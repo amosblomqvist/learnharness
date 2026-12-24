@@ -83,8 +83,17 @@ export function focusNeighbourPanel(doc: Document, origin: Element | null, step:
 }
 
 export function trackPanels(win: Window, controller: InteractionLayersController | null): () => void {
-	const roots = new Set<ShadowRoot>();
-	const unsubscribe = controller?.subscribe(() => rankOutline(controller));
+	const roots = new WeakSet<ShadowRoot>();
+	let released = false, ranking = false;
+	// Another listener clears a view's inert, so rank once all of them have run.
+	const unsubscribe = controller?.subscribe(() => {
+		if (ranking) return;
+		ranking = true;
+		queueMicrotask(() => {
+			ranking = false;
+			rankOutline(controller);
+		});
+	});
 	const find = (event: Event) => {
 		const element = (event.composedPath?.()[0] ?? event.target) as HTMLElement;
 		// Not from the path: a move inside a shadow root ends its path there.
@@ -94,6 +103,7 @@ export function trackPanels(win: Window, controller: InteractionLayersController
 		return panel ? { panel, element } : null;
 	};
 	const onFocus = (event: Event) => {
+		if (released) return;
 		followShadowRoots(event.composedPath?.() ?? [], roots, onFocus);
 		const found = find(event);
 		if (!found) return;
@@ -110,11 +120,11 @@ export function trackPanels(win: Window, controller: InteractionLayersController
 	win.addEventListener("focusin", onFocus, true);
 	win.addEventListener("pointerdown", onPointerDown, true);
 	return () => {
+		released = true;
 		mark(null);
 		lastPanel = null;
 		win.removeEventListener("focusin", onFocus, true);
 		win.removeEventListener("pointerdown", onPointerDown, true);
-		for (const root of roots) root.removeEventListener("focusin", onFocus, true);
 		unsubscribe?.();
 	};
 }

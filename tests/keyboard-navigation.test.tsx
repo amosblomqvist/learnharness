@@ -12,7 +12,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
-import { fieldKeepsKey } from "../components/panel-focus.ts";
+import { fieldKeepsKey, focusNeighbourPanel, trackPanels } from "../components/panel-focus.ts";
 import { IS_MAC } from "../src/core/keyboard.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
@@ -173,6 +173,9 @@ async function page(overrides: Record<string, string> = {}) {
 	};
 	return {
 		window, document, get, runs, fire, arrow,
+		get controller() { return controller; },
+		/** Takes the app shell away, leaving the page. */
+		unmount: () => act(async () => root.unmount()),
 		/** A menu open over the page, owned by the given element. */
 		openMenu(element: HTMLElement) {
 			controller.register({ id: "menu", kind: "popup", rootRef: { current: element }, anchorRef: { current: null }, onClose: () => "blocked" });
@@ -452,6 +455,23 @@ describe("panels holding shadow roots", () => {
 	});
 });
 
+describe("shadow roots after the app shell is gone", () => {
+	it("leaves focus moves inside them alone", async () => {
+		const f = await page();
+		const inside = f.shadow("side-entry", '<button id="first">First</button><button id="second">Second</button>');
+		f.click(inside.get("first"));
+		assert.equal(inside.get("first").hasAttribute("data-lh-mouse-focus"), true);
+		await f.unmount();
+		f.fire("pointerdown", inside.get("second"));
+		inside.get("second").focus();
+		assert.equal(inside.get("second").hasAttribute("data-lh-mouse-focus"), false, "focus origin");
+		const release = trackPanels(f.window as unknown as Window, null);
+		focusNeighbourPanel(f.document as unknown as Document, f.get("composer"), 1, null);
+		assert.equal(f.focused(), "first", "panel memory");
+		release();
+	});
+});
+
 describe("which panel the learner is in", () => {
 	const FLOAT = '<div data-lh-floating-window><div id="float-list" data-scroll data-h="700" data-content="2000"></div><button id="float-button">Float</button></div>';
 
@@ -484,6 +504,16 @@ describe("which panel the learner is in", () => {
 		assert.equal(f.focused(), "composer");
 	});
 
+	it("does not remember a control in a floating window's shadow root", async () => {
+		const f = await page();
+		f.add("main", '<div data-lh-floating-window><div id="float-body"></div></div>');
+		const inside = f.shadow("float-body", '<button id="floating">Float</button>');
+		f.click(f.get("composer"));
+		f.click(inside.get("floating"));
+		f.arrow("Right"); f.arrow("Left");
+		assert.equal(f.focused(), "composer");
+	});
+
 	it("drops the outline when focus goes elsewhere and skips a panel with no width", async () => {
 		const f = await page();
 		f.arrow("Right");
@@ -497,18 +527,45 @@ describe("which panel the learner is in", () => {
 
 	it("lifts the outline over a view that covers the column, whenever it opens", async () => {
 		const f = await page();
+		const settle = () => Promise.resolve();
 		f.arrow("Right"); f.arrow("Left");
 		assert.equal(f.rank("main"), "");
 		const close = f.openCover();
+		await settle();
 		assert.equal(f.rank("main"), "101");
 		close();
+		await settle();
 		assert.equal(f.rank("main"), "");
 		f.openCover();
 		f.arrow("Left");
+		await settle();
 		assert.equal(f.rank("main"), "");
 		assert.equal(f.rank("sidebar"), "");
 		f.arrow("Right");
+		assert.equal(f.rank("main"), "101", "at once when focus moves");
+	});
+
+	it("ranks the outline after the other listeners have restored a view", async () => {
+		const f = await page();
+		f.arrow("Right"); f.arrow("Left");
+		const close = f.openCover();
+		// As the surface region does: its own listener clears a lower view's inert.
+		f.get("cover").setAttribute("inert", "");
+		const stop = f.controller.subscribe(() => { f.get("cover").removeAttribute("inert"); });
+		const closeAbove = f.controller.register({ id: "above", kind: "view", rootRef: { current: f.get("code") } });
+		await Promise.resolve();
 		assert.equal(f.rank("main"), "101");
+		closeAbove(); stop(); close();
+	});
+
+	it("ranks nothing once the app shell is gone", async () => {
+		const f = await page();
+		f.arrow("Right"); f.arrow("Left");
+		f.openCover();
+		const closing = f.unmount();
+		await closing;
+		assert.equal(f.rank("main"), "");
+		assert.deepEqual(f.marked(), []);
 	});
 
 	it("scrolls a floating window only for a learner in it", async () => {

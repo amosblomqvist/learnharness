@@ -297,6 +297,9 @@ test("page checks see through open shadow roots", () => {
 	element("tab").setAttribute("hidden", "");
 	assert.equal(isShownOnPage(side.input, layers), false, "hidden around its host");
 	element("tab").removeAttribute("hidden");
+	const closeInside = layers.register({ id: "in-sidebar", kind: "view", coversPage: true, rootRef: { current: beside.wrapper } });
+	assert.equal(layers.coverOf(element("nav"))?.id, "in-sidebar", "a view inside the sidebar does cover it");
+	closeInside();
 	layers.register({ id: "dialog", kind: "modal", rootRef: { current: element("dialog") } });
 	assert.ok(isShownOnPage(dialog.input, layers), "a dialog's own shadow content");
 	assert.equal(isShownOnPage(side.input, layers), false, "behind a dialog");

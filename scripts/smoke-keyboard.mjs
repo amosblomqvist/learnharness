@@ -70,17 +70,19 @@ function seed(data) {
 	fs.writeFileSync(path.join(plugin, "main.js"), `export function activate(ctx) {
   window.__shadow = {};
   const list = () => { const el = document.createElement('div'); el.tabIndex = 0; el.style.cssText = 'height:100px;overflow:auto'; el.innerHTML = '<div style="height:2000px">List</div>'; return el; };
+  const tool = name => { const button = document.createElement('button'); button.textContent = 'Shadow tool'; button.style.padding = '8px'; window.__shadow[name] = button;
+    button.onclick = () => ctx.ui.openPopover(button, { title: 'Tool', content: document.createElement('div') }, { signal: ctx.signal }); return button; };
   const pad = ctx.registerPageWindow({ id: 'pad', title: 'Pad', dockable: true, mount(host) {
     const body = document.createElement('div'); body.dataset.proofPad = ''; body.tabIndex = 0; body.textContent = 'Pad'; body.style.padding = '30px';
     const inner = document.createElement('div'), root = inner.attachShadow({ mode: 'open' }), button = document.createElement('button');
     button.textContent = 'Shadow button'; button.style.padding = '8px'; window.__shadow.button = button; window.__shadow.list = list();
-    root.append(button, window.__shadow.list); host.append(body, inner);
+    root.append(button, window.__shadow.list, tool('padTool')); host.append(body, inner);
   } });
   window.__openProofPad = () => pad.open();
   const other = ctx.registerPageWindow({ id: 'other', title: 'Other', dockable: true, mount(host) { const body = document.createElement('div'); body.textContent = 'Other'; host.append(body); } });
   window.__openProofOther = () => other.open();
   const listed = ctx.registerPageWindow({ id: 'listed', title: 'Listed', presentation: 'surface', background: 'opaque', mount(host) {
-    const inner = document.createElement('div'); window.__shadow.covering = list(); inner.attachShadow({ mode: 'open' }).append(window.__shadow.covering); host.append(inner);
+    const inner = document.createElement('div'); window.__shadow.covering = list(); inner.attachShadow({ mode: 'open' }).append(window.__shadow.covering, tool('viewTool')); host.append(inner);
   } });
   window.__openProofList = () => listed.open();
   const cover = ctx.registerPageWindow({ id: 'cover', title: 'Cover', presentation: 'surface', background: 'opaque', mount(host) { const body = document.createElement('div'); body.textContent = 'Cover'; host.append(body); } });
@@ -169,6 +171,26 @@ try {
 	const scrolled = name => page.evaluate(name => window.__shadow[name].scrollTop, name);
 	const shot = name => process.env.LH_KEYBOARD_SMOKE_SHOTS
 		? page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, name) }) : undefined;
+	/** The outline's level over the column, and the highest full-page view's. */
+	const outlineLevels = () => page.evaluate(() => {
+		const ranks = [...document.querySelectorAll("[data-page-surface-frame]")].map(frame => {
+			// A view's rank is on whichever box around its frame sets one.
+			let rank = 0;
+			for (let node = frame; node && node.dataset.lhPanel !== "main"; node = node.parentElement) rank = Math.max(rank, Number(getComputedStyle(node).zIndex) || 0);
+			return rank;
+		});
+		return { outline: Number(getComputedStyle(document.querySelector('[data-lh-panel="main"]'), "::after").zIndex), view: Math.max(0, ...ranks), views: ranks.length };
+	});
+	const aroundColumn = async (views, when) => {
+		const levels = await outlineLevels();
+		assert.ok(levels.views === views && levels.view > 100 && levels.outline >= levels.view, `${when}: ${JSON.stringify(levels)}`);
+	};
+	const popover = () => page.evaluate(() => {
+		const popup = document.querySelector('[data-testid="plugin-popover"]');
+		if (!popup) return "none";
+		const box = popup.getBoundingClientRect(), top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+		return top && popup.contains(top) ? "shown" : "hidden";
+	});
 	const settingsOpen = () => page.$('[data-testid="settings-dialog"]').then(Boolean);
 	const sentOnce = (path = "/api/chat") => {
 		const paths = sends.map(send => send.path);
@@ -321,22 +343,39 @@ try {
 			await clickTranscript(); await openCover();
 			await altArrow("Left"); await altArrow("Right");
 			assert.deepEqual(await outlined(), ["main"]);
-			const layers = () => page.evaluate(() => {
-				const z = (selector, pseudo) => { const node = document.querySelector(selector); return node ? Number(getComputedStyle(node, pseudo).zIndex) : null; };
-				// A view's rank is on whichever box around its frame sets one.
-				let view = document.querySelector("[data-page-surface-frame]"), rank = 0;
-				for (; view && view.dataset.lhPanel !== "main"; view = view.parentElement) rank = Math.max(rank, Number(getComputedStyle(view).zIndex) || 0);
-				return { outline: z('[data-lh-panel="main"]', "::after"), view: rank, dialog: z('[role="dialog"][data-interaction-layer]') };
-			});
-			const covered = await layers();
+			await aroundColumn(1, "one view");
 			await shot("panel-covered.png");
-			assert.ok(covered.outline >= covered.view && covered.view > 100, `outline ${covered.outline}, view ${covered.view}`);
 			await page.keyboard.down("Meta"); await page.keyboard.press("Comma"); await page.keyboard.up("Meta"); await delay(900);
 			assert.equal(!!await settingsOpen(), true, "Settings opens");
-			const under = await layers();
+			const under = await page.evaluate(() => ({
+				dialog: Number(getComputedStyle(document.querySelector('[role="dialog"][data-interaction-layer]')).zIndex),
+				outline: Number(getComputedStyle(document.querySelector('[data-lh-panel="main"]'), "::after").zIndex) || 0,
+			}));
 			await shot("panel-covered-dialog.png");
-			assert.ok(under.dialog > (under.outline ?? 0), `dialog ${under.dialog}, outline ${under.outline}`);
+			assert.ok(under.dialog > under.outline, JSON.stringify(under));
+			await press("Escape");
+			assert.equal(await settingsOpen(), null, "Settings closes");
+			assert.deepEqual(await outlined(), ["main"]);
+			await aroundColumn(1, "after the dialog");
 		}],
+		["the outline stays around the column when the top one of two views closes", async () => {
+			await open("/chat/chat_idle", composer);
+			await clickTranscript(); await openCover(); await page.evaluate(() => window.__openProofList()); await delay(900);
+			await altArrow("Left"); await altArrow("Right");
+			await aroundColumn(2, "two views");
+			await press("Escape");
+			await aroundColumn(1, "one left");
+			await shot("panel-covered-after-escape.png");
+		}],
+		...["floating window", "full-page view"].map(place => [`a popover opens from a shadow root in a ${place} and is covered with it`, async () => {
+			await open("/chat/chat_idle", composer);
+			if (place === "floating window") { await openPad(); await clickShadow("padTool"); }
+			else { await page.evaluate(() => window.__openProofList()); await delay(900); await clickShadow("viewTool"); }
+			await delay(500);
+			assert.equal(await popover(), "shown");
+			await openCover();
+			assert.equal(await popover(), "hidden", "under the newer view");
+		}]),
 		["a floating window over a covered column", async () => {
 			await open("/chat/chat_idle", composer);
 			await clickTranscript(); await openCover(); await openPad();
