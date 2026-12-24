@@ -77,9 +77,13 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 The sidebar, the page and the side panel sit side by side. **Alt+Left** and
 **Alt+Right** (⌥ on macOS) move focus one panel over and outline it. They skip a
 hidden panel without opening it, stop at the outer ones, and return to where
-focus last was in that panel. Arriving does not choose a control: **Enter** still
-runs the page's main action. In a text field with text, the arrows keep their
-editing meaning; in an empty field they move between panels.
+focus last was in that panel. Arriving does not choose a control, so **Enter**
+runs the page's main action. A control you had already reached by keyboard, with
+no click since, keeps its focus ring and **Enter** presses it. In a text field
+with text, a combination that edits text stays with the field: Option+Left/Right
+jumps by word on macOS. Windows and Linux jump by word with Ctrl+arrow, so
+Alt+Left/Right switches panels from any field there. The same rule applies if you
+rebind these actions; an empty field keeps none of them.
 
 ## Scrolling
 

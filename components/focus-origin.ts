@@ -10,8 +10,8 @@
  * - focus was put back on it, it counted before, and no pointer was used
  *   in between; or
  * - a key press made a plugin move focus between its own controls.
- * Focus the app places on a different control does not count, and neither
- * does moving to another panel by shortcut. Outside
+ * Focus the app places on a different control does not count, and moving to
+ * another panel by shortcut does not make a control count. Outside
  * dialogs and menus, a mouse-focused control is marked so that
  * focus-visible styles skip it. A text field is never marked: its focus
  * ring shows where typing goes, however focus got there.
@@ -31,7 +31,8 @@ const tracked = new WeakSet<Document>();
 let placing = false;
 
 /** Put focus somewhere without choosing a control: the key that asked for it
- *  is not a walk to it, so Enter still runs the main action. */
+ *  is not a walk to it. A control the keyboard had walked to before, with no
+ *  pointer since, still counts, so Enter presses it. */
 export function placeFocus(element: HTMLElement): void {
 	placing = true;
 	try { element.focus({ preventScroll: true }); }

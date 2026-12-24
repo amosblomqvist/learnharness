@@ -6,7 +6,7 @@
  * new one only needs the mark. Each remembers where focus last was in it.
  */
 
-import { isTextField } from "@/src/core";
+import { IS_MAC, isTextField } from "@/src/core";
 import { closestThroughShadow, placeFocus } from "./focus-origin";
 import type { InteractionLayersController } from "./interaction-layers";
 import { isShownOnPage } from "./plugin-input-focus";
@@ -39,9 +39,12 @@ export function currentPanel(doc: Document, origin: Element | null): HTMLElement
 	return lastPanel && lastPanel.ownerDocument === doc && isShown(lastPanel) ? lastPanel : mainPanel(doc);
 }
 
-/** A field with text in it keeps the arrow and deletion keys. */
-export function fieldKeepsKey(event: KeyboardEvent, origin: HTMLElement | null): boolean {
+/** A field with text in it keeps the arrow and deletion keys where they edit
+ *  it. On macOS that is with any modifier. Elsewhere Alt and the Windows key
+ *  edit nothing, except that Windows undoes with Alt+Backspace. */
+export function fieldKeepsKey(event: KeyboardEvent, origin: HTMLElement | null, mac = IS_MAC): boolean {
 	if (!origin || !isTextField(origin) || !/^(?:Arrow|Home|End|Backspace|Delete)/.test(event.key)) return false;
+	if (!mac && (event.metaKey || (event.altKey && event.key !== "Backspace"))) return false;
 	const value = (origin as HTMLInputElement).value;
 	return typeof value === "string" ? value.length > 0 : !!origin.textContent;
 }

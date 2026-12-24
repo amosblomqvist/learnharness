@@ -12,6 +12,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { useEnterSubmits } from "../components/enter-submits.ts";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
+import { fieldKeepsKey } from "../components/panel-focus.ts";
+import { IS_MAC } from "../src/core/keyboard.ts";
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; });
@@ -230,8 +232,10 @@ describe("panel focus shortcuts", () => {
 		const f = await page();
 		f.click(f.get("side-input"));
 		(f.get("side-input") as HTMLInputElement).value = "two words";
-		assert.equal(f.arrow("Left").defaultPrevented, false);
-		assert.equal(f.focused(), "side-input");
+		if (IS_MAC) {
+			assert.equal(f.arrow("Left").defaultPrevented, false);
+			assert.equal(f.focused(), "side-input");
+		}
 		(f.get("side-input") as HTMLInputElement).value = "";
 		assert.equal(f.arrow("Left").defaultPrevented, true);
 		assert.equal(f.focused(), "main");
@@ -242,6 +246,45 @@ describe("panel focus shortcuts", () => {
 		(rebound.get("side-input") as HTMLInputElement).value = "two words";
 		rebound.down("j", { metaKey: true });
 		assert.equal(rebound.focused(), "main");
+	});
+
+	it("keeps only the combinations that edit text on each platform", async () => {
+		const f = await page();
+		const field = f.get("side-input") as HTMLInputElement;
+		field.value = "two words";
+		const kept = (mac: boolean, key: string, modifiers: Partial<KeyboardEvent>, origin: HTMLElement = field) =>
+			fieldKeepsKey({ key, altKey: false, ctrlKey: false, metaKey: false, ...modifiers } as KeyboardEvent, origin, mac);
+		for (const key of ["ArrowLeft", "ArrowRight"]) {
+			assert.equal(kept(true, key, { altKey: true }), true, "⌥+arrow jumps by word");
+			assert.equal(kept(true, key, { metaKey: true }), true, "⌘+arrow goes to the line's end");
+			assert.equal(kept(false, key, { altKey: true }), false, "Alt+arrow edits nothing");
+			assert.equal(kept(false, key, { ctrlKey: true }), true, "Ctrl+arrow jumps by word");
+			assert.equal(kept(false, key, { metaKey: true }), false);
+		}
+		assert.equal(kept(false, "Backspace", { altKey: true }), true, "Windows undoes with it");
+		assert.equal(kept(false, "Delete", { ctrlKey: true }), true);
+		assert.equal(kept(false, "ArrowLeft", { ctrlKey: true }, f.get("session")), false, "not a field");
+		field.value = "";
+		assert.equal(kept(false, "ArrowLeft", { ctrlKey: true }), false);
+	});
+
+	it("keeps a control the keyboard had walked to, until a click in between", async () => {
+		const f = await page();
+		f.arrow("Right");
+		f.fire("keydown", f.get("side-entry"), { key: "ArrowRight" });
+		f.get("side-button").focus();
+		f.fire("keyup", f.get("side-button"), { key: "ArrowRight" });
+		f.arrow("Left"); f.arrow("Right");
+		assert.equal(f.focused(), "side-button");
+		assert.equal(f.down("Enter", { code: "Enter" }).defaultPrevented, false, "the button's own press");
+		assert.deepEqual(f.runs, []);
+		f.up("Enter", { code: "Enter" });
+		f.arrow("Left");
+		f.click(f.get("transcript"));
+		f.arrow("Right");
+		assert.equal(f.focused(), "side-button");
+		assert.equal(f.down("Enter", { code: "Enter" }).defaultPrevented, true);
+		assert.deepEqual(f.runs, ["main"]);
 	});
 
 	it("never takes a key the learner saved for another action", async () => {
