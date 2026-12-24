@@ -10,7 +10,8 @@
  * - focus was put back on it, it counted before, and no pointer was used
  *   in between; or
  * - a key press made a plugin move focus between its own controls.
- * Focus the app places on a different control does not count. Outside
+ * Focus the app places on a different control does not count, and neither
+ * does moving to another panel by shortcut. Outside
  * dialogs and menus, a mouse-focused control is marked so that
  * focus-visible styles skip it. A text field is never marked: its focus
  * border shows where typing goes, however focus got there.
@@ -27,8 +28,18 @@ const PLUGIN_ROOTS = "[data-plugin-shortcut-owner], [data-plugin-renderer], [dat
 const records = new WeakMap<Element, { keyboard: boolean; pointers: number }>();
 const tracked = new WeakSet<Document>();
 
+let placing = false;
+
+/** Put focus somewhere without choosing a control: the key that asked for it
+ *  is not a walk to it, so Enter still runs the main action. */
+export function placeFocus(element: HTMLElement): void {
+	placing = true;
+	try { element.focus({ preventScroll: true }); }
+	finally { placing = false; }
+}
+
 /** The nearest match, looking out through shadow roots. */
-function closest(element: Element | null | undefined, selector: string): Element | null {
+export function closestThroughShadow(element: Element | null | undefined, selector: string): Element | null {
 	for (let node = element; node; node = (node.getRootNode?.() as ShadowRoot | undefined)?.host) {
 		const match = node.closest?.(selector);
 		if (match) return match;
@@ -38,7 +49,7 @@ function closest(element: Element | null | undefined, selector: string): Element
 
 /** A nonmodal floating window is a dialog only in its markup. */
 export function isInDialogOrMenu(element: Element | null | undefined): boolean {
-	const root = closest(element, DIALOG_OR_MENU);
+	const root = closestThroughShadow(element, DIALOG_OR_MENU);
 	return !!root && !root.hasAttribute("data-lh-floating-window");
 }
 
@@ -79,9 +90,9 @@ export function trackFocusOrigin(win: Window): () => void {
 		const element = path[0] as Element | undefined;
 		if (!element?.setAttribute || element === current) return;
 		current = element;
-		const owner = closest(element, PLUGIN_ROOTS);
+		const owner = closestThroughShadow(element, PLUGIN_ROOTS);
 		const before = records.get(element);
-		const keyboard = !pressed.includes(element) && (navigating || (keyed && !!owner && owner === plugin) ||
+		const keyboard = !pressed.includes(element) && ((!placing && (navigating || (keyed && !!owner && owner === plugin))) ||
 			(!!before?.keyboard && before.pointers === pointers));
 		plugin = owner;
 		record(element, keyboard);

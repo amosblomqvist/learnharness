@@ -174,7 +174,7 @@ export function DraftShell({
 		 * orientation. The chain picker then owns the column top exactly
 		 * like the graph view's — no stacked bars. */
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-			<div className="relative flex min-w-0 flex-1">
+			<div data-lh-panel="main" className="relative flex min-w-0 flex-1">
 			{/* Window-drag strip — deliberately FIRST in the DOM (the mask
 			    law: no-drag subtraction resolves by DOM order, so every
 			    carved control later in the tree subtracts correctly). */}

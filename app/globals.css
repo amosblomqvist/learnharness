@@ -1239,6 +1239,12 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	--lh-panel-reveal-offset: 3rem;
 }
 
+/* The panel a focus shortcut moved to, until the mouse or focus goes elsewhere. */
+[data-lh-panel][data-lh-panel-current] {
+	outline: 1px solid var(--color-ring);
+	outline-offset: -1px;
+}
+
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
 .lh-plugin-scroll {
 	scrollbar-width: none;

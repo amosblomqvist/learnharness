@@ -43,7 +43,13 @@ export type KeyAction =
 	| "toggle-why"
 	| "toggle-agent-thinking"
 	| "open-session-structure"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "focus-panel-left"
+	| "focus-panel-right"
+	| "scroll-up"
+	| "scroll-down"
+	| "scroll-half-up"
+	| "scroll-half-down";
 
 /** Where Settings and the cheat sheet group an action. The dispatcher and
  *  mounted surfaces enforce each action's runtime scope. */
@@ -71,6 +77,12 @@ export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
 	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
 	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
+	{ id: "focus-panel-left", label: "Focus the panel to the left", scope: "global", binding: "alt+arrowleft" },
+	{ id: "focus-panel-right", label: "Focus the panel to the right", scope: "global", binding: "alt+arrowright" },
+	{ id: "scroll-up", label: "Scroll up", scope: "global", binding: "" },
+	{ id: "scroll-down", label: "Scroll down", scope: "global", binding: "" },
+	{ id: "scroll-half-up", label: "Scroll up half a page", scope: "global", binding: "" },
+	{ id: "scroll-half-down", label: "Scroll down half a page", scope: "global", binding: "" },
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
 	// walk the filtered list, Enter opens (first match when nothing

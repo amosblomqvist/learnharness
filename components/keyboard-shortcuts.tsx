@@ -34,6 +34,7 @@ import {
 	formatBinding,
 	kbdEventForAction,
 	KEYBOARD_ACTIONS,
+	keyOrigin,
 } from "@/src/core";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { closeFocusedRightPanel, cycleRightPanelTabs, rightPanelOrigin } from "./right-panel-state";
@@ -42,6 +43,8 @@ import { isDictationActive } from "@/components/dictation";
 import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isShownOnPage } from "@/components/plugin-input-focus";
 import { installEnterDispatch } from "./enter-submits";
 import { claimHeldKey } from "./held-keys";
+import { scrollByKey } from "./key-scroll";
+import { fieldKeepsKey, focusNeighbourPanel, trackPanels } from "./panel-focus";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
@@ -70,6 +73,7 @@ export function KeyboardShortcuts() {
 	handlersRef.current = { router, setCheatOpen, openSettings };
 
 	useLayoutEffect(() => installEnterDispatch(window), []);
+	useLayoutEffect(() => trackPanels(window), []);
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -147,6 +151,12 @@ export function KeyboardShortcuts() {
 				e.preventDefault();
 			}
 
+			// A dialog, menu or popup owns its keys; a full-page view does not.
+			const behindOverlay = () => {
+				const layer = controller?.getEventOwner(e) ?? controller?.getTopLayerFor(e.target);
+				return !!controller?.getActiveModal() || (!!layer && layer.kind !== "view");
+			};
+
 			// Dispatch: global commands we own run here; surface commands
 			// ride the window event for the mounted surface to catch.
 			switch (action) {
@@ -190,11 +200,28 @@ export function KeyboardShortcuts() {
 				case "open-session-structure": {
 					// This selects a companion tab, not a main-page field action.
 					// A dialog, menu or popup still owns its original key.
-					const layer = controller?.getEventOwner(e) ?? controller?.getTopLayerFor(e.target);
-					if (controller?.getActiveModal() || (layer && layer.kind !== "view")) return;
+					if (behindOverlay()) return;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
 				}
+				case "focus-panel-left":
+				case "focus-panel-right": {
+					const origin = keyOrigin(e);
+					if (behindOverlay() || fieldKeepsKey(e, origin)) return;
+					// Claimed at the outer panel too, so a browser never goes Back.
+					e.preventDefault();
+					if (!e.repeat) focusNeighbourPanel(document, origin, action === "focus-panel-left" ? -1 : 1, controller);
+					break;
+				}
+				case "scroll-up":
+				case "scroll-down":
+				case "scroll-half-up":
+				case "scroll-half-down":
+					if (behindOverlay()) return;
+					e.preventDefault();
+					// Not claimed as held: a half page repeats, and a scroll follows them.
+					scrollByKey(e, action, keyOrigin(e), controller);
+					return;
 				case "toggle-why":
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;

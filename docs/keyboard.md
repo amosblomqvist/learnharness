@@ -16,6 +16,9 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle right panel | Mod+Shift+B |
 | Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
+| Focus the panel to the left / right | Alt+Left / Alt+Right |
+| Scroll up / down while held | Unbound |
+| Scroll up / down half a page | Unbound |
 | Graph view | Mod+G |
 | New session | Mod+N |
 | Rename current session | F2 |
@@ -68,6 +71,31 @@ can only be reset to one that is its default. Two app actions cannot share a
 key: Rebind and Reset name the action already using it. If an older saved
 setting has such a pair, the row that does not fire says so.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Moving between panels
+
+The sidebar, the page and the side panel sit side by side. **Alt+Left** and
+**Alt+Right** (⌥ on macOS) move focus one panel over and outline it. They skip a
+hidden panel without opening it, stop at the outer ones, and return to where
+focus last was in that panel. Arriving does not choose a control: **Enter** still
+runs the page's main action. In a text field with text, the arrows keep their
+editing meaning; in an empty field they move between panels.
+
+## Scrolling
+
+The four scroll actions are unbound until you assign keys in **Settings →
+Keyboard**. They move the scroll area around the focused control, else the
+largest one in the panel or floating window you are in, else the page's. The
+continuous pair scrolls steadily while the key is held; the half-page pair jumps
+at once and repeats. Scrolling up stops the transcript following a reply, as the
+mouse wheel does; scrolling back to the bottom resumes it.
+
+macOS may not report that a key was released while ⌘ is held. A continuous
+scroll bound with ⌘ therefore also stops when the key stops repeating: with key
+repeat turned off it scrolls for under a second.
+
+Ctrl and ⌘ are the same modifier here, so **Ctrl+D** and **Ctrl+U** are **Mod+D**
+and **Mod+U**; Mod+D toggles dictation unless you rebind it.
 
 ## Right panel shortcuts
 
@@ -277,5 +305,8 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
 
 The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
 [window dispatcher](../components/keyboard-shortcuts.tsx) routes registry actions.
+[Panel focus](../components/panel-focus.ts) and
+[keyboard scrolling](../components/key-scroll.ts) work on any element marked
+`data-lh-panel`.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).

@@ -1,10 +1,13 @@
-/** Keyless browser proof that Enter runs the page's main action. Real Chrome is
- * needed: it turns :focus-visible on during the Enter keydown, which linkedom
- * cannot show. No model calls, real profile or external browser traffic.
+/** Keyless browser proof that Enter runs the page's main action, and that the
+ * panel focus and scroll shortcuts work. Real Chrome is needed: it turns
+ * :focus-visible on during the Enter keydown, and has real focus, layout and
+ * scrolling, which linkedom cannot show. No model calls, real profile or external browser traffic.
  * Typed text only sends with a model connected, so a keyless custom provider on
  * loopback stands in for one.
  * CHROME_PATH must name a Chrome for Testing or Chromium binary.
- * Set LH_KEYBOARD_SMOKE_PORT to use a specific loopback port. */
+ * Set LH_KEYBOARD_SMOKE_PORT to use a specific loopback port, and
+ * LH_KEYBOARD_SMOKE_SHOTS to an existing folder to keep a picture of the
+ * focused-panel outline. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -115,9 +118,12 @@ try {
 
 	const composer = '[data-testid="composer"] [contenteditable="true"], [data-testid="composer"] textarea';
 	const answer = '[data-testid="question-dock"] button[data-kbdrow]';
-	const open = async (route, ready) => {
+	const open = async (route, ready, keymap) => {
 		await page.goto(origin + route, { waitUntil: "domcontentloaded", timeout: 180_000 });
-		await page.evaluate(() => localStorage.clear());
+		await page.evaluate(keymap => {
+			localStorage.clear();
+			if (keymap) localStorage.setItem("lh:keymap", JSON.stringify(keymap));
+		}, keymap);
 		await page.goto(origin + route, { waitUntil: "domcontentloaded", timeout: 180_000 });
 		await page.waitForSelector(ready, { visible: true, timeout: 120_000 });
 		await page.waitForFunction(() => !!window.__openProofPad);
@@ -138,7 +144,103 @@ try {
 		assert.deepEqual(paths, [path], `Enter sends exactly once to ${path}, sent ${JSON.stringify(paths)}`);
 	};
 
+	const altArrow = async side => {
+		await page.keyboard.down("Alt"); await page.keyboard.press(`Arrow${side}`); await page.keyboard.up("Alt"); await delay(400);
+	};
+	const focusedPanel = () => page.evaluate(() => document.activeElement.closest("[data-lh-panel]")?.dataset.lhPanel ?? null);
+	const outlined = () => page.evaluate(() => [...document.querySelectorAll("[data-lh-panel]")]
+		.filter(panel => getComputedStyle(panel).outlineStyle === "solid").map(panel => panel.dataset.lhPanel));
+	const inComposer = () => page.evaluate(selector => document.activeElement.matches(selector), composer);
+	const pinPad = async () => { await openPad(); await click("[data-page-widget-pin]"); };
+	const transcript = body => page.evaluate(body => {
+		let area = document.querySelector("[data-session-find-root]");
+		while (!/auto|scroll/.test(getComputedStyle(area).overflowY)) area = area.parentElement;
+		return new Function("area", body)(area);
+	}, body);
+	const top = () => transcript("return area.scrollTop");
+	const fromBottom = () => transcript("return area.scrollHeight - area.clientHeight - area.scrollTop");
+	/** The transcript grows, as it does while a reply streams in. */
+	const grow = async () => {
+		await page.evaluate(() => { const more = document.createElement("div"); more.style.height = "300px"; document.querySelector("[data-session-find-root]").append(more); });
+		await delay(900);
+	};
+
 	const cases = [
+		["Alt+arrows move between the sidebar, the chat and the side panel", async () => {
+			await open("/chat/chat_idle", composer);
+			await pinPad(); await click(composer);
+			await altArrow("Right");
+			assert.equal(await focusedPanel(), "side");
+			assert.deepEqual(await outlined(), ["side"]);
+			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-side.png") });
+			const address = page.url();
+			await altArrow("Right");
+			assert.equal(await focusedPanel(), "side", "the outer panel stays");
+			await altArrow("Left");
+			assert.equal(await inComposer(), true, "focus returns to the message box");
+			assert.deepEqual(await outlined(), ["main"]);
+			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-main.png") });
+			await altArrow("Left");
+			assert.equal(await focusedPanel(), "sidebar");
+			assert.deepEqual(await outlined(), ["sidebar"]);
+			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-sidebar.png") });
+			await altArrow("Right");
+			assert.equal(await focusedPanel(), "main");
+			assert.equal(page.url(), address, "the browser did not navigate");
+		}],
+		["a message box with text keeps Alt+arrows", async () => {
+			await open("/chat/chat_idle", composer);
+			await click(composer); await page.keyboard.type("two words");
+			await altArrow("Left");
+			assert.equal(await inComposer(), true);
+			assert.deepEqual(await outlined(), []);
+		}],
+		["a focused side panel tab leaves Alt+arrows to the panels", async () => {
+			await open("/chat/chat_idle", composer);
+			await pinPad(); await click("[data-right-panel-tab]");
+			await altArrow("Left");
+			assert.equal(await focusedPanel(), "main");
+		}],
+		["returning to a panel does not choose the control, so Enter submits", async () => {
+			await open("/chat/chat_question", answer);
+			await pinPad(); await click(answer);
+			await altArrow("Right"); await altArrow("Left");
+			assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), answer), true, "focus is back on the answer");
+			await press("Enter");
+			sentOnce();
+		}],
+		["half a page jumps, and scrolling up stops the transcript following", async () => {
+			await open("/chat/chat_idle", composer, { "scroll-half-up": "[", "scroll-half-down": "]" });
+			await clickTranscript();
+			const start = await top(), half = await transcript("return area.clientHeight / 2");
+			await press("[");
+			assert.ok(Math.abs(start - await top() - half) <= 2, `moved ${start - await top()}, half a page is ${half}`);
+			const up = await top();
+			await grow();
+			assert.equal(await top(), up, "the transcript stays where it was scrolled to");
+			for (let i = 0; i < 4; i++) await press("]");
+			assert.ok(await fromBottom() <= 2, "back at the bottom");
+			await grow();
+			assert.ok(await fromBottom() <= 2, "following again");
+		}],
+		["a held shortcut scrolls steadily and stops on release", async () => {
+			await open("/chat/chat_idle", composer, { "scroll-up": "k" });
+			await clickTranscript();
+			const start = await top();
+			await page.keyboard.down("k"); await delay(600); await page.keyboard.up("k");
+			const released = await top();
+			await delay(500);
+			assert.equal(await top(), released, "no movement after release");
+			assert.ok(start - released > 300 && start - released < 800, `scrolled ${start - released} in about 0.6 s`);
+		}],
+		["a clicked text field keeps its focus border", async () => {
+			await open("/chat/chat_idle", composer);
+			const field = '[data-testid="session-search"]';
+			const border = () => page.$eval(field, node => getComputedStyle(node).borderTopColor);
+			const before = await border();
+			await click(field);
+			assert.notEqual(await border(), before);
+		}],
 		["a clicked answer does not take Enter from the question", async () => {
 			await open("/chat/chat_question", answer);
 			await click(answer); await press("Enter");

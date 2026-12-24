@@ -9,7 +9,7 @@
 
 import { composingQuestionKey } from "./plugin-question-keys";
 
-const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
+export const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
 
 let held: string | null = null;
 
