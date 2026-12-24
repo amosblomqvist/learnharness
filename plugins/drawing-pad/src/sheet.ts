@@ -16,6 +16,10 @@ export interface MountedSheet {
   undo(): void;
   togglePenEraser(): void;
   selectHand(): void;
+  zoomOut(): void;
+  zoomIn(): void;
+  resetZoom(): void;
+  toggleBoxZoom(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
   input: PluginSessionViewInput, signal: AbortSignal, toggleQuestion: () => Promise<void>): MountedSheet {
@@ -116,9 +120,11 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const questionLabel = () => sheets.showQuestion ? "Hide question" : "Show question";
   const question = toolButton(questionLabel(), () => toggleQuestion());
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
-  const zoomOut = toolButton("Zoom out", refocus(zoomFromMiddle(() => zoomStep(state.zoom, 1)), () => zoomLimit(1)), MINUS, zoomControls);
-  const zoomLevel = toolButton("100%", zoomFromMiddle(() => 1), undefined, zoomControls, "Reset zoom to 100%");
-  const zoomIn = toolButton("Zoom in", refocus(zoomFromMiddle(() => zoomStep(state.zoom, -1)), () => zoomLimit(-1)), PLUS, zoomControls);
+  const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
+  const resetZoom = zoomFromMiddle(() => 1);
+  const outButton = toolButton("Zoom out", refocus(zoomOut, () => zoomLimit(1)), MINUS, zoomControls);
+  const levelButton = toolButton("100%", resetZoom, undefined, zoomControls, "Reset zoom to 100%");
+  const inButton = toolButton("Zoom in", refocus(zoomIn, () => zoomLimit(-1)), PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
     props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
@@ -129,9 +135,9 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const renderZoom = () => {
     if (disposed) return;
     zoomControls.hidden = !state.draft;
-    setButton(zoomOut, { disabled: zoomLimit(1) });
-    setButton(zoomLevel, { label: `${Math.round(state.zoom * 100)}%`, disabled: !state.draft });
-    setButton(zoomIn, { disabled: zoomLimit(-1) });
+    setButton(outButton, { disabled: zoomLimit(1) });
+    setButton(levelButton, { label: `${Math.round(state.zoom * 100)}%`, disabled: !state.draft });
+    setButton(inButton, { disabled: zoomLimit(-1) });
   };
   const renderChrome = () => {
     if (disposed) return;
@@ -438,5 +444,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   signal.addEventListener("abort", dispose, { once: true });
   render(); prepare();
-  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand };
+  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
+    zoomOut, zoomIn, resetZoom, toggleBoxZoom };
 }

@@ -143,7 +143,8 @@ try {
       options: [{ value: "b", label: "$9$" }, { value: "a", label: "$6$" }], occurrence: { messageId: "mq", contentIndex: 0, toolCallId: "q", toolName: "quiz" } },
     draft: { text: "NEVER CAPTURE LEARNER DRAFT", values: ["a"], thinking: "private thinking" } };
   assert.deepEqual((await call("actions")).map(action => [action.id, action.shortcut?.defaultBinding]),
-    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"]]);
+    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"],
+    ["zoom-out", "-"], ["zoom-in", "="], ["zoom-reset", "0"], ["box-zoom", "z"]]);
   assert.deepEqual(await run(() => window.fixture.placement.sessions), ["teaching", "practice"]); assert.equal(await label(), "Draw");
   assert.equal(await run(() => window.fixture.saved().imageScale), 50);
   await setScale(100);
@@ -865,7 +866,8 @@ try {
   group("Cmd/Ctrl+Shift+H selects Hand without toggling off or changing ink; Pen/Eraser binding remains unchanged");
 
   await call("showKeyboard");
-  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["hand", "Hand"]]) {
+  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["hand", "Hand"],
+    ["zoom-out", "Zoom drawing out"], ["zoom-in", "Zoom drawing in"], ["zoom-reset", "Reset drawing zoom"], ["box-zoom", "Box zoom"]]) {
     const selector = `[data-testid="kbd-row-plugin:drawing-pad:${id}"]`;
     await page.waitForSelector(selector); assert.ok((await page.$eval(selector, row => row.textContent)).includes(name));
   }
@@ -1389,6 +1391,36 @@ try {
   assert.ok(inkOnly[0] < 500 && inkOnly[1] < 500, `another question's picture must be left out: ${inkOnly}`);
   assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), false, "a refused send changes nothing on screen");
   group("a submission for another question never carries the pad's question picture");
+
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("setInput", firstQuestion); await open(); await stroke();
+  const zoomLevel = () => run(() => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent);
+  const zoomKeys = async expected => {
+    for (const [key, level] of expected) {
+      await page.keyboard.press(key); await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert.equal(await zoomLevel(), level, `after ${key}`);
+    }
+  };
+  for (const pinned of [false, true]) {
+    if (pinned) {
+      await page.click("[data-page-surface-corner-pin]");
+      await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true });
+    }
+    await page.focus(".drawing-pad-viewport");
+    await zoomKeys([["=", "110%"], ["=", "125%"], ["-", "110%"], ["0", "100%"], ["-", "90%"], ["0", "100%"]]);
+    await page.keyboard.press("z"); assert.equal(await selectedTool(), "Box zoom");
+    await page.keyboard.press("z"); assert.equal(await selectedTool(), "Pen");
+  }
+  // Typing, in the pad or out of it, never zooms; nor do the keys reach a pinned pad from the page.
+  for (const parent of [".drawing-pad-root", "body"]) {
+    await page.evaluate(parent => { const input = document.createElement("input"); input.id = "typing"; document.querySelector(parent).append(input); input.focus(); }, parent);
+    await zoomKeys([["=", "100%"], ["-", "100%"], ["0", "100%"], ["z", "100%"]]);
+    assert.deepEqual(await run(() => { const input = document.querySelector("#typing"), value = input.value; input.remove(); return value; }), "=-0z");
+    assert.equal(await selectedTool(), "Pen");
+  }
+  await run(() => document.activeElement?.blur()); await zoomKeys([["=", "100%"]]);
+  await page.keyboard.press("z"); assert.equal(await selectedTool(), "Pen");
+  group("-, =, 0 and Z zoom a floating or pinned pad that has focus, and never while typing or from the page");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }

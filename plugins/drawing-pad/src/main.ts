@@ -177,6 +177,18 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectHand(); },
   };
+  // One-key shortcuts, so they are limited to the pad itself.
+  const zoomActions: PluginAction[] = ([
+    ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
+    ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
+    ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
+    ["box-zoom", "Box zoom", "z", "toggleBoxZoom"],
+  ] as const).map(([id, name, defaultBinding, method]) => ({
+    id, name,
+    shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding },
+    disabled: context => !editingPad(context),
+    run(context) { editingPad(context)?.[method](); },
+  }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
     { key: "darkInkColor", label: "Dark mode ink color" },
     { key: "lightInkColor", label: "Light mode ink color" },
@@ -298,6 +310,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
+    for (const zoomAction of zoomActions) cleanups.push(ctx.registerAction(zoomAction));
     cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"], iconOnly: true }));
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,

@@ -67,8 +67,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - **Box zoom** is a one-shot tool: drag a box with the mouse or pen and the view
   fits it without stretching, as far as 200% allows; tap to zoom one step in at that
   point. Either way the previous tool returns. Choosing Box zoom again cancels it.
-- Zooming is ignored during a stroke, pan or box. There is no zoom shortcut yet;
-  Cmd/Ctrl+0, + and - remain the app's own zoom. Strokes keep their width in drawing
+- **-** and **=** step out and in, **0** returns to 100% and **Z** is Box zoom, while
+  you are working in the pad. Cmd/Ctrl+0, + and - remain the app's own zoom.
+- Zooming is ignored during a stroke, pan or box. Strokes keep their width in drawing
   coordinates, so they look thicker zoomed in, and export ignores zoom. The 200% cap
   keeps ink written while zoomed in large enough to stay readable in the exported image.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
@@ -127,7 +128,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 
 ## Keyboard shortcuts
 
-Settings → Keyboard → Drawing Pad lists all four actions, including when the pad
+Settings → Keyboard → Drawing Pad lists all eight actions, including when the pad
 is closed. They use the host's shared action/shortcut registry, so Rebind, Clear,
 and Reset work without reloading.
 
@@ -137,9 +138,14 @@ and Reset work without reloading.
 | Undo drawing | Cmd/Ctrl+Z |
 | Toggle pen/eraser | Cmd/Ctrl+Shift+E |
 | Hand (select, not toggle) | Cmd/Ctrl+Shift+H |
+| Zoom drawing out | - |
+| Zoom drawing in | = |
+| Reset drawing zoom | 0 |
+| Box zoom | Z |
 
-These shortcuts are scoped to teaching/practice pages. Undo and tool switching
-additionally require a ready, open pad with drawing focus and no active gesture.
+The first four are scoped to teaching/practice pages; the zoom keys are scoped to
+the pad and never fire while typing. All but Draw require a ready, open pad with
+drawing focus and no active gesture.
 They do not steal Undo from inputs, textareas, contenteditable areas, or other
 focused editors. Switching from Hand selects Pen; switching tools never edits ink.
 The Hand shortcut selects Hand just like its toolbar button; pressing it again
