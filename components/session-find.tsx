@@ -9,6 +9,7 @@ import {
 import { scrollSessionTarget, type SessionScrollContext } from "@/components/session-navigation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { hasLegacyInteractionForeground, isInteractionScopeEligible } from "./plugin-input-focus";
+import { rightPanelOrigin } from "./right-panel-state";
 
 export const SESSION_FIND_HIGHLIGHT = "lh-session-find";
 export const SESSION_FIND_ACTIVE_HIGHLIGHT = "lh-session-find-active";
@@ -95,7 +96,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		inputRef.current?.focus({ preventScroll: true });
 		inputRef.current?.select();
 		const onEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
+			if (event.key !== "Escape" || event.defaultPrevented || rightPanelOrigin(event.target) || controller?.isEscapeOwned(event) || !isInteractionScopeEligible(scopeRef.current, controller)) return;
 			controller?.claimEscape(event);
 			event.preventDefault();
 			event.stopPropagation();
@@ -119,7 +120,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 			identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 			setResult((old) => old.index === index && old.count === ranges.length ? old : { index, count: ranges.length });
 			publishHighlights(ranges, index);
-			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current);
+			if (selectFirst && ranges[index]) scrollSessionTarget(ranges[index]!, scope, scrollContextRef.current, { revealMathX: true });
 		};
 		// New queries start at the session's first match. Reopening the retained
 		// query or receiving streamed content only refreshes; neither yanks scroll.
@@ -151,7 +152,7 @@ export function SessionFind({ scopeRef, scrollContextRef }: {
 		identityRef.current = ranges[index] ? sessionRangeIdentity(ranges[index]!) : null;
 		setResult({ index, count: ranges.length });
 		publishHighlights(ranges, index);
-		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current);
+		if (ranges[index] && scopeRef.current) scrollSessionTarget(ranges[index]!, scopeRef.current, scrollContextRef.current, { revealMathX: true });
 	};
 
 	if (!open) return null;
