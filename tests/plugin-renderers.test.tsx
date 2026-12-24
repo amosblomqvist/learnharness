@@ -31,11 +31,13 @@ const packageInfo: PluginInfo = { id: "render-proof", origin: "community", enabl
 /** Real provider + React effects, but no network, user files, or provider calls. */
 async function harness(frontend: PluginFrontendModule, { reserved = true } = {}) {
 	const dom = parseHTML("<html><head></head><body><div id='test-root'></div></body></html>");
-	const keys = ["window", "self", "document", "HTMLElement", "Element", "Node", "MutationObserver", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
+	const keys = ["window", "self", "document", "HTMLElement", "Element", "Node", "MutationObserver", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
 	const saved = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, {
 		window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
 		Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true,
+		// Native tool fallbacks mount the shared overlay scroller; linkedom has no layout.
+		ResizeObserver: class { observe() {} disconnect() {} },
 		requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0),
 		cancelAnimationFrame: (id: number) => clearTimeout(id),
 	});

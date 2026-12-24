@@ -129,11 +129,27 @@ describe("markdown blocks", () => {
 			kind: "ask", questionText, options: labels.map((label, i) => ({ index: i + 1, label })),
 			answers: [{ index: 1, label: labels[0]!, value: "a" }], dontKnow: false, answeredAt: "synthetic",
 		});
-		const fa = renderToStaticMarkup(<AnsweredCard answer={answer("کدام موضوع را می‌خواهی؟", ["چرا آسمان آبی است", "p = mv"])} />);
-		// The list container itself, so formula-only rows sit right as well.
-		assert.match(fa, /<div dir="rtl" class="flex flex-col gap-1\.5/);
+		const fa = answer("کدام موضوع را می‌خواهی؟", ["چرا آسمان آبی است", "p = mv"]);
+		for (const dismissed of [false, true]) {
+			const html = renderToStaticMarkup(<AnsweredCard answer={{ ...fa, dismissed }} />);
+			// The list container itself, so formula-only rows sit right as well.
+			assert.match(html, /<div dir="rtl" class="flex flex-col gap-1\.5/);
+		}
 		const en = renderToStaticMarkup(<AnsweredCard answer={answer("Which topic?", ["Why the sky is blue", "Inflation"])} />);
 		assert.doesNotMatch(en, /\sdir=/);
+	});
+
+	it("keeps free-form answers and thinking RTL without reversing the English labels", () => {
+		const answer: QuestionAnswerData = {
+			kind: "ask", questionText: "Why?", text: "React یک کتابخانه است.", thinking: "دلیل من این است.",
+			answers: [], dontKnow: false, answeredAt: "synthetic",
+		};
+		const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
+		for (const id of ["your-answer", "your-thinking"]) {
+			const row = document.querySelector(`[data-testid="${id}"]`);
+			assert.equal(row?.getAttribute("dir"), null);
+			assert.equal(row?.querySelector(".lh-prose")?.getAttribute("dir"), "rtl");
+		}
 	});
 
 	it("never marks code blocks", () => {

@@ -64,6 +64,7 @@ import {
 	buildSubagentSteer,
 	isSubagentFailure,
 	steerDelivered,
+	type DispatchJobStatus,
 	type JobRecord,
 	type SteerMessage,
 } from "../core/contracts.ts";
@@ -75,6 +76,7 @@ import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { turnRequiresForeground } from "./turn-runs.ts";
 import type { Agent } from "@earendil-works/pi-agent-core";
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
@@ -269,7 +271,7 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
  *  run's FIRST LLM call (the native equivalent of the old continuation
  *  coalescing). */
 export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean {
-	if (agent && state().automaticDeferred.has(agent)) return false;
+	if (agent ? state().automaticDeferred.has(agent) : turnRequiresForeground(chatId)) return false;
 	const provider = agent?.state?.model?.provider ?? resolveConversationSpec(stores.chatStore.getChat(chatId)?.settings, effectiveSettings().models.strong)?.provider;
 	return connectionBackgroundAllowed(provider);
 }
@@ -830,7 +832,17 @@ function restoreProbeHandoff(chatId: string, messages: LhMessage[], ignoreFailed
 	return entry;
 }
 
-/** The /api/jobs entry: job list for the client poll (+ lazy recovery). */
+/** Seed the transcript on page load without starting jobs or replaying deliveries.
+ * Results and worker inputs don't belong in the page payload: the transcript
+ * already has its own persisted result markers. */
+export function readDispatchJobStatuses(chatId: string): DispatchJobStatus[] {
+	return stores.jobStore.listJobs(chatId).map(({ id, kind, toolCallId, status, activity, createdAt, error, plugin }) => ({
+		id, kind, toolCallId, status, activity, createdAt, error,
+		plugin: plugin ? { label: plugin.label, toolName: plugin.toolName } : undefined,
+	}));
+}
+
+/** The /api/jobs entry: job list for the client feed (+ lazy recovery). */
 export function listJobs(chatId: string): JobRecord[] {
 	if (!isTurnRunning(chatId) && !state().failedHandoffs.has(chatId)) {
 		const record = stores.chatStore.getChat(chatId);
