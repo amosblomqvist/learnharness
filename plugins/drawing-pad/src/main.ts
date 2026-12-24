@@ -5,7 +5,7 @@ import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
 import { questionKey } from "./reference.ts";
 import { colorError, imageScaleError, parseSettings, type Settings } from "./settings.ts";
 import { mountSheet, type MountedSheet } from "./sheet.ts";
-import { Sheets, type SessionSheet } from "./state.ts";
+import { Sheets, type Draft, type SessionSheet } from "./state.ts";
 import { appendDrawing } from "./submission.ts";
 import { PEN } from "./icons.ts";
 import { appPalette, recolorReference } from "./theme.ts";
@@ -219,8 +219,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         const backgrounds = new Map<SessionSheet, { id: number; background: string; backgroundColor: string }>();
         for (const state of sheets.sessions.values()) {
           const draft = state.draft;
-          if (draft && draft.palette !== palette.key) backgrounds.set(state,
-            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal) });
+          if (draft && draft.palette !== palette.key) backgrounds.set(state, { id: draft.id, ...await repaint(draft) });
         }
         if (disposed || ctx.signal.aborted) return;
         if (palette.key !== appPalette().key) continue;
@@ -230,6 +229,17 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
       }
     })().finally(() => { paletteTask = undefined; });
     return paletteTask;
+  }
+  /** Only a question on screen is rendered again. A hidden or failed one is dropped,
+   * for the pad to render when shown, so it can never hold up sending ink. */
+  async function repaint(draft: Draft): Promise<Pick<Draft, "background" | "backgroundColor">> {
+    const signal = paletteController.signal;
+    if (sheets.showQuestion && draft.background) {
+      try { return await recolorReference(draft, ctx, signal); }
+      catch { signal.throwIfAborted(); }
+    }
+    // Without a reference this only reads the new paper color.
+    return recolorReference({ ...draft, reference: undefined }, ctx, signal);
   }
   let settingsRead: Promise<void> = Promise.resolve();
   function refreshSettings(): Promise<void> {

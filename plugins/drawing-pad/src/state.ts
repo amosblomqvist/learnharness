@@ -5,7 +5,7 @@ import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } fro
 export interface Draft {
   id: number;
   revision: number;
-  /** Raster of the reference alone; empty on blank sheets. No viewport baked in. */
+  /** Raster of the reference alone; empty until it is shown and rendered. No viewport baked in. */
   background: string;
   backgroundColor: string;
   /** Ink paired with this raster, independent of other pending sheet repaints. */
@@ -14,6 +14,8 @@ export interface Draft {
   reference?: Reference;
   /** Which question `reference` shows. */
   question?: string;
+  /** Opened for a question: fixes the camera anchor for the sheet's lifetime. */
+  anchored: boolean;
   palette?: string;
   width: number;
   height: number;
@@ -100,12 +102,19 @@ export class Sheets {
   }
   /** Delivery resolution is not a drawing edit and does not trigger practice resends. */
   setImageScale(imageScale: number): void { this.imageScale = imageScale; }
-  create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">): Draft {
-    const draft = { ...sheet, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
+  create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color" | "anchored">): Draft {
+    const draft = { ...sheet, anchored: !!sheet.reference, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
     state.draft = draft;
     state.pan = { x: 0, y: 0 };
     this.publish("sheet");
     return draft;
+  }
+  /** Attach a late question picture. Not a drawing edit: an acceptance in flight still applies. */
+  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height">): void {
+    const draft = state.draft;
+    if (draft?.id !== id || draft.palette !== palette || !draft.reference) return;
+    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height };
+    this.publish("sheet");
   }
   update(state: SessionSheet, strokes: Stroke[]): void {
     if (!state.draft) return;
@@ -137,14 +146,16 @@ export class Sheets {
     const signature = this.signature(state);
     return !!signature && (state.kind === "teaching" || signature !== state.sentSignature);
   }
-  /** `answering` is the question being submitted; another question's picture is left out. */
+  /** `answering` is the question or problem being submitted; another one's picture is
+   * left out. A plain message has none: in teaching any question still on the sheet
+   * is then out of date, while a practice problem stays the subject of follow-ups. */
   capture(state: SessionSheet, answering?: string): Capture | undefined {
     const draft = state.draft;
     if (!draft) return undefined;
     const signature = this.signature(state);
     return { session: state, draft, color: draft.color, imageScale: this.imageScale, signature,
       sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature),
-      includeQuestion: this.showQuestion && (!answering || !draft.question || draft.question === answering) };
+      includeQuestion: this.showQuestion && (answering ? draft.question === answering : state.kind === "practice") };
   }
   accepted(captured: Capture, answering?: string): void {
     const state = captured.session;
@@ -154,8 +165,8 @@ export class Sheets {
       return;
     }
     if (state.draft.revision === captured.draft.revision) this.update(state, []);
-    // A sent or answered question is no longer current. Remove its picture but
-    // keep its size, which places the sheet, so newer and later ink stays put.
+    // A sent or answered question is no longer current. The anchor stays, so
+    // newer and later ink stays put.
     if (state.draft.reference && (captured.sendImage || answering)) {
       state.draft = { ...state.draft, background: "", reference: undefined, question: undefined, revision: state.draft.revision + 1 };
       this.publish("sheet");

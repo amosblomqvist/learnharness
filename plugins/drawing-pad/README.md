@@ -30,6 +30,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   Off, the question is neither shown nor included in the image you send, and a blank
   sheet exports only your ink. Switching never moves or erases ink. Turning it on
   shows the question captured when the sheet was opened, if it is still unanswered.
+  The pad never waits for the question: it opens at once and the question appears when
+  rendered. If rendering fails, drawing and sending still work without it; turn the
+  setting off and on to retry.
   The bullets about the reference below apply while it is on.
 - With **Show question** on, a revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
@@ -41,8 +44,8 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   `calc(42rem - 2px)` (670 CSS pixels at a 16px root), derived from the current 46rem
   dock column minus outer padding, shell borders, and question padding. It does not
   use the window width, even when first opened in a narrow window. Height includes
-  the complete content. The reference center defines the world origin; the camera
-  places it bottom-center with a 24px gap. Resizing retains that bottom-center anchor
+  the complete content. The reference's bottom center defines the world origin; the
+  camera places it 24px above the bottom edge. Resizing retains that bottom-center anchor
   and the saved Hand-pan offset without scaling or rewrapping the reference or ink.
   Pen and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
@@ -92,7 +95,10 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   not load the next question. Closing an empty sheet and reopening it captures the
   current one.
 - A question picture is never attached to an answer to a different question, for
-  example after the pad's question was answered without it.
+  example after the pad's question was answered without it. A teaching message that
+  answers nothing never carries one, even if the pad still shows it because the
+  question was dismissed elsewhere. In practice, such messages keep including the
+  problem until a new problem is accepted.
 - Practice: retain the board/undo history across submissions, conclusion, dismissal,
   and generation abort. Send an image only when the current visible drawing differs
   from the last acknowledged image. Undo back to that image does not resend it. Color

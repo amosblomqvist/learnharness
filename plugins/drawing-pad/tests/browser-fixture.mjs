@@ -151,6 +151,7 @@ const ctx = {
     mountButton: handleButton,
     mountMarkdown(container, props, options) {
       markdownLog.push(props.text);
+      if (window.fixture.failMarkdown) throw new Error("Fixture question failure.");
       const root = createRoot(container);
       let disposed = false;
       const render = () => { if (!disposed) {
@@ -227,6 +228,7 @@ function submissionFor() {
 }
 window.fixture = {
   errors, calls, attempts, markdownLog, mathSeen: false, diagramSeen: false, holdMarkdown: false, placement: undefined, failSetting: false, failLifecycle: false,
+  async showQuestion(showQuestion) { await ctx.call("set-show-question", { showQuestion }); },
   releaseMarkdown() { for (const render of heldMarkdown.splice(0)) render(); },
   pendingMarkdown() { return heldMarkdown.length; },
   holdPoseReads: false,

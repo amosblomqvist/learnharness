@@ -256,11 +256,28 @@ it("answering without ink removes the question; a chat message without ink and a
   practice.sheets.accepted(practice.sheets.capture(practice.state, "Q1")!, "Q1");
   assert.equal(practice.state.draft!.background, blank.background);
 });
-it("only the question being answered is included in its submission", () => {
-  const { sheets, state } = questionFixture(); sheets.update(state, [stroke()]);
-  assert.equal(sheets.capture(state)!.includeQuestion, true);
-  assert.equal(sheets.capture(state, "Q1")!.includeQuestion, true);
-  assert.equal(sheets.capture(state, "Q2")!.includeQuestion, false);
+it("only the question being answered is included; a plain message carries it in practice, never in teaching", () => {
+  for (const [kind, plain] of [["teaching", false], ["practice", true]] as const) {
+    const { sheets, state } = questionFixture(kind); sheets.update(state, [stroke()]);
+    assert.equal(sheets.capture(state)!.includeQuestion, plain);
+    assert.equal(sheets.capture(state, "Q1")!.includeQuestion, true);
+    assert.equal(sheets.capture(state, "Q2")!.includeQuestion, false);
+  }
+});
+it("a question picture arriving late is not an edit: the sent ink still clears and the anchor is unchanged", () => {
+  const sheets = new Sheets(() => {}, () => {}), state = sheets.session("late", "teaching");
+  sheets.setShowQuestion(true);
+  const { id } = sheets.create(state, { ...blank, background: "", width: 0, height: 0, reference, question: "Q1", palette: "dark" });
+  sheets.update(state, [stroke()]); const captured = sheets.capture(state, "Q1")!;
+  for (const [draft, palette] of [[id + 1, "dark"], [id, "light"]] as const)
+    sheets.setQuestion(state, draft, palette, { background: "stale", width: 500, height: 400 });
+  assert.equal(state.draft!.background, "");
+  sheets.setQuestion(state, id, "dark", { background: "question", width: 500, height: 400 });
+  assert.equal(state.draft!.background, "question"); assert.equal(state.draft!.anchored, true);
+  sheets.accepted(captured, "Q1");
+  assert.equal(state.draft!.strokes.length, 0); assert.equal(state.draft!.anchored, true);
+  sheets.setQuestion(state, id, "dark", { background: "question", width: 500, height: 400 });
+  assert.equal(state.draft!.background, "", "an answered question stays gone");
 });
 it("a repaint that started before the question was removed cannot bring it back", () => {
   const { sheets, state } = questionFixture(); const id = state.draft!.id;

@@ -154,6 +154,7 @@ try {
   const toggle = async (name, next) => {
     await button(name);
     await page.waitForFunction(next => [...document.querySelectorAll(".drawing-pad-tools button")].some(button => button.textContent === next), {}, next);
+    await waitForSheet();
   };
   await call("navigate", "blank-by-default", "teaching", question); await open();
   assert.equal(await shown(), false, "the question is hidden until asked for");
@@ -176,6 +177,62 @@ try {
   assert.equal(await inkPixels(), inkShown); assert.equal(await shown(), false); assert.equal(await exported(), inkAlone);
   await toggle("Show question", "Hide question"); assert.equal(await shown(), true);
   group("Show question is off by default, toggles on the pad without moving ink, and controls the submitted image");
+
+  const waitForError = () => page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]:not([hidden])'), { timeout: 30000 });
+  const sendsNoQuestion = async message => { const size = await pngSize(await exported()); assert.ok(size[0] < 500 && size[1] < 500, `${message}: ${size}`); };
+  const fail = value => page.evaluate(value => { window.fixture.failMarkdown = value; }, value);
+  for (const shownAtOpen of [false, true]) {
+    await call("showQuestion", shownAtOpen); await fail(true);
+    await call("navigate", `unrenderable-${shownAtOpen}`, "teaching", question);
+    const attempts = await run(() => window.fixture.markdownLog.length);
+    await page.click("#draw"); if (shownAtOpen) await waitForError(); else await waitForSheet();
+    await stroke(); assert.ok(await ink() > 100, "the pad draws without its question");
+    const drawn = await inkPixels();
+    await sendsNoQuestion("an unrendered question adds nothing");
+    if (shownAtOpen) await toggle("Hide question", "Show question");
+    else {
+      assert.equal(await run(() => window.fixture.markdownLog.length), attempts, "a hidden question is not even rendered");
+      await button("Show question"); await waitForError();
+      assert.equal(await inkPixels(), drawn); await sendsNoQuestion("a failed render adds nothing");
+      await button("Hide question"); await waitForSheet();
+    }
+    await fail(false); await toggle("Show question", "Hide question");
+    assert.equal(await shown(), true, "turning the question on again retries it"); assert.equal(await inkPixels(), drawn);
+    assert.ok((await pngSize(await exported()))[0] > 600, "the recovered question is sent");
+  }
+  group("a question that cannot be rendered leaves a working pad, with it off or on, and can be retried without moving ink");
+
+  await run(() => { window.fixture.holdMarkdown = true; });
+  await call("navigate", "late-question", "teaching", question); await page.click("#draw");
+  await page.waitForFunction(() => document.querySelector('.drawing-pad-reference [aria-busy="true"]'));
+  await stroke(); const early = await inkPixels(); assert.equal(await shown(), false);
+  await run(() => { window.fixture.holdMarkdown = false; window.fixture.releaseMarkdown(); }); await waitForSheet();
+  assert.equal(await shown(), true); assert.equal(await inkPixels(), early);
+  group("ink drawn while the question is still rendering stays put when it arrives");
+
+  await call("navigate", "repaint-failure", "teaching", question); await open(); await stroke();
+  await fail(true); await call("setTheme", "light"); await waitForError();
+  await sendsNoQuestion("a question that failed to repaint is left out, and the ink still sends");
+  await fail(false); await call("setTheme", "dark");
+  group("a failed theme repaint of the question never blocks sending ink");
+
+  await call("navigate", "dismissed-elsewhere", "teaching", question); await open(); await stroke();
+  // Dismissed from another window: nothing runs in this pad, and the next send is a plain message.
+  await call("setInput", { type: "text" });
+  assert.equal(await shown(), true);
+  await sendsNoQuestion("a teaching message never carries a question left on the sheet");
+  group("after a question is dismissed elsewhere, a plain message carries no question picture");
+
+  const practiceProblem = { type: "thinking", available: true, expanded: true, draft: { thinking: "" },
+    problem: { statement: "Practice problem $3+3$.", occurrence: occurrence("concluded") } };
+  await call("setHistory", "concluded-practice", pose("concluded"));
+  await call("navigate", "concluded-practice", "practice", practiceProblem); await open(); await stroke(); await call("submit");
+  await call("setHistory", "concluded-practice", [...pose("concluded"),
+    { role: "assistant", id: "m-end", content: [{ type: "toolCall", id: "end", name: "conclude", arguments: {} }] },
+    { role: "toolResult", toolCallId: "end", toolName: "conclude" }]);
+  await call("setInput", { type: "text" }); await call("event", "turn-settled"); await stroke(-.1);
+  assert.ok((await pngSize(await exported()))[0] > 600, "the practice problem stays with follow-up messages");
+  group("after a practice problem concludes, a plain message with new ink still includes the problem");
 
   // Every later load has the question turned on, as the remaining checks are about it.
   await page.evaluateOnNewDocument(() => { window.fixtureShowQuestion = true; });
@@ -433,7 +490,8 @@ try {
 
   await call("navigate", "pending-capture", "teaching", question); await run(() => { window.fixture.holdMarkdown = true; });
   await page.click("#draw"); await page.waitForFunction(() => document.querySelector('.drawing-pad-reference [aria-busy="true"]'));
-  assert.equal(await run(() => document.querySelector(".drawing-pad-paper").hidden), true);
+  assert.equal(await run(() => document.querySelector(".drawing-pad-paper").hidden), false, "the paper does not wait for the question");
+  assert.match(await run(() => document.querySelector(".drawing-pad-status").textContent), /Preparing the question/);
   await close(); await run(() => { window.fixture.holdMarkdown = false; window.fixture.releaseMarkdown(); });
   await run(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await page.$("#pad"), null); await open(); assert.equal(await ink(), 0);
