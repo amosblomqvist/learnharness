@@ -204,11 +204,12 @@ test("a views shortcut follows the focused view into a pinned or floating placem
 	registerSurfaceBoundary(node("pane"), lifetime.signal, controller);
 	const note = f.document.createElement("textarea");
 	note.setAttribute("data-testid", "note"); node("pad").append(note);
-	const press = async (target: string) => {
+	const press = async (target: string | HTMLElement) => {
 		await tick();
 		const event = new window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.assign(event, { key: "-", code: "Minus" });
-		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); node(target).dispatchEvent(event); await tick(); });
+		const element = typeof target === "string" ? node(target) : target;
+		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); element.dispatchEvent(event); await tick(); });
 		return calls.splice(0);
 	};
 	try {
@@ -218,6 +219,7 @@ test("a views shortcut follows the focused view into a pinned or floating placem
 		assert.deepEqual(await press("other"), ["page"], "view IDs belong to their own plugin");
 		const off = controller.register({ id: "float", kind: "view", rootRef: { current: node("pad") } });
 		assert.deepEqual(await press("canvas"), ["view"], "its own floating window does not block it");
+		assert.deepEqual(await press(f.document.body), ["view"], "a covering window keeps its keys when nothing is focused");
 		off();
 	} finally { lifetime.abort(); await f.close(); }
 });
@@ -235,6 +237,52 @@ test("a one-key core binding fires from the page, not from a text field or behin
 		const element = f.document.querySelector<HTMLElement>("[data-testid=foreground]")!;
 		const off = f.controller.register({ id: "menu", kind: "popup", rootRef: { current: element } });
 		await f.key("/", {}, element); assert.equal(fired, 1); off();
+	} finally { await f.finish(); }
+});
+
+test("a dialog's own view layer does not let a one-key shortcut through", async () => {
+	const f = await domFixture();
+	try {
+		let fired = 0;
+		window.addEventListener(kbdEventForAction("sessions-search"), () => { fired++; });
+		await act(async () => saveOverrides({ "sessions-search": "b", "plugin:fixture:library": "z" }));
+		const dialog = f.document.querySelector<HTMLElement>("[data-testid=foreground]")!;
+		const button = f.document.createElement("button"), editor = f.document.createElement("div");
+		dialog.append(button, editor);
+		const offDialog = f.controller.register({ id: "dialog", kind: "modal", rootRef: { current: dialog } });
+		const offEditor = f.controller.register({ id: "editor", kind: "view", ownerId: "dialog", rootRef: { current: editor } });
+		assert.equal((await f.key("b", {}, button)).defaultPrevented, false);
+		await f.key("z", {}, button);
+		assert.equal(fired, 0); assert.equal(f.calls.length, 0);
+		await f.key("f", { metaKey: true, shiftKey: true }, button);
+		assert.equal((await f.key("d", { metaKey: true }, button)).defaultPrevented, false);
+		offEditor(); offDialog();
+		await f.key("b", {}, button); assert.equal(fired, 1);
+	} finally { await f.finish(); }
+});
+
+test("a text field inside a shadow root keeps a one-key shortcut", async () => {
+	const f = await domFixture();
+	try {
+		await act(async () => saveOverrides({ "plugin:fixture:library": "z" }));
+		const host = f.document.createElement("div"), field = f.document.createElement("textarea");
+		f.document.body.append(host);
+		// The window sees the shadow host; only the composed path names the field.
+		assert.equal((await f.key("z", { composedPath: () => [field, host] }, host)).defaultPrevented, false);
+		assert.equal(f.calls.length, 0);
+		await f.key("z", {}, host); assert.equal(f.calls.length, 1);
+	} finally { await f.finish(); }
+});
+
+test("the Settings recorder ignores repeated and composing presses for core actions", async () => {
+	const f = await domFixture(true);
+	try {
+		await f.click(f.document.querySelector<HTMLElement>("[data-testid='kbd-rebind-find']")!);
+		for (const extra of [{ repeat: true }, { isComposing: true }, { keyCode: 229 }]) {
+			await f.key("j", extra);
+			assert.equal(loadOverrides().find, undefined, JSON.stringify(extra));
+		}
+		await f.key("j"); assert.equal(loadOverrides().find, "j");
 	} finally { await f.finish(); }
 });
 

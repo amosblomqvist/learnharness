@@ -164,7 +164,8 @@ export function KeyboardShortcuts() {
 			if (!(e.metaKey || e.ctrlKey || e.altKey)) {
 				if (focusKeepsKey(e)) return;
 				const layer = controller?.getEventOwner(e) ?? controller?.getTopLayerFor(e.target);
-				if (layer && layer.kind !== "view") return;
+				// A dialog can hold a view layer of its own, on top of it.
+				if (controller?.getActiveModal() || (layer && layer.kind !== "view")) return;
 				e.preventDefault();
 			}
 
