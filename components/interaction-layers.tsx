@@ -227,15 +227,17 @@ export function createInteractionLayers() {
 	};
 	/** The topmost full-page view painted over an element. A view in the page's
 	 * main body leaves the companion beside it uncovered, and one inside the
-	 * companion leaves the page. */
+	 * companion leaves the page. The sidebar is beside all of them. */
 	const coverOf = (element: HTMLElement) => {
 		const own = ownerOf(element);
 		const below = own ? layers.indexOf(own) : -1;
 		const panel = closestPanel(element);
+		const sidebar = element.closest('[data-lh-panel="sidebar"]');
 		for (let index = layers.length - 1; index > below; index--) {
 			const layer = layers[index]!;
 			const root = layer.rootRef.current;
-			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || root.contains(element)) continue;
+			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || root.contains(element) ||
+				(sidebar && !sidebar.contains(root))) continue;
 			const rootPanel = closestPanel(root);
 			if (rootPanel ? rootPanel !== panel
 				: !!panel && panel.parentElement === root.closest("[data-page-main-body]")?.closest("[data-page-frame]")) continue;

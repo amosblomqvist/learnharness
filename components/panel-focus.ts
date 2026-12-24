@@ -60,9 +60,9 @@ export function focusNeighbourPanel(doc: Document, origin: Element | null, step:
 	let target = remembered.get(next);
 	if (!target?.isConnected || closestThroughShadow(target, PANEL) !== next || !isShownOnPage(target, controller)) {
 		// A full-page view covering the column takes the focus meant for it.
-		const layer = controller?.getTopLayerFor(next);
-		const cover = layer?.kind === "view" ? layer.rootRef.current : null;
-		target = (cover && next.contains(cover) ? cover : null) ??
+		// Its frame, as the view's own root may have no box to focus.
+		const cover = controller?.coverOf(next)?.rootRef.current;
+		target = cover?.querySelector<HTMLElement>("[data-page-surface-frame]") ?? cover ??
 			next.querySelector<HTMLElement>("[data-right-panel-entry]:not([hidden])") ?? next;
 		if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
 	}

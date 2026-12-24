@@ -161,6 +161,15 @@ async function page(overrides: Record<string, string> = {}) {
 		openMenu(element: HTMLElement) {
 			controller.register({ id: "menu", kind: "popup", rootRef: { current: element }, anchorRef: { current: null }, onClose: () => "blocked" });
 		},
+		/** A full-page view over the main column, shaped like a plugin's: its
+		 * layer root has no box of its own, the frame inside it does. */
+		openCover() {
+			const root = document.createElement("div");
+			root.id = "cover";
+			root.innerHTML = '<div data-page-surface-frame id="cover-frame"><div id="cover-list" data-scroll data-h="600" data-content="2000"></div></div>';
+			get("main").append(root);
+			controller.register({ id: "cover", kind: "view", coversPage: true, rootRef: { current: root }, anchorRef: { current: null }, onClose: () => "closed" });
+		},
 		focused: () => active.id,
 		marked: () => [...document.querySelectorAll("[data-lh-panel-current]")].map(node => node.id),
 		click(element: HTMLElement) { fire("pointerdown", element); element.focus(); },
@@ -313,6 +322,39 @@ describe("panel focus shortcuts", () => {
 		assert.equal(f.down("]").defaultPrevented, false);
 		assert.equal(f.focused(), "");
 		assert.equal(f.get("transcript").scrollTop, 0);
+	});
+});
+
+describe("panels behind a full-page view", () => {
+	it("moves into the view, not back to the control it covers", async () => {
+		const f = await page();
+		f.click(f.get("composer"));
+		f.arrow("Left");
+		f.openCover();
+		f.arrow("Right");
+		assert.equal(f.focused(), "cover-frame");
+	});
+
+	it("still returns to the sidebar's control, which the view does not cover", async () => {
+		const f = await page();
+		f.click(f.get("session"));
+		f.click(f.get("composer"));
+		f.openCover();
+		f.arrow("Left");
+		assert.equal(f.focused(), "session");
+	});
+
+	it("scrolls the view, not what it covers, and still scrolls the sidebar", async () => {
+		const f = await page({ "scroll-half-down": "]" });
+		f.click(f.get("copy"));
+		f.openCover();
+		f.down("]");
+		assert.equal(f.get("cover-list").scrollTop, 300);
+		assert.equal(f.get("code").scrollTop, 0);
+		assert.equal(f.get("transcript").scrollTop, 0);
+		f.click(f.get("session"));
+		f.down("]");
+		assert.equal(f.get("sidebar-list").scrollTop, 200);
 	});
 });
 

@@ -51,7 +51,7 @@ function scrollArea(doc: Document, origin: HTMLElement | null,
 	// The scroll area around the focused control comes first.
 	if (origin && (floating ?? closestThroughShadow(origin, PANEL)) === root) {
 		for (let node: HTMLElement | undefined = origin; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host as HTMLElement | undefined) {
-			if (scrolls(node)) return node;
+			if (scrolls(node) && isShownOnPage(node, controller)) return node;
 			if (node === root) break;
 		}
 	}
