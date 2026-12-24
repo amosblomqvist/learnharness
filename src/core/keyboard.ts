@@ -208,15 +208,29 @@ export function kbdEventForAction(action: KeyAction): string {
 	return `lh:kbd-${action}`;
 }
 
+/** The real origin, including a field inside a plugin's open shadow root. */
+function keyOrigin(e: KeyboardEvent): HTMLElement | null {
+	return (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
+}
+
 /** True when the event lands in a typing surface (input, textarea, or a
  *  contentEditable). In one, only mod/alt combos (and Tab, which types
  *  nothing) may fire — bare keys belong to the field (typing, caret). */
 export function isTypingSurface(e: KeyboardEvent): boolean {
-	const target = e.target as HTMLElement | null;
+	const target = keyOrigin(e);
 	if (!target) return false;
 	const tag = target.tagName;
 	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** Whatever is focused goes first. A press without Mod or Alt belongs to a
+ *  text field, and Space belongs to the button it would activate. Controls
+ *  that handle other keys claim them with preventDefault. */
+export function focusKeepsKey(e: KeyboardEvent): boolean {
+	if (e.metaKey || e.ctrlKey || e.altKey) return false;
+	if (isTypingSurface(e)) return true;
+	return e.key === " " && !!keyOrigin(e)?.closest?.("button, summary, audio, video, [role='button']");
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */

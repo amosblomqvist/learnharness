@@ -7,7 +7,7 @@ import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { usePluginShortcutPage } from "../components/plugin-shortcuts.tsx";
-import { createPluginSessionActionContext, loadOverrides, saveOverrides, type PluginActionContext, type PluginFrontendContext } from "../src/core/index.ts";
+import { createPluginSessionActionContext, kbdEventForAction, loadOverrides, saveOverrides, type PluginActionContext, type PluginFrontendContext } from "../src/core/index.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 (globalThis as Record<string, unknown>).React = React;
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -162,5 +162,98 @@ test("session keyboard invocation captures a fresh immutable whole-view snapshot
 		const contexts = f.calls as Extract<PluginActionContext, { surface: "session" }>[];
 		assert.equal(contexts[0]!.view.composer.text, "first"); assert.equal(contexts[1]!.view.composer.text, "second");
 		assert.ok(Object.isFrozen(contexts[0]!.view.composer)); assert.equal(contexts[0]!.placement, "keyboard"); off();
+	} finally { await f.finish(); }
+});
+
+test("one-key shortcuts leave text fields and focused buttons alone, and never act behind a dialog", async () => {
+	const f = await domFixture();
+	try {
+		await act(async () => saveOverrides({ "plugin:fixture:draw": "z", "plugin:fixture:library": " " }));
+		const editor = f.document.querySelector<HTMLElement>("[data-testid=editor]")!;
+		assert.equal((await f.key("z", {}, editor)).defaultPrevented, false, "the field types its character");
+		assert.equal((await f.key(" ", {}, editor)).defaultPrevented, false);
+		const button = f.document.createElement("button"); f.document.body.append(button);
+		assert.equal((await f.key(" ", {}, button)).defaultPrevented, false, "Space activates the focused button");
+		assert.equal(f.calls.length, 0);
+		assert.equal((await f.key("z", {}, button)).defaultPrevented, true);
+		assert.equal((await f.key(" ")).defaultPrevented, true);
+		assert.equal(f.calls.length, 2);
+		const element = f.document.querySelector<HTMLElement>("[data-testid=foreground]")!;
+		const off = f.controller.register({ id: "dialog", kind: "modal", rootRef: { current: element } });
+		await f.key("z", {}, element); assert.equal(f.calls.length, 2); off();
+	} finally { await f.finish(); }
+});
+
+test("a views shortcut follows the focused view into a pinned or floating placement and goes before the page's", async () => {
+	const calls: string[] = [];
+	let controller!: InteractionLayersController;
+	function Probe() {
+		controller = useInteractionLayers();
+		usePluginShortcutPage("/plugins/fixture/overview", () => ({ surface: "session", sessionId: "s", kind: "teaching" }) as never);
+		return <div data-testid="pane"><div data-testid="page" tabIndex={-1} />
+			<div data-testid="pad" data-plugin-shortcut-owner="fixture" data-plugin-shortcut-view="pad"><div data-testid="canvas" tabIndex={-1} /></div>
+			<div data-testid="other" data-plugin-shortcut-owner="foreign" data-plugin-shortcut-view="pad" tabIndex={-1} /></div>;
+	}
+	const f = await mountPluginChrome({ activate(ctx) {
+		ctx.registerAction({ id: "zoom", name: "Zoom", shortcut: { scope: { views: ["pad"] }, defaultBinding: "-" }, run: () => { calls.push("view"); } });
+		ctx.registerAction({ id: "page", name: "Page", shortcut: { scope: { sessions: ["teaching"] }, defaultBinding: "-" }, run: () => { calls.push("page"); } });
+	} }, <><Probe /><KeyboardShortcuts /></>);
+	storage();
+	const lifetime = new AbortController();
+	const node = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid=${id}]`)!;
+	registerSurfaceBoundary(node("pane"), lifetime.signal, controller);
+	const note = f.document.createElement("textarea");
+	note.setAttribute("data-testid", "note"); node("pad").append(note);
+	const press = async (target: string) => {
+		await tick();
+		const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.assign(event, { key: "-", code: "Minus" });
+		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); node(target).dispatchEvent(event); await tick(); });
+		return calls.splice(0);
+	};
+	try {
+		assert.deepEqual(await press("canvas"), ["view"], "a docked view has no layer of its own");
+		assert.deepEqual(await press("note"), [], "never while typing");
+		assert.deepEqual(await press("page"), ["page"]);
+		assert.deepEqual(await press("other"), ["page"], "view IDs belong to their own plugin");
+		const off = controller.register({ id: "float", kind: "view", rootRef: { current: node("pad") } });
+		assert.deepEqual(await press("canvas"), ["view"], "its own floating window does not block it");
+		off();
+	} finally { lifetime.abort(); await f.close(); }
+});
+
+test("a one-key core binding fires from the page, not from a text field or behind a menu", async () => {
+	const f = await domFixture();
+	try {
+		let fired = 0;
+		window.addEventListener(kbdEventForAction("sessions-search"), () => { fired++; });
+		await act(async () => saveOverrides({ "sessions-search": "/" }));
+		const editor = f.document.querySelector<HTMLElement>("[data-testid=editor]")!;
+		assert.equal((await f.key("/", {}, editor)).defaultPrevented, false); assert.equal(fired, 0);
+		assert.equal((await f.key("/")).defaultPrevented, true, "the press must not also type into what it opens");
+		assert.equal(fired, 1);
+		const element = f.document.querySelector<HTMLElement>("[data-testid=foreground]")!;
+		const off = f.controller.register({ id: "menu", kind: "popup", rootRef: { current: element } });
+		await f.key("/", {}, element); assert.equal(fired, 1); off();
+	} finally { await f.finish(); }
+});
+
+test("Settings records one key for core and plugin actions and keeps Enter, Tab and Escape reserved", async () => {
+	const f = await domFixture(true);
+	try {
+		const button = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
+		for (const id of ["find", "plugin:fixture:draw"]) {
+			await f.click(button(`kbd-rebind-${id}`));
+			for (const name of ["Enter", "Tab"]) {
+				await f.key(name);
+				assert.equal((loadOverrides() as Record<string, unknown>)[id], undefined, `${id} ${name}`);
+				assert.match(f.document.querySelector("[role=alert]")!.textContent!, /reserved/);
+			}
+			await f.key(id === "find" ? "/" : "z");
+			assert.equal((loadOverrides() as Record<string, unknown>)[id], id === "find" ? "/" : "z");
+		}
+		await f.click(button("kbd-rebind-cycle-thinking"));
+		await f.key("Tab", { shiftKey: true });
+		assert.equal(loadOverrides()["cycle-thinking"], "shift+tab", "an action may take back its own default");
 	} finally { await f.finish(); }
 });

@@ -61,6 +61,7 @@ it("registered entries restore exact view and order, selected tab, hidden state 
 		await f.open(f.beta);
 		await f.open(f.alpha);
 		assert.deepEqual(f.mounts.map(m => m.id), ["alpha", "beta"], "open is idempotent per view");
+		assert.deepEqual(f.mounts.map(m => m.root.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view")), ["alpha", "beta"]);
 		const panel = f.panel(), original = panel.getSnapshot();
 		assert.deepEqual(original.entries.map(e => e.identity), [a, b]);
 		assert.deepEqual(original.entries.find(e => e.id === original.active)?.identity, a);

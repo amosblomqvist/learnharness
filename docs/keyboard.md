@@ -26,8 +26,11 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
-Surface-specific actions require their surface to be mounted. Bare shortcuts
-such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
+Surface-specific actions require their surface to be mounted. Any action can
+be rebound to a single key such as **/**. Whatever is focused goes first:
+shortcuts without Mod or Alt, such as **?** and **F2**, do not fire while typing,
+a Space shortcut leaves Space to a focused button, and dialogs and menus block
+them. Modifier shortcuts still work while typing.
 
 In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
 your last Pin or Unpin choice in browser storage. The desktop app may forget this
@@ -41,6 +44,9 @@ redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 Reset, and Reset all controls. Overrides are stored on this device in
 localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
+While a question is using **1–9**, Space or the arrows, those go to the question
+before any shortcut. **Enter**, **Tab** and **Esc** are reserved; an action can
+only be reset to one that is its default.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 
 ## Right panel shortcuts
