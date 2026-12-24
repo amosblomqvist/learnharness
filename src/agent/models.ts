@@ -2,6 +2,7 @@ import {
 	clampThinkingLevel,
 	createModels,
 	getSupportedThinkingLevels,
+	isModelType,
 	type Api,
 	type CacheRetention,
 	type Model,
@@ -62,22 +63,31 @@ export type { ThinkingLevel };
 // Route handlers can have separate module instances in Next.js. All of
 // their collections see the same validated overlay without changing auth.
 const CATALOG_KEY = Symbol.for("lh.model-catalog-overlay");
-const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: ReadonlyMap<string, readonly Model<Api>[]> };
+interface CatalogOverlay {
+	additions: ReadonlyMap<string, readonly Model<Api>[]>;
+	radius: () => readonly Model<Api>[] | undefined;
+}
+const catalogGlobal = globalThis as typeof globalThis & { [CATALOG_KEY]?: CatalogOverlay };
 
-export function setModelCatalogOverlay(models: ReadonlyMap<string, readonly Model<Api>[]>): void {
-	catalogGlobal[CATALOG_KEY] = models;
+export function setModelCatalogOverlay(overlay: CatalogOverlay): void {
+	catalogGlobal[CATALOG_KEY] = overlay;
 }
 
 function withCatalogOverlay(provider: Provider): Provider {
 	return {
 		...provider,
 		getModels: () => {
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			const overlay = catalogGlobal[CATALOG_KEY];
+			const extra = overlay?.additions.get(provider.id);
+			if (provider.id === "radius") return overlay?.radius() ?? provider.getModels();
 			return extra?.length ? [...provider.getModels(), ...extra] : provider.getModels();
 		},
 		getAllModels: () => {
 			const base = provider.getAllModels?.() ?? provider.getModels();
-			const extra = catalogGlobal[CATALOG_KEY]?.get(provider.id);
+			const overlay = catalogGlobal[CATALOG_KEY];
+			const extra = overlay?.additions.get(provider.id);
+			const radius = provider.id === "radius" ? overlay?.radius() : undefined;
+			if (radius) return [...radius, ...base.filter((model) => !isModelType(model, "chat"))];
 			return extra?.length ? [...base, ...extra] : base;
 		},
 	};
