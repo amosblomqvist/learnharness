@@ -4,7 +4,7 @@
 import katex from "katex";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-math";
+import { mathSyntax } from "./math-syntax.ts";
 
 export type ContentSpan =
 	| { kind: "prose"; raw: string }
@@ -18,11 +18,14 @@ const escaped = (text: string, i: number) => {
 const runLength = (text: string, i: number, char: string) => { let n = 0; while (text[i + n] === char) n++; return n; };
 type MarkdownNode = { type: string; position?: { start: { offset?: number }; end: { offset?: number } }; children?: MarkdownNode[] };
 type LiteralRange = { start: number; end: number; escapedFence?: true };
+type SourceRange = { start: number; end: number };
+type NativeRanges = { literals: LiteralRange[]; inlineMath: SourceRange[] };
 
 /** Read virtual lines without decoding their contents. Only odd final slashes
  * denote layout; even runs before n remain literal source. */
-function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: LiteralRange[]; native: LiteralRange[] } {
-	if (!text.includes("\\n") || !/`{3,}|~{3,}/.test(text)) return { fences: [], native };
+function escapedFenceRanges(text: string, parsed: NativeRanges): { fences: LiteralRange[]; native: LiteralRange[]; inlineMath: SourceRange[] } {
+	let { literals: native, inlineMath } = parsed;
+	if (!text.includes("\\n") || !/`{3,}|~{3,}/.test(text)) return { fences: [], native, inlineMath };
 	const lines: Array<{ start: number; end: number }> = [];
 	let start = 0;
 	for (const match of text.matchAll(/\r\n?|\n|(\\+)(r\\n|n)?/g)) {
@@ -41,11 +44,16 @@ function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: Lit
 		if (!native.some(literal => literal.start <= fenceStart && literal.end > start &&
 			(literal.start < start || literal.end > end))) {
 			ranges.push({ start, end, ...(complete ? { escapedFence: true as const } : {}) });
-			if (native.some(literal => literal.start >= start && literal.start < end && literal.end > end)) {
-				// An internal backtick may have paired with a suffix backtick.
+			if (
+				native.some(literal => literal.start >= start && literal.start < end && literal.end > end) ||
+				inlineMath.some(range => range.start >= start && range.start < end && range.end > end)
+			) {
+				// An internal backtick or `$` may have paired with a suffix delimiter.
 				// Re-read that independent suffix with the SAME grammar and map
 				// its source offsets back, before scanning any later fences.
-				native = [...native.filter(literal => literal.start < start), ...nativeLiteralRanges(text.slice(end), end)];
+				const suffix = nativeRanges(text.slice(end), end);
+				native = [...native.filter(literal => literal.start < start), ...suffix.literals];
+				inlineMath = [...inlineMath.filter(range => range.start < start), ...suffix.inlineMath];
 			}
 		}
 	};
@@ -70,38 +78,63 @@ function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: Lit
 	// physical openers may have encoded bodies, and an unfinished fence
 	// protects the remainder just like an unfinished native Markdown fence.
 	if (opening) protect(opening.start, text.length, false);
-	return { fences: ranges, native };
+	return { fences: ranges, native, inlineMath };
 }
 
 /** Use the rendering stack's actual CommonMark+math grammar for literal
- * ranges, including nested quotes/lists and implicit container endings.
- * Keep source offsets: never serialize the AST back into Markdown. */
-function nativeLiteralRanges(text: string, offset = 0): LiteralRange[] {
-	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] })];
-	const ranges: LiteralRange[] = [];
+ * and single-dollar inline math ranges, including nested quotes/lists and
+ * implicit container endings. Keep source offsets: never serialize the AST. */
+function nativeRanges(text: string, offset = 0): NativeRanges {
+	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [mathSyntax()], mdastExtensions: [mathFromMarkdown()] })];
+	const literals: LiteralRange[] = [];
+	const inlineMath: SourceRange[] = [];
 	while (pending.length) {
 		const node = pending.pop()!;
 		if (node.type === "code" || node.type === "inlineCode") {
 			const start = node.position?.start.offset, end = node.position?.end.offset;
-			if (start !== undefined && end !== undefined) ranges.push({ start: start + offset, end: end + offset });
+			if (start !== undefined && end !== undefined) literals.push({ start: start + offset, end: end + offset });
+		} else if (node.type === "inlineMath") {
+			const start = node.position?.start.offset, end = node.position?.end.offset;
+			if (start !== undefined && end !== undefined && runLength(text, start, "$") === 1) {
+				inlineMath.push({ start: start + offset, end: end + offset });
+			}
 		} else if (node.children) pending.push(...node.children);
 	}
-	return ranges;
+	return { literals, inlineMath };
 }
 
-function literalRanges(text: string): LiteralRange[] {
-	const { fences, native } = escapedFenceRanges(text, nativeLiteralRanges(text));
+function documentRanges(text: string): { literals: LiteralRange[]; inlineMath: Map<number, number> } {
+	const { fences, native, inlineMath } = escapedFenceRanges(text, nativeRanges(text));
+	const insideFence = (pos: number) => fences.some(fence => fence.start <= pos && pos < fence.end);
 	// Native inline ranges/openers starting INSIDE a virtual code section
 	// cannot extend beyond its close and swallow following prose either.
-	return [...native.filter(range => !fences.some(fence => fence.start <= range.start && range.start < fence.end)), ...fences]
+	const literals = [...native.filter(range => !insideFence(range.start)), ...fences]
 		.sort((a, b) => a.start - b.start);
+	const mathStarts = new Map<number, number>();
+	for (const range of inlineMath) {
+		if (!insideFence(range.start)) mathStarts.set(range.start, range.end);
+	}
+	return { literals, inlineMath: mathStarts };
+}
+
+const DEBRIS_LEAD: Record<string, string> = { "\t": "t", "\n": "n", "\v": "v", "\f": "f", "\r": "r" };
+function isDebrisCommandStart(text: string, index: number): boolean {
+	const lead = DEBRIS_LEAD[text[index] ?? ""];
+	if (!lead) return false;
+	const suffix = /^[A-Za-z]+/.exec(text.slice(index + 1))?.[0];
+	return Boolean(suffix && knownTexCommand(lead + suffix));
+}
+
+export interface ReadContentOptions {
+	allowDebrisOpener?: boolean;
 }
 
 /** Mirrors the app's native dollar-run and legacy-delimiter conventions,
  * with code and blank paragraphs as inline boundaries. */
-export function readContentSpans(text: string): ContentSpan[] {
+export function readContentSpans(text: string, options?: ReadContentOptions): ContentSpan[] {
+	const allowDebrisOpener = options?.allowDebrisOpener ?? false;
 	const spans: ContentSpan[] = [];
-	const literals = literalRanges(text);
+	const { literals, inlineMath: nativeInlineMath } = documentRanges(text);
 	let literal = 0, i = 0, plain = 0;
 	const opaque = ({ end, escapedFence }: LiteralRange) => {
 		if (plain < i) spans.push({ kind: "prose", raw: text.slice(plain, i) });
@@ -120,26 +153,44 @@ export function readContentSpans(text: string): ContentSpan[] {
 			}
 		} else if (text[i] === "$" && !escaped(text, i)) {
 			const size = runLength(text, i, "$"); open = "$".repeat(size);
-			const eol = text.indexOf("\n", i + size);
-			const before = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
-			display = size >= 2 && /^[ \t]{0,3}$/.test(before) && !text.slice(i + size, eol < 0 ? text.length : eol).includes("$");
-			if (display) {
-				let start = eol;
-				while (start >= 0 && start < text.length) {
-					start++;
-					const next = text.indexOf("\n", start);
-					const match = /^([ \t]{0,3})(\$+)[ \t]*\r?$/.exec(text.slice(start, next < 0 ? text.length : next));
-					if (match && match[2]!.length >= size) { at = start + match[1]!.length; close = match[2]!; after = at + close.length; break; }
-					start = next;
+			if (size === 1) {
+				const nativeEnd = nativeInlineMath.get(i);
+				if (nativeEnd !== undefined && nativeEnd <= barrier) {
+					at = nativeEnd - 1; close = "$"; after = nativeEnd;
+				} else if (allowDebrisOpener && i + 1 < text.length && isDebrisCommandStart(text, i + 1)) {
+					for (let j = i + 1; j < text.length;) {
+						if (j >= barrier || blankLine.test(text.slice(j))) break;
+						if (text[j] === "$" && !escaped(text, j)) {
+							const n = runLength(text, j, "$");
+							if (n === 1 && !/\s/.test(text[j - 1]!) && !/\d/.test(text[j + 1] ?? "")) {
+								at = j; close = "$"; after = j + 1;
+							}
+							break;
+						} else j++;
+					}
 				}
 			} else {
-				for (let j = i + size; j < text.length;) {
-					if (j >= barrier || blankLine.test(text.slice(j))) break;
-					if (text[j] === "$" && !escaped(text, j)) {
-						const n = runLength(text, j, "$");
-						if (n === size) { at = j; close = open; after = j + n; break; }
-						j += n;
-					} else j++;
+				const eol = text.indexOf("\n", i + size);
+				const before = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
+				display = /^[ \t]{0,3}$/.test(before) && !text.slice(i + size, eol < 0 ? text.length : eol).includes("$");
+				if (display) {
+					let start = eol;
+					while (start >= 0 && start < text.length) {
+						start++;
+						const next = text.indexOf("\n", start);
+						const match = /^([ \t]{0,3})(\$+)[ \t]*\r?$/.exec(text.slice(start, next < 0 ? text.length : next));
+						if (match && match[2]!.length >= size) { at = start + match[1]!.length; close = match[2]!; after = at + close.length; break; }
+						start = next;
+					}
+				} else {
+					for (let j = i + size; j < text.length;) {
+						if (j >= barrier || blankLine.test(text.slice(j))) break;
+						if (text[j] === "$" && !escaped(text, j)) {
+							const n = runLength(text, j, "$");
+							if (n === size) { at = j; close = open; after = j + n; break; }
+							j += n;
+						} else j++;
+					}
 				}
 			}
 		}
@@ -153,8 +204,8 @@ export function readContentSpans(text: string): ContentSpan[] {
 	return spans;
 }
 
-export function mapMathContent(text: string, transform: (body: string, display: boolean) => string): string {
-	return readContentSpans(text).map(span => span.kind === "math" ? span.open + transform(span.body, span.display) + span.close : span.raw).join("");
+export function mapMathContent(text: string, transform: (body: string, display: boolean) => string, options?: ReadContentOptions): string {
+	return readContentSpans(text, options).map(span => span.kind === "math" ? span.open + transform(span.body, span.display) + span.close : span.raw).join("");
 }
 
 const knownCommands = new Map<string, boolean>();
@@ -263,7 +314,7 @@ function decodeEscapedCodeFence(raw: string): string | null {
 /** Document escapes are not arbitrary string decoding. Complete known TeX
  * words win over the prefix `\\n`; native code is never rewritten. */
 export function recoverDocumentLayout(text: string): string {
-	const spans = readContentSpans(text);
+	const spans = readContentSpans(text, { allowDebrisOpener: true });
 	const candidates = spans.filter(span => span.kind !== "code").map(span => span.raw).join("\u0000");
 	const declared = new Set([
 		...candidates.matchAll(/\\(?:newcommand|renewcommand|providecommand)\*?\s*(?:\{\s*)?\\(n[A-Za-z]+)/g),
