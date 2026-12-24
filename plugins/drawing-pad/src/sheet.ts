@@ -18,7 +18,7 @@ export interface MountedSheet {
   selectHand(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
-  input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
+  input: PluginSessionViewInput, signal: AbortSignal, toggleQuestion: () => Promise<void>): MountedSheet {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
@@ -81,10 +81,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
   const undo = toolButton("Undo", refocus(undoHistory, () => !canUndo()), UNDO);
   const clear = toolButton("Clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
+  // The label names what pressing it does, so the current state needs no other cue.
+  const questionLabel = () => sheets.showQuestion ? "Hide question" : "Show question";
+  const question = toolButton(questionLabel(), () => toggleQuestion());
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
-  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
+  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
+    props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
     const last = sent.get(handle);
-    if (last && last.variant === props.variant && last.disabled === props.disabled) return;
+    if (last && last.variant === props.variant && last.disabled === props.disabled && last.label === props.label) return;
     sent.set(handle, { ...last, ...props }); handle.update(props);
   };
   const renderChrome = () => {
@@ -96,6 +100,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
     setButton(undo, { disabled: !canUndo() });
     setButton(clear, { disabled: !canClear() });
+    setButton(question, { label: questionLabel(), title: questionLabel() });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
     status.hidden = !preparing && !failure;
     status.setAttribute("role", failure ? "alert" : "status");
@@ -111,7 +116,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const width = viewport.clientWidth, height = viewport.clientHeight;
     if (!width || !height) { view = undefined; return false; }
     const origin = viewOrigin(width, height, state.pan, draft.height), bounds = referenceBounds(draft.width, draft.height);
-    background.hidden = !draft.background;
+    background.hidden = !sheets.showQuestion || !draft.background;
     if (draft.background && background.getAttribute("src") !== draft.background) background.src = draft.background;
     background.style.width = `${draft.width}px`; background.style.height = `${draft.height}px`;
     background.style.left = `${origin.x + bounds.x}px`; background.style.top = `${origin.y + bounds.y}px`;

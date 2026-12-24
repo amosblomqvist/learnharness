@@ -235,6 +235,7 @@ it("pending and signatures keep their meaning: undo to the sent drawing, missed 
 const reference = { label: "Question", question: "Q", options: [], multiple: false };
 function questionFixture(kind: "teaching" | "practice" = "teaching") {
   const sheets = new Sheets(() => {}, () => {}), state = sheets.session("q", kind);
+  sheets.setShowQuestion(true);
   sheets.create(state, { ...blank, reference, question: "Q1", palette: "dark" });
   return { sheets, state };
 }
@@ -266,4 +267,11 @@ it("a repaint that started before the question was removed cannot bring it back"
   sheets.accepted(sheets.capture(state, "Q1")!, "Q1");
   sheets.setPalette("#000000", "light", new Map([[state, { id, background: "light-question", backgroundColor: "#ffffff" }]]));
   assert.equal(state.draft!.background, ""); assert.equal(state.draft!.backgroundColor, "#ffffff");
+});
+it("a hidden question is left out of submissions while the sheet keeps it and the ink stays put", () => {
+  const { sheets, state } = questionFixture(); sheets.update(state, [stroke()]); const draft = state.draft, pan = state.pan;
+  sheets.setShowQuestion(false);
+  assert.equal(sheets.capture(state, "Q1")!.includeQuestion, false);
+  assert.equal(state.draft, draft); assert.equal(state.pan, pan);
+  sheets.setShowQuestion(true); assert.equal(sheets.capture(state, "Q1")!.includeQuestion, true);
 });

@@ -15,7 +15,7 @@ function fixture(supportsDocking = false, supportsClose = true) {
   let registration: PluginRegisteredPageWindow | undefined, interception: Parameters<PluginFrontendContext["registerSubmissionInterceptor"]>[0] | undefined;
   const registeredOpens: (PluginSurfaceTarget | undefined)[] = [], registeredCloses: (PluginSurfaceTarget | undefined)[] = [];
   let closes = 0, disposedSettings = 0;
-  let saved = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 };
+  let saved = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50, showQuestion: false };
   const calls: { name: string; value: unknown }[] = [];
   let read: () => unknown | Promise<unknown> = () => ({ ...saved });
   const ctx = {
@@ -28,7 +28,7 @@ function fixture(supportsDocking = false, supportsClose = true) {
     async call(name: string, value: unknown) {
       calls.push({ name, value });
       if (name === "get-settings") return await read();
-      if (name === "set-ink-color" || name === "set-image-scale") {
+      if (name === "set-ink-color" || name === "set-image-scale" || name === "set-show-question") {
         saved = { ...saved, ...(value as Partial<typeof saved>), revision: saved.revision + 1 };
         return { ...saved };
       }
@@ -60,9 +60,9 @@ function fixture(supportsDocking = false, supportsClose = true) {
 it("frontend activates without browser globals and registers controlled color and scale settings", async () => {
   const f = fixture(), off = await activate(f.ctx);
   try {
-    assert.equal(f.actions.get("draw")!.name, "Draw"); assert.equal(f.schema()!.rows.length, 3);
+    assert.equal(f.actions.get("draw")!.name, "Draw"); assert.equal(f.schema()!.rows.length, 4);
     assert.deepEqual(f.schema()!.rows.map(row => [row.type, row.label, row.value]), [
-      ["text", "Dark mode ink color", "#ffffff"], ["text", "Light mode ink color", "#000000"], ["number", "Image scale", 50],
+      ["text", "Dark mode ink color", "#ffffff"], ["text", "Light mode ink color", "#000000"], ["number", "Image scale", 50], ["toggle", "Show question", false],
     ]);
     for (const [index, key, color] of [[0, "darkInkColor", "#123456"], [1, "lightInkColor", "#abcdef"]] as const) {
       const row = f.schema()!.rows[index]!;
@@ -75,6 +75,9 @@ it("frontend activates without browser globals and registers controlled color an
     assert.ok(scale.validate?.(0 as never)); assert.equal(scale.validate?.(25 as never), undefined);
     await scale.onChange(25 as never); assert.equal(f.schema()!.rows[2]!.value, 25);
     assert.deepEqual(f.schema()!.rows.slice(0, 2).map(row => row.value), ["#123456", "#abcdef"]);
+    await f.schema()!.rows[3]!.onChange(true as never);
+    assert.deepEqual(f.calls.at(-1), { name: "set-show-question", value: { showQuestion: true } });
+    assert.equal(f.schema()!.rows[3]!.value, true);
   } finally { off(); }
 });
 it("older settings notifications/reads cannot replace a newer accepted value", async () => {
@@ -82,10 +85,10 @@ it("older settings notifications/reads cannot replace a newer accepted value", a
   try {
     f.notify({ revision: 2, darkInkColor: "#123456", lightInkColor: "#abcdef", imageScale: 25 });
     f.notify({ revision: 1, darkInkColor: "#000000", lightInkColor: "#ffffff", imageScale: 100 });
-    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25]);
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25, false]);
     f.setRead(() => ({ revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 }));
     for (const fn of f.resyncs) fn(); await new Promise<void>(resolve => queueMicrotask(resolve));
-    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25]);
+    assert.deepEqual(f.schema()!.rows.map(row => row.value), ["#123456", "#abcdef", 25, false]);
   } finally { off(); }
 });
 it("Draw declares the approved session shortcut and keyboard invocation toggles the same surface", async () => {

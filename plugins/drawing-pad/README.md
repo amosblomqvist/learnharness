@@ -1,6 +1,6 @@
 # Drawing Pad
 
-A trusted-local Core LearnHarness plugin for drawing over read-only question references.
+A trusted-local Core LearnHarness plugin for drawing, optionally over a read-only question reference.
 Requires the public [session-view context](../../docs/plugin-view-context.md),
 [scoped action shortcuts](../../docs/plugin-authoring.md#action-shortcuts), surfaces
 and learner-submission interception APIs. A version number alone does not establish
@@ -25,7 +25,13 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
   you return. Closing the pad forgets the pin, not the session's unsent work.
-- A revealed, available built-in question shows question/context/options in the host's
+- The pad is blank unless **Show question** is on (off by default). Switch it with the
+  **Show question** / **Hide question** button on the pad or in Settings → Drawing Pad.
+  Off, the question is neither shown nor included in the image you send, and a blank
+  sheet exports only your ink. Switching never moves or erases ink. Turning it on
+  shows the question captured when the sheet was opened, if it is still unanswered.
+  The bullets about the reference below apply while it is on.
+- With **Show question** on, a revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
   preserves the host's Markdown/math rendering. Unrevealed questions, custom question
   or problem tools, unavailable input, and ordinary input start blank. No answer keys,
@@ -67,7 +73,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   Original strokes, dimensions, and Hand-pan position are preserved. The selected app
   theme (`html.light`/`html.dark`), not the OS color preference, controls the palette.
   Already submitted images remain unchanged.
-  Export tightly crops the union of the complete reference and all visible (not erased)
+  Export tightly crops the union of the complete reference (when shown) and all visible (not erased)
   ink, including off-screen work, with 24 CSS pixels of padding. A blank reference
   contributes no artificial canvas rectangle. No toolbar or camera/viewport extent is
   included. Apply Image scale, then reduce further if needed to stay within the fixed
@@ -126,6 +132,8 @@ ignores held-key repeats/IME input. There is no separate hard-coded Undo listene
 
 Settings → Drawing Pad:
 
+- **Show question**: default **off**. See Behavior.
+
 - **Dark mode ink color**: default **white** (`#ffffff`).
 - **Light mode ink color**: default **black** (`#000000`).
   Both fields require exactly six hex digits prefixed with `#`; case-insensitive input
@@ -140,8 +148,9 @@ Settings → Drawing Pad:
   resends. Each submission attempt freezes its scale. Very small scales that produce
   no visible ink refuse export and retain the drawing rather than sending a blank PNG.
 
-The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}` in its
-own `data/settings.json`. `set-ink-color` accepts exactly one `{darkInkColor}` or
+The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}`, plus
+`showQuestion` only while it is on, in its own `data/settings.json`. Drawing Pad
+versions without that setting cannot load a file that contains it. `set-ink-color` accepts exactly one `{darkInkColor}` or
 `{lightInkColor}` field per call; there is no legacy `inkColor` alias. Invalid/write-failed
 values are not published as saved settings.
 

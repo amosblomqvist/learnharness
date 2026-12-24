@@ -147,6 +147,40 @@ try {
   assert.deepEqual(await run(() => window.fixture.placement.sessions), ["teaching", "practice"]); assert.equal(await label(), "Draw");
   assert.equal(await run(() => window.fixture.saved().imageScale), 50);
   await setScale(100);
+
+  const shown = () => page.$eval(".drawing-pad-background", image => !image.hidden && image.getBoundingClientRect().height > 0);
+  const inkPixels = () => page.$eval(".drawing-pad-ink", canvas => canvas.toDataURL());
+  const exported = async () => images(await call("submit", { accept: false }))[0].data;
+  const toggle = async (name, next) => {
+    await button(name);
+    await page.waitForFunction(next => [...document.querySelectorAll(".drawing-pad-tools button")].some(button => button.textContent === next), {}, next);
+  };
+  await call("navigate", "blank-by-default", "teaching", question); await open();
+  assert.equal(await shown(), false, "the question is hidden until asked for");
+  const far = await (await page.$(".drawing-pad-ink")).boundingBox();
+  await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.down({ button: "right" }); await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2 - 400, { steps: 6 });
+    await page.mouse.up({ button: "right" }); await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
+  }
+  await stroke();
+  const inkAlone = await exported(), inkShown = await inkPixels();
+  const inkAloneSize = await pngSize(inkAlone);
+  assert.ok(inkAloneSize[0] < 500 && inkAloneSize[1] < 500, `a hidden question adds nothing to the image: ${inkAloneSize}`);
+  await toggle("Show question", "Hide question");
+  assert.equal(await run(() => window.fixture.saved().showQuestion), true);
+  assert.equal(await inkPixels(), inkShown, "showing the question does not move the ink");
+  const withQuestion = await pngSize(await exported());
+  assert.ok(withQuestion[1] > 800, `a shown question is part of the image: ${withQuestion}`);
+  await toggle("Hide question", "Show question");
+  assert.equal(await inkPixels(), inkShown); assert.equal(await shown(), false); assert.equal(await exported(), inkAlone);
+  await toggle("Show question", "Hide question"); assert.equal(await shown(), true);
+  group("Show question is off by default, toggles on the pad without moving ink, and controls the submitted image");
+
+  // Every later load has the question turned on, as the remaining checks are about it.
+  await page.evaluateOnNewDocument(() => { window.fixtureShowQuestion = true; });
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await setScale(100);
   group("public action placement, default 50 percent scale, and accepted scale preference changes");
   const pageStyles = () => run(() => {
     const seen = new Set(), sheets = [];

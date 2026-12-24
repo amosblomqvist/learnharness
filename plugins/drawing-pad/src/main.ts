@@ -69,7 +69,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     pageSessions.set(path, sessionId);
     sheets.observePoses(state, acceptedPoseKeys(view.messages), !hadState);
     sheets.dropUntouched(state);
-    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal);
+    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal, toggleQuestion);
     if (signal.aborted || disposed) { mounted.dispose(); return; }
     const pad: PagePad = { session: state, signal, mounted };
     pagePads.set(target, pad);
@@ -123,7 +123,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         title: "Drawing pad", background: "opaque",
         content(container, signal) {
           if (pad.closed || signal.aborted) return;
-          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal);
+          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal, toggleQuestion);
           pad.mounted = mounted;
           return () => {
             mounted.dispose();
@@ -189,12 +189,20 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     description: "Export percentage (default 50%). Applied before the fixed 2000 × 2000 pixel cap. Does not change the drawing surface.",
     validate: imageScaleError,
     async onChange(imageScale) { applySettings(await ctx.call("set-image-scale", { imageScale })); },
+  }, {
+    key: "showQuestion", type: "toggle", label: "Show question", value: value.showQuestion,
+    description: "Show the question on the drawing pad and include it in the image you send. Off by default.",
+    onChange: setShowQuestion,
   }];
+  async function setShowQuestion(showQuestion: boolean): Promise<void> {
+    applySettings(await ctx.call("set-show-question", { showQuestion }));
+  }
+  function toggleQuestion(): Promise<void> { return setShowQuestion(!current!.showQuestion); }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);
     if (current && next.revision <= current.revision) return;
-    current = next; sheets.setImageScale(next.imageScale);
+    current = next; sheets.setImageScale(next.imageScale); sheets.setShowQuestion(next.showQuestion);
     const palette = appPalette();
     sheets.setInkForPalette(activeInk(), palette.key);
     if (palette.key !== appliedPalette || [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== palette.key))

@@ -40,6 +40,8 @@ export class Sheets {
   readonly sessions = new Map<string, SessionSheet>();
   color = DEFAULT_DARK_INK_COLOR;
   imageScale = DEFAULT_IMAGE_SCALE;
+  /** Hiding keeps each sheet's question and placement, so ink does not move. */
+  showQuestion = false;
   private nextId = 0;
   private readonly listeners = new Set<(reason: PublishReason) => void>();
   private readonly signatures = new WeakMap<Draft, string>();
@@ -91,6 +93,11 @@ export class Sheets {
     }
     if (changed) this.publish("sheet");
   }
+  setShowQuestion(showQuestion: boolean): void {
+    if (this.showQuestion === showQuestion) return;
+    this.showQuestion = showQuestion;
+    this.publish("sheet");
+  }
   /** Delivery resolution is not a drawing edit and does not trigger practice resends. */
   setImageScale(imageScale: number): void { this.imageScale = imageScale; }
   create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">): Draft {
@@ -137,7 +144,7 @@ export class Sheets {
     const signature = this.signature(state);
     return { session: state, draft, color: draft.color, imageScale: this.imageScale, signature,
       sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature),
-      includeQuestion: !answering || !draft.question || draft.question === answering };
+      includeQuestion: this.showQuestion && (!answering || !draft.question || draft.question === answering) };
   }
   accepted(captured: Capture, answering?: string): void {
     const state = captured.session;

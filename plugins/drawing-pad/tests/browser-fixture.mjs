@@ -32,7 +32,9 @@ window.fetch = (input, init) => {
 
 const controller = new AbortController(), cleanup = [], notifications = new Set(), events = new Set(), resyncs = new Set();
 let action, interceptor, settingsSchema, surface, currentSession = "teach", currentKind = "teaching", input = { type: "text" }, off;
-let savedSettings = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 }, pathname = "/opaque/teach", holdExportAck = [];
+// Unset is the real default (question hidden); tests of the question turn it on.
+let savedSettings = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50,
+  ...(window.fixtureShowQuestion && { showQuestion: true }) }, pathname = "/opaque/teach", holdExportAck = [];
 const palettes = {
   dark: { background: "#141414", foreground: "#e6e6e6", card: "#1c1c1c", border: "#434343", "muted-foreground": "#8d8d8d", accent: "#2a2a2a" },
   light: { background: "#eff1f5", foreground: "#4c4f69", card: "#e6e9ef", border: "#ccd0da", "muted-foreground": "#6c6f85", accent: "#dce0e8" },
@@ -121,14 +123,14 @@ const ctx = {
   async call(name, value) {
     calls.push({ name, value });
     if (name === "get-settings") return clone(savedSettings);
-    if (name === "set-ink-color" || name === "set-image-scale") {
+    if (name === "set-ink-color" || name === "set-image-scale" || name === "set-show-question") {
       if (window.fixture.failSetting) throw new Error("Fixture write failure");
       let change;
       if (name === "set-ink-color") {
         const keys = Object.keys(value ?? {}), key = keys[0];
         if (keys.length !== 1 || !["darkInkColor", "lightInkColor"].includes(key) || !/^#[0-9a-f]{6}$/i.test(value[key])) throw new Error("Expected exactly one theme ink color");
         change = { [key]: value[key].toLowerCase() };
-      } else change = { imageScale: value.imageScale };
+      } else change = name === "set-show-question" ? { showQuestion: value.showQuestion } : { imageScale: value.imageScale };
       savedSettings = { ...savedSettings, ...change, revision: savedSettings.revision + 1 };
       for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: clone(savedSettings) });
       return clone(savedSettings);
