@@ -61,13 +61,16 @@ function seed(data) {
 		assistant("a", [{ type: "text", text: lesson }], "stop"),
 	]);
 
-	// One dockable page window, so focus can sit inside a plugin placement.
+	// A dockable page window, so focus can sit inside a plugin placement, and a
+	// full-page one that covers the chat.
 	const plugin = path.join(data, "plugins/keyboard-proof/dist");
 	fs.mkdirSync(plugin, { recursive: true });
 	fs.writeFileSync(path.join(plugin, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "keyboard-proof", name: "Keyboard proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
 	fs.writeFileSync(path.join(plugin, "main.js"), `export function activate(ctx) {
   const pad = ctx.registerPageWindow({ id: 'pad', title: 'Pad', dockable: true, mount(host) { const body = document.createElement('div'); body.dataset.proofPad = ''; body.tabIndex = 0; body.textContent = 'Pad'; body.style.padding = '30px'; host.append(body); } });
   window.__openProofPad = () => pad.open();
+  const cover = ctx.registerPageWindow({ id: 'cover', title: 'Cover', presentation: 'surface', background: 'opaque', mount(host) { const body = document.createElement('div'); body.textContent = 'Cover'; host.append(body); } });
+  window.__openProofCover = () => cover.open();
 }`);
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true }, communityEnabled: true }));
 }
@@ -138,6 +141,15 @@ try {
 	const clickTranscript = () => clickText("p", "Paragraph 40 of a synthetic explanation.");
 	const press = async key => { await page.keyboard.press(key); await delay(900); };
 	const openPad = async () => { await page.evaluate(() => window.__openProofPad()); await delay(700); };
+	const openCover = async () => {
+		await page.evaluate(() => window.__openProofCover());
+		await page.waitForSelector("[data-page-surface-frame]", { visible: true }); await delay(700);
+	};
+	const inCover = () => page.evaluate(() => !!document.activeElement.closest("[data-page-surface-frame]"));
+	const closeCover = async () => {
+		await press("Escape");
+		assert.equal(await page.$("[data-page-surface-frame]"), null, "Escape closes the view");
+	};
 	const settingsOpen = () => page.$('[data-testid="settings-dialog"]').then(Boolean);
 	const sentOnce = (path = "/api/chat") => {
 		const paths = sends.map(send => send.path);
@@ -208,6 +220,50 @@ try {
 			await altArrow("Right"); await altArrow("Left");
 			assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), answer), true, "focus is back on the answer");
 			await press("Enter");
+			sentOnce();
+		}],
+		["a row the keyboard walked to keeps its ring when Alt+arrows return to it", async () => {
+			await open("/chat/chat_question", answer);
+			await clickTranscript(); await press("Tab");
+			assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), answer), true, "Tab reaches the rows");
+			const look = () => page.$eval(answer, node => {
+				const style = getComputedStyle(node);
+				return { ring: node.matches(":focus-visible:not([data-lh-mouse-focus])"), style: [style.boxShadow, style.outlineStyle, style.outlineColor, style.backgroundColor, style.borderColor].join(" | ") };
+			});
+			const walked = await look();
+			assert.equal(walked.ring, true, "a walked row shows its ring");
+			await altArrow("Left");
+			assert.equal(await focusedPanel(), "sidebar");
+			await altArrow("Right"); await delay(500);
+			assert.equal(await page.evaluate(selector => document.activeElement.matches(selector), answer), true, "focus is back on the row");
+			assert.deepEqual(await look(), walked, "the same ring as before");
+			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "row-ring.png") });
+			await press("Enter");
+			assert.deepEqual(sends, [], "Enter presses the ringed row and submits nothing");
+			assert.equal(await page.$eval(answer, row => row.getAttribute("aria-checked")), "true", "the row is picked");
+		}],
+		["a full-page view takes panel focus and keeps the draft behind it unsent", async () => {
+			await open("/chat/chat_idle", composer);
+			await click(composer); await page.keyboard.type("hello");
+			await openCover();
+			await press("Enter");
+			await altArrow("Left");
+			assert.equal(await focusedPanel(), "sidebar");
+			await altArrow("Right");
+			assert.equal(await inCover(), true, "focus moves into the view, not behind it");
+			await press("Enter");
+			assert.deepEqual(sends, [], "nothing is sent from behind the view");
+			await closeCover(); await clickTranscript(); await press("Enter");
+			sentOnce();
+		}],
+		["a full-page view keeps digits and Enter off the question it covers", async () => {
+			await open("/chat/chat_question", answer);
+			await openCover();
+			await press("1"); await press("Enter");
+			assert.deepEqual(sends, []);
+			await closeCover();
+			assert.equal(await page.$$eval(answer, rows => rows.filter(row => row.getAttribute("aria-checked") === "true").length), 0, "the digit picked nothing");
+			await press("1"); await press("Enter");
 			sentOnce();
 		}],
 		["half a page jumps, and scrolling up stops the transcript following", async () => {
