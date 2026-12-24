@@ -100,10 +100,11 @@ test("Settings rebinds, clears and resets plugin overrides in the existing keyma
 		await act(async () => saveOverrides({ "open-settings": "mod+shift+," }));
 		const button = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
 		assert.match(f.document.body.textContent!, /Library/); assert.match(f.document.body.textContent!, /Unbound/);
-		await f.click(button("kbd-rebind-plugin:fixture:draw"));
+		await f.click(button("kbd-rebind-plugin:fixture:library"));
 		await f.key("k", { metaKey: true });
 		assert.match(f.document.querySelector("[role=alert]")!.textContent!, /core shortcut/);
-		assert.equal(loadOverrides()["plugin:fixture:draw"], undefined);
+		assert.equal(loadOverrides()["plugin:fixture:library"], undefined);
+		await f.click(button("kbd-rebind-plugin:fixture:draw"));
 		await f.key("j", { metaKey: true, shiftKey: true });
 		assert.equal(loadOverrides()["plugin:fixture:draw"], "mod+shift+j");
 		assert.equal(loadOverrides()["open-settings"], "mod+shift+,");
@@ -118,7 +119,7 @@ test("saved plugin bindings to right-panel shortcuts display the existing core c
 	try {
 		await act(async () => saveOverrides({ "plugin:fixture:draw": "mod+shift+b", "plugin:fixture:library": "mod+w" }));
 		const row = (id: string) => f.document.querySelector(`[data-testid='kbd-row-plugin:fixture:${id}']`)!.textContent;
-		assert.match(row("draw")!, /Inactive:.*core shortcut.*Toggle right panel/);
+		assert.match(row("draw")!, /Takes priority over Toggle right panel while this view is focused/);
 		assert.match(row("library")!, /Inactive:.*core shortcut.*Close right panel tab/);
 	} finally { await f.finish(); }
 });
@@ -305,5 +306,63 @@ test("Settings records one key for core and plugin actions and keeps Enter, Tab 
 		await f.click(button("kbd-rebind-cycle-thinking"));
 		await f.key("Tab", { shiftKey: true });
 		assert.equal(loadOverrides()["cycle-thinking"], "shift+tab", "an action may take back its own default");
+	} finally { await f.finish(); }
+});
+
+test("a focused view's action on a core key wins only while the view has focus, once per held press", async () => {
+	const calls: string[] = [];
+	let controller!: InteractionLayersController;
+	function Probe() {
+		controller = useInteractionLayers();
+		usePluginShortcutPage("/plugins/fixture/overview", () => ({ surface: "session", sessionId: "s", kind: "teaching" }) as never);
+		return <div data-testid="pane"><button data-testid="sidebar" />
+			<div data-testid="pad" data-plugin-shortcut-owner="fixture" data-plugin-shortcut-view="pad"><div data-testid="canvas" tabIndex={-1} /></div></div>;
+	}
+	const f = await mountPluginChrome({ activate(ctx) {
+		ctx.registerAction({ id: "bold", name: "Bold", shortcut: { scope: { views: ["pad"] }, defaultBinding: "mod+b" }, run: () => { calls.push("view"); } });
+	} }, <><Probe /><KeyboardShortcuts /></>);
+	storage();
+	const lifetime = new AbortController();
+	const node = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid=${id}]`)!;
+	registerSurfaceBoundary(node("pane"), lifetime.signal, controller);
+	const core = () => { calls.push("core"); };
+	window.addEventListener(kbdEventForAction("toggle-sidebar"), core);
+	const press = async (target: string | HTMLElement) => {
+		await tick();
+		const event = new window.Event("keydown", { bubbles: true, cancelable: true });
+		Object.assign(event, { key: "b", code: "KeyB", metaKey: true });
+		const element = typeof target === "string" ? node(target) : target;
+		await act(async () => { controller.captureKeyDown(event as KeyboardEvent); element.dispatchEvent(event); await tick(); });
+		return calls.splice(0);
+	};
+	try {
+		assert.deepEqual(await press("canvas"), ["view"]);
+		assert.deepEqual(await press("sidebar"), ["core"]);
+		assert.deepEqual(await press(f.document.body), ["core"], "nothing focused and the view does not cover the page");
+		const off = controller.register({ id: "cover", kind: "view", rootRef: { current: node("pad") } });
+		assert.deepEqual(await press(f.document.body), ["view"], "a covering view keeps its keys");
+		assert.deepEqual(await press("sidebar"), ["core"], "but focus in the sidebar goes first");
+		off();
+	} finally { window.removeEventListener(kbdEventForAction("toggle-sidebar"), core); lifetime.abort(); await f.close(); }
+});
+
+test("Settings refuses to put two app actions on one key and says why a saved pair is inactive", async () => {
+	const f = await domFixture(true);
+	try {
+		const button = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid='${id}']`)!;
+		const alert = () => f.document.querySelector("[role=alert]")?.textContent;
+		await f.click(button("kbd-rebind-new-session"));
+		await f.key("f", { metaKey: true });
+		assert.equal(alert(), "Already used by Find");
+		assert.equal(loadOverrides()["new-session"], undefined);
+		await f.key("u", { metaKey: true });
+		assert.equal(loadOverrides()["new-session"], "mod+u");
+		assert.equal(alert(), undefined);
+		await act(async () => saveOverrides({ find: "mod+n", "new-session": "mod+u" }));
+		await f.click(button("kbd-reset-new-session"));
+		assert.equal(alert(), "Already used by Find");
+		assert.equal(loadOverrides()["new-session"], "mod+u");
+		await act(async () => saveOverrides({ find: "mod+n" }));
+		assert.match(f.document.body.textContent!, /Inactive: Already used by /);
 	} finally { await f.finish(); }
 });

@@ -1,4 +1,5 @@
 import React, { act, useCallback, useRef } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
@@ -408,7 +409,7 @@ for (const [source, command] of [["SDK", "Enter"], ["schema", " "], ["schema", "
 			const selection = command === "Enter" ? "true" : "false";
 			assert.equal(nativeRow.getAttribute("aria-checked"), selection);
 			const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
-			trigger.focus();
+			keyboardFocus(trigger);
 			const event = await f.key(trigger, command);
 			assert.equal(submits, 0, "the dock must not submit its draft");
 			assert.equal(nativeRow.getAttribute("aria-checked"), selection, "the dock must not select a walked row");
@@ -495,14 +496,15 @@ it("panel keys are local to the active companion; hidden origins never claim mai
 	for (const [event, listener] of Object.entries(listeners)) window.addEventListener(event, listener);
 	try {
 		get("second").focus();
+		// Enter and chat shortcuts reach the page from the companion; Tab does not.
 		await f.key(get("second"), "Enter"); await f.key(get("second"), "Tab"); await f.key(get("second"), "d", { ctrlKey: true });
-		assert.deepEqual(calls, { submits: 0, fields: 0, dictation: 0, plugin: 1, closes: 0, aborts: 0, sidebar: 0 });
+		assert.deepEqual(calls, { submits: 1, fields: 0, dictation: 0, plugin: 1, closes: 0, aborts: 0, sidebar: 0 });
 		await f.key(get("first"), "d", { ctrlKey: true }); await f.key(get("first"), "Escape");
 		assert.equal(calls.plugin, 1); assert.equal(calls.closes, 0);
 		await f.key(get("second"), "Escape"); assert.equal(calls.closes, 1); assert.equal(calls.aborts, 0);
 		await f.key(get("second"), "b", { ctrlKey: true }); assert.equal(calls.sidebar, 1, "global app navigation stays available");
 		get("main").focus(); await f.key(get("main"), "Enter"); await f.key(get("main"), "Tab"); await f.key(get("main"), "d", { ctrlKey: true });
-		assert.deepEqual(calls, { submits: 1, fields: 1, dictation: 1, plugin: 1, closes: 1, aborts: 0, sidebar: 1 });
+		assert.deepEqual(calls, { submits: 2, fields: 1, dictation: 1, plugin: 1, closes: 1, aborts: 0, sidebar: 1 });
 	} finally {
 		off(); for (const [event, listener] of Object.entries(listeners)) window.removeEventListener(event, listener);
 	}
@@ -682,4 +684,17 @@ it("Tab does not move panel focus; thinking and Ctrl+Tab switch only their exist
 		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
 		assert.equal(focused(), "next-field", "Tab in a plain text field focuses the next field");
 	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
+});
+
+it("digits reach a visible question from the side panel; Space, arrows and a side question's keys stay put", async () => {
+	const f = fixture();
+	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
+		<aside data-right-panel="" data-testid="panel"><div data-testid="content" tabIndex={-1} /><div data-testid="side-thread"><button data-testid="side" /></div></aside></>);
+	const checked = () => get("question-dock").querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+	get("side").focus(); await f.key(get("side"), "1");
+	get("content").focus();
+	for (const key of [" ", "ArrowDown"]) assert.equal((await f.key(get("content"), key)).defaultPrevented, false, key);
+	assert.equal(checked(), null);
+	assert.equal((await f.key(get("content"), "2")).defaultPrevented, true);
+	assert.equal(checked(), "1");
 });

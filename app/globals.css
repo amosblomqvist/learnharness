@@ -4,6 +4,9 @@
 @source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
+/* A ring marks what Enter presses, so a mouse-focused control shows none
+   (components/focus-origin.ts). */
+@custom-variant focus-visible (&:focus-visible:not([data-lh-mouse-focus]));
 
 /*
  * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
@@ -289,7 +292,7 @@ body {
 	   menu content are portaled, not inside this clip. */
 	clip-path: inset(-1.5rem 0);
 }
-.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible {
+.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible:not([data-lh-mouse-focus]) {
 	outline: 1px solid var(--color-ring);
 	outline-offset: -2px;
 }
@@ -531,7 +534,7 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 /* Match the live Plan's SVG stroke. The unlayered universal border rule
    supplies muted ink to ordinary HTML cards and would override a utility. */
 .lh-structure-plan-box { border-color: var(--color-line-strong); }
-.lh-structure-plan-box:focus-visible { border-color: var(--color-ring); }
+.lh-structure-plan-box:focus-visible:not([data-lh-mouse-focus]) { border-color: var(--color-ring); }
 
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line

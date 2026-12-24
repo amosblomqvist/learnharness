@@ -1,5 +1,6 @@
 "use client";
 
+import { mouseFocusedControl } from "./enter-submits";
 import { Children, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EllipsisIcon } from "lucide-react";
 import { PluginIcon } from "@/components/plugin-icon";
@@ -161,6 +162,8 @@ function TopBarMount({ item, page, readContext }: { item: RegisteredTopBarItem; 
 		// browser defaults without sending the key on to a native question.
 		const local = (event: KeyboardEvent) => {
 			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			// Enter on a mouse-focused control belongs to the page, not the control.
+			if (event.key === "Enter" && mouseFocusedControl(event)) return;
 			if (event.key === "Enter" || LOCAL_CONTROL_KEYS.test(event.key)) event.stopPropagation();
 		};
 		root.addEventListener("keydown", local);

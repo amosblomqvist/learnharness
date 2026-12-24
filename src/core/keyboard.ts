@@ -65,8 +65,8 @@ export interface KeyActionDef {
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
-	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
-	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
+	{ id: "open-model-picker", label: "Model selector", scope: "chat", binding: "mod+k" },
+	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "chat", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
 	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
 	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
@@ -209,28 +209,39 @@ export function kbdEventForAction(action: KeyAction): string {
 }
 
 /** The real origin, including a field inside a plugin's open shadow root. */
-function keyOrigin(e: KeyboardEvent): HTMLElement | null {
+export function keyOrigin(e: KeyboardEvent): HTMLElement | null {
 	return (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
 }
 
-/** True when the event lands in a typing surface (input, textarea, or a
- *  contentEditable). In one, only mod/alt combos (and Tab, which types
- *  nothing) may fire — bare keys belong to the field (typing, caret). */
+/** Inputs that hold no text. They keep only the keys they use. */
+const CONTROL_INPUTS = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "image", "file", "color"]);
+const SPACE_CONTROLS = "button, summary, audio, video, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], input[type='checkbox'], input[type='radio'], input[type='button'], input[type='submit'], input[type='reset'], input[type='image'], input[type='file'], input[type='color']";
+const SLIDERS = "input[type='range'], [role='slider']";
+const RADIOS = "input[type='radio'], [role='radio']";
+
+/** True when the event lands in a typing surface (a text input, textarea,
+ *  select or contentEditable). In one, only mod/alt combos (and Tab, which
+ *  types nothing) may fire — bare keys belong to the field. */
 export function isTypingSurface(e: KeyboardEvent): boolean {
 	const target = keyOrigin(e);
 	if (!target) return false;
 	const tag = target.tagName;
-	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+	if (tag === "INPUT") return !CONTROL_INPUTS.has((target.getAttribute("type") ?? "").toLowerCase());
+	if (tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
 }
 
 /** Whatever is focused goes first. A press without Mod or Alt belongs to a
- *  text field, and Space belongs to the button it would activate. Controls
- *  that handle other keys claim them with preventDefault. */
+ *  text field; Space belongs to the button or checkbox it would activate,
+ *  and arrows and paging keys to a slider. Controls that handle other keys
+ *  claim them with preventDefault. */
 export function focusKeepsKey(e: KeyboardEvent): boolean {
 	if (e.metaKey || e.ctrlKey || e.altKey) return false;
 	if (isTypingSurface(e)) return true;
-	return e.key === " " && !!keyOrigin(e)?.closest?.("button, summary, audio, video, [role='button']");
+	const target = keyOrigin(e);
+	if (e.key === " ") return !!target?.closest?.(SPACE_CONTROLS);
+	if (/^(?:Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key) && target?.closest?.(SLIDERS)) return true;
+	return e.key.startsWith("Arrow") && !!target?.closest?.(RADIOS);
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */

@@ -18,8 +18,8 @@
  *   editor.
  *
  * Dispatch runs in window bubble (its last stop), so leaf handlers get
- * first refusal. Only repeats of an already claimed panel-close press
- * are consumed earlier, in capture.
+ * first refusal. Only repeats of an already claimed press are consumed
+ * earlier, in capture (held-keys.ts).
  */
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -39,7 +39,9 @@ import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-ques
 import { closeFocusedRightPanel, cycleRightPanelTabs, rightPanelOrigin } from "./right-panel-state";
 import { findCurrentSurfaceBoundary } from "./plugin-surface-targets";
 import { isDictationActive } from "@/components/dictation";
-import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isInteractionScopeEligible } from "@/components/plugin-input-focus";
+import { dispatchFocusedPluginShortcut, hasLegacyInteractionForeground, isShownOnPage } from "@/components/plugin-input-focus";
+import { installEnterDispatch } from "./enter-submits";
+import { claimHeldKey } from "./held-keys";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
@@ -49,7 +51,6 @@ import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortc
 // spelling here is how the ⌘B bug happened.
 export { kbdEventForAction };
 
-const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
 const isComposingKey = (event: KeyboardEvent) => composingQuestionKey(event) || event.key === "Process";
 
 export function KeyboardShortcuts() {
@@ -58,7 +59,6 @@ export function KeyboardShortcuts() {
 	const { open: openSettings } = useSettingsDialog();
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
-	const heldPanelCloseKey = useRef<string | null>(null);
 
 	// Router + cheat + settings state inside a ref so the keydown listener
 	// (attached once) never goes stale.
@@ -69,32 +69,7 @@ export function KeyboardShortcuts() {
 	}>({ router, setCheatOpen, openSettings });
 	handlersRef.current = { router, setCheatOpen, openSettings };
 
-	useLayoutEffect(() => {
-		const releaseClosePress = () => { heldPanelCloseKey.current = null; };
-		const onPress = (e: KeyboardEvent) => {
-			if (!e.repeat) releaseClosePress();
-			else if (heldPanelCloseKey.current !== null && !isComposingKey(e) && heldPanelCloseKey.current === physicalKey(e)) {
-				// Closing the last tab can return focus to the main page. The
-				// same held press must not become a native window Close there.
-				e.preventDefault();
-				e.stopImmediatePropagation();
-			}
-		};
-		const onRelease = (e: KeyboardEvent) => {
-			if (heldPanelCloseKey.current !== null && (heldPanelCloseKey.current === physicalKey(e) ||
-				e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift")) releaseClosePress();
-		};
-		// Claim only repeats of a press already handled in bubble. Capture
-		// keeps them from the new focus target and the parent layer's keys.
-		window.addEventListener("keydown", onPress, true);
-		window.addEventListener("keyup", onRelease, true);
-		window.addEventListener("blur", releaseClosePress);
-		return () => {
-			window.removeEventListener("keydown", onPress, true);
-			window.removeEventListener("keyup", onRelease, true);
-			window.removeEventListener("blur", releaseClosePress);
-		};
-	}, []);
+	useLayoutEffect(() => installEnterDispatch(window), []);
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -109,7 +84,8 @@ export function KeyboardShortcuts() {
 					// Never cycle the main page's fields from a companion.
 					if (!e.metaKey && !e.altKey && !controller?.getEventOwner(e)) {
 						if (e.ctrlKey) cycleRightPanelTabs(e.target, e.shiftKey);
-						else if (e.shiftKey) dispatchFocusedPluginShortcut("cycle-thinking", controller);
+						else if (e.shiftKey && !dispatchFocusedPluginShortcut("cycle-thinking", controller))
+							window.dispatchEvent(new CustomEvent("lh:kbd-cycle-thinking"));
 					}
 					return;
 				}
@@ -155,8 +131,10 @@ export function KeyboardShortcuts() {
 
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
+			// A focused plugin view's own action goes before the core one.
+			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) { claimHeldKey(e); return; }
 			const action = actionForBinding(eventBinding(e));
-			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
+			if (!action) { if (dispatchPluginActionShortcut(e, manager, controller)) claimHeldKey(e); return; }
 
 			// One-key bindings: whatever is focused goes first, and nothing
 			// acts behind a dialog or menu. A claimed press must not then type
@@ -192,9 +170,9 @@ export function KeyboardShortcuts() {
 					break;
 				case "toggle-right-panel": {
 					const state = findCurrentSurfaceBoundary(document)?.rightPanel;
-					if (!state) break;
+					if (!state) return;
 					const { entries, visible } = state.getSnapshot();
-					if (!entries.length) break;
+					if (!entries.length) return;
 					e.preventDefault();
 					if (!e.repeat) {
 						if (visible) state.hide();
@@ -204,20 +182,20 @@ export function KeyboardShortcuts() {
 				}
 				case "close-right-panel-tab": {
 					const state = findCurrentSurfaceBoundary(document)?.rightPanel;
-					if (e.repeat || !state || panel !== state.region || !state.hasTabFocus()) break;
-					heldPanelCloseKey.current = physicalKey(e);
+					if (e.repeat || !state || panel !== state.region || !state.hasTabFocus()) return;
 					e.preventDefault();
 					state.closeActive();
 					break;
 				}
-				case "open-session-structure":
+				case "open-session-structure": {
 					// This selects a companion tab, not a main-page field action.
-					// A surfaced editor or overlay still owns its original key.
-					if (controller?.getEventOwner(e) || controller?.getTopLayerFor(e.target)) break;
+					// A dialog, menu or popup still owns its original key.
+					const layer = controller?.getEventOwner(e) ?? controller?.getTopLayerFor(e.target);
+					if (controller?.getActiveModal() || (layer && layer.kind !== "view")) return;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
+				}
 				case "toggle-why":
-					if (panel) break;
 					if (!window.dispatchEvent(new CustomEvent(kbdEventForAction(action), { cancelable: true }))) e.preventDefault();
 					break;
 				case "toggle-question-thread":
@@ -234,12 +212,12 @@ export function KeyboardShortcuts() {
 					break;
 				default:
 					if (dispatchFocusedPluginShortcut(action, controller)) break;
-					if (panel) break;
 					// Core dictation is a background-page service, not a modal
 					// command. A foreground plugin gets its focused claim above.
-					if (action === "toggle-dictation" && !isInteractionScopeEligible(document.body, controller)) break;
+					if (action === "toggle-dictation" && !isShownOnPage(document.body, controller)) return;
 					window.dispatchEvent(new CustomEvent(kbdEventForAction(action)));
 			}
+			claimHeldKey(e);
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);

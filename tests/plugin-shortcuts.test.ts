@@ -60,3 +60,14 @@ test("nonoverlapping shortcuts share chords; clear differs from reset; corrupt o
 	assert.equal(resolvePluginShortcuts([one], {}, core)[0]!.status, "active");
 	assert.equal(resolvePluginShortcuts([one], { [one.id]: "tab" }, core)[0]!.status, "invalid");
 });
+
+test("only a views shortcut may take a core key, and it says which action it replaces", () => {
+	const view = candidate("one", "draw", { views: ["pad"] }, "mod+d");
+	const [row] = resolvePluginShortcuts([view], {}, core);
+	assert.deepEqual([row!.status, row!.priorityOver], ["active", "Toggle dictation"]);
+	for (const scope of ["app", { sessions: ["teaching"] }]) {
+		assert.equal(resolvePluginShortcuts([candidate("one", "draw", scope, "mod+d")], {}, core)[0]!.status, "conflict");
+	}
+	const rival = candidate("one", "other", { views: ["pad"] }, "mod+d");
+	assert.ok(resolvePluginShortcuts([view, rival], {}, core).every(entry => entry.status === "conflict"), "two views on one core key still have no winner");
+});

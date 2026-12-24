@@ -23,7 +23,10 @@ async function dom() {
   const parsed = parseHTML("<html><body><div id='root'></div></body></html>");
   let active: Element = parsed.document.body;
   Object.defineProperty(parsed.document, "activeElement", { get: () => active });
-  parsed.window.HTMLElement.prototype.focus = function () { active = this; };
+  parsed.window.HTMLElement.prototype.focus = function () {
+		active = this;
+		this.dispatchEvent(new parsed.window.Event("focusin", { bubbles: true }));
+	};
   parsed.window.HTMLElement.prototype.blur = function () { if (active === this) active = parsed.document.body; };
   const previous = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, HTMLElement: parsed.window.HTMLElement,

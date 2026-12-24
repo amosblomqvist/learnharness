@@ -9,7 +9,7 @@ import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
@@ -74,7 +74,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       const now = current.current;
       return now.key === before.key && lease.current === handle && !!handle?.ready && owner.current === now.registration && ownerKey.current === now.key &&
         now.ready && now.available && now.reconciliation === "ready" && now.expanded && !now.compactionRunning && !!now.registration && !failed &&
-        now.draft.submission.status === "ready" && isInteractionScopeEligible(root.current, controller);
+        now.draft.submission.status === "ready" && isShownOnPage(root.current, controller);
     };
     // Preparation blocks admission, not the attempt that just reserved it.
     // The shared runner sets props.preparing before asynchronous capture resumes.
@@ -102,7 +102,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   useEffect(() => ownPluginQuestionKeys({
     eligible: () => {
       const now = current.current;
-      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
+      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isShownOnPage(root.current, controller);
     },
     contains: target => target instanceof Node && !!editor.current?.contains(target),
     key: key => lease.current?.key(key) ?? "pass",

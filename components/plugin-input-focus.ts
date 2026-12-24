@@ -28,6 +28,15 @@ export function isInteractionScopeEligible(scope: HTMLElement | null, controller
 	return true;
 }
 
+/** Shown on the current page and not behind a full-page view, dialog or menu.
+ * Unlike command scope, focus in a floating window or the right panel does not
+ * hide the page, and neither does being scrolled away or partly covered. */
+export function isShownOnPage(scope: HTMLElement | null, controller?: InteractionLayersController | null): boolean {
+	if (!isInteractionElementVisible(scope)) return false;
+	if (!controller) return !hasLegacyInteractionForeground(scope.ownerDocument, scope);
+	return controller.isElementEligible(scope);
+}
+
 // A native question owns its global row/rail shortcuts except when the
 // event comes from the actual control of a standalone plugin widget that
 // needs that key. Do not claim an entire plugin subtree (e.g. a disclosure's

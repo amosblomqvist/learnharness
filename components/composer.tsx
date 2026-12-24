@@ -7,6 +7,7 @@ import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { useEnterSubmits } from "./enter-submits";
 import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 
@@ -129,6 +130,7 @@ export function Composer({
 	defaultDropTarget = true,
 	fileInsertion = true,
 	clipboard,
+	mainAction = true,
 }: {
 	busy: boolean;
 	value: string;
@@ -164,6 +166,8 @@ export function Composer({
 	/** Learner composers paste by default. Chat retains its draft above the
 	 * morphing dock; the plugin-only composer explicitly opts out. */
 	clipboard?: LearnerImageClipboard | false;
+	/** Whether Enter from elsewhere on the page sends from this composer. */
+	mainAction?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
@@ -178,8 +182,16 @@ export function Composer({
 	};
 	const ownInputRef = useRef<HTMLDivElement>(null);
 	const editorRef = inputRef ?? ownInputRef;
+	const formRef = useRef<HTMLFormElement>(null);
+	// Enter from elsewhere does what Enter here would, but never presses Stop.
+	useEnterSubmits(() => {
+		const action = enterAction({ busy, canSend, nextProblem });
+		if (starting || action === "stop" || action === "none") return false;
+		act();
+	}, formRef, { rank: "compose", enabled: mainAction });
 	return (
 		<form
+			ref={formRef}
 			data-testid="composer"
 			aria-busy={starting || undefined}
 			inert={starting || undefined}
