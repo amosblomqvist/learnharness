@@ -149,7 +149,8 @@ try {
 	};
 	const focusedPanel = () => page.evaluate(() => document.activeElement.closest("[data-lh-panel]")?.dataset.lhPanel ?? null);
 	const outlined = () => page.evaluate(() => [...document.querySelectorAll("[data-lh-panel]")]
-		.filter(panel => getComputedStyle(panel, "::after").borderTopStyle === "solid").map(panel => panel.dataset.lhPanel));
+		// The outline is a pseudo-element; its border style reads "solid" even when absent.
+		.filter(panel => getComputedStyle(panel, "::after").content !== "none").map(panel => panel.dataset.lhPanel));
 	const inComposer = () => page.evaluate(selector => document.activeElement.matches(selector), composer);
 	const pinPad = async () => { await openPad(); await click("[data-page-widget-pin]"); };
 	const transcript = body => page.evaluate(body => {
