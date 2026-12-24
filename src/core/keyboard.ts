@@ -219,16 +219,19 @@ const SPACE_CONTROLS = "button, summary, audio, video, [role='button'], [role='c
 const SLIDERS = "input[type='range'], [role='slider']";
 const RADIOS = "input[type='radio'], [role='radio']";
 
-/** True when the event lands in a typing surface (a text input, textarea,
- *  select or contentEditable). In one, only mod/alt combos (and Tab, which
- *  types nothing) may fire — bare keys belong to the field. */
-export function isTypingSurface(e: KeyboardEvent): boolean {
-	const target = keyOrigin(e);
-	if (!target) return false;
+/** A typing surface: a text input, textarea, select or contentEditable. */
+export function isTextField(target: HTMLElement): boolean {
 	const tag = target.tagName;
 	if (tag === "INPUT") return !CONTROL_INPUTS.has((target.getAttribute("type") ?? "").toLowerCase());
 	if (tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** True when the event lands in a typing surface. In one, only mod/alt combos
+ *  (and Tab, which types nothing) may fire — bare keys belong to the field. */
+export function isTypingSurface(e: KeyboardEvent): boolean {
+	const target = keyOrigin(e);
+	return !!target && isTextField(target);
 }
 
 /** Whatever is focused goes first. A press without Mod or Alt belongs to a

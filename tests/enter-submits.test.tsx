@@ -136,6 +136,14 @@ describe("which focused control Enter presses", () => {
 		assert.equal(f.press("Enter").defaultPrevented, true);
 	});
 
+	it("a clicked text field is not marked, so it keeps its focus border", async () => {
+		const f = await page(`<input id="bare"><input id="search" type="search"><textarea id="area"></textarea>`);
+		for (const id of ["bare", "search", "area"]) {
+			f.click(f.get(id));
+			assert.ok(!f.get(id).hasAttribute(MOUSE_FOCUS_ATTRIBUTE), id);
+		}
+	});
+
 	it("a button the keyboard walked to is pressed", async () => {
 		const f = await page(CONTROLS);
 		f.walk(f.get("one"), "ArrowDown");

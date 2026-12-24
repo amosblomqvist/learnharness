@@ -12,8 +12,11 @@
  * - a key press made a plugin move focus between its own controls.
  * Focus the app places on a different control does not count. Outside
  * dialogs and menus, a mouse-focused control is marked so that
- * focus-visible styles skip it.
+ * focus-visible styles skip it. A text field is never marked: its focus
+ * border shows where typing goes, however focus got there.
  */
+
+import { isTextField } from "@/src/core";
 
 export const MOUSE_FOCUS_ATTRIBUTE = "data-lh-mouse-focus";
 
@@ -61,7 +64,7 @@ export function trackFocusOrigin(win: Window): () => void {
 
 	const record = (element: Element, keyboard: boolean) => {
 		records.set(element, { keyboard, pointers });
-		if (keyboard || isInDialogOrMenu(element)) element.removeAttribute(MOUSE_FOCUS_ATTRIBUTE);
+		if (keyboard || isInDialogOrMenu(element) || isTextField(element as HTMLElement)) element.removeAttribute(MOUSE_FOCUS_ATTRIBUTE);
 		else element.setAttribute(MOUSE_FOCUS_ATTRIBUTE, "");
 	};
 	const onFocus = (event: Event) => {
