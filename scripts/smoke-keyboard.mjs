@@ -1,0 +1,179 @@
+/** Keyless browser proof that Enter runs the page's main action. Real Chrome is
+ * needed: it turns :focus-visible on during the Enter keydown, which linkedom
+ * cannot show. No model calls, real profile or external browser traffic.
+ * CHROME_PATH must name a Chrome for Testing or Chromium binary.
+ * Set LH_KEYBOARD_SMOKE_PORT to use a specific loopback port. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import puppeteer from "puppeteer-core";
+import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+
+if (process.platform === "win32") throw new Error("Keyboard smoke requires POSIX owned process groups");
+const root = path.resolve(import.meta.dirname, "..");
+const chrome = process.env.CHROME_PATH;
+assert.ok(chrome && fs.existsSync(chrome), "Set CHROME_PATH to a local Chrome for Testing or Chromium binary");
+const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-keyboard-"));
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+let server, browser, logs = "", cleaned;
+const cleanup = () => cleaned ??= (async () => {
+	await boundedSmokeOperation(() => browser?.close(), 5000);
+	browser?.process()?.kill("SIGKILL");
+	if (server) await stopOwnedSmokeServer(server);
+	fs.rmSync(home, { recursive: true, force: true });
+})();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => void cleanup().finally(() => process.exit(1)));
+
+function seed(data) {
+	const at = "2026-11-01T00:00:00.000Z";
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const assistant = (id, content, stopReason) => ({ id, role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content, stopReason, timestamp: 2 });
+	const result = (id, toolName) => ({ id: `r_${id}`, role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 });
+	const call = (id, name, args) => assistant(`a_${id}`, [{ type: "toolCall", id, name, arguments: args }], "toolUse");
+	const lesson = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a synthetic explanation.`).join("\n\n");
+	const chat = (id, kind, messages) => fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, title: id, kind, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 }, ...messages,
+	] }));
+	fs.mkdirSync(path.join(data, "chats"), { recursive: true });
+	chat("chat_question", "teach", [assistant("a", [{ type: "text", text: lesson }, { type: "toolCall", id: "q1", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "Two." } }], "toolUse")]);
+	chat("chat_idle", "teach", [assistant("a", [{ type: "text", text: lesson }], "stop")]);
+	chat("chat_between", "practice", [
+		call("p1", "problem", { statement: "What is one plus one?", modelSolution: "Two." }), result("p1", "problem"),
+		call("c1", "conclude", { outcome: "solved", verdict: "Correct." }), result("c1", "conclude"),
+		assistant("a", [{ type: "text", text: lesson }], "stop"),
+	]);
+
+	// One dockable page window, so focus can sit inside a plugin placement.
+	const plugin = path.join(data, "plugins/keyboard-proof/dist");
+	fs.mkdirSync(plugin, { recursive: true });
+	fs.writeFileSync(path.join(plugin, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "keyboard-proof", name: "Keyboard proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
+	fs.writeFileSync(path.join(plugin, "main.js"), `export function activate(ctx) {
+  const pad = ctx.registerPageWindow({ id: 'pad', title: 'Pad', dockable: true, mount(host) { const body = document.createElement('div'); body.dataset.proofPad = ''; body.tabIndex = 0; body.textContent = 'Pad'; body.style.padding = '30px'; host.append(body); } });
+  window.__openProofPad = () => pad.open();
+}`);
+	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true }, communityEnabled: true }));
+}
+
+try {
+	const data = path.join(home, "data"), auth = path.join(home, "auth.json");
+	seed(data);
+	fs.writeFileSync(auth, "{}");
+	const require = createRequire(import.meta.url);
+	const { getFontAxes } = require("next/dist/compiled/@next/font/dist/google/get-font-axes.js");
+	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
+	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
+	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
+	const requestedPort = Number(process.env.LH_KEYBOARD_SMOKE_PORT ?? 0);
+	assert.ok(![3000, 3100, 3111, 3114].includes(requestedPort) && (requestedPort < 3102 || requestedPort > 3109), "Smoke must stay off reserved app ports");
+	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
+	const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
+	const origin = `http://127.0.0.1:${port}`;
+	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
+	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+	server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
+	const deadline = Date.now() + 60_000;
+	while (!logs.includes("Ready in")) { if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
+	await page.setViewport({ width: 1280, height: 800 });
+	// Every send is recorded and cut off before it reaches the server.
+	const sends = [];
+	await page.setRequestInterception(true);
+	page.on("request", request => {
+		const url = new URL(request.url());
+		if (url.origin !== origin) return request.abort();
+		if (request.method() === "POST" && /^\/api\/(chat|chats|stt)$|\/side-chats/.test(url.pathname)) { sends.push({ path: url.pathname, body: request.postData() ?? "" }); return request.abort(); }
+		return request.continue();
+	});
+
+	const composer = '[data-testid="composer"] [contenteditable="true"], [data-testid="composer"] textarea';
+	const answer = '[data-testid="question-dock"] button[data-kbdrow]';
+	const open = async (route, ready) => {
+		await page.goto(origin + route, { waitUntil: "domcontentloaded", timeout: 180_000 });
+		await page.evaluate(() => localStorage.clear());
+		await page.goto(origin + route, { waitUntil: "domcontentloaded", timeout: 180_000 });
+		await page.waitForSelector(ready, { visible: true, timeout: 120_000 });
+		await page.waitForFunction(() => !!window.__openProofPad);
+		await delay(1500);
+		sends.length = 0;
+	};
+	const click = async selector => { await page.waitForSelector(selector, { visible: true }); await page.click(selector); await delay(350); };
+	const clickText = async (tag, text) => {
+		const handle = await page.waitForFunction((tag, text) => [...document.querySelectorAll(tag)].find(node => node.textContent.trim() === text), {}, tag, text);
+		await handle.asElement().click(); await delay(350);
+	};
+	const clickTranscript = () => clickText("p", "Paragraph 40 of a synthetic explanation.");
+	const press = async key => { await page.keyboard.press(key); await delay(900); };
+	const openPad = async () => { await page.evaluate(() => window.__openProofPad()); await delay(700); };
+	const settingsOpen = () => page.$('[data-testid="settings-dialog"]').then(Boolean);
+	const sentOnce = () => assert.deepEqual(sends.map(send => send.path), ["/api/chat"], "Enter sends exactly once");
+
+	const cases = [
+		["a clicked answer does not take Enter from the question", async () => {
+			await open("/chat/chat_question", answer);
+			await click(answer); await press("Enter");
+			sentOnce();
+		}],
+		["a clicked confidence slider does not take Enter", async () => {
+			await open("/chat/chat_question", answer);
+			await press("1"); await click('[data-testid="confidence-slider"]'); await press("Enter");
+			sentOnce();
+		}],
+		["Enter submits from a plugin window in the side panel", async () => {
+			await open("/chat/chat_question", answer);
+			await press("1"); await openPad(); await click("[data-page-widget-pin]"); await click("[data-proof-pad]"); await press("Enter");
+			sentOnce();
+		}],
+		["Enter submits from a floating plugin window", async () => {
+			await open("/chat/chat_question", answer);
+			await press("1"); await openPad(); await click("[data-proof-pad]"); await press("Enter");
+			sentOnce();
+		}],
+		["Enter sends typed text after a click in the transcript", async () => {
+			await open("/chat/chat_idle", composer);
+			await click(composer); await page.keyboard.type("hello"); await clickTranscript(); await press("Enter");
+			sentOnce();
+		}],
+		["Enter starts a new session after a click outside the message box", async () => {
+			await open("/chat/new", composer);
+			await click(composer); await page.keyboard.type("hello"); await clickText("h3", "New session"); await press("Enter");
+			// Without a model this opens setup; with one it creates the chat.
+			assert.ok(sends.some(send => send.path === "/api/chats") || await page.$('[role="dialog"]'), "Enter starts the session");
+		}],
+		["typed text goes before the next problem", async () => {
+			await open("/chat/chat_between", composer);
+			await click(composer); await page.keyboard.type("my own question"); await clickTranscript(); await press("Enter");
+			sentOnce();
+			assert.match(sends[0].body, /my own question/);
+		}],
+		["an empty message box moves to the next problem", async () => {
+			await open("/chat/chat_between", composer);
+			await clickTranscript(); await press("Enter");
+			sentOnce();
+		}],
+		["Enter after closing a clicked-open Settings submits instead of reopening it", async () => {
+			await open("/chat/chat_question", answer);
+			await press("1"); await click('[data-testid="settings-entry"]'); await press("Escape");
+			assert.equal(await settingsOpen(), false, "Escape closes Settings");
+			await press("Enter");
+			assert.equal(await settingsOpen(), false, "Enter does not reopen Settings");
+			sentOnce();
+		}],
+	];
+	const failed = [];
+	for (const [name, run] of cases) {
+		try { await run(); console.log(`PASS ${name}`); }
+		catch (error) { failed.push(name); console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); }
+	}
+	assert.deepEqual(failed, []);
+} catch (error) {
+	console.error(logs.slice(-2000));
+	throw error;
+} finally {
+	await cleanup();
+}
