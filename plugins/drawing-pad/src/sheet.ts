@@ -72,11 +72,12 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     pixelsWide: number; pixelsHigh: number; visible: readonly Stroke[] } | undefined;
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
+  const targets = new Map<PluginWidgetHandle<PluginButtonProps>, HTMLElement>();
   const toolButton = (label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title = label) => {
     const target = document.createElement("span"); target.dataset.tool = label; parent.append(target);
     const handle = ctx.ui.mountButton(target, { label, title, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
-    buttons.push(handle); return handle;
+    targets.set(handle, target); buttons.push(handle); return handle;
   };
   const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
   const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
@@ -111,26 +112,27 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const rect = canvas.getBoundingClientRect();
     held = 0; zoomTo(target(), fromOrigin(rect.left + rect.width / 2, rect.top + rect.height / 2));
   };
-  // Undo disables itself once the history is empty and Clear right after a
-  // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
-  const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
-  const undo = toolButton("Undo", refocus(undoHistory, () => !canUndo()), UNDO);
-  const clear = toolButton("Clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
+  const undo = toolButton("Undo", undoHistory, UNDO);
+  const clear = toolButton("Clear", () => { if (canClear()) sheets.clear(state); });
   // The label names what pressing it does, so the current state needs no other cue.
   const questionLabel = () => sheets.showQuestion ? "Hide question" : "Show question";
   const question = toolButton(questionLabel(), () => toggleQuestion());
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
   const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
   const resetZoom = zoomFromMiddle(() => 1);
-  const outButton = toolButton("Zoom out", refocus(zoomOut, () => zoomLimit(1)), MINUS, zoomControls);
+  const outButton = toolButton("Zoom out", zoomOut, MINUS, zoomControls);
   const levelButton = toolButton("100%", resetZoom, undefined, zoomControls, "Reset zoom to 100%");
-  const inButton = toolButton("Zoom in", refocus(zoomIn, () => zoomLimit(-1)), PLUS, zoomControls);
+  const inButton = toolButton("Zoom in", zoomIn, PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
     props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
     const last = sent.get(handle);
     if (last && last.variant === props.variant && last.disabled === props.disabled && last.label === props.label) return;
-    sent.set(handle, { ...last, ...props }); handle.update(props);
+    sent.set(handle, { ...last, ...props });
+    // A button that disables itself while focused, by a click or because a key or
+    // the wheel got there, drops focus and the pad's keys with it.
+    if (props.disabled && targets.get(handle)!.contains(document.activeElement)) viewport.focus({ preventScroll: true });
+    handle.update(props);
   };
   const renderZoom = () => {
     if (disposed) return;

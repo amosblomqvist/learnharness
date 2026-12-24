@@ -669,6 +669,9 @@ try {
   await chord("z"); assert.equal(await ink(), beforeClear, "Mod+Z immediately after Clear brings the ink back without refocusing");
   await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
   await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
+  await call("navigate", "focus-after-key-undo", "teaching", question); await open();
+  await stroke(); await stroke(.05); await clickTool("Undo"); assert.equal(await focused(), "Undo");
+  await chord("z"); assert.equal(await ink(), 0); assert.equal(await focused(), "Drawing sheet", "Undo emptied from the keyboard while its button has focus");
   group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
 
   await call("navigate", "zoom", "teaching", question); await open(); await stroke();
@@ -708,11 +711,20 @@ try {
   await zoomButton("Zoom out"); near(await refPosition(), zoomedAround(1.75));
   for (let i = 0; i < 9; i++) await zoomButton("Zoom out");
   near(await refPosition(), zoomedAround(.5)); assert.deepEqual(await zoomDisabled(), [true, false, false]);
-  assert.equal(await run(() => document.activeElement?.className), "drawing-pad-viewport", "a zoom button that disables itself hands focus to the sheet");
   await zoomButton("Zoom in"); near(await refPosition(), zoomedAround(.67));
   await zoomButton("Zoom out");
   assert.equal(images(await call("submit", { accept: false }))[0].data, zoomImage);
   group("plain scroll zooms 50%-200% around the cursor, one even click per wheel notch; pinch follows the fingers and catches on 100%; the buttons step; export ignores zoom");
+  for (const [label, towardLimit] of [["Zoom in", -100], ["Zoom out", 100]]) {
+    await wheel({ deltaY: -towardLimit }, 20);
+    await page.click(`.drawing-pad-zoom button[aria-label="${label}"]`); assert.equal(await focused(), label);
+    await wheel({ deltaY: towardLimit }, 20); assert.equal(await focused(), "Drawing sheet", `${label} disabled by the wheel while focused`);
+  }
+  await run(() => { const input = document.createElement("input"); input.id = "elsewhere"; document.body.append(input); input.focus(); });
+  await wheel({ deltaY: -100 }, 20); await wheel({ deltaY: 100 }, 20);
+  assert.equal(await run(() => document.activeElement.id), "elsewhere", "disabling a button never takes focus from anything else");
+  await run(() => document.querySelector("#elsewhere").remove()); near(await refPosition(), zoomedAround(.5));
+  group("a focused zoom button hands focus to the sheet when the wheel disables it, and focus elsewhere stays put");
   const alphaAt = (x, y) => page.evaluate((x, y) => {
     const canvas = document.querySelector(".drawing-pad-ink"), r = canvas.getBoundingClientRect();
     return canvas.getContext("2d").getImageData(Math.round(x - r.x), Math.round(y - r.y), 1, 1).data[3];
@@ -720,6 +732,20 @@ try {
   await page.mouse.click(zx, zy); await page.mouse.click(zx + 40, zy);
   await wheel({ deltaY: -100 }, 20); assert.ok(await alphaAt(zx, zy) > 0); assert.ok(await alphaAt(zx + 160, zy) > 0);
   assert.equal(await alphaAt(zx + 40, zy), 0);
+  const zoomedImage = images(await call("submit", { accept: false }))[0].data, zoomedRef = await refPosition();
+  await button("Hand"); await panBy(60, -40);
+  near(await refPosition(), [zoomedRef[0] + 60, zoomedRef[1] - 40, zoomedRef[2], zoomedRef[3]]);
+  assert.ok(await alphaAt(zx + 220, zy - 40) > 0, "Hand pans zoomed ink by screen pixels");
+  await button("Eraser"); await page.mouse.click(zx + 220, zy - 40);
+  assert.equal(await alphaAt(zx + 220, zy - 40), 0, "Eraser maps the contact through both zoom and pan");
+  assert.ok(await alphaAt(zx + 60, zy - 40) > 0, "the other dot remains");
+  await button("Undo"); assert.equal(images(await call("submit", { accept: false }))[0].data, zoomedImage);
+  await button("Hand"); await panBy(-60, 40); await button("Pen");
+  await page.mouse.move(zx, zy + 60); await page.mouse.down();
+  await wheel({ deltaY: 100 }); await wheel({ deltaY: 10, ctrlKey: true });
+  near(await refPosition(), zoomedRef); assert.equal(await level(), "200%");
+  await page.mouse.up(); await button("Undo"); assert.equal(images(await call("submit", { accept: false }))[0].data, zoomedImage);
+  group("zoomed Hand and Eraser agree with the ink coordinates; wheel and pinch are ignored during a stroke");
   await close(); await open(); near(await refPosition(), zoomedAround(2)); assert.equal(await level(), "200%");
   await call("navigate", "zoom-reset", "teaching", question); await open(); assert.deepEqual(await refPosition(), unzoomed);
   assert.equal(await level(), "100%");
@@ -1412,6 +1438,8 @@ try {
     await zoomKeys([["=", "110%"], ["=", "125%"], ["-", "110%"], ["0", "100%"], ["-", "90%"], ["0", "100%"]]);
     await page.keyboard.press("z"); assert.equal(await selectedTool(), "Box zoom");
     await page.keyboard.press("z"); assert.equal(await selectedTool(), "Pen");
+    await page.click('.drawing-pad-zoom button[aria-label="Zoom in"]');
+    await zoomKeys([["=", "125%"], ["=", "150%"], ["=", "175%"], ["=", "200%"], ["-", "175%"], ["0", "100%"]]);
   }
   // Typing, in the pad or out of it, never zooms; nor do the keys reach a pinned pad from the page.
   for (const parent of [".drawing-pad-root", "body"]) {
@@ -1423,6 +1451,40 @@ try {
   await run(() => document.activeElement?.blur()); await zoomKeys([["=", "100%"]]);
   await page.keyboard.press("z"); assert.equal(await selectedTool(), "Pen");
   group("-, =, 0 and Z zoom a floating or pinned pad that has focus, and never while typing or from the page");
+
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", false); await call("setInput", firstQuestion);
+  await run(() => { document.querySelector("#registered-frame [data-right-panel]").style.width = "320px"; });
+  await open(); await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await waitForSheet(); await stroke();
+  const zoomStaysClear = async (name, statusShown) => {
+    const layout = await run(() => {
+      const box = rect => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width });
+      const status = document.querySelector(".drawing-pad-status"), text = document.createRange(); text.selectNodeContents(status);
+      return { pad: box(document.querySelector(".drawing-pad-root").getBoundingClientRect()),
+        zoom: box(document.querySelector(".drawing-pad-zoom").getBoundingClientRect()),
+        tools: [...document.querySelectorAll(".drawing-pad-tools > span")].map(node => box(node.getBoundingClientRect())),
+        status: status.hidden ? [] : [...text.getClientRects()].map(box) };
+    });
+    const { pad, zoom } = layout;
+    assert.ok(pad.width <= 320, `${name}: the pad is narrow, ${pad.width}px`);
+    assert.ok(zoom.left >= pad.left && zoom.right <= pad.right && zoom.bottom <= pad.bottom, `${name}: the zoom controls are inside the pad`);
+    assert.equal(layout.status.length > 0, statusShown, `${name}: status text`);
+    for (const other of [...layout.tools, ...layout.status]) assert.ok(other.right <= zoom.left || other.left >= zoom.right ||
+      other.bottom <= zoom.top || other.top >= zoom.bottom, `${name}: the zoom controls overlap ${JSON.stringify(other)}`);
+  };
+  await zoomStaysClear("question off", false);
+  await run(() => { window.fixture.holdMarkdown = true; }); await call("showQuestion", true);
+  await page.waitForFunction(() => window.fixture.pendingMarkdown() > 0); await zoomStaysClear("question preparing", true);
+  await run(() => { window.fixture.holdMarkdown = false; }); await call("releaseMarkdown"); await waitForSheet();
+  await zoomStaysClear("question on", false);
+  await page.screenshot({ path: path.join(evidence, "narrow-question-on.png") });
+  await call("showQuestion", false); await run(() => { window.fixture.failMarkdown = true; });
+  await call("setTheme", "light"); await call("showQuestion", true);
+  await page.waitForSelector('.drawing-pad-status[role="alert"]:not([hidden])'); await zoomStaysClear("question failed", true);
+  await run(() => { window.fixture.failMarkdown = false; }); await call("setTheme", "dark");
+  group("at 320px the zoom controls stay clear of the toolbar and status text, with the question off, preparing, on and failed");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }
