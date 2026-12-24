@@ -254,8 +254,10 @@ test("a dialog's own view layer does not let a one-key shortcut through", async 
 		assert.equal((await f.key("b", {}, button)).defaultPrevented, false);
 		await f.key("z", {}, button);
 		assert.equal(fired, 0); assert.equal(f.calls.length, 0);
-		await f.key("f", { metaKey: true, shiftKey: true }, button);
-		assert.equal((await f.key("d", { metaKey: true }, button)).defaultPrevented, false);
+		let pickers = 0;
+		window.addEventListener(kbdEventForAction("open-model-picker"), () => { pickers++; });
+		await f.key("k", { metaKey: true }, button);
+		assert.equal(pickers, 1, "modifier shortcuts still reach their surface");
 		offEditor(); offDialog();
 		await f.key("b", {}, button); assert.equal(fired, 1);
 	} finally { await f.finish(); }
