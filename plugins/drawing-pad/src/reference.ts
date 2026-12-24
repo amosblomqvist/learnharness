@@ -1,4 +1,5 @@
-import type { PluginFrontendContext, PluginSessionViewInput } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginSessionViewInput, PluginSubmissionTarget } from "learnharness-plugin-api";
+import { occurrenceKey } from "./poses.ts";
 
 export interface Reference {
   label: string;
@@ -7,6 +8,12 @@ export interface Reference {
   options: readonly { label: string; description?: string }[];
   multiple: boolean;
   extra?: string;
+}
+/** Identity of the exact question or problem that a view input or submission is about. */
+export function questionKey(input: PluginSessionViewInput | PluginSubmissionTarget): string | undefined {
+  if (input.type === "answer" || input.type === "plugin-question-answer") return occurrenceKey(input.question.occurrence);
+  if (input.type === "thinking" || input.type === "plugin-problem-submission") return occurrenceKey(input.problem.occurrence);
+  return undefined;
 }
 /** Only the host-selected, learner-facing projection is consumed here. */
 export function referenceFor(input: PluginSessionViewInput): Reference | undefined {

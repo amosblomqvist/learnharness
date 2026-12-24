@@ -39,6 +39,13 @@ try {
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
+    #registered-frame { position:fixed; inset:48px 0 0 220px; display:flex }
+    #registered-frame main { position:relative; flex:1 }
+    #registered-frame [data-right-panel] { position:relative; width:440px }
+    #registered-frame [data-right-panel-mounts], #registered-frame [data-right-panel-entry], #registered-frame [data-page-surface-frame] { position:absolute; inset:0 }
+    #registered-frame [data-page-widget-pin], #registered-frame [data-page-surface-corner-close] { position:absolute; top:8px; right:8px; z-index:2 }
+    #registered-frame [data-page-widget-pin] { right:56px }
+    #registered-frame [data-interaction-popup-host] { pointer-events:none }
     </style></head><body><div id="bar"><button id="draw">Loading</button><button id="settings-open">Settings</button></div><aside id="sidebar">Fixture sidebar</aside><div id="settings" hidden><label>Dark mode ink color <input id="dark-ink"></label><label>Light mode ink color <input id="light-ink"></label><label>Image scale (%) <input id="image-scale" type="number"></label><p id="setting-error"></p><button id="blur-target">Done editing</button></div><script type="module" src="/fixture.js"></script></body></html>`;
   server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://fixture");
@@ -1155,6 +1162,46 @@ try {
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);
   group("disable/reload cleanup, no persistent drafts, no forbidden requests or page errors");
+
+  await page.goto(`${origin}/?registered`, { waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  const firstQuestion = { ...question, question: { ...question.question, mode: "text" } };
+  await call("setInput", firstQuestion); await setScale(100); await open();
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true });
+  await page.waitForFunction(() => {
+    const reference = document.querySelector(".drawing-pad-background").getBoundingClientRect();
+    const canvas = document.querySelector(".drawing-pad-ink").getBoundingClientRect();
+    return Math.abs(reference.x + reference.width / 2 - canvas.x - canvas.width / 2) < 1;
+  });
+  const initialRef = await refPosition();
+  await panBy(0, -600, "right"); await panBy(0, -600, "right"); await stroke();
+  assert.ok((await refPosition())[1] < -300, "pan far below the original question");
+  const original = images(await call("submit"))[0];
+  await call("setInput", { ...firstQuestion, question: { ...firstQuestion.question, question: "This is the next question.",
+    occurrence: { ...question.question.occurrence, toolCallId: "next-q" } } });
+  await call("event", "turn-settled");
+  assert.equal(await ink(), 0, "accepted ink is cleared");
+  assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), true, "the answered question leaves the open pad");
+  await stroke(-.1);
+  const next = images(await call("submit", { accept: false }))[0];
+  const [before, after] = await Promise.all([original, next].map(({ data }) => raster(`data:image/png;base64,${data}`)));
+  const firstQuestionPixels = before.data.slice(0, before.width * 100 * 4);
+  assert.ok(firstQuestionPixels.some((byte, i) => i % 4 !== 3 && byte !== 20), "the first export includes visible question pixels");
+  const repeatsFirstQuestion = before.width === after.width && firstQuestionPixels.every((byte, i) => after.data[i] === byte);
+  assert.ok(!repeatsFirstQuestion, `the next answer must not export the previous question; got ${after.width} × ${after.height} after reference moved from ${initialRef} to ${await refPosition()}`);
+  assert.ok(after.height < 500, `the next export must not include the gap from the old question: ${after.width} × ${after.height}`);
+  assert.ok(await page.$("[data-right-panel-entry] .drawing-pad-ink"), "submitting must not close the pin");
+  group("a second question submission from the still-pinned pad never includes the previous question or its gap");
+
+  // Answered elsewhere: nothing told the pad, so only the submission can tell it the question is old.
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("setInput", firstQuestion); await setScale(100); await open(); await stroke(-.1);
+  await call("setInput", { ...firstQuestion, question: { ...firstQuestion.question,
+    occurrence: { ...question.question.occurrence, toolCallId: "another-q" } } });
+  const inkOnly = await pngSize(images(await call("submit", { accept: false }))[0].data);
+  assert.ok(inkOnly[0] < 500 && inkOnly[1] < 500, `another question's picture must be left out: ${inkOnly}`);
+  assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), false, "a refused send changes nothing on screen");
+  group("a submission for another question never carries the pad's question picture");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }

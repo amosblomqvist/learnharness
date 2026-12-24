@@ -12,6 +12,8 @@ export interface Draft {
   color: string;
   /** Original learner-visible content and the palette used for this raster. */
   reference?: Reference;
+  /** Which question `reference` shows. */
+  question?: string;
   palette?: string;
   width: number;
   height: number;
@@ -30,7 +32,8 @@ export interface SessionSheet {
   readTicket: number;
 }
 export type PublishReason = "sheet" | "ink" | "camera" | "tool";
-export interface Capture { session: SessionSheet; draft: Draft; signature: string; color: string; imageScale: number; sendImage: boolean }
+export interface Capture { session: SessionSheet; draft: Draft; signature: string; color: string; imageScale: number; sendImage: boolean;
+  includeQuestion: boolean }
 
 /** Window-owned only. No storage, navigation parsing, or host input reconstruction. */
 export class Sheets {
@@ -80,7 +83,8 @@ export class Sheets {
       if (!draft) continue;
       const repaint = background?.id === draft.id && draft.palette !== palette;
       if (repaint || (draft.palette === palette && draft.color !== color)) {
-        state.draft = { ...draft, color, ...(repaint ? { background: background.background,
+        // A repaint that started before the question left the sheet must not bring it back.
+        state.draft = { ...draft, color, ...(repaint ? { background: draft.background && background.background,
           backgroundColor: background.backgroundColor, palette } : {}), revision: draft.revision + 1 };
         changed = true;
       }
@@ -126,14 +130,16 @@ export class Sheets {
     const signature = this.signature(state);
     return !!signature && (state.kind === "teaching" || signature !== state.sentSignature);
   }
-  capture(state: SessionSheet): Capture | undefined {
+  /** `answering` is the question being submitted; another question's picture is left out. */
+  capture(state: SessionSheet, answering?: string): Capture | undefined {
     const draft = state.draft;
     if (!draft) return undefined;
     const signature = this.signature(state);
     return { session: state, draft, color: draft.color, imageScale: this.imageScale, signature,
-      sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature) };
+      sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature),
+      includeQuestion: !answering || !draft.question || draft.question === answering };
   }
-  accepted(captured: Capture): void {
+  accepted(captured: Capture, answering?: string): void {
     const state = captured.session;
     if (state.draft?.id !== captured.draft.id) return; // A new problem/sheet supersedes this acceptance.
     if (state.kind === "practice") {
@@ -141,6 +147,12 @@ export class Sheets {
       return;
     }
     if (state.draft.revision === captured.draft.revision) this.update(state, []);
+    // A sent or answered question is no longer current. Remove its picture but
+    // keep its size, which places the sheet, so newer and later ink stays put.
+    if (state.draft.reference && (captured.sendImage || answering)) {
+      state.draft = { ...state.draft, background: "", reference: undefined, question: undefined, revision: state.draft.revision + 1 };
+      this.publish("sheet");
+    }
   }
   /** Only accepted pose identities count. Conclusion/dismissal never reach this reset. */
   observePoses(state: SessionSheet, poses: readonly string[], baseline = false): boolean {

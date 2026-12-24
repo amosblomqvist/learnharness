@@ -2,6 +2,7 @@ import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginPa
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
 import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
+import { questionKey } from "./reference.ts";
 import { colorError, imageScaleError, parseSettings, type Settings } from "./settings.ts";
 import { mountSheet, type MountedSheet } from "./sheet.ts";
 import { Sheets, type SessionSheet } from "./state.ts";
@@ -306,12 +307,13 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
           paletteController.signal.throwIfAborted();
         } while (appPalette().key !== appliedPalette || (state.draft && state.draft.palette !== appliedPalette));
         context.signal.throwIfAborted();
-        const captured = sheets.capture(state);
+        const answering = questionKey(context);
+        const captured = sheets.capture(state, answering);
         if (!captured) return;
         const result = captured.sendImage ? appendDrawing(input, await exportSheet(captured, context.signal)) : input;
         context.signal.throwIfAborted();
         if (state.draft?.id !== captured.draft.id) throw new Error("The captured drawing sheet was reset. Review the current input and submit again.");
-        context.onAccepted(() => { if (!disposed && !ctx.signal.aborted) sheets.accepted(captured); });
+        context.onAccepted(() => { if (!disposed && !ctx.signal.aborted) sheets.accepted(captured, answering); });
         return result;
       },
     }));

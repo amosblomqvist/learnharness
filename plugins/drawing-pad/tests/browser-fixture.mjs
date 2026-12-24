@@ -6,6 +6,8 @@ import { InteractionLayersProvider, createInteractionLayers } from "../../../com
 import { PluginFrontendManager } from "../../../components/plugin-manager.ts";
 import { dispatchPluginActionShortcut } from "../../../components/plugin-shortcuts.tsx";
 import { registerSurfaceBoundary } from "../../../components/plugin-surface-targets.ts";
+import { createPluginUiStore, PluginUiHost } from "../../../components/plugin-ui-host.tsx";
+import { closeRegisteredPageWindow, openRegisteredPageWindow } from "../../../components/registered-page-windows.ts";
 import { createPluginSessionActionContext, saveOverrides, loadOverrides, eventBinding } from "../../../src/core/index.ts";
 import { activate } from "../src/main.ts";
 import { acceptedPoseKeys } from "../src/poses.ts";
@@ -58,8 +60,26 @@ const clone = value => structuredClone(value);
 const layers = createInteractionLayers();
 const region = document.createElement("div"), mounts = document.createElement("div");
 region.setAttribute("data-session-surface-region", ""); mounts.setAttribute("data-session-surface-mounts", "");
-region.append(mounts); document.body.append(region);
-const target = registerSurfaceBoundary(document.body, controller.signal, layers).target;
+region.append(mounts);
+const registered = new URLSearchParams(location.search).has("registered");
+const uiStore = registered ? createPluginUiStore() : undefined;
+let target;
+if (registered) {
+  const frame = document.createElement("div"), body = document.createElement("main"), panel = document.createElement("aside"), host = document.createElement("div");
+  frame.id = "registered-frame";
+  panel.dataset.rightPanel = "";
+  const panelMounts = document.createElement("div"); panelMounts.dataset.rightPanelMounts = "";
+  panel.append(panelMounts); body.append(region); frame.append(body, panel); document.body.append(frame, host);
+  const boundary = registerSurfaceBoundary(body, controller.signal, layers, frame, panel, ["session", currentSession]);
+  target = boundary.target;
+  boundary.readPanelContext = signal => ({ ...viewContext(), signal });
+  boundary.rightPanel.subscribe(() => { panel.hidden = !boundary.rightPanel.getSnapshot().visible; });
+  panel.hidden = true;
+  createRoot(host).render(React.createElement(InteractionLayersProvider, null, React.createElement(PluginUiHost, { store: uiStore })));
+} else {
+  document.body.append(region);
+  target = registerSurfaceBoundary(document.body, controller.signal, layers).target;
+}
 let manager, shortcutPageOff, settingsLayerOff, blockerOff, keyboardOff;
 const bindPage = () => { shortcutPageOff?.(); shortcutPageOff = manager.registerShortcutPage(pathname, () => viewContext()); };
 function refresh() { if (action) topButton.textContent = action.name; }
@@ -224,8 +244,10 @@ window.fixture = {
     const info = { id: "drawing-pad", enabled: true, status: "active", revision: "fixture", manifest: { apiVersion: 1, id: "drawing-pad", name: "Drawing Pad", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" } };
     manager = new PluginFrontendManager({ pathname: () => pathname, navigate() {},
       fetch: async () => Response.json({ plugins: [info], directory: "/disposable-fixture" }),
+      ...(uiStore && { openRegisteredPageWindow: (source, target) => openRegisteredPageWindow(uiStore, source, target), closeRegisteredPageWindow }),
       importModule: async () => ({ async activate(actual) {
         off = await activate({ ...ctx, registerAction: actual.registerAction,
+          ...(uiStore && { registerPageWindow: actual.registerPageWindow }),
           refreshActions() { actual.refreshActions(); refresh(); } });
         return off;
       } }),

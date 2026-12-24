@@ -129,12 +129,14 @@ it("a genuine reopen preserves unfinished original work and newer edits protecte
     const captured = f.sheets.capture(f.state)!;
     f.sheets.update(f.state, [...captured.draft.strokes, ...captured.draft.strokes]);
     f.sheets.setPan(f.state, { x: 17, y: -23 });
-    const latest = f.state.draft!;
+    const newer = f.state.draft!;
     await f.toggle(); f.sheets.accepted(captured);
+    const latest = f.state.draft!;
     await f.toggle({ type: "text" });
     assert.equal(f.probe.mounts.at(-1)!.draft, latest); assert.equal(f.state.draft, latest);
-    assert.equal(latest.reference!.question, "ORIGINAL"); assert.equal(latest.background, "reference-dark");
-    assert.equal(latest.strokes.length, 2); assert.deepEqual(f.state.pan, { x: 17, y: -23 });
+    assert.equal(latest.reference, undefined, "the sent question is gone"); assert.equal(latest.background, "");
+    assert.deepEqual([latest.width, latest.height], [newer.width, newer.height], "its placement keeps the newer ink still");
+    assert.equal(latest.strokes, newer.strokes); assert.equal(latest.strokes.length, 2); assert.deepEqual(f.state.pan, { x: 17, y: -23 });
     assert.equal(f.sheets.pending(f.state), true);
   } finally { await f.dispose(); }
 });
