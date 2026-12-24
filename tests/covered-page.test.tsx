@@ -13,6 +13,7 @@ import { useDisclosure } from "../components/disclosure-store.ts";
 import { Home } from "../components/home.tsx";
 import { HostContentRootContext, HostRouteLifetimeContext } from "../components/host-content-root.tsx";
 import { createInteractionLayers, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
+import { isShownOnPage } from "../components/plugin-input-focus.ts";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { PluginWidgets } from "../components/plugins.tsx";
 import type { LhMessage } from "../src/core/native-messages.ts";
@@ -233,6 +234,73 @@ test("the Chains table on Home hides the composer from Enter and the model keys"
 		await press("Enter");
 		assert.ok(writes.length > covered, "Enter starts the session again");
 	}));
+
+test("a view covers what is under it, not itself, and only while it can be seen and used", () => {
+	const { document } = parseHTML(`<html><body><div id="lower"><input id="in-lower"></div><div id="upper"><input id="in-upper"><div id="child"><input id="in-child"></div></div>
+		<input id="draft"><div id="dialog"></div></body></html>`);
+	const element = (id: string) => document.querySelector(`#${id}`) as unknown as HTMLElement;
+	const layers = createInteractionLayers();
+	const view = (id: string, isAvailable?: () => boolean) => layers.register({ id, kind: "view", coversPage: true, rootRef: { current: element(id) }, isAvailable });
+	const above = (id: string) => layers.coverOf(element(id))?.id ?? null;
+
+	view("lower");
+	// A nested view that mounts with its parent registers first.
+	layers.register({ id: "child", kind: "view", rootRef: { current: element("child") } });
+	let available = true;
+	const closeUpper = view("upper", () => available);
+	assert.equal(above("in-lower"), "upper", "the upper of two views covers the lower one");
+	assert.equal(above("in-upper"), null, "and not the reverse");
+	assert.equal(above("in-child"), null, "a view does not cover its own child");
+	assert.equal(above("draft"), "upper");
+	element("upper").setAttribute("hidden", "");
+	assert.equal(above("draft"), "lower", "a hidden view covers nothing");
+	element("upper").removeAttribute("hidden");
+	available = false;
+	assert.equal(above("draft"), "lower", "nor does one that owns no events");
+	available = true;
+	layers.register({ id: "dialog", kind: "modal", rootRef: { current: element("dialog") } });
+	assert.equal(above("draft"), null, "nor one behind a dialog");
+	closeUpper();
+});
+
+test("page checks see through open shadow roots", () => {
+	const { document } = parseHTML(`<html><body><nav data-lh-panel="sidebar" id="nav"></nav><div data-page-frame>
+		<div data-page-main-body><div id="behind"></div><div id="cover"><div id="nested"></div></div></div>
+		<aside data-right-panel><div id="tab"></div></aside>
+	</div><div id="menu"></div><div id="dialog"></div></body></html>`);
+	const element = (id: string) => document.querySelector(`#${id}`) as unknown as HTMLElement;
+	const shadow = (id: string) => {
+		const host = document.createElement("div") as unknown as HTMLElement;
+		element(id).append(host);
+		const root = host.attachShadow({ mode: "open" });
+		root.innerHTML = "<div><input></div>";
+		return { host, wrapper: root.querySelector("div") as unknown as HTMLElement, input: root.querySelector("input") as unknown as HTMLElement };
+	};
+	const behind = shadow("behind"), own = shadow("cover"), nested = shadow("nested"), side = shadow("tab"), beside = shadow("nav"), dialog = shadow("dialog");
+	const layers = createInteractionLayers();
+	const shown = () => [behind, own, nested, side, beside].map(one => isShownOnPage(one.input, layers));
+
+	// A nested view that mounts with its parent registers first.
+	layers.register({ id: "nested", kind: "view", rootRef: { current: element("nested") } });
+	layers.register({ id: "cover", kind: "view", coversPage: true, rootRef: { current: element("cover") } });
+	assert.deepEqual(shown(), [false, true, true, true, true], "a view covers neither its own content nor what is beside it");
+	// A menu opened from the covered column no longer holds the panel's keys.
+	const closeMenu = layers.register({ id: "menu", kind: "popup", rootRef: { current: element("menu") }, anchorRef: { current: behind.input } });
+	assert.equal(isShownOnPage(side.input, layers), false, "an open menu does");
+	behind.wrapper.setAttribute("hidden", "");
+	assert.equal(isShownOnPage(side.input, layers), true);
+	behind.wrapper.removeAttribute("hidden");
+	closeMenu();
+	side.wrapper.setAttribute("hidden", "");
+	assert.equal(isShownOnPage(side.input, layers), false, "hidden inside its own root");
+	side.wrapper.removeAttribute("hidden");
+	element("tab").setAttribute("hidden", "");
+	assert.equal(isShownOnPage(side.input, layers), false, "hidden around its host");
+	element("tab").removeAttribute("hidden");
+	layers.register({ id: "dialog", kind: "modal", rootRef: { current: element("dialog") } });
+	assert.ok(isShownOnPage(dialog.input, layers), "a dialog's own shadow content");
+	assert.equal(isShownOnPage(side.input, layers), false, "behind a dialog");
+});
 
 test("only full-page views hide what they are painted over", () => {
 	const { document } = parseHTML(`<html><body><div data-page-frame>

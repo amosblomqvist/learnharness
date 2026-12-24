@@ -1246,7 +1246,8 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content: "";
 	position: absolute;
 	inset: 0;
-	z-index: 59;
+	/* Under floating windows; over a full-page view covering the column. */
+	z-index: var(--lh-panel-cover-rank, 59);
 	border: 1px solid var(--color-ring);
 	pointer-events: none;
 }

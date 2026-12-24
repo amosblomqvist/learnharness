@@ -73,7 +73,7 @@ export function KeyboardShortcuts() {
 	handlersRef.current = { router, setCheatOpen, openSettings };
 
 	useLayoutEffect(() => installEnterDispatch(window), []);
-	useLayoutEffect(() => trackPanels(window), []);
+	useLayoutEffect(() => trackPanels(window, controller), [controller]);
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {

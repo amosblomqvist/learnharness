@@ -5,6 +5,7 @@ import {
 	useSyncExternalStore, type ReactNode, type RefObject,
 } from "react";
 
+import { closestThroughShadow, containsThroughShadow, parentThroughShadow } from "./focus-origin";
 import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { claimEditorTab } from "./plugin-editor-tab";
 
@@ -69,7 +70,7 @@ const nativeEvent = (event: KeyEvent): KeyboardEvent => "nativeEvent" in event ?
 /** DOM-only eligibility. No browser access during module initialization/SSR. */
 export function isInteractionElementVisible(element: HTMLElement | null): element is HTMLElement {
 	if (!element?.isConnected) return false;
-	for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+	for (let node: HTMLElement | null = element; node; node = parentThroughShadow(node) as HTMLElement | null) {
 		if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false;
 		const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
 		if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") return false;
@@ -165,7 +166,7 @@ export function createInteractionLayers() {
 	};
 	const top = () => [...layers].reverse().find(layer => eligible(layer.id)) ?? null;
 	const ownerOf = (element: Element | null): InteractionLayer | null => {
-		for (let node = element; node; node = node.parentElement) {
+		for (let node = element; node; node = parentThroughShadow(node)) {
 			const layer = [...layers].reverse().find(candidate => candidate.rootRef.current === node);
 			if (layer) return layer;
 		}
@@ -185,7 +186,7 @@ export function createInteractionLayers() {
 			owner = owner.ownerId ? get(owner.ownerId) : ownerOf(anchor ?? null);
 		}
 	}
-	const closestPanel = (node: EventTarget | null | undefined) => (node as Element | null)?.closest?.("[data-right-panel]") ?? null;
+	const closestPanel = (node: EventTarget | null | undefined) => closestThroughShadow(node as Element | null, "[data-right-panel]");
 	const panelFor = (target: EventTarget | null) => {
 		const direct = closestPanel(target);
 		if (direct) return direct;
@@ -209,7 +210,7 @@ export function createInteractionLayers() {
 		const frame = panel?.parentElement;
 		if (!frame?.hasAttribute("data-page-frame")) return top();
 		const insideMain = (element: HTMLElement | null | undefined) =>
-			element?.closest("[data-page-main-body]")?.closest("[data-page-frame]") === frame;
+			closestThroughShadow(element, "[data-page-main-body]")?.closest("[data-page-frame]") === frame;
 		return [...layers].reverse().find(layer => {
 			if (!eligible(layer.id)) return false;
 			if (layer.kind === "view") return !insideMain(layer.rootRef.current);
@@ -232,15 +233,15 @@ export function createInteractionLayers() {
 		const own = ownerOf(element);
 		const below = own ? layers.indexOf(own) : -1;
 		const panel = closestPanel(element);
-		const sidebar = element.closest('[data-lh-panel="sidebar"]');
+		const sidebar = closestThroughShadow(element, '[data-lh-panel="sidebar"]');
 		for (let index = layers.length - 1; index > below; index--) {
 			const layer = layers[index]!;
 			const root = layer.rootRef.current;
-			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || root.contains(element) ||
-				(sidebar && !sidebar.contains(root))) continue;
+			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || containsThroughShadow(root, element) ||
+				(sidebar && !containsThroughShadow(sidebar, root))) continue;
 			const rootPanel = closestPanel(root);
 			if (rootPanel ? rootPanel !== panel
-				: !!panel && panel.parentElement === root.closest("[data-page-main-body]")?.closest("[data-page-frame]")) continue;
+				: !!panel && panel.parentElement === closestThroughShadow(root, "[data-page-main-body]")?.closest("[data-page-frame]")) continue;
 			return layer;
 		}
 		return null;
@@ -558,7 +559,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 	useLayoutEffect(() => {
 		if (!enabled) return;
 		const anchorOwner = controller.ownerOf(latest.current.anchorRef?.current ?? null);
-		const domOwner = controller.ownerOf(rootRef.current?.parentElement ?? null);
+		const domOwner = controller.ownerOf(rootRef.current && parentThroughShadow(rootRef.current));
 		const ownerId = explicitOwner === undefined ? anchorOwner?.id ?? domOwner?.id ?? inheritedOwner : explicitOwner;
 		return controller.register({
 			id, kind, rootRef, ownerId,

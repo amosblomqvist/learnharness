@@ -7,14 +7,17 @@
  */
 
 import { IS_MAC, isTextField } from "@/src/core";
-import { closestThroughShadow, placeFocus } from "./focus-origin";
+import { closestThroughShadow, followShadowRoots, placeFocus } from "./focus-origin";
 import type { InteractionLayersController } from "./interaction-layers";
+import { pageSurfaceRank } from "./page-surface-frame";
 import { isShownOnPage } from "./plugin-input-focus";
 
 export const PANEL = "[data-lh-panel]";
 export const FLOATING_WINDOW = "[data-lh-floating-window]";
 /** On the panel a shortcut moved to, until the mouse or focus goes elsewhere. */
 const CURRENT = "data-lh-panel-current";
+/** Its outline goes over a full-page view in it, so takes that view's rank. */
+const COVER_RANK = "--lh-panel-cover-rank";
 
 const remembered = new WeakMap<Element, HTMLElement>();
 /** Where focus or the mouse last was, for when nothing holds focus. */
@@ -23,8 +26,15 @@ let marked: HTMLElement | null = null;
 
 function mark(panel: HTMLElement | null): void {
 	marked?.removeAttribute(CURRENT);
+	marked?.style.removeProperty(COVER_RANK);
 	marked = panel;
 	panel?.setAttribute(CURRENT, "");
+}
+
+function rankOutline(controller: InteractionLayersController | null): void {
+	const cover = marked && controller?.coverOf(marked);
+	if (cover) marked!.style.setProperty(COVER_RANK, String(pageSurfaceRank(cover.order)));
+	else marked?.style.removeProperty(COVER_RANK);
 }
 
 const isShown = (panel: HTMLElement) => panel.isConnected &&
@@ -58,7 +68,7 @@ export function focusNeighbourPanel(doc: Document, origin: Element | null, step:
 	const next = from && panels[panels.indexOf(from) + step];
 	if (!next) return;
 	let target = remembered.get(next);
-	if (!target?.isConnected || closestThroughShadow(target, PANEL) !== next || !isShownOnPage(target, controller)) {
+	if (!target || closestThroughShadow(target, PANEL) !== next || !isShownOnPage(target, controller)) {
 		// A full-page view covering the column takes the focus meant for it.
 		// Its frame, as the view's own root may have no box to focus.
 		const cover = controller?.coverOf(next)?.rootRef.current;
@@ -69,17 +79,22 @@ export function focusNeighbourPanel(doc: Document, origin: Element | null, step:
 	lastPanel = next;
 	placeFocus(target);
 	mark(next);
+	rankOutline(controller);
 }
 
-export function trackPanels(win: Window): () => void {
+export function trackPanels(win: Window, controller: InteractionLayersController | null): () => void {
+	const roots = new Set<ShadowRoot>();
+	const unsubscribe = controller?.subscribe(() => rankOutline(controller));
 	const find = (event: Event) => {
-		const path = (event.composedPath?.() ?? [event.target]) as HTMLElement[];
+		const element = (event.composedPath?.()[0] ?? event.target) as HTMLElement;
+		// Not from the path: a move inside a shadow root ends its path there.
 		// A floating window belongs to no panel, wherever it is mounted.
-		if (path.some(node => node.matches?.(FLOATING_WINDOW))) return null;
-		const panel = path.find(node => node.matches?.(PANEL));
-		return panel ? { panel, element: path[0]! } : null;
+		if (closestThroughShadow(element, FLOATING_WINDOW)) return null;
+		const panel = closestThroughShadow(element, PANEL) as HTMLElement | null;
+		return panel ? { panel, element } : null;
 	};
 	const onFocus = (event: Event) => {
+		followShadowRoots(event.composedPath?.() ?? [], roots, onFocus);
 		const found = find(event);
 		if (!found) return;
 		lastPanel = found.panel;
@@ -99,5 +114,7 @@ export function trackPanels(win: Window): () => void {
 		lastPanel = null;
 		win.removeEventListener("focusin", onFocus, true);
 		win.removeEventListener("pointerdown", onPointerDown, true);
+		for (const root of roots) root.removeEventListener("focusin", onFocus, true);
+		unsubscribe?.();
 	};
 }

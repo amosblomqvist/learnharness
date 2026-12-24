@@ -7,7 +7,7 @@
  */
 
 import { isTextField } from "@/src/core";
-import { closestThroughShadow } from "./focus-origin";
+import { closestThroughShadow, parentThroughShadow } from "./focus-origin";
 import { physicalKey } from "./held-keys";
 import type { InteractionLayersController } from "./interaction-layers";
 import { currentPanel, FLOATING_WINDOW, mainPanel, PANEL } from "./panel-focus";
@@ -28,14 +28,22 @@ function scrolls(element: HTMLElement): boolean {
 	return overflowY === "auto" || overflowY === "scroll";
 }
 
+/** `root` and everything in it, open shadow roots included. */
+function* everyElement(root: Element): Generator<HTMLElement> {
+	yield root as HTMLElement;
+	for (const children of [root.shadowRoot?.children, root.children]) {
+		for (const child of children ?? []) yield* everyElement(child);
+	}
+}
+
 /** The biggest shown scroll area inside `root`. */
 function largest(root: HTMLElement, controller: InteractionLayersController | null): HTMLElement | null {
 	const floating = root.matches(FLOATING_WINDOW);
 	let best: HTMLElement | null = null;
 	let size = 0;
-	for (const element of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
+	for (const element of everyElement(root)) {
 		const area = element.clientWidth * element.clientHeight;
-		if (area <= size || !scrolls(element) || (!floating && element.closest(FLOATING_WINDOW))) continue;
+		if (area <= size || !scrolls(element) || (!floating && closestThroughShadow(element, FLOATING_WINDOW))) continue;
 		if (!isShownOnPage(element, controller)) continue;
 		best = element;
 		size = area;
@@ -50,7 +58,7 @@ function scrollArea(doc: Document, origin: HTMLElement | null,
 	if (!root) return null;
 	// The scroll area around the focused control comes first.
 	if (origin && (floating ?? closestThroughShadow(origin, PANEL)) === root) {
-		for (let node: HTMLElement | undefined = origin; node; node = node.parentElement ?? (node.getRootNode() as ShadowRoot).host as HTMLElement | undefined) {
+		for (let node: HTMLElement | null = origin; node; node = parentThroughShadow(node) as HTMLElement | null) {
 			if (scrolls(node) && isShownOnPage(node, controller)) return node;
 			if (node === root) break;
 		}

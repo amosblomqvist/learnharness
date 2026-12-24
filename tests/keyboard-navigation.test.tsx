@@ -76,18 +76,32 @@ async function page(overrides: Record<string, string> = {}) {
 		if (isCapture(options)) capture.get(type)?.delete(listener);
 		else remove(type, listener);
 	}) as typeof window.removeEventListener;
-	function fire(type: string, target: EventTarget, extra: Record<string, unknown> = {}) {
+	const shadowRoot = (node: EventTarget) => {
+		const root = (node as Node).getRootNode?.() as ShadowRoot | undefined;
+		return root?.nodeType === 11 ? root : undefined;
+	};
+	/** `within` is the shadow root an event never leaves. */
+	function fire(type: string, target: EventTarget, extra: Record<string, unknown> = {}, within?: ShadowRoot) {
 		const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), extra);
 		const path: unknown[] = [];
-		for (let node = target as Node | null; node; node = node.parentNode) path.push(node);
-		path.push(window);
+		for (let node = target as Node | null; node && node !== within; node = node.parentNode ?? (node as ShadowRoot).host) path.push(node);
+		path.push(within ?? window);
+		// Outside its shadow tree an event's target is the host.
+		let seen = target;
+		while (shadowRoot(seen)) seen = shadowRoot(seen)!.host;
 		Object.defineProperty(event, "composedPath", { value: () => path });
-		Object.defineProperty(event, "target", { configurable: true, get: () => target, set() {} });
-		for (const listener of [...capture.get(type) ?? []]) {
+		Object.defineProperty(event, "target", { configurable: true, get: () => seen, set() {} });
+		for (const listener of within ? [] : [...capture.get(type) ?? []]) {
 			listener.call(window, event);
 			if (event.cancelBubble) return event;
 		}
+		seen = target;
 		target.dispatchEvent(event);
+		// linkedom's bubbling ends at a shadow root; a browser's goes on.
+		for (let node = target; !within && !event.cancelBubble && shadowRoot(node);) {
+			node = seen = shadowRoot(node)!.host;
+			node.dispatchEvent(event);
+		}
 		return event;
 	}
 
@@ -105,9 +119,11 @@ async function page(overrides: Record<string, string> = {}) {
 	define("focus", { writable: true, value(this: HTMLElement) {
 		// A closed dialog of an earlier page restores its focus on a timer.
 		if (active === this || this.ownerDocument !== document) return;
-		fire("focusout", active);
+		// Focus moving inside one shadow root is not seen outside it.
+		const within = shadowRoot(this) === shadowRoot(active) ? shadowRoot(this) : undefined;
+		fire("focusout", active, {}, within);
 		active = this;
-		fire("focusin", this);
+		fire("focusin", this, {}, within);
 	} });
 	define("getBoundingClientRect", { writable: true, value(this: HTMLElement) {
 		return { left: number(this, "data-x"), width: number(this, "data-w") };
@@ -164,12 +180,31 @@ async function page(overrides: Record<string, string> = {}) {
 		/** A full-page view over the main column, shaped like a plugin's: its
 		 * layer root has no box of its own, the frame inside it does. */
 		openCover() {
+			// The chat page's shape: the view is in its body, the panel beside it.
+			document.body.setAttribute("data-page-frame", "");
+			get("main").setAttribute("data-page-main-body", "");
+			get("side").setAttribute("data-right-panel", "");
 			const root = document.createElement("div");
 			root.id = "cover";
 			root.innerHTML = '<div data-page-surface-frame id="cover-frame"><div id="cover-list" data-scroll data-h="600" data-content="2000"></div></div>';
 			get("main").append(root);
-			controller.register({ id: "cover", kind: "view", coversPage: true, rootRef: { current: root }, anchorRef: { current: null }, onClose: () => "closed" });
+			return controller.register({ id: "cover", kind: "view", coversPage: true, rootRef: { current: root }, anchorRef: { current: null }, onClose: () => "closed" });
 		},
+		/** Plugin content in an open shadow root, appended to the element. */
+		shadow(parent: string, html: string) {
+			const host = document.createElement("div");
+			get(parent).append(host);
+			const root = host.attachShadow({ mode: "open" });
+			root.innerHTML = html;
+			return { host, get: (id: string) => root.querySelector(`#${id}`) as unknown as HTMLElement };
+		},
+		/** Markup appended to the element. */
+		add(parent: string, html: string) {
+			const box = document.createElement("div");
+			box.innerHTML = html;
+			get(parent).append(box);
+		},
+		rank: (id: string) => get(id).style.getPropertyValue("--lh-panel-cover-rank") ?? "",
 		focused: () => active.id,
 		marked: () => [...document.querySelectorAll("[data-lh-panel-current]")].map(node => node.id),
 		click(element: HTMLElement) { fire("pointerdown", element); element.focus(); },
@@ -355,6 +390,146 @@ describe("panels behind a full-page view", () => {
 		f.click(f.get("session"));
 		f.down("]");
 		assert.equal(f.get("sidebar-list").scrollTop, 200);
+	});
+});
+
+describe("panels holding shadow roots", () => {
+	const BUTTONS = '<button id="first">First</button><button id="second">Second</button>';
+
+	it("returns to the control last focused inside one", async () => {
+		const f = await page();
+		const inside = f.shadow("side-entry", BUTTONS);
+		f.click(inside.get("first"));
+		f.click(inside.get("second"));
+		f.arrow("Left");
+		f.arrow("Right");
+		assert.equal(f.focused(), "second");
+	});
+
+	it("does not return into a tab that has gone to the background", async () => {
+		const f = await page();
+		f.add("side", '<div id="other-entry" data-right-panel-entry hidden></div>');
+		const inside = f.shadow("side-entry", BUTTONS);
+		f.click(inside.get("first"));
+		f.arrow("Left");
+		f.get("side-entry").setAttribute("hidden", "");
+		f.get("other-entry").removeAttribute("hidden");
+		f.arrow("Right");
+		assert.equal(f.focused(), "other-entry");
+		assert.deepEqual(f.marked(), ["side"]);
+	});
+
+	it("scrolls a panel's shadow content rather than the page, also with a view over the page", async () => {
+		const f = await page({ "scroll-half-down": "]" });
+		f.get("side-list").removeAttribute("data-scroll");
+		const inside = f.shadow("side-entry", '<div id="list" data-scroll data-h="400" data-content="1500"></div>');
+		f.click(f.get("composer"));
+		f.arrow("Right");
+		f.down("]");
+		assert.equal(inside.get("list").scrollTop, 200);
+		assert.equal(f.get("transcript").scrollTop, 0);
+		f.openCover();
+		f.down("]");
+		assert.equal(inside.get("list").scrollTop, 400, "the side panel is beside the view");
+		assert.equal(f.get("cover-list").scrollTop, 0);
+	});
+
+	it("scrolls the shadow area holding the focused content, slotted or its own", async () => {
+		const f = await page({ "scroll-half-down": "]" });
+		const inside = f.shadow("side-entry", '<div id="own" data-scroll data-h="100" data-content="500"><button id="inner">Inner</button></div>'
+			+ '<div id="holder" data-scroll data-h="80" data-content="500"><slot id="slot"></slot></div>');
+		f.click(inside.get("inner"));
+		f.down("]");
+		assert.equal(inside.get("own").scrollTop, 50);
+		const slotted = f.document.createElement("button");
+		slotted.id = "slotted";
+		inside.host.append(slotted);
+		Object.defineProperty(slotted, "assignedSlot", { value: inside.get("slot") });
+		f.click(slotted);
+		f.down("]");
+		assert.equal(inside.get("holder").scrollTop, 40);
+		assert.equal(f.get("side-list").scrollTop, 0);
+	});
+});
+
+describe("which panel the learner is in", () => {
+	const FLOAT = '<div data-lh-floating-window><div id="float-list" data-scroll data-h="700" data-content="2000"></div><button id="float-button">Float</button></div>';
+
+	it("is the last one pressed in when nothing holds focus", async () => {
+		const f = await page({ "scroll-half-down": "]" });
+		f.fire("pointerdown", f.get("side-list"));
+		f.down("]");
+		assert.equal(f.get("side-list").scrollTop, 250);
+		f.get("side").setAttribute("hidden", "");
+		f.arrow("Left");
+		assert.equal(f.focused(), "sidebar", "a panel that has closed counts as the page");
+	});
+
+	it("does not return to a control that has moved to another panel", async () => {
+		const f = await page();
+		f.click(f.get("side-button"));
+		f.arrow("Left");
+		f.get("main").append(f.get("side-button"));
+		f.arrow("Right");
+		assert.equal(f.focused(), "side-entry");
+	});
+
+	it("does not remember a floating window's control or a frame for the panel around it", async () => {
+		const f = await page();
+		f.add("main", FLOAT + '<iframe id="frame"></iframe>');
+		f.click(f.get("composer"));
+		f.click(f.get("float-button"));
+		f.get("frame").focus();
+		f.arrow("Right"); f.arrow("Left");
+		assert.equal(f.focused(), "composer");
+	});
+
+	it("drops the outline when focus goes elsewhere and skips a panel with no width", async () => {
+		const f = await page();
+		f.arrow("Right");
+		f.get("composer").focus();
+		assert.deepEqual(f.marked(), []);
+		f.get("sidebar").setAttribute("data-w", "0");
+		f.arrow("Left");
+		assert.equal(f.focused(), "composer");
+		assert.deepEqual(f.marked(), []);
+	});
+
+	it("lifts the outline over a view that covers the column, whenever it opens", async () => {
+		const f = await page();
+		f.arrow("Right"); f.arrow("Left");
+		assert.equal(f.rank("main"), "");
+		const close = f.openCover();
+		assert.equal(f.rank("main"), "101");
+		close();
+		assert.equal(f.rank("main"), "");
+		f.openCover();
+		f.arrow("Left");
+		assert.equal(f.rank("main"), "");
+		assert.equal(f.rank("sidebar"), "");
+		f.arrow("Right");
+		assert.equal(f.rank("main"), "101");
+	});
+
+	it("scrolls a floating window only for a learner in it", async () => {
+		const f = await page({ "scroll-half-down": "]" });
+		f.add("main", FLOAT);
+		f.down("]");
+		assert.equal(f.get("transcript").scrollTop, 300);
+		assert.equal(f.get("float-list").scrollTop, 0);
+		f.click(f.get("float-button"));
+		f.down("]");
+		assert.equal(f.get("float-list").scrollTop, 350);
+	});
+
+	it("scrolls nothing while a menu is open, even by a shortcut with a modifier", async () => {
+		const f = await page({ "scroll-half-down": "mod+]" });
+		f.add("main", '<div id="menu"><div id="menu-list" data-scroll data-h="100" data-content="500"><button id="item">Item</button></div></div>');
+		f.click(f.get("item"));
+		f.openMenu(f.get("menu"));
+		f.down("]", { ctrlKey: true, metaKey: IS_MAC });
+		assert.equal(f.get("menu-list").scrollTop, 0);
+		assert.equal(f.get("transcript").scrollTop, 0);
 	});
 });
 

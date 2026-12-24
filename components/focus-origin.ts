@@ -39,6 +39,31 @@ export function placeFocus(element: HTMLElement): void {
 	finally { placing = false; }
 }
 
+/** The parent as painted: the slot holding slotted content, and a shadow
+ *  root's host above its top elements. */
+export function parentThroughShadow(node: Element): Element | null {
+	const parent = node.assignedSlot ?? node.parentElement;
+	if (parent) return parent;
+	const root = node.getRootNode?.() as ShadowRoot | undefined;
+	return root?.nodeType === 11 ? root.host ?? null : null;
+}
+
+export function containsThroughShadow(outer: Element, element: Element): boolean {
+	for (let node: Element | null = element; node; node = parentThroughShadow(node)) if (node === outer) return true;
+	return false;
+}
+
+/** Focus moving inside a shadow root never reaches the window, so listen in
+ *  each root an event passed through. The caller removes the listeners. */
+export function followShadowRoots(path: readonly EventTarget[], roots: Set<ShadowRoot>, listener: EventListener): void {
+	for (const node of path) {
+		const root = node as ShadowRoot;
+		if (root?.nodeType !== 11 || !root.host || roots.has(root)) continue;
+		roots.add(root);
+		root.addEventListener("focusin", listener, true);
+	}
+}
+
 /** The nearest match, looking out through shadow roots. */
 export function closestThroughShadow(element: Element | null | undefined, selector: string): Element | null {
 	for (let node = element; node; node = (node.getRootNode?.() as ShadowRoot | undefined)?.host) {
@@ -81,13 +106,7 @@ export function trackFocusOrigin(win: Window): () => void {
 	};
 	const onFocus = (event: Event) => {
 		const path = event.composedPath?.() ?? [event.target];
-		// Focus moving inside a shadow root never reaches the window.
-		for (const node of path) {
-			const root = node as ShadowRoot;
-			if (root?.nodeType !== 11 || !root.host || roots.has(root)) continue;
-			roots.add(root);
-			root.addEventListener("focusin", onFocus, true);
-		}
+		followShadowRoots(path, roots, onFocus);
 		const element = path[0] as Element | undefined;
 		if (!element?.setAttribute || element === current) return;
 		current = element;
