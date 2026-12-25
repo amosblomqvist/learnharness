@@ -5,7 +5,8 @@ import { citationTextMatches, createTextSelector, findCitationText, type TextSel
  * selection, MIT): one source unit is one native tutor message — every
  * element carrying its `data-source-message-id`, in DOM order. The message
  * text follows the rendered prose, skipping controls and hidden nodes. TeX
- * formulas and rendered Markdown blocks read as atomic source chunks.
+ * formulas and rendered Markdown blocks read as atomic source chunks, except
+ * that a partly selected table reads as its selected cells.
  */
 
 export const SOURCE_ATTRIBUTE = "data-source-message-id";
@@ -14,6 +15,12 @@ const NON_CONTENT = "button, input, textarea, select, [role=button], [contentedi
 const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
+/** Native Streamdown link safety renders links as buttons. */
+const LINK = 'button[data-streamdown="link"]';
+
+/** What a break inside a cell reads as. A quote of several cells uses a space,
+ * so that each of its lines is one table row. */
+type CellBreak = "\n" | " ";
 
 /** A run of message text: a text node, an atomic formula or a Markdown block. */
 export interface TextChunk {
@@ -21,6 +28,8 @@ export interface TextChunk {
 	start: number;
 	end: number;
 	atomic?: true | "markdown-block";
+	/** Set only inside a table that reads as its cells. */
+	cell?: Element;
 }
 export type BoundaryPoint = { node: Node; offset: number };
 
@@ -34,6 +43,16 @@ function isDisplayFormula(element: Element): boolean {
 
 function isBlock(element: Element): boolean {
 	return BLOCKS.has(element.tagName) || element.classList.contains("katex-display");
+}
+
+function isTable(chunk: TextChunk): chunk is TextChunk & { node: Element } {
+	return chunk.atomic === "markdown-block" && (chunk.node as Element).tagName === "TABLE";
+}
+
+/** The table's own cells by row, not those of a table nested in a cell. */
+export function tableRows(table: Element): Element[][] {
+	return Array.from(table.querySelectorAll(":scope > tr, :scope > :is(thead, tbody, tfoot) > tr"),
+		row => Array.from(row.children).filter(child => child.matches("td, th")));
 }
 
 function besideBlock(node: Node): boolean {
@@ -52,25 +71,50 @@ export function readSourceText(sources: readonly Element[]) {
 }
 
 /** Without Markdown blocks this must reproduce the pre-block citation text
- * byte for byte, including its single line breaks. */
-function projectSourceText(sources: readonly Element[], markdownBlocks: boolean): { text: string; chunks: TextChunk[] } {
+ * byte for byte, including its single line breaks. Tables in `expanded` read
+ * as cells separated by " | " with one line per row, not as their Markdown. */
+function projectSourceText(sources: readonly Element[], markdownBlocks: boolean, expanded?: ReadonlyMap<Element, CellBreak>): { text: string; chunks: TextChunk[] } {
 	let text = "";
 	const chunks: TextChunk[] = [];
-	let pendingBreak = 0;
-	const lineBreak = (lines = 1) => { pendingBreak = Math.max(pendingBreak, lines); };
+	let pendingGap = "";
+	let cell: { node: Element; first: number; lineBreak: CellBreak } | undefined;
+	const lineBreak = (lines = 1) => {
+		if (cell) {
+			if (chunks.length > cell.first) pendingGap = cell.lineBreak;
+		} else if (pendingGap.length < lines) pendingGap = "\n".repeat(lines);
+	};
 	const add = (node: Node, value: string, atomic?: TextChunk["atomic"]) => {
 		if (!value) return;
-		if (text.length > 0) text += "\n".repeat(pendingBreak);
-		pendingBreak = 0;
-		chunks.push({ node, start: text.length, end: text.length + value.length, ...(atomic ? { atomic } : {}) });
+		if (text.length > 0) text += pendingGap;
+		pendingGap = "";
+		chunks.push({ node, start: text.length, end: text.length + value.length, ...(atomic && { atomic }), ...(cell && { cell: cell.node }) });
 		text += value;
+	};
+	const walkTable = (table: Element, breaks: CellBreak) => {
+		const first = chunks.length;
+		let gap = "";
+		tableRows(table).forEach((row, rowIndex) => row.forEach((node, column) => {
+			if (chunks.length > first) gap += column ? " | " : rowIndex ? "\n" : "";
+			const start = text.length, count = chunks.length;
+			cell = { node, first: count, lineBreak: breaks };
+			const before = pendingGap;
+			pendingGap = gap || before;
+			walk(node);
+			if (chunks.slice(count).some(chunk => chunk.atomic || /\S/.test((chunk.node as Text).data))) { gap = pendingGap = ""; return; }
+			// A blank cell is only its separators.
+			chunks.length = count;
+			text = text.slice(0, start);
+			pendingGap = before;
+		}));
+		cell = undefined;
 	};
 	const walk = (node: Node) => {
 		if (node.nodeType === 3) {
 			// Markup indentation between blocks (e.g. "\n" between <li>s) is
 			// not text the learner sees; the block boundary already counts.
-			if (!/\S/.test((node as Text).data) && besideBlock(node)) return;
-			add(node, (node as Text).data);
+			const value = (node as Text).data;
+			if (!/\S/.test(value) && besideBlock(node)) return;
+			add(node, cell?.lineBreak === " " ? value.replace(/[\r\n]/g, " ") : value);
 			return;
 		}
 		if (node.nodeType !== 1) return;
@@ -80,11 +124,13 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean)
 			if (tex) add(element, isDisplayFormula(element) ? `$$${tex}$$` : `$${tex}$`, true);
 			return;
 		}
-		if (element.matches(SOURCE_NON_CONTENT)) return;
+		if (element.matches(SOURCE_NON_CONTENT) && !(cell && element.matches(LINK))) return;
 		const md = markdownBlocks ? element.getAttribute("data-selection-markdown") : null;
 		if (md) {
+			const breaks = cell ? undefined : expanded?.get(element);
 			lineBreak(2);
-			add(element, md, "markdown-block");
+			if (breaks) walkTable(element, breaks);
+			else add(element, md, "markdown-block");
 			lineBreak(2);
 			return;
 		}
@@ -168,7 +214,7 @@ export interface CapturedSelection {
 	messageId: string;
 	range: Range;
 	/** Only rich reconstruction consults the original selection before the
-	 * legacy projection tightens it past excluded content at the ends. */
+	 * projection tightens it past excluded content at the ends. */
 	originalRange?: Range;
 	selector: TextSelector;
 }
@@ -187,7 +233,7 @@ function selectableSlice(chunk: TextChunk, range: Range, requireText = false): b
 	const view = element?.ownerDocument.defaultView;
 	if (element && view && view.getComputedStyle(element).userSelect === "none") return false;
 	if (chunk.atomic === "markdown-block") return touchesMarkdownText(chunk.node as Element, range);
-	if (chunk.atomic) return true;
+	if (chunk.atomic) return !chunk.cell || touchesMarkdownText(chunk.node as Element, range);
 	const length = chunk.end - chunk.start;
 	const from = chunk.node === range.startContainer ? range.startOffset : 0;
 	const to = chunk.node === range.endContainer ? range.endOffset : length;
@@ -203,10 +249,29 @@ function touchesMarkdownText(block: Element, range: Range): boolean {
 	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
 		const hidden = node.parentElement?.closest(NON_CONTENT);
 		// KaTeX's visible HTML is hidden from assistive tech, not from selection.
-		if (hidden && !hidden.matches(".katex-html")) continue;
+		// A table's Markdown and cell text both carry its link labels.
+		if (hidden && !hidden.matches(".katex-html") && !(block.tagName === "TABLE" && hidden.matches(LINK))) continue;
 		if (selectableSlice({ node, start: 0, end: (node as Text).data.length }, range, true)) return true;
 	}
 	return false;
+}
+
+/** How a break inside a cell reads if the range covers only part of the table's
+ * text; undefined if it covers all of it. A touched formula counts as covered. */
+function partialTable(table: Element, range: Range): CellBreak | undefined {
+	if (!table.contains(range.startContainer) && !table.contains(range.endContainer)) return;
+	const { chunks } = projectSourceText([table], true, new Map([[table, "\n"]]));
+	const cells = new Set<Element | undefined>();
+	let whole = true;
+	for (const chunk of chunks) {
+		const value = chunk.atomic ? "" : (chunk.node as Text).data;
+		if (!chunk.atomic && !/\S/.test(value)) continue;
+		if (!selectableSlice(chunk, range, true)) { whole = false; continue; }
+		cells.add(chunk.cell);
+		if (chunk.node === range.startContainer && /\S/.test(value.slice(0, range.startOffset))) whole = false;
+		if (chunk.node === range.endContainer && /\S/.test(value.slice(range.endOffset))) whole = false;
+	}
+	return whole ? undefined : cells.size > 1 ? " " : "\n";
 }
 
 function projectSelection(viewport: Element, range: Range) {
@@ -224,15 +289,27 @@ function projectSelection(viewport: Element, range: Range) {
 	// Live (still streaming) messages carry c_ ids replaced at persist.
 	if (!messageId || messageId.startsWith("c_")) return null;
 	const sources = sourceElements(viewport, messageId);
-	const { text, chunks } = readSourceText(sources);
+	let projection = readSourceText(sources);
+	const expanded = new Map<Element, CellBreak>();
+	for (const chunk of projection.chunks) {
+		const breaks = isTable(chunk) && selectableSlice(chunk, range) ? partialTable(chunk.node, range) : undefined;
+		if (breaks) expanded.set(chunk.node as Element, breaks);
+	}
+	if (expanded.size) projection = projectSourceText(sources, true, expanded);
+	const { text, chunks } = projection;
 	const selected = chunks.filter((chunk) => selectableSlice(chunk, range));
+	// Whitespace in an otherwise unselected edge cell must not pull in a
+	// separator. Keep it when the range also includes text from that cell.
+	const selectedCells = new Set(selected.filter(chunk => chunk.cell && selectableSlice(chunk, range, true)).map(chunk => chunk.cell));
+	while (selected[0]?.cell && !selectedCells.has(selected[0].cell)) selected.shift();
+	for (let tail = selected.at(-1); tail?.cell && !selectedCells.has(tail.cell); tail = selected.at(-1)) selected.pop();
 	const first = selected[0];
 	const last = selected.at(-1);
 	if (!first || !last) return null;
-	// Atomic source does not make an SVG-only selection eligible. A partial
-	// table cell (or a plugin rendering with selectable text) still counts.
+	// Atomic source does not make an SVG-only selection eligible. A table (or
+	// a plugin rendering with selectable text) still counts.
 	if (selected.some(chunk => chunk.atomic === "markdown-block") &&
-		!selected.some(chunk => chunk.atomic !== "markdown-block" && selectableSlice(chunk, range, true)) &&
+		!selected.some(chunk => isTable(chunk) || (chunk.atomic !== "markdown-block" && selectableSlice(chunk, range, true))) &&
 		!projectSourceText(sources, false).chunks.some(chunk => selectableSlice(chunk, range, true))) return null;
 	// The end must not leave this message (another message or the page).
 	const endElement = range.endContainer.nodeType === 1 ? (range.endContainer as Element) : range.endContainer.parentElement;
@@ -247,7 +324,7 @@ function projectSelection(viewport: Element, range: Range) {
 	const start: BoundaryPoint = first.node === range.startContainer ? { node: first.node, offset: range.startOffset } : { node: first.node, offset: 0 };
 	const end: BoundaryPoint = last.node === range.endContainer ? { node: last.node, offset: range.endOffset } : { node: last.node, offset: last.end - last.start };
 	const selector = selectorFromBoundaries(text, chunks, start, end);
-	return selector && { messageId, selector, text, chunks, sources, selected, first, last, start, end };
+	return selector && { messageId, selector, text, chunks, sources, selected, first, last, start, end, expanded };
 }
 
 export function captureSelection(viewport: Element, selection: Selection | null): CapturedSelection | null {
@@ -285,21 +362,22 @@ function isHiddenForSelectionMarkdown(element: Element): boolean {
 		style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)");
 }
 
-export function excludesSelectionMarkdown(element: Element): boolean {
-	return element.matches(RICH_NON_CONTENT) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
+export function excludesSelectionMarkdown(element: Element, inCell = false): boolean {
+	return (element.matches(RICH_NON_CONTENT) && !(inCell && element.matches(LINK))) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
 }
 
-/** Native Streamdown link safety renders a label as a button. It is not in
- * the legacy quote, so a selected label cannot claim a rich match either.
+/** Outside tables a link label is not in the quote, so a selected label
+ * cannot claim a rich match either.
  * Check text slices, not whether the Range touches the button element. */
 function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range: Range): boolean {
+	const projected = new Set(selected.map(chunk => chunk.node));
 	const atomic = selected.filter(chunk => chunk.atomic);
 	for (const source of sources) {
-		for (const link of source.querySelectorAll('button[data-streamdown="link"]')) {
+		for (const link of source.querySelectorAll(LINK)) {
 			if (!range.intersectsNode(link) || atomic.some(chunk => chunk.node.contains(link))) continue;
 			const walker = link.ownerDocument.createTreeWalker(link, 4 /* SHOW_TEXT */);
 			for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-				if (!selectableSlice({ node: text, start: 0, end: (text as Text).length }, range, true)) continue;
+				if (projected.has(text) || !selectableSlice({ node: text, start: 0, end: (text as Text).length }, range, true)) continue;
 				let node: Node | null = text;
 				for (; node; node = node.parentElement) {
 					if (isClosedDetailsBody(node) || (node.nodeType === 1 && isHiddenForSelectionMarkdown(node as Element))) break;
@@ -314,11 +392,11 @@ function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range
 /** The rich serializer uses the same content and boundaries as the quote.
  * A live Range may move after capture: revalidate even identical quote text
  * at a different location before letting the serializer see it. */
-export function selectedContent(capture: CapturedSelection): { sources: Element[]; parts: SelectedContent[] } | null {
+export function selectedContent(capture: CapturedSelection): { sources: Element[]; parts: SelectedContent[]; expanded: ReadonlyMap<Element, CellBreak> } | null {
 	const projected = projectSelection(capture.viewport, capture.range);
 	if (!projected || !sameSelection(projected, capture)) return null;
-	const { chunks, selected, sources, text, first, last, start, end } = projected;
-	// The legacy quote is a contiguous text slice. Don't claim a rich match
+	const { chunks, selected, sources, text, first, last, start, end, expanded } = projected;
+	// The quote is a contiguous text slice. Don't claim a rich match
 	// if it crosses a chunk the browser couldn't select (e.g. user-select: none).
 	if (chunks.indexOf(last) - chunks.indexOf(first) + 1 !== selected.length) return null;
 	// Validate the projected chunks themselves, not all DOM inside their
@@ -326,12 +404,12 @@ export function selectedContent(capture: CapturedSelection): { sources: Element[
 	const checked = new Set<Node>();
 	for (const chunk of selected) {
 		for (let node: Node | null = chunk.node; node && !checked.has(node); node = node.parentElement) {
-			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element) : isClosedDetailsBody(node)) return null;
+			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element, !!chunk.cell) : isClosedDetailsBody(node)) return null;
 			checked.add(node);
 		}
 	}
 	if (selectsUnprojectedLink(sources, selected, capture.originalRange ?? capture.range)) return null;
-	return { sources, parts: selected.map(chunk => {
+	return { sources, expanded, parts: selected.map(chunk => {
 		const { node } = chunk;
 		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };
 		if (chunk.atomic) {
@@ -368,8 +446,18 @@ export function resolveCitationRange(viewport: Element, messageId: string, selec
 	// undefined = unseen; null = multiple distinct locations. A weak hit in
 	// one projection must not hide a stronger hit (or a tie) in the other.
 	const candidates: { exact?: RangePoints | null; weak?: RangePoints | null } = {};
-	for (const markdownBlocks of [true, false]) {
-		const { text, chunks } = projectSourceText(sources, markdownBlocks);
+	function* projections() {
+		const current = projectSourceText(sources, true);
+		yield current;
+		if (!current.chunks.some(chunk => chunk.atomic === "markdown-block")) return; // identical projections
+		yield projectSourceText(sources, false);
+		// A quote reads at most two tables as cells: where it starts and ends.
+		const tables = current.chunks.filter(isTable).map(chunk => chunk.node);
+		for (const [index, first] of tables.entries()) {
+			for (const last of tables.slice(index)) yield projectSourceText(sources, true, new Map([[first, " "], [last, " "]]));
+		}
+	}
+	for (const { text, chunks } of projections()) {
 		let toRaw: ReturnType<typeof rawOffsets> | undefined;
 		for (const match of citationTextMatches(text, selector)) {
 			const tier = match.exact ? "exact" : "weak";
@@ -384,7 +472,6 @@ export function resolveCitationRange(viewport: Element, messageId: string, selec
 			candidates[tier] = previous && !sameRange(previous, points) ? null : points;
 			if (candidates.exact === null) return null;
 		}
-		if (!chunks.some(chunk => chunk.atomic === "markdown-block")) break; // identical projections
 	}
 	const points = candidates.exact ?? candidates.weak;
 	if (!points) return null;

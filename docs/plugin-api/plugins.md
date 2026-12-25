@@ -2191,7 +2191,8 @@ export interface PluginSelection {
 
 The selected passage reconstructed as Markdown for an admitted run.
 Omitted from predicates and when conversion is uncertain; fall back to text.
-Atomic Markdown blocks are the same as in text. Prose links keep only labels.
+Whole tables and fences are the same as in text. Part of a table keeps its
+inline formatting, with a hard break between rows. Links keep only labels.
 run may receive a different frozen object than the selection predicates.
 
 ```ts
@@ -2201,8 +2202,9 @@ readonly markdown?: string;
 ### PluginSelection text
 
 Selected text as used by Ask and Cite: rendered prose and ordinary code,
-TeX formulas, GFM tables, and full Mermaid and plugin Markdown fences.
-A selection touching part of one of those rendered blocks includes it all.
+TeX formulas, whole GFM tables, and full Mermaid and plugin Markdown fences.
+Partial tables include selected cell text and link labels, with pipes between
+cells and line breaks between rows.
 
 ```ts
 readonly text: string;
