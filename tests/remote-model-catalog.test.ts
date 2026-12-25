@@ -223,6 +223,16 @@ test("wire behavior survives validated refresh and offline restore; mixed shard 
 
 	fs.writeFileSync(snapshot, "invalid json");
 	assert.deepEqual(startupModels(scratch), [null, null, null]);
+
+	const { name: _missingName, ...badShardRow } = xai;
+	const sp = path.join(scratch, "corrupt-shard");
+	fs.mkdirSync(sp, { recursive: true });
+	fs.writeFileSync(path.join(sp, "model-catalog.json"), JSON.stringify({
+		version: 1, providers: { baseten: [baseten], xai: [badShardRow] },
+	}));
+	const [shardBaseten, shardXai] = startupModels(sp, [baseten, xai]);
+	assert.equal(shardBaseten?.name, baseten.name);
+	assert.equal(shardXai, null);
 });
 
 test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and reject unknown flags atomically", async (t) => {
