@@ -190,6 +190,18 @@ describe("CoverageRingDetail — the popover's exact numbers", () => {
 		assert.ok(!html.includes('data-testid="coverage-ring-running"'), "idle: no status line");
 	});
 
+	it("denominates by extractable messages, not learner/tool records", () => {
+		// One teacher passage covered; two learner/tool records fill totalMessages.
+		const html = renderToStaticMarkup(
+			<CoverageRingDetail
+				coverage={coverage({ totalMessages: 3, coveredCount: 1, uncoveredCount: 0 })}
+				chunkTokens={4096}
+			/>,
+		);
+		assert.match(html, /1 \/ 1/, "fully extracted reads 1 / 1, never 1 / 3");
+		assert.doesNotMatch(html, /1 \/ 3/);
+	});
+
 	it("no fold yet renders '—' (never a fake timestamp)", () => {
 		const html = renderToStaticMarkup(<CoverageRingDetail coverage={coverage()} chunkTokens={4096} />);
 		assert.match(html, /Last extraction.*—/s);
