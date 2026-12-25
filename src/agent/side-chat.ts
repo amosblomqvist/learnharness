@@ -32,7 +32,7 @@ import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts"
 import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
-import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
+import { priorSideQuestionsBlock, sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
 
@@ -98,10 +98,13 @@ export function sideNativeMessages(messages: readonly SideChatMessage[], engine:
 /** Reuse the ordinary side model's safe view before applying any budget.
  * Reserve the visible live assessment (never the key), plus the explicit
  * anchor if new or still retained. Ordinary lesson turns are quoted context. */
-export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: SideChatThread, first: boolean): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
+export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: SideChatThread, first: boolean, threads?: readonly SideChatThread[]): Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> {
 	const { start, assessment, archive } = sideChatLessonHandoff(messages);
 	const retained = messages.slice(start);
-	const anchor = first || retained.some(message => message.id === thread.anchor.messageId) ? sideAnchorContext(thread) : "";
+	// Never restore another segment's prior exchanges across the compaction cut.
+	const retainedIds = new Set(retained.map(message => message.id));
+	const anchor = first || retainedIds.has(thread.anchor.messageId) ? sideAnchorContext(thread, first ? undefined : retained) : "";
+	const prior = priorSideQuestionsBlock(thread.id, threads?.filter(other => retainedIds.has(other.anchor.messageId)));
 	const starts = acpHistoryTurnStarts(retained);
 	let cursor = 0;
 	const lessonTurns = starts.flatMap((_, index) => {
@@ -112,7 +115,7 @@ export function nativeSideLessonHandoff(messages: readonly LhMessage[], thread: 
 		// or assessment already reserved separately from this turn.
 		return parts.length ? [{ timestamp: messages[archive[cursor - 1]!.index]!.timestamp, text: parts.join("\n\n") }] : [];
 	});
-	return { lessonContext: [assessment, anchor].filter(Boolean).join("\n\n"), lessonTurns };
+	return { lessonContext: [assessment, prior, anchor].filter(Boolean).join("\n\n"), lessonTurns };
 }
 
 function textOf(message: AssistantMessage): string {

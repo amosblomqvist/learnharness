@@ -6,9 +6,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { emit } from "../core/events.ts";
 import type { ChatRecord, SideChatMessage, SideChatThread } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
-import { failedOutputCallIds, newMessageId, userFacingTextOf } from "../core/native-messages.ts";
+import { newMessageId } from "../core/native-messages.ts";
 import {
-	newSideQuestion, newSideThread, sideSegmentId, sideChatLessonDocument,
+	newSideQuestion, newSideThread, sideSegmentId, sideSegmentProse, sideChatLessonDocument,
 	sideChatModelTurns, sideThreadAwaitsAnswer, type SideAskInput,
 } from "../core/side-chat.ts";
 import { collectCitations } from "../core/citations.ts";
@@ -205,7 +205,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			target = threads.find((thread) => thread.anchor.messageId === segment) ?? newSideThread({
 				...input.anchor, messageId: segment, partId: `${segment}-t0`, blockIndex: 0,
 				// The client chooses a segment, not what the tutor allegedly said.
-				blockText: userFacingTextOf(record.messages.find((message) => message.id === segment && message.role === "assistant")?.content ?? [], failedOutputCallIds(record.messages)).join("\n\n").slice(0, 4_000) || "This teaching segment and its associated question.",
+				blockText: sideSegmentProse(record.messages, segment),
 			});
 		}
 		if (!target) return Response.json({ error: "A teaching segment or threadId is required" }, { status: 400 });
@@ -258,7 +258,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		if (native && inputStart < 0) return Response.json({ error: "No side question to answer" }, { status: 409 });
 		// A native resume owns its lesson context. Only a fresh session
 		// builds the safe lesson projection from this canonical snapshot.
-		const turns = native ? [] : sideChatModelTurns(modelThread, sideChatLessonDocument(projectNativePoseMessages(record)));
+		const turns = native ? [] : sideChatModelTurns(modelThread, sideChatLessonDocument(projectNativePoseMessages(record)), publicThreads);
 		const working = input.working?.trim();
 		const workingContext = working ? `Learner's current working (not submitted):\n${working}` : undefined;
 		if (!native && workingContext) turns[turns.length - 1]!.text += `\n\n${workingContext}`;
@@ -295,7 +295,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 						options: { chatId: nativeKey, resumeOwner: nativeOwner, resume: reference,
 							invalidateResume: () => deps.chatStore.saveSideAntigravityResume(chatId, thread, reference),
 							historyHandoff: { inputStart },
-							sidePromptContext: { freshLesson: () => nativeSideLessonHandoff(projectNativePoseMessages(record), thread, inputStart === 0), after: workingContext },
+							sidePromptContext: { freshLesson: () => nativeSideLessonHandoff(projectNativePoseMessages(record), thread, inputStart === 0, publicThreads), after: workingContext },
 						},
 						prepare: async () => {
 							const current = deps.chatStore.getChat(chatId);
