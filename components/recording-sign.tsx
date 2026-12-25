@@ -55,27 +55,29 @@ export function dialogSignStop(): (() => void) | null {
 }
 
 /** A narrow column runs its contents on under the next one, or off the window.
- * A menu, popover or floating window over a button is in no other column. */
-function underAnotherPanel(button: HTMLElement): boolean {
+ * A menu, popover or floating window over a button does not move it out. */
+function pushedOutOfColumn(button: HTMLElement): boolean {
 	const column = closestThroughShadow(button, "[data-lh-panel]");
 	const page = button.ownerDocument;
 	if (!column || !page.elementFromPoint) return false;
 	const { left, top, width, height } = button.getBoundingClientRect();
 	if (!width) return false;
-	const hit = page.elementFromPoint(left + width / 2, top + height / 2);
-	if (!hit) return true;
-	const over = closestThroughShadow(hit, "[data-lh-panel]");
-	return !!over && over !== column;
+	const x = left + width / 2, y = top + height / 2;
+	const own = column.getBoundingClientRect();
+	if (x >= own.left && x <= own.right && y >= own.top && y <= own.bottom) return false;
+	const root = button.getRootNode() as Partial<DocumentOrShadowRoot>;
+	const hit = root.elementFromPoint ? root.elementFromPoint(x, y) : page.elementFromPoint(x, y);
+	return !hit || !containsThroughShadow(button, hit);
 }
 
 /** Hidden, in an unselected tab or closed panel, under a dialog, under a
- * full-page view or under another panel counts as out of sight. A menu, popover or floating window
+ * full-page view or pushed out of its column counts as out of sight. A menu, popover or floating window
  * overlaps only for a moment or in part, and does not. */
 function canBeSeen(control: HTMLElement, controller: InteractionLayersController | null): boolean {
 	// The button is disabled while the recording stops, so ask what holds it.
 	const box = control.parentElement;
 	if (!isInteractionElementVisible(box)) return false;
-	if (control.tagName === "BUTTON" && underAnotherPanel(control)) return false;
+	if (control.tagName === "BUTTON" && pushedOutOfColumn(control)) return false;
 	if (!controller) return true;
 	const modal = controller.getActiveModal();
 	if (modal) {

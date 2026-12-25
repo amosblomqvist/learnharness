@@ -242,18 +242,25 @@ test("a Stop pushed under the next panel or off the window counts as out of sigh
 	await f.start(() => f.core.toggle());
 	const column = document.getElementById("composer")!;
 	column.setAttribute("data-lh-panel", "main");
-	const next = document.createElement("aside");
-	next.setAttribute("data-lh-panel", "side");
-	document.body.append(next);
-	const stop = column.querySelector<HTMLButtonElement>('[data-testid="dictation-toggle"], button')!;
-	stop.getBoundingClientRect = () => ({ left: 100, top: 10, width: 28, height: 28 } as DOMRect);
-	let hit: Element | null = stop;
+	column.getBoundingClientRect = () => ({ left: 0, right: 128, top: 0, bottom: 600 } as DOMRect);
+	const stop = column.querySelector<HTMLButtonElement>("button")!;
+	const elsewhere = document.body.appendChild(document.createElement("div"));
+	let left = 10, top = 10, hit: Element | null = stop;
+	stop.getBoundingClientRect = () => ({ left, top, width: 28, height: 28 } as DOMRect);
 	Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hit });
-	const popover = document.body.appendChild(document.createElement("div"));
-	for (const [over, signs] of [[stop, 0], [next, 1], [popover, 0], [null, 1], [column, 0]] as const) {
+	for (const [x, over, signs, why, y = 10] of [
+		[10, stop, 0, "in its column"],
+		[10, elsewhere, 0, "under a popover or floating window"],
+		[200, elsewhere, 1, "under the next panel"],
+		[200, null, 1, "off the window"],
+		[200, stop, 0, "in a window dragged out of the column"],
+		[10, null, 1, "below the window", 700],
+	] as const) {
+		left = x;
+		top = y;
 		hit = over;
 		await f.settle();
-		assert.equal(f.signs(), signs, over?.tagName ?? "off the window");
+		assert.equal(f.signs(), signs, why);
 	}
 });
 
