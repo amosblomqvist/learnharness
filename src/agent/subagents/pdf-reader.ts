@@ -169,6 +169,8 @@ function toolText(toolCallId: string, toolName: string, value: string): ToolResu
  *  content, exactly the class of failure the gate exists for. */
 const UNREAD_FINISH_MESSAGE =
 	"You finished without consulting any page of the PDF — your brief would be invention, not reading. Extract or render the relevant pages first, then write the brief from what you actually saw.";
+/** Delivered instead of an ungrounded brief when the reminder was ignored. */
+const UNREAD_FAILURE_BRIEF = "PDF failed: the reader finished without consulting any page — brief not delivered.";
 
 export async function runPdfReaderAgent(
 	input: PdfReaderInput,
@@ -375,6 +377,9 @@ export async function runPdfReaderAgent(
 					}
 					if (errorMessage !== undefined) throw new Error(errorMessage);
 				}
+				if (consulted.size === 0) {
+					return { path: pdfPath, question: input.question, brief: UNREAD_FAILURE_BRIEF, pagesRead: [], pagesConsulted: [] };
+				}
 				const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
 				const last = assistants[assistants.length - 1];
 				finalText = last
@@ -426,13 +431,16 @@ export async function runPdfReaderAgent(
 				// lines are genuine consultation (anti-fabrication duty) — a
 				// search-only brief is honest. pagesRead is the UI's honest
 				// count, not a delivery gate.
-				if (consulted.size === 0 && !nudged) {
-					nudged = true;
-					messages = [
-						...messages,
-						{ role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() },
-					];
-					continue;
+				if (consulted.size === 0) {
+					if (!nudged) {
+						nudged = true;
+						messages = [
+							...messages,
+							{ role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() },
+						];
+						continue;
+					}
+					return { path: pdfPath, question: input.question, brief: UNREAD_FAILURE_BRIEF, pagesRead: [], pagesConsulted: [] };
 				}
 				return { path: pdfPath, question: input.question, brief: finalText || "(no brief text)", pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
 			}
@@ -486,12 +494,16 @@ export async function runPdfReaderAgent(
 	}
 
 	// Iteration limit: deliver whatever was honestly consulted (never invention).
+	const pagesRead = [...read].sort((a, b) => a - b);
+	const pagesConsulted = [...consulted].sort((a, b) => a - b);
 	return {
 		path: pdfPath,
 		question: input.question,
-		brief: finalText || `PDF failed: iteration limit (${maxIterations}) reached without a brief.`,
-		pagesRead: [...read].sort((a, b) => a - b),
-		pagesConsulted: [...consulted].sort((a, b) => a - b),
+		brief: consulted.size === 0
+			? `PDF failed: iteration limit (${maxIterations}) reached without consulting any page.`
+			: finalText || `PDF failed: iteration limit (${maxIterations}) reached without a brief.`,
+		pagesRead,
+		pagesConsulted,
 	};
 }
 

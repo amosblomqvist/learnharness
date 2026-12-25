@@ -189,6 +189,27 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.notEqual(result.brief, "The answer is 42, trust me.");
 	});
 
+	it("ignoring the unread reminder fails the job instead of delivering invention", async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxText("First invented answer.")]),
+			fauxAssistantMessage([fauxText("Second invented answer.")]),
+		]);
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "integral of x?" }, { engine });
+		assert.match(result.brief, /^PDF failed: the reader finished without consulting any page/);
+		assert.deepEqual(result.pagesRead, []);
+		assert.deepEqual(result.pagesConsulted, []);
+	});
+
+	it("the iteration limit never delivers an unconsulted brief", async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxText("The answer is 42, trust me.")]),
+		]);
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "integral of x?" }, { engine, maxIterations: 1 });
+		assert.match(result.brief, /^PDF failed: iteration limit \(1\) reached without consulting any page/);
+		assert.deepEqual(result.pagesRead, []);
+		assert.deepEqual(result.pagesConsulted, []);
+	});
+
 	it("the render path: images ride a user message after tool results; pages counted", async () => {
 		const headless = fakeHeadless();
 		const engine = fauxEngine([
