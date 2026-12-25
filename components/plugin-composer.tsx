@@ -73,6 +73,7 @@ export function PluginStandardComposer({ composer, model, thinking, dictation: d
 	const root = useRef<HTMLDivElement>(null);
 	const latest = useRef({ composer, dictationProps });
 	latest.current = { composer, dictationProps };
+	const sendingRef = useRef(false);
 	const delivery = useRef(createTranscriptDelivery());
 	const modelCommand = useRef<PickerCommand | null>(null);
 	const thinkingCommand = useRef<PickerCommand | null>(null);
@@ -93,9 +94,16 @@ export function PluginStandardComposer({ composer, model, thinking, dictation: d
 		<div className="overflow-hidden rounded-2xl border bg-card shadow-lg">
 			<PluginComposer {...composer} canSend={composer.canSend ?? (composer.value.trim().length > 0 || dictation.active)}
 				onSend={async () => {
-					try { await dictation.finish(); }
-					catch { return; } // Dictation control owns the error, not plugin callback reporting.
-					await latest.current.composer.onSend();
+					if (sendingRef.current) return;
+					sendingRef.current = true;
+					try {
+						try { await dictation.finish(); }
+						catch { return; } // Dictation control owns the error, not plugin callback reporting.
+						if (signal?.aborted) return;
+						await latest.current.composer.onSend();
+					} finally {
+						sendingRef.current = false;
+					}
 				}} onError={onError} />
 		</div>
 		{/* Like the native dock, controls sit below the text-only shell. */}

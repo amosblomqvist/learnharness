@@ -181,7 +181,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, []);
 
 	/** Tear down once; preserve finalized streaming words even on failure. */
-	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
+	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true, cancelWaiters = false) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
 		controllerRef.current?.abort(); controllerRef.current = null;
@@ -210,8 +210,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 				recordingOwner = null; recordingTarget = null; setDictationActive(false);
 			}
 			setPhase("idle");
+			const waiterFailure = failed ?? (cancelWaiters ? { error: new DOMException("Dictation canceled", "AbortError") } : undefined);
 			for (const waiter of waitersRef.current.splice(0)) {
-				if (failed) waiter.reject(failed.error); else waiter.resolve();
+				if (waiterFailure) waiter.reject(waiterFailure.error); else waiter.resolve();
 			}
 			if (warmNext && wasOwner && selectedRef.current === "deepgram") warmDeepgram();
 		};
@@ -315,7 +316,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
 
-	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
+	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup("", undefined, true, !primary); }, [cleanup, primary]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
 		if (phaseRef.current === "idle") {
 			if (appendFailureRef.current) reject(appendFailureRef.current.error); else resolve();
@@ -336,7 +337,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		else if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
 	}, [start, stop]);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
-	useEffect(() => () => cleanup("", undefined, false), [cleanup]);
+	useEffect(() => () => cleanup("", undefined, false, !primary), [cleanup, primary]);
 	const controls = useRef(new Set<HTMLElement>()).current;
 	const controlRef = useCallback((node: HTMLElement | null) => {
 		if (!node) return;

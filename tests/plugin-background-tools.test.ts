@@ -6,6 +6,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { spawn } from "node:child_process";
+import type { RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
 import type { JobRecord, SteerMessage } from "../src/core/contracts/jobs.ts";
 import type { JobStore } from "../src/core/ports.ts";
 import type { TurnRunner } from "../src/server/jobs.ts";
@@ -27,6 +29,7 @@ const { registerJobAbort, unregisterJobAbort, isJobLive } = await import("../src
 const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore: diskJobs } = await import("../src/store/jobs.ts");
+const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -111,7 +114,7 @@ function harness(overrides: Partial<PluginBackgroundTool<typeof schema>> = {}) {
 		unregisterAbort: (id: string) => { aborts.delete(id); },
 	};
 	const tool = createPluginBackgroundTool({ ...common, pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, definition, workers, signal: active.signal, isActive: () => !active.signal.aborted });
-	return { tool, workers, definition, jobStore, active, aborts, deliveries, released, update, common, revokeSource: () => { sourceCurrent = false; }, counts: () => ({ prepareCalls, starts, formats }), task: () => structuredClone(task), job: () => jobStore.listJobs("chat")[0]!, listeners };
+	return { tool, workers, definition, jobStore, active, aborts, deliveries, released, update, common, revokeSource: () => { sourceCurrent = false; }, counts: () => ({ prepareCalls, starts, formats }), task: () => structuredClone(task), job: () => jobStore.listJobs("chat")[0]!, listeners, waiters };
 }
 function result(job: JobRecord) { return job.result as PluginBackgroundResult; }
 
@@ -216,7 +219,7 @@ describe("native plugin background tool adapter", () => {
 	it("does not write a generic outcome when reading its data itself revokes the source", async () => {
 		const h = harness();
 		await h.tool.execute("call", { query: "input" });
-		for (const listener of h.listeners) listener({ ...h.task(), status: "succeeded", result: { get value() { h.revokeSource(); return "private outcome"; } } });
+		for (const resolve of h.waiters) resolve({ id: h.task().id, status: "succeeded", result: { get value() { h.revokeSource(); return "private outcome"; } } });
 		await flush();
 		assert.equal(h.job().status, "done");
 		assert.equal(h.job().result, undefined);
@@ -301,6 +304,7 @@ describe("native plugin background tool adapter", () => {
 		const h = harness({ format: async (outcome) => { if (outcome.status === "succeeded") outcome.result = "forged"; await gate.promise; throw new Error("format exploded"); } });
 		await h.tool.execute("call", { query: "input" });
 		h.update({ status: "succeeded", result: { real: true } });
+		await flush();
 		assert.deepEqual(result(h.job()).outcome, { id: "task_1", status: "succeeded", result: { real: true } });
 		assert.match(result(h.job()).text, /completed successfully/);
 		assert.equal(h.deliveries.length, 0);
@@ -456,6 +460,124 @@ describe("native plugin background tool adapter", () => {
 		await assert.rejects(pending, /disabled/);
 		assert.equal(h.counts().starts, 0);
 		assert.equal(h.jobStore.listJobs("chat").length, 0);
+	});
+
+	it("defers settlement to workers.wait() and copies final usage when subscribe sees succeeded before wait settles (PH-3)", async () => {
+		const jobStore = memoryJobs();
+		const active = new AbortController();
+		const aborts = new Map<string, AbortController>();
+		const deliveries: SteerMessage[] = [];
+		const waitGate = deferred<PluginTaskOutcome>();
+		const listeners = new Set<(task: PluginTaskRecord) => void>();
+		let task: PluginTaskRecord = {
+			version: 1, id: "task_acp", definitionId: "worker", requestId: "req", purpose: "background",
+			input: { query: "input" }, prompt: "input", model: { provider: "antigravity", id: "fixture" },
+			status: "running", createdAt: "now", updatedAt: "now", messages: [], turns: 0,
+		};
+		let formats = 0;
+		const workers: PluginWorkerService = {
+			register: () => () => {},
+			start: () => structuredClone(task),
+			list: () => [structuredClone(task)],
+			get: () => structuredClone(task),
+			subscribe(_id, listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+			wait: () => waitGate.promise,
+			cancel() {},
+			dispose: async () => {},
+		};
+		const tool = createPluginBackgroundTool({
+			pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" }, workers, jobStore,
+			sourceCurrent: () => true,
+			signal: active.signal, isActive: () => true,
+			deliver: async (steer) => { deliveries.push(steer); },
+			registerAbort: (id, controller) => { aborts.set(id, controller); },
+			unregisterAbort: (id) => { aborts.delete(id); },
+			definition: {
+				name: "background_acp", label: "Background ACP", description: "test", parameters: schema, workerId: "worker",
+				prepare: (input) => ({ input, prompt: input.query, model: { provider: "antigravity", id: "fixture" } }),
+				format: () => { formats++; return { text: "ACP formatted summary" }; },
+			},
+		});
+		await tool.execute("call", { query: "input" });
+		const job = () => jobStore.listJobs("chat")[0]!;
+		// Checkpoint status="succeeded" with usage=undefined while native ACP wait is still held.
+		task = { ...task, status: "succeeded", result: "accepted", activity: "result accepted", usage: undefined };
+		for (const listener of [...listeners]) listener(structuredClone(task));
+		await flush();
+		assert.equal(job().status, "running", "subscribe update must not bypass workers.wait()");
+		assert.equal(job().activity, "result accepted");
+		assert.equal(formats, 0);
+		assert.equal(deliveries.length, 0);
+		// Aggregate usage lands on task right before workers.wait() settles (without a subscribe event).
+		task = { ...task, usage: { model: "antigravity:fixture", steps: 1, inputTokens: 123, outputTokens: 45, cacheReadTokens: 0, cacheWriteTokens: 0, reasoningTokens: undefined } };
+		waitGate.resolve({ id: task.id, status: "succeeded", result: "accepted" });
+		await flush();
+		assert.equal(job().status, "done");
+		assert.equal(job().usage?.inputTokens, 123);
+		assert.equal(job().usage?.outputTokens, 45);
+		assert.equal(formats, 1);
+		assert.equal(deliveries.length, 1);
+		assert.equal(aborts.size, 0);
+	});
+
+	it("real native ACP worker background tool holds settlement until onUsage arrives and copies job.usage (PH-3)", { timeout: 15_000 }, async () => {
+		const directory = mkdtempSync(join(tmpdir(), "lh-background-acp-"));
+		const model = modelFromAntigravityOffer({ id: "fixture-bg-acp", name: "Fixture BG ACP" });
+		setAntigravityModels([model]);
+		const runAcp: RunAcpBinary = (_args, options) => spawn(process.execPath, ["-e", `
+const rl=require('node:readline').createInterface({input:process.stdin});
+let server; const sessionId='bg-acp-session';
+const send=obj=>process.stdout.write(JSON.stringify(obj)+'\\n');
+const reply=(id,result)=>send({jsonrpc:'2.0',id,result});
+const mcp=async (method,params)=>fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+rl.on('line',async line=>{
+ const r=JSON.parse(line);
+ if(r.method==='initialize') reply(r.id,{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
+ else if(r.method==='session/new'){
+  server=r.params.mcpServers[0]; await mcp('tools/list',{});
+  reply(r.id,{sessionId,configOptions:[{id:'model',type:'select',currentValue:'fixture-bg-acp',options:[{value:'fixture-bg-acp',name:'Fixture BG ACP'}]}]});
+ } else if(r.method==='session/close') reply(r.id,{});
+ else if(r.method==='session/prompt'){
+  await mcp('tools/call',{name:'submit_result',arguments:{result:'acp-answer'}});
+  await new Promise(resolve=>setTimeout(resolve,40));
+  reply(r.id,{stopReason:'end_turn',usage:{inputTokens:77,outputTokens:22}});
+ }
+});`], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+		const active = new AbortController();
+		const jobStore = memoryJobs();
+		const deliveries: SteerMessage[] = [];
+		const done = deferred<void>();
+		const store = createPluginTaskRecordStore(join(directory, "tasks"));
+		const workers = createPluginWorkerService({
+			store, signal: active.signal, runAcp,
+			engineFor: () => ({ model, level: "off", streamFn: () => { throw new Error("No Pi stream for ACP"); } }),
+		});
+		workers.register({ id: "worker", instructions: "Submit result", resultSchema: Type.String() });
+		const tool = createPluginBackgroundTool({
+			pluginId: "acp-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" }, workers, jobStore,
+			sourceCurrent: () => true,
+			signal: active.signal, isActive: () => !active.signal.aborted,
+			deliver: async (steer) => { deliveries.push(steer); done.resolve(); },
+			registerAbort() {}, unregisterAbort() {},
+			definition: {
+				name: "acp_bg", label: "ACP BG", description: "test", parameters: schema, workerId: "worker",
+				prepare: (input) => ({ input, prompt: input.query, model: { provider: model.provider, id: model.id } }),
+				format: (outcome) => ({ text: outcome.status === "succeeded" ? `Result: ${String(outcome.result)}` : "failed" }),
+			},
+		});
+		try {
+			await tool.execute("call", { query: "go" });
+			await done.promise;
+			const job = jobStore.listJobs("chat")[0]!;
+			assert.equal(job.status, "done");
+			assert.deepEqual(result(job).outcome, { id: job.plugin!.taskId, status: "succeeded", result: "acp-answer" });
+			assert.equal(job.usage?.inputTokens, 77, "final ACP input usage must be persisted on the job");
+			assert.equal(job.usage?.outputTokens, 22, "final ACP output usage must be persisted on the job");
+			assert.equal(deliveries[0]?.content, "Result: acp-answer");
+		} finally {
+			active.abort(); await workers.dispose(); setAntigravityModels([]);
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 });
 

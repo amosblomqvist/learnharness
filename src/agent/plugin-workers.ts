@@ -29,6 +29,7 @@ export interface PluginWorkerServiceDeps {
 }
 const clone = <T>(value: T): T => structuredClone(value);
 const terminal = (r: PluginTaskRecord) => r.status !== "queued" && r.status !== "running";
+const liveStatus = (status: PluginTaskRecord["status"] | undefined) => status === "queued" || status === "running";
 const text = (error: unknown) => error instanceof Error ? error.message : String(error);
 function id(value: string, label: string): void {
 	if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(value)) throw new Error(`Invalid ${label}`);
@@ -83,6 +84,7 @@ interface Task {
 	 * may arrive while the prompt is still retiring. */
 	nativeRunning?: boolean;
 	activityRecord?: PluginTaskRecord;
+	activityStatus?: PluginTaskRecord["status"];
 }
 
 /** Standalone result tasks. One service/writer per directory; no admission pool,
@@ -98,10 +100,21 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 	const notify = (t: Task) => {
 		if (t.flush) clearTimeout(t.flush); t.flush = undefined;
 		wake(t);
-		if (!disposed && t.activityRecord !== t.record) {
-			t.activityRecord = t.record;
-			const { id, definitionId, status, createdAt, updatedAt, activity, model, usage } = t.record;
-			try { deps.onChange?.(clone({ id, definitionId, status, createdAt, updatedAt, activity, model, usage })); } catch { /* Observe only. */ }
+		if (!disposed) {
+			if ((t.closed || t.poisoned) && !terminal(t.record)) {
+				if (liveStatus(t.activityStatus)) {
+					const status = t.poisoned ? "failed" : "interrupted";
+					t.activityRecord = t.record;
+					t.activityStatus = status;
+					const { id, definitionId, createdAt, activity, model, usage } = t.record;
+					try { deps.onChange?.(clone({ id, definitionId, status, createdAt, updatedAt: new Date().toISOString(), activity, model, usage })); } catch { /* Observe only. */ }
+				}
+			} else if (t.activityRecord !== t.record) {
+				t.activityRecord = t.record;
+				t.activityStatus = t.record.status;
+				const { id, definitionId, status, createdAt, updatedAt, activity, model, usage } = t.record;
+				try { deps.onChange?.(clone({ id, definitionId, status, createdAt, updatedAt, activity, model, usage })); } catch { /* Observe only. */ }
+			}
 		}
 		if (disposed || t.notifying) return;
 		t.notifying = true;
@@ -119,6 +132,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 		catch (error) {
 			t.poisoned = new Error(`Plugin task storage failed: ${text(error)}`);
 			t.controller.abort();
+			if (t.timer) { clearTimeout(t.timer); t.timer = undefined; }
 			// A successful result is already authoritative; never replace it with
 			// a later checkpoint failure. Otherwise try to durably expose failure.
 			let uncertainSuccess = false;
@@ -267,6 +281,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 				try { finish(t, "failed", expired(t) ? timeoutError : { code: "run_error", message: text(error) }); } catch { /* Storage poison is already visible. */ }
 			}
 		} finally {
+			if (t.timer) clearTimeout(t.timer); t.timer = undefined;
 			if (t.flush) clearTimeout(t.flush); t.flush = undefined; t.partial = undefined;
 			t.closed = true; notify(t);
 		}
@@ -301,7 +316,7 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 				const schedule = () => {
 					const remaining = options.timeoutMs! - (Date.now() - Date.parse(record.createdAt));
 					t.timer = setTimeout(() => {
-						if (terminal(t.record)) return;
+						if (terminal(t.record) || t.closed || t.poisoned || disposed) return;
 						if (!expired(t)) { schedule(); return; }
 						try { finish(t, "failed", timeoutError); } catch { /* Storage poison is exposed to waiters. */ }
 					}, Math.max(0, Math.min(2147483647, remaining)));
@@ -340,7 +355,9 @@ export function createPluginWorkerService(deps: PluginWorkerServiceDeps): Plugin
 			for (const t of tasks.values()) {
 				try { if (!terminal(t.record)) finish(t, "interrupted", { code: "interrupted", message: "Task interrupted by plugin disposal" }); } catch (error) { failure ??= error; }
 				t.controller.abort(); t.closed = true; t.partial = undefined;
-				if (t.timer) clearTimeout(t.timer); if (t.flush) clearTimeout(t.flush); t.listeners.clear(); wake(t);
+				if (t.timer) { clearTimeout(t.timer); t.timer = undefined; }
+				if (t.flush) { clearTimeout(t.flush); t.flush = undefined; }
+				t.listeners.clear(); wake(t);
 			}
 			disposed = true; definitions.clear(); deps.signal?.removeEventListener("abort", disabled);
 			if (failure) throw failure;

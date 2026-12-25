@@ -1839,3 +1839,63 @@ for (const reset of ["Update now", "Uninstall"]) test(`${reset} clears the durab
 		assert.equal(fs.readFileSync(f.data, "utf8"), "keep this");
 	}
 });
+
+test("Browse Update and Uninstall immediately abort manual and automatic in-flight downloads and clear updatesInFlight (PH-4)", async t => {
+	// Case 1: Manual stageCatalogUpdate aborted immediately by Browse Update.
+	{
+		const f = await readyToStage(t), asset = holdResponse();
+		t.after(asset.finish);
+		f.network.asset = asset.handle;
+		const staged = f.stage();
+		const downloadSignal = await asset.began;
+		assert.equal(catalogSettings(f).staging, true);
+		f.network.asset = undefined;
+		assert.equal((await f.install("Update")).status, 200);
+		assert.equal(downloadSignal.aborted, true, "Browse Update must abort orphaned manual download immediately");
+		assert.equal(catalogSettings(f).staging, false, "updatesInFlight must clear immediately on Browse Update");
+		asset.finish();
+		assert.equal((await staged).status, 409);
+		assert.equal(fs.existsSync(f.pending), false);
+		assert.equal(catalogSettings(f).failure, undefined);
+	}
+
+	// Case 2: Manual stageCatalogUpdate aborted immediately by Uninstall, allowing immediate reinstall + fresh staging.
+	{
+		const f = await readyToStage(t), asset = holdResponse();
+		t.after(asset.finish);
+		f.network.asset = asset.handle;
+		const staged = f.stage();
+		const downloadSignal = await asset.began;
+		assert.equal(catalogSettings(f).staging, true);
+		f.network.asset = undefined;
+		assert.equal((await f.uninstall()).status, 200);
+		assert.equal(downloadSignal.aborted, true, "Uninstall must abort orphaned manual download immediately");
+		const v1 = build("1.0.0"), v2 = build("2.0.0"), pin2 = release(v2, "2.0.0");
+		f.setBuild(v1, "1.0.0");
+		assert.equal((await f.install()).status, 200);
+		assert.equal(catalogSettings(f).staging, false, "reinstalled plugin must not inherit stale updatesInFlight lock");
+		f.setBuild(v2, "2.0.0");
+		assert.equal((await f.stage(pin2.sha256)).status, 200, "fresh staging after uninstall+reinstall must not 409 on stale lock");
+		asset.finish();
+		assert.equal((await staged).status, 409);
+		assert.equal(catalogSettings(f).pending?.sha256, pin2.sha256, "late orphaned download cannot disturb replacement stage");
+	}
+
+	// Case 3: Automatic download aborted immediately by Browse Update.
+	{
+		const f = await readyToStage(t), asset = holdResponse();
+		t.after(asset.finish);
+		await optInAfterBoot(f);
+		f.network.asset = asset.handle;
+		await f.clock.advance(DAY);
+		const downloadSignal = await asset.began;
+		assert.equal(catalogSettings(f).staging, true);
+		f.network.asset = undefined;
+		assert.equal((await f.install("Update")).status, 200);
+		assert.equal(downloadSignal.aborted, true, "Browse Update must abort orphaned automatic download immediately");
+		assert.equal(catalogSettings(f).staging, false, "updatesInFlight must clear immediately for automatic downloads too");
+		asset.finish();
+		await f.clock.advance();
+		assert.equal(fs.existsSync(f.pending), false);
+	}
+});

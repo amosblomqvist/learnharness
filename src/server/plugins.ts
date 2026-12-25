@@ -123,6 +123,8 @@ function runtime(): Runtime {
 	});
 	// Defer recovery/activation until the process-wide holder is published.
 	const ready = Promise.resolve().then(async () => {
+		// List and Off stay available during asynchronous saved community activation.
+		await host.initialize({ backgroundCommunity: true });
 		// A disk-only linked job cannot prove its original bound registration,
 		// even if a compatible kind is live. Only native recovery imports content.
 		setPluginJobRecovery(job => recoverPluginBackgroundJob(job, {
@@ -130,8 +132,6 @@ function runtime(): Runtime {
 			readTask: (pluginId, taskId, requestId) => readPluginTaskRecord(pluginDirectory, pluginId, taskId, requestId, coreData),
 			registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 		}));
-		// List and Off stay available during asynchronous saved community activation.
-		await host.initialize({ backgroundCommunity: true });
 	});
 	global.__lhPlugins = { host, ready, contributions: authority => (context, reservedToolNames, selectedKind, pending) => {
 		const prior = origin;
