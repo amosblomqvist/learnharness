@@ -183,22 +183,35 @@ export async function pdfInfo(filePath: string): Promise<PdfInfo> {
 	};
 }
 
-/** Parse 'all' | '1-5' | '1,3,7' | '3' into a sorted 1-indexed page list. */
+/** A page token is a plain integer. parseInt("1a") is 1; that suffix is not a page. */
+function plainPage(token: string): number | undefined {
+	if (!/^[0-9]+$/.test(token)) return undefined;
+	const page = Number(token);
+	return Number.isSafeInteger(page) ? page : undefined;
+}
+
+/** Parse 'all' | '1-5' | '1,3,7' | '3' into a sorted 1-indexed page list.
+ *  En dash and em dash are ranges. A token that is not a plain integer or a
+ *  plain start-end of integers contributes nothing; a reversed range
+ *  contributes nothing. The other tokens in the list are kept. */
 export function parsePageSpec(spec: string, total: number): number[] {
 	const trimmed = spec.trim().toLowerCase();
 	if (trimmed === "all") return Array.from({ length: total }, (_, i) => i + 1);
 	const pages = new Set<number>();
 	for (const part of spec.split(",")) {
-		const p = part.trim();
+		const p = part.trim().replace(/[\u2013\u2014]/g, "-");
 		if (!p) continue;
-		if (p.includes("-")) {
-			const [startRaw, endRaw] = p.split("-", 2) as [string, string];
-			const start = Math.max(1, parseInt(startRaw, 10));
-			const end = Math.min(total, parseInt(endRaw, 10));
-			for (let pg = start; pg <= end; pg++) pages.add(pg);
-		} else {
-			const pg = parseInt(p, 10);
-			if (pg >= 1 && pg <= total) pages.add(pg);
+		const bits = p.split("-");
+		if (bits.length === 2) {
+			const start = plainPage(bits[0]!.trim());
+			const end = plainPage(bits[1]!.trim());
+			if (start === undefined || end === undefined || end < start) continue;
+			const from = Math.max(1, start);
+			const to = Math.min(total, end);
+			for (let pg = from; pg <= to; pg++) pages.add(pg);
+		} else if (bits.length === 1) {
+			const pg = plainPage(bits[0]!);
+			if (pg !== undefined && pg >= 1 && pg <= total) pages.add(pg);
 		}
 	}
 	return [...pages].sort((a, b) => a - b);
