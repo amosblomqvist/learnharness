@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
-import { WaypointsIcon } from "lucide-react";
+import { WaypointsIcon, XIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
 import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
-import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath } from "./notes-import-queue";
+import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImportFileRow } from "./notes-import-queue";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
 export { notesPath } from "./notes-import-queue";
@@ -80,6 +80,9 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 	}, [snapshot.completion]);
 	return {
 		errors: snapshot.errors, notices: snapshot.notices, importing: snapshot.importing,
+		files: snapshot.files,
+		onCancelFile: pageImportQueue.cancel,
+		onDismissFiles: pageImportQueue.dismiss,
 		onImportFiles: (files: FileList | null) => {
 			if (!files || files.length === 0) return;
 			latest.current.onStart?.();
@@ -123,6 +126,59 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 						onClick={() => { setOpen(false); input.current?.click(); }}>{label}</button>)}
 				</div>
 			)}
+		</div>
+	);
+}
+
+const fileStateLabels = {
+	waiting: "Waiting",
+	running: "Running",
+	done: "Done",
+	failed: "Failed",
+	cancelled: "Cancelled",
+} satisfies Record<ImportFileRow["state"], string>;
+
+export function NotesImportFiles({ files, importing, onCancel, onDismiss }: {
+	files: readonly ImportFileRow[];
+	importing: boolean;
+	onCancel: (id: number) => void;
+	onDismiss: () => void;
+}) {
+	if (files.length === 0) return null;
+	const finished = files.filter(({ state }) => state === "done" || state === "failed").length;
+	const total = files.filter(({ state }) => state !== "cancelled").length;
+	const buttonClass = "grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent";
+	return (
+		<div className="w-72 max-w-full rounded-xl border bg-card/85 p-2 text-xs shadow-lg backdrop-blur">
+			<div className="flex items-center justify-between gap-2">
+				<span className="tabular-nums">{finished} of {total} finished</span>
+				{!importing && (
+					<button type="button" aria-label="Close import list" className={buttonClass} onClick={onDismiss}>
+						<XIcon className="size-3" />
+					</button>
+				)}
+			</div>
+			<ul className="mt-1 max-h-[40dvh] overflow-y-auto">
+				{files.map(({ id, path, state }) => {
+					const nameStart = path.lastIndexOf("/") + 1;
+					return (
+						<li key={id} className="flex min-h-6 items-center gap-2">
+							<span title={path} className="flex min-w-0 flex-1">
+								<span className="truncate text-muted-foreground">{path.slice(0, nameStart)}</span>
+								<span className="min-w-0 max-w-full shrink-0 truncate">{path.slice(nameStart)}</span>
+							</span>
+							<span className={state === "failed" ? "text-error" : "text-muted-foreground"}>{fileStateLabels[state]}</span>
+							<span className="w-6 shrink-0">
+								{state === "waiting" && (
+									<button type="button" aria-label={`Cancel ${path}`} className={buttonClass} onClick={() => onCancel(id)}>
+										<XIcon className="size-3" />
+									</button>
+								)}
+							</span>
+						</li>
+					);
+				})}
+			</ul>
 		</div>
 	);
 }
