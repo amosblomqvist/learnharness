@@ -32,7 +32,20 @@ function workerService() {
       if (throwing && !faults.startThrow.accept) throw new Error('start rejected');
       faults.onStart?.();
       stats.starts++;
-      const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), options: structuredClone(options.options), status: 'running', turns: 0, activity: 'waiting' };
+      const task = {
+        id: randomUUID(),
+        workerId,
+        requestId: options.requestId,
+        input: structuredClone(options.input),
+        model: structuredClone(options.model),
+        timeoutMs: options.timeoutMs,
+        hasOptions: Object.hasOwn(options, 'options'),
+        hasMaxTurns: Object.hasOwn(options, 'maxTurns'),
+        options: options.options === undefined ? undefined : structuredClone(options.options),
+        status: 'running',
+        turns: 0,
+        activity: 'waiting',
+      };
       tasks.set(task.id, task);
       stats.order.push(task.requestId);
       stats.maxInFlight = Math.max(stats.maxInFlight, [...tasks.values()].filter(t => !terminal(t)).length);
@@ -71,13 +84,23 @@ function workerService() {
       else task.error = { code, message: 'Synthetic worker failure' };
       emit(task);
     },
+    // Mirrors PluginWorkerService's wall-clock deadline classification: only tasks
+    // started with top-level `timeoutMs` emit error.code === 'timeout'.
+    expireWallClock(id) {
+      const task = tasks.get(id);
+      task.status = 'failed';
+      task.error = task.timeoutMs !== undefined
+        ? { code: 'timeout', message: 'Worker task timed out' }
+        : { code: 'run_error', message: 'Request timed out without worker timeoutMs' };
+      emit(task);
+    },
   };
 }
 
 function harness(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'flashcards-concurrency-'));
   const workers = workerService();
-  const h = { workers, directory, catalog: {
+  const h = { workers, directory, graph: { propositions: [], chains: [], sessions: {}, fileSources: {} }, catalog: {
     slots: { cheap: { model: { provider: 'mock', id: 'cheap' }, thinkingLevel: 'high' } },
     models: [{ provider: 'mock', id: 'cheap', name: 'Mock cheap', supportedLevels: ['off', 'low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 }],
   } };
@@ -86,7 +109,7 @@ function harness(t) {
   h.activate = () => {
     h.dispose(); handlers = new Map(); controller = new AbortController();
     activate({ dataDirectory: directory, signal: controller.signal, workers: workers.service,
-      learning: { graph: () => ({ propositions: [], chains: [], sessions: {}, fileSources: {} }) },
+      learning: { graph: () => structuredClone(h.graph) },
       inference: { catalog: async () => structuredClone(h.catalog) },
       events: { emit() { if (h.failNextEmit) { h.failNextEmit = false; throw new Error('emit failed'); } } }, handle: (name, handler) => handlers.set(name, handler),
       cleanup: fn => cleanups.push(fn) });
@@ -382,4 +405,91 @@ test('stale attempt 2B: a late success of a timed-out attempt cannot overwrite t
   const batch = h.state().batch;
   assert.equal(batch.status, 'completed');
   assert.equal(batch.chunks[0].added, 1);
+});
+
+test('FC-1: non-Antigravity chunk workers pass top-level timeoutMs alongside transport options so wall-clock timeouts auto-retry once', async t => {
+  for (const [provider, id] of [['openai', 'gpt-4o-mini'], ['anthropic', 'claude-haiku-4-5'], ['google', 'gemini-2.5-flash'], ['ollama', 'llama3.2']]) {
+    const h = harness(t);
+    h.catalog = {
+      slots: { cheap: { model: { provider, id }, thinkingLevel: 'low' } },
+      models: [{ provider, id, name: `${provider}/${id}`, supportedLevels: ['off', 'low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 }],
+    };
+    // File batch: verify top-level timeoutMs + transport options and real wall-clock timeout -> auto-retry.
+    await startFile(h, 2, `${provider}.md`);
+    const initialTasks = h.workers.running();
+    assert.equal(initialTasks.length, 2);
+    for (const task of initialTasks) {
+      assert.equal(task.timeoutMs, 120000, `${provider}: top-level timeoutMs must be passed to PluginWorkerService`);
+      assert.deepEqual(task.options, { timeoutMs: 120000, maxRetries: 0 }, `${provider}: transport options preserved`);
+      assert.equal(task.hasMaxTurns, false, `${provider}: official workers omit maxTurns`);
+    }
+    const first = initialTasks[0];
+    h.workers.expireWallClock(first.id);
+    h.workers.complete(initialTasks[1].id, ok());
+    await flush();
+    const retries = h.workers.running();
+    assert.equal(retries.length, 1, `${provider}: wall-clock timeout must trigger one automatic retry`);
+    assert.notEqual(retries[0].requestId, first.requestId);
+    assert.equal(retries[0].timeoutMs, 120000);
+    assert.deepEqual(retries[0].options, { timeoutMs: 120000, maxRetries: 0 });
+    h.workers.complete(retries[0].id, ok());
+    await flush();
+    assert.equal(h.state().batch.status, 'completed');
+    assert.equal(h.state().batch.chunks[0].attempts, 1);
+
+    // Graph batch: verify generate-cues-v1 receives the exact same timeout contract.
+    h.graph = {
+      propositions: [{ id: 'p1', name: 'Fact 1', statement: 'Statement 1', provenance: [{ chatId: 'chat-1' }] }],
+      chains: [],
+      sessions: { 'chat-1': 'Session 1' },
+      fileSources: {},
+    };
+    const graphPlan = await h.call('preflight', { propositionIds: ['p1'] });
+    await h.call('start-generation', { preflightId: graphPlan.id, requestId: randomUUID() });
+    await flush();
+    const [graphTask] = h.workers.running();
+    assert.equal(graphTask.workerId, 'generate-cues-v1');
+    assert.equal(graphTask.timeoutMs, 120000);
+    assert.deepEqual(graphTask.options, { timeoutMs: 120000, maxRetries: 0 });
+    assert.equal(graphTask.hasMaxTurns, false);
+    h.workers.expireWallClock(graphTask.id);
+    await flush();
+    const [graphRetry] = h.workers.running();
+    assert.equal(graphRetry.timeoutMs, 120000);
+    h.workers.complete(graphRetry.id, { propositions: [{ propositionId: 'p1', cards: [{ question: 'Q?', answer: 'A' }] }] });
+    await flush();
+    assert.equal(h.state().batch.status, 'completed');
+    assert.equal(h.state().batch.chunks[0].attempts, 1);
+  }
+});
+
+test('FC-1: Antigravity chunk workers pass top-level timeoutMs without raw inference options and auto-retry timeouts once', async t => {
+  const h = harness(t);
+  h.catalog = {
+    slots: { cheap: { model: { provider: 'antigravity', id: 'gemini-2.5-pro' }, thinkingLevel: 'medium' } },
+    models: [{ provider: 'antigravity', id: 'gemini-2.5-pro', name: 'Antigravity Pro', supportedLevels: ['off', 'low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 }],
+  };
+  // Enforce PluginInference's Antigravity contract: raw inference options are rejected.
+  const originalStart = h.workers.service.start;
+  h.workers.service.start = (workerId, opts) => {
+    if (opts.model?.provider === 'antigravity' && opts.options && Object.keys(opts.options).some(k => k !== 'reasoning')) {
+      throw new Error('Antigravity managed tasks support model selection and thinking level, not raw inference options.');
+    }
+    return originalStart(workerId, opts);
+  };
+  await startFile(h, 1, 'agy.md');
+  const [task] = h.workers.running();
+  assert.equal(task.timeoutMs, 120000, 'Antigravity worker must still enforce wall-clock timeoutMs');
+  assert.equal(task.hasOptions, false, 'Antigravity worker must omit raw inference options');
+  assert.equal(task.hasMaxTurns, false);
+  h.workers.expireWallClock(task.id);
+  await flush();
+  const [retry] = h.workers.running();
+  assert.notEqual(retry.requestId, task.requestId);
+  assert.equal(retry.timeoutMs, 120000);
+  assert.equal(retry.hasOptions, false);
+  h.workers.complete(retry.id, ok());
+  await flush();
+  assert.equal(h.state().batch.status, 'completed');
+  assert.equal(h.state().batch.chunks[0].attempts, 1);
 });

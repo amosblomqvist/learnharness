@@ -166,11 +166,12 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       root.dataset.fcOccurrence = key;
       root.append(icon(record.kind === 'archive' ? 'deck' : record.kind));
       const labelSlot = el('span', 'fc-tree-name'); root.append(labelSlot);
+      let deckId = null;
       if (record.kind === 'folder') {
         // Dropping on a folder moves the dragged decks (or whole selection) into it.
         dropTarget(root, () => !!dragging, ids => ids.every(id => state.decks.find(d => d.id === id && folderKey(d.folder) === record.folderKey)) ? undefined : onMoveDecks(ids, record.folderName), mountSignal);
       } else if (record.kind === 'deck' && !record.archive) {
-        const deckId = record.deck.id;
+        deckId = record.deck.id;
         // Drop on a foldered deck = its folder's children area; on a loose deck = start a new group with both.
         dropTarget(root, () => !!dragging && !dragging.includes(deckId), ids => {
           const target = state.decks.find(d => d.id === deckId);
@@ -249,7 +250,11 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
         }
       }
       mounted.set(key, refresh); slot.append(root); refresh();
-      return () => { if (mounted.get(key) === refresh) mounted.delete(key); root.remove(); };
+      return () => {
+        if (mounted.get(key) === refresh) mounted.delete(key);
+        if (deckId && dragging?.includes(deckId)) setDragging(null);
+        root.remove();
+      };
     };
     factories.set(key, factory); return factory;
   }
@@ -339,6 +344,10 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       const r = row('archive', { kind: 'archive', archive: true }, 'Archive', null, archived.map(p => proposition(p, null, true)));
       r.cells = { propositions: String(archived.length) }; rows.push(r);
     }
+    if (dragging) {
+      if (dragging.some(id => !state.decks.some(d => d.id === id))) setDragging(null);
+      else ungroupZone.hidden = !dragging.some(hasFolder);
+    }
     tree.update({ rows });
     for (const [key, refresh] of mounted) if (seen.has(key)) refresh();
     empty.textContent = rows.length ? '' : query ? 'No matching flashcards.' : 'No flashcards yet. Pick knowledge or upload a file above to generate your first cues.';
@@ -353,7 +362,21 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
     event.preventDefault();
     if (type === 'drop') { const ids = draggedIds(event); setDragging(null); if (ids.length && live()) void run(() => onMoveDecks(ids, null))(); }
   }, { signal });
-  const dispose = () => { if (disposed) return; disposed = true; ungroupZone.remove(); tree.dispose(); viewport.remove(); empty.remove(); selected.clear(); records.clear(); factories.clear(); mounted.clear(); drafts.clear(); };
+  const doc = container.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const onGlobalDragEnd = () => { if (dragging) setDragging(null); };
+  if (!signal.aborted) {
+    doc?.addEventListener?.('dragend', onGlobalDragEnd, { signal });
+    if (win && win !== doc) win.addEventListener?.('dragend', onGlobalDragEnd, { signal });
+  }
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    doc?.removeEventListener?.('dragend', onGlobalDragEnd);
+    if (win && win !== doc) win.removeEventListener?.('dragend', onGlobalDragEnd);
+    setDragging(null);
+    ungroupZone.remove(); tree.dispose(); viewport.remove(); empty.remove(); selected.clear(); records.clear(); factories.clear(); mounted.clear(); drafts.clear();
+  };
   signal.addEventListener('abort', dispose, { once: true });
   return {
     update(next, search = '') {

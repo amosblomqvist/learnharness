@@ -265,3 +265,137 @@ test('drag-and-drop errors surface in the library error region', async () => {
     assert.equal(h.app.querySelector('.fc-library > .fc-error').textContent, 'Deck not found.');
   } finally { h.dispose(); }
 });
+
+test('FC-5: unmounting a dragged deck row mid-drag clears dragging and hides ungroupZone (live delete, folder collapse, and search filter)', async () => {
+  const h = await setup(seed);
+  try {
+    const zone = h.app.querySelector('.fc-tree-ungroup-zone');
+    openAll(h); await flush();
+
+    // 1. Live update deletes the dragged deck mid-drag.
+    const dt1 = makeDt();
+    dnd(content(h, 'deck:d1'), 'dragstart', dt1);
+    assert.equal(zone.hidden, false);
+    assert.equal(content(h, 'deck:d1').classList.contains('fc-dragging'), true);
+    dnd(content(h, 'folder:biology'), 'dragover', dt1);
+    assert.equal(content(h, 'folder:biology').classList.contains('fc-drop-active'), true);
+    h.state.decks = h.state.decks.filter(d => d.id !== 'd1');
+    h.state.revision++;
+    h.notify(); await flush();
+    assert.equal(zone.hidden, true, 'ungroupZone must hide when dragged deck disappears');
+    assert.equal(h.app.querySelectorAll('.fc-dragging, .fc-drop-active').length, 0);
+    assert.equal(dnd(zone, 'dragover', makeDt()).defaultPrevented, false, 'stale dragging state must not accept drops');
+    dnd(zone, 'drop', makeDt()); await flush();
+    assert.equal(calls(h, 'move-decks').length, 0);
+
+    // 2. Collapsing the parent folder unmounts the dragged deck row even though the deck remains in state.
+    const dt2 = makeDt();
+    dnd(content(h, 'deck:d2'), 'dragstart', dt2);
+    assert.equal(zone.hidden, false);
+    row(h, 'folder:biology').disclosure.onChange(false); await flush();
+    assert.ok(h.state.decks.some(d => d.id === 'd2'), 'deck still exists in state');
+    assert.equal(zone.hidden, true, 'row unmount cleanup must hide ungroupZone on folder collapse');
+    assert.equal(h.app.querySelectorAll('.fc-dragging, .fc-drop-active').length, 0);
+    assert.equal(dnd(zone, 'dragover', makeDt()).defaultPrevented, false);
+    dnd(zone, 'drop', makeDt()); await flush();
+    assert.equal(calls(h, 'move-decks').length, 0);
+  } finally { h.dispose(); }
+
+  // 3. Multi-drag where a non-primary dragged deck row is unmounted by a search filter.
+  const h2 = await setup(seed);
+  try {
+    const zone = h2.app.querySelector('.fc-tree-ungroup-zone');
+    openAll(h2); await flush();
+    select(h2, 'deck:d1'); select(h2, 'deck:d2');
+    const dt = makeDt();
+    dnd(content(h2, 'deck:d1'), 'dragstart', dt);
+    assert.deepEqual(JSON.parse(dt.data['application/x-flashcards-deck']), ['d1', 'd2']);
+    assert.equal(zone.hidden, false);
+    const search = h2.app.querySelector('input[type=search]');
+    change(search, 'Cells'); await flush();
+    assert.equal(zone.hidden, true, 'unmounting any deck in dragging clears dragging state');
+    assert.equal(content(h2, 'deck:d1').classList.contains('fc-dragging'), false);
+    assert.equal(dnd(zone, 'dragover', makeDt()).defaultPrevented, false);
+  } finally { h2.dispose(); }
+});
+
+test('FC-5: document/window dragend fallback clears dragging and detaches cleanly on unmount', async () => {
+  const docAdds = [], docRemoves = [], winAdds = [], winRemoves = [];
+  const h = await setup(seed);
+  try {
+    // Remount with spies on document and window (document.defaultView) to verify signal-scoped registration & removal.
+    h.unmount();
+    const origDocAdd = document.addEventListener.bind(document);
+    const origDocRemove = document.removeEventListener.bind(document);
+    const origWinAdd = document.defaultView.addEventListener.bind(document.defaultView);
+    const origWinRemove = document.defaultView.removeEventListener.bind(document.defaultView);
+    document.addEventListener = (type, fn, opts) => { if (type === 'dragend') docAdds.push({ fn, opts }); return origDocAdd(type, fn, opts); };
+    document.removeEventListener = (type, fn, opts) => { if (type === 'dragend') docRemoves.push(fn); return origDocRemove(type, fn, opts); };
+    document.defaultView.addEventListener = (type, fn, opts) => { if (type === 'dragend') winAdds.push({ fn, opts }); return origWinAdd(type, fn, opts); };
+    document.defaultView.removeEventListener = (type, fn, opts) => { if (type === 'dragend') winRemoves.push(fn); return origWinRemove(type, fn, opts); };
+    try {
+      h.mount(); await flush();
+      assert.equal(docAdds.length, 1);
+      assert.equal(winAdds.length, 1);
+      assert.ok(docAdds[0].opts?.signal instanceof AbortSignal, 'document dragend fallback must be signal-scoped');
+      assert.ok(winAdds[0].opts?.signal instanceof AbortSignal, 'window dragend fallback must be signal-scoped');
+
+      const zone = h.app.querySelector('.fc-tree-ungroup-zone');
+      openAll(h); await flush();
+
+      // Fallback on document.
+      dnd(content(h, 'deck:d1'), 'dragstart', makeDt());
+      assert.equal(zone.hidden, false);
+      document.dispatchEvent(new document.defaultView.Event('dragend'));
+      assert.equal(zone.hidden, true);
+      assert.equal(h.app.querySelectorAll('.fc-dragging, .fc-drop-active').length, 0);
+      assert.equal(dnd(zone, 'dragover', makeDt()).defaultPrevented, false);
+
+      // Fallback on window (document.defaultView).
+      dnd(content(h, 'deck:d1'), 'dragstart', makeDt());
+      assert.equal(zone.hidden, false);
+      document.defaultView.dispatchEvent(new document.defaultView.Event('dragend'));
+      assert.equal(zone.hidden, true);
+      assert.equal(h.app.querySelectorAll('.fc-dragging, .fc-drop-active').length, 0);
+      assert.equal(dnd(zone, 'dragover', makeDt()).defaultPrevented, false);
+
+      // Unmount aborts the signal, detaches fallback listeners, and clears active drag state.
+      dnd(content(h, 'deck:d1'), 'dragstart', makeDt());
+      assert.equal(zone.hidden, false);
+      h.unmount();
+      assert.equal(zone.hidden, true);
+      assert.equal(docAdds[0].opts.signal.aborted, true);
+      assert.equal(winAdds[0].opts.signal.aborted, true);
+      assert.deepEqual(docRemoves, [docAdds[0].fn]);
+      assert.deepEqual(winRemoves, [winAdds[0].fn]);
+      assert.doesNotThrow(() => {
+        document.dispatchEvent(new document.defaultView.Event('dragend'));
+        document.defaultView.dispatchEvent(new document.defaultView.Event('dragend'));
+      });
+    } finally {
+      document.addEventListener = origDocAdd;
+      document.removeEventListener = origDocRemove;
+      document.defaultView.addEventListener = origWinAdd;
+      document.defaultView.removeEventListener = origWinRemove;
+    }
+  } finally { h.dispose(); }
+});
+
+test('FC-5: unmounting an unrelated deck row mid-drag does not cancel an active drag', async () => {
+  const h = await setup(seed);
+  try {
+    const zone = h.app.querySelector('.fc-tree-ungroup-zone');
+    openAll(h); await flush();
+    const dt = makeDt();
+    dnd(content(h, 'deck:d1'), 'dragstart', dt);
+    assert.equal(zone.hidden, false);
+    h.state.decks = h.state.decks.filter(d => d.id !== 'd4');
+    h.state.revision++;
+    h.notify(); await flush();
+    assert.equal(zone.hidden, false, 'unrelated deck removal must not cancel active drag');
+    assert.equal(dnd(zone, 'dragover', dt).defaultPrevented, true);
+    dnd(zone, 'drop', dt); await flush();
+    assert.deepEqual(calls(h, 'move-decks').at(-1)[1], { deckIds: ['d1'], folder: null });
+    assert.equal(zone.hidden, true);
+  } finally { h.dispose(); }
+});
