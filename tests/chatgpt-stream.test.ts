@@ -198,6 +198,26 @@ test("request-too-large errors are actionable without echoing provider details",
 	assert.equal(logged.mock.callCount(), 0, "provider error must not be logged");
 });
 
+test("provider error classes match case-insensitively", () => {
+	const cases: [lower: string, capitalised: string, expected: string][] = [
+		["quota exceeded", "Quota exceeded", "ChatGPT plan usage limit reached."],
+		["subscription_sharing_usage_limit_exceeded", "SUBSCRIPTION_SHARING_USAGE_LIMIT_EXCEEDED", "ChatGPT plan usage limit reached."],
+		["permission denied", "Permission denied", "ChatGPT plan permission is missing."],
+		["missing scope", "Missing Scope", "ChatGPT plan permission is missing."],
+		["authorization_context", "AUTHORIZATION_CONTEXT", "ChatGPT plan permission is missing."],
+		["expired session", "Session Expired", "Your ChatGPT session expired."],
+		["invalid_grant", "INVALID_GRANT", "Your ChatGPT session expired."],
+		["invalid_user", "INVALID_USER", "Your ChatGPT session expired."],
+		["account not eligible", "Account not eligible", "This ChatGPT account or workspace does not permit this request."],
+		["eligible", "Eligible", "This ChatGPT account or workspace does not permit this request."],
+	];
+	for (const [lower, capitalised, expected] of cases) {
+		assert.ok(chatGPTStreamError(lower).startsWith(expected), lower);
+		assert.ok(chatGPTStreamError(capitalised).startsWith(expected), capitalised);
+		assert.equal(chatGPTStreamError(capitalised), chatGPTStreamError(lower), capitalised);
+	}
+});
+
 test("OAuth failure and background denial NEVER use ambient OPENAI_API_KEY", async () => {
 	requests = [];
 	for (const error of ["expired ChatGPT session", "Background use is off", "catalog unavailable", "quota exceeded"]) {
