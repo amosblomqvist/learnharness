@@ -13,7 +13,7 @@ import { checkAntigravityStatus, refreshRemoteModelCatalog, useModelCatalog } fr
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 import { useModelSetup, savedSlotsConfigured, selectedModelUnavailable, strongKeyless, openModelPicker } from "../components/setup-cta.tsx";
 import { StatsBar } from "../components/stats-bar.tsx";
-import type { ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
+import type { AgentSettings, ModelCatalogEntry, ModelCatalogHttpResponse, ModelsSettings } from "../src/core/index.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, {
@@ -284,6 +284,54 @@ test("settings model menus end at the options and retain guidance for an empty c
 	await answer(1, catalog(false));
 	await click("slot-model-strong");
 	assert.match(element("slot-model-menu-strong").textContent ?? "", /No models — add a provider key in Providers/);
+});
+
+test("Side questions appear only in advanced settings and display stored overrides", async () => {
+	installFetch(); await warm();
+	const section = (agent?: AgentSettings) => <AgentSection agent={agent} models={undefined} graph={undefined} compaction={undefined} onSectionChange={() => true} onModelsChange={() => {}} onCompactionChange={() => true} />;
+	await render(section()); await answer(1, catalog());
+	assert.equal(document.querySelector('[data-testid="role-row-sideQuestion"]'), null);
+	assert.equal(element("models-advanced").textContent, "Show advanced settings");
+	await click("models-advanced");
+	const row = element("role-row-sideQuestion");
+	assert.equal(row.previousElementSibling, element("slot-row-vision"));
+	assert.equal(row.nextElementSibling, element("model-catalog-refresh-row"));
+	assert.equal(element("role-model-sideQuestion").textContent, "Session▾");
+	assert.equal(element("role-thinking-sideQuestion").textContent, "Session▾");
+
+	await render(section({ models: { sideQuestion: { model: { provider: a.provider, id: "vendor/retired-model" }, thinkingLevel: "high" } } }));
+	assert.equal(element("role-model-sideQuestion").textContent, "retired-model▾");
+	assert.equal(element("role-thinking-sideQuestion").textContent, "high▾");
+});
+
+test("picking and clearing a side-question model writes only that field in Agent settings", async () => {
+	installFetch(); await warm();
+	const changes: AgentSettings[] = [];
+	const initial: AgentSettings = { tools: { research: false }, models: { researcher: { thinkingLevel: "low" } } };
+	function Settings() {
+		const [agent, setAgent] = React.useState(initial);
+		return <AgentSection agent={agent} models={undefined} graph={undefined} compaction={undefined}
+			onSectionChange={(next) => { changes.push(next); setAgent(next); return true; }}
+			onModelsChange={() => assert.fail("side questions write through the Agent section")}
+			onCompactionChange={() => true} />;
+	}
+	await render(<Settings />); await answer(1, catalog());
+	await click("models-advanced");
+	await click("role-model-sideQuestion");
+	assert.equal(element("role-model-session").textContent, "Same as session✓");
+	assert.equal(document.activeElement, element("model-search"));
+	await click("model-option-claude-opus-5-5");
+	assert.deepEqual(changes, [{ ...initial, models: { ...initial.models, sideQuestion: { model: { provider: b.provider, id: b.id } } } }]);
+	assert.equal(element("role-thinking-sideQuestion").textContent, "Session▾");
+	await click("role-thinking-sideQuestion");
+	assert.equal(element("role-thinking-session").textContent, "Same as session✓");
+	assert.deepEqual(levels(), b.supportedLevels);
+	await click("role-model-sideQuestion");
+	assert.equal(element("role-model-session").textContent, "Same as session");
+	await click("role-model-session");
+	assert.equal(changes.length, 2);
+	assert.deepEqual(changes[1], initial);
+	assert.equal(element("role-model-sideQuestion").textContent, "Session▾");
 });
 
 for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session" : "new-session default"} menus end at the options and retain empty-catalog guidance`, async () => {

@@ -45,7 +45,7 @@ import type { KeyAction } from "./keyboard.ts";
  *  changes (a field renamed/meaning changed); pure additions never bump. */
 export const CURRENT_SETTINGS_VERSION = 1;
 
-/** The background-agent roles whose models the Agent settings expose.
+/** The agent roles with per-role overrides in the settings schema.
  *  The conversation pair (prober/teacher) stays out — chat-controlled via
  *  the strong slot (one controller, the model picker). Tests pin the set. */
 export const BACKGROUND_MODEL_ROLES = [
@@ -54,9 +54,8 @@ export const BACKGROUND_MODEL_ROLES = [
 	"visualMaker",
 	"extractor",
 	"auditor",
-	// Side questions (#16): listed here for the schema-level override only
-	// (agent.models.sideQuestion). The role itself runs in the foreground,
-	// despite the list's name.
+	// Settings exposes side questions under Agent → Models → Show advanced settings.
+	// The role runs in the foreground.
 	"sideQuestion",
 ] as const;
 
