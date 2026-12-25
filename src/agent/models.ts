@@ -26,6 +26,8 @@ import { streamClaudeCode } from "./claude-code/stream.ts";
 import { antigravityModel } from "./antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
+import { createCodexCliProvider } from "./codex-cli/provider.ts";
+import { streamCodexCli } from "./codex-cli/stream.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
 
@@ -122,6 +124,7 @@ export function piModels() {
 				: provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		collection.setProvider(createCodexCliProvider(streamCodexCli));
 	}
 	providerSource?.sync(collection);
 	return collection;
