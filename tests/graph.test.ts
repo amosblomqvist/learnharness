@@ -1097,38 +1097,72 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 	});
 
 	it("deleteGraphNode: the orchestration — extraction gate, 404, success", () => {
+		const notFound = { ok: false, status: 404, code: "not_found", error: "No such node" } as const;
 		// 404 — unknown node.
-		assert.deepEqual(deleteGraphNode("n_missing_node"), {
-			ok: false,
-			status: 404,
-			code: "not_found",
-			error: "No such node",
+		assert.deepEqual(deleteGraphNode("n_missing_node"), notFound);
+
+		graphStore.appendNode({
+			id: "n_gate_probe",
+			name: "Gate probe",
+			statement: "Gate probe statement",
+			aliases: [],
+			createdAt: "2026-09-23T00:00:00.000Z",
+			provenance: [{ chatId: "chat_node_c", messageId: "m1" }],
+		});
+		graphStore.appendChain({
+			id: "arg_gate_probe",
+			premises: ["n_gate_probe"],
+			conclusion: "n_gate_probe",
+			createdAt: "2026-09-23T00:00:00.000Z",
+			provenance: [{ chatId: "chat_node_c", messageId: "m2" }],
 		});
 
-		// 409 — ANY registered extraction run: a mid-flight run could
-		// re-reference the dying node; the run is never aborted (its spend
-		// belongs to another session), the caller retries. The registry is
-		// the pipeline's globalThis store — a fake entry is the honest way
-		// to pin the gate without staging a real run.
+		// 409 — ANY registered extraction run (chat run or notes import): a
+		// mid-flight run could re-reference the dying node; the run is never
+		// aborted (its spend belongs to another session), the caller retries.
+		// The registry is the pipeline's globalThis store — a fake entry is
+		// the honest way to pin the gate without staging a real run.
 		const g = globalThis as { __lhExtractionRuns?: unknown };
 		const realRuns = g.__lhExtractionRuns;
-		g.__lhExtractionRuns = {
-			running: new Map([
-				["chat_busy", { chatId: "chat_busy", kind: "chat", phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
-			]),
-			inFlight: new Set(),
-			lastStartedAt: 0,
-		};
+		const gateOutcome = {
+			ok: false,
+			status: 409,
+			code: "extraction_running",
+			error: "An extraction is running — try again when it finishes",
+		} as const;
 		try {
-			assert.deepEqual(deleteGraphNode("n_gate_probe"), {
-				ok: false,
-				status: 409,
-				code: "extraction_running",
-				error: "An extraction is running — try again when it finishes",
-			});
+			for (const kind of ["chat", "notes"] as const) {
+				g.__lhExtractionRuns = {
+					running: new Map([
+						[kind === "chat" ? "chat_busy" : "src_busy", { chatId: kind === "chat" ? "chat_busy" : "src_busy", kind, phase: "extracting", startedAt: 1, usage: {}, controller: new AbortController() }],
+					]),
+					inFlight: new Set(),
+					lastStartedAt: 0,
+				};
+				// Missing ids stay 404 under the gate — existence precedes the blocker.
+				assert.deepEqual(deleteGraphNode("n_missing_node"), notFound);
+				assert.deepEqual(deleteGraphNode("arg_missing_chain"), notFound);
+				// Existing node/argument refuse, and the refusal rewrites nothing.
+				assert.deepEqual(deleteGraphNode("n_gate_probe"), gateOutcome);
+				assert.deepEqual(deleteGraphNode("arg_gate_probe"), gateOutcome);
+				assert.ok(graphStore.readNodes().some((n) => n.id === "n_gate_probe"));
+				assert.ok(graphStore.readChains().some((c) => c.id === "arg_gate_probe"));
+			}
 		} finally {
 			g.__lhExtractionRuns = realRuns;
 		}
+
+		// After the gate clears, both branches delete.
+		const argOutcome = deleteGraphNode("arg_gate_probe");
+		assert.ok(argOutcome.ok);
+		assert.deepEqual(argOutcome.stats, { chainsRemoved: 1 });
+		assert.equal(graphStore.readChains().some((c) => c.id === "arg_gate_probe"), false);
+		assert.ok(graphStore.readNodes().some((n) => n.id === "n_gate_probe"));
+
+		const probeOutcome = deleteGraphNode("n_gate_probe");
+		assert.ok(probeOutcome.ok);
+		assert.deepEqual(probeOutcome.stats, { chainsRemoved: 0 });
+		assert.equal(graphStore.readNodes().some((n) => n.id === "n_gate_probe"), false);
 
 		// Success — the node dies, the version stamp moves.
 		graphStore.appendNode({
@@ -1147,7 +1181,7 @@ describe("single-node deletion (deleteNodeTraces + deleteGraphNode, node interlu
 		assert.ok(outcome.graphRevision >= revisionBefore, "the version stamp moved");
 		assert.equal(graphStore.readNodes().some((n) => n.id === "n_orch"), false);
 		// And a second call is an honest 404.
-		assert.deepEqual(deleteGraphNode("n_orch"), { ok: false, status: 404, code: "not_found", error: "No such node" });
+		assert.deepEqual(deleteGraphNode("n_orch"), notFound);
 	});
 });
 
