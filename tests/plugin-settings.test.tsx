@@ -267,7 +267,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.equal(document.querySelector(unknownCard)?.hasAttribute("aria-describedby"), false);
 		assert.equal(document.querySelector(`${unknownCard} svg.lucide-download`), null);
 		const assertDownloadCount = (container: Element, count: number) => {
-			const number = count.toLocaleString();
+			const number = count.toLocaleString("en-US");
 			const label = `${number} ${count === 1 ? "download" : "downloads"}`;
 			const icon = container.querySelector("svg.lucide-download");
 			assert.ok(icon, "the download tray marks each measured count");
