@@ -9,6 +9,11 @@ export interface PluginActionShortcut {
 	/** Canonical host spelling, e.g. mod+shift+d or a single key such as z.
 	 * Escape, Tab and Enter are reserved. Omit for initially unbound. */
 	readonly defaultBinding?: string;
+	/** Also run the action while the key is held, at the keyboard's repeat
+	 * rate. A repeat is skipped while run is still going, and repeats stop for
+	 * that press once focus, the foreground, the page or the plugin changes.
+	 * Default false. Older apps ignore this and run once per press. */
+	readonly repeat?: boolean;
 }
 export interface PluginShortcutCandidate {
 	id: `plugin:${string}:${string}`;
@@ -43,11 +48,13 @@ export function isPluginShortcutBinding(binding: unknown): binding is string {
 }
 
 export function preparePluginShortcut(value: unknown): PluginActionShortcut {
-	const invalid = (): never => { throw new Error("Plugin shortcut requires an explicit app or nonempty session/view scope and a valid optional defaultBinding"); };
+	const invalid = (): never => { throw new Error("Plugin shortcut requires an explicit app or nonempty session/view scope and a valid optional defaultBinding and boolean repeat"); };
 	if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
-	const { scope, defaultBinding } = value as Record<string, unknown>;
+	const { scope, defaultBinding, repeat } = value as Record<string, unknown>;
 	if (defaultBinding !== undefined && !isPluginShortcutBinding(defaultBinding)) return invalid();
-	if (scope === "app") return Object.freeze({ scope, ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
+	if (repeat !== undefined && typeof repeat !== "boolean") return invalid();
+	const options = { ...(defaultBinding !== undefined ? { defaultBinding } : {}), ...(repeat ? { repeat } : {}) };
+	if (scope === "app") return Object.freeze({ scope, ...options });
 	if (!scope || typeof scope !== "object" || Array.isArray(scope)) return invalid();
 	const { sessions, views } = scope as Record<string, unknown>;
 	if (sessions !== undefined && (!Array.isArray(sessions) || sessions.some(kind => kind !== "teaching" && kind !== "practice"))) return invalid();
@@ -56,7 +63,7 @@ export function preparePluginShortcut(value: unknown): PluginActionShortcut {
 	return Object.freeze({ scope: Object.freeze({
 		...(sessions ? { sessions: Object.freeze([...sessions as ("teaching" | "practice")[]]) } : {}),
 		...(views ? { views: Object.freeze([...views as string[]]) } : {}),
-	}), ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
+	}), ...options });
 }
 export function pluginShortcutScopesOverlap(a: PluginShortcutCandidate, b: PluginShortcutCandidate): boolean {
 	const x = a.shortcut.scope, y = b.shortcut.scope;
