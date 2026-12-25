@@ -425,17 +425,10 @@ export interface DerivedGraph {
 	chains: GraphChain[];
 }
 
-/**
- * The whole graph from the ledgers. Node LINES may repeat an id (link-
- * appends): the FIRST line defines name/statement/createdAt; later
- * lines' statements and aliases join `aliases`, provenance unions — the
- * name never changes after creation. Chain LINES are assertions, merged
- * by (premises, conclusion) with unioned provenance; the first line's
- * arg_ id / premises / createdAt are the chain's identity.
- * `store events, derive state` — this is the only reader that matters.
- */
-export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
-	// Merge node lines by id (first line defines; later lines add phrasings).
+/** The same merged propositions as getGraph, without reading chains.
+ * The first line defines name, statement and creation time; later lines
+ * add phrasings and provenance in ledger order. */
+export function getPropositionGraph(graphStore: Pick<GraphStore, "readNodes">): Pick<DerivedGraph, "nodes"> {
 	const byId = new Map<string, GraphNode>();
 	for (const line of graphStore.readNodes()) {
 		const existing = byId.get(line.id);
@@ -451,6 +444,13 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 			if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
 		}
 	}
+
+	return { nodes: [...byId.values()] };
+}
+
+/** The whole graph from the ledgers, including merged chain assertions. */
+export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+	const { nodes } = getPropositionGraph(graphStore);
 
 	// Merge chain assertion lines by (premises, conclusion): the first
 	// line's id/premises/createdAt stand, provenance unions.
@@ -469,7 +469,7 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 			chains.push(chain);
 		}
 	}
-	return { nodes: [...byId.values()], chains };
+	return { nodes, chains };
 }
 
 /** The DERIVED view — what the canvas renders. A SINGLE-premise chain
@@ -668,7 +668,7 @@ export interface GraphSessionEntry {
  *  first (undatable records sink, in stable id order). */
 export function graphSessionIndex(deps: GraphDeps): GraphSessionEntry[] {
 	const counts = new Map<string, number>();
-	const born = getGraph(deps.graphStore);
+	const born = getPropositionGraph(deps.graphStore);
 	for (const cluster of birthSessionPartition(born.nodes)) {
 		counts.set(cluster.id, cluster.members.length);
 	}
@@ -714,13 +714,16 @@ export interface GraphSessionProposition {
 	name: string;
 }
 
-/** The propositions BORN in one session — what that session first
- *  articulated. Members sorted by node id — deterministic. */
+/** The propositions born in one session, in deterministic node-id order. */
+export function graphSessionNodes(deps: GraphDeps, sessionId: string): GraphNode[] {
+	return getPropositionGraph(deps.graphStore).nodes
+		.filter((node) => birthSessionOf(node) === sessionId)
+		.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** The prober gets names only; statement text is for the auditor. */
 export function graphSessionPropositions(deps: GraphDeps, sessionId: string): GraphSessionProposition[] {
-	const born = getGraph(deps.graphStore).nodes.filter((node) => birthSessionOf(node) === sessionId);
-	return born
-		.map((node) => ({ nodeId: node.id, name: node.name }))
-		.sort((a, b) => (a.nodeId < b.nodeId ? -1 : 1));
+	return graphSessionNodes(deps, sessionId).map((node) => ({ nodeId: node.id, name: node.name }));
 }
 
 // Re-export: the contract owns the shape; legacy importers still reach it.
