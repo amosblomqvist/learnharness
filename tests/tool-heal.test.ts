@@ -35,6 +35,10 @@ import { parseQuizInput } from "../src/core/tool-parts.ts";
 import { resolveTargetId } from "../src/core/chains.ts";
 import { bareQuestionTools } from "../src/agent/teacher-agent.ts";
 import { probeQuizTool } from "../src/agent/tools.ts";
+import { createDemoBuilderTools } from "../src/agent/subagents/demo-builder.ts";
+import type { HeadlessApi } from "../src/agent/subagents/headless.ts";
+import { grepTool } from "../src/agent/tools/grep.ts";
+import { healToolRecord } from "../src/agent/tools/heal.ts";
 
 /** The incident's exact encoding: the value wrapped in literal quotes. */
 function QUOTED(value: string): string {
@@ -186,5 +190,222 @@ describe("the display mirror — raw records heal on read", () => {
 		assert.equal(normalizeQuizType(parsed?.type), "predict");
 		// The graded answer resolves to the option despite the recorded colon.
 		assert.deepEqual(parsed ? coerceCorrectAnswer(parsed.correctAnswer, parsed.options.map((o) => o.value ?? o.label)) : [], ["parmenides"]);
+	});
+});
+
+describe("the CR padding shapes — weak-model argument padding", () => {
+	/** Real CR control characters (the model's JSON `\r` escape decoded),
+	 *  the shape that broke option labels at every `:`, `,`, `;`:
+	 *  CommonMark renders a bare CR as a line ending. Synthetic content,
+	 *  byte shapes as observed in a recorded glm-5.3-flash session. */
+	const REAL_CR_LABEL = "验证损失不再下降\r:训练应当停止\r,否则开始过拟合";
+	const CLEAN_LABEL = "验证损失不再下降:训练应当停止,否则开始过拟合";
+
+	function paddedQuiz(label: string) {
+		return {
+			question: "训练在验证损失停止下降时应该做什么?",
+			options: [
+				{ label, value: "stop" },
+				{ label: "继续训练,接受过拟合", value: "continue" },
+			],
+			explanation: "验证损失回升是过拟合的信号,应当停止训练。",
+			correctAnswer: ["stop"],
+		};
+	}
+
+	it("strips real CR control characters inside nested option labels", () => {
+		const healed = healEncodedArguments(paddedQuiz(REAL_CR_LABEL), quizInputObject) as {
+			options: Array<{ label: string }>;
+		};
+		assert.equal(healed.options[0]?.label, CLEAN_LABEL);
+	});
+
+	it("strips literal backslash-r padding inside nested option fields", () => {
+		const healed = healEncodedArguments(
+			{
+				...paddedQuiz("clean"),
+				options: [
+					{ label: String.raw`验证损失不再下降\r:训练应当停止`, value: String.raw`stop\r` },
+					{ label: "继续训练,接受过拟合", value: "continue" },
+				],
+				correctAnswer: [String.raw`stop\r`],
+			},
+			quizInputObject,
+		) as { options: Array<{ label: string; value?: string }>; correctAnswer: unknown };
+		assert.equal(healed.options[0]?.label, "验证损失不再下降:训练应当停止");
+		assert.equal(healed.options[0]?.value, "stop");
+		assert.deepEqual(healed.correctAnswer, ["stop"]);
+	});
+
+	it("strips both encodings in one call", () => {
+		const healed = healEncodedArguments(
+			{
+				...paddedQuiz(REAL_CR_LABEL),
+				question: String.raw`训练\r:何时停止?`,
+				options: [
+					{ label: REAL_CR_LABEL, value: String.raw`stop\r` },
+					{ label: String.raw`继续\r,接受过拟合`, value: "continue" },
+				],
+			},
+			quizInputObject,
+		) as {
+			question: string;
+			options: Array<{ label: string; value?: string }>;
+		};
+		assert.equal(healed.question, "训练:何时停止?");
+		assert.equal(healed.options[0]?.label, CLEAN_LABEL);
+		assert.equal(healed.options[0]?.value, "stop");
+		assert.equal(healed.options[1]?.label, "继续,接受过拟合");
+	});
+
+	it("keeps a CRLF as the legitimate break it looks like", () => {
+		const healed = healEncodedArguments(
+			{ question: "第一行\r\n第二行" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, "第一行\r\n第二行");
+	});
+
+	it("keeps CR + letters — the display-math marker for a CR-split command", () => {
+		// The presentation layer rebuilds `\right` from CR + `ight`; the heal
+		// must not eat that marker (the display-math newline rule's case).
+		const source = "Evaluate \\[\\left( a \r" + "ight)\\] carefully.";
+		const healed = healEncodedArguments({ question: source }, quizInputObject) as {
+			question: string;
+		};
+		assert.equal(healed.question, source);
+	});
+
+	it("strips a bare CR in prose even when the following word forms a TeX command", () => {
+		const question = "The answer is on the\rfloor.";
+		const healed = healEncodedArguments({ question }, quizInputObject) as { question: string };
+		assert.equal(healed.question, "The answer is on thefloor.");
+	});
+
+	it("strips the literal backslash-r pair but keeps \\right and \\rho", () => {
+		const healed = healEncodedArguments(
+			{ question: String.raw`更新式\r \rho 与\right 呢\r?` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`更新式 \rho 与\right 呢?`);
+	});
+
+	it("keeps a LaTeX row break whose next cell starts with r", () => {
+		// `$…p&q\\r&s…$`: the second backslash + `r` is `\\` + content,
+		// never padding.
+		const matrix = String.raw`$\begin{pmatrix}p&q\\r&s\end{pmatrix}$`;
+		const healed = healEncodedArguments({ question: matrix }, quizInputObject) as {
+			question: string;
+		};
+		assert.equal(healed.question, matrix);
+	});
+
+	it("strips the literal pair when the letters form no TeX command, keeping the content letter", () => {
+		// Padding abutting a variable — `\rh=σ` must leave `h`, the variable,
+		// behind rather than rendering the junk command literally.
+		const healed = healEncodedArguments(
+			{ question: String.raw`每一层的计算是 \rh=σ(Wx+b)` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`每一层的计算是 h=σ(Wx+b)`);
+	});
+
+	it("gates a real CR on the same command table; other letters lose the CR", () => {
+		const stripped = healEncodedArguments(
+			{ question: "计算\rh=σ(Wx+b)" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(stripped.question, "计算h=σ(Wx+b)");
+	});
+
+	it("well-formed nested arguments pass through untouched — the SAME reference", () => {
+		const args = paddedQuiz("继续训练,接受过拟合");
+		assert.equal(healEncodedArguments(args, quizInputObject), args);
+	});
+
+	it("END-TO-END: parseQuizInput renders padded records with clean labels", () => {
+		const parsed = parseQuizInput({
+			...paddedQuiz(REAL_CR_LABEL),
+			options: [
+				{ label: REAL_CR_LABEL, value: String.raw`stop\r` },
+				{ label: String.raw`继续训练\r,接受过拟合`, value: "continue" },
+			],
+			correctAnswer: [String.raw`stop\r`],
+		});
+		assert.ok(parsed, "the CR-padded record must parse");
+		assert.equal(parsed.options[0]?.label, CLEAN_LABEL);
+		assert.equal(parsed.options[0]?.value, "stop");
+		assert.equal(parsed.options[1]?.label, "继续训练,接受过拟合");
+		assert.deepEqual(parsed.correctAnswer, ["stop"]);
+	});
+
+	it("preserves literal backslash-r inside Markdown code spans and fences", () => {
+		const question = "What does `split(/\\r?\\n/)` return for `\"\\r\"`?";
+		const healed = healEncodedArguments(
+			{ question: "\\r" + question + "\r" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, question);
+		const fenced = "Example:\n```js\nconst cr = \"\\r\";\ntext.split(/\\r?\\n/);\n```\nDone";
+		const healedFence = healEncodedArguments(
+			{ question: "\r" + fenced + "\r" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healedFence.question, fenced);
+	});
+
+	it("preserves literal \\r escapes in code-bearing tool fields", () => {
+		const headless: HeadlessApi = {
+			available: () => false,
+			unavailableReason: () => "test",
+			runDemo: async () => ({ consoleErrors: [], pageErrors: [], failedRequests: [], ok: true }),
+			renderSvg: async () => Buffer.alloc(0),
+			renderPdfPages: async () => [],
+		};
+		const { write_demo, run_demo } = createDemoBuilderTools(
+			{ html: null, testedHtml: null, lastResult: null },
+			headless,
+		);
+		assert.ok(write_demo, "write_demo must exist");
+		assert.ok(run_demo, "run_demo must exist");
+		assert.ok(write_demo.prepareArguments, "write_demo must carry the standard heal");
+		assert.ok(run_demo.prepareArguments, "run_demo must carry the standard heal");
+		const html = String.raw`<script>const lines = text.split(/\r?\n/); const cr = "\r";</script>`;
+		const healedHtml = write_demo.prepareArguments!({ html }) as { html: string };
+		assert.equal(healedHtml.html, html);
+		const probe = String.raw`text.split(/\r?\n/).length === 2 && "\r"`;
+		const healedProbe = run_demo.prepareArguments!({ probe }) as { probe: string };
+		assert.equal(healedProbe.probe, probe);
+		const grep = healToolRecord({ grep: grepTool }).grep;
+		assert.ok(grep, "grep must exist");
+		assert.ok(grep.prepareArguments, "grep must carry the standard heal");
+		const pattern = String.raw`\r\n`;
+		const healedPattern = grep.prepareArguments!({ pattern }) as { pattern: string };
+		assert.equal(healedPattern.pattern, pattern);
+	});
+
+	it("parses stringified JSON before CR hygiene (both forms strip, CRLF survives)", () => {
+		const raw = {
+			...paddedQuiz("clean"),
+			options: JSON.stringify([
+				{ label: String.raw`验证损失不再下降\r:训练应当停止`, value: "stop" },
+				{ label: "第一行\r\n第二行", value: "crlf" },
+				{ label: "foo\r:bar", value: "real" },
+			]),
+			correctAnswer: "stop",
+		};
+		const healed = healEncodedArguments(raw, quizInputObject) as {
+			options: Array<{ label: string; value?: string }>;
+		};
+		assert.equal(healed.options[0]?.label, "验证损失不再下降:训练应当停止");
+		assert.equal(healed.options[1]?.label, "第一行\r\n第二行");
+		assert.equal(healed.options[2]?.label, "foo:bar");
+		const once = healEncodedArguments(raw, quizInputObject);
+		assert.equal(healEncodedArguments(once, quizInputObject), once, "the heal is idempotent");
+		const parsed = parseQuizInput(raw);
+		assert.ok(parsed, "the stringified CR-padded record must parse");
+		assert.equal(parsed.options[0]?.label, "验证损失不再下降:训练应当停止");
+		assert.equal(parsed.options[1]?.label, "第一行\r\n第二行");
+		assert.equal(parsed.options[2]?.label, "foo:bar");
 	});
 });
