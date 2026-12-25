@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readContentSpans } from "../src/core/content-reader.ts";
 import { repairMathForDisplay, restoreMathEscapes, transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const math = String.raw;
@@ -126,6 +127,19 @@ test("recovery converges after one pass, including multiple debris characters", 
 		const once = repairMathForDisplay(source);
 		assert.equal(repairMathForDisplay(once), once);
 	}
+});
+test("inline layout recovery stays idempotent and keeps the math span intact", () => {
+	const source = math`$\\\\nabla\n\n%\n$`;
+	const once = repairMathForDisplay(source);
+	assert.equal(repairMathForDisplay(once), once);
+	const spans = readContentSpans(once);
+	assert.equal(spans.length, 1);
+	assert.equal(spans[0]?.kind, "math");
+});
+test("TeX comment text is not layout-decoding evidence for prose", () => {
+	const source = "$x % " + math`\nfoo` + "\n$\nNext" + math`\nline`;
+	assert.equal(repairMathForDisplay(source), source);
+	assert.equal(repairMathForDisplay("Next" + math`\nline`), "Next" + math`\nline`);
 });
 test("over-escaped control spaces before units recover while genuine row breaks stay intact", () => {
 	const unitQuestion = math`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;

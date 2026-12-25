@@ -264,7 +264,15 @@ function decodeEscapedCodeFence(raw: string): string | null {
  * words win over the prefix `\\n`; native code is never rewritten. */
 export function recoverDocumentLayout(text: string): string {
 	const spans = readContentSpans(text);
-	const candidates = spans.filter(span => span.kind !== "code").map(span => span.raw).join("\u0000");
+	// TeX comment text is literal, not layout evidence for the document.
+	const candidates = spans.filter(span => span.kind !== "code").map(span => {
+		if (span.kind !== "math") return span.raw;
+		let stripped = "", from = 0;
+		for (const range of texRanges(span.body)) if (range.kind === "comment") {
+			stripped += span.body.slice(from, range.start) + "\u0000"; from = range.end;
+		}
+		return span.open + stripped + span.body.slice(from) + span.close;
+	}).join("\u0000");
 	const declared = new Set([
 		...candidates.matchAll(/\\(?:newcommand|renewcommand|providecommand)\*?\s*(?:\{\s*)?\\(n[A-Za-z]+)/g),
 		...candidates.matchAll(/\\(?:def|gdef|edef)\s*\\(n[A-Za-z]+)/g),
@@ -287,14 +295,19 @@ export function recoverDocumentLayout(text: string): string {
 		if (/^(?:[A-Za-z]:[\\/]|https?:\/\/|\/)/.test(word + whole)) return whole;
 		return slashes.slice(0, -1) + "\n" + name.slice(1);
 	});
-	const projected = spans.map(span => ({
-		span,
-		body: span.kind === "math"
+	const projected = spans.map(span => {
+		const body = span.kind === "math"
 			? outsideTexComments(span.body, decode)
 			: span.kind === "code"
 				? (recoveredFences.get(span) ?? span.raw)
-				: decode(span.raw),
-	}));
+				: decode(span.raw);
+		// An inline math span cannot cross a blank line; decoding one into
+		// existence would split the span on the next pass and expose its
+		// protected TeX comment to prose recovery.
+		const stable = span.kind !== "math" || span.display || !/\r?\n[ \t]*\r?\n/.test(body)
+			? body : span.body;
+		return { span, body: stable };
+	});
 	let out = "";
 	for (let i = 0; i < projected.length; i++) {
 		const { span, body } = projected[i]!;
