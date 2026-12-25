@@ -126,6 +126,18 @@ describe("read tool — text semantics", () => {
 		const out = (await run({ path: file, limit: 4 })).text;
 		assert.match(out, /\[6 more lines in file\. Use offset=5 to continue\.\]/);
 	});
+
+	it("decodes UTF-16LE/BE BOM text without replacement chars or NULs", async () => {
+		const text = "first line\nneedle line";
+		const le = Buffer.from(text, "utf16le");
+		const be = Buffer.from(le).swap16();
+		const leFile = path.join(tmp, "utf16-le.txt");
+		const beFile = path.join(tmp, "utf16-be.txt");
+		fs.writeFileSync(leFile, Buffer.concat([Buffer.from([0xff, 0xfe]), le]));
+		fs.writeFileSync(beFile, Buffer.concat([Buffer.from([0xfe, 0xff]), be]));
+		assert.equal((await run({ path: leFile })).text, text);
+		assert.equal((await run({ path: beFile })).text, text);
+	});
 });
 
 describe("read tool — image semantics (native content parts)", () => {
