@@ -56,7 +56,7 @@ function loadEmbeddedFonts(css: string): Promise<unknown> {
     rule instanceof CSSFontFaceRule ? [new FontFace("drawing-pad-reference-font", rule.style.getPropertyValue("src")).load()] : []));
 }
 export async function captureBackground(root: HTMLElement | undefined, slots: readonly HTMLElement[], width: number, height: number,
-  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">> {
+  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color" | "anchored">> {
   signal.throwIfAborted();
   if (width <= 0 || height <= 0) throw new Error("The drawing sheet is not visible.");
   const pixelRatio = frozenSize?.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
@@ -102,7 +102,8 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
 export async function exportSheet(captured: Capture, signal: AbortSignal): Promise<{ type: "image"; mimeType: "image/png"; data: string }> {
   signal.throwIfAborted();
   const draft = captured.draft;
-  const bounds = exportBounds(draft.width, draft.height, draft.strokes);
+  const question = captured.includeQuestion ? draft.background : "";
+  const bounds = exportBounds(question ? draft.width : 0, question ? draft.height : 0, draft.strokes);
   if (!bounds) throw new Error("No visible ink could be captured. Your drawing has been kept.");
   const raster = exportRaster(bounds, draft.pixelRatio, captured.imageScale);
   const ink = document.createElement("canvas"); ink.width = raster.width; ink.height = raster.height;
@@ -112,8 +113,8 @@ export async function exportSheet(captured: Capture, signal: AbortSignal): Promi
   const context = combined.getContext("2d");
   if (!context) throw new Error("Could not export your drawing. Your drawing has been kept.");
   context.fillStyle = draft.backgroundColor; context.fillRect(0, 0, combined.width, combined.height);
-  if (draft.background) {
-    const image = new Image(); image.src = draft.background;
+  if (question) {
+    const image = new Image(); image.src = question;
     await abortable(image.decode(), signal);
     const reference = referenceBounds(draft.width, draft.height);
     const sx = raster.width / bounds.width, sy = raster.height / bounds.height;

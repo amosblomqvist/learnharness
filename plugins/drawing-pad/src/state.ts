@@ -1,3 +1,5 @@
+import type { PluginSubmissionOccurrence } from "learnharness-plugin-api";
+import { occurrenceIdentity } from "./poses.ts";
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
 import type { Reference } from "./reference.ts";
 import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
@@ -5,13 +7,17 @@ import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } fro
 export interface Draft {
   id: number;
   revision: number;
-  /** Raster of the reference alone; empty on blank sheets. No viewport baked in. */
+  /** Raster of the reference alone; empty until it is shown and rendered. No viewport baked in. */
   background: string;
   backgroundColor: string;
   /** Ink paired with this raster, independent of other pending sheet repaints. */
   color: string;
   /** Original learner-visible content and the palette used for this raster. */
   reference?: Reference;
+  /** Which question `reference` shows. */
+  question?: PluginSubmissionOccurrence;
+  /** Opened for a question: fixes the camera anchor for the sheet's lifetime. */
+  anchored: boolean;
   palette?: string;
   width: number;
   height: number;
@@ -30,13 +36,16 @@ export interface SessionSheet {
   readTicket: number;
 }
 export type PublishReason = "sheet" | "ink" | "camera" | "tool";
-export interface Capture { session: SessionSheet; draft: Draft; signature: string; color: string; imageScale: number; sendImage: boolean }
+export interface Capture { session: SessionSheet; draft: Draft; signature: string; color: string; imageScale: number; sendImage: boolean;
+  includeQuestion: boolean }
 
 /** Window-owned only. No storage, navigation parsing, or host input reconstruction. */
 export class Sheets {
   readonly sessions = new Map<string, SessionSheet>();
   color = DEFAULT_DARK_INK_COLOR;
   imageScale = DEFAULT_IMAGE_SCALE;
+  /** Hiding keeps each sheet's question and placement, so ink does not move. */
+  showQuestion = false;
   private nextId = 0;
   private readonly listeners = new Set<(reason: PublishReason) => void>();
   private readonly signatures = new WeakMap<Draft, string>();
@@ -80,21 +89,34 @@ export class Sheets {
       if (!draft) continue;
       const repaint = background?.id === draft.id && draft.palette !== palette;
       if (repaint || (draft.palette === palette && draft.color !== color)) {
-        state.draft = { ...draft, color, ...(repaint ? { background: background.background,
+        // A repaint that started before the question left the sheet must not bring it back.
+        state.draft = { ...draft, color, ...(repaint ? { background: draft.background && background.background,
           backgroundColor: background.backgroundColor, palette } : {}), revision: draft.revision + 1 };
         changed = true;
       }
     }
     if (changed) this.publish("sheet");
   }
+  setShowQuestion(showQuestion: boolean): void {
+    if (this.showQuestion === showQuestion) return;
+    this.showQuestion = showQuestion;
+    this.publish("sheet");
+  }
   /** Delivery resolution is not a drawing edit and does not trigger practice resends. */
   setImageScale(imageScale: number): void { this.imageScale = imageScale; }
-  create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">): Draft {
-    const draft = { ...sheet, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
+  create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color" | "anchored">): Draft {
+    const draft = { ...sheet, anchored: !!sheet.reference, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
     state.draft = draft;
     state.pan = { x: 0, y: 0 };
     this.publish("sheet");
     return draft;
+  }
+  /** Attach a late question picture. Not a drawing edit: an acceptance in flight still applies. */
+  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height">): void {
+    const draft = state.draft;
+    if (draft?.id !== id || draft.palette !== palette || !draft.reference) return;
+    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height };
+    this.publish("sheet");
   }
   update(state: SessionSheet, strokes: Stroke[]): void {
     if (!state.draft) return;
@@ -126,14 +148,20 @@ export class Sheets {
     const signature = this.signature(state);
     return !!signature && (state.kind === "teaching" || signature !== state.sentSignature);
   }
-  capture(state: SessionSheet): Capture | undefined {
+  /** `answering` is the question or problem being submitted; another one's picture is
+   * left out. A plain message has none: in teaching any question still on the sheet
+   * is then out of date, while a practice problem stays the subject of follow-ups.
+   * `messages` is the session history, which tells occurrences apart. */
+  capture(state: SessionSheet, answering?: PluginSubmissionOccurrence, messages: readonly unknown[] = []): Capture | undefined {
     const draft = state.draft;
     if (!draft) return undefined;
     const signature = this.signature(state);
     return { session: state, draft, color: draft.color, imageScale: this.imageScale, signature,
-      sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature) };
+      sendImage: !!signature && (state.kind === "teaching" || signature !== state.sentSignature),
+      includeQuestion: this.showQuestion && (answering ? !!draft.question &&
+        occurrenceIdentity(messages, draft.question) === occurrenceIdentity(messages, answering) : state.kind === "practice") };
   }
-  accepted(captured: Capture): void {
+  accepted(captured: Capture, answering?: PluginSubmissionOccurrence): void {
     const state = captured.session;
     if (state.draft?.id !== captured.draft.id) return; // A new problem/sheet supersedes this acceptance.
     if (state.kind === "practice") {
@@ -141,6 +169,12 @@ export class Sheets {
       return;
     }
     if (state.draft.revision === captured.draft.revision) this.update(state, []);
+    // A sent or answered question is no longer current. The anchor stays, so
+    // newer and later ink stays put.
+    if (state.draft.reference && (captured.sendImage || answering)) {
+      state.draft = { ...state.draft, background: "", reference: undefined, question: undefined, revision: state.draft.revision + 1 };
+      this.publish("sheet");
+    }
   }
   /** Only accepted pose identities count. Conclusion/dismissal never reach this reset. */
   observePoses(state: SessionSheet, poses: readonly string[], baseline = false): boolean {

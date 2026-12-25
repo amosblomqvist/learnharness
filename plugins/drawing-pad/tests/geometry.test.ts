@@ -7,20 +7,20 @@ it("resize changes translation, never world scale; widening reveals both sides",
   assert.deepEqual(viewOrigin(800, 600, { x: 0, y: 0 }), { x: 400, y: 300 });
   assert.deepEqual(viewOrigin(1200, 600, { x: 0, y: 0 }), { x: 600, y: 300 });
   assert.deepEqual(viewOrigin(1200, 600, { x: -1200, y: 2000 }), { x: -600, y: 2300 });
-  assert.deepEqual(referenceBounds(600, 200), { x: -300, y: -100, width: 600, height: 200 });
+  assert.deepEqual(referenceBounds(600, 200), { x: -300, y: -200, width: 600, height: 200 });
 });
 it("reference bottom remains 24px above the viewport edge, independent of height and pan", () => {
   for (const [width, height, referenceHeight] of [[800, 600, 200], [1200, 900, 200], [300, 200, 1000]]) {
-    const origin = viewOrigin(width!, height!, { x: 0, y: 0 }, referenceHeight!);
-    assert.equal(origin.x, width! / 2); assert.equal(origin.y + referenceHeight! / 2, height! - 24);
-    const panned = viewOrigin(width!, height!, { x: -400, y: 300 }, referenceHeight!);
+    const origin = viewOrigin(width!, height!, { x: 0, y: 0 }, true), reference = referenceBounds(670, referenceHeight!);
+    assert.equal(origin.x, width! / 2); assert.equal(origin.y + reference.y + reference.height, height! - 24);
+    const panned = viewOrigin(width!, height!, { x: -400, y: 300 }, true);
     assert.equal(panned.x, origin.x - 400); assert.equal(panned.y, origin.y + 300);
   }
 });
 it("bottom anchoring changes only the camera, never reference/export world bounds", () => {
   const history = [pen(-100, 300)]; const before = exportBounds(670, 250, history);
-  assert.deepEqual(viewOrigin(1000, 700, { x: 90, y: -120 }, 250), { x: 590, y: 431 });
-  assert.deepEqual(viewOrigin(1400, 900, { x: 90, y: -120 }, 250), { x: 790, y: 631 });
+  assert.deepEqual(viewOrigin(1000, 700, { x: 90, y: -120 }, true), { x: 590, y: 556 });
+  assert.deepEqual(viewOrigin(1400, 900, { x: 90, y: -120 }, true), { x: 790, y: 756 });
   assert.deepEqual(exportBounds(670, 250, history), before);
 });
 it("ink bounds include dot pressure and negative/remote coordinates", () => {
@@ -31,7 +31,7 @@ it("bounds include both endpoints and full radius of each variable-pressure segm
     { x: -21.5, y: -101.5, width: 223, height: 113 });
 });
 it("export is the union of complete reference and visible ink plus existing margin", () => {
-  assert.deepEqual(exportBounds(600, 200, [pen(1000, -500)]), { x: -324, y: -526, width: 1350, height: 650 });
+  assert.deepEqual(exportBounds(600, 200, [pen(1000, -500)]), { x: -324, y: -526, width: 1350, height: 550 });
 });
 it("blank references export only the minimal ink region, not the origin or viewport", () => {
   assert.deepEqual(exportBounds(0, 0, [pen(-2000, 3000)]), { x: -2026, y: 2974, width: 52, height: 52 });
