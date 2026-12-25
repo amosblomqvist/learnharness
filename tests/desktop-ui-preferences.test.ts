@@ -5,12 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { rightPanelLayouts } from "../components/right-panel-layout";
+import { DEFAULT_STRUCTURE_FILTERS, rememberStructureFilters, structureFiltersFor } from "../components/session-structure-filters";
 import type { DesktopUIPreferences } from "../components/ui-preferences";
 import { RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
+import { STRUCTURE_FILTERS_KEY as filtersKey } from "../electron/structure-filters-codec.cjs";
 
 const require = createRequire(import.meta.url);
 const { desktopUIPreferences, registerUIPreferences } = require("../electron/ui-preferences.cjs");
 const fileName = "ui-preferences.json";
+const filtersFileName = "ui-preferences-structure-filters.json";
 const view = ["session", "chat-one"] as const;
 const native = { id: ["native-side-question"] as const, nativeThread: { threadId: "thread-a", segmentId: "step-a" } };
 const saved = { entries: [native], active: native.id, recent: [native.id], visible: true, width: 441 };
@@ -201,4 +204,46 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.equal(store.read(key), raw);
 	assert.equal(desktopUIPreferences(profile).read(key), raw);
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
+});
+
+test("Structure filters survive a restart at another origin, in a file the panel layout doesn't share", async t => {
+	const { profile, file } = scratch(t);
+	const chosen = { ...DEFAULT_STRUCTURE_FILTERS, demos: true };
+	const first = start(profile, "http://127.0.0.1:41421");
+	rightPanelLayouts(first.document).update(view, () => saved);
+	rememberStructureFilters(first.document, "chat-one", chosen);
+	await tick();
+	const layoutFile = fs.readFileSync(file, "utf8");
+	assert.deepEqual(JSON.parse(layoutFile), { version: 1, values: { [key]: JSON.parse(raw) } }, "older builds reject a key they don't know here");
+	assert.deepEqual(fs.readdirSync(profile).sort(), [filtersFileName, fileName]);
+
+	const second = start(profile, "http://127.0.0.1:41422");
+	assert.deepEqual(structureFiltersFor(second.document, "chat-one"), chosen);
+	assert.deepEqual(structureFiltersFor(second.document, "chat-two"), DEFAULT_STRUCTURE_FILTERS);
+	assert.deepEqual(rightPanelLayouts(second.document).get(view), saved);
+	assert.deepEqual(second.writes, []);
+});
+
+test("a damaged preference file doesn't cost the other one", async t => {
+	const chosen = { ...DEFAULT_STRUCTURE_FILTERS, demos: true };
+	for (const value of ['{"unfinished"', JSON.stringify({ version: 1, values: { [filtersKey]: { version: 9 } } }), JSON.stringify({ version: 1, values: { [key]: JSON.parse(raw) } })]) {
+		const { profile } = scratch(t);
+		const damaged = path.join(profile, filtersFileName);
+		fs.writeFileSync(damaged, value);
+		const host = start(profile, "http://127.0.0.1:41421");
+		rightPanelLayouts(host.document).update(view, () => saved);
+		rememberStructureFilters(host.document, "chat-one", chosen);
+		await tick();
+		assert.deepEqual(structureFiltersFor(host.document, "chat-one"), chosen, "still applies for this visit");
+		assert.equal(fs.readFileSync(damaged, "utf8"), value);
+		const next = start(profile, "http://127.0.0.1:41422");
+		assert.deepEqual(rightPanelLayouts(next.document).get(view), saved);
+	}
+	const { profile, file } = scratch(t);
+	fs.writeFileSync(file, '{"unfinished"');
+	const host = start(profile, "http://127.0.0.1:41421");
+	rememberStructureFilters(host.document, "chat-one", chosen);
+	await tick();
+	assert.deepEqual(structureFiltersFor(start(profile, "http://127.0.0.1:41422").document, "chat-one"), chosen);
+	assert.equal(fs.readFileSync(file, "utf8"), '{"unfinished"');
 });

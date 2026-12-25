@@ -1,6 +1,6 @@
 # Drawing Pad
 
-A trusted-local Core LearnHarness plugin for drawing over read-only question references.
+A trusted-local Core LearnHarness plugin for drawing, optionally over a read-only question reference.
 Requires the public [session-view context](../../docs/plugin-view-context.md),
 [scoped action shortcuts](../../docs/plugin-authoring.md#action-shortcuts), surfaces
 and learner-submission interception APIs. A version number alone does not establish
@@ -25,7 +25,16 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
   you return. Closing the pad forgets the pin, not the session's unsent work.
-- A revealed, available built-in question shows question/context/options in the host's
+- The pad is blank unless **Show question** is on (off by default). Switch it with the
+  **Show question** / **Hide question** button on the pad or in Settings → Drawing Pad.
+  Off, the question is neither shown nor included in the image you send, and a blank
+  sheet exports only your ink. Switching never moves or erases ink. Turning it on
+  shows the question captured when the sheet was opened, if it is still unanswered.
+  The pad never waits for the question: it opens at once and the question appears when
+  rendered. If rendering fails, drawing and sending still work without it; turn the
+  setting off and on to retry.
+  The bullets about the reference below apply while it is on.
+- With **Show question** on, a revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
   preserves the host's Markdown/math rendering. Unrevealed questions, custom question
   or problem tools, unavailable input, and ordinary input start blank. No answer keys,
@@ -35,8 +44,8 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   `calc(42rem - 2px)` (670 CSS pixels at a 16px root), derived from the current 46rem
   dock column minus outer padding, shell borders, and question padding. It does not
   use the window width, even when first opened in a narrow window. Height includes
-  the complete content. The reference center defines the world origin; the camera
-  places it bottom-center with a 24px gap. Resizing retains that bottom-center anchor
+  the complete content. The reference's bottom center defines the world origin; the
+  camera places it 24px above the bottom edge. Resizing retains that bottom-center anchor
   and the saved Hand-pan offset without scaling or rewrapping the reference or ink.
   Pen and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
@@ -67,7 +76,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   Original strokes, dimensions, and Hand-pan position are preserved. The selected app
   theme (`html.light`/`html.dark`), not the OS color preference, controls the palette.
   Already submitted images remain unchanged.
-  Export tightly crops the union of the complete reference and all visible (not erased)
+  Export tightly crops the union of the complete reference (when shown) and all visible (not erased)
   ink, including off-screen work, with 24 CSS pixels of padding. A blank reference
   contributes no artificial canvas rectangle. No toolbar or camera/viewport extent is
   included. Apply Image scale, then reduce further if needed to stay within the fixed
@@ -81,6 +90,15 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - Teaching: acknowledged acceptance clears only the captured unchanged revision.
   Newer edits survive. Failed/refused/cancelled attempts and lost acknowledgment retain
   work. Later model failure does not restore an already consumed drawing.
+- Teaching: once a submission that sent a drawing or answered a question is accepted,
+  the question leaves the sheet. An open pad carries on blank where you are; it does
+  not load the next question. Closing an empty sheet and reopening it captures the
+  current one.
+- A question picture is never attached to an answer to a different question, for
+  example after the pad's question was answered without it. A teaching message that
+  answers nothing never carries one, even if the pad still shows it because the
+  question was dismissed elsewhere. In practice, such messages keep including the
+  problem until a new problem is accepted.
 - Practice: retain the board/undo history across submissions, conclusion, dismissal,
   and generation abort. Send an image only when the current visible drawing differs
   from the last acknowledged image. Undo back to that image does not resend it. Color
@@ -120,6 +138,8 @@ ignores held-key repeats/IME input. There is no separate hard-coded Undo listene
 
 Settings → Drawing Pad:
 
+- **Show question**: default **off**. See Behavior.
+
 - **Dark mode ink color**: default **white** (`#ffffff`).
 - **Light mode ink color**: default **black** (`#000000`).
   Both fields require exactly six hex digits prefixed with `#`; case-insensitive input
@@ -134,8 +154,9 @@ Settings → Drawing Pad:
   resends. Each submission attempt freezes its scale. Very small scales that produce
   no visible ink refuse export and retain the drawing rather than sending a blank PNG.
 
-The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}` in its
-own `data/settings.json`. `set-ink-color` accepts exactly one `{darkInkColor}` or
+The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}`, plus
+`showQuestion` only while it is on, in its own `data/settings.json`. Drawing Pad
+versions without that setting cannot load a file that contains it. `set-ink-color` accepts exactly one `{darkInkColor}` or
 `{lightInkColor}` field per call; there is no legacy `inkColor` alias. Invalid/write-failed
 values are not published as saved settings.
 
