@@ -4,11 +4,12 @@ import { paintInk } from "./strokes.ts";
 import { referenceFontCSS } from "./fonts.ts";
 import { cloneStyleProperties } from "./clone-styles.ts";
 import { exportBounds, exportRaster, referenceBounds } from "./geometry.ts";
+import { t, type Locale } from "./i18n.ts";
 import type { Capture, Draft } from "./state.ts";
 
-export function hasVisibleInk(canvas: HTMLCanvasElement): boolean {
+export function hasVisibleInk(canvas: HTMLCanvasElement, locale: Locale = "en"): boolean {
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Could not read the drawing canvas.");
+  if (!context) throw new Error(t(locale, "error.canvasRead"));
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
   return pixels.some((value, index) => index % 4 === 3 && value > 0);
 }
@@ -56,18 +57,18 @@ function loadEmbeddedFonts(css: string): Promise<unknown> {
     rule instanceof CSSFontFaceRule ? [new FontFace("drawing-pad-reference-font", rule.style.getPropertyValue("src")).load()] : []));
 }
 export async function captureBackground(root: HTMLElement | undefined, slots: readonly HTMLElement[], width: number, height: number,
-  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">> {
+  background: string, signal: AbortSignal, frozenSize?: { width: number; height: number; pixelRatio: number }, locale: Locale = "en"): Promise<Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color">> {
   signal.throwIfAborted();
-  if (width <= 0 || height <= 0) throw new Error("The drawing sheet is not visible.");
+  if (width <= 0 || height <= 0) throw new Error(t(locale, "error.sheetHidden"));
   const pixelRatio = frozenSize?.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2);
   if (!root) return { background: "", backgroundColor: background, width: 0, height: 0, pixelRatio };
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Drawing is unavailable in this browser.");
+  if (!context) throw new Error(t(locale, "error.unavailableBrowser"));
   {
     await waitForReference(root, slots, signal);
     const questionWidth = root.clientWidth, questionHeight = root.scrollHeight;
-    if (!questionWidth || !questionHeight) throw new Error("The question reference is not visible.");
+    if (!questionWidth || !questionHeight) throw new Error(t(locale, "error.referenceHidden"));
     let changed = false;
     const observer = new MutationObserver(() => { changed = true; });
     observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
@@ -76,7 +77,7 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
       do {
         changed = false;
         await waitForReference(root, slots, signal);
-        fontEmbedCSS = await referenceFontCSS(root, signal);
+        fontEmbedCSS = await referenceFontCSS(root, signal, locale);
         svgWidth = frozenSize?.width ?? root.clientWidth; svgHeight = frozenSize?.height ?? root.scrollHeight;
         svg = await abortable(toSvg(root, { fontEmbedCSS, width: svgWidth, height: svgHeight,
           includeStyleProperties: cloneStyleProperties(window.getComputedStyle(document.documentElement)),
@@ -95,22 +96,22 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
   }
   signal.throwIfAborted();
   const raster = canvas.toDataURL("image/png");
-  if (!raster.startsWith("data:image/png;base64,")) throw new Error("Could not capture the complete question reference.");
+  if (!raster.startsWith("data:image/png;base64,")) throw new Error(t(locale, "error.captureReference"));
   return { background: raster, backgroundColor: background, width, height, pixelRatio };
 }
 /** Freeze both layers from one immutable attempt snapshot. No toolbar/chrome. */
-export async function exportSheet(captured: Capture, signal: AbortSignal): Promise<{ type: "image"; mimeType: "image/png"; data: string }> {
+export async function exportSheet(captured: Capture, signal: AbortSignal, locale: Locale = "en"): Promise<{ type: "image"; mimeType: "image/png"; data: string }> {
   signal.throwIfAborted();
   const draft = captured.draft;
   const bounds = exportBounds(draft.width, draft.height, draft.strokes);
-  if (!bounds) throw new Error("No visible ink could be captured. Your drawing has been kept.");
+  if (!bounds) throw new Error(t(locale, "error.noVisibleInk"));
   const raster = exportRaster(bounds, draft.pixelRatio, captured.imageScale);
   const ink = document.createElement("canvas"); ink.width = raster.width; ink.height = raster.height;
   paintInk(ink, bounds.width, bounds.height, draft.strokes, captured.color, { x: -bounds.x, y: -bounds.y });
-  if (!hasVisibleInk(ink)) throw new Error("No visible ink could be captured at the export resolution. Your drawing has been kept.");
+  if (!hasVisibleInk(ink, locale)) throw new Error(t(locale, "error.noVisibleInkResolution"));
   const combined = document.createElement("canvas"); combined.width = raster.width; combined.height = raster.height;
   const context = combined.getContext("2d");
-  if (!context) throw new Error("Could not export your drawing. Your drawing has been kept.");
+  if (!context) throw new Error(t(locale, "error.exportFailed"));
   context.fillStyle = draft.backgroundColor; context.fillRect(0, 0, combined.width, combined.height);
   if (draft.background) {
     const image = new Image(); image.src = draft.background;
@@ -124,6 +125,6 @@ export async function exportSheet(captured: Capture, signal: AbortSignal): Promi
   context.drawImage(ink, 0, 0);
   signal.throwIfAborted();
   const data = combined.toDataURL("image/png").split(",")[1];
-  if (!data) throw new Error("Could not encode your drawing. Your drawing has been kept.");
+  if (!data) throw new Error(t(locale, "error.encodeFailed"));
   return { type: "image", mimeType: "image/png", data };
 }

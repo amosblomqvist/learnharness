@@ -2,6 +2,7 @@ import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, 
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
+import { onLocaleChange, resolveLocale, t, type HasI18n, type Locale, type TranslationKey } from "./i18n.ts";
 import { referenceFor, mountReference } from "./reference.ts";
 import { referenceBounds, viewOrigin } from "./geometry.ts";
 import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
@@ -19,30 +20,33 @@ export interface MountedSheet {
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
   input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
+  const i18nHost = ctx as unknown as HasI18n;
+  let locale: Locale = resolveLocale(i18nHost);
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
   const viewport = document.createElement("div"); viewport.className = "drawing-pad-viewport";
   viewport.tabIndex = -1; viewport.dataset.pluginInitialFocus = "";
-  viewport.setAttribute("role", "group"); viewport.setAttribute("aria-label", "Drawing sheet");
+  viewport.setAttribute("role", "group"); viewport.setAttribute("aria-label", t(locale, "sheet.ariaLabel"));
   const paper = document.createElement("div"); paper.className = "drawing-pad-paper";
-  const background = document.createElement("img"); background.alt = "Frozen question reference";
+  const background = document.createElement("img"); background.alt = t(locale, "sheet.referenceAlt");
   background.className = "drawing-pad-background"; background.draggable = false;
   const canvas = document.createElement("canvas"); canvas.className = "drawing-pad-ink";
-  canvas.setAttribute("aria-label", "Draw with a mouse or pen; pan with Hand or a right mouse drag");
+  canvas.setAttribute("aria-label", t(locale, "sheet.canvasAriaLabel"));
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
   paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport); container.append(root);
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
   let disposed = false, preparing = !state.draft, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
   let panDrag: { x: number; y: number; pan: SessionSheet["pan"]; rightButton: boolean } | undefined;
-  let preparation: AbortController | undefined, failure: string | undefined;
+  let preparation: AbortController | undefined, failureDetail: string | undefined;
+  const failureText = () => failureDetail === undefined ? undefined : t(locale, "sheet.prepareFailed", { detail: failureDetail });
   // The first call fixes the context attributes. Keep this canvas CPU-backed:
   // an accelerated canvas made pan and erase frame times worse in device tests.
   let ink: CanvasRenderingContext2D | undefined;
   const inkContext = () => {
     ink ??= canvas.getContext("2d", { willReadFrequently: true }) ?? undefined;
-    if (!ink) throw new Error("Could not create the drawing canvas.");
+    if (!ink) throw new Error(t(locale, "error.canvasCreate"));
     return ink;
   };
   let view: { width: number; height: number; pixelRatio: number; origin: { x: number; y: number } } | undefined;
@@ -54,17 +58,18 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     pixelsWide: number; pixelsHigh: number; visible: readonly Stroke[] } | undefined;
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
-  const toolButton = (label: string, onClick: () => void, icon?: string) => {
-    const target = document.createElement("span"); target.dataset.tool = label; toolbar.append(target);
+  const toolButton = (toolKey: string, labelKey: TranslationKey, onClick: () => void, icon?: string) => {
+    const label = t(locale, labelKey);
+    const target = document.createElement("span"); target.dataset.tool = toolKey; toolbar.append(target);
     const handle = ctx.ui.mountButton(target, { label, title: label, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
-    buttons.push(handle); return handle;
+    buttons.push(handle); return { handle, labelKey };
   };
-  const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
-  const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
-  const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
+  const pen = toolButton("Pen", "tool.pen", () => sheets.setTool(state, "pen"), PEN);
+  const eraser = toolButton("Eraser", "tool.eraser", () => sheets.setTool(state, "eraser"), ERASER);
+  const hand = toolButton("Hand", "tool.hand", () => sheets.setTool(state, "hand"), HAND);
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
-  const editable = () => !disposed && !signal.aborted && !preparing && !failure && !!state.draft && pointerId === undefined;
+  const editable = () => !disposed && !signal.aborted && !preparing && failureDetail === undefined && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
     if (!editable()) return false;
     const focused = document.activeElement;
@@ -79,27 +84,32 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   // Undo disables itself once the history is empty and Clear right after a
   // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
   const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
-  const undo = toolButton("Undo", refocus(undoHistory, () => !canUndo()), UNDO);
-  const clear = toolButton("Clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
+  const undo = toolButton("Undo", "tool.undo", refocus(undoHistory, () => !canUndo()), UNDO);
+  const clear = toolButton("Clear", "tool.clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
-  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
+  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">) => {
     const last = sent.get(handle);
-    if (last && last.variant === props.variant && last.disabled === props.disabled) return;
+    if (last && last.variant === props.variant && last.disabled === props.disabled && last.label === props.label && last.title === props.title) return;
     sent.set(handle, { ...last, ...props }); handle.update(props);
   };
   const renderChrome = () => {
     if (disposed) return;
     const draft = state.draft;
-    toolbar.setAttribute("aria-label", `Drawing tools. ${state.tool === "pen" ? "Pen" : state.tool === "eraser" ? "Eraser" : "Hand"} selected.`);
-    setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: preparing || !!failure });
-    setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: preparing || !!failure });
-    setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
-    setButton(undo, { disabled: !canUndo() });
-    setButton(clear, { disabled: !canClear() });
+    const failure = failureText();
+    const activeToolLabel = t(locale, state.tool === "pen" ? "tool.pen" : state.tool === "eraser" ? "tool.eraser" : "tool.hand");
+    viewport.setAttribute("aria-label", t(locale, "sheet.ariaLabel"));
+    background.alt = t(locale, "sheet.referenceAlt");
+    canvas.setAttribute("aria-label", t(locale, "sheet.canvasAriaLabel"));
+    toolbar.setAttribute("aria-label", t(locale, "sheet.toolsAriaLabel", { tool: activeToolLabel }));
+    setButton(pen.handle, { label: t(locale, pen.labelKey), title: t(locale, pen.labelKey), variant: state.tool === "pen" ? "secondary" : "outline", disabled: preparing || !!failure });
+    setButton(eraser.handle, { label: t(locale, eraser.labelKey), title: t(locale, eraser.labelKey), variant: state.tool === "eraser" ? "secondary" : "outline", disabled: preparing || !!failure });
+    setButton(hand.handle, { label: t(locale, hand.labelKey), title: t(locale, hand.labelKey), variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
+    setButton(undo.handle, { label: t(locale, undo.labelKey), title: t(locale, undo.labelKey), disabled: !canUndo() });
+    setButton(clear.handle, { label: t(locale, clear.labelKey), title: t(locale, clear.labelKey), disabled: !canClear() });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
     status.hidden = !preparing && !failure;
     status.setAttribute("role", failure ? "alert" : "status");
-    status.textContent = failure ?? (preparing ? "Preparing drawing sheet…" : "");
+    status.textContent = failure ?? (preparing ? t(locale, "sheet.preparing") : "");
     paper.hidden = !draft || preparing || !!failure;
   };
   const layout = (): boolean => {
@@ -211,7 +221,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const down = (event: PointerEvent) => {
     const rightButton = event.pointerType === "mouse" && event.button === 2;
-    if (preparing || failure || !state.draft || pointerId !== undefined || event.pointerType === "touch" ||
+    if (preparing || failureDetail !== undefined || !state.draft || pointerId !== undefined || event.pointerType === "touch" ||
       (event.pointerType !== "pen" && event.button !== 0 && !rightButton)) return;
     event.preventDefault(); viewport.focus({ preventScroll: true });
     // Snapshot each button before locking the gesture: after Clear, Undo is
@@ -226,7 +236,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     else renderChrome();
   };
   const move = (event: PointerEvent) => {
-    if (preparing || failure || !state.draft || pointerId !== event.pointerId) return;
+    if (preparing || failureDetail !== undefined || !state.draft || pointerId !== event.pointerId) return;
     if (panDrag) {
       // Releasing Right while another mouse button is held emits pointermove,
       // not pointerup. End this gesture before any unheld movement can pan.
@@ -303,19 +313,19 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         captureSignal.throwIfAborted();
         if (!visible()) return;
         const width = viewport.clientWidth, height = viewport.clientHeight;
-        const content = referenceFor(input);
+        const content = referenceFor(input, locale);
         let slots: HTMLElement[] = [];
         if (content) {
           reference = document.createElement("div"); reference.className = "drawing-pad-reference";
           // Match the native question-content width independently of the viewport.
           reference.setAttribute("aria-hidden", "true");
           root.append(reference);
-          referenceMount = mountReference(reference, ctx, content, captureSignal); slots = referenceMount.slots;
+          referenceMount = mountReference(reference, ctx, content, captureSignal, locale); slots = referenceMount.slots;
         }
         let palette: string, sheet: Awaited<ReturnType<typeof captureBackground>>;
         do {
           palette = appPalette().key;
-          sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, captureSignal);
+          sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, captureSignal, undefined, locale);
         } while (palette !== appPalette().key);
         if (!visible() || captureSignal.aborted) return;
         preparing = false; visibility.disconnect();
@@ -323,7 +333,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       } catch (error) {
         if (!captureSignal.aborted && visible()) {
           preparing = false; visibility.disconnect();
-          failure = `Could not prepare the drawing background. ${error instanceof Error ? error.message : ""} Close and reopen Draw to try again.`;
+          failureDetail = error instanceof Error ? error.message : "";
           render();
         }
       } finally {
@@ -333,11 +343,16 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     })();
   }
   const unsubscribe = sheets.onChange(changed);
+  const unsubscribeLocale = onLocaleChange(i18nHost, next => {
+    if (disposed || next === locale) return;
+    locale = next;
+    renderChrome();
+  });
   const resize = new ResizeObserver(() => { render(); prepareVisibleSheet(); }); resize.observe(viewport);
   const dispose = () => {
     if (disposed) return;
     disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
-    unsubscribe(); resize.disconnect(); visibility.disconnect();
+    unsubscribe(); unsubscribeLocale(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
   };
