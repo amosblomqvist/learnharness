@@ -391,6 +391,7 @@ export function activate(ctx) {
 	assert.equal(outlineBounds.lines.length, 60);
 	assert.equal(outlineBounds.lines[0], outlineBounds.lines[1], 'a long question with inline math stays on one line');
 	console.log('Long Session Structure scrolls within its own panel');
+	assert.equal(await page.$eval('[data-session-find-transcript]', col => col.textContent.includes('Synthetic lesson')), false, 'the initial learner row is not mounted');
 	await click('[data-session-structure] [aria-label="You: Synthetic lesson"]');
 	const arrival = '.lh-source-highlight';
 	await visible(arrival);

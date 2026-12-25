@@ -34,6 +34,8 @@ interface DemoTranscriptRow {
 	message: LhViewMessage;
 	/** Only a genuine current transcript row can back entry actions. */
 	index?: number;
+	/** A running demo keeps this render anchor even across a history-window boundary. */
+	replayAnchor?: true;
 }
 
 /** A short-lived render anchor for running demos only. The session's projected
@@ -75,7 +77,7 @@ export function useDemoTranscriptRows(messages: readonly LhViewMessage[], replay
 				}
 			}
 			const slot = at ?? ordinary.length;
-			const row = held.get(message.id) ?? { message };
+			const row: DemoTranscriptRow = { ...held.get(message.id) ?? { message }, replayAnchor: true };
 			const group = inserts.get(slot);
 			if (group) group.push(row);
 			else inserts.set(slot, [row]);

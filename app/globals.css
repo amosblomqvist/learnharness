@@ -1422,6 +1422,16 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	content-visibility: auto;
 }
 
+/* Keep native anchoring off during manual compensation, and measure only
+   the newly mounted prefix before returning it to its normal layout. */
+[data-history-prepend="anchor"] {
+	overflow-anchor: none;
+}
+
+[data-older-transcript-row][data-history-prepend="measure"] {
+	content-visibility: visible;
+}
+
 /* A short entry's bottom-aligned trigger or a dock-only action may overhang
    its row. Let those controls paint without losing their hit box. */
 .lh-transcript-assistant[data-older-transcript-row]:has(.lh-transcript-action-rail:is([data-at-anchor], [data-bleed])) {
