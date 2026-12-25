@@ -206,17 +206,21 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
 	const anchor = state.anchor;
+	const observedDock = anchor.kind === "composer" ? dockAnchor : undefined;
+	const targetRef = useRef({ anchor, composer, dockAnchor });
+	targetRef.current = { anchor, composer, dockAnchor };
 	const observeAnchor = useCallback((box: HTMLElement) => ({
 		// The main column moves when a right tab opens/resizes; the dock can reflow on its own.
 		area: box.parentElement?.firstElementChild,
-		dock: anchor.kind === "composer" ? dockAnchor?.() : null,
-	}), [anchor.kind, dockAnchor]);
+		dock: observedDock?.(),
+	}), [observedDock]);
 	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
 		const content = box.firstElementChild as HTMLElement | null;
 		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
-	}, [anchor, composer, dockAnchor]);
+		const { anchor: currentAnchor, composer: currentComposer, dockAnchor: currentDockAnchor } = targetRef.current;
+		return placeSideThread({ ...anchorPlacement(currentAnchor, currentComposer, currentDockAnchor), viewport, contentHeight: natural + 26 });
+	}, []);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
 		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
 		onPlaced={() => {

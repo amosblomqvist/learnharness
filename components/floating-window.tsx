@@ -30,14 +30,14 @@ export function floatingViewport(win: Window, avoidWindowControls: boolean): Flo
 }
 
 const RESIZE_HANDLES: { edge: FloatingResizeEdge; className: string }[] = [
-	{ edge: "n", className: "inset-x-3 top-0 h-2 cursor-ns-resize" },
-	{ edge: "s", className: "inset-x-3 bottom-0 h-2 cursor-ns-resize" },
-	{ edge: "w", className: "inset-y-3 left-0 w-2 cursor-ew-resize" },
-	{ edge: "e", className: "inset-y-3 right-0 w-2 cursor-ew-resize" },
-	{ edge: "nw", className: "left-0 top-0 size-3 cursor-nwse-resize" },
-	{ edge: "ne", className: "right-0 top-0 size-3 cursor-nesw-resize" },
-	{ edge: "sw", className: "bottom-0 left-0 size-3 cursor-nesw-resize" },
-	{ edge: "se", className: "bottom-0 right-0 size-3 cursor-nwse-resize" },
+	{ edge: "n", className: "inset-x-1.5 -top-1.5 h-2 cursor-ns-resize" },
+	{ edge: "s", className: "inset-x-1.5 -bottom-1.5 h-2 cursor-ns-resize" },
+	{ edge: "w", className: "inset-y-1.5 -left-1.5 w-2 cursor-ew-resize" },
+	{ edge: "e", className: "inset-y-1.5 -right-1.5 w-2 cursor-ew-resize" },
+	{ edge: "nw", className: "-left-1.5 -top-1.5 size-3 cursor-nwse-resize" },
+	{ edge: "ne", className: "-right-1.5 -top-1.5 size-3 cursor-nesw-resize" },
+	{ edge: "sw", className: "-bottom-1.5 -left-1.5 size-3 cursor-nesw-resize" },
+	{ edge: "se", className: "-bottom-1.5 -right-1.5 size-3 cursor-nwse-resize" },
 ];
 
 type StartDrag = (event: ReactPointerEvent<HTMLElement>) => void;
@@ -63,15 +63,19 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	children(startDrag: StartDrag): ReactNode;
 }) {
 	const [placement, setPlacement] = useState<FloatingPlacement | null>(null);
+	const placementRef = useRef(placement); placementRef.current = placement;
 	const [frame, setFrame] = useState<FloatingFrame | null>(initialFrame ?? null);
 	const frameRef = useRef(frame); frameRef.current = frame;
 	const placedCallback = useRef(onPlaced); placedCallback.current = onPlaced;
 	const followAnchor = !!observeAnchor && frame === null && !docked;
 	const measurePlacement = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
 		const next = place(box, viewport);
+		const previous = placementRef.current;
 		const { left, width, top, bottom, height } = next.style;
-		setPlacement(previous => previous?.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
-			&& previous.style.top === top && previous.style.bottom === bottom && previous.style.height === height ? previous : next);
+		if (previous && previous.maxHeight === next.maxHeight && previous.style.left === left && previous.style.width === width
+			&& previous.style.top === top && previous.style.bottom === bottom && previous.style.height === height) return;
+		placementRef.current = next;
+		setPlacement(next);
 	}, [place]);
 	// A parent commit can move a visible anchor without any resize or scroll event.
 	useLayoutEffect(() => {
@@ -122,15 +126,37 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	const dragCleanup = useRef<() => void>(undefined);
 	useLayoutEffect(() => () => dragCleanup.current?.(), [docked]);
 	const track = (event: ReactPointerEvent<HTMLElement>, onMove: (event: PointerEvent) => void, commit: () => void) => {
+		if (event.isPrimary === false) return;
 		dragCleanup.current?.();
 		const handle = event.currentTarget, pointer = event.pointerId;
-		handle.setPointerCapture(pointer);
-		const move = (event: PointerEvent) => { if (event.pointerId === pointer) onMove(event); };
-		const end = (event: PointerEvent) => { if (event.pointerId === pointer) { cleanup(); commit(); } };
-		const cleanup = () => {
+		try {
+			handle.setPointerCapture?.(pointer);
+		} catch {
+			/* pointer capture unavailable */
+		}
+		let cleaned = false;
+		const cleanup = (releaseCapture = true) => {
+			if (cleaned) return;
+			cleaned = true;
 			handle.removeEventListener("pointermove", move); handle.removeEventListener("pointerup", end);
 			handle.removeEventListener("pointercancel", end); handle.removeEventListener("lostpointercapture", end);
-			dragCleanup.current = undefined;
+			if (releaseCapture) {
+				try {
+					if (typeof handle.hasPointerCapture !== "function" || handle.hasPointerCapture(pointer)) {
+						handle.releasePointerCapture?.(pointer);
+					}
+				} catch {
+					/* pointer capture already released */
+				}
+			}
+			if (dragCleanup.current === cleanup) dragCleanup.current = undefined;
+		};
+		const move = (moveEvent: PointerEvent) => { if (moveEvent.pointerId === pointer) onMove(moveEvent); };
+		const end = (endEvent: Event) => {
+			const endPointerId = (endEvent as Partial<PointerEvent>).pointerId;
+			if (typeof endPointerId === "number" && endPointerId !== pointer) return;
+			cleanup(endEvent.type !== "lostpointercapture");
+			commit();
 		};
 		dragCleanup.current = cleanup;
 		handle.addEventListener("pointermove", move); handle.addEventListener("pointerup", end);
@@ -138,7 +164,7 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	};
 	const start = (event: ReactPointerEvent<HTMLElement>, edge?: FloatingResizeEdge) => {
 		const box = boxRef.current, win = box?.ownerDocument.defaultView;
-		if (event.button !== 0 || !box || !win || (!edge && (event.target as Element).closest("button"))) return;
+		if (event.isPrimary === false || event.button !== 0 || !box || !win || (!edge && (event.target as Element).closest("button"))) return;
 		event.preventDefault();
 		const rect = box.getBoundingClientRect();
 		const current = frameRef.current ?? { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
@@ -156,8 +182,8 @@ export function FloatingWindow({ boxRef, title, place, observeAnchor, onPlaced, 
 	const style: React.CSSProperties = frame ? { left: frame.x, top: frame.y, width: frame.width, height: frame.height }
 		: placement ? { ...placement.style, maxHeight: placement.maxHeight } : { left: 0, top: 0, visibility: "hidden" };
 	return <div ref={boxRef} role={docked ? "region" : "dialog"} aria-label={title} data-testid={testId} tabIndex={-1}
-		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col overflow-hidden outline-none",
-			docked ? "relative flex-1" : "rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]", className)}>
+		style={docked ? undefined : { position: "fixed", zIndex, ...style }} className={cn("lh-no-drag flex min-h-0 flex-col outline-none",
+			docked ? "relative flex-1 overflow-hidden" : "overflow-visible rounded-xl border bg-background/50 p-3 text-sm shadow-xl backdrop-blur-[18px]", className)}>
 		{children(start)}
 		{!docked && RESIZE_HANDLES.map(({ edge, className }) => <div key={edge} aria-hidden="true" data-floating-resize={edge}
 			data-testid={resizeTestPrefix && (edge === "s" ? resizeTestPrefix : `${resizeTestPrefix}-${edge}`)} className={`absolute touch-none ${className}`}

@@ -143,9 +143,9 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		const clear = () => replaceState(null);
 		const eligible = () => activeTranscript(viewport, pageTarget, controller);
 		const update = (pointer: SelectionActionPoint | null) => {
-			if (!eligible()) { clear(); return; }
+			if (!eligible()) { clear(); return false; }
 			const capture = visibleCapture(viewport);
-			if (!capture) { clear(); return; }
+			if (!capture) { clear(); return false; }
 			const viewportRect = viewport.getBoundingClientRect();
 			const lines = Array.from(capture.range.getClientRects());
 			const onText = pointer !== null && lines.some((line) => pointer.x >= line.left - 8 && pointer.x <= line.right + 8 && pointer.y >= line.top - 8 && pointer.y <= line.bottom + 8);
@@ -153,9 +153,10 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				bounds: viewportRect, selectionRect: lines.at(-1) ?? capture.range.getBoundingClientRect(), pointer: onText ? pointer : null,
 				viewport: { width: view.innerWidth, height: view.innerHeight },
 			}) });
+			return true;
 		};
 		const observer = observeSelectionActions({ element: viewport, getActionElement: () => toolbarRef.current,
-			restoreAfterScroll: true, onSelection: update, onDismiss: clear });
+			restoreAfterScroll: true, onSelection: update, onDismiss: clear, onKeyDown: event => keys(event) });
 		observerRef.current = observer;
 		const invalidate = () => { observer.cancel(); clear(); };
 		const unsubscribe = controller?.subscribe(() => { if (!eligible()) invalidate(); });
@@ -190,11 +191,10 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 			openerRef.current = doc.activeElement instanceof view.HTMLElement ? doc.activeElement : null;
 			first.focus({ preventScroll: true });
 		};
-		doc.addEventListener("keydown", keys, true);
 		doc.addEventListener("selectionchange", observer.selectionChanged);
 		return () => {
 			unsubscribe?.(); boundary.signal.removeEventListener("abort", invalidate);
-			doc.removeEventListener("keydown", keys, true); doc.removeEventListener("selectionchange", observer.selectionChanged);
+			doc.removeEventListener("selectionchange", observer.selectionChanged);
 			observer.dispose(); observerRef.current = null; stateRef.current = null; openerRef.current = null;
 		};
 	}, [viewport, pageTarget, controller]);
@@ -216,8 +216,8 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		observerRef.current?.cancel(); replaceState(null);
 	};
 	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label="Selection actions" data-testid="selection-toolbar"
-		className="fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
-		style={{ left: current.position.x, top: current.position.y }}
+		className="fixed flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
+		style={{ left: current.position.x, top: current.position.y, zIndex: 70 }}
 		onKeyDown={event => {
 			if (event.key === "Escape") {
 				if (event.nativeEvent.isComposing || event.defaultPrevented || controller?.getEventOwner(event) || !activeTranscript(viewport, pageTarget, controller)) return;
