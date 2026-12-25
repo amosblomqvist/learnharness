@@ -1213,3 +1213,88 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
 });
+
+test('export-anki-tsv preserves stable GUIDs across cue/deck renames, filters explicit cueIds regardless of learningCueId, selects active deck and guards empty exports', async t => {
+  const h = harness(t, graph('p1', 'p2'));
+  const [task] = await h.start(['p1', 'p2']);
+  await h.complete(task, result(cards('p1', 'Q1', 'Q2'), cards('p2', 'Q3')));
+  const initialState = h.state();
+  const d1 = initialState.decks[0];
+  const p1 = initialState.propositions.find(p => p.id === 'p1');
+  const [c1, c2] = p1.cues;
+
+  // Create a second deck and add p1 to both d1 and d2, plus an empty deck d3.
+  await h.call('create-deck', { name: 'Exam "A"' });
+  await h.call('create-deck', { name: '!!!' });
+  const afterDecks = h.state();
+  const d2 = afterDecks.decks.find(d => d.name === 'Exam "A"');
+  const d3 = afterDecks.decks.find(d => d.name === '!!!');
+  await h.call('set-memberships', { propositionId: 'p1', deckIds: [d1.id, d2.id] });
+
+  // Pin c1 as active learningCueId on p1 by rating a review "Again" (1).
+  const next = await h.call('next-review', { cueIds: [c1.id] });
+  await h.call('reveal-review', { ticketId: next.ticket.id });
+  await h.call('rate-review', { ticketId: next.ticket.id, rating: 1, requestId: randomUUID() });
+  const pinned = h.state().propositions.find(p => p.id === 'p1');
+  assert.equal(pinned.learningCueId, c1.id);
+  assert.equal(pinned.schedule.state, 1);
+
+  // Explicit scope.cueIds=[c2.id] MUST export ONLY c2 even while c1 is active learningCueId.
+  const onlyC2 = await h.call('export-anki-tsv', { cueIds: [c2.id] });
+  assert.equal(onlyC2.cardCount, 1);
+  assert.equal(onlyC2.deckCount, 1);
+  const onlyC2Lines = onlyC2.tsv.trimEnd().split('\n');
+  assert.deepEqual(onlyC2Lines.slice(0, 5), [
+    '#separator:tab',
+    '#html:true',
+    '#guid column:1',
+    '#deck column:4',
+    '#tags column:5',
+  ]);
+  assert.equal(onlyC2Lines.length, 6);
+  const onlyC2Cols = onlyC2Lines[5].split('\t');
+  assert.equal(onlyC2Cols[0], `lh-${c2.id}`);
+  assert.equal(onlyC2Cols[1], 'Q2');
+
+  // Multi-deck per-deck export on d2 uses d2 as #deck (RFC-4180 quoted) and d1 as deck:<slug> tag, with deduplicated cue IDs.
+  const d2Export = await h.call('export-anki-tsv', { deckIds: [d2.id] });
+  assert.equal(d2Export.cardCount, 2);
+  assert.equal(d2Export.deckCount, 1);
+  assert.equal(d2Export.filename, 'learnharness-exam_a.tsv');
+  const d2Rows = d2Export.tsv.trimEnd().split('\n').slice(5).map(line => line.split('\t'));
+  assert.deepEqual(d2Rows.map(r => r[0]), [`lh-${c1.id}`, `lh-${c2.id}`]);
+  for (const r of d2Rows) {
+    assert.equal(r[3], '"Exam ""A"""');
+    assert.equal(r[4], 'learnharness deck:source_lesson');
+  }
+
+  // Rename cue c2 and deck d2 -> GUID remains lh-${c2.id}!
+  const beforeRename = h.state().propositions.find(p => p.id === 'p1');
+  await h.call('save-cue', { propositionId: 'p1', cueId: c2.id, question: 'Q2 edited $x < y$', answer: 'A2 edited', version: beforeRename.version });
+  await h.call('save-deck', { id: d2.id, name: 'Renamed Deck' });
+  const afterRename = await h.call('export-anki-tsv', { deckIds: [d2.id] });
+  const renamedRows = afterRename.tsv.trimEnd().split('\n').slice(5).map(line => line.split('\t'));
+  assert.deepEqual(renamedRows.map(r => r[0]), [`lh-${c1.id}`, `lh-${c2.id}`]);
+  assert.equal(renamedRows[1][1], 'Q2 edited \\(x &lt; y\\)');
+  assert.equal(renamedRows[1][3], 'Renamed Deck');
+  assert.equal(afterRename.filename, 'learnharness-renamed_deck.tsv');
+
+  // Full export deduplicates shared cues (3 unique cues total) and uses multi-deck fallback filename when >1 deck exported.
+  await h.call('set-memberships', { propositionId: 'p2', deckIds: [d3.id] });
+  const punctDeckExport = await h.call('export-anki-tsv', { deckIds: [d3.id] });
+  assert.equal(punctDeckExport.filename, 'learnharness-deck.tsv');
+  const allExport = await h.call('export-anki-tsv', {});
+  assert.equal(allExport.cardCount, 3);
+  assert.equal(allExport.deckCount, 2);
+  assert.equal(allExport.filename, 'learnharness-flashcards.tsv');
+  const allGuids = allExport.tsv.trimEnd().split('\n').slice(5).map(line => line.split('\t')[0]);
+  assert.equal(new Set(allGuids).size, 3);
+
+  // 0-card guard: empty cueIds, empty deck, and archived-only propositions fail cleanly.
+  await h.call('create-deck', { name: 'Empty' });
+  const emptyDeck = h.state().decks.find(d => d.name === 'Empty');
+  await assert.rejects(h.call('export-anki-tsv', { deckIds: [emptyDeck.id] }), /No cards to export\./);
+  await assert.rejects(h.call('export-anki-tsv', { cueIds: [] }), /No cards to export\./);
+  h.graph = graph();
+  await assert.rejects(h.call('export-anki-tsv', {}), /No cards to export\./);
+});

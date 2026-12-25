@@ -23,6 +23,26 @@ function lifetime(...parents) {
   controller.signal.addEventListener('abort', () => { for (const parent of parents) parent.removeEventListener('abort', abort); }, { once: true });
   return controller;
 }
+function downloadTsv(tsv, filename, signal) {
+  if (signal.aborted) return;
+  const url = URL.createObjectURL(new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' }));
+  let revoked = false, timer = null;
+  const revoke = () => {
+    if (revoked) return;
+    revoked = true;
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    signal.removeEventListener('abort', revoke);
+    URL.revokeObjectURL(url);
+  };
+  timer = setTimeout(revoke, 1000);
+  signal.addEventListener('abort', revoke, { once: true });
+  const link = el('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  try { link.click(); } finally { link.remove(); }
+}
 function parseSteps(text) {
   const parts = text.trim().split(/[\s,]+/).filter(Boolean);
   if (!parts.length) throw new Error('Enter at least one learning step.');
@@ -260,24 +280,31 @@ export function activate(ctx) {
     selectionSummary.append(selectionCount); selectionActions.append(scopeActions, selectionSummary);
     let selection = { cueIds: [], propositionIds: [], count: 0 }, tree, hasPracticeCards = false;
     const currentScope = () => selection.count ? { cueIds: [...selection.cueIds], propositionIds: [...selection.propositionIds] } : {};
+    const exportAnki = async scope => {
+      const result = await ctx.call('export-anki-tsv', scope);
+      if (signal.aborted) return;
+      downloadTsv(result.tsv, result.filename, signal);
+    };
     const reviewAction = button(scopeActions, 'Review all', () => review.open(currentScope()), signal);
     const practiceAction = button(scopeActions, 'Practice all', () => practice(currentScope()), signal, { disabled: true });
     const deleteSlot = el('span', 'fc-delete-selected');
     const deleteAction = button(deleteSlot, 'Delete selected', () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: 'Delete selected' });
     const clearSelection = button(selectionSummary, 'Clear', () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
+    deckToolbar.append(searchLabel);
+    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
+    const exportAction = button(deckToolbar, 'Export Anki (.tsv)', guarded(() => exportAnki(currentScope())), signal, { disabled: true });
     const updateSelection = () => {
       const selected = selection.count > 0;
       selectionCount.textContent = `${selection.count} selected`;
       reviewAction.update({ label: selected ? 'Review selected' : 'Review all', disabled: selected && !selection.cueIds.length });
       practiceAction.update({ label: selected ? 'Practice selected' : 'Practice all', disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
+      exportAction.update({ disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
       const blocked = !!activeBatch(snapshot?.batch);
       deleteAction.update({ disabled: !selected || blocked, title: blocked ? deletionBlocked : 'Delete selected' });
       if (selected) scopeActions.append(deleteSlot); else deleteSlot.remove();
       clearSelection.update({ disabled: !selected });
     };
     updateSelection();
-    deckToolbar.append(searchLabel);
-    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
     root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
@@ -287,7 +314,8 @@ export function activate(ctx) {
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),
       onCreateCard: deck => createCard(deck, null, signal, created => revealCreatedCard(created, deck.id)),
       onCreateCue: (p, deck) => createCard(deck, p, signal, created => revealCreatedCard(created, deck.id)),
-      onDeckSettings: deck => editDeck(deck, signal), onMemberships: p => memberships(p, snapshot, signal),
+      onDeckSettings: deck => editDeck(deck, signal), onExportDeck: deck => exportAnki({ deckIds: [deck.id] }),
+      onMemberships: p => memberships(p, snapshot, signal),
       onReorder: input => mutate('reorder', input, signal), onRename: (id, name) => mutate('save-deck', { id, name }, signal),
       onSelection: value => { selection = value; updateSelection(); }, onError: showError,
     });
