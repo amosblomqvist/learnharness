@@ -60,7 +60,7 @@ import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, nativeInputCause, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -418,6 +418,7 @@ export async function handleChatInput(
 	let preparedSideIds = new Set<string>();
 	const admitSideContext = () => { for (const id of preparedSideIds) admittedSideIds.add(id); };
 	const lifecycle: SubscriptionDispatchLifecycle = {
+		get attempt() { return requestCycle?.attempt; },
 		captured: (scope) => requestCycle?.captured(scope),
 		beforeDispatch: (scope) => { requestCycle?.beforeDispatch(scope); admitSideContext(); },
 		noDispatch: (kind) => requestCycle?.noDispatch(kind),
@@ -804,7 +805,18 @@ export async function handleChatInput(
 		return agentMessages.slice(0, boundary).filter(message => (message as { role: string }).role !== "system").length;
 	};
 	const requiredBatch = nativeAcp ? nativeAnswerBatch(record.messages, input, appends) : undefined;
+	const answer = teaching && record.tree?.nodes.length && record.kind !== "practice" && !nativeAcp && input.type === "answer" && appends.length === 1 ? appends[0] : undefined;
+	const newerInput = answer?.role === "toolResult" && (answer.toolName === "quiz" || answer.toolName === "explain") &&
+		input.type === "answer" && input.answer.kind === answer.toolName && nativeInputCause(answer, record.messages) === "learner"
+		? new AbortController() : undefined;
+	const optionalLessonAllowed = () => {
+		if (!connectionBackgroundAllowed(conversation.provider)) return false;
+		const current = stores.chatStore.getChat(chatId);
+		return !!current && current.createdAt === capturedSession.createdAt &&
+			JSON.stringify(resolveConversationSpec(current.settings, effectiveSettings().models.strong)) === capturedConversation;
+	};
 	const agentOpts: AgentBuildOptions = {
+		lessonAnswer: answer && newerInput ? { id: answer.id, newer: newerInput.signal, allowed: optionalLessonAllowed } : undefined,
 		pluginContributions,
 		engine,
 		callPurpose,
@@ -967,7 +979,7 @@ export async function handleChatInput(
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
 		registerLiveAgent(chatId, constructed, !automaticTurn,
-			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined);
+			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined, newerInput);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
 		// JSONL event stream with the record's turns; no-op unless
 		// LH_PROVIDER_EVENTS=1.

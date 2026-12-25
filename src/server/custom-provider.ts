@@ -37,6 +37,14 @@ export function installCustomProviderSource(readAuth = customAuthState): void {
 	let fingerprint: string | undefined;
 	configureProviderSource({
 		isCustom: (id) => id === CUSTOM_PROVIDER.id,
+		lessonFollowUpKey(baseUrl, modelId) {
+			const cp = readSettings()?.customProvider;
+			if (!customProviderUsable(cp) || cp.baseUrl !== baseUrl || cp.authMode !== "apiKey" ||
+				!(cp.models ?? []).some(model => model.id === modelId)) return;
+			const auth = readAuth(true, cp);
+			if (!auth.key || !customKeyAuthorized(cp, auth)) return;
+			return { key: auth.key, revision: JSON.stringify([cp, auth.source]) };
+		},
 		sync(models) {
 			const cp = readSettings()?.customProvider;
 			// Validate the durable nonce/URL/mode before resolving ANY credential.

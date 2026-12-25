@@ -1,4 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import { silentFollowUp } from "../../agent/lesson-follow-up.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -233,7 +234,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	// the role wholesale is exact; revisit if prompt-updates ever land.
 	const settleWith = () => {
 		try {
-			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system");
+			const settled_ = [...agent.state.messages].filter((m) => (m as { role?: string }).role !== "system" && !silentFollowUp(m));
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
 			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
 		} catch (err) {
@@ -249,6 +250,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 
 	const handle = (event: AgentEvent) => {
 		if (settled) return;
+		if ((event.type === "message_start" || event.type === "message_end" || event.type === "turn_end") && silentFollowUp(event.message)) return;
+		if (event.type === "agent_end") event = { ...event, messages: event.messages.filter(m => !silentFollowUp(m)) };
 		// THE LACAN FIX: ids uniquify HERE, before any view — the one seam
 		// every consumer downstream shares. No uniquifier → verbatim.
 		const mapped = uniquifier ? uniquifier.event(event) : event;
