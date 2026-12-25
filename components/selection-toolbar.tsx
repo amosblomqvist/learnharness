@@ -14,6 +14,7 @@ import {
 	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
 	type RectLike, type SelectionActionPoint,
 } from "./selection-actions";
+import { useI18n } from "@/components/i18n-provider";
 
 /** Resolve availability once per action per render. Native and plugin entries
  * share rendering; their adapters own synchronous admission on a fresh capture. */
@@ -113,6 +114,7 @@ function selectionKeyOrigin(event: KeyboardEvent, viewport: HTMLElement, toolbar
 
 /** The floating toolbar over a tutor-text selection inside `viewport`. */
 export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: HTMLElement | null; pageTarget: PluginSurfaceTarget | undefined; actions: readonly SelectionAction[] }) {
+	const { t } = useI18n();
 	const controller = useOptionalInteractionLayers();
 	const [state, setState] = useState<ToolbarState | null>(null);
 	const stateRef = useRef<ToolbarState | null>(null);
@@ -215,7 +217,7 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 		if (live && sameSelection(selected, live)) doc.defaultView!.getSelection()?.removeAllRanges();
 		observerRef.current?.cancel(); replaceState(null);
 	};
-	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label="Selection actions" data-testid="selection-toolbar"
+	return createPortal(<div ref={toolbarRef} role="toolbar" aria-label={t("side.selectionActions")} data-testid="selection-toolbar"
 		className="fixed z-50 flex max-h-[calc(100vh-1rem)] max-w-[calc(100vw-1rem)] flex-wrap gap-1 overflow-y-auto"
 		style={{ left: current.position.x, top: current.position.y }}
 		onKeyDown={event => {

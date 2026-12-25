@@ -39,6 +39,8 @@ import { PluginIdentityIcon } from "@/components/plugin-icon";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
 	CURRENT_SETTINGS_VERSION,
+	isAppLocale,
+	isLearningLanguage,
 	resolveExpandByDefault,
 	type AppearanceSettings,
 	type CompactionSettings,
@@ -91,6 +93,7 @@ interface SettingsWriteOrder {
 	issued: number;
 	acknowledged: number;
 	disclosureSave?: Promise<void>;
+	generalSave?: Promise<void>;
 	record?: UserSettings;
 	fileAccessError?: string | null;
 	pendingWrites: number;
@@ -169,12 +172,13 @@ function SettingsDialog({
 	/** The keys-section row to unfold (see DialogContext above). */
 	initialRow: string | null;
 }) {
+	const { t } = useI18n();
 	// Keep the original visual frame and plain dim backdrop. The shared
 	// untransformed boundary also contains this modal's portaled menus.
 	return <SettingsDialogBody onClose={onClose} initialSection={initialSection}
 		initialRow={initialRow} navigationRequest={navigationRequest}
 		renderFrame={frame => <HostDialog open layerId={layerId} ownerId={null}
-			onClose={onClose} frame={frame} aria-label="Settings"
+			onClose={onClose} frame={frame} aria-label={t("settings.title")}
 			backdropProps={{
 				className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80",
 				"data-testid": "settings-backdrop",
@@ -201,7 +205,7 @@ export function SettingsDialogBody({
 	initialRow?: string | null;
 }) {
 	const { onAppearanceChange } = useAppearance();
-	const { t } = useI18n();
+	const { t, syncGeneral } = useI18n();
 	const inheritedWriteOrder = useContext(WriteOrderContext);
 	const standaloneWriteOrder = useRef(newWriteOrder());
 	const writeOrder = inheritedWriteOrder ?? standaloneWriteOrder;
@@ -297,6 +301,7 @@ export function SettingsDialogBody({
 			if (unchanged && loaded) {
 				authority.record = loaded;
 				authority.fileAccessError = fileAccessError;
+				if (loaded.general) syncGeneral(loaded.general);
 			}
 			setRecord(unchanged ? loaded : authority.record ?? loaded);
 			setFileAccessError(unchanged ? fileAccessError : authority.fileAccessError ?? null);
@@ -310,7 +315,7 @@ export function SettingsDialogBody({
 			)
 			.catch(() => applyLoaded(null));
 		return () => { alive = false; };
-	}, [writeOrder]);
+	}, [writeOrder, syncGeneral]);
 
 	/** ONE writer for the whole dialog: PUT the whole section, keep the
 	 *  record mirror in sync, surface route errors inline (a 400 is a
@@ -345,7 +350,7 @@ export function SettingsDialogBody({
 				const stored = reply?.settings;
 				if (!stored || typeof stored !== "object" || Array.isArray(stored) || stored.version !== 1 ||
 					!stored[section] || typeof stored[section] !== "object" || Array.isArray(stored[section])) {
-					if (ticket === writeOrder.current.issued) setError(`${section}: Could not confirm saved settings. Your input has been kept.`);
+					if (ticket === writeOrder.current.issued) setError(t("settings.confirmSaveError", { section }));
 					return false;
 				}
 				if (ticket >= writeOrder.current.acknowledged) {
@@ -356,6 +361,7 @@ export function SettingsDialogBody({
 					// Every accepted response is a full canonical record, including
 					// appearance saved by an earlier, still-pending section request.
 					onAppearanceChange(stored.appearance);
+					if (stored.general) syncGeneral(stored.general);
 				}
 				notifySettingsSaved(section);
 				return confirms?.(stored) ?? true;
@@ -366,8 +372,16 @@ export function SettingsDialogBody({
 				authority.pendingWrites--;
 			}
 		},
-		[onAppearanceChange, writeOrder],
+		[onAppearanceChange, syncGeneral, t, writeOrder],
 	);
+
+	function updateGeneral(patch: Partial<NonNullable<UserSettings["general"]>>) {
+		const authority = writeOrder.current;
+		const save = async () => {
+			await write("general", { ...authority.record?.general, ...patch });
+		};
+		authority.generalSave = (authority.generalSave ?? Promise.resolve()).then(save);
+	}
 
 	async function deletePromptOverride(path: string, remove: () => Promise<boolean>) {
 		const authority = writeOrder.current;
@@ -425,7 +439,7 @@ export function SettingsDialogBody({
 					>
 						<button
 					type="button"
-					aria-label={`${t("common.close")} ${t("settings.title").toLowerCase()}`}
+					aria-label={t("settings.closeAria", { close: t("common.close"), title: t("settings.title").toLowerCase() })}
 					data-testid="settings-close"
 					className="ml-auto size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					onClick={onClose}
@@ -447,7 +461,7 @@ export function SettingsDialogBody({
 				{/* Left nav — mono labels and theme-inherited decorative icons,
 					    active = bg-accent. */}
 				<nav
-					aria-label="Settings sections"
+					aria-label={t("settings.sectionsAria")}
 					data-testid="settings-nav"
 					className="flex min-h-0 w-48 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border p-2"
 				>
@@ -496,14 +510,14 @@ export function SettingsDialogBody({
 					)}
 					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
 						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
-							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
+							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">{t("settings.loadingPlugins")}</p>
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Loading settings…
+							{t("settings.loadingSettings")}
 						</p>
 					) : record === null ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
-							Settings could not be loaded — refresh to retry.
+							{t("errors.settingsLoad")}
 						</p>
 					) : (
 						<div>
@@ -514,11 +528,13 @@ export function SettingsDialogBody({
 								>
 									<UpdateSettings
 										autoUpdate={record.general?.autoUpdate ?? true}
-										onAutoUpdateChange={(on) =>
-											void write("general", { ...record.general, autoUpdate: on })
-										}
+										onAutoUpdateChange={(on) => updateGeneral({ autoUpdate: on })}
 									/>
-									<LanguageSettings />
+									<LanguageSettings
+										locale={isAppLocale(record.general?.locale) ? record.general.locale : undefined}
+										learningLanguage={isLearningLanguage(record.general?.learningLanguage) ? record.general.learningLanguage : undefined}
+										onSaveGeneral={updateGeneral}
+									/>
 								</SettingsSection>
 							)}
 							{active === "keys" && (

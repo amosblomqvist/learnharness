@@ -16,7 +16,6 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
@@ -254,7 +253,7 @@ export function Home({
 							)
 						)}
 					/>
-					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{t("home.openingFailure")}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer
 							inputRef={topicInputRef}

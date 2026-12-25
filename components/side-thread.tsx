@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
-import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, translate, type AppLocale, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
@@ -16,13 +16,14 @@ import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./us
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useRightPanelChrome } from "./right-panel";
+import { useI18n } from "@/components/i18n-provider";
 
 /** Ask always opens the selected teaching segment's ONE conversation. Cite
  * is an independent action that inserts a chip into the main/thinking field. */
-export function createSideQuestionActions({ open }: { open: (args: SideThreadOpenArgs) => void }): SelectionAction[] {
+export function createSideQuestionActions({ open, locale = "en" }: { open: (args: SideThreadOpenArgs) => void; locale?: AppLocale }): SelectionAction[] {
 	return [nativeSelectionAction({
-		id: "side-ask", name: "Ask", ariaLabel: "Ask a side question about this selection", icon: MessageCircleQuestion, visible: () => true,
-		disabledLabel: (capture) => capture.selector.text.length > SIDE_QUOTE_MAX_CHARS ? "Shorten selection" : null,
+		id: "side-ask", name: translate(locale, "side.ask"), ariaLabel: translate(locale, "side.askAria"), icon: MessageCircleQuestion, visible: () => true,
+		disabledLabel: (capture) => capture.selector.text.length > SIDE_QUOTE_MAX_CHARS ? translate(locale, "side.shortenSelection") : null,
 		onSelect: (capture) => {
 			const { text, start, end, prefix, suffix } = capture.selector;
 			open({ anchor: { kind: "range", range: capture.range.cloneRange() }, passage: {
@@ -32,8 +33,8 @@ export function createSideQuestionActions({ open }: { open: (args: SideThreadOpe
 		},
 	})];
 }
-export function sideThreadPlaceholder(state: SideThreadState): string {
-	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
+export function sideThreadPlaceholder(state: SideThreadState, locale: AppLocale = "en"): string {
+	return state.pendingPassage ? translate(locale, "side.placeholderPassage") : state.messages.length ? translate(locale, "side.placeholderFollowUp") : translate(locale, "side.placeholderDefault");
 }
 export interface SideThreadHandlers {
 	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void> };
@@ -48,23 +49,25 @@ export interface SideThreadHandlers {
 	onCurrentStep?: () => void;
 }
 function Passage({ text, chatId, sourceMessageId, selector, citation: savedCitation }: { text: string; chatId?: string; sourceMessageId?: string; selector?: Omit<TextSelector, "text">; citation?: TutorCitation }) {
+	const { t } = useI18n();
 	const actions = useContext(CitationActionsContext);
 	const quote = <blockquote className="line-clamp-3 border-l-2 border-border pl-2 text-xs italic text-muted-foreground">{text}</blockquote>;
 	if (!actions?.openSource || (!savedCitation && (!chatId || !sourceMessageId))) return quote;
 	const citation: TutorCitation = savedCitation ?? { version: 1, chatId: chatId!, messageId: sourceMessageId!, text,
 		...(selector ?? { start: 0, end: text.length, prefix: "", suffix: "" }) };
-	return <button type="button" data-testid="side-passage-link" aria-label="Show the quoted tutor text" title="Show in the lesson"
+	return <button type="button" data-testid="side-passage-link" aria-label={t("side.showQuoted")} title={t("side.showInLesson")}
 		className="cursor-pointer rounded-sm text-left hover:bg-accent/50" onClick={(event) => actions.openSource!(citation, event.currentTarget)}>{quote}</button>;
 }
 
 /** Sample locally: microphone frames must not rerender the chat/composer. */
 function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
+	const { t } = useI18n();
 	const [level, setLevel] = useState(0);
 	useEffect(() => {
 		const timer = setInterval(() => setLevel(rmsToMeter(levelRef?.current ?? 0)), 60);
 		return () => clearInterval(timer);
 	}, [levelRef]);
-	return <span data-testid="side-input-meter" role="meter" aria-label="Microphone input level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}
+	return <span data-testid="side-input-meter" role="meter" aria-label={t("side.micLevel")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(level * 100)}
 		className="flex h-4 items-center gap-px text-error">
 		{[0.6, 1, 0.6].map((scale, index) => <span key={index} aria-hidden="true" className="w-0.5 rounded-full bg-current transition-[height] duration-75 motion-reduce:transition-none" style={{ height: 2 + 12 * scale * level }} />)}
 	</span>;
@@ -75,6 +78,7 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
 } & SideThreadHandlers) {
+	const { t, locale } = useI18n();
 	const controller = useOptionalInteractionLayers();
 	const panelChrome = useRightPanelChrome();
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
@@ -121,40 +125,40 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					event.stopPropagation();
 				}
 			}}>
-			{!panelChrome && <FloatingWindowHeader title="Side question" testId="side-thread-header" startDrag={onDragStart}
+			{!panelChrome && <FloatingWindowHeader title={t("side.title")} testId="side-thread-header" startDrag={onDragStart}
 				icon={<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-				actions={<FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
-					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat} />}
-				close={onClose} closeLabel="Close side conversation" />}
+				actions={<FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? t("panel.dockSideConversation") : t("panel.floatSideConversation")}
+					title={state.mode === "popover" ? t("panel.pinToSide") : t("panel.unpinToFloat")} onClick={state.mode === "popover" ? onExpand : onFloat} />}
+				close={onClose} closeLabel={t("panel.closeSideConversation")} />}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
 				{state.messages.map((message) => (
 					<div key={message.id} data-testid={message.role === "user" ? "side-learner-message" : "side-helper-message"} className={message.role === "user" ? "ml-auto flex w-fit max-w-[70%] flex-col gap-1.5 rounded-xl bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]" : "flex flex-col gap-1.5 text-sm"}>
 						{message.quotes?.map((quote, index) => <Passage key={index} text={quote} citation={collectCitations(message.quoteCitations?.[index] ?? "")[0]?.citation} />)}
 						{message.role === "user" ? <p className="whitespace-pre-wrap font-medium">{message.text}</p> : <MessageResponse>{message.text}</MessageResponse>}
-						{message.stopped && <span className="font-ui text-xs text-muted-foreground">Stopped</span>}
+						{message.stopped && <span className="font-ui text-xs text-muted-foreground">{t("side.stopped")}</span>}
 						{message.error && <span role="alert" className="text-xs text-destructive">{isAntigravitySideContinuationUnavailable(message.error)
-							? "This answer could not be linked to a reusable Antigravity session."
+							? t("side.antigravityUnavailable")
 							: message.error}</span>}
 					</div>
 				))}
 				{state.answering && <div data-testid="side-streaming-answer" className="text-sm">
-					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label="Answering" />}
+					{state.streamText ? <MessageResponse streaming>{state.streamText}</MessageResponse> : <BrailleSpinner label={t("side.answering")} />}
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
 				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
-					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>Retry answer</button>
+					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>{t("side.retryAnswer")}</button>
 				)}
 			</div>
 			<div className="flex flex-col gap-1.5 font-prose">
 				{onCurrentStep && <button type="button" data-testid="side-current-step" className="flex items-center gap-1.5 self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={onCurrentStep}>
-					Go to current step <ArrowRight aria-hidden="true" className="size-3.5" />
+					{t("side.goToCurrentStep")} <ArrowRight aria-hidden="true" className="size-3.5" />
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
 				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
-					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
-						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state)} onChange={(event) => changeDraft(event.target.value)}
+					<Textarea ref={inputRef} aria-label={t("side.title")} data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
+						value={question} maxLength={SIDE_QUESTION_MAX_CHARS} placeholder={sideThreadPlaceholder(state, locale)} onChange={(event) => changeDraft(event.target.value)}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing || !isInteractionScopeEligible(inputRef.current, controller)) return;
 							if (event.key === "Enter" && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); event.stopPropagation(); void submit(); }
@@ -163,14 +167,14 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					{dictation && <div className="absolute right-1 bottom-1 flex h-7 items-center gap-1">
 						{dictation.phase === "recording" && <SideInputMeter levelRef={dictation.levelRef} />}
 						<button type="button" data-testid="side-dictation-toggle"
-						aria-label={dictation.active ? "Stop side dictation" : "Start side dictation"} aria-pressed={dictation.active}
-						title={dictation.error ?? (dictation.active ? "Stop side dictation" : "Dictate side question")}
+						aria-label={dictation.active ? t("side.stopDictation") : t("side.startDictation")} aria-pressed={dictation.active}
+						title={dictation.error ?? (dictation.active ? t("side.stopDictation") : t("side.dictateQuestion"))}
 						disabled={dictation.blocked || dictation.phase === "stopping"} onClick={event => { if (isInteractionScopeEligible(event.currentTarget, controller)) dictation.toggle(); }}
 						className={`flex size-7 items-center justify-center rounded-md transition-colors disabled:opacity-40 ${dictation.active ? "bg-error/15 text-error" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
 						<Mic aria-hidden="true" className="size-3.5" />
 					</button></div>}
 					</div>
-					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
+					<button type="button" aria-label={state.answering ? t("side.stopAnswer") : t("side.sendQuestion")}
 						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
 						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
@@ -203,6 +207,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
 	onInitialFrame?: (frame: FloatingFrame) => void; onFrameCommit?: (frame: FloatingFrame) => void;
 } & SideThreadHandlers) {
+	const { t } = useI18n();
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
 	const anchor = state.anchor;
@@ -217,7 +222,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
 		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
 	}, [anchor, composer, dockAnchor]);
-	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
+	return <FloatingWindow boxRef={boxRef} title={t("side.title")} testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
 		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
 		onPlaced={() => {
 			const box = boxRef.current;
@@ -232,5 +237,6 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 	</FloatingWindow>;
 }
 export function SideThreadPanel({ children }: { children: ReactNode }) {
-	return <aside aria-label="Side question" data-testid="side-thread-panel" className="flex min-h-0 min-w-0 flex-1 flex-col p-3">{children}</aside>;
+	const { t } = useI18n();
+	return <aside aria-label={t("side.title")} data-testid="side-thread-panel" className="flex min-h-0 min-w-0 flex-1 flex-col p-3">{children}</aside>;
 }

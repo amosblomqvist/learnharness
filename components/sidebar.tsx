@@ -94,6 +94,8 @@ declare global {
 			/** Native chrome follows the active theme (theme wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
+			/** Tell the desktop shell the active interface locale so menus stay in sync. */
+			setLocale?: (locale: "en" | "ru") => void;
 			/** The zoom truth (owner round 7): subscribes to "lh:zoom" pushes; returns unsubscribe. */
 			onZoom?: (cb: (factor: number) => void) => () => void;
 			getZoom?: () => Promise<number>;
@@ -274,8 +276,9 @@ export function SidebarToggle() {
  * absence of a signal, by design.
  */
 function SessionStatus({ busy }: { busy: boolean }) {
+	const { t } = useI18n();
 	if (!busy) return null;
-	return <BrailleSpinner />;
+	return <BrailleSpinner label={t("common.working")} />;
 }
 
 /** Compact "how long ago": "just now", "5m ago", "3h ago", "2d ago",
@@ -343,6 +346,7 @@ export function SessionRow({
 	/** Right-click opens the context menu (wave 6: Rename / Delete). */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
+	const { t } = useI18n();
 	return (
 		<button
 			type="button"
@@ -367,7 +371,7 @@ export function SessionRow({
 			    was left of the name; right-aligned keeps the titles flush with
 			    the teaching rows and reads cleaner. */}
 			{(chat.kind ?? "teach") === "practice" && (
-				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
+				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label={t("sidebar.practiceSession")} />
 			)}
 		</button>
 	);
@@ -378,6 +382,7 @@ export function SessionRow({
  *  "replace", the header rename's rule), Enter/blur commits, Esc discards.
  *  The row retains the list's density mid-edit. */
 export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
+	const { t, locale } = useI18n();
 	const [draft, setDraft] = useState(chat.title);
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
@@ -417,11 +422,11 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 							onCancel();
 						}
 					}}
-					aria-label="Rename session"
+					aria-label={t("sidebar.renameSession")}
 					data-testid="session-rename-input"
 					className={cn("w-full min-w-0 truncate border-0 border-b border-border bg-transparent px-0 text-foreground outline-none", compact ? sidebarNameFont(true) : "lh-input")}
 				/>
-				{!compact && <span className="block truncate text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
+				{!compact && <span className="block truncate text-xs text-muted-foreground">{sessionMeta(chat, locale)}</span>}
 			</span>
 		</div>
 	);
@@ -759,8 +764,8 @@ function SessionsSidebar() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify(scope),
 			})
-				.then(async (res) => { if (!res.ok) reportFolderFailure(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Could not delete the folder (${res.status}).`); })
-				.catch(() => reportFolderFailure("Could not delete the folder — network error."));
+				.then(async (res) => { if (!res.ok) reportFolderFailure(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t("sidebar.folderDeleteFailed", { status: res.status })); })
+				.catch(() => reportFolderFailure(t("sidebar.folderDeleteNetworkError")));
 			return;
 		}
 		const copy = folderDeleteCopy({
@@ -768,7 +773,7 @@ function SessionsSidebar() {
 			subfolders: scope.folderIds.length - 1,
 			notes: scope.noteIds.length,
 			parentName: folder.parentId === null ? null : organization.folders.find((f) => f.id === folder.parentId)?.name ?? null,
-		});
+		}, locale);
 		setDeletingFolder({ id, name: folder.name, copy, scope });
 	};
 
@@ -900,7 +905,7 @@ function SessionsSidebar() {
 					>
 						<PlusIcon className="size-3 shrink-0" />
 						<span className="min-w-0 truncate">{t("sidebar.teaching")}</span>
-						<span className="sr-only">create a new teaching session</span>
+						<span className="sr-only">{t("sidebar.createTeachingSr")}</span>
 					</button>
 					<button
 						type="button"
@@ -911,7 +916,7 @@ function SessionsSidebar() {
 					>
 						<DumbbellIcon className="size-3 shrink-0" />
 						<span className="min-w-0 truncate">{t("home.practice")}</span>
-						<span className="sr-only">create a new practice session</span>
+						<span className="sr-only">{t("sidebar.createPracticeSr")}</span>
 					</button>
 				</PluginSidebarActions>
 
@@ -1022,7 +1027,7 @@ function SessionsSidebar() {
 				{folderFailure && (
 					<div role="alert" data-testid="sidebar-folder-error" className="mx-3 mt-2 flex items-start gap-2 text-xs text-error">
 						<span className="min-w-0 flex-1">{folderFailure}</span>
-						<button type="button" onClick={clearFolderFailure} className="shrink-0 text-muted-foreground hover:text-foreground">Dismiss</button>
+						<button type="button" onClick={clearFolderFailure} className="shrink-0 text-muted-foreground hover:text-foreground">{t("common.dismiss")}</button>
 					</div>
 				)}
 
@@ -1050,7 +1055,7 @@ function SessionsSidebar() {
 					)}
 					{/* Empty space below the list: drop here to move out of all folders. */}
 					{organization && (
-						<div data-testid="sidebar-root-drop" aria-label="Move outside folders" data-drop-active={folderDrop.dropTarget === null}
+						<div data-testid="sidebar-root-drop" aria-label={t("sidebar.moveOutsideFolders")} data-drop-active={folderDrop.dropTarget === null}
 							className={cn("min-h-16 flex-1 transition-colors", folderDrop.dropTarget === null && "bg-accent/30")}
 							{...folderDrop.dropProps(null)} />
 					)}
@@ -1107,7 +1112,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							Rename
+							{t("common.rename")}
 						</button>
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
@@ -1129,7 +1134,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							Export as Markdown…
+							{t("sidebar.exportMarkdown")}
 						</button>
 						<button
 							type="button"
@@ -1141,7 +1146,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Delete…
+							{t("sidebar.deleteEllipsis")}
 						</button>
 						{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
 							<>
@@ -1168,7 +1173,7 @@ function SessionsSidebar() {
 							onClick={() => { setRenamingFolderId(ctxFolderId); setCtxFolderId(null); }}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							Rename
+							{t("common.rename")}
 						</button>
 						<button
 							type="button"
@@ -1182,7 +1187,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							New subfolder
+							{t("sidebar.newSubfolder")}
 						</button>
 						<button
 							type="button"
@@ -1190,7 +1195,7 @@ function SessionsSidebar() {
 							onClick={() => deleteFolder(ctxFolderId)}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Delete
+							{t("common.delete")}
 						</button>
 					</MenuShell>
 				)}

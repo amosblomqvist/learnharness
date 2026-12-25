@@ -6,6 +6,7 @@ import { PassiveMarkdown } from "@/components/passive-markdown";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome, type OpeningLease } from "@/components/interaction-layers";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/components/i18n-provider";
 
 export interface StartupMessageOffer {
 	message: { id: string; title: string; publishedAt: string; bodyMarkdown: string };
@@ -17,6 +18,7 @@ export function StartupMessageBody({ markdown }: { markdown: string }) {
 }
 
 export function StartupMessage() {
+	const { t } = useI18n();
 	const controller = useInteractionLayers();
 	const headingId = useId();
 	const layerId = `startup-message:${headingId}`;
@@ -86,14 +88,14 @@ export function StartupMessage() {
 		frame={<div className="mx-4 flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-md border border-border bg-card text-card-foreground shadow-xl" />}>
 		<header className="flex min-h-15 shrink-0 items-center gap-3 border-b border-border px-5 py-3">
 			<h2 id={headingId} className="min-w-0 break-words font-title text-2xl tracking-tight">{open.message.title}</h2>
-			<Button type="button" aria-label="Close announcement" variant="ghost" size="icon-xs"
+			<Button type="button" aria-label={t("startup.closeAria")} variant="ghost" size="icon-xs"
 				className="ml-auto size-7 rounded-sm text-muted-foreground hover:text-foreground" onClick={dismiss}>
 				<XIcon aria-hidden="true" className="size-3.5" />
 			</Button>
 		</header>
 		<div className="min-h-0 overflow-y-auto break-words p-5"><StartupMessageBody markdown={open.message.bodyMarkdown} /></div>
 		<footer className="flex shrink-0 justify-end border-t border-border px-5 py-3">
-			<Button type="button" variant="outline" size="sm" className="font-ui" onClick={dismiss}>Close</Button>
+			<Button type="button" variant="outline" size="sm" className="font-ui" onClick={dismiss}>{t("common.close")}</Button>
 		</footer>
 	</HostDialog>;
 }

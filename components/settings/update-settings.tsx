@@ -45,13 +45,13 @@ export function useUpdateState() {
 	return { state, failed };
 }
 
-export function updateStatusText(state: UpdateState | null): string | null {
+export function updateStatusText(state: UpdateState | null, t?: ReturnType<typeof useI18n>["t"]): string | null {
 	switch (state?.status) {
-		case "checking": return "Checking for updates…";
-		case "downloading": return state.version ? `Downloading version ${state.version}…` : "Downloading an update…";
-		case "up-to-date": return "No newer version was found at the last check.";
-		case "downloaded": return `${state.version ? `Version ${state.version}` : "An update"} is ready. It will install when you quit the app.`;
-		case "error": return UPDATE_ERROR;
+		case "checking": return t ? t("updates.checking") : "Checking for updates…";
+		case "downloading": return state.version ? (t ? t("updates.downloadingVersion", { version: state.version }) : `Downloading version ${state.version}…`) : (t ? t("updates.download") : "Downloading an update…");
+		case "up-to-date": return t ? t("updates.upToDate") : "No newer version was found at the last check.";
+		case "downloaded": return state.version ? (t ? t("updates.readyVersion", { version: state.version }) : `Version ${state.version} is ready. It will install when you quit the app.`) : (t ? t("updates.readyGeneric") : "An update is ready. It will install when you quit the app.");
+		case "error": return t ? t("updates.error") : UPDATE_ERROR;
 		default: return null;
 	}
 }
@@ -75,8 +75,8 @@ export function UpdateSettings({
 	useEffect(() => setCheckFailed(false), [state]);
 	const active = state !== null && state.status !== "disabled";
 	const busy = state?.status === "checking" || state?.status === "downloading";
-	const status = state?.status === "downloaded" ? updateStatusText(state)
-		: failed || checkFailed ? UPDATE_ERROR : updateStatusText(state);
+	const status = state?.status === "downloaded" ? updateStatusText(state, t)
+		: failed || checkFailed ? t("updates.error") : updateStatusText(state, t);
 	const releaseNotes = version && homepage ? `${homepage}/releases/tag/v${version}` : null;
 	const check = () => {
 		setCheckFailed(false);
@@ -91,7 +91,7 @@ export function UpdateSettings({
 				hint={
 					<>
 						{status && <span className="block" role="status" data-testid="update-status">{status}</span>}
-						{active && <span className="block">{MANUAL_UPDATE_HINT}</span>}
+						{active && <span className="block">{t("updates.manualHint")}</span>}
 						{releaseNotes && <a href={releaseNotes} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:text-foreground hover:underline" data-testid="release-notes">{t("updates.releaseNotes")}</a>}
 					</>
 				}
@@ -100,14 +100,14 @@ export function UpdateSettings({
 						<Button type="button" size="xs" className="cursor-pointer" data-testid="update-restart" onClick={() => window.lh?.installUpdate?.()}>{t("updates.restart")}</Button>
 				) : (
 					<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" data-testid="update-check" disabled={busy} aria-busy={busy} onClick={check}>
-						{busy && <BrailleSpinner label={state.status === "downloading" ? "Downloading update" : "Checking for updates"} />}
+						{busy && <BrailleSpinner label={state.status === "downloading" ? t("updates.spinnerDownloading") : t("updates.spinnerChecking")} />}
 						{t("updates.check")}
 					</Button>
 				))}
 			</SettingsRow>
 			{active && (
-				<SettingsRow label={t("settings.autoUpdates")} hint={t("updates.autoHint")} testid="row-auto-update">
-					<Toggle checked={autoUpdate} label="auto update" onChange={onAutoUpdateChange} />
+				<SettingsRow label={t("settings.autoUpdates")} hint={t("updates.autoHintFull")} testid="row-auto-update">
+					<Toggle checked={autoUpdate} label={t("updates.autoToggleLabel")} testid="toggle-auto-update" onChange={onAutoUpdateChange} />
 				</SettingsRow>
 			)}
 		</>

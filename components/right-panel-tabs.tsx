@@ -7,14 +7,16 @@ import { MenuShell } from "./menu-shell";
 import { useInteractionLayers } from "./interaction-layers";
 import { rootRem } from "./question-layout";
 import { fitRightPanelTabs, NATIVE_SIDE_PANEL, type RightPanelEntry, type RightPanelState } from "./right-panel-state";
+import { useI18n } from "@/components/i18n-provider";
 
-const labelForClose = (entry: RightPanelEntry) => entry.id === NATIVE_SIDE_PANEL ? "Close side conversation" : `Close ${entry.title}`;
 interface Layout { available: number; rem: number; natural: number[] }
 const initialLayout: Layout = { available: Infinity, rem: 16, natural: [] };
 
 /** The active tab never overflows. Other entries retain their original order
  * and mounted content; the More menu is just another way to select one. */
 export function RightPanelTabs({ state, entries, active }: { state: RightPanelState; entries: readonly RightPanelEntry[]; active: string | null }) {
+	const { t } = useI18n();
+	const labelForClose = (entry: RightPanelEntry) => entry.id === NATIVE_SIDE_PANEL ? t("panel.closeSideConversation") : t("panel.closeTab", { title: entry.title });
 	const interaction = useInteractionLayers();
 	const strip = useRef<HTMLDivElement>(null);
 	const probes = useRef<HTMLDivElement>(null);
@@ -79,7 +81,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max">
 			{entries.map(entry => <span key={entry.id} className="whitespace-nowrap px-2 pr-8 text-xs">{entry.title}</span>)}
 		</div>
-		<div role="tablist" aria-label="Right panel tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-clip">
+		<div role="tablist" aria-label={t("panel.tabs")} className="flex min-w-0 flex-1 items-center gap-1 overflow-clip">
 			{entries.map((entry, index) => {
 				const selected = active === entry.id, reserve = selected || fit.reserveInactive;
 				return <div key={entry.id} role="presentation" hidden={!fit.visible.has(entry.id)} data-right-panel-tab-slot={entry.id}
@@ -99,18 +101,18 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 							if (next < 0) return;
 							event.preventDefault(); event.stopPropagation(); state.select(entries[next]!.id, true);
 						}}><span className="min-w-0 truncate">{entry.title}</span></button>
-					<button type="button" aria-label={labelForClose(entry)} title="Close" data-right-panel-tab-close={entry.id}
+					<button type="button" aria-label={labelForClose(entry)} title={t("common.close")} data-right-panel-tab-close={entry.id}
 						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
 						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button>
 				</div>;
 			})}
 		</div>
 		{fit.hidden.length > 0 && <>
-			<Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label="More right panel tabs" title="More right panel tabs"
+			<Button ref={more} type="button" size="icon" variant="ghost" data-right-panel-more="" aria-label={t("panel.moreTabs")} title={t("panel.moreTabs")}
 				aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><EllipsisIcon className="size-4" aria-hidden="true" /></Button>
 			{menuOpen && <MenuShell anchorRef={more} preferredSide="down" align="right" testid="right-panel-more-menu" menuClass="lh-no-drag w-64 rounded-xl border border-border bg-popover p-1 shadow-lg"
 				onClose={reason => { setMenuOpen(false); if (reason === "escape") more.current?.focus(); return "closed"; }}>
-				<div role="menu" aria-label="More right panel tabs">
+				<div role="menu" aria-label={t("panel.moreTabs")}>
 					{entries.filter(entry => !fit.visible.has(entry.id)).map(entry => <button key={entry.id} type="button" role="menuitem" title={entry.title}
 						className="flex w-full min-w-0 items-center rounded-md px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						onClick={() => { setMenuOpen(false); state.select(entry.id, true); }}><span className="min-w-0 truncate">{entry.title}</span></button>)}

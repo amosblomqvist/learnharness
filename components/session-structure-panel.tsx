@@ -13,8 +13,8 @@ import { ARROW_HEAD } from "./plan-block";
 import type { PanelIntent } from "./right-panel-layout";
 import { overviewPlanVisitTarget, sessionOverview, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
+import { useI18n } from "@/components/i18n-provider";
 
-const title = "Session structure";
 const structureIntent: PanelIntent = { id: ["native-structure"] };
 const noSubscribe = () => () => {};
 const notShown = () => false;
@@ -22,6 +22,7 @@ const notShown = () => false;
 /** Use the session's remembered layout for the tab, not for its content
  * or filters. Returning to a session restores it without stealing focus. */
 export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined) {
+	const { t } = useI18n();
 	const id = useId();
 	const boundary = findSurfaceBoundary(target);
 	const panel = boundary?.rightPanel;
@@ -63,7 +64,7 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 		slot.append(entry);
 		mount.current = { root: entry, detach };
 		current.signal.addEventListener("abort", expire, { once: true });
-		const panelEntry = { id, title, root: entry, opener, focusContent: () => focusFirstControl(entry, true), close: () => {
+		const panelEntry = { id, title: t("structure.title"), root: entry, opener, focusContent: () => focusFirstControl(entry, true), close: () => {
 			if (intent) livePanel.forgetIntent(intent.id);
 			detach(true);
 		} };
@@ -75,7 +76,7 @@ export function useSessionStructurePanel(target: PluginSurfaceTarget | undefined
 			focusWhenPainted(entry, opener, fromShortcut);
 		}
 		return true;
-	}, [id, target]);
+	}, [id, target, t]);
 	useLayoutEffect(() => {
 		const panel = findSurfaceBoundary(target)?.rightPanel;
 		const restore = () => attach(null);
@@ -100,10 +101,21 @@ function focusFirstControl(entry: HTMLElement, scroll: boolean): boolean {
 	return !!first && entry.ownerDocument.activeElement === first;
 }
 
-const phaseLabel: Record<Phase3, string> = { probe: "Probing", plan: "Planning", teach: "Teaching" };
-const options = [["headings", "Headings"], ["subheadings", "Subheadings"], ["learner", "Your messages"],
-	["prose", "Agent prose"], ["questions", "Questions"], ["demos", "Demos"]] as const;
-export type StructureOptions = Record<typeof options[number][0], boolean>;
+type TranslationKey = Parameters<ReturnType<typeof useI18n>["t"]>[0];
+const phaseLabelKey: Record<Phase3, TranslationKey> = { probe: "structure.probing", plan: "structure.planning", teach: "structure.teaching" };
+const questionStatusKey: Record<OverviewQuestionStatus, TranslationKey> = {
+	correct: "structure.statusCorrect",
+	incorrect: "structure.statusIncorrect",
+	answered: "structure.statusAnswered",
+	dismissed: "structure.statusDismissed",
+	pending: "structure.statusPending",
+	"did not know": "structure.statusDidNotKnow",
+};
+const options: readonly (readonly [keyof StructureOptions, TranslationKey])[] = [
+	["headings", "structure.headings"], ["subheadings", "structure.subheadings"], ["learner", "structure.learner"],
+	["prose", "structure.prose"], ["questions", "structure.questions"], ["demos", "structure.demos"],
+];
+export type StructureOptions = Record<"headings" | "subheadings" | "learner" | "prose" | "questions" | "demos", boolean>;
 const questionIcons: Record<OverviewQuestionStatus, typeof CheckIcon> = {
 	correct: CheckIcon, incorrect: XIcon, answered: MinusIcon, dismissed: MinusIcon, pending: CircleHelpIcon, "did not know": MinusIcon,
 };
@@ -137,15 +149,17 @@ function OutlineRow({ text, markdown, label, icon, className, style, status, lev
 }
 
 function QuestionRow({ child, onJump }: { child: Extract<OverviewChild, { kind: "question" }>; onJump(target: OverviewDestination): void }) {
+	const { t } = useI18n();
 	const Icon = questionIcons[child.status];
-	return <OutlineRow text={child.text} markdown={child.markdown} label={`Question, ${child.status}: ${child.text}`} status={child.status}
+	return <OutlineRow text={child.text} markdown={child.markdown} label={t("structure.questionLabel", { status: t(questionStatusKey[child.status]), text: child.text })} status={child.status}
 		className={cn(QUESTION_TRANSCRIPT_CARD, readingDetail, "rounded-md font-medium")} onClick={() => onJump(child.target)}
 		icon={<Icon aria-hidden="true" className={cn("size-3.5 shrink-0 text-muted-foreground", child.status === "correct" && "text-(--lh-success)", child.status === "incorrect" && "text-(--lh-error)")} />} />;
 }
 
 function LearnerRow({ entry, onJump }: { entry: Extract<OverviewEntry, { kind: "learner" }>; onJump(target: OverviewDestination): void }) {
+	const { t } = useI18n();
 	return <div className={cn(transcriptLearnerSurfaceClass, "text-xs")}>
-		<OutlineRow text={entry.text} label={`You: ${entry.text}`} className={cn(reading, "rounded-none pl-[14px]")} onClick={() => onJump(entry.target)} />
+		<OutlineRow text={entry.text} label={t("structure.youLabel", { text: entry.text })} className={cn(reading, "rounded-none pl-[14px]")} onClick={() => onJump(entry.target)} />
 	</div>;
 }
 
@@ -162,10 +176,10 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 	controls[next]?.focus();
 }
 
-function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: StructureOptions, level: number, onJump: (target: OverviewDestination) => void) {
+function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: StructureOptions, level: number, onJump: (target: OverviewDestination) => void, t: ReturnType<typeof useI18n>["t"]) {
 	return entries.flatMap(entry => {
 		if (entry.kind === "demo") return phase !== "probe" && filters.demos ? [<li key={entry.target.id}>
-			<OutlineRow text={entry.text} label={`Demo: ${entry.text}`} className={cn(QUESTION_TRANSCRIPT_CARD, readingDetail, "rounded-md font-medium")} onClick={() => onJump(entry.target)}
+			<OutlineRow text={entry.text} label={t("structure.demoLabel", { text: entry.text })} className={cn(QUESTION_TRANSCRIPT_CARD, readingDetail, "rounded-md font-medium")} onClick={() => onJump(entry.target)}
 				icon={<FilmIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />} />
 		</li>] : [];
 		if (entry.kind === "learner") return phase !== "probe" && filters.learner ? [<li key={entry.id}><LearnerRow entry={entry} onJump={onJump} /></li>] : [];
@@ -190,9 +204,10 @@ function entryList(entries: readonly OverviewEntry[], phase: Phase3, filters: St
 
 // Match the Plan's rectangular boxes, reading font, and status inks.
 function PlanNodeLabel({ title, status, onClick }: { title: string; status: PlanNodeStatus; onClick?: () => void }) {
+	const { t } = useI18n();
 	const boxClass = cn("lh-structure-plan-box relative block w-fit min-w-24 max-w-full border px-4 py-2 text-center wrap-anywhere", reading,
 		status === "upcoming" ? "bg-card text-muted-foreground/80" : "bg-background/50 text-line-strong", status === "current" && "font-medium");
-	return <h3>{onClick ? <button type="button" data-overview-control="" aria-label={`${title}: Go to this visit`}
+	return <h3>{onClick ? <button type="button" data-overview-control="" aria-label={t("structure.goToVisit", { title })}
 		className={cn(boxClass, "cursor-pointer transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring")}
 		onClick={onClick}>{title}</button> : <span className={boxClass}>{title}</span>}</h3>;
 }
@@ -228,13 +243,14 @@ export const SessionStructureTab = memo(function SessionStructureTab({ visible, 
 export function SessionStructurePanel({ phases, plan = null, planStatus, filters, onFilters, onJump }: StructureControls & {
 	phases: readonly OverviewPhase[]; plan?: PlanTree | null; planStatus?: DerivedPlanStatuses;
 }) {
+	const { t } = useI18n();
 	const opening = filters.learner ? phases.find(section => section.phase === "probe")?.entries.find(entry => entry.kind === "learner") : undefined;
 	const shown = phases.map(({ phase, entries }) => {
-		if (phase !== "teach") return { phase, rows: entryList(entries, phase, filters, 3, onJump) };
+		if (phase !== "teach") return { phase, rows: entryList(entries, phase, filters, 3, onJump, t) };
 		const runs = overviewPlanRuns(entries, plan);
 		const currentRun = runs.findLastIndex(run => run.node?.id === planStatus?.current);
 		return { phase, rows: runs.flatMap(({ node, entries: runEntries, arrowToNext }, index) => {
-			const rows = entryList(runEntries, phase, filters, node ? 4 : 3, onJump);
+			const rows = entryList(runEntries, phase, filters, node ? 4 : 3, onJump, t);
 			if (!node) return rows;
 			const status = planStatus ? derivedNodeStatus(planStatus, node.id) : "visited";
 			const first = runEntries[0]!;
@@ -250,21 +266,21 @@ export function SessionStructurePanel({ phases, plan = null, planStatus, filters
 		}) };
 	});
 	const empty = !opening && shown.every(phase => !phase.rows.length);
-	return <nav aria-label={title} className="flex min-h-0 flex-1 flex-col font-ui" onKeyDown={moveFocus} data-session-structure="">
+	return <nav aria-label={t("structure.title")} className="flex min-h-0 flex-1 flex-col font-ui" onKeyDown={moveFocus} data-session-structure="">
 		{/* Positioned content must stay inside the scroller's containing block. */}
 		<OverlayScrollArea className="relative px-3 py-3">
-			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">No entries to show.</p> : <div className="space-y-3">
+			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">{t("structure.empty")}</p> : <div className="space-y-3">
 				{opening && <LearnerRow entry={opening} onJump={onJump} />}
 				{shown.map(({ phase, rows }) => <section className="space-y-3" key={phase}>
-					<h2 className="flex items-center gap-2 px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground after:flex-1 after:border-t after:border-dotted after:border-border">{phaseLabel[phase]}</h2>
+					<h2 className="flex items-center gap-2 px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground after:flex-1 after:border-t after:border-dotted after:border-border">{t(phaseLabelKey[phase])}</h2>
 					{rows.length > 0 && <ol className={phase === "teach" ? undefined : "space-y-1"}>{rows}</ol>}
 				</section>)}
 			</div>}
 		</OverlayScrollArea>
-		<div role="group" aria-label="Show in session structure" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-3 py-2">
-			{options.map(([key, label]) => <button key={key} type="button" data-overview-control="" aria-pressed={filters[key]}
+		<div role="group" aria-label={t("structure.filterGroup")} className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-3 py-2">
+			{options.map(([key, labelKey]) => <button key={key} type="button" data-overview-control="" aria-pressed={filters[key]}
 				className={cn("cursor-pointer rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", filters[key] && "bg-accent text-foreground")}
-				onClick={() => onFilters({ ...filters, [key]: !filters[key] })}>{label}</button>)}
+				onClick={() => onFilters({ ...filters, [key]: !filters[key] })}>{t(labelKey)}</button>)}
 		</div>
 	</nav>;
 }

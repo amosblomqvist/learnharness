@@ -42,6 +42,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { chartSize, useChartFont, useSessionMermaid } from "@/components/session-overlay";
 import { Hint } from "@/components/ui/hint";
 import { BUILTIN_MERMAID_LANGUAGE, PluginCodeBlock } from "@/components/plugin-renderers";
+import { useI18n } from "@/components/i18n-provider";
 
 /** Local rendering profile for host-mounted, display-only Markdown. Ordinary
  * transcript rendering (including SSR/static Streamdown) stays interactive. */
@@ -160,6 +161,7 @@ function fencedMarkdown(language: string, meta: string, source: string): string 
  *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
  *  fence is still streaming, a quiet skeleton avoids doomed parses. */
 function MermaidInline({ chart, getSource }: { chart: string; getSource: () => string }) {
+	const { t } = useI18n();
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chartId = useId();
 	const holderRef = useRef<HTMLDivElement>(null);
@@ -203,17 +205,17 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 				dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 			/>
 			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">
-				<CopyCorner getText={getSource} label="Copy diagram source" />
+				<CopyCorner getText={getSource} label={t("md.copyDiagram")} />
 				{overlay && (
 					<Hint
 					// Full-screen overlay copy (tooltip wave) — "session view" was
 					// internal direction-speak for the same thing.
-					label="Open full-screen"
+					label={t("md.openFullscreen")}
 					side="bottom"
 				>
 <button
 						type="button"
-						aria-label="Expand diagram"
+						aria-label={t("md.expandDiagram")}
 						data-testid="md-mermaid-expand"
 												className="flex size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground group-hover/md:opacity-100"
 						onClick={(e) => {
@@ -238,6 +240,7 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
  *  mounts. The container/look is CSS-melted in globals.css
  *  (data-streamdown="code-block"…). */
 export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { passive?: boolean }) {
+	const { t } = useI18n();
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const incomplete = useIsCodeFenceIncomplete();
 	const { children, className, node, passive, ...rest } = props;
@@ -265,7 +268,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	const lineNumbers = !/\bnoLineNumbers\b/.test(meta);
 	const fallback = (
 		<div className="group/md relative" data-testid="md-code">
-			{!displayOnly && !passive && <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label="Copy code" />}
+			{!displayOnly && !passive && <CopyCorner className="absolute top-1.5 right-2 z-10" getText={() => source} label={t("md.copyCode")} />}
 			<CodeBlock
 				code={source}
 				language={language}
@@ -277,7 +280,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 		</div>
 	);
 	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
-		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label="Copy source" />} />;
+		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label={t("md.copySource")} />} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -512,6 +515,7 @@ export function tableNodeToMarkdown(node: HastElement): string {
  *  horizontal-scroller for wide ones, with the corner copy. The copy
  *  serializes the semantic tree, with the library's DOM extractor as fallback. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
+	const { t } = useI18n();
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
 	const ref = useRef<HTMLTableElement>(null);
@@ -525,7 +529,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// cells it hovers over; the scroll container stays under it (the
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
-				label="Copy table"
+				label={t("md.copyTable")}
 				getText={() => markdown ?? (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
 			/>}
 			<div className="overflow-x-auto">
@@ -555,6 +559,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
  *  annotation) in standalone display delimiters. No re-parse.
  *  Every other span passes through untouched. */
 export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
+	const { t } = useI18n();
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, className, node, ...rest } = props;
 	const ref = useRef<HTMLSpanElement>(null);
@@ -576,7 +581,7 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 		<span className="group/md relative block z-0" data-testid="md-math">
 			{!displayOnly && <CopyCorner
 				className="absolute top-0 right-0 z-10"
-				label="Copy equation source"
+				label={t("md.copyEquation")}
 				getText={() => {
 					const tex = ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
 						?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;

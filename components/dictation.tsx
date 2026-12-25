@@ -133,6 +133,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	destination?: "primary" | "explicit";
 	disabled?: boolean;
 }): Dictation {
+	const { t } = useI18n();
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
@@ -203,7 +204,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			appendFailureRef.current = deliveryFailure && failed ? failed : null;
 			if (failed) {
 				if (failed.error instanceof DictationSetupError) setSetupRow("dictation");
-				setError(failed.error instanceof Error ? failed.error.message : "Dictation failed");
+				setError(failed.error instanceof Error ? failed.error.message : t("dictation.failed"));
 			}
 			if (recordingOwner === owner) {
 				recordingOwner = null; recordingTarget = null; setDictationActive(false);
@@ -241,7 +242,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			if (gen !== genRef.current) return;
 			// Salvage the captured audio, but don't implicitly submit or leave
 			// the draft when the final audio frame may not have arrived.
-			if (incomplete) captureFailureRef.current = { error: new Error("Audio capture did not finish. Review the draft before continuing.") };
+			if (incomplete) captureFailureRef.current = { error: new Error(t("dictation.captureIncomplete")) };
 			stopMic();
 			worklet.disconnect();
 			if (workletRef.current === worklet) workletRef.current = null;
@@ -268,7 +269,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		try {
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
-			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
+			if (!config) throw new DictationSetupError(t("dictation.chooseEngine"), "dictation");
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -309,7 +310,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				return;
 			}
 			const message = error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")
-				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
+				? t("dictation.micDenied") : error instanceof Error ? error.message : t("dictation.unavailable");
 			cleanup("", { error: new Error(message) });
 		}
 	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
@@ -365,15 +366,16 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		return () => ro.disconnect();
 	}, [active]);
 	if (!active) {
-		return <Hint label={error ?? t("home.dictate")} action={error ? undefined : "toggle-dictation"} side="top">
+		const errorText = error === DICTATION_ACTIVE_ELSEWHERE ? t("dictation.activeElsewhere") : error;
+		return <Hint label={errorText ?? t("home.dictate")} action={error ? undefined : "toggle-dictation"} side="top">
 			<button type="button" onClick={() => {
 				if (row) { clearError(); openSettings("keys", row); } else toggle();
-			}} disabled={disabled || blocked} aria-label={error ? `${t("dictation.failed")}: ${error}` : t("home.dictate")}
+			}} disabled={disabled || blocked} aria-label={errorText ? `${t("dictation.failed")}: ${errorText}` : t("home.dictate")}
 				data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
 				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
 				<MicIcon aria-hidden className="size-3.5 shrink-0" />
 				<span className="lh-dictate-label max-w-full truncate">
-					<span className={error ? "lh-dictate-error" : undefined}>{error ?? t("home.dictate")}</span>
+					<span className={error ? "lh-dictate-error" : undefined}>{errorText ?? t("home.dictate")}</span>
 					{error && <span className="lh-dictate-retry hidden">{t("home.dictate")}</span>}
 				</span>
 			</button>
@@ -387,7 +389,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 					<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />
 					<SquareIcon aria-hidden className="lh-dictation-stop-square hidden size-3.5" fill="currentColor" />
 				</>}
-				<span className="lh-dictation-stop-label">Stop</span>
+				<span className="lh-dictation-stop-label">{t("dictation.stopShort")}</span>
 			</button>
 		</Hint>
 		<span className="lh-dictation-recording-dot size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
