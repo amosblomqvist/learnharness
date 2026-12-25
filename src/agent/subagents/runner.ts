@@ -1,4 +1,5 @@
 import type { PiEngine } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import type { SearchProvider } from "../../core/search.ts";
 import {
 	accumulateJobUsage,
@@ -28,6 +29,7 @@ import * as path from "node:path";
 import type { ModelRole } from "../../../config.ts";
 import { ROLE_SLOT, modelsNotConfigured, type ModelSlotName, type ProviderKeyMissing } from "../../core/settings.ts";
 import type { ChatStore, JobStore } from "../../core/ports.ts";
+import { isNativeSessionKind } from "../../core/session-kinds.ts";
 import { runDemoBuilder } from "./demo-builder.ts";
 import { runPdfReaderAgent } from "./pdf-reader.ts";
 import { runResearcherAgent } from "./researcher.ts";
@@ -76,14 +78,14 @@ export interface JobRunnerDeps {
 	 * promise tracks durable marker acceptance, but the worker never waits
 	 * on it. Its persisted pending obligation survives process restart.
 	 */
-	deliver: (steer: SteerMessage) => Promise<void>;
+	deliver: (steer: SteerMessage, current?: () => boolean, signal?: AbortSignal) => Promise<void>;
 	/** Settings-resolved engine per role (model slots wave, 2026-09-20):
 	 *  the role-override → slot chain, read FRESH per job (the server
 	 *  wiring passes effectiveSettings-based resolution). Test overrides
 	 *  (below) still win. BYOK (owner, 2026-09-22): the chain may end
 	 *  EMPTY → undefined; runJob then refuses the spawn honestly instead
 	 *  of guessing a model. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	engineFor?: (role: ModelRole, assertDispatch?: () => void, sessionSignal?: AbortSignal) => PiEngine | undefined;
 	/** Optional native catalog refresh before resolving a saved model pin. */
 	prepareEngine?: (role: ModelRole) => Promise<void> | undefined;
 	/** The search seam (search port wave, 2026-09-20): resolves the LIVE
@@ -105,7 +107,7 @@ export interface JobRunner {
 	 *  The tool input rides along from dispatch (the spawn fires mid-stream,
 	 *  before the tool part is persisted). Recovery reads saved job input,
 	 *  with transcript fallback for legacy jobs. Delivery is not awaited. */
-	runJob(jobId: string, input?: JobToolInput): Promise<void>;
+	runJob(jobId: string, input?: JobToolInput, canUseSession?: () => boolean, sessionSignal?: AbortSignal): Promise<void>;
 }
 
 /** One job loop's injected machinery: the kill switch (real abort, 2026-09
@@ -115,6 +117,8 @@ interface LoopContext {
 	/** Fires when abortJob kills the run; abortSignal is passed into every
 	 * model call so the spend stops mid-call, not at the next loop check. */
 	abortSignal: AbortSignal;
+	canPublish(): boolean;
+	finish(result: ResearchResult | DemoResult | VisualResult | PdfResult): Promise<void>;
 	/** The job's chat (debug: raw provider-event recording under
 	 * LH_PROVIDER_EVENTS=1 — forwarded into every subagent run). */
 	chatId?: string;
@@ -138,18 +142,15 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * then writes through the job store so the poll sees progress). */
 	const usageTotals = new Map<string, JobUsage>();
 
-	function makeLoopContext(jobId: string, engine: PiEngine): LoopContext {
+	function makeLoopContext(jobId: string, engine: PiEngine, controller: AbortController, canUseSession?: () => boolean, sessionSignal?: AbortSignal): LoopContext {
 		const chatId = jobStore.getJob(jobId)?.chatId;
 		// Provider-qualified stamp: the engine's actual model — the only
 		// thing that ran (BYOK: no config-pin fallback stamps exist).
 		const model = `${engine.model.provider}:${engine.model.id}`;
-		// Real-kill wiring (2026-09 abort semantics): the controller is what
-		// the abort endpoint fires (agent/subagents/aborts.ts registry); the
-		// signal rides into every model call of the loop.
-		const controller = new AbortController();
-		registerJobAbort(jobId, controller);
 		return {
 			abortSignal: controller.signal,
+			canPublish: () => canUseSession?.() !== false,
+			finish: result => finishJob(jobId, result, canUseSession, sessionSignal),
 			chatId,
 			onUsage: (step) => {
 				const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
@@ -174,14 +175,15 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 *  tests swap scripted engines without touching deps), then the injected
 	 *  settings-resolved engineFor. undefined = the BYOK chain came up
 	 *  empty (owner, 2026-09-22) — runJob refuses below, honestly. */
-	function pickEngine(kind: BuiltinJobKind): PiEngine | undefined {
+	function pickEngine(kind: BuiltinJobKind, assertDispatch?: () => void, sessionSignal?: AbortSignal): PiEngine | undefined {
 		const testOverride: Record<string, { current?: PiEngine } | undefined> = {
 			researcher: researchModelOverride,
 			demoBuilder: demoModelOverride,
 			visualMaker: visualModelOverride,
 			pdfReader: pdfModelOverride,
 		};
-		return testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind]);
+		const engine = testOverride[KIND_ROLE[kind]]?.current ?? deps.engineFor?.(KIND_ROLE[kind], assertDispatch, sessionSignal);
+		return engine && assertDispatch ? { ...engine, assertDispatch, acpAuthoritySignal: sessionSignal ?? engine.acpAuthoritySignal } : engine;
 	}
 
 	const KIND_RUNNERS: Record<
@@ -194,7 +196,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		pdf: (jobId, engine, input, loop) => runPdfJob(jobId, engine, input, loop),
 	};
 
-	async function runJob(jobId: string, input?: JobToolInput): Promise<void> {
+	async function runJob(jobId: string, input?: JobToolInput, sessionCurrent?: () => boolean, sessionSignal?: AbortSignal): Promise<void> {
 		const job = jobStore.getJob(jobId);
 		if (!job) {
 			console.error(`[job ${jobId}] not found — nothing to run`);
@@ -207,15 +209,24 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { status: "error", error: `unknown kind ${job.kind}`, activity: "failed" });
 			return;
 		}
+		// A saved plugin chat may only use the exact session authority captured
+		// by its turn or the recovery sweep. Never resolve a replacement here.
+		const chat = chatStore.getChat(job.chatId);
+		const canUseSession = sessionCurrent && (() => !sessionSignal?.aborted && sessionCurrent());
+		if (chat && !isNativeSessionKind(chat.kind) && !canUseSession) return;
+		if (canUseSession?.() === false || isJobLive(jobId)) return;
+		const assertDispatch = canUseSession && (() => {
+			if (!canUseSession()) throw new DOMException("The saved session binding is no longer available.", "AbortError");
+		});
 		// The per-need refusal guards (BYOK 2026-09-22 / provider-key
 		// interlude 2026-09-25): no engine for the kind's tier, or the
 		// resolved engine's provider key gone — both refuse through the SAME
-		// convention as every other failed job: record the honest error (no
-		// status flip: finalizeJob owns the terminal flip after delivery),
-		// then steer the kind's failure shape through finishJob so the wake
+		// convention as every other failed job: record the honest error, then
+		// steer the kind's failure shape through finishJob so the wake
 		// pipeline resumes the lesson and the teacher reads the refusal
 		// instead of waiting forever on a job it already dispatched.
 		const refuse = async (reason: string): Promise<void> => {
+			if (canUseSession?.() === false) return;
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
 			const resolved = resolveInput(job, input) as
 				| ResearchToolInput
@@ -243,46 +254,39 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 									pagesRead: [],
 									pagesConsulted: [],
 								};
-			await finishJob(jobId, failure);
+			await finishJob(jobId, failure, canUseSession, sessionSignal);
 		};
-		let engine: PiEngine | undefined;
+		// One kill switch and exact session capture from preparation through
+		// terminal publication, including refusals before the model loop. A
+		// recovery/restoration callback must not race a live worker's notice.
+		const controller = new AbortController();
+		registerJobAbort(jobId, controller, canUseSession, sessionSignal);
 		try {
-			if (isJobLive(jobId)) return;
-			const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
-			if (preparation) {
-				// Catalog preparation can await; claim liveness so recovery does
-				// not respawn beside it, and abort cannot admit the eventual job.
-				const controller = new AbortController();
-				registerJobAbort(jobId, controller);
-				try { await preparation; }
-				finally { unregisterJobAbort(jobId); }
-				if (controller.signal.aborted || !stillRunning(jobId)) return;
+			let engine: PiEngine | undefined;
+			try {
+				const preparation = deps.prepareEngine?.(KIND_ROLE[job.kind]);
+				if (preparation) await preparation;
+				if (controller.signal.aborted || !stillRunning(jobId) || canUseSession?.() === false) return;
+				engine = pickEngine(job.kind, assertDispatch, sessionSignal);
+			} catch (error) {
+				await refuse(error instanceof Error ? error.message : "Model preparation failed");
+				return;
 			}
-			engine = pickEngine(job.kind);
-		} catch (error) {
-			await refuse(error instanceof Error ? error.message : "Model preparation failed");
-			return;
-		}
-		if (!engine) {
 			const tier = ROLE_SLOT[KIND_ROLE[job.kind]];
-			const envelope = modelsNotConfigured([tier]);
-			console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
-			await refuse(`${envelope.error} (missing: ${tier})`);
-			return;
-		}
-		// Key presence (2026-09-25): the engine exists, but its provider's
-		// key may be gone — refuse the spawn BEFORE the loop, same
-		// convention (the injected check reads the key store; absent in
-		// engine-injecting tests).
-		const keyRefusal =
-			deps.providerKeyMissing?.(engine.model.provider, ROLE_SLOT[KIND_ROLE[job.kind]]) ?? null;
-		if (keyRefusal) {
-			console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
-			await refuse(keyRefusal.error);
-			return;
-		}
-		try {
-			await run(jobId, engine, input, makeLoopContext(jobId, engine));
+			if (!engine) {
+				const envelope = modelsNotConfigured([tier]);
+				console.info(`[job ${jobId}] refused — ${JSON.stringify(envelope)}`);
+				await refuse(`${envelope.error} (missing: ${tier})`);
+				return;
+			}
+			// The engine exists, but its provider's key may be gone.
+			const keyRefusal = deps.providerKeyMissing?.(engine.model.provider, tier) ?? null;
+			if (keyRefusal) {
+				console.info(`[job ${jobId}] refused — ${JSON.stringify(keyRefusal)}`);
+				await refuse(keyRefusal.error);
+				return;
+			}
+			await run(jobId, engine, input, makeLoopContext(jobId, engine, controller, canUseSession, sessionSignal));
 		} finally {
 			unregisterJobAbort(jobId);
 			// The last usage write may have been mid-flight when the loop died;
@@ -323,13 +327,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 	 * Save the computation outcome and session delivery obligation together.
 	 * Worker liveness ends after cleanup, not after a lesson consumes the result.
 	 */
-	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult): Promise<void> {
+	async function finishJob(jobId: string, result: ResearchResult | DemoResult | VisualResult | PdfResult, canPublish?: () => boolean, sessionSignal?: AbortSignal): Promise<void> {
 		const job = jobStore.getJob(jobId);
 		if (!job) return;
 		// Aborted mid-run (abortJob flips the record before
 		// the loop unwinds): no result write, no steer — the abort path owns
 		// the record and queues the abort steer itself.
-		if (job.status !== "running") return;
+		if (job.status !== "running" || canPublish?.() === false) return;
 		const failed = isSubagentFailure(job.kind, result);
 		jobStore.updateJob(jobId, {
 			result,
@@ -339,8 +343,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		});
 		// The saved result now belongs to the session. Do not keep the worker,
 		// abort registration, or temporary resources alive behind a question.
-		void deliver(buildSubagentSteer(job, result)).catch((err: unknown) => {
-			console.error(`[job ${jobId}] pending delivery:`, err);
+		// Keep the worker's original owner even if the jobs-changed observer
+		// revoked it during the write. The queue abandons the obligation rather
+		// than selecting whatever registration happens to exist now.
+		void deliver(buildSubagentSteer(job, result), canPublish, sessionSignal).catch((err: unknown) => {
+			if (!(err instanceof DOMException && err.name === "AbortError")) console.error(`[job ${jobId}] pending delivery:`, err);
 		});
 	}
 
@@ -371,7 +378,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const input = (passedInput ?? resolveInput(job, passedInput)) as ResearchToolInput | undefined;
 		if (!(typeof input?.question === "string" && input.question.trim())) {
 			jobStore.updateJob(jobId, { error: "research question unavailable" });
-			await finishJob(jobId, { brief: "Research failed: the research question is unavailable.", sources: [] });
+			await loop.finish({ brief: "Research failed: the research question is unavailable.", sources: [] });
 			return;
 		}
 		const question = input.question;
@@ -410,17 +417,18 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					jobStore.updateJob(jobId, { activity: activityLine(toolName, input) });
 				},
 			});
+			if (!loop.canPublish()) return;
 			if (!brief.trim()) throw new Error("the researcher produced no text");
 			const research: ResearchResult = { brief: brief.trim(), sources: parseSources(brief.trim(), fetchedUrls) };
-			await finishJob(jobId, research);
+			await loop.finish(research);
 		} catch (err) {
 			// Real-kill abort (2026-09): the abort path flipped the record and
 			// queued the abort steer — unwind silently, keep the usage
 			// folded so far (flushed by runJob's finally).
-			if (loop.abortSignal.aborted) return;
+			if (loop.abortSignal.aborted || !loop.canPublish()) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { brief: `Research failed: ${reason}`, sources: [] });
+			await loop.finish({ brief: `Research failed: ${reason}`, sources: [] });
 		} finally {
 			await fs.rm(pdfDir, { recursive: true, force: true });
 		}
@@ -454,14 +462,15 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 				},
 			);
+			if (!loop.canPublish()) return;
 			if (isDemoFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.notes ?? "demo build failed" });
-			await finishJob(jobId, result);
+			await loop.finish(result);
 		} catch (err) {
-			if (loop.abortSignal.aborted) return;
+			if (loop.abortSignal.aborted || !loop.canPublish()) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { title, html: "", tested: true, notes: `FAILED: ${reason}` });
+			await loop.finish({ title, html: "", tested: true, notes: `FAILED: ${reason}` });
 		}
 	}
 
@@ -487,6 +496,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			if (imagePath !== undefined) {
 				jobStore.updateJob(jobId, { activity: "loading image" });
 				image = await loadLearnerImage(imagePath, loop.abortSignal);
+				if (model?.model.provider === ANTIGRAVITY_PROVIDER) model.assertDispatch?.();
 			}
 			// A PDF page: the maker crops the figure itself, so the stored
 			// image is whichever page or crop it finally annotated.
@@ -497,6 +507,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				if (pdfInput) {
 					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
 					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal);
+					if (model?.model.provider === ANTIGRAVITY_PROVIDER) model.assertDispatch?.();
 				}
 				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
 				result = await runVisualMaker(
@@ -515,15 +526,16 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				if (pdf) await pdf.close();
 			}
 			if (pdf) loop.abortSignal.throwIfAborted();
+			if (!loop.canPublish()) return;
 			if (annotated && result.svg && stillRunning(jobId)) chatStore.saveImageSnapshot(job.chatId, annotated.snapshotId, annotated);
 			if (isVisualFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.notes ?? "visual build failed" });
-			await finishJob(jobId, result);
+			await loop.finish(result);
 		} catch (err) {
-			if (loop.abortSignal.aborted) return;
+			if (loop.abortSignal.aborted || !loop.canPublish()) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { svg: "", notes: `FAILED: ${reason}` });
+			await loop.finish({ svg: "", notes: `FAILED: ${reason}` });
 		}
 	}
 
@@ -555,14 +567,15 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
 			},
 			);
+			if (!loop.canPublish()) return;
 			if (isPdfFailure(result) && stillRunning(jobId))
 				jobStore.updateJob(jobId, { error: result.brief.replace(/^PDF failed:\s*/i, "") });
-			await finishJob(jobId, result);
+			await loop.finish(result);
 		} catch (err) {
-			if (loop.abortSignal.aborted) return;
+			if (loop.abortSignal.aborted || !loop.canPublish()) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await finishJob(jobId, { path, question, brief: `PDF failed: ${reason}`, pagesRead: [], pagesConsulted: [] });
+			await loop.finish({ path, question, brief: `PDF failed: ${reason}`, pagesRead: [], pagesConsulted: [] });
 		}
 	}
 

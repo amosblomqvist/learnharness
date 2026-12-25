@@ -1,18 +1,22 @@
 /** Whole-session view data for contextual actions. Browser-safe, with no UI/store ownership. */
 import type { LhMessage } from "./native-messages.ts";
+import type { ChatKind } from "./contracts/chat.ts";
 import type { LhViewMessage } from "./view.ts";
 import type { Phase3 } from "./phases.ts";
-import type { PluginActionContext } from "./plugins.ts";
+import type { PluginActionContext, PluginSessionShape } from "./plugins.ts";
 import type { PluginSubmissionTarget, PluginSubmissionOccurrence } from "./plugin-submissions.ts";
-import type { PluginQuestionInput } from "./plugin-questions.ts";
-import type { PluginProblemInput } from "./plugin-problems.ts";
+import type { PluginQuestionInput, PluginSelectedQuestionInput } from "./plugin-questions.ts";
+import type { PluginProblemInput, PluginSelectedProblemInput } from "./plugin-problems.ts";
 
 type Immutable<T> = T extends (...args: never[]) => unknown ? T : T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 type Target<T extends PluginSubmissionTarget["type"]> = Extract<PluginSubmissionTarget, { type: T }>;
 type ImmutableJson = null | boolean | number | string | readonly ImmutableJson[] | { readonly [key: string]: ImmutableJson };
 type EditorState = { readonly status: "empty" } | { readonly status: "unready" | "ready"; readonly value: ImmutableJson };
 type QuestionInput = Readonly<PluginQuestionInput<ImmutableJson>>;
+type QuestionViewDraft = { readonly answer: EditorState; readonly thinking: string; readonly readingThinking: string };
 type ProblemInput = Readonly<Omit<PluginProblemInput<ImmutableJson>, "target">> & { readonly target?: readonly string[] };
+type SelectedProblemInput = Readonly<Omit<PluginSelectedProblemInput<ImmutableJson>, "target">> & { readonly target?: readonly string[] };
+type ProblemViewDraft = { readonly submission: EditorState; readonly thinking: string };
 export interface PluginNativeQuestionViewDraft {
   readonly dontKnow: boolean;
   readonly values: readonly string[];
@@ -28,13 +32,19 @@ export type PluginSessionViewInput =
   | (Target<"answer"> & { readonly expanded: boolean; readonly revealed: boolean; readonly available: boolean; readonly draft: PluginNativeQuestionViewDraft })
   | (Target<"thinking"> & { readonly expanded: boolean; readonly draft: { readonly thinking: string } })
   | (Target<"plugin-question-answer"> & { readonly input: QuestionInput; readonly expanded: boolean; readonly revealed: boolean; readonly available: boolean;
-      readonly draft: { readonly answer: EditorState; readonly thinking: string; readonly readingThinking: string } })
+      readonly draft: QuestionViewDraft })
+  | (Omit<Target<"plugin-question-answer">, "type"> & { readonly type: "selected-plugin-question-answer";
+      readonly input: Readonly<PluginSelectedQuestionInput<ImmutableJson>>; readonly expanded: boolean; readonly revealed: boolean; readonly available: boolean; readonly draft: QuestionViewDraft })
   | (Target<"plugin-problem-submission"> & { readonly input: ProblemInput; readonly expanded: boolean; readonly available: boolean;
-      readonly draft: { readonly submission: EditorState; readonly thinking: string } })
+      readonly draft: ProblemViewDraft })
+  | (Omit<Target<"plugin-problem-submission">, "type"> & { readonly type: "selected-plugin-problem-submission";
+      readonly input: SelectedProblemInput; readonly expanded: boolean; readonly available: boolean; readonly draft: ProblemViewDraft })
   | { readonly type: "unavailable"; readonly occurrence?: PluginSubmissionOccurrence; readonly expanded: boolean; readonly revealed: boolean };
 export interface PluginSessionViewContext {
   readonly sessionId: string;
-  readonly kind: "teaching" | "practice";
+  readonly kind: PluginSessionShape;
+  /** Exact session kind: "teach", "practice" or a plugin kind id. */
+  readonly sessionKindId: ChatKind;
   readonly title: string;
   /** Same browser-history visibility as submission context, including streamed content. */
   readonly messages: readonly Immutable<LhMessage>[];
@@ -44,7 +54,8 @@ export interface PluginSessionViewContext {
   readonly reconciliation: "ready" | "syncing" | "failed";
   readonly busy: boolean;
   readonly compacting: boolean;
-  readonly phase: Phase3 | "practice";
+  /** Teaching phase, or the single non-teaching agent shape. */
+  readonly phase: Phase3 | "practice" | "free";
   readonly contextTokens: number | null;
   readonly queuedSteers: readonly { readonly id: string; readonly text: string }[];
   readonly composer: { readonly text: string };

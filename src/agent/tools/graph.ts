@@ -115,7 +115,7 @@ interface CandidateLookup {
  * audit's immutable queries. A new search cannot accidentally inherit an old
  * offset. Tokens are opaque, per-audit and stable when a request is repeated;
  * none of this suppresses previously returned records. */
-export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = []): {
+export function prepareAuditorReview(ctx: GraphToolContext, propositions: readonly CandidateProposition[] = [], assertCurrent?: () => void): {
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
@@ -133,6 +133,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 	const continuations = new Map<string, CandidateRequest>();
 	const tokens = new Map<string, string>();
 	function lookup(requests: readonly CandidateLookup[]): AuditorCandidateBatch {
+		assertCurrent?.();
 		const queries = requests.map((request): CandidateRequest => {
 			if (request.cursor === undefined) return { id: request.id, hints: request.hints ? [...request.hints] : undefined };
 			if (request.hints !== undefined) throw new Error("A continuation already fixes its query. Omit hints, or omit cursor to start a new search.");
@@ -180,6 +181,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 				"Each line: name, kind, proposition count, id. Use the id with list_propositions to see what a session covered.",
 			parameters: Type.Object({}),
 			execute: serverExecute("list_sessions", Type.Object({}), async (): Promise<string> => {
+				assertCurrent?.();
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
 				const lines = sessions.map((s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`);
@@ -194,6 +196,7 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 				"(deciding whether a new proposition is really one of these).",
 			parameters: listPropositionsInput,
 			execute: serverExecute("list_propositions", listPropositionsInput, async ({ session }): Promise<string> => {
+				assertCurrent?.();
 				const propositions = graphSessionPropositions(deps, session);
 				if (propositions.length === 0) return `No propositions born in session "${session}". Call list_sessions for the current ids.`;
 				const nodes = new Map(getGraph(deps.graphStore).nodes.map((n) => [n.id, n]));

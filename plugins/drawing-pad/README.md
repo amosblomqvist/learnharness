@@ -166,7 +166,10 @@ Reference content comes solely from the public session view's `input` at mount
 (or at the Draw action on older hosts). Full history, solutions, custom payloads
 and unsent learner drafts are not used to build references.
 The backend's read-only `get-session-poses` operation returns **only accepted pose
-occurrence identifiers** from public native acknowledgment records. Existing
+occurrence identifiers** from public native acknowledgment records: native `problem`
+results and accepted plugin problems, including selected-processing ones. A rejected
+attempt is not a pose. It answers for any saved session, including plugin session kinds,
+and returns an empty list for a missing one. Existing
 `turn-settled`/`record-changed` notifications and resync reads detect new poses, including
 while the pad is closed. It does not reconstruct active-question state, interpret
 conclusion/dismissal, or duplicate host option projection/shuffling. Submission context

@@ -193,6 +193,16 @@ it("exposes read-only pose identities, never solutions or learner input", () => 
     for (const input of [null, { sessionId: "../a" }, { sessionId: "a", extra: 1 }]) assert.throws(() => f.call("get-session-poses", input));
   } finally { f.close(); }
 });
+it("answers pose reads for plugin session kinds and nothing for a missing session", () => {
+  const f = fixture(); try {
+    f.records.set("drill", { kind: "fixture:drill", messages: [
+      { role: "assistant", id: "m", content: [{ type: "toolCall", name: "problem", id: "p", arguments: {} }] },
+      { role: "toolResult", toolName: "problem", toolCallId: "p" },
+    ] }); f.start();
+    assert.deepEqual(f.call("get-session-poses", { sessionId: "drill" }), { sessionId: "drill", poses: ["p"] });
+    assert.deepEqual(f.call("get-session-poses", { sessionId: "gone" }), { sessionId: "gone", poses: [] });
+  } finally { f.close(); }
+});
 it("cleanup is idempotent and captured operations refuse after disable", () => {
   const f = fixture(); try {
     f.start(); const operation = f.handlers.get("get-settings")!; f.stop(); f.stop();

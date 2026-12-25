@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { PluginSelection, PluginSurfaceTarget } from "@/src/core";
+import type { ChatKind, PluginSelection, PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, PluginFrontendManager, SelectionActionAvailability } from "./plugin-manager";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { selectionToMarkdown } from "./selection-markdown";
@@ -53,8 +53,12 @@ function pageSelection(capture: CapturedSelection, page: SelectionPage): PluginS
 /** Native entries first, then enabled active plugins in host/registration order.
  * Registration identity (including a replacement of the same ID) is preserved
  * all the way through the toolbar click to the manager's admission check. */
-export function selectionActionsFor(core: readonly SelectionAction[], plugins: readonly FrontendPlugin[], manager: PluginFrontendManager | null, page: SelectionPage): SelectionAction[] {
-	return [...core, ...(manager ? plugins.flatMap(plugin => {
+export function selectionActionsFor(core: readonly SelectionAction[], plugins: readonly FrontendPlugin[], manager: PluginFrontendManager | null, { sessionId, sessionKindId = "teach", surfaceTarget }: Omit<SelectionPage, "kind"> & { sessionKindId?: ChatKind }): SelectionAction[] {
+	// Plugin actions are native-session only. A matching lifecycle shape does
+	// not make a plugin kind eligible; the existing Cite and Ask still work.
+	if (!manager || (sessionKindId !== "teach" && sessionKindId !== "practice")) return [...core];
+	const page: SelectionPage = { sessionId, kind: sessionKindId === "practice" ? "practice" : "teaching", surfaceTarget };
+	return [...core, ...plugins.flatMap(plugin => {
 		if (!plugin.info.enabled || plugin.phase !== "active") return [];
 		return plugin.selectionActions.map(registration => {
 			const { action, key } = registration;
@@ -75,5 +79,5 @@ export function selectionActionsFor(core: readonly SelectionAction[], plugins: r
 				},
 			};
 		});
-	}) : [])];
+	})];
 }

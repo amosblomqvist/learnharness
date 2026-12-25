@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import type { NativePluginQuestionContribution } from "../src/agent/plugin-question-tools.ts";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "lh-native-question-"));
 process.env.LH_DATA_DIR = path.join(root, "data");
@@ -13,10 +14,10 @@ process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async () => { throw new Error("Unexpected network in isolated native-question tests"); };
 after(() => { globalThis.fetch = originalFetch; fs.rmSync(root, { recursive: true, force: true }); });
-const { preparePluginQuestionType, readPluginQuestionSnapshot } = await import("../src/core/plugin-questions.ts");
+const { preparePluginQuestionType, readPluginQuestionSnapshot, readPluginQuestionAnswer } = await import("../src/core/plugin-questions.ts");
 const { createProberAgent } = await import("../src/agent/teacher-agent.ts");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
-const { newUserMessage, pendingPluginQuestionOf, toLlmMessages } = await import("../src/core/native-messages.ts");
+const { newAnswerResult, newUserMessage, pendingPluginQuestionOf, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionAnswer, preparePluginQuestionDismissal, pluginQuestionCompatibilityAppends, pluginQuestionAvailabilityOf } = await import("../src/server/plugin-questions.ts");
 const { assertPluginQuestionInputAllowed } = await import("../src/core/input-events.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -26,14 +27,14 @@ const { persistTurn } = await import("../src/server/turn-service.ts");
 const definition = preparePluginQuestionType({
 	id: "code", label: "Code answer", contractVersion: 1, showThinking: true,
 	questionSchema: Type.Object({ privateReference: Type.String() }),
-	answerSchema: Type.Union([Type.String(), Type.Boolean(), Type.Number(), Type.Null(), Type.Array(Type.String())]),
+	answerSchema: Type.Union([Type.String(), Type.Boolean(), Type.Number(), Type.Null(), Type.Array(Type.String()), Type.Object({ confidence: Type.Number() })]),
 	probe: { toolName: "plugin_code", description: "Pose a code question." },
 });
 const contribution = { pluginId: "fixture", definition, variant: "probe" as const, signal: new AbortController().signal, requireActive() {} };
 function readEvents(text: string): any[] {
 	return text.split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
 }
-async function nativePose(mixed = false, sameId = false, admission?: "admitted" | "denied") {
+async function nativePose(mixed = false, sameId = false, admission?: "admitted" | "denied", poseContribution: NativePluginQuestionContribution = contribution) {
 	const faux = createFauxCore({});
 	faux.setResponses([
 		fauxAssistantMessage([
@@ -55,7 +56,7 @@ async function nativePose(mixed = false, sameId = false, admission?: "admitted" 
 			}
 			return faux.streamSimple(model, context, options);
 		} },
-		pluginContributions: () => ({ instructions: [], tools: mixed ? [{ name: "ordinary", label: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "Question posed" }], details: null }) }] : [], questionTypes: [contribution] }),
+		pluginContributions: () => ({ instructions: [], tools: mixed ? [{ name: "ordinary", label: "ordinary", description: "Ordinary", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "Question posed" }], details: null }) }] : [], questionTypes: [poseContribution] }),
 	});
 	let canonical: LhMessage[] = [];
 	const handle = runPiTurn({ agent, requestCycle, usedToolCallIds: new Set(["call"]), onFinish(messages) { canonical = messages as LhMessage[]; } });
@@ -94,6 +95,19 @@ test("validated native pose binds normalized immutable input, exact remapped occ
 	assert(!JSON.stringify(toLlmMessages(canonical)).includes("lhQuestions"));
 });
 
+test("new additive poses still write the exact v1 and v2 snapshot encoding", async () => {
+	const plain = { ...definition, questionSchema: { type: "object" }, answerSchema: { type: "string" } };
+	for (const graded of [false, true]) {
+		const registered = preparePluginQuestionType({ ...plain, ...(graded ? { gradeAnswer() { return false; } } : {}) });
+		const { canonical } = await nativePose(false, false, undefined, { ...contribution, definition: registered });
+		const owner = canonical.find(message => message.role === "assistant")!;
+		const saved = pendingPluginQuestionOf(canonical)!;
+		const json = JSON.stringify(owner.lhQuestions?.["0"]).replace(saved.questionId, "QUESTION_ID").replace(owner.id, "MESSAGE_ID");
+		const suffix = '"pluginId":"fixture","typeId":"code","label":"Code answer","variant":"probe","questionId":"QUESTION_ID","contractVersion":1,"input":{"question":"Write a value.\\n","payload":{"privateReference":"SECRET"}},"questionSchema":{"type":"object"},"answerSchema":{"type":"string"},"showThinking":true,"requiresAnswerRefinement":false,"occurrence":{"messageId":"MESSAGE_ID","contentIndex":0,"toolCallId":"call~2","toolName":"plugin_code"}}';
+		assert.equal(json, graded ? '{"protocolVersion":2,"requiresGrading":true,' + suffix : '{"protocolVersion":1,' + suffix);
+	}
+});
+
 test("a successful pose stops a mixed batch despite a failed sibling; ordinary results and failed attempts persist", async () => {
 	const { faux, canonical, wire } = await nativePose(true);
 	assert.equal(faux.state.callCount, 1);
@@ -108,10 +122,56 @@ test("a successful pose stops a mixed batch despite a failed sibling; ordinary r
 	persistTurn(store as any, "fixture", 1, canonical, false);
 	assert(record.messages.some(message => message.role === "toolResult" && message.toolCallId === "bad"));
 	assert(pendingPluginQuestionOf(record.messages));
-	const failed = projectView(canonical).flatMap(message => message.parts).find(part => part.pluginQuestion?.status === "attempt")!;
-	assert(failed, "failed native authoring remains classified before generic tool rendering");
-	assert.equal(failed.errorText, undefined);
-	assert.equal(failed.input, undefined, "the view never provides authored private payload to the generic raw trace");
+	const parts = projectView(canonical).flatMap(message => message.parts);
+	const failed = parts.find(part => part.toolCallId === "bad");
+	assert.equal(failed?.pluginQuestion?.status, "attempt", "a later successful pose does not hide a refused attempt");
+	assert.equal(failed?.errorText, undefined);
+	assert.equal(failed?.input, undefined, "private payload never falls through to the generic trace");
+	assert.equal(parts.find(part => part.toolCallId === "call~2")?.pluginQuestion?.status, "posed");
+});
+
+test("a disk-backed captured transcript drops only top-level donor confidence from a settled plugin answer", async () => {
+	const { canonical } = await nativePose(true);
+	const snapshot = pendingPluginQuestionOf(canonical)!;
+	const { PATHS } = await import("../config.ts");
+	const { chatStore } = await import("../src/store/chats.ts");
+	const { capturePluginSessionView } = await import("../src/core/plugin-view-context.ts");
+	const chat = chatStore.createChat("Legacy plugin answer");
+	const prepared = preparePluginQuestionAnswer({ id: chat.id, messages: canonical }, {
+		type: "plugin-question-answer", questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: { confidence: 0.91 },
+	}, () => ({ status: "available", definition, signal: contribution.signal, requireActive() {} }))[0]!;
+	assert.equal(prepared.role, "toolResult");
+	assert.ok(prepared.details && typeof prepared.details === "object" && !Array.isArray(prepared.details));
+	// The view must retain these raw fields, which a full answer decode would normalize away.
+	const projected = { ...prepared.details, images: {}, grading: { result: "historical" } };
+	const details = { ...projected, confidence: { stage1: 70 } };
+	const legacy = { ...prepared, details, content: [{ type: "text" as const, text: JSON.stringify(details) }] };
+	const quiz = { kind: "quiz", selected: [0], confidence: 90 };
+	const quizCall = { ...fauxAssistantMessage([fauxToolCall("quiz", { question: "Why?" }, { id: "native-quiz" })], { stopReason: "toolUse" }), id: "native-quiz-pose" };
+	chatStore.saveMessages(chat.id, [...canonical, legacy, quizCall, newAnswerResult("native-quiz", "quiz", quiz)]);
+	const filename = path.join(PATHS.chats, `${chat.id}.json`);
+	const bytes = fs.readFileSync(filename);
+	const { messages } = chatStore.getChat(chat.id)!;
+	assert.equal(pendingPluginQuestionOf(messages), undefined, "the reloaded answer still settles its occurrence");
+
+	const view = capturePluginSessionView({ sessionId: chat.id, title: chat.title, kind: "teaching", sessionKindId: "teach",
+		messages, transcript: projectView(messages), status: "ready", reconciliation: "ready", busy: false, compacting: false,
+		phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false } });
+	const parts = view.transcript.flatMap(message => message.parts);
+	const output = parts.find(part => part.toolCallId === snapshot.occurrence.toolCallId)?.output;
+	const rawHistory: readonly unknown[] = view.messages;
+	assert.deepEqual(rawHistory, messages);
+	assert.deepEqual(rawHistory[canonical.length], legacy);
+	assert.deepEqual(toLlmMessages(messages).find(message => message.role === "toolResult" && message.toolCallId === legacy.toolCallId)?.content, legacy.content);
+	assert.deepEqual(fs.readFileSync(filename), bytes);
+	assert.deepEqual(parts.find(part => part.toolCallId === "native-quiz")?.output, quiz);
+	const failed = parts.find(part => part.toolCallId === "bad");
+	assert.equal(failed?.pluginQuestion?.status, "attempt");
+	assert.equal(failed?.state, "output-error");
+	assert.equal(failed?.output, undefined);
+	assert.equal(failed?.errorText, undefined);
+	assert.deepEqual(readPluginQuestionAnswer(output, snapshot)?.answer, { confidence: 0.91 });
+	assert.deepEqual(output, projected, "transcript removes only the top-level donor field");
 });
 
 test("native validated-call object binding distinguishes identical IDs within one message and replay remains visibility-only", async () => {
@@ -169,6 +229,13 @@ test("new protocol blocks legacy bypasses; missing/undeclared versions keep pend
 	const dismissed = preparePluginQuestionDismissal({ messages: canonical }, { type: "dismiss-plugin-question", questionId: snapshot.questionId, occurrence: snapshot.occurrence });
 	assert.equal((dismissed[0] as any).details.reason, "dismissed");
 	assert.equal((dismissed[0] as any).details.answer, undefined);
+	const result = dismissed[0]!;
+	assert.equal(result.role, "toolResult");
+	assert.ok(result.details && typeof result.details === "object" && !Array.isArray(result.details));
+	const details = { ...result.details, confidence: { untouched: 30 } };
+	const part = projectView([...canonical, { ...result, details }]).flatMap(message => message.parts).find(part => part.pluginQuestion);
+	assert.equal(part?.state, "output-available");
+	assert.deepEqual(part.output, details, "cancellation details do not use the plugin answer filter");
 });
 
 test("unreadable explicit dismissal binds actual occurrence, quiet cancellation requires embedded binding, and forged metadata cannot resolve", async () => {
@@ -265,4 +332,17 @@ test("chat-handler saves the genuine native answer before teacher construction, 
 		assert.equal((stores.chatStore.getChat(compatChat.id)!.messages.at(-1) as any).details.reason, "incompatible");
 		assert.equal(isTurnRunning(compatChat.id), false, "compatibility cancellation never runs the teacher");
 	} finally { global.__lhPlugins = previous; }
+});
+
+test("a genuine plugin answer still resolves its occurrence but does not save or send donor confidence", async () => {
+	const { canonical } = await nativePose();
+	const snapshot = pendingPluginQuestionOf(canonical)!;
+	const available = () => ({ status: "available" as const, definition, signal: contribution.signal, requireActive() {} });
+	const input = { type: "plugin-question-answer" as const, questionId: snapshot.questionId, occurrence: snapshot.occurrence, answer: "x", thinking: "", confidence: { "1": 70 } };
+	const result = preparePluginQuestionAnswer({ id: "fixture", messages: canonical }, input, available)[0]!;
+	assert.equal(result.role, "toolResult");
+	assert.ok(result.details && typeof result.details === "object", "expected saved answer details");
+	assert.equal(Object.hasOwn(result.details, "confidence"), false);
+	assert.doesNotMatch(JSON.stringify(toLlmMessages([...canonical, result]).at(-1)), /confidence/);
+	assert.equal(pendingPluginQuestionOf([...canonical, result]), undefined);
 });
