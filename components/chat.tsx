@@ -1,5 +1,7 @@
 "use client";
 
+import { TutorVisualSuggestions } from "@/components/tutor-visual-suggestions";
+
 import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
@@ -97,6 +99,7 @@ import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } 
 import type { OverviewDestination } from "./session-overview-model";
 import { SessionStructureTab, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
+import { useSelectionVisualizations } from "@/components/selection-visualizations";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
 import { CitationActionsContext, type CitationActions } from "@/components/citation-chip";
@@ -1223,9 +1226,10 @@ export function Chat({
 	}, [toggleQuestionThread]);
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
-	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
+	const selectionVisuals = useSelectionVisualizations(chatId, transcriptElement, canonicalMessages);
+	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions, selectionVisuals.action], pluginSnapshot.plugins, pluginManager, {
 		sessionId: chatId, kind: kind === "practice" ? "practice" : "teaching", surfaceTarget,
-	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
+	}), [citeAction, sideActions, selectionVisuals.action, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;
@@ -1923,7 +1927,7 @@ export function Chat({
 				return entry(
 					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
 						data-transcript-entry-text={blank ? undefined : ""}>
-						{!blank && <MessageResponse streaming={streaming}>{part.text}</MessageResponse>}
+						{!blank && <TutorVisualSuggestions text={part.text!} streaming={streaming} settled={selectionVisuals.settled(sourceId ?? undefined)} messageId={sourceId ?? undefined} onVisualize={selectionVisuals.suggest} isBusy={selectionVisuals.isBusy} />}
 					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
 				);
 			}
@@ -2473,6 +2477,7 @@ export function Chat({
 				{planOpen && (surfaceTarget
 					? <SessionPlanPopup pageTarget={surfaceTarget} restored={planRestored} messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} onDockChange={onPlanDockChange} />
 					: <PlanPopup messages={messages} onClose={closePlan} nodeLink={planNodeLink} onFollowNode={followPlanNode} />)}
+				{selectionVisuals.content}
 				<SelectionToolbar viewport={transcriptElement} pageTarget={surfaceTarget} actions={selectionActions} />
 				{citationEdit && (
 					<CitationCommentPopover

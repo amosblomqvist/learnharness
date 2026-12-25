@@ -1,3 +1,4 @@
+import { selectionVisuals } from "./selection-visuals.ts";
 import {
 	abortExtraction,
 	clearExtractionError,
@@ -190,6 +191,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		clearExtractionError(chatId);
+		selectionVisuals.removeChat(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
 	}
 	return jobsRemoved;

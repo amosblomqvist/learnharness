@@ -436,7 +436,7 @@ describe("Practice settings API and effective prompt loading", () => {
 			assert.deepEqual(view[kind], effectivePromptSegments(kind, readSettingsRecord()?.agent?.prompts ?? {}));
 		}
 		assert.deepEqual(view.practice.map((s: { path: string }) => s.path), [
-			"practice/00-base.md", "practice/10-doctrine.md",
+			"practice/00-base.md", "practice/10-doctrine.md", "practice/58-visual-suggestions.md",
 			"shared/10-voice.md", "shared/15-accuracy.md", "shared/16-mental-model.md", "shared/17-learning-evidence.md",
 			"shared/18-saved-session-evidence.md", "shared/35-side-conversations.md", "shared/40-formatting.md",
 		]);

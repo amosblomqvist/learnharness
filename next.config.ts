@@ -52,6 +52,7 @@ const nextConfig: NextConfig = {
 	outputFileTracingExcludes: {
 		"*": [
 			"**/data/**/*",
+			"**/.visual-python/**/*", // Optional local renderer; never ship its environment.
 			"auth.json",
 			"chatgpt-credentials.json*",
 			"github-copilot-credentials.json*",

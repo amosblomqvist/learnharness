@@ -39,6 +39,9 @@ The core event vocabulary plus the namespaced plugin extension channel.
 
 ```ts
 export interface ServerEvents {
+    "selection-visuals-changed": {
+        chatId: string;
+    };
     "turn-started": {
         chatId: string;
     };
@@ -75,6 +78,8 @@ export interface ServerEvents {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- ["selection-visuals-changed"](#serverevents-selection-visuals-changed)
+- ["selection-visuals-changed".chatId](#serverevents-selection-visuals-changedchatid)
 - ["turn-started"](#serverevents-turn-started)
 - ["turn-started".chatId](#serverevents-turn-startedchatid)
 - ["turn-settled"](#serverevents-turn-settled)
@@ -98,6 +103,20 @@ export interface ServerEvents {
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
 - ["plugin-message".data](#serverevents-plugin-messagedata)
+
+### ServerEvents "selection-visuals-changed"
+
+```ts
+"selection-visuals-changed": {
+    chatId: string;
+};
+```
+
+### ServerEvents "selection-visuals-changed".chatId
+
+```ts
+chatId: string;
+```
 
 ### ServerEvents "turn-started"
 
