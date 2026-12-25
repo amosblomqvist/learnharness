@@ -236,6 +236,36 @@ test("a plugin's mic is named", async () => {
 	assert.deepEqual(f.main, []);
 });
 
+test("a Stop pushed under the next panel or off the window counts as out of sight", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	const column = document.getElementById("composer")!;
+	column.setAttribute("data-lh-panel", "main");
+	const next = document.createElement("aside");
+	next.setAttribute("data-lh-panel", "side");
+	document.body.append(next);
+	const stop = column.querySelector<HTMLButtonElement>('[data-testid="dictation-toggle"], button')!;
+	stop.getBoundingClientRect = () => ({ left: 100, top: 10, width: 28, height: 28 } as DOMRect);
+	let hit: Element | null = stop;
+	Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => hit });
+	const popover = document.body.appendChild(document.createElement("div"));
+	for (const [over, signs] of [[stop, 0], [next, 1], [popover, 0], [null, 1], [column, 0]] as const) {
+		hit = over;
+		await f.settle();
+		assert.equal(f.signs(), signs, over?.tagName ?? "off the window");
+	}
+});
+
+test("clicking the sign leaves focus where it was", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ away: true });
+	// A browser moves focus on mousedown unless it is prevented.
+	const down = new f.window.Event("mousedown", { bubbles: true, cancelable: true });
+	await act(async () => { f.sign()!.dispatchEvent(down); });
+	assert.equal(down.defaultPrevented, true);
+});
+
 test("a side question is named, and its own button in sight keeps the sign away", async () => {
 	const f = await fixture();
 	await f.render({ side: true });
