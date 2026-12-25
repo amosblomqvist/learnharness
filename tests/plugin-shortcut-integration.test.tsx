@@ -366,3 +366,166 @@ test("Settings refuses to put two app actions on one key and says why a saved pa
 		assert.match(f.document.body.textContent!, /Inactive: Already used by /);
 	} finally { await f.finish(); }
 });
+
+/** A focused plugin view holding an opted-in and a plain action, and a press
+ * that can be held: down, then any number of repeats, then up. */
+async function heldFixture() {
+	const calls: string[] = [];
+	let controller!: InteractionLayersController, ctx!: PluginFrontendContext, complete: (() => void) | undefined, slow = false, page = "s";
+	let zoomOff!: () => void;
+	function Probe() {
+		controller = useInteractionLayers();
+		usePluginShortcutPage("/plugins/fixture/overview", () => ({ surface: "session", sessionId: page, kind: "teaching" }) as never);
+		return <div data-testid="pane"><div data-testid="page" tabIndex={-1} /><div data-testid="dialog" />
+			<div data-testid="pad" data-plugin-shortcut-owner="fixture" data-plugin-shortcut-view="pad"><div data-testid="canvas" tabIndex={-1} /><div data-testid="layers" tabIndex={-1} /></div></div>;
+	}
+	const zoom = (name: string) => () => { calls.push(name); if (slow) return new Promise<void>(resolve => { complete = resolve; }); };
+	const f = await mountPluginChrome({ activate(value) {
+		ctx = value;
+		zoomOff = ctx.registerAction({ id: "out", name: "Zoom out", shortcut: { scope: { views: ["pad"] }, defaultBinding: "-", repeat: true }, run: zoom("out") });
+		ctx.registerAction({ id: "in", name: "Zoom in", shortcut: { scope: { views: ["pad"] }, defaultBinding: "mod+=", repeat: true }, run: zoom("in") });
+		ctx.registerAction({ id: "draw", name: "Draw", shortcut: { scope: { views: ["pad"] }, defaultBinding: "d" }, run: zoom("draw") });
+		ctx.registerAction({ id: "bold", name: "Bold", shortcut: { scope: { views: ["pad"] }, defaultBinding: "mod+b", repeat: true }, run: zoom("bold") });
+	} }, <><Probe /><KeyboardShortcuts /></>);
+	storage();
+	const lifetime = new AbortController();
+	const node = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid=${id}]`)!;
+	registerSurfaceBoundary(node("pane"), lifetime.signal, controller);
+	const core: string[] = [];
+	const onCore = () => { core.push("sidebar"); };
+	window.addEventListener(kbdEventForAction("toggle-sidebar"), onCore);
+	const send = async (type: string, init: Record<string, unknown>, target: string | HTMLElement = "canvas") => {
+		await tick();
+		const event = new window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, init);
+		const element = typeof target === "string" ? node(target) : target;
+		await act(async () => { if (type === "keydown") controller.captureKeyDown(event as KeyboardEvent); element.dispatchEvent(event); await tick(); });
+		return event;
+	};
+	const key = (name: string) => ({ key: name, code: name === "-" ? "Minus" : name === "=" ? "Equal" : `Key${name.toUpperCase()}` });
+	return { ...f, calls, core, send, node, key, get controller() { return controller; }, get ctx() { return ctx; },
+		down: (name: string, extra: Record<string, unknown> = {}, target?: string | HTMLElement) => send("keydown", { ...key(name), ...extra }, target),
+		repeat: (name: string, extra: Record<string, unknown> = {}, target?: string | HTMLElement) => send("keydown", { ...key(name), repeat: true, ...extra }, target),
+		up: (name: string, target?: string | HTMLElement) => send("keyup", key(name), target),
+		slow(value: boolean) { slow = value; }, finishRun: async () => { await act(async () => { complete!(); await tick(); }); },
+		navigate(id: string) { page = id; }, unregisterOut: () => act(async () => zoomOff()),
+		async finish() { window.removeEventListener(kbdEventForAction("toggle-sidebar"), onCore); lifetime.abort(); await f.close(); } };
+}
+
+test("a held key repeats only an action that asked for it", async () => {
+	const f = await heldFixture();
+	try {
+		await f.down("-"); const repeated = await f.repeat("-"); await f.repeat("-");
+		assert.deepEqual(f.calls.splice(0), ["out", "out", "out"]);
+		assert.equal(repeated.defaultPrevented, true);
+		await f.up("-"); await f.repeat("-");
+		assert.deepEqual(f.calls.splice(0), [], "the release ends the press");
+		await f.down("d"); const swallowed = await f.repeat("d");
+		assert.deepEqual(f.calls.splice(0), ["draw"]);
+		assert.equal(swallowed.defaultPrevented, true);
+		await f.down("=", { metaKey: true }); await f.repeat("=", { metaKey: true });
+		assert.deepEqual(f.calls.splice(0), ["in", "in"], "a chord repeats too");
+		await f.down("-");
+		const composing = [await f.repeat("-", { isComposing: true }), await f.repeat("-", { keyCode: 229 })];
+		assert.deepEqual(f.calls.splice(0), ["out"], "composition is not a repeat");
+		assert.deepEqual(composing.map(event => event.defaultPrevented), [false, false], "it stays with the editor");
+	} finally { await f.finish(); }
+});
+
+test("a repeat that finds the action still running is dropped, not queued", async () => {
+	const f = await heldFixture();
+	try {
+		f.slow(true);
+		await f.down("-"); await f.repeat("-"); await f.repeat("-");
+		assert.deepEqual(f.calls, ["out"]);
+		await f.finishRun();
+		assert.deepEqual(f.calls, ["out"], "nothing was waiting");
+		f.slow(false); await f.repeat("-");
+		assert.deepEqual(f.calls, ["out", "out"]);
+	} finally { await f.finish(); }
+});
+
+test("repeats stop for good once focus, the foreground or the page changes", async () => {
+	const f = await heldFixture();
+	try {
+		const changes: [string, () => Promise<void> | void, () => Promise<void> | void, string?][] = [
+			["focus", () => {}, () => {}, "layers"],
+			["a popup", () => { off = f.controller.register({ id: "menu", kind: "popup", rootRef: { current: f.node("dialog") } }); }, () => off()],
+			["a dialog", () => { off = f.controller.register({ id: "modal", kind: "modal", rootRef: { current: f.node("dialog") } }); }, () => off()],
+			["its own view layer", () => { off = f.controller.register({ id: "float", kind: "view", rootRef: { current: f.node("pad") } }); }, () => off()],
+			["the page", () => f.navigate("other"), () => f.navigate("s")],
+			["a hidden view", () => { f.node("canvas").setAttribute("hidden", ""); }, () => { f.node("canvas").removeAttribute("hidden"); }],
+		];
+		let off = () => {};
+		for (const [name, change, restore, elsewhere] of changes) {
+			await f.down("-"); f.calls.length = 0;
+			await act(async () => { await change(); });
+			const after = await f.repeat("-", {}, elsewhere ?? "canvas");
+			await act(async () => { await restore(); });
+			await f.repeat("-");
+			assert.deepEqual(f.calls, [], name);
+			assert.equal(after.defaultPrevented, true, `${name}: still swallowed`);
+			await f.up("-");
+		}
+		await f.down("-");
+		assert.deepEqual(f.calls, ["out"], "a new press starts over");
+	} finally { await f.finish(); }
+});
+
+test("a held key never reaches another action", async () => {
+	const f = await heldFixture();
+	try {
+		await f.down("-"); f.calls.length = 0;
+		await act(async () => saveOverrides({ "plugin:fixture:out": "o", "plugin:fixture:in": "-" }));
+		await f.repeat("-"); assert.deepEqual(f.calls, [], "its key was given to another action");
+		await f.up("-"); await act(async () => saveOverrides({ "plugin:fixture:out": "o" }));
+		await f.down("o"); await f.repeat("o");
+		assert.deepEqual(f.calls.splice(0), ["out", "out"], "a rebound key repeats");
+		await f.up("o"); await act(async () => saveOverrides({}));
+
+		await f.down("-"); f.calls.length = 0;
+		await f.unregisterOut();
+		await act(async () => { f.ctx.registerAction({ id: "out", name: "Zoom out again", shortcut: { scope: { views: ["pad"] }, defaultBinding: "-", repeat: true }, run: () => { f.calls.push("new"); } }); });
+		const gone = await f.repeat("-");
+		assert.deepEqual(f.calls, [], "a registration that replaced it");
+		assert.equal(gone.defaultPrevented, true);
+	} finally { await f.finish(); }
+});
+
+test("a released modifier or a lost window stops the repeats and keeps them claimed", async () => {
+	const f = await heldFixture();
+	try {
+		await f.down("b", { metaKey: true }); await f.repeat("b", { metaKey: true });
+		assert.deepEqual(f.calls.splice(0), ["bold", "bold"]);
+		assert.deepEqual(f.core, [], "a view's action on a core key stays the view's");
+		await f.send("keyup", { key: "Meta", code: "MetaLeft" });
+		const bare = await f.repeat("b"); const again = await f.repeat("b", { metaKey: true });
+		assert.deepEqual(f.calls, []);
+		assert.equal(bare.defaultPrevented && again.defaultPrevented, true);
+		assert.deepEqual(f.core, []);
+		await f.up("b");
+
+		for (const interrupt of [() => f.send("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true }), async () => { await act(async () => { window.dispatchEvent(new window.Event("blur")); }); }]) {
+			await f.down("-"); f.calls.length = 0;
+			await interrupt();
+			assert.equal((await f.repeat("-")).defaultPrevented, true);
+			assert.deepEqual(f.calls, []);
+			await f.up("-");
+		}
+	} finally { await f.finish(); }
+});
+
+test("repeat is an optional boolean of a shortcut", async () => {
+	const f = await heldFixture();
+	try {
+		const register = (id: string, repeat: unknown) => f.ctx.registerAction({ id, name: id, shortcut: { scope: "app", repeat: repeat as boolean }, run() {} });
+		await act(async () => {
+			assert.throws(() => register("words", "yes"), /boolean repeat/);
+			register("off", false); register("on", true);
+		});
+		const manager = window.__lhPluginWindow!.manager;
+		const shortcuts = new Map(manager.getSnapshot().plugins[0]!.shortcuts!.map(row => [row.actionId, row.shortcut]));
+		assert.deepEqual(shortcuts.get("off"), { scope: "app" });
+		assert.deepEqual(shortcuts.get("on"), { scope: "app", repeat: true });
+	} finally { await f.finish(); }
+});

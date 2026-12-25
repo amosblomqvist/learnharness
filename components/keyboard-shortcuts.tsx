@@ -136,9 +136,9 @@ export function KeyboardShortcuts() {
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			// A focused plugin view's own action goes before the core one.
-			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) { claimHeldKey(e); return; }
+			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) return;
 			const action = actionForBinding(eventBinding(e));
-			if (!action) { if (dispatchPluginActionShortcut(e, manager, controller)) claimHeldKey(e); return; }
+			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
 
 			// One-key bindings: whatever is focused goes first, and nothing
 			// acts behind a dialog or menu. A claimed press must not then type
