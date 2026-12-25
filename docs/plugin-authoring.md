@@ -1188,8 +1188,8 @@ DTO, path/URL/token input, or file-picker API. Use a native input and this helpe
 - Everything else is strict UTF-8, irrespective of extension/MIME. Binary, empty input
   and controls other than Tab/LF/CR are refused (other C0, DEL and C1). HTML/DOCX are
   not converted into semantic Markdown.
-- Caps: **25 MiB file**, **26 MiB actual multipart body**, **1,000 PDF pages** checked
-  after opening, **2 MiB final UTF-8 Markdown** including markers. Refuse, never truncate.
+- Caps: **100 MiB file**, **102 MiB actual multipart body**, **2,500 PDF pages** checked
+  after opening, **8 MiB final UTF-8 Markdown** including markers. Refuse, never truncate.
 - **One global conversion** across plugins; competing requests fail fast as busy, no
   queue. Admission precedes buffering and lasts through work/destruction settlement,
   including after cancellation.
