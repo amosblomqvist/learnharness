@@ -622,7 +622,12 @@ ctx.registerAction({
 ```
 
 `scope: "app"` explicitly enables an action across pages. Otherwise provide a nonempty
-`sessions` and/or `views` scope; view IDs always belong to this plugin. Registration
+`sessions` and/or `views` scope; view IDs always belong to this plugin. A view ID names
+one of your `registerView`, `registerPageWindow` or `registerSidePanel` registrations.
+Its shortcut also works while focus is inside that page window or side panel, floating,
+pinned or covering the page, and there it goes before a same-key shortcut that only
+matches the page underneath. The action still receives the current page's context.
+Registration
 captures a detached/frozen scope/default. Unregister/re-register to change them;
 `refreshActions()` remains for dynamic enabled state, not shortcut metadata changes.
 A shortcut requires no button placement, and actions without `shortcut` are unchanged.
@@ -630,10 +635,18 @@ Existing actions opting in must accept `placement: "keyboard"`, not assume `top-
 App-wide actions still receive actual session/plugin-view context on those pages.
 
 Bindings use the existing canonical `mod`, `alt`, `shift`, key order: `mod+shift+d`,
-`alt+x`, `f8`, etc. `mod` accepts Ctrl or Cmd. Only single Mod/Alt chords and function
-keys F1–F24 are supported. Escape/Tab/Enter combinations, bare typing/navigation keys,
-sequences and OS-wide hotkeys are not supported. Existing typing-surface guards apply;
-leaf editors get first refusal. Repeats, handled events and composition do not invoke
+`alt+x`, `f8`, etc. `mod` accepts Ctrl or Cmd. A binding is one key or one Mod/Alt chord.
+One key is a single lowercase character or symbol (`z`, `0`, `-`, `=`, `?`), `" "` for
+Space, a function key F1–F24, or `arrowup`, `arrowdown`, `arrowleft`, `arrowright`,
+`backspace`, `delete`, `home`, `end`, `pageup`, `pagedown` or `insert`. Shift is part of
+the character, so write `?`, not `shift+/`; Shift+letter matches the plain letter.
+Escape/Tab/Enter, sequences and OS-wide hotkeys are not supported.
+
+Whatever is focused goes first. A key without Mod or Alt types its character in a text
+field or select and does not invoke the action there, and Space activates a focused
+button instead. Leaf editors and controls get first refusal. Apps released before
+one-key support reject `registerAction` for a one-key `defaultBinding`, so set
+`minAppVersion` accordingly. Repeats, handled events and composition do not invoke
 plugin actions. Invocation uses the existing disabled/busy/error-handled action runner.
 
 App-wide means across pages, not through blocking UI. Dialogs, menus, native expanded
@@ -645,7 +658,8 @@ across awaits. One physical key cannot fall through a foreground closed by that 
 
 Settings lists registered shortcuts under plugin names, including unbound/conflicting
 entries. Rebind assigns one chord; Clear saves unbound; Reset restores the optional
-plugin default. Overrides share `lh:keymap` under `plugin:<pluginId>:<actionId>` and
+plugin default. Overrides are saved with the app's own shortcuts under
+`plugin:<pluginId>:<actionId>`, stay across app restarts, and
 survive disable/re-enable or temporary absence. Reset all also removes these overrides.
 Only enabled/active registrations participate in dispatch/conflicts.
 

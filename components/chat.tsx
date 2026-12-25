@@ -95,7 +95,7 @@ import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
-import { SessionStructureTab, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
+import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -1862,9 +1862,7 @@ export function Chat({
 		window.addEventListener(shortcut, onShortcut);
 		return () => window.removeEventListener(shortcut, onShortcut);
 	}, [controller, openStructure]);
-	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
-		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
-	});
+	const [structureFilters, setStructureFilters] = useSessionStructureFilters(chatId);
 	const structureOpen = structurePanel.root !== null;
 	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
 	const followStructure = useCallback((destination: OverviewDestination) => {

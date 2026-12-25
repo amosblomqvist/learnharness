@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "../src/poses.ts";
+import { acceptedPoseKeys, observedPose, parsePoseResponse } from "../src/poses.ts";
 const call = (id = "p", name = "problem") => ({ role: "assistant", id: `m-${id}`, content: [{ type: "toolCall", id, name, arguments: { modelSolution: "Never read this" } }] });
 const ack = (id = "p", name = "problem", extra = {}) => ({ role: "toolResult", toolCallId: id, toolName: name, ...extra });
-it("uses exact occurrence identity for acknowledged native poses", () => {
-  assert.deepEqual(acceptedPoseKeys([call(), ack()]), [occurrenceKey({ messageId: "m-p", contentIndex: 0, toolCallId: "p", toolName: "problem" })]);
+it("identifies an acknowledged pose by its tool call id, whether its message id is local or saved", () => {
+  for (const id of ["c_live", "msg_saved"]) assert.deepEqual(acceptedPoseKeys([{ ...call(), id }, ack()]), ["p"]);
+});
+it("tells apart poses whose tool call id saved history reuses", () => {
+  const keys = acceptedPoseKeys([{ ...call(), id: "m1" }, ack(), { ...call(), id: "m2" }, ack()]);
+  assert.equal(new Set(keys).size, 2);
+  const occurrence = (messageId: string) => ({ messageId, contentIndex: 0, toolCallId: "p", toolName: "problem" });
+  assert.equal(observedPose(new Set(keys), occurrence("m2")), true);
+  assert.equal(observedPose(new Set(keys), occurrence("m3")), false);
 });
 it("ignores errored, dangling, mismatched, and pre-call acknowledgments", () => {
   for (const history of [[call()], [call(), ack("p", "problem", { isError: true })], [call(), ack("x")], [ack(), call()], [call(), ack("p", "other")]])

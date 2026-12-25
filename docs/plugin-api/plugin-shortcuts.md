@@ -33,7 +33,8 @@ readonly scope: "app" | PluginShortcutViewScope;
 
 ### PluginActionShortcut defaultBinding
 
-Canonical host spelling, e.g. mod+shift+d. Omit for initially unbound.
+Canonical host spelling, e.g. mod+shift+d or a single key such as z.
+Escape, Tab and Enter are reserved. Omit for initially unbound.
 
 ```ts
 readonly defaultBinding?: string;

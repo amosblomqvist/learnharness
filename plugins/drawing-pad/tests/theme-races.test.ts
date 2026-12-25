@@ -14,7 +14,8 @@ const bundle = await build({ stdin: { contents: `export {activate} from ${JSON.s
   plugins: [{ name: "controlled-theme-io", setup(builder) {
     builder.onLoad({ filter: /\/src\/theme\.ts$/ }, () => ({ loader: "js", contents: `
       export const appPalette=()=>globalThis.__drawingThemeRace.palette;
-      export const recolorReference=(draft,ctx,signal)=>globalThis.__drawingThemeRace.render(draft,signal);` }));
+      export const recolorReference=async(draft,ctx,signal)=>draft.reference?globalThis.__drawingThemeRace.render(draft,signal)
+        :{background:'',backgroundColor:'#paper'};` }));
     builder.onLoad({ filter: /\/src\/capture\.ts$/ }, () => ({ loader: "js", contents: `
       export const exportSheet=async(captured,signal)=>{signal.throwIfAborted();const probe=globalThis.__drawingThemeRace;
         probe.exports.push(captured);if(probe.exportWait)await probe.exportWait;
@@ -73,7 +74,7 @@ async function fixture(kind: "teaching" | "practice" = "practice") {
       props.content({} as HTMLElement, owner.signal); return { update() {}, dispose() {} };
     } },
     async call(name: string) {
-      if (name === "get-settings") return { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 };
+      if (name === "get-settings") return { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50, showQuestion: true };
       if (name === "get-session-poses") return poseRead();
       throw new Error(name);
     },
@@ -129,12 +130,14 @@ it("a genuine reopen preserves unfinished original work and newer edits protecte
     const captured = f.sheets.capture(f.state)!;
     f.sheets.update(f.state, [...captured.draft.strokes, ...captured.draft.strokes]);
     f.sheets.setPan(f.state, { x: 17, y: -23 });
-    const latest = f.state.draft!;
+    const newer = f.state.draft!;
     await f.toggle(); f.sheets.accepted(captured);
+    const latest = f.state.draft!;
     await f.toggle({ type: "text" });
     assert.equal(f.probe.mounts.at(-1)!.draft, latest); assert.equal(f.state.draft, latest);
-    assert.equal(latest.reference!.question, "ORIGINAL"); assert.equal(latest.background, "reference-dark");
-    assert.equal(latest.strokes.length, 2); assert.deepEqual(f.state.pan, { x: 17, y: -23 });
+    assert.equal(latest.reference, undefined, "the sent question is gone"); assert.equal(latest.background, "");
+    assert.deepEqual([latest.width, latest.height], [newer.width, newer.height], "its placement keeps the newer ink still");
+    assert.equal(latest.strokes, newer.strokes); assert.equal(latest.strokes.length, 2); assert.deepEqual(f.state.pan, { x: 17, y: -23 });
     assert.equal(f.sheets.pending(f.state), true);
   } finally { await f.dispose(); }
 });
@@ -195,5 +198,27 @@ it("DP-IR-3: accepted active-mode ink immediately recolors a current draft despi
     const revision = retained.draft.revision;
     f.notify({ revision: 2, darkInkColor: "#123456", lightInkColor: "#7654ab", imageScale: 50 }); await settle();
     assert.equal(f.sheets.capture(f.state)!.color, "#7654ab"); assert.equal(f.state.draft!.revision, revision, "inactive-mode preferences do not edit the current draft");
+  } finally { await f.dispose(); }
+});
+it("a failed repaint of the question drops only its picture and never holds up sending ink", async () => {
+  const f = await fixture();
+  try {
+    await f.theme("light", "light"); assert.equal(f.probe.renders.length, 1);
+    const sending = f.submit(); await settle(); assert.equal(f.probe.exports.length, 0);
+    f.probe.renders[0]!.reject(new Error("The question cannot be rendered"));
+    await sending;
+    const captured = f.probe.exports[0]!;
+    assert.equal(captured.draft.background, ""); assert.equal(captured.draft.backgroundColor, "#paper");
+    assert.equal(captured.color, "#000000"); assert.equal(captured.draft.strokes.length, 1);
+    assert.equal(f.state.draft!.reference!.question, "ORIGINAL", "it can still be rendered later");
+  } finally { await f.dispose(); }
+});
+it("a hidden question is not repainted at all on a theme change", async () => {
+  const f = await fixture();
+  try {
+    f.sheets.setShowQuestion(false);
+    await f.theme("light", "light"); await f.submit();
+    assert.equal(f.probe.renders.length, 0); assert.equal(f.probe.exports[0]!.color, "#000000");
+    assert.equal(f.state.draft!.background, ""); assert.equal(f.state.draft!.reference!.question, "ORIGINAL");
   } finally { await f.dispose(); }
 });

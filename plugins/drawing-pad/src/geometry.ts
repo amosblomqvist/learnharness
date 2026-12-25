@@ -10,14 +10,15 @@ export function exportRaster(bounds: Bounds, pixelRatio: number, imageScale: num
   return { width: Math.max(1, Math.min(2000, Math.round(bounds.width * scale))),
     height: Math.max(1, Math.min(2000, Math.round(bounds.height * scale))) };
 }
-/** A camera translation, never a scale. References stay bottom-centered with a
- * 24px gap plus the saved pan offset; blank sheets retain their centered origin. */
-export function viewOrigin(width: number, height: number, pan: Offset, referenceHeight = 0): Offset {
-  return { x: width / 2 + pan.x,
-    y: (referenceHeight > 0 ? height - 24 - referenceHeight / 2 : height / 2) + pan.y };
+/** A camera translation, never a scale. A sheet opened for a question anchors the
+ * world origin 24px above the bottom edge; other blank sheets center it. Neither
+ * depends on the question's size, so ink never moves when its picture arrives. */
+export function viewOrigin(width: number, height: number, pan: Offset, anchored = false): Offset {
+  return { x: width / 2 + pan.x, y: (anchored ? height - 24 : height / 2) + pan.y };
 }
+/** A reference sits centered on top of the world origin. */
 export function referenceBounds(width: number, height: number): Bounds {
-  return { x: -width / 2, y: -height / 2, width, height };
+  return { x: -width / 2, y: -height, width, height };
 }
 /** Includes round caps and each pressure-dependent segment's full painted extent. */
 export function inkBounds(history: readonly Stroke[]): Bounds | undefined {

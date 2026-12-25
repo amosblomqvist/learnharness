@@ -15,10 +15,12 @@ export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: 
 	return fitFloatingFrame({ x: area.left + (area.width - width) / 2, y: area.top + (area.height - height) / 2, width, height }, viewport);
 }
 
-export function PluginFloatingWindow({ title, pluginId, boundary, opener, signal, requestClose, beforeDispose, dock,
+export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener, signal, requestClose, beforeDispose, dock,
 	passive = false, rememberedFrame, onFrameReady, onFrameCommit, children }: {
 	title: PluginFloatingWindowProps["title"];
 	pluginId?: string;
+	/** Set only for a registered page window: its shortcut view ID. */
+	viewId?: string;
 	boundary: SurfaceBoundary;
 	opener: HTMLElement | null;
 	signal: AbortSignal;
@@ -92,7 +94,7 @@ export function PluginFloatingWindow({ title, pluginId, boundary, opener, signal
 		enterWhenPlaced();
 	};
 	return <InteractionLayerOwner.Provider value={docked ? null : id}>
-		<div ref={root} data-plugin-floating-window="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={docked ? undefined : id}
+		<div ref={root} data-plugin-floating-window="" data-plugin-shortcut-owner={pluginId} data-plugin-shortcut-view={viewId} data-interaction-layer={docked ? undefined : id}
 			className={docked ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none absolute inset-0 z-[60]"}>
 			<FloatingWindow boxRef={box} title={title} place={place} zIndex={layer.order} className="pointer-events-auto" avoidWindowControls onPlaced={onPlaced} initialFrame={rememberedFrame} onFrameCommit={onFrameCommit}
 				testId="plugin-floating-window" resizeTestPrefix="plugin-floating-resize" docked={docked}>

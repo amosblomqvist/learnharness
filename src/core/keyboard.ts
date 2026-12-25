@@ -12,6 +12,7 @@
  *   its own Esc) → dictation stop → abort in-flight turn.
  * - The key map persists overrides in localStorage (`lh:keymap`, overrides
  *   only) merged over DEFAULT_BINDINGS — the settings wave adds the editor.
+ *   The desktop app also keeps them in a device file (saved-shortcuts.ts).
  *
  * Binding strings are normalized, cross-platform:
  *   "mod+d"    — mod = ⌘ on macOS, Ctrl elsewhere (both are accepted live)
@@ -107,9 +108,9 @@ export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
 export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
 
-/** localStorage overrides ({actionId: binding}) — read once per module
- *  instance; the settings editor will write this key. Guarded: SSR and a
- *  corrupt/absent store both fall back to defaults. */
+/** localStorage overrides ({actionId: binding}), read on every call; the
+ *  settings editor writes this key. Guarded: SSR and a corrupt/absent store
+ *  both fall back to defaults. */
 export function loadOverrides(): KeymapOverrides {
 	if (typeof window === "undefined") return {};
 	try {
@@ -208,15 +209,29 @@ export function kbdEventForAction(action: KeyAction): string {
 	return `lh:kbd-${action}`;
 }
 
+/** The real origin, including a field inside a plugin's open shadow root. */
+function keyOrigin(e: KeyboardEvent): HTMLElement | null {
+	return (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
+}
+
 /** True when the event lands in a typing surface (input, textarea, or a
  *  contentEditable). In one, only mod/alt combos (and Tab, which types
  *  nothing) may fire — bare keys belong to the field (typing, caret). */
 export function isTypingSurface(e: KeyboardEvent): boolean {
-	const target = e.target as HTMLElement | null;
+	const target = keyOrigin(e);
 	if (!target) return false;
 	const tag = target.tagName;
 	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** Whatever is focused goes first. A press without Mod or Alt belongs to a
+ *  text field, and Space belongs to the button it would activate. Controls
+ *  that handle other keys claim them with preventDefault. */
+export function focusKeepsKey(e: KeyboardEvent): boolean {
+	if (e.metaKey || e.ctrlKey || e.altKey) return false;
+	if (isTypingSurface(e)) return true;
+	return e.key === " " && !!keyOrigin(e)?.closest?.("button, summary, audio, video, [role='button']");
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */
