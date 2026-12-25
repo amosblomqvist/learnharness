@@ -39,6 +39,8 @@ type Render = ReturnType<typeof deferred<Raster>> & { draft: Draft; signal: Abor
 async function fixture(kind: "teaching" | "practice" = "practice") {
   const observers = new Set<() => void>(), actions = new Map<string, PluginAction>();
   const notifications = new Set<(event: PluginNotification) => void>();
+  const appEvents = new Set<(event: unknown) => void>();
+  const resyncs = new Set<() => void>();
   let schema!: PluginSettingsSchema;
   const owner = new AbortController(), errors: unknown[][] = [];
   const probe = { palette: { key: "dark", mode: "dark" }, renders: [] as Render[], exports: [] as Capture[],
@@ -65,7 +67,8 @@ async function fixture(kind: "teaching" | "practice" = "practice") {
   const ctx = {
     manifest: { id: "drawing-pad" }, signal: owner.signal, cleanup() {}, refreshActions() {}, refreshSubmissions() {},
     app: { pathname: () => "/controlled-session" }, onNotification(fn: (event: PluginNotification) => void) { notifications.add(fn); return () => notifications.delete(fn); },
-    onAppEvent() { return () => {}; }, onResync() { return () => {}; }, registerSettings(value: PluginSettingsSchema) {
+    onAppEvent(fn: (event: unknown) => void) { appEvents.add(fn); return () => appEvents.delete(fn); },
+    onResync(fn: () => void) { resyncs.add(fn); return () => resyncs.delete(fn); }, registerSettings(value: PluginSettingsSchema) {
       schema = value; return { update(value: PluginSettingsSchema) { schema = value; }, dispose() {} };
     },
     registerAction(value: PluginAction) { actions.set(value.id, value); return () => actions.delete(value.id); }, placeAction() { return () => {}; },
@@ -91,14 +94,16 @@ async function fixture(kind: "teaching" | "practice" = "practice") {
   create();
   return { probe, sheets, state, create, errors, schema: () => schema,
     notify(value: unknown) { for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: value }); },
+    emitAppEvent(event: unknown) { for (const fn of appEvents) fn(event); },
+    emitResync() { for (const fn of resyncs) fn(); },
     setPoseRead(read: typeof poseRead) { poseRead = read; },
     async theme(key: string, mode: string) { probe.palette = { key, mode }; for (const fn of observers) fn(); await settle(); },
     async toggle(input: unknown = { type: "text" }) { await actions.get("draw")!.run({ surface: "session", surfaceTarget: {} as never, sessionId: "s", kind,
       view: { messages: [], input } } as never); },
-    async submit(accept = false) {
+    async submit(accept = false, signal = owner.signal) {
       const accepted: (() => void)[] = [];
       const result = await interceptor.intercept({ type: "text", content: { text: "controlled", images: [] } }, {
-        sessionId: "s", signal: owner.signal, messages: [], onAccepted(fn: () => void) { accepted.push(fn); },
+        sessionId: "s", signal, messages: [], onAccepted(fn: () => void) { accepted.push(fn); },
       } as never);
       if (accept) for (const fn of accepted) fn();
       return result;
@@ -220,5 +225,113 @@ it("a hidden question is not repainted at all on a theme change", async () => {
     await f.theme("light", "light"); await f.submit();
     assert.equal(f.probe.renders.length, 0); assert.equal(f.probe.exports[0]!.color, "#000000");
     assert.equal(f.state.draft!.background, ""); assert.equal(f.state.draft!.reference!.question, "ORIGINAL");
+  } finally { await f.dispose(); }
+});
+it("DP-1: concurrent SSE record-changed during intercept cannot bypass the pre-submission pose barrier", async () => {
+  const f = await fixture("practice");
+  const reads: ReturnType<typeof deferred<{ sessionId: string; poses: string[] }>>[] = [];
+  try {
+    f.sheets.observePoses(f.state, ["pose1"], true);
+    assert.ok(f.state.draft, "drawing for Problem 1 is present before submit");
+    f.setPoseRead(() => { const d = deferred<{ sessionId: string; poses: string[] }>(); reads.push(d); return d.promise; });
+
+    let settled = false;
+    const sending = f.submit().then(res => { settled = true; return res; });
+    await settle();
+    assert.equal(reads.length, 1, "intercept started authoritative get-session-poses #1");
+
+    // Concurrent SSE record-changed fires and starts get-session-poses #2, bumping readTicket.
+    f.emitAppEvent({ type: "record-changed", chatId: "s" });
+    await settle();
+    assert.equal(reads.length, 2, "SSE started concurrent get-session-poses #2");
+
+    // Superseded read #1 resolves first — intercept MUST wait for read #2 instead of attaching Problem 1's drawing!
+    reads[0]!.resolve({ sessionId: "s", poses: ["pose1", "pose2"] });
+    await settle();
+    assert.equal(settled, false, "intercept must wait until the superseding pose read validates and applies");
+    assert.equal(f.probe.exports.length, 0, "stale Problem 1 drawing must not be exported while pose read #2 is pending");
+
+    // Superseding read #2 resolves with pose2 -> sheet resets and submission attaches no stale image.
+    reads[1]!.resolve({ sessionId: "s", poses: ["pose1", "pose2"] });
+    const result = await sending;
+    assert.equal(result, undefined, "resetting for pose2 prevents attaching Problem 1's stale drawing");
+    assert.equal(f.state.draft, undefined);
+    assert.equal(f.probe.exports.length, 0);
+  } finally {
+    for (const d of reads) d.resolve({ sessionId: "s", poses: [] });
+    await f.dispose();
+  }
+});
+it("DP-1: superseding onResync failure or slow superseded read still enforces the authoritative pose barrier", async () => {
+  const f = await fixture("practice");
+  const reads: ReturnType<typeof deferred<{ sessionId: string; poses: string[] }>>[] = [];
+  try {
+    f.sheets.observePoses(f.state, ["pose1"], true);
+    f.setPoseRead(() => { const d = deferred<{ sessionId: string; poses: string[] }>(); reads.push(d); return d.promise; });
+
+    // Case A: intercept starts #1, onResync starts #2, #2 resolves fast with pose2 while #1 is still hanging.
+    const sendingA = f.submit();
+    await settle();
+    f.emitResync();
+    await settle();
+    assert.equal(reads.length, 2);
+    reads[1]!.resolve({ sessionId: "s", poses: ["pose1", "pose2"] });
+    assert.equal(await sendingA, undefined, "intercept completes once newer pose read applies without hanging on superseded #1");
+    assert.equal(f.state.draft, undefined);
+    reads[0]!.resolve({ sessionId: "s", poses: ["pose1"] });
+    await settle();
+
+    // Case B: recreate draft for pose2; intercept starts #3, SSE starts #4, #4 fails -> intercept must reject safely (not bypass!).
+    f.create();
+    const sendingB = f.submit();
+    await settle();
+    f.emitAppEvent({ type: "turn-settled", chatId: "s" });
+    await settle();
+    assert.equal(reads.length, 4);
+    reads[3]!.reject(new Error("Temporary pose backend error"));
+    await assert.rejects(sendingB, /Temporary pose backend error/);
+    assert.ok(f.state.draft, "drawing is retained when authoritative pose check fails");
+    assert.equal(f.probe.exports.length, 0);
+    reads[2]!.resolve({ sessionId: "s", poses: ["pose1", "pose2"] });
+  } finally {
+    for (const d of reads) d.resolve({ sessionId: "s", poses: [] });
+    await f.dispose();
+  }
+});
+it("DP-4: refreshPalette re-loops to repaint a draft created under the old theme during an active paletteTask", async () => {
+  const f = await fixture("practice");
+  try {
+    // Variant A: second session already exists before "s" in insertion order? Here we test both:
+    // (1) a second session created during active recolorReference, and
+    // (2) session "s" itself receiving a new draft with the old palette while renders[0] is in flight.
+    const other = f.sheets.session("other", "practice");
+    await f.theme("light", "light");
+    assert.equal(f.probe.renders.length, 1, "initial repaint started for s's dark draft");
+
+    // While renders[0] is awaiting, a draft under the old "dark" palette is created on both sessions:
+    // - `other` was not in `backgrounds`
+    // - `s` gets a new draft id whose id no longer matches `backgrounds.get(s).id`
+    f.sheets.create(other, { background: "reference-dark", backgroundColor: "#141414", width: 600, height: 100, pixelRatio: 1, palette: "dark",
+      reference: { label: "Question", question: "OTHER", options: [], multiple: false } });
+    f.create("dark", "#141414", "REPLACED-DARK");
+
+    // Resolve the first pass's render (for the superseded draft id on "s").
+    f.probe.renders[0]!.resolve({ background: "light-old-draft", backgroundColor: "#ffffff" });
+    await settle();
+
+    // refreshPalette MUST NOT exit while any session draft still has palette !== "light"!
+    assert.equal(f.probe.renders.length, 2, "refreshPalette loops to repaint the first remaining stale draft");
+    f.probe.renders[1]!.resolve({ background: "light-pass-2a", backgroundColor: "#ffffff" });
+    await settle();
+
+    assert.equal(f.probe.renders.length, 3, "refreshPalette repaints the second remaining stale draft too");
+    f.probe.renders[2]!.resolve({ background: "light-pass-2b", backgroundColor: "#ffffff" });
+    await settle();
+
+    assert.equal(f.state.draft!.palette, "light");
+    assert.equal(f.state.draft!.color, "#000000");
+    assert.equal(other.draft!.palette, "light");
+    assert.equal(other.draft!.color, "#000000");
+    assert.equal(f.errors.length, 0);
   } finally { await f.dispose(); }
 });

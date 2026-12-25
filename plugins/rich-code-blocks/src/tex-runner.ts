@@ -71,7 +71,10 @@ export class TexRunner {
 
   private finish(svg?: string, error?: Error, terminate = false): void {
     const job = this.current;
-    if (!job) return;
+    if (!job) {
+      if (terminate) this.stopWorker();
+      return;
+    }
     this.current = undefined;
     clearTimeout(this.timer); this.timer = undefined;
     job.signal.removeEventListener("abort", job.abort);

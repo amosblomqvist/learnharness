@@ -242,7 +242,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const flush = () => {
     const stroke = active, id = activeDraftId;
-    active = undefined; activeDraftId = undefined; panDrag = undefined;
+    active = undefined; activeDraftId = undefined;
     const draft = state.draft;
     if (stroke && draft && draft.id === id) commitHistory([...draft.strokes, stroke]);
     // A discarded live stroke is still on the canvas: the next sync repaints.
@@ -266,11 +266,12 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (!state.draft || pointerId !== undefined || event.pointerType === "touch" ||
       (event.pointerType !== "pen" && event.button !== 0 && !rightButton)) return;
     event.preventDefault(); viewport.focus({ preventScroll: true });
+    try { canvas.setPointerCapture(event.pointerId); } catch { return; }
     // Snapshot each button before locking the gesture: after Clear, Undo is
     // available but Clear is not. Pressure gaps may commit ink before release.
     toolbar.toggleAttribute("data-undo-gesture-lock", canUndo());
     toolbar.toggleAttribute("data-clear-gesture-lock", canClear());
-    pointerId = event.pointerId; canvas.setPointerCapture(event.pointerId);
+    pointerId = event.pointerId;
     if (rightButton || state.tool === "hand") {
       panDrag = { x: event.clientX, y: event.clientY, pan: state.pan, rightButton }; render();
     }
@@ -311,7 +312,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       if (active.tool === "pen" && active === livePainted && state.draft) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
       active.points.push(next);
     }
-    flush(); pointerId = undefined;
+    flush(); panDrag = undefined; pointerId = undefined;
     toolbar.removeAttribute("data-undo-gesture-lock");
     toolbar.removeAttribute("data-clear-gesture-lock");
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -406,7 +407,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const resize = new ResizeObserver(() => { render(); prepare(); }); resize.observe(viewport);
   const dispose = () => {
     if (disposed) return;
-    disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
+    disposed = true; preparation?.abort(); flush(); panDrag = undefined; pointerId = undefined; cancelInk();
     unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
