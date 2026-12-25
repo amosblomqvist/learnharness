@@ -116,7 +116,8 @@ const DEMO_ACK =
 	"The tested demo arrives as a new message when ready and is rendered in the lesson; teach with it then.";
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
+	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then. " +
+	"Do not pose a question or check until the figure message arrives (any question called while a figure is still running or pending delivery will wait for it first).";
 const PDF_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
@@ -141,7 +142,7 @@ const VISUAL_DESCRIPTION =
 	"name the exact page and describe the figure in the brief so the maker can find it. " +
 	"Local image and PDF paths follow File access settings; use ls to discover allowed folders. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
-	"as a new message.";
+	"as a new message. Do not pose a question or check in the same response as `visual` or before the figure message arrives.";
 const PDF_DESCRIPTION =
 	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
 	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
