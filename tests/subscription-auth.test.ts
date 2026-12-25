@@ -219,3 +219,83 @@ test("atomic store failed rename preserves original and leaves no temporary file
 		assert.deepEqual((await fs.readdir(f.directory)).filter((name) => name.endsWith(".tmp")), []);
 	} finally { await f.cleanup(); }
 });
+
+test("PROV-6: disconnect racing a committing login keeps entry blocked until delete finishes and never broadcasts connected:true", async () => {
+	let state: any = { version: 1, allowBackgroundUse: true };
+	let holdLoginWrite = true;
+	const writeEntered = deferred<void>(), writeRelease = deferred<void>();
+	const stores = {
+		xai: {
+			read: async () => structuredClone(state),
+			write: async (next: any) => {
+				if (holdLoginWrite && next.credential) {
+					holdLoginWrite = false;
+					writeEntered.resolve();
+					await writeRelease.promise;
+				}
+				state = structuredClone(next);
+			},
+		},
+	};
+	const f = await fixture({ stores });
+	try {
+		const loggingIn = f.controller.login("xai", true);
+		await writeEntered.promise;
+		const updatesBeforeDisconnect = f.updates.length;
+		const disconnecting = f.controller.disconnect("xai");
+		writeRelease.resolve();
+		await Promise.all([loggingIn, disconnecting]);
+		const afterDisconnect = f.updates.slice(updatesBeforeDisconnect).map((snap: any) => snap.statuses.find((s: any) => s.providerId === "xai"));
+		assert.equal(afterDisconnect.some((s: any) => s.connected === true), false, "committing login must never clear disconnect's block or broadcast connected:true");
+		const finalStatus = (await f.controller.status()).find((s: any) => s.providerId === "xai");
+		assert.equal(finalStatus.connected, false);
+		assert.equal(finalStatus.connectionId, null);
+		assert.equal(state.credential, undefined);
+		// Entry must be cleanly unblocked after disconnect completes so a later login works.
+		await f.controller.login("xai", true);
+		assert.equal((await f.controller.status()).find((s: any) => s.providerId === "xai").connected, true);
+	} finally { writeRelease.resolve(); await f.cleanup(); }
+});
+
+test("PROV-6: non-fatal logout error and overlapping disconnects release blockCount in finally without leaking blocked state", async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-subscription-prov6-"));
+	let failLogoutOnce = true;
+	const factory = (id: string) => {
+		const native = id === "xai" ? xaiProvider() : githubCopilotProvider();
+		return { ...native, auth: { ...native.auth, oauth: { ...native.auth.oauth!, login: async () => credential(id), refresh: async () => ({ ...credential(id), refresh: "rotated" }) } } };
+	};
+	const sdk = {
+		createModels(opts?: any) {
+			const models = createModels(opts);
+			const origLogout = models.logout.bind(models);
+			models.logout = async (providerId: string, options?: any) => {
+				if (providerId === "xai" && failLogoutOnce) {
+					failLogoutOnce = false;
+					throw new Error("transient-non-fatal-logout-error");
+				}
+				return origLogout(providerId, options);
+			};
+			return models;
+		},
+		githubCopilotProvider: () => factory("github-copilot"),
+		xaiProvider: () => factory("xai"),
+	};
+	const controller = createSubscriptions({ directory, sdk, openExternal: async () => {} });
+	try {
+		await controller.ready;
+		await controller.login("xai", true);
+		await assert.rejects(controller.disconnect("xai"), /transient-non-fatal-logout-error/);
+		const afterFailedDisconnect = (await controller.status()).find((s: any) => s.providerId === "xai");
+		assert.equal(afterFailedDisconnect.connected, true, "non-fatal logout error must release blockCount in finally");
+		await controller.retry("xai");
+
+		// Overlapping concurrent disconnects must keep entry blocked until both complete, then unblock cleanly.
+		await Promise.all([controller.disconnect("xai"), controller.disconnect("xai")]);
+		assert.equal((await controller.status()).find((s: any) => s.providerId === "xai").connected, false);
+		await controller.login("xai", true);
+		assert.equal((await controller.status()).find((s: any) => s.providerId === "xai").connected, true);
+	} finally {
+		controller.close();
+		await fs.rm(directory, { recursive: true, force: true });
+	}
+});

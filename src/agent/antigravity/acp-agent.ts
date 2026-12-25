@@ -498,6 +498,8 @@ type AcpPromptWrite = Readonly<{
 	prefix?: readonly AgentMessage[];
 }>;
 
+type AcpTurnPhase = "idle" | "prompting" | "steering" | "in_tool" | "settling" | "terminating";
+
 /** Native ACP owns model scheduling. The wrapper uses only Pi's public state,
  * hooks and event contract, and owns its own queues/liveness. No Pi agent loop
  * is run in parallel with AGY. */
@@ -600,8 +602,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let updateTail = Promise.resolve();
 		let updateError: unknown;
 		let steeringTask: Promise<void> | undefined;
-		let inTool = false;
-		let terminal = false;
+		let phase: AcpTurnPhase = "idle";
+		const currentPhase = (): AcpTurnPhase => phase;
+		const setPhase = (next: AcpTurnPhase) => { phase = next; };
 		let toolStarts = 0;
 		let unapprovedToolRequest = false;
 		let actionDiagnostics: ReturnType<typeof createAgyActionDiagnostics> | undefined;
@@ -829,9 +832,15 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			};
 		};
 		const scheduleSteer = () => {
-			if (!latest || !steerReady() || steeringTask || inTool || appStopped || terminal || signal.aborted) return;
+			if (!latest || !steerReady() || steeringTask || currentPhase() !== "prompting" || appStopped || signal.aborted || updateError) return;
+			setPhase("steering");
 			steeringTask = serialize(async () => {
-				if (appStopped || terminal || signal.aborted || inTool || !steerReady()) return;
+				if (currentPhase() !== "steering" || appStopped || signal.aborted || !steerReady()) return;
+				if (current) {
+					const decision = await finishTurn(await flushAssistant("stop"));
+					if (decision?.action === "end") { appStopped = true; cancel(); return; }
+				}
+				if (currentPhase() !== "steering" || appStopped || signal.aborted || !steerReady()) return;
 				// Bound learner runs don't write another automatic-only prompt. The
 				// existing registry keeps undelivered work for an idle wake; this
 				// live copy can still ride a learner steer before settlement.
@@ -843,42 +852,75 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				if (steerAuthority && !maySteer()) messages = messages.filter(message => !steerAuthority.isAutomatic(message));
 				if (!messages.length) return;
 				let automaticOnly = !!steerAuthority && !messages.some(isLearnerSteer);
-				if (current) {
-					const decision = await finishTurn(await flushAssistant("stop"));
-					if (decision?.action === "end") { appStopped = true; cancel(); return; }
-				}
 				const before = state.messages.slice();
+				let committed = false;
+				let failed = false;
 				try {
 					if (automaticOnly) checkSteer();
-					// A mixed batch carrying learner words is one foreground write;
-					// only current cargo rides along, and never publishes on enqueue.
-					for (const message of messages) {
-						if (steerAuthority?.isAutomatic(message)) state.messages.push(message);
-						else await append(message);
-					}
-					await applyPreparation();
-					if (live && (model.id !== live.modelId || level !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
-					const delta = state.messages.slice(before.length);
+					const nextContext = context();
+					nextContext.messages.push(...messages);
+					assertCurrent();
+					const prepared = await base.prepareRequest?.({ context: nextContext, model, thinkingLevel: level }, signal);
+					assertCurrent();
+					signal.throwIfAborted();
+					if (currentPhase() !== "steering" || appStopped || signal.aborted) return;
+					const nextModel = prepared?.model ?? model;
+					const nextLevel = prepared?.thinkingLevel ?? level;
+					if (live && (nextModel.id !== live.modelId || nextLevel !== live.thinkingLevel)) throw new Error("Antigravity cannot change a model during a running prompt");
+					const preparedMessages = prepared?.context ? prepared.context.messages : nextContext.messages;
+					const delta = preparedMessages.slice(before.length);
 					const cargo = steerAuthority ? delta.filter(message => steerAuthority.isAutomatic(message)) : [];
 					automaticOnly = !!steerAuthority && !delta.some(isLearnerSteer);
-					if (foregroundWritten && automaticOnly) { state.messages = before; return; }
+					if (foregroundWritten && automaticOnly) return;
 					const blocks = buildAcpPromptBlocks(delta);
-					if (!hasAcpPromptContent(blocks)) return;
-					await acquire();
-					if (automaticOnly) checkSteer();
-					if (!signal.aborted && !appStopped) {
-						const writeAuthority = steerAuthority ? (automaticOnly ? steerAuthority : undefined) : authority;
-						const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks);
-						sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, automaticOnly ? undefined : before);
+					if (hasAcpPromptContent(blocks)) {
+						await acquire();
+						if (automaticOnly) checkSteer();
+						if (currentPhase() !== "steering" || appStopped || signal.aborted) {
+							if (currentPhase() === "in_tool" || currentPhase() === "terminating" || signal.aborted || appStopped) release();
+							return;
+						}
 					}
+					let appended = 0;
+					for (const message of messages) {
+						if (currentPhase() !== "steering" || appStopped || signal.aborted) break;
+						if (steerAuthority?.isAutomatic(message)) state.messages.push(message);
+						else await append(message);
+						appended++;
+					}
+					if (currentPhase() !== "steering" || appStopped || signal.aborted) {
+						if (appended > 0) state.messages = before;
+						if (currentPhase() === "in_tool" || currentPhase() === "terminating" || signal.aborted || appStopped) release();
+						return;
+					}
+					if (prepared?.context) {
+						state.messages = prepared.context.messages;
+						if (prepared.context.tools) state.tools = prepared.context.tools;
+					}
+					model = nextModel;
+					level = nextLevel;
+					committed = true;
+					if (!hasAcpPromptContent(blocks)) return;
+					const writeAuthority = steerAuthority ? (automaticOnly ? steerAuthority : undefined) : authority;
+					const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks);
+					setPhase("prompting");
+					sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, automaticOnly ? undefined : before);
 				} catch (error) {
 					if (!authority && automaticOnly && !maySteer()) {
 						state.messages = before;
 						return; // permit the already-sent learner prompt to settle
 					}
+					failed = true;
 					throw error;
+				} finally {
+					if (!committed && !failed && currentPhase() === "in_tool") steering.unshift(...messages);
+					if (currentPhase() === "steering") setPhase("prompting");
 				}
-			}).catch(() => {}).finally(() => { steeringTask = undefined; scheduleSteer(); });
+			}).catch(() => {}).finally(() => {
+				if (currentPhase() === "steering") setPhase("prompting");
+				steeringTask = undefined;
+				scheduleSteer();
+			});
 		};
 		registerSteer(scheduleSteer);
 		try {
@@ -1159,7 +1201,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (!live || !hasAuthority()) return undefined;
 					const writer = live, owner = authority, prompt = latestWrite;
 					if (dispatched && params.sessionId === writer.sessionId) actionDiagnostics?.observe(params.toolCall);
-					const canAllow = () => dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === writer.sessionId;
+					const canAllow = () => dispatched && currentPhase() !== "terminating" && !uncertain && !appStopped && !signal.aborted && params.sessionId === writer.sessionId;
 					const eligible = canAllow();
 					const allowed = eligible && isLearnHarnessPermissionRequest(params, tools);
 					if (eligible && !allowed && wirePrompt && latestWirePrompt === wirePrompt && isRecord(params.toolCall)) unapprovedToolRequest = true;
@@ -1175,7 +1217,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const acceptUpdate = (update: AcpSessionUpdate, sessionId?: string) => {
 				if (sessionId !== live?.sessionId || !dispatched || uncertain || !hasAuthority()) return;
 				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") actionDiagnostics?.observe(update);
-				if (terminal) {
+				if (currentPhase() === "terminating") {
 					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
 					return;
 				}
@@ -1212,7 +1254,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					else if (block?.type === "thinking") block.thinking += text;
 					await emit({ type: "message_update", message: assistant, assistantMessageEvent: { type: type === "text" ? "text_delta" : "thinking_delta", contentIndex: blockIndex, delta: text, partial: assistant } });
 				}).catch(() => {}); };
-				if (inTool) bufferedUpdates.push(accept);
+				if (currentPhase() === "in_tool") bufferedUpdates.push(accept);
 				else accept();
 			};
 			unsubscribe = live.client.onUpdate((update, sessionId) => {
@@ -1227,7 +1269,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				afterToolCall: base.afterToolCall,
 				onToolStart: toolCall => {
 					ordinaryPracticeAck = undefined;
-					inTool = true;
+					if (currentPhase() !== "terminating") setPhase("in_tool");
 					release();
 					return serialize(async () => {
 						const assistant = await ensureAssistant();
@@ -1297,13 +1339,13 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				onTransportFailure: error => {
 					uncertain = true;
 					updateError = error;
-					inTool = false;
+					setPhase("terminating");
 					bufferedUpdates.length = 0;
 					connection.abort();
 					if (!revoked) live?.client.close();
 				},
 				onToolResponse: sent => {
-					inTool = false;
+					if (currentPhase() === "in_tool") setPhase("prompting");
 					const ack = ordinaryPracticeAck;
 					ordinaryPracticeAck = undefined;
 					if (!sent || uncertain || signal.aborted || !hasAuthority()) { bufferedUpdates.length = 0; return; }
@@ -1312,7 +1354,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					scheduleSteer();
 				},
 				onStop: () => {
-					inTool = false;
+					if (currentPhase() === "in_tool") setPhase("prompting");
 					// MCP calls this only after the terminating response finishes.
 					if (practiceAck) practiceAck.delivered = true;
 					cancel();
@@ -1327,6 +1369,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const learners = new Set(queued.filter(isLearnerSteer).map(keyOf));
 				return firstPlan.source.some(message => isLearnerSteer(message) && learners.has(keyOf(message)) && !prior.has(keyOf(message)));
 			})();
+			setPhase("prompting");
 			sendPrompt(firstPrompt, queuedLearner ? undefined : opts.authority);
 			scheduleSteer();
 			let result: AcpPromptResult;
@@ -1344,26 +1387,44 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					// One-shot workers keep their already accepted result contract.
 					result = {}; lateWork = true;
 				}
-				await steeringTask;
+				while (steeringTask) await steeringTask;
 				if (request !== latest) continue;
+				if (currentPhase() === "prompting") setPhase("settling");
 				await updateTail;
 				if (updateError) throw updateError;
-				if (!failedLearnerWrite && !appStopped && !signal.aborted && (steerReady() || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
-					const decision = current ? await finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined;
+				while (steeringTask) await steeringTask;
+				if (request !== latest) {
+					if (currentPhase() === "settling") setPhase("prompting");
+					continue;
+				}
+				if (currentPhase() === "settling" && !failedLearnerWrite && !appStopped && !signal.aborted && (steerReady() || followUps.length) && acpStopReason(result?.stopReason) === "stop") {
+					const decision = await serialize(async () => current ? finishTurn(await flushAssistant("stop", undefined, result?.usage)) : undefined);
+					if (updateError) throw updateError;
 					if (decision?.action === "end") { appStopped = true; break; }
 					if (!steerReady()) steering.push(...drain(followUps, base.followUpMode));
-					scheduleSteer();
-					await steeringTask;
-					if (request !== latest) continue;
+					if (steerReady() && currentPhase() === "settling" && !appStopped && !signal.aborted) {
+						setPhase("prompting");
+						scheduleSteer();
+						while (steeringTask) await steeringTask;
+						if (updateError) throw updateError;
+						if (request !== latest) continue;
+						if (currentPhase() === "prompting") setPhase("settling");
+					}
+				}
+				while (steeringTask) await steeringTask;
+				if (request !== latest) {
+					if (currentPhase() === "settling") setPhase("prompting");
+					continue;
 				}
 				break;
 			}
-			terminal = true;
+			const endedInTool = currentPhase() === "in_tool";
+			setPhase("terminating");
 			if (chatId && appStopped && result?.stopReason !== "cancelled" && result?.stopReason !== "end_turn") {
 				uncertain = true;
 				throw new Error(APP_STOP_UNCONFIRMED);
 			}
-			if (inTool && !signal.aborted) {
+			if (endedInTool && !signal.aborted) {
 				uncertain = true;
 				bufferedUpdates.length = 0;
 				throw new Error("Antigravity ended the prompt before its MCP tool response settled");
@@ -1436,7 +1497,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				} catch { uncertain = true; throw new Error(UNSYNCHRONIZED_END); }
 			}
 		} catch (error) {
-			terminal = true;
+			setPhase("terminating");
 			connection.abort();
 			await live?.mcp?.endTurn();
 			await updateTail;

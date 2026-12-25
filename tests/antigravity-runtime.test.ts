@@ -2202,3 +2202,195 @@ test("tool-free native agent preserves native occupancy and actual usage; ignore
 	assert.equal(result.usage.input, 10);
 	assert.equal(result.usage.output, 5);
 });
+
+test("PROV-1: steer racing onToolStart across prepareRequest releases permit for MCP tool and records toolCall before steer", { timeout: 5000 }, async () => {
+	const prepEntered = Promise.withResolvers<void>();
+	const prepRelease = Promise.withResolvers<void>();
+	const permitReleased = Promise.withResolvers<void>();
+	const triggerTool = Promise.withResolvers<void>();
+	let heldPermits = 0;
+	let permitHeldDuringTool: boolean | undefined;
+	let promptsDuringTool: number | undefined;
+	let originalPromptId: number | undefined;
+	let firstPromptStarted = Promise.withResolvers<void>();
+	let secondPromptReceived = Promise.withResolvers<void>();
+
+	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (originalPromptId === undefined) {
+			originalPromptId = message.id;
+			firstPromptStarted.resolve();
+			await triggerTool.promise;
+			const servers = fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+			const server = servers[0]!;
+			const mcpResponse = await fetch(server.url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } }),
+			});
+			const body = await mcpResponse.json() as { result?: { content?: Array<{ text?: string }> } };
+			assert.equal(body.result?.content?.[0]?.text, "tool output");
+			await secondPromptReceived.promise;
+			return;
+		}
+		secondPromptReceived.resolve();
+		respond({ stopReason: "cancelled" }, originalPromptId);
+		update(text("after steer"));
+		respond({ stopReason: "end_turn" });
+	});
+
+	const tool = {
+		name: "fixture", label: "Fixture", description: "Fixture", parameters: Type.Object({}),
+		execute: async () => {
+			permitHeldDuringTool = heldPermits > 0;
+			promptsDuringTool = prompts(fixture).length;
+			return { content: [{ type: "text" as const, text: "tool output" }], details: {} };
+		},
+	};
+	let prepareCalls = 0;
+	const chatId = "runtime-prov1-steer-vs-tool";
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		prepareRequest: async () => {
+			if (++prepareCalls === 2) {
+				prepEntered.resolve();
+				await prepRelease.promise;
+			}
+		},
+	}), {
+		chatId,
+		runAcp: fixture.run,
+		acquireRequest: async () => {
+			heldPermits++;
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				heldPermits--;
+				if (prepareCalls === 2) permitReleased.resolve();
+			};
+		},
+	});
+
+	try {
+		const running = wrapped.prompt("initial");
+		await firstPromptStarted.promise;
+		wrapped.steer(user("raced steer"));
+		await prepEntered.promise;
+		triggerTool.resolve();
+		await permitReleased.promise;
+		prepRelease.resolve();
+		await running;
+
+		assert.equal(permitHeldDuringTool, false, "local MCP execution must never hold releasePermit");
+		assert.equal(promptsDuringTool, 1, "Prompt 2 must not dispatch while Prompt 1's MCP tool runs");
+		assert.equal(heldPermits, 0, "all permits released on completion");
+		assert.equal(prompts(fixture).length, 2);
+
+		const messages = transcript(wrapped.state.messages);
+		const toolCallIdx = messages.findIndex(m => m.role === "assistant" && m.content.some(b => b.type === "toolCall"));
+		const toolResultIdx = messages.findIndex(m => m.role === "toolResult");
+		const steerIdx = messages.findIndex(m => m.role === "user" && m.content === "raced steer");
+		assert.ok(toolCallIdx >= 0 && toolResultIdx > toolCallIdx && steerIdx > toolResultIdx,
+			`Prompt 1 toolCall/toolResult must precede Prompt 2 steer (roles=${JSON.stringify(messages.map(m => m.role))})`);
+		const last = messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+		assert.deepEqual(last.content, [{ type: "text", text: "after steer" }]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		prepRelease.resolve();
+		triggerTool.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("PROV-2: steer arriving during run() updateTail settlement flushes current once and dispatches before terminal", { timeout: 5000 }, async () => {
+	const chunkEntered = Promise.withResolvers<void>();
+	const chunkRelease = Promise.withResolvers<void>();
+	let promptCount = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		promptCount++;
+		if (promptCount === 1) {
+			update(text("chunk 1"));
+			respond({ stopReason: "end_turn" });
+		} else {
+			update(text("chunk 2"));
+			respond({ stopReason: "end_turn" });
+		}
+	});
+	const chatId = "runtime-prov2-updatetail-steer";
+	const wrapped = agent({ chatId, runAcp: fixture.run });
+	let turnEnds = 0;
+	wrapped.subscribe(async event => {
+		if (event.type === "turn_end") turnEnds++;
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta" && event.assistantMessageEvent.delta === "chunk 1") {
+			chunkEntered.resolve();
+			await chunkRelease.promise;
+		}
+	});
+	try {
+		const running = wrapped.prompt("initial");
+		await chunkEntered.promise;
+		// Yield so run() wakes from prompt 1's response and awaits updateTail in "settling" phase.
+		for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+		wrapped.steer(user("during updateTail"));
+		chunkRelease.resolve();
+		await running;
+
+		assert.equal(prompts(fixture).length, 2);
+		assert.equal(turnEnds, 2, "current assistant snapshot must never be flushed twice");
+		const messages = transcript(wrapped.state.messages);
+		const assistantTexts = messages
+			.filter((m): m is Extract<AgentMessage, { role: "assistant" }> => m.role === "assistant")
+			.map(m => m.content.filter(b => b.type === "text").map(b => b.text).join(""));
+		assert.deepEqual(assistantTexts, ["chunk 1", "chunk 2"]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		chunkRelease.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("PROV-2: steer arriving during settlement finishTurn returning end never dispatches a post-terminal prompt", { timeout: 5000 }, async () => {
+	const finishEntered = Promise.withResolvers<void>();
+	const finishRelease = Promise.withResolvers<void>();
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") {
+			update(text("first reply"));
+			respond({ stopReason: "end_turn" });
+		}
+	});
+	const chatId = "runtime-prov2-finishturn-end";
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		finishTurn: async () => {
+			finishEntered.resolve();
+			await finishRelease.promise;
+			return { action: "end" };
+		},
+	}), { chatId, runAcp: fixture.run });
+	let turnEnds = 0;
+	wrapped.subscribe(event => { if (event.type === "turn_end") turnEnds++; });
+	try {
+		wrapped.followUp(user("queued follow-up"));
+		const running = wrapped.prompt("initial");
+		await finishEntered.promise;
+		wrapped.steer(user("late steer during finishTurn"));
+		finishRelease.resolve();
+		await running;
+
+		assert.equal(prompts(fixture).length, 1, "no prompt may be dispatched after finishTurn decides end");
+		assert.equal(turnEnds, 1);
+		const messages = transcript(wrapped.state.messages);
+		const last = messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+		assert.deepEqual(last.content, [{ type: "text", text: "first reply" }]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		finishRelease.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
