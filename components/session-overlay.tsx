@@ -29,11 +29,6 @@ import { PageSurfaceFrame, usePageSurfaceLayer } from "./page-surface-frame";
  * would cover the scrollable extent, not the visible area).
  */
 
-/** The expand seam: md-blocks' mermaid hover button calls openMermaid with
- *  the chart source; the figure card's fullscreen button calls openFigure
- *  with the raw svg (+ its invert state). The chat page (which provides
- *  this context) opens the overlay. Null when no chat page is mounted
- *  (sidebar previews etc.) — the buttons simply don't render there. */
 export interface SessionImage {
 	src: string;
 	width: number;
@@ -42,10 +37,25 @@ export interface SessionImage {
 	opener?: HTMLButtonElement;
 }
 
+/** A copy of an already-rendered diagram, at the size shown in the lesson. */
+export interface RenderedDiagram {
+	node: HTMLElement;
+	width: number;
+	height: number;
+}
+
+/** The expand seam: md-blocks' mermaid hover button calls openMermaid with
+ *  the chart source; the figure card's fullscreen button calls openFigure
+ *  with the raw svg (+ its invert state); submitted images call openImage;
+ *  TikZ blocks call openRendered with a copy of their DOM, because an
+ *  isolated SVG image would lose the plugin's fonts and theme colors. The
+ *  chat page (which provides this context) opens the overlay. Null when no
+ *  chat page is mounted (sidebar previews etc.), so the buttons don't render. */
 export const SessionMermaidContext = createContext<{
 	openMermaid: (chart: string) => void;
 	openFigure: (svg: string, inverted: boolean) => void;
 	openImage?: (image: SessionImage) => void;
+	openRendered?: (diagram: RenderedDiagram) => void;
 } | null>(null);
 
 export function useSessionMermaid() {
@@ -122,12 +132,14 @@ export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
 	image,
+	rendered,
 	inverted = false,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
 	image?: SessionImage;
+	rendered?: RenderedDiagram;
 	inverted?: boolean;
 	onClose: () => void;
 }) {
@@ -137,13 +149,13 @@ export function MermaidOverlay({
 	const [attempt, setAttempt] = useState(0);
 	const { fontFamily: chartFont, fontEpoch } = useChartFont(rootRef);
 	const diagram = useMemo(() => {
-		if (image || rawSvg !== undefined || chart === undefined) return null;
+		if (image || rendered || rawSvg !== undefined || chart === undefined) return null;
 		void attempt;
 		void fontEpoch;
 		return renderMermaid(chart, chartFont, `ov-${chartId}`);
-	}, [image, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
-	const svg = image ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
-	const error = image || rawSvg !== undefined ? null : (diagram?.error ?? null);
+	}, [image, rendered, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
+	const svg = image || rendered ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
+	const error = image || rendered || rawSvg !== undefined ? null : (diagram?.error ?? null);
 
 	const controller = useInteractionLayers();
 	const opener = image?.opener;
@@ -188,7 +200,14 @@ export function MermaidOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	const box = useMemo(() => image ? { w: image.width, h: image.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, image]);
+	const media = image ?? rendered;
+	const box = useMemo(() => media ? { w: media.width, h: media.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, media]);
+	const mountRendered = useCallback((holder: HTMLDivElement | null) => {
+		if (!holder || !rendered) return;
+		rendered.node.style.padding = "0";
+		rendered.node.style.overflow = "visible";
+		holder.replaceChildren(rendered.node);
+	}, [rendered]);
 	const mediaName = image ? "Image" : "Diagram";
 	const fitLabel = image ? "Fit image to view" : "Fit diagram to view";
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
@@ -203,11 +222,11 @@ export function MermaidOverlay({
 		if (atFloor) userAdjustedRef.current = false;
 	}, [atFloor]);
 	useEffect(() => {
-		if (userAdjustedRef.current || !size.w || !size.h || (!svg && !image)) return;
+		if (userAdjustedRef.current || !size.w || !size.h || (!svg && !media)) return;
 		setView(fitGraphView(box, size, fitZoom));
 		const raf = requestAnimationFrame(() => setSettled(true));
 		return () => cancelAnimationFrame(raf);
-	}, [fitZoom, size, box, svg, image]);
+	}, [fitZoom, size, box, svg, media]);
 
 	useEffect(() => {
 		// The shared corner X is a sibling of the viewport. Listen on the frame
@@ -276,7 +295,7 @@ export function MermaidOverlay({
 				data-media-viewport=""
 				className={cn(
 					"relative min-h-0 flex-1 overflow-hidden select-none",
-					(svg || image) && "touch-none",
+					(svg || media) && "touch-none",
 					atFloor ? "cursor-default" : "cursor-grab",
 				)}
 				onPointerDown={startDrag}
@@ -288,7 +307,7 @@ export function MermaidOverlay({
 					<div className="flex h-full flex-col overflow-auto p-4">
 						<MermaidError className="mx-auto my-auto max-w-full" chart={chart ?? ""} error={error} retry={() => setAttempt((a) => a + 1)} />
 					</div>
-				) : (svg || image) ? (
+				) : (svg || media) ? (
 					<>
 						<div
 							className="absolute top-0 left-0 origin-top-left"
@@ -314,6 +333,8 @@ export function MermaidOverlay({
 								// Reuse the figure viewport without re-encoding or inverting raster bytes.
 								// eslint-disable-next-line @next/next/no-img-element
 								<img src={image.src} alt={image.label ?? "Submitted image"} draggable={false} className="block h-auto w-full" />
+							) : rendered ? (
+								<div data-lh-overlay-chart ref={mountRendered} />
 							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart

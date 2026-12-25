@@ -10,6 +10,7 @@ import { parseHTML } from "linkedom";
 import { PluginsProvider, createPluginWindowOwner } from "../components/plugins.tsx";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { PluginCodeBlock, ToolPartRenderer, reservedToolRendererNames } from "../components/plugin-renderers.tsx";
+import { SessionMermaidContext, type RenderedDiagram } from "../components/session-overlay.tsx";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { PluginWorkerCard } from "../components/artifacts/plugin-worker-card.tsx";
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
@@ -73,6 +74,48 @@ function nativePart(overrides: Partial<LhViewPart> = {}): LhViewPart {
 }
 
 describe("shared Markdown renderer dispatch", () => {
+	it("expands TikZ with a copy of its rendered wrapper at the measured size", async () => {
+		const opened: RenderedDiagram[] = [];
+		const session = { openMermaid() {}, openFigure() {}, openRendered: (diagram: RenderedDiagram) => opened.push(diagram) };
+		const h = await harness({ activate(ctx) {
+			for (const language of ["tikz", "lesson"]) {
+				ctx.registerCodeBlock({ language, mount(container) {
+					const wrapper = document.createElement("div");
+					wrapper.className = "rich-code-blocks rich-code-blocks--rendered";
+					wrapper.dataset.language = language;
+					const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+					svg.setAttribute("viewBox", "0 0 100 50");
+					wrapper.append(svg);
+					container.append(wrapper);
+				} });
+			}
+		} });
+		const tikz = <MessageResponse>{"```tikz\ndiagram\n```"}</MessageResponse>;
+		const lesson = <MessageResponse>{"```lesson\nother diagram\n```"}</MessageResponse>;
+		const buttonSelector = '[data-testid="md-tikz-expand"]';
+		try {
+			await h.render(<SessionMermaidContext.Provider value={session}>{lesson}{tikz}</SessionMermaidContext.Provider>);
+			const wrapper = document.querySelector('[data-language="tikz"]')!;
+			const svg = wrapper.querySelector("svg")!;
+			Object.defineProperty(svg, "getBoundingClientRect", { value: () => ({ width: 960, height: 480 }) });
+			const button = wrapper.closest("[data-plugin-block]")!.querySelector(buttonSelector)!;
+			assert.equal(document.querySelectorAll(buttonSelector).length, 1);
+			await act(async () => { button.dispatchEvent(new h.dom.window.Event("click", { bubbles: true })); });
+			assert.equal(opened.length, 1);
+			const { node, width, height } = opened[0]!;
+			assert.notEqual(node, wrapper);
+			assert.equal(document.querySelector('[data-language="tikz"]'), wrapper);
+			assert.equal(node.className, "rich-code-blocks rich-code-blocks--rendered");
+			assert.equal(node.dataset.language, "tikz");
+			assert.equal(node.querySelector("svg")?.getAttribute("viewBox"), "0 0 100 50");
+			assert.deepEqual({ width, height }, { width: 960, height: 480 });
+
+			await h.render(tikz);
+			assert.ok(document.querySelector('[data-language="tikz"] svg'));
+			assert.equal(document.querySelector(buttonSelector), null);
+		} finally { await h.close(); }
+	});
+
 	it("MessageResponse fences pass source/meta/incomplete, and updates get fresh aborted mount signals", async () => {
 		const props: PluginCodeBlockProps[] = [];
 		let cleaned = 0;
