@@ -177,7 +177,7 @@ describe("practice display surfaces", () => {
 			"non-string values pass through exactly as before, without string coercion or a new fallback");
 		const collapsed = renderToStaticMarkup(dock(input, false));
 		assert.match(collapsed, /data-testid="practice-dock-bar"/);
-		assert.equal(parseHTML(collapsed).document.querySelector("span.truncate")!.textContent, "17");
+		assert.equal(parseHTML(collapsed).document.querySelector("[data-question-preview]")!.textContent.trim(), "17");
 		assert.deepEqual(math(collapsed).annotations, []);
 		assert.deepEqual(messages, before);
 		assert.equal(raw.statement, 17);
@@ -194,10 +194,11 @@ describe("practice display surfaces", () => {
 		}
 	});
 
-	it("does not change the collapsed preview, dismissal or global prose renderer", () => {
+	it("renders the collapsed preview via QuestionPreview while leaving dismissal and global prose unchanged", () => {
 		const preview = renderToStaticMarkup(dock({ statement: doubled }, false));
-		assert.ok(preview.includes(doubled));
-		assert.deepEqual(math(preview).annotations, []);
+		assert.ok(parseHTML(preview).document.querySelector('[data-testid="practice-dock-bar"] [data-question-preview]'));
+		assertMath(preview);
+		assert.ok(!preview.includes(doubled));
 		const dismissed = renderToStaticMarkup(<ConcludeCard part={part({ outcome: "dismissed", verdict: doubled }, { reveal: doubled })} />);
 		assert.ok(dismissed.includes("Problem dismissed."));
 		assert.deepEqual(math(dismissed).annotations, []);
