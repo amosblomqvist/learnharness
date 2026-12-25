@@ -82,6 +82,8 @@ after individual observer failure. Late registrations/canceled-owner callbacks d
 interface PluginSubmissionInterceptor {
   id: string;
   priority?: number;
+  /** Also run in free sessions. Default: false. Teaching and practice sessions always run it. */
+  freeSessions?: boolean;
   hasPendingInput?(target: PluginSubmissionTarget): boolean;
   intercept(input: PluginSubmission, context: PluginSubmissionContext):
     PluginSubmission | null | void | Promise<PluginSubmission | null | void>;
@@ -96,6 +98,13 @@ default 0; higher first, then plugin ID/interceptor ID. Capture the ordered hook
 per attempt; later hooks see earlier output. `undefined` passes through, same-type replacement
 transforms, `null` cancels without sending. Throws/rejection/invalid output fail closed.
 Validate/clone/freeze replacements before proceeding; late mutation cannot alter payloads.
+
+`freeSessions` is optional, default `false`, and must be a boolean when present. A target
+whose `sessionKind` shape is `"free"` captures only interceptors with `true`; the others get
+neither callback there, and unregistering or disabling them does not cancel an attempt.
+Teaching and practice shapes capture every interceptor. See
+[Free sessions and existing plugins](plugin-authoring.md#free-sessions-and-existing-plugins)
+for the types that now include `"free"` and the app version requirement.
 
 `hasPendingInput` is synchronous and side-effect-free. Call `refreshSubmissions()` when
 external state changes. True enables preparation, not final validity: builtin answers may

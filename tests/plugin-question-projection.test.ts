@@ -243,3 +243,43 @@ test("session Markdown exports only saved public prompt and bound learner answer
 	assert(!sessionMarkdown([pose, answer(old, "STALE-ANSWER")], { anchors: false, learnerRecord: true }).includes("STALE-ANSWER"));
 	assert.equal(projectView([check, accepted]).flatMap(m => m.parts).find(p => p.pluginQuestion)?.state, "output-available");
 });
+
+// Refused attempts retain their safe status even if the model later poses a question.
+function refused(id: string, callId: string, toolName = "old_plugin_name"): LhMessage[] {
+	const call = assistant(id, callId);
+	const { protocolVersion, pluginId, typeId, label, variant } = snapshot(call);
+	call.lhQuestions = { "1": { protocolVersion, pluginId, typeId, label, variant } };
+	(call.content[1] as { name: string }).name = toolName;
+	return [call, { id: `error-${id}`, role: "toolResult", toolCallId: callId, toolName, content: [{ type: "text", text: "payload.target is required." }], details: undefined, isError: true, timestamp: 2 } as LhMessage];
+}
+function posed(id: string, callId: string, toolName = "old_plugin_name"): LhMessage & { role: "assistant" } {
+	const call = assistant(id, callId);
+	(call.content[1] as { name: string }).name = toolName;
+	const saved = snapshot(call);
+	call.lhQuestions = { "1": { ...saved, occurrence: { ...saved.occurrence, toolName } } };
+	return call;
+}
+const questionParts = (messages: LhMessage[]) => projectView(messages).flatMap(m => m.parts).filter(p => p.pluginQuestion).map(p => [p.toolCallId, p.pluginQuestion!.status, p.state]);
+const textReply = (id: string): LhMessage => ({ ...assistant(id, `${id}-none`), content: [{ type: "text", text: "Let's move on." }], lhQuestions: undefined, stopReason: "stop" } as LhMessage);
+
+test("a successful same-tool retry does not hide the refused attempt or expose its private error", () => {
+	const messages = [...refused("a1", "c1"), posed("a2", "c2")];
+	assert.deepEqual(questionParts(messages), [["c1", "attempt", "output-error"], ["c2", "posed", "input-available"]]);
+	assert.doesNotMatch(JSON.stringify(projectView(messages)), /payload\.target is required/);
+	const wire = toLlmMessages(messages);
+	assert.ok(wire.some(m => m.role === "assistant" && m.content.some(b => b.type === "toolCall" && b.id === "c1")), "the model-facing context keeps the refused call");
+	assert.ok(wire.some(m => m.role === "toolResult" && m.toolCallId === "c1" && m.isError), "and its error");
+});
+
+test("a refused plugin question with no posed retry of the same tool in that turn still shows as unavailable", () => {
+	assert.deepEqual(questionParts([...refused("a1", "c1"), textReply("a2")]), [["c1", "attempt", "output-error"]], "refused only");
+	assert.deepEqual(questionParts([...refused("a1", "c1"), posed("a2", "c2", "other_plugin_tool")]), [["c1", "attempt", "output-error"], ["c2", "posed", "input-available"]], "a retry with another tool");
+	assert.deepEqual(questionParts([...refused("a1", "c1"), textReply("a2"), newUserMessage("ok") as LhMessage, posed("a3", "c3")]).map(p => p[0]), ["c1", "c3"], "a posed call in a later turn");
+	const other = posed("a2", "c2", "other_plugin_tool");
+	assert.deepEqual(questionParts([...refused("a1", "c1"), other, answer(other), posed("a3", "c3")]).map(p => p[0]), ["c1", "c2", "c3"], "the turn ended at another posed question");
+});
+
+test("a user message between a refused plugin question and a posed call of the same tool ends the turn, so the refusal still shows", () => {
+	assert.deepEqual(questionParts([...refused("a1", "c1"), newUserMessage("ok") as LhMessage, posed("a2", "c2")]),
+		[["c1", "attempt", "output-error"], ["c2", "posed", "input-available"]]);
+});

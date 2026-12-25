@@ -12,7 +12,7 @@ import {
 	type ModelSlotName,
 	type ProviderKeyMissing,
 } from "../../core/settings.ts";
-import type { PiEngine } from "../models.ts";
+import type { DispatchTransportPolicy, PiEngine } from "../models.ts";
 import { isSubscriptionProvider } from "../subscription-connections.ts";
 import { chatGPTStreamError } from "../chatgpt-stream.ts";
 import { nativeSubscriptionError } from "../subscription-stream.ts";
@@ -25,7 +25,7 @@ import type {
 	ExtractionStageUsage,
 	SessionFindings,
 } from "../../core/contracts.ts";
-import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphDeps } from "../../core/graph.ts";
+import { getGraph, mergeFindings, type DerivedGraph, type EmissionStats, type GraphWriteDeps } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import { emit } from "../../core/events.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
@@ -667,6 +667,9 @@ interface LhExtractionGlobal {
 		running: Map<string, RunningExtraction>;
 		/** The single-flight guard, shared by every pipeline instance. */
 		inFlight: Set<string>;
+		/** One cancellation latch per chat across readiness and every batch.
+		 * Activity rows are projections and may disappear between jobs. */
+		chatClaims?: Map<string, { controller: AbortController; record: "graph" | "plugin" }>;
 		/** Last minted startedAt — kept monotonic so two runs starting in the
 		 *  same millisecond never collide on the usage idempotency key. */
 		lastStartedAt: number;
@@ -688,7 +691,7 @@ function extractionErrors(): Map<string, string> {
 	return (g.__lhExtractionErrors ??= new Map());
 }
 
-function setExtractionError(chatId: string, message: string): void {
+export function setExtractionError(chatId: string, message: string): void {
 	const map = extractionErrors();
 	if (map.has(chatId)) map.delete(chatId);
 	map.set(chatId, message);
@@ -792,17 +795,80 @@ export function extractionStatuses(): RunningExtraction[] {
 	return [...runs().running.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
 
-/** True cancellation of the in-flight run for a chat (the dock's abort
- *  button): the pending model call receives the signal — the provider
- *  cancels the request, spend stops — and the run ends like a failure:
- *  nothing merged, nothing checkpointed, partial usage still persisted.
- *  Returns false when no run is in flight (idempotent no-op). */
+/** Register or advance one extraction JOB in the shared registry (every
+ *  pipeline — the native graph's and the plugin record runner's — rides the
+ *  same registry, so the dock, abort, the ring's running flag and deletion's
+ *  wind-down see one truth). */
+export function setExtractionPhase(
+	jobKey: string,
+	phase: ExtractionPhase,
+	kind: "chat" | "notes",
+	label?: string,
+	part?: { i: number; n: number },
+): void {
+	const R = runs();
+	const runningExtractions = R.running;
+	const prev = runningExtractions.get(jobKey);
+	const chatId = prev?.chatId ?? jobKey.split("#")[0]!;
+	if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
+	runningExtractions.set(jobKey, {
+		chatId,
+		part: prev?.part ?? part, // phase changes never lose the part
+		kind,
+		label: prev?.label ?? label, // phase changes never lose the label
+		phase,
+		startedAt: prev?.startedAt ?? R.lastStartedAt,
+		usage: prev?.usage ?? {}, // phase changes never lose usage
+		controller: prev?.controller ?? (kind === "chat" ? R.chatClaims?.get(chatId)?.controller : undefined) ?? new AbortController(),
+	});
+	// Every phase transition announces the dock (push S5, 2026-10-02):
+	// notify-after-write — the registry is the feed's truth.
+	emit("activity-changed", {});
+}
+
+/** Run over (done, failed, aborted — every exit is a finally): the row
+ *  leaves the feed. ONE seam for all delete sites so no exit path can
+ *  miss the announce (push S5, 2026-10-02). */
+export function finishExtractionRun(jobKey: string): void {
+	runs().running.delete(jobKey);
+	emit("activity-changed", {});
+}
+
+/** Claim native or plugin record extraction in the shared single-flight
+ * registry. Stop can cancel it before or between activity rows. */
+export function claimExtraction(sourceId: string, record: "graph" | "plugin"): AbortSignal | undefined {
+	const registry = runs();
+	if (registry.inFlight.has(sourceId)) return undefined;
+	const controller = new AbortController();
+	registry.inFlight.add(sourceId);
+	(registry.chatClaims ??= new Map()).set(sourceId, { controller, record });
+	return controller.signal;
+}
+export function releaseExtraction(sourceId: string): void {
+	const registry = runs();
+	registry.chatClaims?.delete(sourceId);
+	registry.inFlight.delete(sourceId);
+}
+
+/** Stop a Graph pipeline claim only, including a plugin session bound to
+ * Graph. Its signal already reaches the native transports. */
+export function abortGraphChatExtraction(chatId: string): void {
+	const claim = runs().chatClaims?.get(chatId);
+	if (claim?.record === "graph") claim.controller.abort();
+}
+
+/** Cancel active jobs, and for chats latch cancellation across the whole
+ *  source claim. Pending model calls receive the abort signal. Completed
+ *  merges and their checkpoints are retained. Returns false if no run is live. */
 export function abortExtraction(chatId: string): boolean {
 	// PER-CHUNK JOBS (owner, 2026-09-28): a source may own several registry
 	// entries (one per chunk/batch) — aborting the source aborts EVERY
 	// job of its fan-out.
-	let found = false;
-	for (const run of runs().running.values()) {
+	const registry = runs();
+	const claim = registry.chatClaims?.get(chatId);
+	claim?.controller.abort();
+	let found = Boolean(claim);
+	for (const run of registry.running.values()) {
 		if (run.chatId !== chatId) continue;
 		run.controller.abort();
 		found = true;
@@ -821,7 +887,7 @@ export interface ExtractionModels {
 	 *  stages lands). BYOK (owner, 2026-09-22): the chain (role override →
 	 *  slot → NOTHING) may end EMPTY → undefined; the front doors refuse
 	 *  with ModelsNotConfiguredError before any stage runs. */
-	engineFor?: (role: ModelRole) => PiEngine | undefined;
+	engineFor?: (role: ModelRole, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy?: DispatchTransportPolicy) => PiEngine | undefined;
 	/** Key-presence gate (provider-key interlude, 2026-09-25): given a
 	 *  stage engine's provider + the role's slot tier, the injected check
 	 *  returns the refusal envelope when the provider's key is missing
@@ -832,7 +898,7 @@ export interface ExtractionModels {
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
 }
 
-export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+export interface ExtractionPipelineDeps extends GraphWriteDeps, ExtractionModels {
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -847,6 +913,8 @@ export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
 	/** Optional async preflight hook (e.g., refreshing subscription model
 	 *  catalogs) run before readiness validation. */
 	prepareStages?: () => Promise<void> | undefined;
+	/** Host source exclusion, checked at claim, at dispatch, and before merge. */
+	canRunChatExtraction?: (chatId: string) => boolean;
 }
 
 export type StartChatExtractionResult =
@@ -854,6 +922,7 @@ export type StartChatExtractionResult =
 	| { status: "already_running" }
 	| { status: "nothing_uncovered" }
 	| { status: "cancelled" }
+	| { status: "deletion_pending" }
 	| { status: "not_found" };
 
 export interface NotesImportInput {
@@ -881,10 +950,10 @@ export class NotesImportError extends Error {
 export interface ExtractionPipeline {
 	/** Prepare, validate readiness, and register ONE chat extraction run
 	 *  before handing off batch execution asynchronously. */
-	startExtraction(chatId: string): Promise<StartChatExtractionResult>;
+	startExtraction(chatId: string, canUseRecord?: (record: ChatRecord) => boolean, sessionSignal?: AbortSignal): Promise<StartChatExtractionResult>;
 	/** Extract + audit + merge ONE chat. Single-flight per chat; resolves to
 	 *  the merger's append stats (or throws — no checkpoint on failure). */
-	runExtraction(chatId: string): Promise<EmissionStats>;
+	runExtraction(chatId: string, canUseRecord?: (record: ChatRecord) => boolean, sessionSignal?: AbortSignal): Promise<EmissionStats>;
 	/** The format-agnostic front door (2026-09-13): run the same pipeline
 	 *  over ONE raw notes file. The source id is deterministic per file
 	 *  path, so re-importing the same file re-runs extraction against the
@@ -912,14 +981,25 @@ export function callUsage(usage: Usage): CallUsage {
 }
 
 export function createExtractionPipeline(deps: ExtractionPipelineDeps): ExtractionPipeline {
-	const { chatStore, graphStore } = deps;
+	const { chatStore, graphStore, coverage } = deps;
+	interface StageDispatch { assertDispatch(): void; sessionSignal?: AbortSignal; transportPolicy: DispatchTransportPolicy }
 	// Stage-engine resolution: a direct test value wins; otherwise the
 	// engineFor chain (role override → slot → nothing, resolved FRESH per
 	// stage call server-side) — the job runner's exact treatment. undefined
 	// = the BYOK chain came up empty; the front-door guards turn that into
 	// an honest refusal.
-	const stageEngine = (role: ModelRole, override?: PiEngine): PiEngine | undefined =>
-		override ?? deps.engineFor?.(role);
+	const stageEngine = (role: ModelRole, override?: PiEngine, dispatch?: StageDispatch): PiEngine | undefined => {
+		const engine = override ?? deps.engineFor?.(role, dispatch?.assertDispatch, dispatch?.sessionSignal, dispatch?.transportPolicy);
+		const assertDispatch = dispatch?.assertDispatch;
+		return engine && assertDispatch ? {
+			...engine,
+			acpAuthoritySignal: dispatch?.sessionSignal ?? engine.acpAuthoritySignal,
+			assertDispatch() {
+				assertDispatch();
+				override?.assertDispatch?.();
+			},
+		} : engine;
+	};
 	/** The per-need refusal guard: which slot tiers the pipeline's stages
 	 *  found unset (test values count as configured — they ARE engines),
 	 *  and whether a configured stage's provider key is gone (provider-key
@@ -997,38 +1077,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 	const runningExtractions = runs().running;
 	const inFlight = runs().inFlight;
 
-	function setPhase(
-		jobKey: string,
-		phase: ExtractionPhase,
-		kind: "chat" | "notes",
-		label?: string,
-		part?: { i: number; n: number },
-	): void {
-		const R = runs();
-		const prev = runningExtractions.get(jobKey);
-		if (!prev) R.lastStartedAt = Math.max(Date.now(), R.lastStartedAt + 1);
-		runningExtractions.set(jobKey, {
-			chatId: prev?.chatId ?? jobKey.split("#")[0]!,
-			part: prev?.part ?? part, // phase changes never lose the part
-			kind,
-			label: prev?.label ?? label, // phase changes never lose the label
-			phase,
-			startedAt: prev?.startedAt ?? R.lastStartedAt,
-			usage: prev?.usage ?? {}, // phase changes never lose usage
-			controller: prev?.controller ?? new AbortController(),
-		});
-		// Every phase transition announces the dock (push S5, 2026-10-02):
-		// notify-after-write — the registry is the feed's truth.
-		emit("activity-changed", {});
-	}
-
-	/** Run over (done, failed, aborted — every exit is a finally): the row
-	 *  leaves the feed. ONE seam for all delete sites so no exit path can
-	 *  miss the announce (push S5, 2026-10-02). */
-	function finishExtraction(jobKey: string): void {
-		runningExtractions.delete(jobKey);
-		emit("activity-changed", {});
-	}
+	const setPhase = setExtractionPhase;
+	const finishExtraction = finishExtractionRun;
 
 	/** Remove every chat-kind registry row owned by chatId (both single-batch
 	 *  `chatId` and multi-batch `chatId#i` keys). */
@@ -1095,6 +1145,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		sourceId: string,
 		view: string,
 		batchIds: ReadonlySet<string>,
+		dispatch: StageDispatch,
 	): Promise<SessionFindings> {
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during a sync gap ends the job here
@@ -1114,7 +1165,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const t0 = performance.now();
 
 		const findings = await runExtractor(
-			stageEngine("extractor", deps.extractor),
+			stageEngine("extractor", deps.extractor, dispatch),
 			sourceId,
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
@@ -1125,11 +1176,13 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
 			},
 		);
+		dispatch.assertDispatch();
 		console.info(`[extraction ${jobKey}] extractor done in ${Math.round(performance.now() - t0)}ms`);
 		return findings;
 	}
 
-	async function audit(jobKey: string, sourceId: string, findings: SessionFindings): Promise<AuditVerdicts> {
+	async function audit(jobKey: string, sourceId: string, findings: SessionFindings, dispatch?: StageDispatch): Promise<AuditVerdicts> {
+		const assertDispatch = dispatch?.assertDispatch;
 		const signal = runningExtractions.get(jobKey)?.controller.signal;
 		signal?.throwIfAborted(); // an abort during the extract→audit gap ends here
 		const graph = getGraph(graphStore);
@@ -1145,9 +1198,10 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		// projection omits messageId (2026-10-13): the auditor is
 		// IDENTITY-only and never sees the passages, so anchors are useless
 		// to it — they add cognitive load, not signal.
-		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions);
+		assertDispatch?.();
+		const review = prepareAuditorReview({ chatStore, graphStore }, findings.propositions, assertDispatch);
 		const auditResult = await runAuditor(
-			stageEngine("auditor", deps.auditor),
+			stageEngine("auditor", deps.auditor, dispatch),
 			sourceId,
 			`Review these proposed findings against the supplied existing records. matches points from finding ids to candidateIds; candidates contains those records:\n\n` +
 				`${JSON.stringify(
@@ -1170,6 +1224,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			},
 			review.tools,
 		);
+		assertDispatch?.();
 		console.info(
 			`[extraction ${jobKey}] audit: ${findings.propositions.length} propositions through, ` +
 				`${auditResult.links.length} linked to existing nodes`,
@@ -1273,9 +1328,27 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		failedOutputCalls: ReadonlySet<string>;
 		chunkTokens: number;
 		batches: ReturnType<typeof batchRuns>;
+		stop: AbortSignal;
 		t0: number;
+		canUseRecord?: (record: ChatRecord) => boolean;
+		sessionSignal?: AbortSignal;
 	}): Promise<EmissionStats> {
-		const { chatId, title, covered, failedOutputCalls, chunkTokens, batches, t0 } = params;
+		const { chatId, title, covered, failedOutputCalls, chunkTokens, batches, stop, t0, canUseRecord, sessionSignal } = params;
+		let lostAuthority = false;
+		const requireRun = () => {
+			stop.throwIfAborted();
+			if (deps.canRunChatExtraction?.(chatId) === false) throw new DOMException("Chat deletion pending", "AbortError");
+		};
+		const requireChat = () => {
+			requireRun();
+			const current = chatStore.getChat(chatId);
+			if (lostAuthority || !current || canUseRecord?.(current) === false) {
+				lostAuthority = true;
+				throw new DOMException(`Chat binding no longer available: ${chatId}`, "AbortError");
+			}
+		};
+		const assertDispatch = canUseRecord ? requireChat : requireRun;
+		const dispatch: StageDispatch = { assertDispatch, sessionSignal, transportPolicy: canUseRecord ? "saved-binding" : "native" };
 		try {
 			console.info(
 				`[extraction ${chatId}] pipeline start — ${covered.uncoveredTokens} uncovered tok, ` +
@@ -1288,6 +1361,9 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			for (const [batchIndex, batch] of batches.entries()) {
 				const part = batches.length > 1 ? { i: batchIndex + 1, n: batches.length } : undefined;
 				try {
+					// finishExtractionRun emits before the next batch; Stop in
+					// that gap must not even mint another batch job.
+					assertDispatch();
 					settled.push({
 						status: "fulfilled",
 						value: await runJob({ id: chatId, kind: "chat", part }, async (jobKey) => {
@@ -1299,22 +1375,20 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 								messages.filter((m) => messageViewLines(m, m.id, failedOutputCalls).length > 0).map((m) => m.id),
 							);
 							setPhase(jobKey, "extracting", "chat", undefined, part);
-							const findings = await extract(jobKey, chatId, view, batchIds);
+							const findings = await extract(jobKey, chatId, view, batchIds, dispatch);
 							// Audit through merge is one process-wide critical section.
 							return withAuditLock(jobKey, "chat", undefined, async () => {
+								if (canUseRecord) requireChat();
 								setPhase(jobKey, "auditing", "chat", undefined, part);
-								const auditResult = await audit(jobKey, chatId, findings);
+								const auditResult = await audit(jobKey, chatId, findings, dispatch);
+								if (canUseRecord) requireChat();
 								setPhase(jobKey, "merging", "chat", undefined, part);
-								// Never merge for a session deleted during a run.
-								if (!chatStore.getChat(chatId)) {
-									const gone = new Error(`chat deleted mid-run: ${chatId}`);
-									gone.name = "AbortError";
-									throw gone;
-								}
+								// Never merge for a deleted chat or a revoked plugin binding.
+								requireChat();
 								// Checkpoint the snapshotted messages. A later mutation changes
 								// the fingerprint and honestly makes the prose uncovered again.
 								const foldedAt = new Date().toISOString();
-								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore }, {
+								const batchStats = mergeFindings(chatId, findings, auditResult, { chatStore, graphStore, coverage }, {
 									foldedAt,
 									coverage: batch
 										.filter((slot) => slot.tokens > 0)
@@ -1329,9 +1403,11 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 						}),
 					});
 				} catch (err) {
-					settled.push({ status: "rejected", reason: err });
+					let reason = err;
+					try { assertDispatch(); } catch (revoked) { reason = revoked; }
+					settled.push({ status: "rejected", reason });
 					// A source-wide abort must not mint any later un-aborted jobs.
-					if (err instanceof Error && err.name === "AbortError") break;
+					if (reason instanceof Error && reason.name === "AbortError") break;
 				}
 			}
 			const stats = aggregateJobs(chatId, settled);
@@ -1339,7 +1415,8 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				(r): r is PromiseRejectedResult =>
 					r.status === "rejected" && !(r.reason instanceof Error && r.reason.name === "AbortError"),
 			);
-			if (nonAbortFailures.length > 0 && chatStore.getChat(chatId)) {
+			const current = nonAbortFailures.length > 0 ? chatStore.getChat(chatId) : null;
+			if (current && canUseRecord?.(current) !== false) {
 				const reasonText = formatExtractionError(nonAbortFailures[0]!.reason);
 				const summary =
 					settled.some((r) => r.status === "fulfilled")
@@ -1359,23 +1436,25 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
 		} finally {
-			inFlight.delete(chatId);
 			clearChatRunningEntries(chatId);
+			releaseExtraction(chatId);
 			emit("activity-changed", {});
 		}
 	}
 
-	async function startExtraction(chatId: string): Promise<StartChatExtractionResult> {
-		if (inFlight.has(chatId)) return { status: "already_running" };
-		inFlight.add(chatId);
+	async function startExtraction(chatId: string, canUseRecord?: (record: ChatRecord) => boolean, sessionSignal?: AbortSignal): Promise<StartChatExtractionResult> {
+		if (deps.canRunChatExtraction?.(chatId) === false) return { status: "deletion_pending" };
+		const stop = claimExtraction(chatId, "graph");
+		if (!stop) return { status: "already_running" };
 		const t0 = performance.now();
 		let handedOff = false;
 		let preparing: RunningExtraction | undefined;
 		try {
 			let record = chatStore.getChat(chatId);
 			if (!record) return { status: "not_found" };
+			if (canUseRecord?.(record) === false) return { status: "cancelled" };
 			clearExtractionError(chatId);
-			let covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+			let covered = coverageOf(record.messages, coverage.read(), chatId);
 			if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 
 			// Catalog hydration can await the provider connection. Hold source
@@ -1386,13 +1465,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				setPhase(chatId, "queued", "chat");
 				preparing = runningExtractions.get(chatId)!;
 				await preparation;
+				if (stop.aborted || deps.canRunChatExtraction?.(chatId) === false) return { status: "cancelled" };
 				// The transcript/coverage may have changed during the await.
 				record = chatStore.getChat(chatId);
 				if (!record) return { status: "not_found" };
-				if (preparing.controller.signal.aborted) return { status: "cancelled" };
-				covered = coverageOf(record.messages, graphStore.readCoverage(), chatId);
+				if (canUseRecord?.(record) === false) return { status: "cancelled" };
+				covered = coverageOf(record.messages, coverage.read(), chatId);
 				if (covered.uncovered.length === 0) return { status: "nothing_uncovered" };
 			}
+			if (stop.aborted || deps.canRunChatExtraction?.(chatId) === false) return { status: "cancelled" };
 			refuseIfStagesUnready();
 			const failedOutputCalls = failedOutputCallIds(record.messages);
 			const chunkTokens = deps.getChunkTokens?.() ?? FACTORY_SETTINGS.graph.extractionChunkTokens;
@@ -1416,11 +1497,14 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				failedOutputCalls,
 				chunkTokens,
 				batches,
+				stop,
 				t0,
+				canUseRecord,
+				sessionSignal,
 			});
 			return { status: "started", done };
 		} catch (err) {
-			if (preparing?.controller.signal.aborted) return { status: "cancelled" };
+			if (stop.aborted || deps.canRunChatExtraction?.(chatId) === false) return { status: "cancelled" };
 			if (!(err instanceof ModelsNotConfiguredError) && !(err instanceof ProviderKeyMissingError)) {
 				if (chatStore.getChat(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
@@ -1430,15 +1514,15 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			throw err;
 		} finally {
 			if (!handedOff) {
-				inFlight.delete(chatId);
 				clearChatRunningEntries(chatId);
+				releaseExtraction(chatId);
 				emit("activity-changed", {});
 			}
 		}
 	}
 
-	async function runExtraction(chatId: string): Promise<EmissionStats> {
-		const started = await startExtraction(chatId);
+	async function runExtraction(chatId: string, canUseRecord?: (record: ChatRecord) => boolean, sessionSignal?: AbortSignal): Promise<EmissionStats> {
+		const started = await startExtraction(chatId, canUseRecord, sessionSignal);
 		if (started.status === "not_found") {
 			const err = new Error(`Chat not found: ${chatId}`);
 			console.error(`[extraction ${chatId}] pipeline failed:`, err);
@@ -1574,7 +1658,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 									id,
 									findings,
 									auditResult,
-									{ chatStore, graphStore },
+									{ chatStore, graphStore, coverage },
 									{ foldedAt: input.importedAt },
 								);
 								// Capture the committed merge BEFORE layout/usage can fail.

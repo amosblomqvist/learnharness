@@ -7,7 +7,7 @@
 export * from "./chat-handler.ts";
 export * from "./events-stream.ts";
 export * from "./chats.ts";
-export { projectNativePoseMessages } from "./antigravity-pose.ts";
+export { projectChatClientMessages, projectNativePoseMessages } from "./antigravity-pose.ts";
 export * from "./graph.ts";
 export * from "./source-organization.ts";
 export * from "./source-deletion.ts";
@@ -64,6 +64,12 @@ export { subscriptionControlsResponse, subscriptionBrowserResponse } from "./web
 export { sessionCost } from "./pricing.ts";
 export { initializePlugins, getPluginHost, getPluginAgentContributions, getPluginQuestionTypeResolver, pluginTransport, communityPluginCatalog } from "./plugins.ts";
 export { createPluginDocumentRoute } from "./plugin-transport.ts";
+// Session/record kinds (stage B): kind resolution for routes and pages.
+export { classifyChatSessionKind, createBoundPluginSession, resolveChatSessionKind, resolveDraftSessionKind, sessionKindHost, sessionKindStatus, sessionKindStillCurrent, sessionKindUnavailableReason, sessionKindUnavailableResponse, sessionShape, type ChatSessionKind, type SessionKindStatus } from "./session-kinds.ts";
+export { chatRecordTarget, pluginRecordExtractionEnabled, resolveChatRecord, type ChatRecordTarget } from "./record-kinds.ts";
+export { admitRecordExtraction } from "./record-extraction.ts";
+export { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
+export { FolderDeletionPendingError } from "./folder-deletion-scope.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";

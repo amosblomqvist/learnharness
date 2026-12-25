@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey,
-  type ChatInput, type PluginProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
+import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey, matchesPluginProblemAvailability,
+  type ChatInput, type PluginSavedProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
 import { PracticeDock } from "./practice-dock";
 import type { PluginProblemDraft } from "./session-core";
 import type { ProblemRendererRegistration } from "./plugin-manager";
@@ -14,13 +14,17 @@ import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-e
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 
-export function problemMountContext(snapshot: PluginProblemSnapshot, chatId: string, signal: AbortSignal): PluginProblemMountContext {
+export function problemRendererMatches(snapshot: PluginSavedProblemSnapshot, registration: ProblemRendererRegistration): boolean {
+  return registration.pluginId === snapshot.pluginId && registration.renderer.id === snapshot.typeId &&
+    registration.renderer.supportedContractVersions.includes(snapshot.contractVersion) && matchesPluginProblemAvailability(snapshot, registration.renderer);
+}
+export function problemMountContext(snapshot: PluginSavedProblemSnapshot, chatId: string, signal: AbortSignal): Omit<PluginProblemMountContext, "input"> & { readonly input: PluginSavedProblemSnapshot["input"] } {
   return Object.freeze({ chatId, problemId: snapshot.problemId, contractVersion: snapshot.contractVersion,
-    input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginProblemSnapshot["input"], signal });
+    input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginSavedProblemSnapshot["input"], signal });
 }
 export interface PluginProblemDockProps {
   viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
-  snapshot: PluginProblemSnapshot; occurrence: PluginSubmissionOccurrence; chatId: string; draft: PluginProblemDraft;
+  snapshot: PluginSavedProblemSnapshot; occurrence: PluginSubmissionOccurrence; chatId: string; draft: PluginProblemDraft;
   expanded: boolean; onExpand(): void; ready: boolean; available: boolean;
   reconciliation: "ready" | "syncing" | "failed";
   preparing?: boolean; compactionRunning?: boolean; onEscape?: () => void;
@@ -29,12 +33,13 @@ export interface PluginProblemDockProps {
 }
 /** Native practice chrome with one alternative editor; no second problem lifecycle. */
 export function PluginProblemDockContent(props: PluginProblemDockProps & { registration?: ProblemRendererRegistration; widthPreference?: EditorWidthPreference }) {
-  const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation, registration } = props;
+  const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation } = props;
+  const registration = props.registration && problemRendererMatches(snapshot, props.registration) ? props.registration : undefined;
   const controller = useOptionalInteractionLayers();
   const root = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null);
   const lease = useRef<ProblemEditorLease | null>(null), owner = useRef(registration);
   const key = `${snapshot.problemId}:${pluginQuestionOccurrenceKey(occurrence)}`, ownerKey = useRef(key);
-  const current = useRef({ ...props, key }); current.current = { ...props, key };
+  const current = useRef({ ...props, registration, key }); current.current = { ...props, registration, key };
   const [failed, setFailed] = useState(false), [submitting, setSubmitting] = useState(false);
   const [, render] = useReducer(value => value + 1, 0);
   const latch = useRef(false), thinkingRevision = useRef(0);

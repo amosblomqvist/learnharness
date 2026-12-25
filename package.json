@@ -14,11 +14,11 @@
 	"main": "electron/main.cjs",
 	"scripts": {
 		"dev": "npm run plugins:build-core && npm run plugins:build-authoring && next dev -H localhost",
-		"build": "npm run plugins:build-core && npm run plugins:build-authoring && next build",
+		"build": "npm run plugins:build-core && npm run plugins:build-authoring && node scripts/build-next.mjs",
 		"start": "next start -H localhost",
 		"test": "NODE_ENV=test tsx --test tests/*.test.ts tests/*.test.tsx",
 		"lint": "eslint .",
-		"typecheck": "tsc --noEmit",
+		"typecheck": "node --max-old-space-size=4096 node_modules/typescript/bin/tsc --noEmit",
 		"plugins:setup": "node scripts/setup-plugins.mjs",
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",

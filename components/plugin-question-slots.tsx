@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactPortal, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { freezePluginQuestionValue, clonePluginQuestionJson, pluginQuestionOccurrenceKey, type PluginQuestionMountContext, type PluginQuestionAnswer, type PluginQuestionSnapshot, type PluginQuestionGradingOutcome } from "@/src/core";
+import { freezePluginQuestionValue, clonePluginQuestionJson, pluginQuestionOccurrenceKey, matchesPluginQuestionAvailability, type PluginQuestionMountContext, type PluginQuestionAnswer, type PluginSavedQuestionSnapshot, type PluginQuestionGradingOutcome, type JsonValue } from "@/src/core";
 import type { PluginCleanup } from "@/src/core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
 import { ToolContentResponse } from "./ai-elements/message";
@@ -10,18 +10,23 @@ import { ThinkingBlock } from "./thinking-block";
 import { StatusBadge } from "./ui/status-badge";
 import { readOutcomeBadge } from "./plugin-badge";
 
-export function questionMountContext(snapshot: PluginQuestionSnapshot, chatId: string, signal: AbortSignal): PluginQuestionMountContext {
-	return Object.freeze({ input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginQuestionSnapshot["input"], chatId, questionId: snapshot.questionId, contractVersion: snapshot.contractVersion, variant: snapshot.variant, signal });
+export function questionMountContext(snapshot: PluginSavedQuestionSnapshot, chatId: string, signal: AbortSignal): PluginQuestionMountContext<JsonValue, PluginSavedQuestionSnapshot["input"]> {
+	return Object.freeze({ input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginSavedQuestionSnapshot["input"], chatId, questionId: snapshot.questionId, contractVersion: snapshot.contractVersion, variant: snapshot.variant, signal });
+}
+
+export function questionRendererMatches(snapshot: PluginSavedQuestionSnapshot, registration?: QuestionRendererRegistration): registration is QuestionRendererRegistration {
+	return registration?.pluginId === snapshot.pluginId && registration.isCurrent?.() !== false
+		&& registration.renderer.id === snapshot.typeId && registration.renderer.supportedContractVersions.includes(snapshot.contractVersion)
+		&& matchesPluginQuestionAvailability(snapshot, registration.renderer);
 }
 
 export function PluginQuestionPresentation({ snapshot, chatId, registration, answer, failed, headerRoot, footerRoot }: {
-	snapshot: PluginQuestionSnapshot; chatId: string; registration?: QuestionRendererRegistration; answer?: PluginQuestionAnswer; failed?: () => void; headerRoot?: RefObject<HTMLElement | null>; footerRoot?: RefObject<HTMLElement | null>;
+	snapshot: PluginSavedQuestionSnapshot; chatId: string; registration?: QuestionRendererRegistration; answer?: PluginQuestionAnswer; failed?: () => void; headerRoot?: RefObject<HTMLElement | null>; footerRoot?: RefObject<HTMLElement | null>;
 }) {
 	const root = useRef<HTMLDivElement>(null);
 	const [unavailable, setUnavailable] = useState(false);
 	const [hostBadge, setHostBadge] = useState<{ owner: object; portal: ReactPortal } | null>(null);
-	const current = registration?.isCurrent?.() !== false;
-	const renderer = current && registration?.pluginId === snapshot.pluginId && registration.renderer.id === snapshot.typeId && registration.renderer.supportedContractVersions.includes(snapshot.contractVersion) ? registration.renderer : undefined;
+	const renderer = questionRendererMatches(snapshot, registration) ? registration.renderer : undefined;
 	const boundAnswer = answer && answer.questionId === snapshot.questionId && answer.pluginId === snapshot.pluginId && answer.typeId === snapshot.typeId && answer.contractVersion === snapshot.contractVersion;
 	const mount = answer ? (boundAnswer ? renderer?.mountAnswered : undefined) : renderer?.mountQuestion;
 	const savedGrading = boundAnswer && snapshot.requiresGrading ? answer?.grading : undefined;
@@ -82,17 +87,20 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 	}, [owner, headerRoot, footerRoot]);
 	const fallback = !mount || unavailable;
 	return <>
-		{hostBadge?.owner === owner && current && hostBadge.portal}
+		{hostBadge?.owner === owner && renderer && hostBadge.portal}
 		{/* Keep the host root attached even during fallback so a replacement
 		    generation can mount immediately; each mount still owns its child. */}
 		<div ref={root} hidden={fallback} />
 		{fallback && (answer
-			? <div className="whitespace-pre-wrap text-sm">{typeof answer.answer === "string" ? answer.answer : JSON.stringify(answer.answer, null, 2)}</div>
+			? <>
+				{snapshot.protocolVersion === 3 && <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>}
+				<div className="whitespace-pre-wrap text-sm">{typeof answer.answer === "string" ? answer.answer : JSON.stringify(answer.answer, null, 2)}</div>
+			</>
 			: <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>)}
 	</>;
 }
 
-export function PluginQuestionAnswered({ snapshot, answer, chatId, registration }: { snapshot: PluginQuestionSnapshot; answer: PluginQuestionAnswer; chatId: string; registration?: QuestionRendererRegistration }) {
+export function PluginQuestionAnswered({ snapshot, answer, chatId, registration }: { snapshot: PluginSavedQuestionSnapshot; answer: PluginQuestionAnswer; chatId: string; registration?: QuestionRendererRegistration }) {
 	const headerRoot = useRef<HTMLSpanElement>(null);
 	const footerRoot = useRef<HTMLDivElement>(null);
 	return <div data-testid="plugin-question-answered" className="rounded-2xl border bg-card px-4 py-3">

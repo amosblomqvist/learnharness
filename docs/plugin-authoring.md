@@ -86,8 +86,9 @@ a plugin.
 | Dedicated plugin settings | `registerSettings` below |
 | Inspect the current session, including unsent input | Session top-bar `context.view`; [view context](plugin-view-context.md) |
 | Add instructions or tools to existing agents | `registerInstructions`, `registerTools` below |
+| A new kind of teaching or practice session, or a record sessions extract into | Backend `registerSessionKind`, `registerRecordKind`; frontend `registerRecordView` below |
 | Custom teaching question and editor | `registerQuestionType` + `registerQuestionRenderer`; [question contract](plugin-question-contract.md) |
-| Custom practice problem and editor | `registerProblemType` + `registerProblemRenderer`; [problem contract](plugin-problem-contract.md) |
+| Custom practice problem, editor and conclusion | `registerProblemType` + `registerProblemRenderer`; `registerConcludeType` + `registerConcludeRenderer` for selected pairs; [problem contract](plugin-problem-contract.md) |
 | Transform learner input or attach images | `registerSubmissionInterceptor`; [session extensions](plugin-session-extension-contract.md) |
 | Cover the current page body | `ctx.ui.openSurface`; [surface contract](plugin-session-extension-contract.md#8-public-surface-contract) |
 | Remember a floating window or a cover pinned in this page | `ctx.registerPageWindow`, then `window.open()`; [page-window guide](#registered-page-windows) |
@@ -548,12 +549,16 @@ activation automatically removes its registrations.
 ### Transcript entry actions
 
 Use `ctx.registerTranscriptEntryAction()` to add an icon button to a row in the main
-teaching or practice transcript. It does not need an ordinary action, placement, or
-shortcut. `button(entry)` is a pure synchronous predicate. It receives only the
-session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
+transcript of any session, including free sessions. It does not need an ordinary action,
+placement, or shortcut. `button(entry)` is a pure synchronous predicate. It receives only
+the session-scoped opaque ID, kind, optional author, and streaming state. Return `null`
 for no button, or `{ label, icon?, disabled? }`. The nonblank label is also the
 accessible name, tooltip and overflow label. `icon` is a host icon name (such as
 `"copy"`), not SVG. Without a supplied icon the host uses the manifest icon or Puzzle.
+
+These buttons need no opt-in in free sessions, and neither `button(entry)` nor `run` is
+told the session type. If your button only makes sense in teaching or practice, note that
+it shows in free sessions too.
 
 ```ts
 const inspect = ctx.registerTranscriptEntryAction({
@@ -1216,26 +1221,124 @@ atomic-write temporary; recursive file searches skip them. This is a filename/lo
 convention, not a secret store, sandbox, content scanner or guarantee that file names
 are hidden. Other plugin data remains subject to the ordinary file access policy.
 
+### Scoped file storage
+
+Use `ctx.storage.withWriteScope` when readers and writers of plugin-owned files
+must agree on a read/check/write sequence. It waits for the plugin data directory's
+turn in a process-local FIFO, then calls your **synchronous** callback. Finish model
+work and other asynchronous preparation before entering it; recheck facts that
+could have changed while waiting. Use the same scope for writes from different
+entry points, including extract and purge hooks, and for reads that need a coherent
+view of several files.
+
+```ts
+await ctx.storage.withWriteScope(files => {
+  const rows = files.readJsonl("events.jsonl", { confirmDurable: true });
+  const seen = rows.some(row => typeof row === "object" && row !== null && "id" in row && row.id === event.id);
+  if (!seen) files.appendJsonl("events.jsonl", [event]);
+  // Build derived state from what actually committed inside this scope.
+  files.replaceText("view.json", JSON.stringify(buildView(seen ? rows : [...rows, event])));
+}, { signal });
+```
+
+The callback cannot await, acquire another scope, or keep the file operations for
+later use. Await the scope itself before returning from an extract or purge hook.
+Activation, cancellation, and host-supplied hook authority are checked at admission
+and around writes. Synchronous filesystem calls cannot be interrupted. A scope
+rejected after work began may already have written durable records; no rollback is
+performed. If a file method throws, even because of invalid input, no more file
+methods can succeed in that scope, and the scope rejects even if the callback
+catches the error. Re-read and reconcile under a new authorized scope instead of
+blindly repeating an append. The helper does not decide which record identity, source
+revision, references, or purges are valid; recovery still needs current authority.
+
+- **Read:** `readJsonl` returns valid **LF-terminated** rows in order. A safe missing
+  file is empty. Any malformed completed line (including a blank line or invalid
+  UTF-8) refuses the read. An unterminated suffix is not a row, even if it is valid
+  JSON. Ordinary reads do not modify or flush the file. If you need to base a
+  receipt or deduplication on already-visible rows after interruption, request
+  `confirmDurable`: it validates and flushes that existing ledger on the same
+  write-capable descriptor without changing the bytes. An unterminated suffix
+  still does not count as a row.
+- **Append:** validates the input and existing ledger, removes only its
+  unterminated suffix, appends the new complete lines in order, and flushes before
+  reporting success. An empty append does nothing. A failed/interrupted append can
+  leave complete rows or a partial suffix.
+- **Replace:** `replaceJsonl` and `replaceText` publish complete replacement bytes
+  using an exclusively created, flushed same-directory temp and rename, with no
+  in-place fallback. An interrupted process can leave its temp behind; later
+  replacements do not scan for or delete those leftovers.
+  `readText` returns strict UTF-8 text or `undefined` if missing. Invalid UTF-8
+  bytes and replacement strings with lone surrogates are refused. Use strict reads
+  before rewriting authoritative records; rebuild derived files from authoritative rows.
+- **Limits:** 64 MiB/100,000 rows per JSONL file, 1 MiB per physical row (including
+  LF), and 16 MiB per append or text file. On both read and write, a complete
+  JSONL row may have at most 64 edges from its root (depth 0) to any value. Count
+  row wrappers and edges to terminal values, but not the outer array of rows.
+  Limits refuse the operation; they do not discard rows. Write plain finite JSON:
+  own enumerable data fields, dense arrays, no cycles, getters, or custom serialization.
+- **Ownership:** pass relative `/`-separated paths with nonempty `[A-Za-z0-9._-]+`
+  components. No component may end in a dot or use `CON`, `PRN`, `AUX`, `NUL`,
+  `COM0`–`COM9`, or `LPT0`–`LPT9` (case-insensitive, including with an extension).
+  Traversal, links, special files, generated temp names, and host paths (including
+  `agents/`, `tasks/`, `usage.jsonl`, record coverage, and configured credential
+  files) are refused. Each file lookup checks all protected credential locations.
+  If any of those locations cannot be resolved safely, even an unrelated scoped
+  lookup is refused. A missing auth file at an otherwise resolvable location does
+  not block scoped access. Plugin files can live under `records/<kind>/`, but
+  those directory positions cannot be file targets. New files use owner-only
+  mode on POSIX. This is a file safety check, not a sandbox; `ctx.dataDirectory`
+  is unchanged.
+
+The file guarantees protect against process interruption, not power loss. A scope
+is neither a multi-file transaction nor a lock for other processes or raw filesystem
+access. If several records must be applied together, the plugin must decide how to
+represent completion and what a retry should do; a completed row is not a receipt
+for unrelated files. Host-owned extraction coverage is separate from plugin writes.
+
+### Read-only native learning records
+
 `ctx.learning` is read-only:
 
 | Member | Meaning |
 | --- | --- |
 | `directory` | Learning-data path, not a credential path |
-| `listSessions()`, `getSession(id)` | Summaries and complete native records |
+| `listSessions()` | Saved summaries with exact kind IDs and current busy/compacting flags. A missing saved kind is listed as `teach`. |
+| `getSession(id)` | The complete native record, with its saved kind and supported record version. Returns `null` for a missing session; invalid IDs throw. |
 | `graph()` | Current graph projection |
 | `readGraphFile(name)` | Host-interpreted ledgers, sources, positions, format/render metadata; sources are a record array |
 
-Read transcripts for learner answers/thinking/mistakes: the graph is extracted from
-teacher prose, not a complete learner-response record. Cross-file reads are not
-transactional. Write derived feature data to plugin state, never core learning files.
+Read `getSession(id).messages` (when the record exists) for the native transcript,
+including learner answers, thinking, and mistakes. It is not replaced by a graph
+summary or rendered transcript. Cross-file reads are not transactional. Write derived
+feature data to plugin state, never core learning files.
+
+#### Compatibility: session kinds and record versions
+
+Plugin API v1 keeps the existing read methods but explicitly widens their result
+domain. Both include plugin-defined sessions and return the exact `<pluginId>:<localId>`
+kind ID, rather than filtering those sessions out or relabeling them `teach` or
+`practice`. `getSession(id)` also returns the actual supported record `version`:
+ordinary native writes use `2`, and newly bound plugin sessions use `3`. For older
+records, an absent `kind` means `teach` and an absent `version` means `1`.
+
+If a plugin assumed a closed `teach | practice` union, handle those known IDs and
+provide a generic fallback for other IDs; do not infer a plugin session's shape
+from its ID suffix. If code assumed a fixed record version, update
+it to use the documented SDK fields and handle versions it does not understand
+without interpreting them as a known format. The host still refuses records newer
+than it supports. Plugins need no opt-in or migration of saved transcripts.
 
 ## Existing agents and content renderers
 
 `registerInstructions({agents, text})` and `registerTools({agents, create(context)})`
-are additive contributions targeting `prober`, `teacher` and/or `practice`. They do not
+are additive contributions targeting `prober`, `teacher`, `practice` and/or `free`. They do not
 replace host prompts, model settings or built-in tools. Each matching turn gets one
-fresh native Pi loadout with frozen `{chatId, agent}`; the host saves calls/results.
-Instruction text composes into the system prompt, not separate transcript messages.
+fresh native Pi loadout with frozen `{chatId, agent, sessionKindId}`; the host saves
+calls/results. Instruction text composes into the system prompt, not separate transcript
+messages. An optional `sessionKinds` list (`"teach"`, `"practice"` or full plugin kind
+ids) narrows instructions, tools and question types to those session kinds; absent
+means every session kind whose agents match.
 
 Use distinctive native tool names: 1–64 provider-safe letters/digits/underscores/hyphens,
 starting with a letter or underscore. Core names stay reserved even when disabled.
@@ -1262,6 +1365,262 @@ Producer identity is metadata, not a sandbox preventing cross-plugin tool presen
 Use safe text/trusted assets, never unsanitized model HTML. A renderer does not create
 pending learner input: use the dedicated question/problem APIs for that.
 
+## Session kinds and records
+
+A backend registers a **session kind** with `ctx.registerSessionKind(definition)` and a
+**record kind** with `ctx.registerRecordKind(definition)`. Local ids are lowercase words
+joined by hyphens; the full id is `<pluginId>:<localId>`, and bare names stay reserved for
+the native kinds. Both calls return an idempotent unregister; invalid or duplicate
+definitions throw. Active registrations appear on the plugin's `sessionKinds` /
+`recordKinds` summaries.
+
+A session kind has a `shape`. The default, `"teaching"`, runs a prober phase that ends
+with `probe_done`, then a teacher phase; set `prompts.prober` and `prompts.teacher`.
+`shape: "practice"` runs the practice agent from the first turn, like native Practice
+sessions; set `prompts.practice`. `shape: "free"` runs one ordinary conversation agent
+from the first turn; set `prompts.free`. It has no teaching phases, plan, quiz types,
+practice problem/conclusion pairs, or Session Structure. It keeps the transcript,
+composer and Side Question. A prompt or tool delta for a phase the shape does not run
+fails registration. Each prompt takes one of two forms:
+
+- A **string** replaces the native phase fragments between the shared base prompt and
+  the shared appendix. Practice has no shared base: its string is followed by the
+  practice appendix only. Free keeps the shared base, honoring the learner's enabled
+  override, and has no implicit appendix.
+- A **nonempty ordered list** defines the entire phase prompt. Each `{ text: "…" }`
+  inserts plugin text; each `{ segment: "shared/15-accuracy.md" }` inserts that shipped
+  host segment, honoring its enabled learner override. Use the same paths shown in the
+  agent prompt settings, including `system-prompt.md` for the shared base. Unknown
+  paths fail registration. No base, phase, or shared fragments are added implicitly.
+
+Neither form makes plugin text user-overridable. Matching plugin instructions and
+model-specific delivery rules still apply separately. See the [Takeaway Notebook
+example](../examples/plugins/takeaway-notebook/README.md) for two short ordered recipes.
+
+`tools.prober`, `tools.teacher`, `tools.practice` and `tools.free` are deltas in
+the shape of the learner's tool toggles: `false` removes a native tool, absent keeps it,
+and the learner's own `false` still wins. `probe_done` and `plan_init` are always kept.
+In legacy practice, `conclude` is kept; in selected practice it follows `problem`.
+Other plugins' ordinary instructions and tools still apply according to their usual
+filters. By default, quiz types apply additively unless narrowed with `sessionKinds`,
+and additive problem types are offered in practice sessions. Neither type is enrolled
+in a free session. Free uses ordinary prose and starts with `read`, `ls`, `find`, `grep`,
+`show_image`, `research`, `pdf`, `demo`, `visual`, `query_sessions`, `grep_sessions`,
+and the ungraded `ask_user_question`, subject to their ordinary prerequisites and
+learner switches (both saved-session tools share the Session tools switch). Nothing
+in this loadout is forced: use `tools.free` to remove individual defaults. Ordinary
+plugin instructions and tools must name the `free` agent to apply.
+
+A teaching kind can set `quizTypes` to a nonempty list of its own local quiz type ids.
+Only matching `availability: "selected"` registrations are offered, in their registered
+phases; additive plugin quiz types are not offered in these sessions, even when filtered
+to the kind. Native tools still follow the ordinary tool delta and learner settings. A new
+session requires at least one runnable listed variant; built-ins do not stand in for a
+missing registration. The opt-in is saved at creation, so adding a list does not convert
+older sessions. Removing the list makes opted-in sessions read-only. See the
+[question contract](plugin-question-contract.md) for selected quiz arguments and reveal.
+
+A practice kind can set `practiceLifecycle: { problems: [{ problemTypeId, concludeTypeId }] }`.
+This adds the kind's own `availability: "selected"` problem types and their registered
+conclusions instead of enrolling additive plugin problem types. The list is nonempty;
+one problem has one closer, and multiple problems may share one closer. A new session
+needs at least one runnable pair. The opt-in is saved at creation and does not change older
+sessions. See the [practice contract](plugin-problem-contract.md#selected-problem-and-conclusion-pairs)
+for the minimal tool envelopes and optional conclusion renderer.
+
+`record` names where the session extracts: `"graph"` for the native graph, or
+any plugin's full record kind id. Omit it for no extraction. Many session kinds
+can use the same record; each kind uses at most one. A no-record kind still
+has a sidebar draft and filter, but no record home, coverage ring or record
+traces to purge. An optional `icon`
+(trusted SVG markup, like action icons) marks the kind in the app; without one the host
+shows its generic plugin icon.
+
+Every active session kind gets a door: a sidebar button after Teaching and Practice that
+opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session", and
+its own segment in the sidebar's session filter. Session rows show the kind's icon.
+
+A practice-shaped kind's sessions get the practice surface: the problem dock and the Next
+pause between problems. Its draft offers graph node picks only when the kind records into
+`"graph"`. The session's top bar shows the plugin kind's own icon and name for every shape.
+In contextual actions, a free session has `kind: "free"`,
+`view.phase: "free"` (one agent, not a phase progression), and its own exact
+`sessionKindId`. Top-bar placements and shortcuts can target `sessions: ["free"]`.
+
+A plugin record can optionally define `practiceTargets: { description, resolve }`.
+`description` tells the model which references it can supply in `target` on any
+new problem for that practice session. `resolve(targets, { chatId, sessionKindId,
+recordKindId })` reads the owning record and synchronously returns `{ ids }` with
+stable record identities, or `{ problems }` with validation feedback. Do not write,
+allocate ids, or queue work in the resolver. Put new material in the problem's own
+payload. Without a resolver, the host omits the field from the tool schema. A
+supplied target that the record cannot resolve fails the tool call, not the turn;
+there is no graph fallback. An explicit `record: "graph"` instead uses the native
+saved-node lookup, even with Graph or extraction Off; validation does not write or
+extract anything.
+
+When a successful pose is saved under a live record binding, its result's
+`lhPracticeTarget` records the exact call occurrence, record kind, and accepted
+ids (if any). An untagged pose does not call the resolver and can still be posed
+and concluded when the record is unavailable; it then has no stamp. The
+assistant's original arguments are unchanged. Read accepted ids from the saved
+acknowledgement, not from a re-run of `resolve` or from the raw spelling in the
+call. The stamp is not sent to the model and does not grant permission to replay
+a pose.
+
+A record kind owns extraction and storage; the host owns chunking, triggering and
+coverage bookkeeping. After a turn, once a session's uncovered raw-transcript tokens
+reach `chunkTokens` (default 4096, minimum 500), the host delivers the oldest uncovered
+messages in saved order. `batch.messages` contains only those members. A matched tool
+call and result travel together when both are uncovered, even if they exceed the batch
+budget. The host does not wait for a future result or feedback. All batches in a run
+share one immutable saved transcript at `batch.context.messages`; the parallel
+`batchMessageIndexes` and `batchMessageFingerprints` arrays in `context` locate and
+identify that batch's members. Both views are unfiltered: learner turns, assistant
+text, thinking and tool calls, tool results, and host markers.
+
+For selected practice, the problem owner's record can also read
+`batch.context.practiceConclusions`. It lists only accepted conclusions whose result is
+in this batch. Each entry links the validated conclusion input to its saved problem and
+ordered attempt markers, using indexes into `batch.context.messages`. A referenced
+problem or attempt can already be covered; it is not delivered or credited again. A
+record from another plugin still receives the full raw context but not this typed relation.
+
+After an authorized `extract` returns, the host atomically checkpoints only that
+batch's members. Context is not covered by being read. The record write and the host
+checkpoint are separate; delivery is at-least-once, with the same `batchId` for the
+same members, so make writes idempotent by `batchId`. Editing a saved message reopens
+its coverage. A change to the captured transcript prefix revokes the run, even if
+restored. An ordinary suffix append or a metadata-only update does not revoke the run;
+a malformed append that makes the owner's captured practice evidence ambiguous does.
+The host runs extraction
+batches and purge hooks for one record kind one at a time across sessions; different
+record kinds can run independently. `batch.signal` aborts on revocation, including
+Stop, extraction Off, deletion, or loss of the exact session/record registration.
+An aborted batch is never checkpointed. Direct `ctx.inference.stream/complete` calls
+inside `extract` reject with a catchable `AbortError` if the batch loses authority or the
+hook ends. If a batch has lost authority, catching that abort and returning does not
+mark it covered.
+Both hooks must await their record writes before returning.
+A kind recording into `"graph"` keeps the native extractor and its teacher-prose view.
+
+The host keeps coverage at `ctx.dataDirectory/records/<localId>/coverage.jsonl`; that
+file is reserved, while the rest of the plugin's data directory, including the record
+itself, is the plugin's. When a session is deleted the host removes its coverage rows,
+even if the plugin is disabled.
+
+Removing the session's entries from the record itself goes through the optional
+`purge(chatId, signal)`. With it, the delete dialog offers "Also remove its <label>
+traces" (unchecked by default), exactly like the graph's checkbox; the host calls `purge`
+after the session's extraction has stopped and before removing the session. A rejection
+keeps the session and reports the failure, so
+make `purge` idempotent: a refused deletion is retried with the same call. Without
+`purge`, the dialog offers no such choice. While the record's plugin is unavailable the
+choice is shown disabled. The session `DELETE` route takes `mode=preserve` or
+`mode=purge`.
+
+Folder deletion does not invoke plugin purge hooks. A folder containing plugin
+sessions can be deleted in `preserve` mode, but its `purge` request is refused.
+
+The host also owns the record's lifecycle controls. The plugin's settings page shows an
+"Extraction into <label>" switch per record kind (on by default; stored in the app's
+settings, not the plugin's): Off cancels queued and unfinished work, disables the
+post-turn trigger and coverage ring, and refuses manual extraction (`409`, code
+`record-extraction-disabled`). Stop cancels only the current admitted run. Both leave
+completed checkpoints intact. Switching back On does not revive a cancelled run.
+The coverage ring measures against the record's own `chunkTokens` and goes inert while
+the record's plugin is unavailable.
+
+A backend can ask for one chat to be extracted now with `ctx.records.extractNow(chatId)`,
+for example at the end of a session or after a quiet period. It extracts everything
+uncovered, even below `chunkTokens`, through the same queue, batching and coverage as
+the turn trigger, and resolves when the run ends. It works only for a chat that records
+into one of the calling plugin's own record kinds. Expected outcomes are results, not
+errors: `done` (with `batches`), `nothing` (all covered), `busy` (the chat is extracting
+now), `missing` (no such chat), `failed` or `aborted` (with `batches` and `error`), or
+`refused` with a `reason`: `not-own-record`, `extraction-off` (the learner's switch above
+is off), `unavailable`, or `re-entry`. Never await it from inside `extract` or `purge`:
+those hooks hold the record's queue, so the host refuses the call there. Work a hook
+schedules for later runs normally once the hook has returned. An invalid chat id throws.
+
+A frontend shows a record on the home screen with
+`ctx.registerRecordView({ recordKind, mount(container, signal) })`, where `recordKind` is
+one of the plugin's own local record kind ids. The body is entirely the plugin's; the host
+owns the frame around it: the home header, a record dropdown next to the sidebar toggle
+(only rendered when at least one plugin record view exists besides the graph), and the
+composer, whose mode switch lists the session kinds that record into the shown record.
+On the graph those are Teach, Practice and any kind with `record: "graph"`. A record kind
+without a view is still extracted into, just not offered on home. Node picks stay with
+the graph.
+
+A new plugin session saves the kind's declared shape and, if present, its
+record ID. A saved no-record binding does not fall back to the graph.
+Use a new session kind ID if the shape or record choice changes. When the saved kind is unavailable or its live
+declaration no longer matches, the session opens read-only: turns and side questions
+return `409 session-kind-unavailable`; rename, export and deletion without purging
+stay available. Older plugin chats without a saved binding remain history only.
+
+When only the record is unavailable or its extraction is Off, sessions can still
+start and continue with the same binding. No extraction runs until it is available
+and On and a fresh extraction is admitted. Explicit purge requires the actual saved
+record; the host never guesses a replacement. Session action contexts, placements
+and submission targets carry `sessionKindId` alongside the shape `kind`. A bound
+chat retains its saved shape for replay, even when it cannot run; a legacy unbound
+chat has no known plugin shape. Top-bar placements can target exact kinds with
+`sessionKindIds`.
+
+### Free sessions and existing plugins
+
+In a free session, a plugin's submission interceptor does not run until the plugin opts
+in: neither `hasPendingInput` nor `intercept` is called, so it cannot change, cancel,
+delay or enable a send there. **`freeSessions` is optional and defaults to `false`.**
+Teaching and practice sessions, including plugin kinds of those shapes, always run every
+interceptor, whatever the field says.
+
+```js
+ctx.registerSubmissionInterceptor({
+  id: "expand-snippets",
+  freeSessions: true, // Optional. Default: false.
+  intercept(input, context) { /* also runs when context.sessionKind is "free" */ }
+});
+```
+
+Only `true` opts in. `false` and leaving the field out both mean "not in free sessions";
+any other value fails registration.
+
+App-wide shortcuts, panels and page windows need no opt-in: they keep working in a free
+session and are told it is one. [Transcript entry buttons](#transcript-entry-actions) need
+no opt-in either and show there too, but unlike those three they are not told the session
+type. Because shortcuts, panels and page windows are told, released types that listed only
+teaching and practice (or their agents) now include `"free"`:
+
+| Released types | Now includes `"free"` |
+| --- | --- |
+| `PluginAgentKind` | the type itself, so also `agent` in tool and background-tool contexts |
+| `PluginActionContext`, `PluginPageActionContext`, `PluginSidePanelContext`, `PluginSessionViewContext`, `PluginTopBarMountContext` (`readContext()`) | `kind` |
+| `PluginSessionViewContext`, including every `view` of the contexts above | `phase` |
+| `PluginSubmissionTarget`, `PluginSubmissionContext`, `PluginSessionViewInput` | `sessionKind` |
+
+The `sessions` lists a plugin writes now accept `"free"` too: in `PluginActionPlacement`
+(top-bar placements), `PluginTopBarItem` and `PluginShortcutViewScope`. You only need to act
+on that if your own code reads these types and covers every value.
+
+**What to do:** wherever your code covers every session type or agent kind (a
+`Record<PluginAgentKind, …>`, a lookup keyed by `kind`, an exhaustive `switch`, or an
+`else` that assumes teaching), handle `"free"`, then rebuild. Already built plugins are
+not affected by the type change and keep running. Their own panel or window could still
+behave wrongly in a free session if it only expects teaching or practice. This is the one
+exception to API v1 only gaining capabilities, approved by the project owner.
+
+Selection actions are unaffected. The host offers plugin selection actions only in the
+native `teach` and `practice` session kinds, so they are missing from every plugin session
+kind, not just free ones. `PluginSelection.kind` is still `"teaching"` or `"practice"`.
+
+**`minAppVersion`:** declaring `freeSessions` alone does not require raising it, because
+0.9.3 ignores the field and has no free sessions. A plugin that registers a free session
+kind, or otherwise needs free sessions, must require the release that introduces them.
+**That version number is NOT SET YET.**
+
 ## Teaching questions, practice problems and learner submissions
 
 These extension points share native host lifecycles; they are not generic form APIs.
@@ -1282,7 +1641,10 @@ These extension points share native host lifecycles; they are not generic form A
   retaining drafts. `hasPendingInput` is synchronous/side-effect-free;
   `refreshSubmissions()` updates readiness. Clear captured plugin material only through
   acknowledged `onAccepted`, not model retries, dismissals or lost acknowledgments.
-  Ready custom editor values remain mandatory. [Session-extension contract](plugin-session-extension-contract.md).
+  Ready custom editor values remain mandatory. In free sessions it runs only with
+  `freeSessions: true` (optional, default `false`; see
+  [Free sessions and existing plugins](#free-sessions-and-existing-plugins)).
+  [Session-extension contract](plugin-session-extension-contract.md).
 
 Teaching and practice editor handles can optionally return `getPreferredContentWidth()`
 from the posed content. With **Adapt question layout** on, the host may widen the open
@@ -1365,9 +1727,10 @@ the existing job/steer delivery pipeline, respecting pending questions and turn 
 Do not perform side effects in prepare/format.
 
 Task outcome and delivery are separate. Generic outcome persists before async formatting;
-live delivery waits for formatting, but restart can deliver persisted fallback without
-re-running tools/formatters. Formatter failure/unavailable code does not relabel the real
-task outcome. Missing task state produces an honest failure, not a fabricated result.
+live delivery waits for formatting. An accepted task can still run after its chat binding is
+revoked, but the chat receives no further result content, and restart without the original
+bound authority does not generate a generic fallback. Formatter failure/unavailable code
+does not relabel the real task outcome. Missing task state produces an honest failure, not a fabricated result.
 
 Later cards set `tool.background`. `backgroundPresentation: "collapsed" | "card" | "plain"`
 on a tool renderer chooses its shell; `mountWorkerResult` offers the same `presentation`

@@ -23,6 +23,7 @@
 
 import { emit } from "../core/events.ts";
 import { clearTurnFailureNotice } from "./turn-runs.ts";
+import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
 
 interface TurnOwner {
 	token: object;
@@ -57,7 +58,7 @@ const MAX_TURN_MS = 30 * 60_000;
  * the existing TTL behavior and need not pass an owner.
  */
 export function beginTurn(chatId: string, preparationOwner?: object): boolean {
-	if (isTurnRunning(chatId)) return false;
+	if (chatDeletionReserved(chatId) || isTurnRunning(chatId)) return false;
 	clearTurnFailureNotice(chatId);
 	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
 	else owners().delete(chatId);

@@ -6,9 +6,12 @@ import { buildJobFailureSteer, buildSubagentSteer, type JobRecord, type SteerMes
 import type { JobStore } from "../core/ports.ts";
 import type { PluginToolContext } from "../core/plugins.ts";
 import type { PluginBackgroundResult, PluginBackgroundTool, PluginTaskOutcome, PluginTaskRecord, PluginWorkerService } from "../core/plugin-workers.ts";
+import { isNativeSessionKind } from "../core/session-kinds.ts";
 
 interface JobDeliveryDeps {
 	jobStore: JobStore;
+	/** Host-only source admission; never reacquire a live job's saved binding. */
+	sourceCurrent: (chatId: string) => boolean;
 	deliver: (steer: SteerMessage) => Promise<void>;
 	registerAbort: (jobId: string, controller: AbortController) => void;
 	unregisterAbort: (jobId: string) => void;
@@ -19,13 +22,24 @@ export interface PluginBackgroundToolDeps<T extends TSchema> extends JobDelivery
 	definition: PluginBackgroundTool<T>;
 	workers: PluginWorkerService;
 	signal: AbortSignal;
+	/** The existing exact binding signal can stop bridge waits, never the accepted task. */
+	sourceSignal?: AbortSignal;
 	isActive: () => boolean;
 }
 export interface PluginBackgroundRecoveryDeps extends JobDeliveryDeps {
 	/** Safe host read only; works even for disabled plugins. Bootstrap interrupts unfinished tasks. */
 	readTask: (pluginId: string, taskId?: string, requestId?: string) => PluginTaskRecord | null | Promise<PluginTaskRecord | null>;
 }
-function reason(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+function reason(error: unknown): string {
+	try { return String(error instanceof Error ? error.message : error); }
+	catch { return "Unknown background operation error"; }
+}
+/** Use the Job file's JSON semantics before the final guard, not at the write
+ * boundary: a getter, proxy or toJSON must never run inside that boundary. */
+function storageData<T>(value: T): T {
+	const json = JSON.stringify(value);
+	return json === undefined ? undefined as T : JSON.parse(json) as T;
+}
 /** Stop waiting, not a claim that arbitrary author code can be forcibly killed. */
 function abortable<T>(run: () => T | Promise<T>, signal: AbortSignal): Promise<T> {
 	return new Promise((resolve, reject) => {
@@ -66,84 +80,136 @@ function fallback(job: JobRecord, outcome: PluginTaskOutcome): PluginBackgroundR
 function acknowledge(job: JobRecord) {
 	return { content: [{ type: "text" as const, text: `Dispatched ${job.plugin?.toolName ?? "background tool"} — continue your turn. The result will arrive separately.` }], details: { jobId: job.id, dispatched: true } };
 }
+/** End worker ownership without publishing an outcome. A generic result
+ * committed before revocation, and any separate END notice, stay intact. */
+function settleWithoutSource(job: JobRecord, status: "done" | "error", deps: JobDeliveryDeps): void {
+	const current = deps.jobStore.getJob(job.id);
+	if (!current) return;
+	const abandon = current.delivery?.status === "pending" && current.delivery.kind !== "abort";
+	if (current.status !== "running" && !abandon) return;
+	deps.jobStore.updateJob(job.id, {
+		...(current.status === "running" ? { status } : { updatedAt: current.updatedAt }),
+		...(abandon ? { delivery: undefined } : {}),
+	});
+}
 function deliver(job: JobRecord, result: PluginBackgroundResult, deps: JobDeliveryDeps): void {
 	const current = deps.jobStore.getJob(job.id);
 	if (current?.delivery?.kind !== "result" || current.delivery.status !== "pending") return;
+	const steer = buildSubagentSteer(job, result);
+	if (!deps.sourceCurrent(job.chatId)) { settleWithoutSource(job, "error", deps); return; }
 	// Session delivery owns this promise. Failed starts cannot rewrite the
 	// terminal computation or keep worker abort/resources registered.
-	void deps.deliver(buildSubagentSteer(job, result)).catch((error: unknown) => {
+	void deps.deliver(steer).catch((error: unknown) => {
 		console.error(`[plugin job ${job.id}] result delivery remains pending:`, error);
 	});
 }
 async function notifyFailure(job: JobRecord, error: string, deps: JobDeliveryDeps): Promise<void> {
+	const running = deps.jobStore.getJob(job.id)?.status === "running";
+	if (!deps.sourceCurrent(job.chatId)) { settleWithoutSource(job, "error", deps); return; }
 	// Not a worker outcome or learner cancellation. The teacher still needs to
 	// learn why its acknowledged dispatch cannot produce a delivered result.
-	if (deps.jobStore.getJob(job.id)?.status !== "running") return;
+	if (!running) return;
 	deps.jobStore.updateJob(job.id, { status: "error", error, activity: "delivery failed", delivery: { kind: "failure", status: "pending" } });
-	void deps.deliver(buildJobFailureSteer(job, error)).catch(() => { /* retained session-owned failure notice */ });
+	const steer = buildJobFailureSteer(job, error);
+	if (!deps.sourceCurrent(job.chatId)) { settleWithoutSource(job, "error", deps); return; }
+	void deps.deliver(steer).catch(() => { /* retained session-owned failure notice */ });
 }
 
 export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgroundToolDeps<T>): AgentTool<T> {
 	const { definition, context, workers, jobStore } = deps;
+	const { chatId, sessionKindId } = context;
 	const { workerId, prepare, format, ...native } = definition;
+	const bound = !isNativeSessionKind(sessionKindId);
 	return { ...native, execute: async (toolCallId, input, executionSignal) => {
-		const known = jobStore.findJobByToolCallId(context.chatId, toolCallId);
+		const sourceCurrent = () => deps.sourceCurrent(chatId);
+		if (!sourceCurrent()) throw new Error("Background tool call aborted: plugin disabled or operation cancelled");
+		const known = jobStore.findJobByToolCallId(chatId, toolCallId);
 		if (known) return acknowledge(known);
-		const preacceptSignal = executionSignal ? AbortSignal.any([executionSignal, deps.signal]) : deps.signal;
+		const preacceptSignal = AbortSignal.any([deps.signal, ...(executionSignal ? [executionSignal] : []), ...(deps.sourceSignal ? [deps.sourceSignal] : [])]);
 		if (preacceptSignal.aborted) throw new Error("Background tool call aborted: plugin disabled or operation cancelled");
 		if (!deps.isActive()) throw new Error("Plugin is disabled");
-		const requestId = `background_${createHash("sha256").update(JSON.stringify([context.chatId, toolCallId])).digest("hex")}`;
-		// An accepted standalone task can survive a failed job write. Never replay
-		// preparation or execution when this host-derived acceptance is known.
-		let snapshot = workers.list().find((task) => task.requestId === requestId);
+		const requestId = `background_${createHash("sha256").update(JSON.stringify([chatId, toolCallId])).digest("hex")}`;
+		const refuse = () => { throw new Error("Background tool call aborted before worker dispatch: plugin disabled or operation cancelled"); };
+		const requireSource = () => { if (!sourceCurrent()) refuse(); };
+		const existingTask = () => workers.list().find(task => task.requestId === requestId);
+		// Request identity proves deduplication, not the authority of an unlinked
+		// task. Only native chats can repair a linkage from a request ID alone.
+		let snapshot = existingTask();
+		if (snapshot && bound) refuse();
 		if (snapshot && (snapshot.definitionId !== workerId || snapshot.purpose !== "background")) throw new Error("Background request identity belongs to a different worker or purpose");
 		// Pi already validated the model arguments against definition.parameters.
 		// Keep the public TypeBox callback type; Pi's generic JSON Schema inference differs.
-		const options = snapshot ? undefined : await abortable(() => prepare.call(definition, input as Static<T>, context), preacceptSignal);
-		const accepted = jobStore.findJobByToolCallId(context.chatId, toolCallId);
+		const options = snapshot ? undefined : await abortable(() => prepare.call(definition, input as Static<T>, context), preacceptSignal).catch(error => {
+			requireSource(); // A revoked prepare rejection must not publish author text either.
+			throw error;
+		});
+		requireSource();
+		const accepted = jobStore.findJobByToolCallId(chatId, toolCallId);
 		if (accepted) return acknowledge(accepted);
-		if (preacceptSignal.aborted) throw new Error("Background tool call aborted before worker dispatch: plugin disabled or operation cancelled");
-		if (!deps.isActive()) throw new Error("Plugin disabled before worker dispatch");
-		// After durable acceptance, the task is detached from the calling turn's
-		// executionSignal: only END and the plugin/worker lifetime own it.
-		// start accepts synchronously; ALL execution is deferred to a microtask.
-		// Acceptance + fully linked job persistence have no yield between them.
-		snapshot ??= workers.start(workerId, { ...options!, requestId, purpose: "background" });
-		let job: JobRecord;
+		// Prepare sees the original input. The Job and its later outcome share
+		// only this one plain snapshot, never the input retained by the author.
+		let prepared, savedInput, identity;
 		try {
-			job = jobStore.createJob({ kind: "plugin", chatId: context.chatId, toolCallId, input, activity: snapshot.activity ?? snapshot.status, plugin: {
-				pluginId: deps.pluginId, toolName: definition.name, workerId, requestId,
-				taskId: snapshot.id, input, label: definition.label,
-			} });
-		} catch (error) { workers.cancel(snapshot.id); throw error; }
+			prepared = snapshot ? undefined : structuredClone({ ...options!, requestId, purpose: "background" as const });
+			savedInput = storageData(input);
+			identity = storageData({ pluginId: deps.pluginId, toolName: definition.name, workerId, requestId, label: definition.label });
+		} catch (error) { requireSource(); throw error; }
+		// Another callback could accept during prepare or an author accessor.
+		// Refuse before workers.start can deduplicate to that unlinked task.
+		if (bound && existingTask()) refuse();
+		if (preacceptSignal.aborted) refuse();
+		if (!deps.isActive()) throw new Error("Plugin disabled before worker dispatch");
+		// After synchronous durable acceptance, only END and the worker lifetime
+		// own the task; no await separates acceptance from authorized linkage.
+		requireSource();
+		snapshot ??= workers.start(workerId, prepared!);
+		const task = storageData({ id: snapshot.id, activity: snapshot.activity ?? snapshot.status });
+		const init = { kind: "plugin" as const, chatId, toolCallId, input: savedInput, activity: task.activity,
+			plugin: { ...identity, taskId: task.id, input: savedInput } };
+		// The synchronous worker notification can revoke before linkage.
+		let job: JobRecord;
+		requireSource();
+		try { job = jobStore.createJob(init); }
+		catch (error) { workers.cancel(task.id); throw error; }
 		const controller = new AbortController();
 		deps.registerAbort(job.id, controller);
 		let terminal = false;
 		let unsubscribe: (() => void) | undefined;
-		controller.signal.addEventListener("abort", () => { if (!terminal) workers.cancel(snapshot.id); }, { once: true });
-		const finish = async (outcome: PluginTaskOutcome): Promise<void> => {
+		controller.signal.addEventListener("abort", () => { if (!terminal) workers.cancel(task.id); }, { once: true });
+		const finish = async (rawOutcome: PluginTaskOutcome): Promise<void> => {
 			if (terminal) return;
 			terminal = true;
 			unsubscribe?.();
-			let result = fallback(job, outcome);
+			let status: "done" | "error" = "error";
+			const canSettle = () => {
+				if (sourceCurrent()) return true;
+				settleWithoutSource(job, status, deps);
+				return false;
+			};
 			try {
+				status = rawOutcome.status === "succeeded" ? "done" : "error";
+				if (!canSettle()) return;
+				const outcome = storageData(rawOutcome);
+				let result = fallback(job, outcome);
 				// Learner abort already owns its separate durable notice. Keep the
 				// real task outcome without replacing that notice or invoking authors.
-				if (jobStore.getJob(job.id)?.status !== "running") {
-					jobStore.updateJob(job.id, { result });
-					return;
-				}
-				// Computation ends now, independently of session delivery. Persist
-				// the real generic outcome BEFORE asynchronous author formatting.
-				jobStore.updateJob(job.id, { result, status: outcome.status === "succeeded" ? "done" : "error",
+				const ended = jobStore.getJob(job.id)?.status !== "running";
+				const patch = ended ? { result } : { result, status,
 					error: outcome.status === "succeeded" ? undefined : outcome.error.message,
 					activity: outcome.status === "succeeded" ? "finished" : "failed",
-					delivery: { kind: "result", status: "pending" },
-				});
+					delivery: { kind: "result" as const, status: "pending" as const },
+				};
+				// Commit the plain generic outcome before asynchronous formatting.
+				if (!canSettle()) return;
+				jobStore.updateJob(job.id, patch);
+				if (ended) return;
+				if (!canSettle()) return;
 				if (deps.signal.aborted || !deps.isActive()) result = { ...result, formatError: "Plugin is disabled; using the persisted worker outcome" };
 				else if (!controller.signal.aborted) {
 					try {
-						const presentation = await abortable(() => format.call(definition, structuredClone(outcome), context), AbortSignal.any([controller.signal, deps.signal]));
+						const formatterSignal = AbortSignal.any([controller.signal, deps.signal, ...(deps.sourceSignal ? [deps.sourceSignal] : [])]);
+						const presentation = await abortable(() => format.call(definition, structuredClone(outcome), context), formatterSignal);
+						if (!canSettle()) return;
 						if (deps.signal.aborted || !deps.isActive()) throw new Error("Plugin disabled during result formatting");
 						const text = presentation?.text;
 						if (typeof text !== "string" || !text.trim()) throw new Error("Background formatter must return nonempty text");
@@ -152,9 +218,11 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 						result = { ...result, text, ...(data === undefined ? {} : { data }) };
 					} catch (error) { result = { ...result, formatError: reason(error) }; }
 				}
+				if (!canSettle()) return;
 				jobStore.updateJob(job.id, { result });
 				if (!controller.signal.aborted) deliver(job, result, deps);
 			} catch (error) {
+				if (!canSettle()) return;
 				const saved = jobStore.getJob(job.id);
 				if (saved?.result && saved.delivery?.kind === "result") {
 					// The generic outcome was already committed. A later presentation
@@ -166,29 +234,35 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 			finally { deps.unregisterAbort(job.id); }
 		};
 		try {
-			const update = (task: PluginTaskRecord) => {
+			const update = (record: PluginTaskRecord) => {
 				if (terminal) return;
-				jobStore.updateJob(job.id, { usage: task.usage, ...(jobStore.getJob(job.id)?.status === "running" ? { activity: task.activity ?? task.status } : {}) });
-				const outcome = taskOutcome(task);
+				if (sourceCurrent()) {
+					const progress = storageData({ usage: record.usage,
+						...(jobStore.getJob(job.id)?.status === "running" ? { activity: record.activity ?? record.status } : {}) });
+					const patch = { ...progress, usage: progress.usage };
+					if (sourceCurrent()) jobStore.updateJob(job.id, patch);
+				}
+				const outcome = taskOutcome(record);
 				if (outcome) void finish(outcome);
 			};
-			unsubscribe = workers.subscribe(snapshot.id, update);
+			unsubscribe = workers.subscribe(task.id, update);
 			// Subscription is ephemeral progress only. The canonical waiter also
 			// settles on disposal, when progress listeners may already be cleared.
-			void workers.wait(snapshot.id).then(finish, async (error: unknown) => {
+			void workers.wait(task.id).then(finish, async (error: unknown) => {
 				if (terminal) return;
 				terminal = true;
 				unsubscribe?.();
 				try { await notifyFailure(job, `Worker outcome unavailable: ${reason(error)}`, deps); }
 				finally { deps.unregisterAbort(job.id); }
 			}).catch((error: unknown) => { console.error(`[plugin job ${job.id}] outcome delivery failed:`, error); });
-			update(workers.get(snapshot.id));
+			update(workers.get(task.id));
 			if (terminal) unsubscribe();
 		} catch (error) {
 			// A linkage/subscription failure is not a worker failure.
 			unsubscribe?.();
 			void notifyFailure(job, `Worker dispatch linkage failed: ${reason(error)}`, deps).finally(() => deps.unregisterAbort(job.id));
 		}
+		requireSource();
 		return acknowledge(job);
 	} };
 }
@@ -198,28 +272,42 @@ export async function recoverPluginBackgroundJob(job: JobRecord, deps: PluginBac
 	if (job.kind !== "plugin" || (job.status !== "running" && !(job.delivery?.kind === "result" && job.delivery.status === "pending"))) return;
 	const controller = new AbortController();
 	deps.registerAbort(job.id, controller);
+	const canSettle = () => {
+		if (deps.sourceCurrent(job.chatId)) return true;
+		settleWithoutSource(job, "error", deps);
+		return false;
+	};
 	try {
-		let result = job.result as PluginBackgroundResult | undefined;
+		if (!canSettle()) return;
+		const saved = storageData(job);
+		let result = saved.result as PluginBackgroundResult | undefined;
 		if (!result) {
-			if (!job.plugin) throw new Error("Plugin job has no durable worker linkage");
-			const task = await deps.readTask(job.plugin.pluginId, job.plugin.taskId, job.plugin.requestId);
+			if (!saved.plugin) throw new Error("Plugin job has no durable worker linkage");
+			if (!canSettle()) return;
+			const task = await deps.readTask(saved.plugin.pluginId, saved.plugin.taskId, saved.plugin.requestId);
+			if (!canSettle()) return;
 			if (!task) throw new Error("Canonical worker task is missing; no task was replayed");
 			const outcome = taskOutcome(task);
 			if (!outcome) throw new Error(`Canonical worker task is unexpectedly ${task.status}; no task was replayed`);
-			result = fallback(job, outcome);
-			if (controller.signal.aborted || deps.jobStore.getJob(job.id)?.status !== "running") return;
-			deps.jobStore.updateJob(job.id, { usage: task.usage, plugin: { ...job.plugin, taskId: task.id } });
+			result = fallback(saved, storageData(outcome));
+			const linkage = storageData({ usage: task.usage, plugin: { ...saved.plugin, taskId: task.id } });
+			const patch = { ...linkage, usage: linkage.usage };
+			const running = deps.jobStore.getJob(job.id)?.status === "running";
+			if (!canSettle() || controller.signal.aborted || !running) return;
+			deps.jobStore.updateJob(job.id, patch);
 		}
 		if (!controller.signal.aborted) {
 			const current = deps.jobStore.getJob(job.id);
 			if (!current) return;
-			if (current.status === "running") deps.jobStore.updateJob(job.id, { result,
-				status: result.outcome.status === "succeeded" ? "done" : "error",
+			const patch = { result,
+				status: result.outcome.status === "succeeded" ? "done" as const : "error" as const,
 				error: result.outcome.status === "succeeded" ? undefined : result.outcome.error.message,
 				activity: result.outcome.status === "succeeded" ? "finished" : "failed",
-				delivery: { kind: "result", status: "pending" },
-			});
-			deliver(job, result, deps);
+				delivery: { kind: "result" as const, status: "pending" as const },
+			};
+			if (!canSettle()) return;
+			if (current.status === "running") deps.jobStore.updateJob(job.id, patch);
+			deliver(saved, result, deps);
 		}
 	} catch (error) {
 		// An unreadable task might have completed. Never fabricate an outcome.

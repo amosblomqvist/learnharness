@@ -4,7 +4,13 @@
 
 [API index](README.md) · [Practice problem lifecycle](../plugin-problem-contract.md)
 
+- [Immutable](#immutable) — supporting declaration
 - [NativePluginProblemDefinition](#nativepluginproblemdefinition)
+- [PluginConcludeBinding](#pluginconcludebinding)
+- [PluginConcludedProblemData](#pluginconcludedproblemdata)
+- [PluginConcludeInput](#pluginconcludeinput)
+- [PluginConcludeRenderer](#pluginconcluderenderer)
+- [PluginConcludeTypeDefinition](#pluginconcludetypedefinition)
 - [PluginProblemEditorHandle](#pluginproblemeditorhandle)
 - [PluginProblemEditorProps](#pluginproblemeditorprops)
 - [PluginProblemInput](#pluginprobleminput)
@@ -18,6 +24,26 @@
 - [PluginProblemSubmissionValidationContext](#pluginproblemsubmissionvalidationcontext)
 - [PluginProblemTypeDefinition](#pluginproblemtypedefinition)
 - [PluginProblemValidationContext](#pluginproblemvalidationcontext)
+- [PluginSavedProblemSnapshot](#pluginsavedproblemsnapshot)
+- [PluginSelectedProblemEditorProps](#pluginselectedproblemeditorprops)
+- [PluginSelectedProblemInput](#pluginselectedprobleminput)
+- [PluginSelectedProblemMountContext](#pluginselectedproblemmountcontext)
+- [PluginSelectedProblemProcessingContext](#pluginselectedproblemprocessingcontext)
+- [PluginSelectedProblemRenderer](#pluginselectedproblemrenderer)
+- [PluginSelectedProblemSnapshot](#pluginselectedproblemsnapshot)
+- [PluginSelectedProblemSubmissionValidationContext](#pluginselectedproblemsubmissionvalidationcontext)
+- [PluginSelectedProblemTypeDefinition](#pluginselectedproblemtypedefinition)
+- [PluginSelectedProblemValidationContext](#pluginselectedproblemvalidationcontext)
+
+## Immutable
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+type Immutable<T> = T extends object ? {
+    readonly [K in keyof T]: Immutable<T[K]>;
+} : T;
+```
 
 ## NativePluginProblemDefinition
 
@@ -76,6 +102,289 @@ processSubmission?: (context: PluginProblemProcessingContext<any, any>) => JsonV
 | `context` | `PluginProblemProcessingContext<any, any>` |
 
 **Returns:** `JsonValue \| Promise<JsonValue>`.
+
+## PluginConcludeBinding
+
+Public SDK type, exported as `PluginConcludeBinding`. Import with `import type`; the SDK has no runtime exports.
+
+Frozen compatible conclusion capability; the tool name is a contract field, not a lifecycle marker.
+
+```ts
+export interface PluginConcludeBinding {
+    typeId: string;
+    contractVersion: number;
+    toolName: string;
+    conclusionSchema: TSchema;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [typeId](#pluginconcludebinding-typeid)
+- [contractVersion](#pluginconcludebinding-contractversion)
+- [toolName](#pluginconcludebinding-toolname)
+- [conclusionSchema](#pluginconcludebinding-conclusionschema)
+
+### PluginConcludeBinding typeId
+
+```ts
+typeId: string;
+```
+
+### PluginConcludeBinding contractVersion
+
+```ts
+contractVersion: number;
+```
+
+### PluginConcludeBinding toolName
+
+```ts
+toolName: string;
+```
+
+### PluginConcludeBinding conclusionSchema
+
+```ts
+conclusionSchema: TSchema;
+```
+
+## PluginConcludedProblemData
+
+Public SDK type, exported as `PluginConcludedProblemData`. Import with `import type`; the SDK has no runtime exports.
+
+Detached, read-only canonical data; runtime presentation never enters storage.
+
+```ts
+export interface PluginConcludedProblemData<P = JsonValue, C = JsonValue> {
+    readonly chatId: string;
+    readonly problemId: string;
+    readonly problem: Immutable<{
+        typeId: string;
+        contractVersion: number;
+        occurrence: PluginQuestionOccurrence;
+        input: PluginSelectedProblemInput<P>;
+    }>;
+    readonly conclusion: Immutable<{
+        typeId: string;
+        contractVersion: number;
+        occurrence: PluginQuestionOccurrence;
+        input: PluginConcludeInput<C>;
+    }>;
+}
+```
+
+**Related types:** [Immutable](plugin-problems.md#immutable), [JsonValue](plugin-questions.md#jsonvalue), [PluginConcludeInput](plugin-problems.md#pluginconcludeinput), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [chatId](#pluginconcludedproblemdata-chatid)
+- [problemId](#pluginconcludedproblemdata-problemid)
+- [problem](#pluginconcludedproblemdata-problem)
+- [conclusion](#pluginconcludedproblemdata-conclusion)
+
+### PluginConcludedProblemData chatId
+
+```ts
+readonly chatId: string;
+```
+
+### PluginConcludedProblemData problemId
+
+```ts
+readonly problemId: string;
+```
+
+### PluginConcludedProblemData problem
+
+```ts
+readonly problem: Immutable<{
+    typeId: string;
+    contractVersion: number;
+    occurrence: PluginQuestionOccurrence;
+    input: PluginSelectedProblemInput<P>;
+}>;
+```
+
+### PluginConcludedProblemData conclusion
+
+```ts
+readonly conclusion: Immutable<{
+    typeId: string;
+    contractVersion: number;
+    occurrence: PluginQuestionOccurrence;
+    input: PluginConcludeInput<C>;
+}>;
+```
+
+## PluginConcludeInput
+
+Public SDK type, exported as `PluginConcludeInput`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginConcludeInput<C = JsonValue> {
+    statement: string;
+    payload: C;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [statement](#pluginconcludeinput-statement)
+- [payload](#pluginconcludeinput-payload)
+
+### PluginConcludeInput statement
+
+```ts
+statement: string;
+```
+
+### PluginConcludeInput payload
+
+```ts
+payload: C;
+```
+
+## PluginConcludeRenderer
+
+Public SDK type, exported as `PluginConcludeRenderer`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginConcludeRenderer<P = JsonValue, C = JsonValue> {
+    id: string;
+    supportedContractVersions: number[];
+    formatConclusionBadge?(input: Immutable<PluginConcludeInput<C>>): PluginBadgeProps | undefined;
+    mountConcluded?(container: HTMLElement, context: PluginConcludedProblemData<P, C> & {
+        readonly signal: AbortSignal;
+        readonly headerContainer?: HTMLElement;
+    }): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [Immutable](plugin-problems.md#immutable), [JsonValue](plugin-questions.md#jsonvalue), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginConcludedProblemData](plugin-problems.md#pluginconcludedproblemdata), [PluginConcludeInput](plugin-problems.md#pluginconcludeinput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginconcluderenderer-id)
+- [supportedContractVersions](#pluginconcluderenderer-supportedcontractversions)
+- [formatConclusionBadge](#pluginconcluderenderer-formatconclusionbadge)
+- [mountConcluded](#pluginconcluderenderer-mountconcluded)
+
+### PluginConcludeRenderer id
+
+```ts
+id: string;
+```
+
+### PluginConcludeRenderer supportedContractVersions
+
+```ts
+supportedContractVersions: number[];
+```
+
+### PluginConcludeRenderer formatConclusionBadge
+
+The accepted conclusion input only, detached and deeply read-only.
+
+```ts
+formatConclusionBadge?(input: Immutable<PluginConcludeInput<C>>): PluginBadgeProps | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `input` | `Immutable<PluginConcludeInput<C>>` |
+
+**Returns:** `PluginBadgeProps \| undefined`.
+
+### PluginConcludeRenderer mountConcluded
+
+```ts
+mountConcluded?(container: HTMLElement, context: PluginConcludedProblemData<P, C> & {
+    readonly signal: AbortSignal;
+    readonly headerContainer?: HTMLElement;
+}): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginConcludedProblemData<P, C> & {         readonly signal: AbortSignal;         readonly headerContainer?: HTMLElement;     }` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginConcludeTypeDefinition
+
+Public SDK type, exported as `PluginConcludeTypeDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginConcludeTypeDefinition<C extends TSchema = TSchema> {
+    id: string;
+    label: string;
+    contractVersion: number;
+    tool: {
+        toolName: string;
+        description: string;
+    };
+    conclusionSchema: C;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#pluginconcludetypedefinition-id)
+- [label](#pluginconcludetypedefinition-label)
+- [contractVersion](#pluginconcludetypedefinition-contractversion)
+- [tool](#pluginconcludetypedefinition-tool)
+- [tool.toolName](#pluginconcludetypedefinition-tooltoolname)
+- [tool.description](#pluginconcludetypedefinition-tooldescription)
+- [conclusionSchema](#pluginconcludetypedefinition-conclusionschema)
+
+### PluginConcludeTypeDefinition id
+
+```ts
+id: string;
+```
+
+### PluginConcludeTypeDefinition label
+
+```ts
+label: string;
+```
+
+### PluginConcludeTypeDefinition contractVersion
+
+```ts
+contractVersion: number;
+```
+
+### PluginConcludeTypeDefinition tool
+
+```ts
+tool: {
+    toolName: string;
+    description: string;
+};
+```
+
+### PluginConcludeTypeDefinition tool.toolName
+
+```ts
+toolName: string;
+```
+
+### PluginConcludeTypeDefinition tool.description
+
+```ts
+description: string;
+```
+
+### PluginConcludeTypeDefinition conclusionSchema
+
+```ts
+conclusionSchema: C;
+```
 
 ## PluginProblemEditorHandle
 
@@ -379,6 +688,7 @@ Public SDK type, exported as `PluginProblemRenderer`. Import with `import type`;
 
 ```ts
 export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {
+    availability?: never;
     id: string;
     supportedContractVersions: number[];
     mountSubmissionEditor(container: HTMLElement, context: PluginProblemEditorProps<Q>): PluginProblemEditorHandle | Promise<PluginProblemEditorHandle>;
@@ -396,11 +706,18 @@ export interface PluginProblemRenderer<Q = JsonValue, S = JsonValue> {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [availability](#pluginproblemrenderer-availability)
 - [id](#pluginproblemrenderer-id)
 - [supportedContractVersions](#pluginproblemrenderer-supportedcontractversions)
 - [mountSubmissionEditor](#pluginproblemrenderer-mountsubmissioneditor)
 - [formatProcessingBadge](#pluginproblemrenderer-formatprocessingbadge)
 - [mountSubmitted](#pluginproblemrenderer-mountsubmitted)
+
+### PluginProblemRenderer availability
+
+```ts
+availability?: never;
+```
 
 ### PluginProblemRenderer id
 
@@ -731,6 +1048,7 @@ Public SDK type, exported as `PluginProblemTypeDefinition`. Import with `import 
 
 ```ts
 export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S extends TSchema = TSchema> {
+    availability?: never;
     id: string;
     label: string;
     contractVersion: number;
@@ -751,6 +1069,7 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [availability](#pluginproblemtypedefinition-availability)
 - [id](#pluginproblemtypedefinition-id)
 - [label](#pluginproblemtypedefinition-label)
 - [contractVersion](#pluginproblemtypedefinition-contractversion)
@@ -763,6 +1082,12 @@ export interface PluginProblemTypeDefinition<Q extends TSchema = TSchema, S exte
 - [validateProblem](#pluginproblemtypedefinition-validateproblem)
 - [validateSubmission](#pluginproblemtypedefinition-validatesubmission)
 - [processSubmission](#pluginproblemtypedefinition-processsubmission)
+
+### PluginProblemTypeDefinition availability
+
+```ts
+availability?: never;
+```
 
 ### PluginProblemTypeDefinition id
 
@@ -893,4 +1218,360 @@ readonly contractVersion: number;
 
 ```ts
 readonly input: PluginProblemInput<Q>;
+```
+
+## PluginSavedProblemSnapshot
+
+Public SDK type, exported as `PluginSavedProblemSnapshot`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginSavedProblemSnapshot = PluginProblemSnapshot | PluginSelectedProblemSnapshot;
+```
+
+**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginSelectedProblemSnapshot](plugin-problems.md#pluginselectedproblemsnapshot).
+
+## PluginSelectedProblemEditorProps
+
+Public SDK type, exported as `PluginSelectedProblemEditorProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemEditorProps<Q = JsonValue> extends Omit<PluginProblemEditorProps<Q>, "input"> {
+    readonly input: PluginSelectedProblemInput<Q>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops), [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [input](#pluginselectedproblemeditorprops-input)
+
+### PluginSelectedProblemEditorProps input
+
+```ts
+readonly input: PluginSelectedProblemInput<Q>;
+```
+
+## PluginSelectedProblemInput
+
+Public SDK type, exported as `PluginSelectedProblemInput`. Import with `import type`; the SDK has no runtime exports.
+
+Minimal selected pose: public text and plugin data; target depends on the record.
+
+```ts
+export interface PluginSelectedProblemInput<Q = JsonValue> {
+    statement: string;
+    payload: Q;
+    target?: string[];
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [statement](#pluginselectedprobleminput-statement)
+- [payload](#pluginselectedprobleminput-payload)
+- [target](#pluginselectedprobleminput-target)
+
+### PluginSelectedProblemInput statement
+
+```ts
+statement: string;
+```
+
+### PluginSelectedProblemInput payload
+
+```ts
+payload: Q;
+```
+
+### PluginSelectedProblemInput target
+
+```ts
+target?: string[];
+```
+
+## PluginSelectedProblemMountContext
+
+Public SDK type, exported as `PluginSelectedProblemMountContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemMountContext<Q = JsonValue> extends Omit<PluginProblemMountContext<Q>, "input"> {
+    readonly input: PluginSelectedProblemInput<Q>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemMountContext](plugin-problems.md#pluginproblemmountcontext), [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [input](#pluginselectedproblemmountcontext-input)
+
+### PluginSelectedProblemMountContext input
+
+```ts
+readonly input: PluginSelectedProblemInput<Q>;
+```
+
+## PluginSelectedProblemProcessingContext
+
+Public SDK type, exported as `PluginSelectedProblemProcessingContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemProcessingContext<Q = JsonValue, S = JsonValue> extends PluginSelectedProblemSubmissionValidationContext<Q, S> {
+    readonly thinking: string;
+    readonly images?: PluginProblemSubmissionImages;
+    readonly signal: AbortSignal;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemSubmissionImages](plugin-submissions.md#pluginproblemsubmissionimages), [PluginSelectedProblemSubmissionValidationContext](plugin-problems.md#pluginselectedproblemsubmissionvalidationcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [thinking](#pluginselectedproblemprocessingcontext-thinking)
+- [images](#pluginselectedproblemprocessingcontext-images)
+- [signal](#pluginselectedproblemprocessingcontext-signal)
+
+### PluginSelectedProblemProcessingContext thinking
+
+```ts
+readonly thinking: string;
+```
+
+### PluginSelectedProblemProcessingContext images
+
+```ts
+readonly images?: PluginProblemSubmissionImages;
+```
+
+### PluginSelectedProblemProcessingContext signal
+
+```ts
+readonly signal: AbortSignal;
+```
+
+## PluginSelectedProblemRenderer
+
+Public SDK type, exported as `PluginSelectedProblemRenderer`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemRenderer<Q = JsonValue, S = JsonValue> extends Omit<PluginProblemRenderer<Q, S>, "availability" | "mountSubmissionEditor" | "mountSubmitted"> {
+    availability: "selected";
+    mountSubmissionEditor(container: HTMLElement, context: PluginSelectedProblemEditorProps<Q>): PluginProblemEditorHandle | Promise<PluginProblemEditorHandle>;
+    mountSubmitted?(container: HTMLElement, context: PluginSelectedProblemMountContext<Q> & {
+        readonly submission: S;
+        readonly processing?: PluginProblemProcessingOutcome;
+        readonly headerContainer?: HTMLElement;
+        readonly footerContainer?: HTMLElement;
+    }): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginCleanup](plugins.md#plugincleanup), [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle), [PluginProblemProcessingOutcome](plugin-problems.md#pluginproblemprocessingoutcome), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginSelectedProblemEditorProps](plugin-problems.md#pluginselectedproblemeditorprops), [PluginSelectedProblemMountContext](plugin-problems.md#pluginselectedproblemmountcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [availability](#pluginselectedproblemrenderer-availability)
+- [mountSubmissionEditor](#pluginselectedproblemrenderer-mountsubmissioneditor)
+- [mountSubmitted](#pluginselectedproblemrenderer-mountsubmitted)
+
+### PluginSelectedProblemRenderer availability
+
+```ts
+availability: "selected";
+```
+
+### PluginSelectedProblemRenderer mountSubmissionEditor
+
+```ts
+mountSubmissionEditor(container: HTMLElement, context: PluginSelectedProblemEditorProps<Q>): PluginProblemEditorHandle | Promise<PluginProblemEditorHandle>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginSelectedProblemEditorProps<Q>` |
+
+**Returns:** `PluginProblemEditorHandle \| Promise<PluginProblemEditorHandle>`.
+
+### PluginSelectedProblemRenderer mountSubmitted
+
+```ts
+mountSubmitted?(container: HTMLElement, context: PluginSelectedProblemMountContext<Q> & {
+    readonly submission: S;
+    readonly processing?: PluginProblemProcessingOutcome;
+    readonly headerContainer?: HTMLElement;
+    readonly footerContainer?: HTMLElement;
+}): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginSelectedProblemMountContext<Q> & {         readonly submission: S;         readonly processing?: PluginProblemProcessingOutcome;         readonly headerContainer?: HTMLElement;         readonly footerContainer?: HTMLElement;     }` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## PluginSelectedProblemSnapshot
+
+Public SDK type, exported as `PluginSelectedProblemSnapshot`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemSnapshot extends Omit<PluginProblemSnapshot, "protocolVersion" | "input"> {
+    protocolVersion: 2;
+    input: PluginSelectedProblemInput;
+    conclude: PluginConcludeBinding;
+}
+```
+
+**Related types:** [PluginConcludeBinding](plugin-problems.md#pluginconcludebinding), [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [protocolVersion](#pluginselectedproblemsnapshot-protocolversion)
+- [input](#pluginselectedproblemsnapshot-input)
+- [conclude](#pluginselectedproblemsnapshot-conclude)
+
+### PluginSelectedProblemSnapshot protocolVersion
+
+```ts
+protocolVersion: 2;
+```
+
+### PluginSelectedProblemSnapshot input
+
+```ts
+input: PluginSelectedProblemInput;
+```
+
+### PluginSelectedProblemSnapshot conclude
+
+```ts
+conclude: PluginConcludeBinding;
+```
+
+## PluginSelectedProblemSubmissionValidationContext
+
+Public SDK type, exported as `PluginSelectedProblemSubmissionValidationContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemSubmissionValidationContext<Q = JsonValue, S = JsonValue> extends PluginSelectedProblemValidationContext<Q> {
+    readonly problemId: string;
+    readonly submission: S;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginSelectedProblemValidationContext](plugin-problems.md#pluginselectedproblemvalidationcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [problemId](#pluginselectedproblemsubmissionvalidationcontext-problemid)
+- [submission](#pluginselectedproblemsubmissionvalidationcontext-submission)
+
+### PluginSelectedProblemSubmissionValidationContext problemId
+
+```ts
+readonly problemId: string;
+```
+
+### PluginSelectedProblemSubmissionValidationContext submission
+
+```ts
+readonly submission: S;
+```
+
+## PluginSelectedProblemTypeDefinition
+
+Public SDK type, exported as `PluginSelectedProblemTypeDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemTypeDefinition<Q extends TSchema = TSchema, S extends TSchema = TSchema> extends Omit<PluginProblemTypeDefinition<Q, S>, "availability" | "validateProblem" | "validateSubmission" | "processSubmission"> {
+    availability: "selected";
+    sessionKinds?: never;
+    validateProblem?: (context: PluginSelectedProblemValidationContext<Static<Q>>) => undefined | string[];
+    validateSubmission?: (context: PluginSelectedProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
+    processSubmission?: (context: PluginSelectedProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition), [PluginSelectedProblemProcessingContext](plugin-problems.md#pluginselectedproblemprocessingcontext), [PluginSelectedProblemSubmissionValidationContext](plugin-problems.md#pluginselectedproblemsubmissionvalidationcontext), [PluginSelectedProblemValidationContext](plugin-problems.md#pluginselectedproblemvalidationcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [availability](#pluginselectedproblemtypedefinition-availability)
+- [sessionKinds](#pluginselectedproblemtypedefinition-sessionkinds)
+- [validateProblem](#pluginselectedproblemtypedefinition-validateproblem)
+- [validateSubmission](#pluginselectedproblemtypedefinition-validatesubmission)
+- [processSubmission](#pluginselectedproblemtypedefinition-processsubmission)
+
+### PluginSelectedProblemTypeDefinition availability
+
+```ts
+availability: "selected";
+```
+
+### PluginSelectedProblemTypeDefinition sessionKinds
+
+```ts
+sessionKinds?: never;
+```
+
+### PluginSelectedProblemTypeDefinition validateProblem
+
+```ts
+validateProblem?: (context: PluginSelectedProblemValidationContext<Static<Q>>) => undefined | string[];
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginSelectedProblemValidationContext<Static<Q>>` |
+
+**Returns:** `undefined \| string[]`.
+
+### PluginSelectedProblemTypeDefinition validateSubmission
+
+```ts
+validateSubmission?: (context: PluginSelectedProblemSubmissionValidationContext<Static<Q>, Static<S>>) => undefined | string[];
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginSelectedProblemSubmissionValidationContext<Static<Q>, Static<S>>` |
+
+**Returns:** `undefined \| string[]`.
+
+### PluginSelectedProblemTypeDefinition processSubmission
+
+```ts
+processSubmission?: (context: PluginSelectedProblemProcessingContext<Static<Q>, Static<S>>) => JsonValue | Promise<JsonValue>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginSelectedProblemProcessingContext<Static<Q>, Static<S>>` |
+
+**Returns:** `JsonValue \| Promise<JsonValue>`.
+
+## PluginSelectedProblemValidationContext
+
+Public SDK type, exported as `PluginSelectedProblemValidationContext`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedProblemValidationContext<Q = JsonValue> extends Omit<PluginProblemValidationContext<Q>, "input"> {
+    readonly input: PluginSelectedProblemInput<Q>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext), [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [input](#pluginselectedproblemvalidationcontext-input)
+
+### PluginSelectedProblemValidationContext input
+
+```ts
+readonly input: PluginSelectedProblemInput<Q>;
 ```

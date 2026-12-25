@@ -6,7 +6,7 @@ import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
-import { usePluginShortcutPage } from "../components/plugin-shortcuts.tsx";
+import { pluginShortcutScopeLabel, usePluginShortcutPage } from "../components/plugin-shortcuts.tsx";
 import { createPluginSessionActionContext, kbdEventForAction, loadOverrides, saveOverrides, type PluginActionContext, type PluginFrontendContext } from "../src/core/index.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 (globalThis as Record<string, unknown>).React = React;
@@ -41,6 +41,13 @@ async function domFixture(settings = false) {
 	};
 	return { ...f, calls, controller, key, disable: () => { enabled = false; }, unregister: () => actionOff(), async finish() { lifetime.abort(); await f.close(); } };
 }
+
+test("keyboard shortcut scope labels distinguish teaching, practice and free sessions", () => {
+	const candidate = { id: "plugin:fixture:draw", pluginId: "fixture", actionId: "draw", pluginName: "Fixture", name: "Draw" } as const;
+	for (const [kind, label] of [["teaching", "Teaching"], ["practice", "Practice"], ["free", "Free"]] as const) {
+		assert.equal(pluginShortcutScopeLabel({ ...candidate, shortcut: { scope: { sessions: [kind] } } }), label);
+	}
+});
 
 test("keyboard invokes the registered action with a truthful current-page context and claims the event", async () => {
 	const f = await domFixture();
@@ -152,7 +159,7 @@ test("session keyboard invocation captures a fresh immutable whole-view snapshot
 	const f = await domFixture(); let draft = "first";
 	const target = Object.freeze({}) as Extract<PluginActionContext, { surface: "session" }>["surfaceTarget"];
 	try {
-		const off = f.owner.manager.registerShortcutPage("/plugins/fixture/overview", () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "fixture", kind: "teaching", surfaceTarget: target }, () => ({ sessionId: "fixture", kind: "teaching", title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: draft }, input: { type: "unavailable", expanded: false, revealed: false } })));
+		const off = f.owner.manager.registerShortcutPage("/plugins/fixture/overview", () => createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "fixture", kind: "teaching", sessionKindId: "teach", surfaceTarget: target }, () => ({ sessionId: "fixture", kind: "teaching", sessionKindId: "teach", title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: draft }, input: { type: "unavailable", expanded: false, revealed: false } })));
 		// App-wide eligibility still receives the actual current session, not an app placeholder.
 		await act(async () => saveOverrides({ "plugin:fixture:library": "mod+shift+l" }));
 		const plugin = f.owner.manager.getSnapshot().plugins[0]!;

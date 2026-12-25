@@ -39,7 +39,7 @@ export function usePageSurfaceBoundary({ active, viewKey, bodyRef, frameRef, pan
 			if (key[0] === "draft") return { ...base, surface: "draft", kind: key[1] };
 			if (key[0] === "plugin-view") return { ...base, surface: "plugin-view", pluginId: key[1], viewId: key[2] };
 			const session = latest.current.readSessionPanel?.();
-			if (session?.surfaceTarget === boundary.target && session.sessionId === key[1]) return { ...base, surface: "session", sessionId: session.sessionId, kind: session.kind, view: session.view };
+			if (session?.surfaceTarget === boundary.target && session.sessionId === key[1]) return { ...base, surface: "session", sessionId: session.sessionId, kind: session.kind, sessionKindId: session.sessionKindId, view: session.view };
 		};
 		setCurrent({ viewKey, target: boundary.target });
 		return () => lifetime.abort();
