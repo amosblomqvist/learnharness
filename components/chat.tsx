@@ -34,6 +34,7 @@ import {
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PathText } from "@/components/file-path-chip";
+import { rtlDir } from "@/components/text-direction";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
 import { AnsweredCard } from "@/components/answered-card";
@@ -2104,7 +2105,7 @@ export function Chat({
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
 			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
-			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
+			<div dir={rtlDir(learnerText)} className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
 				<PathText text={learnerText} />
 			</div>
 			<SubmittedImages images={learnerImages.map(part => ({ type: "image" as const, data: part.data as string, mimeType: part.mimeType as string }))} />
@@ -2186,6 +2187,7 @@ export function Chat({
 							<input
 								ref={titleInputRef}
 								value={titleDraft}
+								dir={rtlDir(titleDraft)}
 								onChange={(e) => setTitleDraft(e.target.value)}
 								onKeyDown={(e) => {
 									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
@@ -2224,8 +2226,9 @@ export function Chat({
 								setTitleDraft(titleText);
 								setRenaming(true);
 							}}
+							dir={rtlDir(titleText)}
 							data-plugin-chrome-title
-							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-left font-title text-3xl tracking-tight transition-colors hover:bg-accent"
+							className="lh-no-drag -mx-1.5 min-w-4 shrink cursor-text truncate rounded-md px-1.5 text-start font-title text-3xl tracking-tight transition-colors hover:bg-accent"
 						>
 							{titleText}
 							</button>

@@ -45,6 +45,7 @@ import {
 	type Phase3,
 } from "@/src/core";
 import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
+import { rtlDir } from "@/components/text-direction";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
@@ -879,7 +880,13 @@ function QuestionDockForm({
 	);
 	const optionList = qd.mode === "text" ? null : (
 		<div ref={optionsRef} data-question-options="">
-			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
+			<div
+				// One direction for the whole list, from the question and its
+				// options: a Persian question's rows all read right-to-left.
+				dir={rtlDir([qd.question, ...qd.options.map((o) => `${o.label} ${o.description ?? ""}`)].join(" "))}
+				className={QC_OPTION_LIST}
+				role={qd.mode === "multi-select" ? "group" : "radiogroup"}
+			>
 				{qd.options.map((opt, i) => {
 					const isSel = sel.selected.has(i);
 					const letter = displayedOptionLetter(qd.optionOrder, i + 1);
@@ -920,7 +927,7 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>I don't know</span>
+						<span className="font-ui">I don't know</span>
 					</button>
 				)}
 

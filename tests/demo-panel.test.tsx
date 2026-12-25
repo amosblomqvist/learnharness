@@ -48,6 +48,19 @@ const close = (title: string) => `[aria-label="Close ${title}"]`;
 const panelIframe = '[data-right-panel] [data-testid="demo-iframe"]';
 const inlineIframe = '[data-testid="transcript"] [data-testid="demo-iframe"]';
 
+it("keeps a mixed Persian demo title RTL in the transcript and its panel tab", async () => {
+	const title = "React چگونه کار می‌کند؟";
+	const demo = buildSubagentSteer({ id: "mixed", kind: "demo", toolCallId: "demo" }, { title, html, tested: true });
+	const model = new SessionModel({ chatId: "first", initialMessages: [demo] });
+	const fixture = await mountPluginChrome({ activate() {} }, <Session model={model} />);
+	try {
+		const preview = fixture.document.querySelector<HTMLElement>(open(title))!;
+		assert.equal(preview.querySelector('[dir="rtl"]')?.textContent, title);
+		await fixture.click(preview);
+		assert.equal(fixture.document.querySelector('[data-right-panel-tab] [dir="rtl"]')?.textContent, title);
+	} finally { model.stop(); await fixture.close(); }
+});
+
 it("opens demos lazily in separate tabs and moves the same iframe to and from the transcript", async () => {
 	const fixture = await mountPluginChrome({ activate() {} }, <Session count={1} />);
 	try {

@@ -73,6 +73,13 @@ describe("chat server render (React development build)", () => {
 		assert.match(renderChat([]), /Dev render/);
 	});
 
+	it("sets direction only on the learner's text in the transcript", () => {
+		const html = renderChat([{ id: "mixed", role: "user", timestamp: 1, content: "React یک کتابخانه است." }]);
+		const row = parseHTML(html).document.querySelector('[data-testid="user-message"]');
+		assert.equal(row?.getAttribute("dir"), null);
+		assert.equal(row?.querySelector("[data-transcript-entry-text]")?.getAttribute("dir"), "rtl");
+	});
+
 	it("shows the specific Antigravity tool refusal on the ordinary retry card", () => {
 		const request: LhMessage = { id: "file-question", role: "user", timestamp: 1, content: "Can you read this file?" };
 		const failed = { ...assistant("tool-refusal", [], "error"), provider: "antigravity", errorMessage: ANTIGRAVITY_TOOL_REQUEST_UNANSWERED };

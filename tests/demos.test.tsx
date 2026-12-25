@@ -1116,6 +1116,8 @@ describe("tool + renderer registry wiring", () => {
 			["Tool input", JSON.stringify(part.input, null, 2)],
 			["Tool output", part.output],
 		]);
+		assert.deepEqual(Array.from(regions, node => node.querySelector("pre")?.classList.contains("[unicode-bidi:plaintext]")), [false, true],
+			"JSON input stays LTR; output follows each line's direction");
 		assert.doesNotMatch(details.textContent ?? "", /\b(?:Input|Output)\b/, "ordinary payloads don't show redundant visual labels");
 	});
 
@@ -1143,6 +1145,7 @@ describe("tool + renderer registry wiring", () => {
 		assert.match(errHtml, /Error/);
 		assert.match(errHtml, /ENOENT/);
 		assert.match(errHtml, /text-error/);
+		assert.ok(parseHTML(errHtml).document.querySelector('[aria-label="Tool error"] pre')?.classList.contains("[unicode-bidi:plaintext]"));
 	});
 
 	it("the tool-call card: find/grep headline the pattern, ls defaults to ~", () => {

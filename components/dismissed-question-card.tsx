@@ -6,6 +6,7 @@ import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclo
 import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { questionCardLabel } from "@/components/question-dock";
+import { rtlDir } from "@/components/text-direction";
 import {
 	displayedOptionLetter, normalizeOptions, parseAskInput, parseExplainInput, parseQuizInput, questionDisplayOptions,
 	type QuestionAnswerData,
@@ -30,7 +31,7 @@ export function DismissedQuestionCard({ label, question, details, options, expla
 			</TranscriptSummary>
 			<div className="px-4 pb-4 [&>*:last-child]:mb-0">
 				<QuestionTranscriptPrompt question={typeof question === "string" && question.trim() ? question : "Question text unavailable."} details={details} />
-				{!!options?.length && <div className={ANSWERED_OPTION_LIST}>
+				{!!options?.length && <div dir={rtlDir([question, ...options.map(o => `${o.label} ${o.description ?? ""}`)].join(" "))} className={ANSWERED_OPTION_LIST}>
 					{options.map(({ label, description, letter }, i) => <AnsweredOptionRow key={i} selected={false} letter={letter}>
 						<ToolContentResponse>{label}</ToolContentResponse>
 						{description && <ToolContentResponse className="lh-prose block text-xs text-muted-foreground">{description}</ToolContentResponse>}

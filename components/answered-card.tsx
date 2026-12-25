@@ -9,6 +9,7 @@ import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
 import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
+import { rtlDir } from "@/components/text-direction";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
 import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
@@ -178,7 +179,12 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 			<div className={columns ? "flex min-w-0 flex-col justify-center" : "contents"}>
 
 			{((answer.options?.length ?? 0) > 0 || answer.other) && (
-				<div ref={optionsRef} className={ANSWERED_OPTION_LIST}>
+				<div
+					ref={optionsRef}
+					// One direction for the whole list, as in the pending dock.
+					dir={rtlDir([answer.questionText, ...(answer.options ?? []).map((o) => o.label), ...descByIndex.values()].join(" "))}
+					className={ANSWERED_OPTION_LIST}
+				>
 					{answer.options?.map((opt) => {
 						const sel = selectedIdx.has(opt.index);
 						const key = isQuiz && correctIdx.has(opt.index);
@@ -205,14 +211,14 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span>“<PathText text={answer.other} />”</span>
+							<span dir={rtlDir(answer.other)}>“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
 			)}
 
 			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
-				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				{answer.text && <div dir={rtlDir(answer.text)} className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
 				<SubmittedImages images={answer.images?.answer} />
 			</>}
 

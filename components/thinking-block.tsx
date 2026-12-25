@@ -8,6 +8,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ComponentProps } from "react";
 import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
+import { rtlDir } from "@/components/text-direction";
 import type { TranscriptEntry } from "./transcript-flow";
 
 /** Saved before the question was opened, so this is a learner entry in its
@@ -32,7 +33,7 @@ export function LearnerAnswer({ text, images }: { text?: string; images?: readon
 	return (
 		<LearnerRail data-testid="your-answer" className="mt-2">
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
-			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
+			{text && <div dir={rtlDir(text)} className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
 			<SubmittedImages images={images} />
 		</LearnerRail>
 	);
@@ -117,7 +118,7 @@ export function ThinkingBlock({
 				<TranscriptChevron />
 			</button>
 			{open && (
-				<div>{text && <span className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
+				<div>{text && <span dir={rtlDir(text)} className="lh-prose mt-1.5 block whitespace-pre-wrap text-[15px] italic text-foreground/50"><PathText text={text} /></span>}<SubmittedImages images={images} /></div>
 			)}
 		</LearnerRail>
 	);

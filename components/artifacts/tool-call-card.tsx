@@ -147,6 +147,6 @@ function ToolPayload({ kind, children }: { kind: "Input" | "Output" | "Error"; c
 		aria-keyshortcuts="ArrowLeft ArrowRight"
 		areaClassName={`lh-tool-payload min-w-0 flex-none overflow-hidden ${kind === "Input" ? "max-h-32" : "max-h-64"}`}
 		className={`select-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${kind === "Error" ? "text-error" : "text-(--lh-transcript-quiet)"}`}>
-		<pre className="whitespace-pre-wrap wrap-anywhere p-1.5 font-mono text-[11px] leading-relaxed">{children}</pre>
+		<pre className={`whitespace-pre-wrap wrap-anywhere p-1.5 font-mono text-[11px] leading-relaxed ${kind === "Input" ? "" : "[unicode-bidi:plaintext]"}`}>{children}</pre>
 	</OverlayScrollArea>;
 }

@@ -8,6 +8,7 @@ import { InvertDiscIcon } from "@/components/artifacts/invert-disc";
 import { ChatActionsContext } from "@/components/chat";
 import { downloadFile, slugFilename } from "@/components/artifacts/download";
 import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
+import { rtlDir } from "@/components/text-direction";
 import { createDockablePageWidget, PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "@/components/dockable-page-widget";
 import { isInteractionElementVisible } from "@/components/interaction-layers";
 import { findSurfaceBoundary } from "@/components/plugin-surface-targets";
@@ -244,7 +245,7 @@ function DemoHeading({ title, children }: { title: string; children: ReactNode }
 	return <span className="flex w-full min-w-0 items-center justify-between gap-3">
 		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Interactive demo</span>
 		<span className="flex min-w-0 items-center gap-2">
-			<span className="min-w-0 truncate text-right text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
+			<span dir={rtlDir(title)} className="min-w-0 truncate text-right text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
 			{children}
 		</span>
 	</span>;

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { MenuShell } from "./menu-shell";
 import { useInteractionLayers } from "./interaction-layers";
 import { rootRem } from "./question-layout";
+import { rtlDir } from "./text-direction";
 import { fitRightPanelTabs, NATIVE_SIDE_PANEL, type RightPanelEntry, type RightPanelState } from "./right-panel-state";
 
 const labelForClose = (entry: RightPanelEntry) => entry.id === NATIVE_SIDE_PANEL ? "Close side conversation" : `Close ${entry.title}`;
@@ -77,7 +78,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 		{/* Off-flow text probes include the optional X allowance; hover does
 		    not alter any measurement or a tab's allocated outer width. */}
 		<div ref={probes} aria-hidden="true" className="pointer-events-none invisible fixed left-0 top-0 flex w-max">
-			{entries.map(entry => <span key={entry.id} className="whitespace-nowrap px-2 pr-8 text-xs">{entry.title}</span>)}
+			{entries.map(entry => <span key={entry.id} dir={rtlDir(entry.title)} className="whitespace-nowrap px-2 pr-8 text-xs">{entry.title}</span>)}
 		</div>
 		<div role="tablist" aria-label="Right panel tabs" className="flex min-w-0 flex-1 items-center gap-1 overflow-clip">
 			{entries.map((entry, index) => {
@@ -85,7 +86,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 				return <div key={entry.id} role="presentation" hidden={!fit.visible.has(entry.id)} data-right-panel-tab-slot={entry.id}
 					className={`group relative h-9 min-w-0 max-w-48 shrink overflow-hidden rounded-md transition-colors ${selected ? "bg-accent/70 text-foreground hover:bg-accent" : "text-muted-foreground hover:bg-accent hover:text-foreground focus-within:bg-accent focus-within:text-foreground"}`}
 					style={{ minWidth: fit.minWidth }}>
-					<span aria-hidden="true" className={`invisible block whitespace-nowrap px-2 text-xs ${reserve ? "pr-8" : ""}`}>{entry.title}</span>
+					<span aria-hidden="true" dir={rtlDir(entry.title)} className={`invisible block whitespace-nowrap px-2 text-xs ${reserve ? "pr-8" : ""}`}>{entry.title}</span>
 					<button id={`${state.region.id}-tab-${entry.id}`} role="tab" aria-selected={selected} aria-controls={entry.root.id}
 						aria-keyshortcuts={entry.focusContent ? "ArrowDown" : undefined} data-right-panel-tab={entry.id} tabIndex={selected ? 0 : -1} type="button" title={entry.title}
 						className={`absolute inset-0 flex min-w-0 items-center rounded-md px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 ${reserve ? "pr-8" : "group-hover:pr-8 group-focus-within:pr-8"}`}
@@ -98,7 +99,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 							const next = event.key === "ArrowLeft" ? (index + count - 1) % count : event.key === "ArrowRight" ? (index + 1) % count : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : -1;
 							if (next < 0) return;
 							event.preventDefault(); event.stopPropagation(); state.select(entries[next]!.id, true);
-						}}><span className="min-w-0 truncate">{entry.title}</span></button>
+						}}><span dir={rtlDir(entry.title)} className="min-w-0 truncate">{entry.title}</span></button>
 					<button type="button" aria-label={labelForClose(entry)} title="Close" data-right-panel-tab-close={entry.id}
 						className={`absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-current transition-[opacity,background-color] hover:bg-muted-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${selected ? "" : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"}`}
 						onClick={entry.close}><X className="size-3.5" aria-hidden="true" /></button>
@@ -113,7 +114,7 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 				<div role="menu" aria-label="More right panel tabs">
 					{entries.filter(entry => !fit.visible.has(entry.id)).map(entry => <button key={entry.id} type="button" role="menuitem" title={entry.title}
 						className="flex w-full min-w-0 items-center rounded-md px-2 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-						onClick={() => { setMenuOpen(false); state.select(entry.id, true); }}><span className="min-w-0 truncate">{entry.title}</span></button>)}
+						onClick={() => { setMenuOpen(false); state.select(entry.id, true); }}><span dir={rtlDir(entry.title)} className="min-w-0 truncate">{entry.title}</span></button>)}
 				</div>
 			</MenuShell>}
 		</>}
