@@ -50,6 +50,7 @@ import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { TopBarRecordingSign } from "@/components/recording-sign";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
@@ -1194,7 +1195,7 @@ export function Chat({
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
 			blocked: !owns && recording.active, error: owns ? recording.error : null, levelRef: recording.levelRef,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
-			finish: () => recording.finishFor(destinationId) };
+			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
 	};
 	const dockActionPrefix = useId();
 	const renderSideAction = (sourceMessageId: string, id?: string) => {
@@ -2261,6 +2262,7 @@ export function Chat({
 							</button>
 						</Hint>
 					)}
+					<TopBarRecordingSign />
 					{/* The extraction ring (owner-locked redesign, 2026-09-24): fills
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
