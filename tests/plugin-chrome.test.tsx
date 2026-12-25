@@ -156,6 +156,13 @@ describe("explicit plugin chrome", () => {
 				for (const name of ["Enter", " ", "ArrowLeft", "1"]) assert.equal(key(control()!, name).defaultPrevented, false);
 			});
 			assert.deepEqual([leafKeys, externalKeys], [4, 0]);
+			const elsewhere = f.document.querySelector<HTMLElement>('[data-plugin-action="fixture/top"]')!;
+			await act(async () => {
+				control()!.addEventListener("keydown", () => elsewhere.focus(), { once: true });
+				key(control()!, "Enter");
+			});
+			assert.equal(f.document.activeElement, elsewhere);
+			assert.equal(externalKeys, 0, "a control that gives up focus on Enter still keeps the key");
 			await act(async () => { key(f.document.querySelector('[data-plugin-action="fixture/top"]')!, "Enter"); });
 			assert.equal(externalKeys, 1, "ordinary action keys keep their existing routing");
 			await f.click(control()!); assert.ok(child());
