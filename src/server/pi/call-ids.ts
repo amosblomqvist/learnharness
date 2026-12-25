@@ -1,4 +1,10 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import {
+	PRACTICE_AMEND_CONCLUDE_TOOL,
+	PRACTICE_CONCLUDE_TOOL,
+	PRACTICE_PROBLEM_TOOL,
+} from "../../core/native-messages.ts";
+import { readPluginProblemSnapshot } from "../../core/plugin-problems.ts";
 
 /**
  * TOOL-CALL ID UNIQUIFICATION (owner-approved fix, 2026-10-04 — the Lacan
@@ -60,6 +66,37 @@ export function collectToolCallIds(messages: readonly unknown[]): string[] {
 	return ids;
 }
 
+interface ConcludeRemap {
+	orig: string;
+	mapped: string;
+}
+
+function isCleanPoseResult(toolName: unknown, details: unknown): boolean {
+	return (
+		toolName === PRACTICE_PROBLEM_TOOL ||
+		readPluginProblemSnapshot((details as { pluginProblem?: unknown } | null | undefined)?.pluginProblem) !== null
+	);
+}
+
+function remapAmendDetails(
+	details: unknown,
+	remap: ConcludeRemap | null,
+): { details: unknown; changed: boolean } {
+	if (
+		remap !== null &&
+		details !== null &&
+		typeof details === "object" &&
+		!Array.isArray(details) &&
+		(details as { targetConcludeCallId?: unknown }).targetConcludeCallId === remap.orig
+	) {
+		return {
+			details: { ...(details as Record<string, unknown>), targetConcludeCallId: remap.mapped },
+			changed: true,
+		};
+	}
+	return { details, changed: false };
+}
+
 export class ToolCallIdUniquifier {
 	private readonly seen = new Set<string>();
 	/** assistant message object → its (origId → uniqueId) table. Weak: the
@@ -70,6 +107,8 @@ export class ToolCallIdUniquifier {
 	 *  tool_execution events (which fire after its message_end but before
 	 *  the next message_start). */
 	private epoch: Map<string, string> | null = null;
+	private lastConcludeRemap: ConcludeRemap | null = null;
+	private stepStartConcludeRemap: ConcludeRemap | null = null;
 
 	constructor(usedIds: Iterable<string>) {
 		for (const id of usedIds) this.seen.add(id);
@@ -136,32 +175,90 @@ export class ToolCallIdUniquifier {
 				// A new assistant message opens a fresh epoch — this is what
 				// keeps a retried id in a LATER message from reusing the
 				// earlier message's mint.
-				if (e.message?.role === "assistant") this.epoch = new Map();
+				if (e.message?.role === "assistant") {
+					this.epoch = new Map();
+					this.stepStartConcludeRemap = this.lastConcludeRemap;
+				}
 				return this.remapEventMessage(event);
 			}
 			case "message_update":
 			case "message_end":
 				return this.remapEventMessage(event);
 			case "tool_execution_start":
-			case "tool_execution_update":
-			case "tool_execution_end": {
+			case "tool_execution_update": {
 				const { toolCallId } = event as { toolCallId: string };
 				const mapped = this.epoch?.get(toolCallId) ?? toolCallId;
 				if (mapped === toolCallId) return event;
 				return { ...(event as object), toolCallId: mapped } as AgentEvent;
 			}
+			case "tool_execution_end": {
+				const e = event as {
+					toolCallId: string;
+					toolName?: unknown;
+					isError?: boolean;
+					result?: { details?: unknown } & Record<string, unknown>;
+				};
+				const { toolCallId } = e;
+				const mapped = this.epoch?.get(toolCallId) ?? toolCallId;
+				let detailsChanged = false;
+				let remappedDetails = e.result?.details;
+				if (!e.isError) {
+					if (e.toolName === PRACTICE_CONCLUDE_TOOL) {
+						this.lastConcludeRemap = mapped !== toolCallId ? { orig: toolCallId, mapped } : null;
+					} else if (isCleanPoseResult(e.toolName, e.result?.details)) {
+						this.lastConcludeRemap = null;
+					} else if (e.toolName === PRACTICE_AMEND_CONCLUDE_TOOL && e.result) {
+						const remapped = remapAmendDetails(e.result.details, this.lastConcludeRemap);
+						remappedDetails = remapped.details;
+						detailsChanged = remapped.changed;
+					}
+				}
+				if (mapped === toolCallId && !detailsChanged) return event;
+				return {
+					...(e as object),
+					toolCallId: mapped,
+					...(detailsChanged && e.result ? { result: { ...e.result, details: remappedDetails } } : {}),
+				} as AgentEvent;
+			}
 			case "turn_end": {
-				const e = event as { message: unknown; toolResults: Array<{ toolCallId?: string }> };
+				const e = event as {
+					message: unknown;
+					toolResults: Array<{ toolCallId?: string; toolName?: unknown; details?: unknown; isError?: boolean }>;
+				};
 				const message = this.remapMessageContent(e.message);
 				const table = this.epoch;
-				const toolResults = table
-					? e.toolResults.map((r) =>
-							typeof r.toolCallId === "string" && table.has(r.toolCallId)
-								? { ...r, toolCallId: table.get(r.toolCallId)! }
-								: r,
-						)
-					: e.toolResults;
-				return { ...(e as object), message, toolResults } as unknown as AgentEvent;
+				let remap = this.stepStartConcludeRemap;
+				let anyChanged = false;
+				const toolResults = e.toolResults.map((r) => {
+					const orig = r.toolCallId;
+					const mapped = (typeof orig === "string" ? table?.get(orig) : undefined) ?? orig;
+					let detailsChanged = false;
+					let remappedDetails = r.details;
+					if (!r.isError) {
+						if (r.toolName === PRACTICE_CONCLUDE_TOOL && typeof orig === "string") {
+							remap = mapped !== orig ? { orig, mapped: mapped as string } : null;
+						} else if (isCleanPoseResult(r.toolName, r.details)) {
+							remap = null;
+						} else if (r.toolName === PRACTICE_AMEND_CONCLUDE_TOOL) {
+							const remapped = remapAmendDetails(r.details, remap);
+							remappedDetails = remapped.details;
+							detailsChanged = remapped.changed;
+						}
+					}
+					if (mapped === orig && !detailsChanged) return r;
+					anyChanged = true;
+					return {
+						...r,
+						...(mapped !== orig ? { toolCallId: mapped } : {}),
+						...(detailsChanged ? { details: remappedDetails } : {}),
+					};
+				});
+				this.lastConcludeRemap = remap;
+				return {
+					...(e as object),
+					message,
+					toolResults: anyChanged ? toolResults : e.toolResults,
+				} as unknown as AgentEvent;
 			}
 			case "agent_end": {
 				const e = event as { messages: unknown[] };
@@ -187,6 +284,7 @@ export class ToolCallIdUniquifier {
 	 *  own structure: results follow their calls). */
 	remapSettled(messages: readonly unknown[]): unknown[] {
 		let scope: Map<string, string> | undefined;
+		let turnConcludeRemap: ConcludeRemap | null = null;
 		return messages.map((m) => {
 			const role = (m as { role?: string }).role;
 			if (role === "assistant") {
@@ -200,11 +298,29 @@ export class ToolCallIdUniquifier {
 				return this.remapMessageContent(m);
 			}
 			if (role === "toolResult") {
-				const orig = (m as { toolCallId?: unknown }).toolCallId;
-				if (scope && typeof orig === "string" && scope.has(orig)) {
-					return { ...(m as object), toolCallId: scope.get(orig)! };
+				if (!scope) return m;
+				const r = m as { toolCallId?: unknown; toolName?: unknown; details?: unknown; isError?: boolean };
+				const orig = r.toolCallId;
+				const mapped = typeof orig === "string" && scope.has(orig) ? scope.get(orig)! : orig;
+				let detailsChanged = false;
+				let remappedDetails = r.details;
+				if (!r.isError) {
+					if (r.toolName === PRACTICE_CONCLUDE_TOOL && typeof orig === "string") {
+						turnConcludeRemap = mapped !== orig ? { orig, mapped: mapped as string } : null;
+					} else if (isCleanPoseResult(r.toolName, r.details)) {
+						turnConcludeRemap = null;
+					} else if (r.toolName === PRACTICE_AMEND_CONCLUDE_TOOL) {
+						const remapped = remapAmendDetails(r.details, turnConcludeRemap);
+						remappedDetails = remapped.details;
+						detailsChanged = remapped.changed;
+					}
 				}
-				return m;
+				if (mapped === orig && !detailsChanged) return m;
+				return {
+					...(m as object),
+					...(mapped !== orig ? { toolCallId: mapped } : {}),
+					...(detailsChanged ? { details: remappedDetails } : {}),
+				};
 			}
 			return m;
 		});

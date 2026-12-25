@@ -2,7 +2,7 @@
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { StatusBadge } from "@/components/ui/status-badge";
-import type { ArtifactPartProps } from "@/src/core";
+import type { ArtifactPartProps, ConcludeAmendment } from "@/src/core";
 
 /**
  * The practice transcript cards (practice sessions, owner design
@@ -101,21 +101,32 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	// below in the quiz-explanation register (small, muted, low-key).
 	// Nothing collapsible. Legacy inputs (pre-slim records) that carry
 	// their own solutionReveal fall back to it.
-	const input = (part.input ?? {}) as { outcome?: string; verdict?: string; solutionReveal?: string };
-	const outcome = typeof input.outcome === "string" ? input.outcome : "";
-	const verdict = typeof input.verdict === "string" ? input.verdict : "";
+	const input = (part.input ?? {}) as {
+		outcome?: unknown;
+		verdict?: string;
+		solutionReveal?: string;
+		rung?: unknown;
+		missClass?: unknown;
+		retest?: unknown;
+	};
+	const originalOutcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
 	const reveal =
 		typeof part.reveal === "string" ? part.reveal : typeof input.solutionReveal === "string" ? input.solutionReveal : "";
 
 	// The dismissal synthesis: no verdict, no reveal — one muted line (the
 	// learner clicked; the record needs only the fact).
-	if (outcome === "dismissed") {
+	if (originalOutcome === "dismissed") {
 		return (
 			<div data-testid="conclude-card" className="px-1 text-sm text-muted-foreground/70">
 				Problem dismissed.
 			</div>
 		);
 	}
+
+	const amendment = part.amendment;
+	const effective = amendment ?? input;
+	const outcome = typeof effective.outcome === "string" ? effective.outcome.trim() : "";
+	const verdict = typeof effective.verdict === "string" ? effective.verdict : "";
 
 	return (
 		<div data-testid="conclude-card" className="lh-card-enter relative rounded-xl border bg-card p-4">
@@ -126,6 +137,15 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 				Concluded
 				{(OUTCOME_LABEL[outcome] ?? "") !== "" && outcome !== "dismissed" && (
 					<StatusBadge text={OUTCOME_LABEL[outcome] ?? ""} color={OUTCOME_COLOR[outcome]} />
+				)}
+				{amendment && (
+					<span
+						data-testid="conclude-amended"
+						title={amendment.reason}
+						className="rounded border border-border/60 px-1.5 py-0.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground/80"
+					>
+						Amended
+					</span>
 				)}
 			</div>
 			{/* The verdict — plain prose under the heading, no 'Verdict:' label
@@ -149,9 +169,23 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 				</>
 			)}
 			<MetadataPopover
-				concludeInput={input}
+				concludeInput={effective}
+				originalConcludeInput={input}
+				amendment={amendment}
 				problemInput={(part.problemInput ?? {}) as { mode?: unknown; target?: unknown }}
 			/>
+		</div>
+	);
+}
+
+export function AmendConcludeCard({ part }: ArtifactPartProps) {
+	if (part.state !== "output-available") return null;
+	const input = (part.input ?? {}) as { outcome?: unknown };
+	const outcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
+	const badgeLabel = OUTCOME_LABEL[outcome] ?? null;
+	return (
+		<div data-testid="amend-conclude-card" className="px-1 text-xs text-muted-foreground/75">
+			Verdict amended{badgeLabel !== null ? ` · ${badgeLabel}` : ""}
 		</div>
 	);
 }
@@ -171,9 +205,13 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
  * the eyebrow size; the box opens BELOW the trigger, always. */
 function MetadataPopover({
 	concludeInput,
+	originalConcludeInput,
+	amendment,
 	problemInput,
 }: {
-	concludeInput: { outcome?: string; rung?: unknown; missClass?: unknown; retest?: unknown };
+	concludeInput: { outcome?: unknown; rung?: unknown; missClass?: unknown; retest?: unknown };
+	originalConcludeInput?: { outcome?: unknown; rung?: unknown; missClass?: unknown; retest?: unknown };
+	amendment?: ConcludeAmendment;
 	problemInput: { mode?: unknown; target?: unknown };
 }) {
 	const [open, setOpen] = useState(false);
@@ -215,8 +253,15 @@ function MetadataPopover({
 	const rung = typeof concludeInput.rung === "string" ? concludeInput.rung : "";
 	const miss = typeof concludeInput.missClass === "string" ? concludeInput.missClass : "";
 	const retest = typeof concludeInput.retest === "boolean" ? concludeInput.retest : undefined;
-	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome : "";
-	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined) return null;
+	const outcome = typeof concludeInput.outcome === "string" ? concludeInput.outcome.trim() : "";
+	if (!mode && targets.length === 0 && !rung && !miss && retest === undefined && !amendment) return null;
+
+	const orig = originalConcludeInput ?? concludeInput;
+	const origOutcome = typeof orig.outcome === "string" && orig.outcome.trim() ? orig.outcome.trim() : "—";
+	const origRung = typeof orig.rung === "string" && orig.rung.trim() ? orig.rung.trim() : "none";
+	const origMiss = typeof orig.missClass === "string" && orig.missClass.trim() ? orig.missClass.trim() : "none";
+	const origRetest = typeof orig.retest === "boolean" ? (orig.retest ? "yes" : "no") : "—";
+	const originalSummary = `${origOutcome} · rung ${origRung} · miss ${origMiss} · retest ${origRetest}`;
 
 	return (
 		<div ref={rootRef} className="relative mt-3">
@@ -284,6 +329,25 @@ function MetadataPopover({
 						<dt className="text-muted-foreground">Retest</dt>
 						<dd className="font-mono">{retest === undefined ? "—" : retest ? "yes" : "no"}</dd>
 					</dl>
+					{amendment && (
+						<div data-testid="metadata-amendment" className="mt-3 border-t pt-3">
+							<div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+								Amended
+							</div>
+							<dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+								<dt className="text-muted-foreground">Original</dt>
+								<dd className="min-w-0 break-words font-mono">{originalSummary}</dd>
+								<dt className="text-muted-foreground">Reason</dt>
+								<dd className="min-w-0 break-words">{amendment.reason || "—"}</dd>
+								{amendment.amendmentCount > 1 && (
+									<>
+										<dt className="text-muted-foreground">Revisions</dt>
+										<dd className="min-w-0 break-words font-mono">{amendment.amendmentCount}</dd>
+									</>
+								)}
+							</dl>
+						</div>
+					)}
 					</div>,
 					interactions.getPortalContainer(triggerRef.current)!,
 				)}

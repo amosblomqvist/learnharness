@@ -27,6 +27,7 @@ import type { LhMarkerMessage, LhMessage } from "./native-messages.ts";
 import type { LhViewMessage, LhViewPart } from "./view.ts";
 import {
 	activeProblemOf,
+	concludeAmendmentsOf,
 	failedOutputCallIds,
 	newMessageId,
 	nativePoseBlocked,
@@ -503,6 +504,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 	const activeProblem = activeProblemOf(messages, true)?.toolCallId ?? null;
 	const blockedProblem = activeProblem !== null && !activeProblemOf(messages);
 	const failedOutputs = failedOutputCallIds(messages);
+	const concludeAmendments = concludeAmendmentsOf(messages);
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const question of pluginQuestions) {
@@ -561,7 +563,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 				if (md) add(source, md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
-				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
+				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs, concludeAmendments });
 				if (md) add(source, md);
 			}
 		} else if (m.role === "custom") {
