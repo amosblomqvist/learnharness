@@ -12,6 +12,7 @@ import assert from "node:assert";
 import test from "node:test";
 import type { PlanTree } from "../src/core/contracts.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
+import { newPlanBlockMessage } from "../src/core/native-messages.ts";
 import { planBlocksFor } from "../src/core/plan-blocks.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
 import type { PlanBlockData } from "../src/core/contracts.ts";
@@ -132,6 +133,63 @@ test("idempotent — a call whose block the record already carries is never re-e
 	const record: LhMessage[] = [...turn, ...planBlocksFor([], turn, TREE, turn)];
 	const blocks2 = planBlocksFor(record, turn, TREE, record);
 	assert.equal(blocks2.length, 0, "no duplicate block on persist replay");
+});
+
+test("a later-turn rewrite that reuses a toolCallId still gets its own block", () => {
+	const turnWithCall = (messageId: string, callId: string, resultId: string, tree: PlanTree): LhMessage[] => [
+		{
+			...assistantWithCall(messageId, "plan_init", { tree }),
+			content: [{ type: "toolCall", id: callId, name: "plan_init", arguments: { tree } }],
+		} as never,
+		{
+			id: resultId,
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "plan_init",
+			content: [{ type: "text", text: "ok" }],
+			details: { ok: true, tree },
+			isError: false,
+			timestamp: Date.now(),
+		} as never,
+	];
+	const first = turnWithCall("a1", "call_0", "r1", TREE);
+	const record = [...first, ...planBlocksFor([], first, TREE, first)];
+	const second = turnWithCall("a2", "call_0", "r2", TREE2);
+	const blocks = planBlocksFor(record, second, TREE2, [...record, ...second]);
+	assert.equal(blocks.length, 1, "reused call id does not suppress the new rewrite's block");
+	const next = [...record, ...second, ...blocks];
+	assert.equal(planBlocksFor(next, second, TREE2, next).length, 0, "rewrite replay stays idempotent");
+	assert.equal(planBlocksFor(record, first, TREE, record).length, 0, "first turn replay stays idempotent");
+	const projected = blocksOf(projectNative(next));
+	assert.equal(projected.length, 2, "both authoring turns render their frozen block");
+	assert.equal(projected[1]!.nodes.length, 3);
+});
+
+test("legacy plan-block markers without an occurrence still stay idempotent", () => {
+	const turn = [
+		assistantWithCall("m1", "plan_init", { tree: TREE }),
+		resultOf("m1", "plan_init", { ok: true, tree: TREE }),
+	];
+	const legacy: LhMessage[] = [
+		...turn,
+		newPlanBlockMessage("call_m1", {
+			kind: "full",
+			at: "2026-09-26T00:00:00.000Z",
+			current: null,
+			nodes: [],
+			edges: [],
+		}) as LhMessage,
+	];
+	assert.equal(planBlocksFor(legacy, turn, TREE, legacy).length, 0, "legacy marker suppresses replay");
+	const rewrite = [
+		assistantWithCall("m2", "plan_init", { tree: TREE2 }),
+		{ ...resultOf("m2", "plan_init", { ok: true, tree: TREE2 }), toolCallId: "call_m1" } as LhMessage,
+	];
+	assert.equal(
+		planBlocksFor(legacy, rewrite, TREE2, [...legacy, ...rewrite]).length,
+		1,
+		"legacy marker binds to the old occurrence, not a reused call id",
+	);
 });
 
 test("a plan REWRITE (a later turn's successful plan_init) gets its own full block; the old stays frozen", () => {
