@@ -164,6 +164,16 @@ export function mergeFindings(
 	//    is the coverage ledger (nothing re-extracts) and the auditor's
 	//    equivalence links (re-encountered knowledge merges in).
 	const existingIds = new Set(ledgers.readNodes().map((n) => n.id));
+	// A local proposition id may never shadow an existing graph node id:
+	// resolution below maps local ids ahead of existing nodes, so such a
+	// collision would silently re-bind chain endpoints to a new node.
+	for (const p of findings.propositions) {
+		if (existingIds.has(p.id)) {
+			throw new Error(
+				`mergeFindings: proposition id "${p.id}" collides with an existing graph node id — use a fresh local id for a new proposition.`,
+			);
+		}
+	}
 	const mapping = new Map<string, string>();
 	const now = new Date().toISOString();
 	const linkOf = new Map(verdicts.links.map((l) => [l.id, l.linkTo]));
