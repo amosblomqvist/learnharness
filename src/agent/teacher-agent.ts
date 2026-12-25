@@ -40,6 +40,8 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL } from "../core/
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import { withLearningLanguage } from "./learning-language.ts";
+import type { LearningLanguage } from "../core/settings.ts";
 
 /**
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
@@ -83,14 +85,15 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
  * follows actual registration, including any override at that segment key. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false, learningLanguage: LearningLanguage = "en"): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
-	return segments
+	const prompt = segments
 		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
+	return withLearningLanguage(prompt, learningLanguage);
 }
 
 // Cache bare source composition per kind. Live turns re-read override files;
@@ -151,6 +154,8 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Language of learner-facing model content; absent preserves English. */
+	learningLanguage?: LearningLanguage;
 	/** Native conversation identity: the existing persisted chat id, reused
 	 * across reconstructed prober, teacher, and practice Agents.
 	 * Debug: when set AND LH_PROVIDER_EVENTS=1, raw provider stream events
@@ -334,8 +339,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			: []),
 		...(memory ? [createQuerySessionsTool(memory.query), createGrepSessionsTool(memory.grep)] : []),
 	];
-	const composedPrompt = opts.promptSwitches || memory
-		? composeInstructions(kind, opts.promptSwitches, !!memory)
+	const composedPrompt = opts.promptSwitches || memory || opts.learningLanguage === "ru"
+		? composeInstructions(kind, opts.promptSwitches, !!memory, opts.learningLanguage)
 		: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions

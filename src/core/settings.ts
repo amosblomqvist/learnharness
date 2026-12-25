@@ -344,11 +344,28 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 
-/** General settings — app-level behavior. Version DISPLAY and plans login
- *  live outside the record (package.json / auth.json) by owner decision. */
+export const APP_LOCALES = ["en", "ru"] as const;
+export type AppLocale = (typeof APP_LOCALES)[number];
+export const LEARNING_LANGUAGES = ["en", "ru"] as const;
+export type LearningLanguage = (typeof LEARNING_LANGUAGES)[number];
+
+export function isAppLocale(value: unknown): value is AppLocale {
+	return typeof value === "string" && (APP_LOCALES as readonly string[]).includes(value);
+}
+
+export function isLearningLanguage(value: unknown): value is LearningLanguage {
+	return typeof value === "string" && (LEARNING_LANGUAGES as readonly string[]).includes(value);
+}
+
+/** General settings — app-level behavior and language preferences. Version
+ *  DISPLAY and plans login live outside the record (package.json / auth.json). */
 export interface GeneralSettings {
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
+	/** Interface locale. Absent records remain English for compatibility. */
+	locale?: AppLocale;
+	/** Language used by learning agents, independent from interface locale. */
+	learningLanguage?: LearningLanguage;
 }
 
 /** One app-wide dictation preference, shared by every composer. */
@@ -611,7 +628,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, locale: "en", learningLanguage: "en" },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -665,6 +682,8 @@ function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
+	if (isAppLocale(raw.locale)) out.locale = raw.locale;
+	if (isLearningLanguage(raw.learningLanguage)) out.learningLanguage = raw.learningLanguage;
 	return out;
 }
 

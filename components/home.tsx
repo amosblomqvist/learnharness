@@ -21,6 +21,7 @@ import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { TurnUsage } from "@/src/core";
+import { useI18n } from "@/components/i18n-provider";
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
@@ -41,6 +42,7 @@ export function Home({
 	rendering?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const { t } = useI18n();
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -247,7 +249,7 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									Set up your models
+									{t("home.setupModels")}
 								</button>
 							)
 						)}
@@ -266,9 +268,9 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
-							sendLabel="Start session"
+							sendLabel={t("home.startSession")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+							placeholder={mode === "practice" ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
 							autoFocus
 						/>
 					</div>
@@ -295,7 +297,7 @@ export function Home({
 										}
 									>
 										{m === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" /> : null}
-										{m === "teach" ? "Teach" : "Practice"}
+										{m === "teach" ? t("home.teach") : t("home.practice")}
 									</button>
 								))}
 							</div>
