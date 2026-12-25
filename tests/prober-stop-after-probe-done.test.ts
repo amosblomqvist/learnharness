@@ -675,11 +675,11 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 		{
 			const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
 				fauxAssistantMessage(
-					[fauxToolCall("quiz", { ...quizInput, correctAnswer: "99" }, { id: "t-bad-q" })],
+					[fauxText("Two plus two is four."), fauxToolCall("quiz", { ...quizInput, correctAnswer: "99" }, { id: "t-bad-q" })],
 					{ stopReason: "toolUse" },
 				),
 				fauxAssistantMessage(
-					[fauxToolCall("quiz", quizInput, { id: "t-good-q" })],
+					[fauxText("Two plus two is four."), fauxToolCall("quiz", quizInput, { id: "t-good-q" })],
 					{ stopReason: "toolUse" },
 				),
 				fauxAssistantMessage([fauxText("Must not run after clean quiz.")]),
