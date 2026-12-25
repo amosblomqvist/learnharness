@@ -1149,6 +1149,40 @@ test('cancellation fences late successful worker results', async t => {
   assert.deepEqual(h.state().decks, []);
 });
 
+test('cancellation leaves already-terminal batches unchanged on disk and in state', async t => {
+  const assertUnchanged = async (h, batchId) => {
+    const before = h.state().batch;
+    const disk = h.disk();
+    const bytes = fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8');
+    await h.call('cancel-generation', { batchId });
+    const after = h.state().batch;
+    assert.equal(after.status, before.status);
+    assert.equal(after.added, before.added);
+    assert.deepEqual(after.chunks, before.chunks);
+    assert.deepEqual(after, before);
+    assert.deepEqual(h.disk(), disk);
+    assert.equal(fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8'), bytes);
+  };
+
+  const h = harness(t);
+  const [task] = await h.start(['p1']);
+  await h.complete(task, result(cards('p1', 'Completed cue')));
+  assert.equal(h.state().batch.status, 'completed');
+  assert.equal(h.state().batch.added, 1);
+  await assertUnchanged(h, h.state().batch.id);
+
+  const partial = harness(t, graph('p1', 'p2'));
+  await partial.call('save-settings', { chunkBudget: 1 });
+  const tasks = await partial.start(['p1', 'p2']);
+  assert.equal(tasks.length, 2);
+  await partial.complete(tasks[0], result(cards('p1', 'Kept cue')));
+  await partial.complete(tasks[1], null, 'failed');
+  assert.equal(partial.state().batch.status, 'partial');
+  assert.deepEqual(partial.state().batch.chunks.map(c => c.status), ['applied', 'failed']);
+  assert.equal(partial.state().batch.added, 1);
+  await assertUnchanged(partial, partial.state().batch.id);
+});
+
 test('accepted results survive a save failure and reconcile without another worker run', async t => {
   const h = harness(t);
   const [task] = await h.start(['p1']);

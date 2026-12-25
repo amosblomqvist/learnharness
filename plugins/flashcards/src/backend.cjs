@@ -471,8 +471,17 @@ function activate(ctx) {
     return view();
   });
   register('cancel-generation', ({ batchId }) => {
+    const terminal = chunks => !chunks.some(c => !['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status));
     const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
-    change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
+    if (terminal(b.chunks)) return view();
+    const done = Symbol('terminal batch');
+    try {
+      change(s => {
+        const current = s.batches.find(x => x.id === b.id);
+        if (terminal(current.chunks)) throw done;
+        current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current);
+      }, 'batch-changed');
+    } catch (error) { if (error !== done) throw error; return view(); }
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
   });
