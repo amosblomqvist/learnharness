@@ -22,6 +22,8 @@ const files = {
 	"./right-panel-layout": "components/right-panel-layout.ts",
 	"./right-panel-state": "components/right-panel-state.ts",
 	"../electron/right-panel-layout-codec.cjs": "electron/right-panel-layout-codec.cjs",
+	"./session-structure-filters": "components/session-structure-filters.ts",
+	"../electron/structure-filters-codec.cjs": "electron/structure-filters-codec.cjs",
 };
 const moduleSources = await Promise.all(Object.entries(files).map(async ([id, fileName]) => {
 	const raw = await readFile(path.join(root, fileName), "utf8");
@@ -42,6 +44,7 @@ const probe = `(() => {
 		}
 		const { rightPanelLayouts } = require('./right-panel-layout');
 		const { rightPanelState } = require('./right-panel-state');
+		const { rememberStructureFilters, structureFiltersFor } = require('./session-structure-filters');
 		const key = ['session', 'scratch-session'], otherKey = ['draft', 'practice'];
 		const native = { id: ['native-side-question'], nativeThread: { threadId: 'side-a', segmentId: 'earlier' } };
 		window.probeLayout = phase => {
@@ -64,6 +67,8 @@ const probe = `(() => {
 				panel.attachRemembered({ id, title: id, root, opener: null, close: () => panel.forgetIntent(intent.id) }, intent, explicit);
 			};
 			const before = panel.getLayout();
+			const filtersBefore = structureFiltersFor(document, 'scratch-session');
+			if (phase === 'open') rememberStructureFilters(document, 'scratch-session', { ...filtersBefore, demos: true });
 			for (const intent of before.entries) attach(intent, false);
 			if (phase === 'open') {
 				attach(native, true);
@@ -71,6 +76,7 @@ const probe = `(() => {
 			} else if (phase === 'hide') panel.hide();
 			else if (phase === 'close') panel.getSnapshot().entries.find(entry => entry.id === 'native-side-question')?.close();
 			return { origin: location.origin, before, after: panel.getLayout(), other: store.get(otherKey),
+				filtersBefore, otherFilters: structureFiltersFor(document, 'other-session'),
 				liveActive: panel.getSnapshot().active, browserUnchanged: localStorage.getItem(browserKey) === poison };
 		};
 })();`;
@@ -160,10 +166,13 @@ try {
 	const last = await run(second, "read", launcher);
 	assert.deepEqual(last.before, close.after);
 	for (const proof of [open, hide, close, last]) assert.deepEqual(proof.other, untouched, "an untouched view must survive every restart and write");
+	assert.equal(open.filtersBefore.demos, false);
+	for (const proof of [hide, close, last]) assert.deepEqual(proof.filtersBefore, { ...open.filtersBefore, demos: true }, "a filter choice survives restarts and origins");
+	for (const proof of [open, hide, close, last]) assert.deepEqual(proof.otherFilters, open.filtersBefore, "another session keeps the defaults");
 	const views = JSON.parse(await readFile(profileFile, "utf8")).values[layoutKey].views;
 	assert.deepEqual(views.find(view => view.key[0] === "session").layout, close.after);
 	assert.deepEqual(views.find(view => view.key[0] === "draft").layout, untouched);
-	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged.");
+	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session.");
 } finally {
 	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
 	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });

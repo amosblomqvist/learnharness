@@ -431,6 +431,28 @@ export function activate(ctx) {
 	await click('[data-testid="session-structure-chip"]:enabled');
 	await visible('[data-session-structure]');
 
+	const filterButtons = '[aria-label="Show in session structure"] button';
+	const shownTypes = () => page.$$eval(filterButtons, buttons => buttons.map(button => `${button.textContent}=${button.getAttribute('aria-pressed')}`));
+	const toggleQuestions = () => page.$$eval(filterButtons, buttons => buttons.find(button => button.textContent === 'Questions').click());
+	const untouched = await shownTypes();
+	await toggleQuestions();
+	const chosen = await shownTypes();
+	assert.notDeepEqual(chosen, untouched);
+	await switchSession('chat_panel_teach');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), untouched, 'another session keeps the default filters');
+	await click(`${structureTab} + button`);
+	await switchSession('chat_panel_outline');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive leaving the session');
+	await page.reload({ waitUntil: 'domcontentloaded' });
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive a reload');
+	await toggleQuestions();
+	assert.deepEqual(errors, [], 'restoring filters raises no hydration or page error');
+	console.log('Session Structure keeps its filters per session across navigation and reload');
+
 	await goto('/chat/chat_panel_teach_plan');
 	await click('[data-testid="plan-chip"]');
 	await click('[data-page-widget-pin]');
