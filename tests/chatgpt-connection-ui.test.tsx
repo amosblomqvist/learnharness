@@ -98,7 +98,7 @@ test("Providers has five ordered sections including External CLI; unknown variab
  };
  fixture(); await mount(<KeysSection />);
  const headings = [...document.querySelectorAll('[data-testid^="group-"] > p')].map((el) => el.textContent);
- assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search"]);
+ assert.deepEqual(headings, ["Model API keys", "Subscriptions", "External CLI", "Dictation", "Search", "Web fetch"]);
  const claude = byTest("claude-code-installation"), agy = byTest("antigravity-installation");
  assert(claude.closest('[data-testid="group-external-cli"]'));
  assert.equal(agy.parentElement, claude.parentElement);
@@ -110,6 +110,8 @@ test("Providers has five ordered sections including External CLI; unknown variab
  assert(byTest("key-exa_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-firecrawl_api_key").closest('[data-testid="group-search"]'));
  assert(byTest("key-ollama_api_key").closest('[data-testid="group-search"]'));
+ assert(byTest("key-tinyfish_api_key").closest('[data-testid="group-web-fetch"]'));
+ assert(!byTest("key-tinyfish_api_key").closest('[data-testid="group-search"]'));
  const searchRow = byTest("key-deepseek_search_api_key");
  assert(searchRow.closest('[data-testid="group-search"]'));
  assert(!searchRow.textContent?.includes("billed"));

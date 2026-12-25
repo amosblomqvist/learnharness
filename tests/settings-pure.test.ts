@@ -319,6 +319,7 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 			"FIRECRAWL_API_KEY",
 			"OLLAMA_API_KEY",
 			"DEEPSEEK_SEARCH_API_KEY",
+			"TINYFISH_API_KEY",
 		]);
 		assert.ok(out.toolRows[0]!.present);
 		assert.ok(!out.toolRows[1]!.present);
