@@ -325,6 +325,12 @@ export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<A
 		}
 		settings.adaptiveQuestions = raw.adaptiveQuestions;
 	}
+	if (raw.startConfidenceUnset !== undefined) {
+		if (typeof raw.startConfidenceUnset !== "boolean") {
+			return { ok: false, error: "startConfidenceUnset must be a boolean" };
+		}
+		settings.startConfidenceUnset = raw.startConfidenceUnset;
+	}
 	if (raw.mdRendering !== undefined) {
 		const md = asRecord(raw.mdRendering);
 		if (!md) return { ok: false, error: "mdRendering must be an object" };
