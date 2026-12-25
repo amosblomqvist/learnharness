@@ -22,8 +22,10 @@ import {
 	probeQuizTool,
 	probeExplainTool,
 	quizExampleBody,
+	quizMechanics,
 	teachExplainToolFor,
 	teachQuizToolFor,
+	teacherQuestionMode,
 	type TeacherToolContext,
 } from "../src/agent/tools.ts";
 import { TOGGLEABLE_TOOLS } from "../src/core/pending.ts";
@@ -323,6 +325,74 @@ describe("tool toggles (core/pending.ts + factories)", () => {
 			freeFull.filter((t) => t !== "research"),
 			"mechanics and plain toggles compose",
 		);
+
+		// Adaptive Teacher mode: carries BOTH quiz and explain while composing with job toggles
+		assert.equal(teacherQuestionMode(undefined, "adaptive"), "adaptive");
+		assert.equal(teacherQuestionMode({ explain: true }, "adaptive"), "adaptive");
+		assert.equal(teacherQuestionMode({ explain: true }, undefined), "free");
+		assert.equal(teacherQuestionMode({ explain: false }, undefined), "choice");
+		assert.equal(quizMechanics({ explain: false }), "choice");
+		assert.equal(quizMechanics({ explain: true }), "free");
+
+		const adaptiveFull = ["ask_user_question", "demo", "explain", "find", "grep", "ls", "pdf", "plan_init", "quiz", "read", "research", "show_image", "visual"];
+		assert.deepEqual(Object.keys(createTeacherTools(ctx, { explain: false }, "adaptive")).sort(), adaptiveFull);
+		assert.deepEqual(Object.keys(createTeacherTools(ctx, { explain: true }, "adaptive")).sort(), adaptiveFull);
+		assert.deepEqual(
+			Object.keys(createTeacherTools(ctx, { explain: false, research: false }, "adaptive")).sort(),
+			adaptiveFull.filter((t) => t !== "research"),
+			"adaptive mode composes with research:false toggle",
+		);
+
+		// Prober invariant: stays strictly 2-state (probe OR recall, never both)
+		const proberChoice = Object.keys(createProberTools({ chatId, chatStore, deliver: () => {}, jobStore, spawn: () => {} }, { explain: false })).sort();
+		assert.equal(proberChoice.includes("probe"), true);
+		assert.equal(proberChoice.includes("recall"), false);
+		const proberFree = Object.keys(createProberTools({ chatId, chatStore, deliver: () => {}, jobStore, spawn: () => {} }, { explain: true })).sort();
+		assert.equal(proberFree.includes("probe"), false);
+		assert.equal(proberFree.includes("recall"), true);
+	});
+
+	it("adaptive Teacher tools validate nodeId and non-empty correctAnswer on both quiz and explain", async () => {
+		const chatId = newChat("Teacher: adaptive validation");
+		chatStore.saveTree(chatId, {
+			nodes: [{ id: "node-a", title: "Node A" }],
+			edges: [],
+			version: 1,
+		});
+		const tools = createTeacherTools({ chatId, chatStore, jobStore, spawn: () => {} }, { explain: false }, "adaptive");
+		const badQuiz = await tools.quiz!.execute("c1", {
+			question: "Pick one",
+			options: [{ label: "A" }, { label: "B" }],
+			correctAnswer: "A",
+			explanation: "Because A.",
+			type: "check",
+			nodeId: "missing-node",
+		});
+		assert.equal((badQuiz as { isError?: boolean }).isError, true);
+
+		const badExplainNode = await tools.explain!.execute("c2", {
+			question: "Name it",
+			correctAnswer: "Vagus nerve",
+			type: "check",
+			nodeId: "missing-node",
+		});
+		assert.equal((badExplainNode as { isError?: boolean }).isError, true);
+
+		const badExplainBlank = await tools.explain!.execute("c3", {
+			question: "Name it",
+			correctAnswer: "   ",
+			type: "check",
+			nodeId: "node-a",
+		});
+		assert.equal((badExplainBlank as { isError?: boolean }).isError, true);
+
+		const okExplain = await tools.explain!.execute("c4", {
+			question: "Name it",
+			correctAnswer: "Vagus nerve",
+			type: "check",
+			nodeId: "node-a",
+		});
+		assert.notEqual((okExplain as { isError?: boolean }).isError, true);
 	});
 });
 
@@ -471,13 +541,22 @@ describe("tool descriptions carry mechanics only, no question-craft", () => {
 		assert.ok(!probeQuizTool.description.includes("`nodeId`"), "the probe quiz has no plan map");
 	});
 	it("the explain tools keep the COMMITMENT rule (the grading contract) and drop the softer doctrine", () => {
+		const teachExplain = teachExplainToolFor({ chatId: "chat_x", chatStore: undefined as never });
 		for (const [name, tool] of [
-			["teach explain", teachExplainToolFor({ chatId: "chat_x", chatStore: undefined as never })],
+			["teach explain", teachExplain],
 			["probe explain", probeExplainTool],
 		] as const) {
 			assert.ok(tool.description.includes("COMMITTED"), `${name} keeps the commitment rule`);
 			assert.ok(!tool.description.includes("near-miss"), `${name} drops the doctrine (now in the shared prompt)`);
 		}
+		// Adaptive Teach explain explicitly supports concise 1–5 word unaided recall AND brief explanation + type/nodeId
+		assert.match(teachExplain.description, /1–5 word unaided recall/);
+		assert.ok(teachExplain.description.includes("`type`"), "teach explain declares type");
+		assert.ok(teachExplain.description.includes("`nodeId`"), "teach explain declares nodeId");
+		// Prober recall preserves its original wording verbatim (no type, no nodeId)
+		assert.ok(probeExplainTool.description.startsWith("Ask the learner to EXPLAIN something in his own words"));
+		assert.ok(!probeExplainTool.description.includes("`type`"), "prober recall has no type");
+		assert.ok(!probeExplainTool.description.includes("`nodeId`"), "prober recall has no nodeId");
 	});
 	it("the craft now lives in the shared prompt chunk (both agents compose it)", async () => {
 		const shared = await fs.promises.readFile(

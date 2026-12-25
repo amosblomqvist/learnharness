@@ -1783,3 +1783,86 @@ describe("duplicate provider tool-call ids (the Lacan fix)", () => {
 		assert.equal(quizPart?.output?.kind, "quiz", "the quiz card got ITS answer (the pre-fix bug: it landed on the ask card)");
 	});
 });
+
+describe("adaptive teach mode end-to-end (quiz <-> explain alternation & 1-question guard)", () => {
+	it("alternates quiz(check) -> explain(check) -> quiz(check) and settles mixed [quiz, blocked explain] with 1 pending dock item", async () => {
+		const chat = createConfiguredChat("Test: adaptive multi-turn");
+		createdChats.push(chat.id);
+		chatStore.saveTree(chat.id, {
+			nodes: [
+				{ id: "node-a", title: "Node A" },
+				{ id: "node-b", title: "Node B" },
+				{ id: "node-c", title: "Node C" },
+			],
+			edges: [{ from: "node-a", to: "node-b" }, { from: "node-b", to: "node-c" }],
+			version: 1,
+		});
+		const quizA = { ...QUIZ_INPUT, nodeId: "node-a" };
+		const explainB = {
+			question: "Name the innermost planet without options.",
+			correctAnswer: "Mercury",
+			type: "check" as const,
+			nodeId: "node-b",
+		};
+		const quizC = { ...QUIZ_INPUT, question: "Which planet sits closest to the sun (confirm)?", nodeId: "node-c" };
+
+		const { engine } = scriptedTeacher(() => [
+			// Turn 1: attempts BOTH quiz and explain; guard must block explain so only quiz-a dangles
+			fauxAssistantMessage([
+				fauxText("Step A explanation."),
+				fauxToolCall("quiz", quizA, { id: "adapt-1" }),
+				fauxToolCall("explain", explainB, { id: "adapt-1-blocked" }),
+			], { stopReason: "toolUse" }),
+			// Turn 2: poses concise explain on node-b
+			fauxAssistantMessage([
+				fauxText("Good. Now recall the name unaided."),
+				fauxToolCall("explain", explainB, { id: "adapt-2" }),
+			], { stopReason: "toolUse" }),
+			// Turn 3: returns to quiz on node-c
+			fauxAssistantMessage([
+				fauxText("Exact recall. Now apply it."),
+				fauxToolCall("quiz", quizC, { id: "adapt-3" }),
+			], { stopReason: "toolUse" }),
+		]);
+
+		const adaptiveFactory: NonNullable<Parameters<typeof handleChatRequest>[1]> = (opts) =>
+			createTeacherAgent(
+				{ chatId: chat.id, chatStore, jobStore, spawn: () => {} },
+				{ engine, chatId: chat.id, messages: opts.messages, toolToggles: { explain: false }, teachQuestionMode: "adaptive" },
+			);
+
+		// Turn 1
+		await drainTurn(post(chat.id, { type: "text", text: "Teach me planets" }), adaptiveFactory);
+		const after1 = chatStore.getChat(chat.id)!;
+		assert.equal(danglingQuestionOf(after1.messages)?.toolCallId, "adapt-1", "only the 1st clean quiz dangles");
+		const view1 = projectView(after1.messages);
+		const toolParts1 = view1.flatMap((m) => m.parts.filter((p) => p.type.startsWith("tool-"))) as Array<{ toolCallId?: string; state?: string }>;
+		assert.equal(toolParts1.find((p) => p.toolCallId === "adapt-1")?.state, "input-available");
+		assert.equal(toolParts1.find((p) => p.toolCallId === "adapt-1-blocked")?.state, "output-error");
+
+		// Answer Turn 1 quiz -> Turn 2 explain
+		await drainTurn(post(chat.id, { type: "answer", toolCallId: "adapt-1", answer: gradedAnswer(quizA, ["Mercury"]) }), adaptiveFactory);
+		const after2 = chatStore.getChat(chat.id)!;
+		assert.equal(danglingQuestionOf(after2.messages)?.toolCallId, "adapt-2");
+		assert.equal(danglingQuestionOf(after2.messages)?.tool, "explain");
+
+		// Answer Turn 2 explain -> Turn 3 quiz
+		await drainTurn(post(chat.id, {
+			type: "answer",
+			toolCallId: "adapt-2",
+			answer: {
+				kind: "explain",
+				questionType: "check",
+				questionText: explainB.question,
+				dontKnow: false,
+				answers: [],
+				text: "Mercury",
+				committed: explainB.correctAnswer,
+				answeredAt: new Date().toISOString(),
+			},
+		}), adaptiveFactory);
+		const after3 = chatStore.getChat(chat.id)!;
+		assert.equal(danglingQuestionOf(after3.messages)?.toolCallId, "adapt-3");
+		assert.equal(danglingQuestionOf(after3.messages)?.tool, "quiz");
+	});
+});

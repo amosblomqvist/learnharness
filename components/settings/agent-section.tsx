@@ -66,6 +66,7 @@ import {
 	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
 	resolveSettings,
+	resolveTeacherQuestionMode,
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
@@ -73,6 +74,7 @@ import {
 	type ModelSlotName,
 	type ModelsSettings,
 	type SearchEngineId,
+	type TeacherQuestionMode,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
@@ -188,13 +190,15 @@ export function composeWorkerRequestConcurrency(
 	return { ok: true, settings: next };
 }
 
-/** The quizzing mechanics (owner 2026-09-27): a segmented control, not a
- *  toggle — exactly one mechanic is ever active. `explain: true` arms
- *  free-recall (explain in, quiz out); anything else is multiple choice.
- *  `quiz` itself is never written (mechanics-managed — see quizMechanics
- *  in agent/tools.ts). Pure — exported for tests. */
-export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: "choice" | "free"): AgentSettings {
-	return { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+/** The quizzing mechanics: a 3-way segmented control ("choice" | "adaptive" |
+ *  "free"). "choice" and "free" clear teachQuestionMode and write explain: false/true
+ *  for full legacy parity; "adaptive" sets teachQuestionMode: "adaptive" and
+ *  explain: false (Prober stays Multiple choice). Pure — exported for tests. */
+export function composeQuizMechanics(agent: AgentSettings | undefined, mechanics: TeacherQuestionMode): AgentSettings {
+	const next: AgentSettings = { ...agent, tools: { ...agent?.tools, explain: mechanics === "free" } };
+	if (mechanics === "adaptive") next.teachQuestionMode = "adaptive";
+	else delete next.teachQuestionMode;
+	return next;
 }
 
 /** Compose the prober graph-tools toggle (wave 7): its own key in the
@@ -803,21 +807,24 @@ export function AgentSection({
 						onChange={(on) => onSectionChange(composeTool(agent, QUERY_SESSIONS_TOOL, on))}
 					/>
 				</SettingsRow>
-				{/* The quizzing mechanic (owner 2026-09-27): segmented — exactly one
-				    of Multiple choice / Free recall is active; the choice swaps which
-				    quizzing tool BOTH agents carry (prober checks + teach checks).
-				    Persisted as agent.tools.explain; absent = Multiple choice. */}
+								{/* The quizzing mechanic: 3-way segmented control — Multiple choice,
+				    Adaptive (Teacher chooses quiz or explain per check; Prober stays
+				    Multiple choice), or Free recall. */}
 				{(() => {
-					const free = agent?.tools?.explain === true;
+					const mode = resolveTeacherQuestionMode(agent);
 					return (
 						<SettingsRow
 							label="Quizzing"
-							hint="How both tutors check your understanding"
+							hint="Multiple choice, Free recall, or Adaptive (Teacher chooses per check; Prober stays Multiple choice)"
 							testid="quiz-mechanics-row"
 						>
 							<SettingsSegmentedControl label="Quizzing mechanics" testidPrefix="quiz-mechanics"
-								options={[{ value: "choice", label: "Multiple choice" }, { value: "free", label: "Free recall" }]}
-								value={free ? "free" : "choice"} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
+								options={[
+									{ value: "choice", label: "Multiple choice" },
+									{ value: "adaptive", label: "Adaptive" },
+									{ value: "free", label: "Free recall" },
+								]}
+								value={mode} onChange={(next) => onSectionChange(composeQuizMechanics(agent, next))} />
 						</SettingsRow>
 					);
 				})()}
