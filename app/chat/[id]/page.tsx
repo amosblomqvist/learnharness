@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { ChatFromSeed } from "@/components/chat";
+import { KeptChat } from "@/components/chat-keep-alive";
 import { serializeSessionSeed } from "@/components/session-seed";
 import { slotsConfigured } from "@/src/core";
 import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
@@ -28,8 +28,9 @@ export default async function ChatPage({
 		modelDisplay: firstComposerModel(record?.models, chat.settings),
 	});
 	return (
-		<ChatFromSeed
-			key={chat.id}
+		// Rendered by the /chat layout's keep-alive host (recent sessions stay
+		// mounted, hidden), which this hands the fresh props to.
+		<KeptChat
 			chatId={chat.id}
 			title={chat.title}
 			kind={chat.kind ?? "teach"}
