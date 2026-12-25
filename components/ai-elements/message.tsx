@@ -39,6 +39,7 @@ import { mdComponents } from "@/components/md-blocks";
 import { repairMathForDisplay, transformMathDelimiters } from "@/src/core";
 import { rehypeGluePunctuation } from "@/components/md-nobreak";
 import { gapBlanksHandlers } from "@/components/md-gap-blanks";
+import { rehypeStampBlockIndices } from "@/components/markdown-block-editor";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: LhViewMessage["role"];
@@ -384,9 +385,12 @@ export const streamdownRemend = {
 // blocked by the sanitize step; the app's image and SVG cards don't render
 // through markdown. Links are unchanged.
 //
-// Punctuation glue (components/md-nobreak.ts) runs last in this list:
-// after sanitize/harden (its class survives) and before rehype-katex, which
-// Streamdown appends after the list.
+// Punctuation glue (components/md-nobreak.ts) runs next: after
+// sanitize/harden (its class survives) and before rehype-katex, which
+// Streamdown appends after the list. Block-index stamping for the inline
+// editor (components/markdown-block-editor.tsx) runs last — after sanitize
+// (its data attributes survive, like the glue class) and while code fences
+// are still `pre > code`, before rehype-katex replaces math tokens.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
 export const streamdownRehypePlugins = [
   ...Object.values({
@@ -394,6 +398,7 @@ export const streamdownRehypePlugins = [
     harden: [hardenPlugin, { ...hardenOptions, allowedImagePrefixes: [] }],
   }),
   rehypeGluePunctuation,
+  rehypeStampBlockIndices,
 ] as NonNullable<StreamdownProps["rehypePlugins"]>;
 
 export const MessageResponse = memo(

@@ -33,6 +33,7 @@ import {
 	ConversationScrollButton,
 } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { MarkdownEditContext, type MarkdownBlockEditTarget, type MarkdownEditContextValue } from "@/components/markdown-block-editor";
 import { PathText } from "@/components/file-path-chip";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { ToolPartRenderer, transcriptToolPresentation } from "@/components/plugin-renderers";
@@ -266,6 +267,39 @@ export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof 
 }
 
 /**
+ * ASSISTANT MARKDOWN BLOCK EDITING (owner-approved): a STORED assistant text
+ * part renders its fenced code, Mermaid diagram, display equation and inline
+ * equation through the same MessageResponse, with the block's corner pencil
+ * live while the transcript is idle. Editing is keyed by the part's NATIVE
+ * location (sourceMessageId + sourceContentIndex, attached by projectView) —
+ * synthetic send_to_user prose carries no contentIndex, so it never gets a
+ * provider and never offers a pencil. Tool content and host snapshots stay
+ * outside this wrapper. The provider renders no DOM: a read-only part's markup
+ * is byte-identical to the unwrapped MessageResponse.
+ */
+function EditableMarkdownResponse({ children, streaming, messageId, contentIndex, enabled, saveEdit }: {
+	children?: string | null;
+	streaming: boolean;
+	messageId?: string;
+	contentIndex?: number;
+	enabled: boolean;
+	saveEdit: (messageId: string, contentIndex: number, target: MarkdownBlockEditTarget, nextSource: string) => Promise<void>;
+}) {
+	// One stable value per part: the coordinates are fixed for a stored block,
+	// only the idle gate moves.
+	const value = useMemo<MarkdownEditContextValue>(() => ({
+		enabled: enabled && !streaming,
+		saveEdit: async (target, nextSource) => {
+			if (typeof contentIndex !== "number" || !messageId) throw new Error("This block cannot be edited.");
+			await saveEdit(messageId, contentIndex, target, nextSource);
+		},
+	}), [contentIndex, enabled, messageId, saveEdit, streaming]);
+	const response = <MessageResponse streaming={streaming}>{children ?? undefined}</MessageResponse>;
+	if (typeof contentIndex !== "number" || !messageId) return response;
+	return <MarkdownEditContext.Provider value={value}>{response}</MarkdownEditContext.Provider>;
+}
+
+/**
  * The teaching session. All chat state lives in useChat; the server persists
  * the canonical transcript after every turn.
  *
@@ -321,7 +355,7 @@ export function Chat({
 	// (core/view.ts projectView); sends are ONE explicit input event each
 	// ({chatId, input} — the stash indirection died with the SDK), and the
 	// turn stream is the VERBATIM AgentEvent passthrough the server emits.
-	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, replayDemoIds, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
+	const { canonicalMessages, reconciliation, reconcile, pluginQuestionAvailability, pluginQuestionDraft, pluginProblemAvailability, pluginProblemDraft, dismissPluginQuestion, readRecord, readStats, messages, activeMarkdownPartId, nativeMessages, hasConfirmedConversation, contextTokens, send, continueIfOwed, steer, steerQueue, submitAnswer, dismissQuestion, dismissProblem, questionDraft, questionImageDraft, saveQuestionDraft, setMessages, status, evaluating, error, stop, clearError, resumeStream, setReattachSettled } =
 		useChatSession({ chatId, initialMessages, initialError, initiallyInFlight, selectedModel });
 
 	const controller = useOptionalInteractionLayers();
@@ -1848,6 +1882,34 @@ export function Chat({
 	panelContextReader.current = captureActionContext;
 	usePluginShortcutPage(`/chat/${encodeURIComponent(chatId)}`, captureActionContext);
 
+	/* MARKDOWN BLOCK EDITING (owner-approved): only a SETTLED, idle transcript
+	 * offers the pencil. `busy` covers our own stream, a foreign/wake turn and
+	 * a pending reconciliation; `compacting` mirrors the server gate that keeps
+	 * the record's model busy. The save API refuses either way — this gate only
+	 * keeps the affordance honest. */
+	const markdownBlocksEditable = !busy && !compacting;
+
+	/* The save seam: one POST, then adopt the projected record it returns.
+	 * The endpoint's response is the client's own post-edit truth (the same
+	 * projection GET /api/chats/[id] serves); a canonical read is the
+	 * fallback if a response ever omits it. Edits are idle-only and the
+	 * server refuses busy/compacting chats, so a full snapshot swap cannot
+	 * race an optimistic tail. */
+	const saveMarkdownBlockEdit = useCallback(async (messageId: string, contentIndex: number, target: MarkdownBlockEditTarget, nextSource: string) => {
+		const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/blocks`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ messageId, contentIndex, kind: target.kind, index: target.index, expectedSource: target.source, source: nextSource }),
+		});
+		let body: { ok?: boolean; messages?: LhMessage[]; error?: string } | undefined;
+		try { body = await response.json() as typeof body; } catch { body = undefined; }
+		if (!response.ok) throw new Error(body?.error || "Could not save block edit");
+		// Availability is passed through: a message swap must not blank a
+		// question/problem availability notice. turnError stays untouched.
+		if (Array.isArray(body?.messages)) setMessages(body.messages, undefined, pluginQuestionAvailability, pluginProblemAvailability);
+		else await readRecord();
+	}, [chatId, setMessages, readRecord, pluginQuestionAvailability, pluginProblemAvailability]);
+
 	const canonicalSourceIds = useMemo(() => new Set(canonicalMessages.map(message => message.id)), [canonicalMessages]);
 	const transcriptIds = useMemo(() => transcriptEntryIdentity(canonicalMessages), [canonicalMessages]);
 	const structurePanel = useSessionStructurePanel(kind === "practice" ? undefined : surfaceTarget);
@@ -1918,11 +1980,15 @@ export function Chat({
 				const sourceId = textPartMessageId(part.id);
 				const jumpId = sourceTextJumpId(part, sourceTextParts);
 				const blank = !part.text?.trim();
+				// Stored assistant prose carries its native location; synthetic
+				// send_to_user text has none (and must stay uneditable).
+				const messageId = part.sourceMessageId ?? sourceId ?? undefined;
 				return entry(
-					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
-						data-transcript-entry-text={blank ? undefined : ""}>
-						{!blank && <MessageResponse streaming={streaming}>{part.text}</MessageResponse>}
-					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
+					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}>
+						{!blank && <EditableMarkdownResponse streaming={part.id !== undefined && part.id === activeMarkdownPartId} messageId={messageId}
+							contentIndex={part.sourceContentIndex} enabled={markdownBlocksEditable && part.state === "done"}
+							saveEdit={saveMarkdownBlockEdit}>{part.text}</EditableMarkdownResponse>}
+					</div>, blank ? "anchor" : "prose",
 				);
 			}
 			case "data-plan-block":

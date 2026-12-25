@@ -256,13 +256,26 @@ it("ctx.ui colors the same source as native code fences in both themes without t
 	let ui!: PluginUi, activation!: AbortSignal;
 	const f = await fixture({ activate(ctx) { ui = ctx.ui; activation = ctx.signal; } });
 	try {
-		// Warm each independent adapter so the assertion isn't timed against
-		// cold grammar compilation or a browser's paint scheduling.
-		await new Promise(resolve => {
-			const ready = nativeCode.highlight({ code: text, language: "js", themes: nativeCode.getThemes() }, resolve);
-			if (ready) resolve(ready);
-		});
-		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: text, language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
+		// Shiki 3 defaults tokenizeTimeLimit to 500 ms. On the cold grammar
+		// compile the light theme can time out and vscode-textmate returns the
+		// rest of the line as one token; @streamdown/code then caches that
+		// truncated result permanently per source string. Warm the native
+		// grammar with unique decoy sources (never the asserted source, whose
+		// cache entry must stay clean) until a probe tokenizes its trailing
+		// comment completely.
+		let warm = false;
+		for (let attempt = 0; attempt < 5 && !warm; attempt++) {
+			const decoy = `const decoy${attempt} = ${attempt}; // 🎨`;
+			const result = await new Promise<HighlightResult>(resolve => {
+				const ready = nativeCode.highlight({ code: decoy, language: "js", themes: nativeCode.getThemes() }, resolve);
+				if (ready) resolve(ready);
+			});
+			const last = result.tokens.at(-1)?.at(-1);
+			warm = last !== undefined && last.content.includes("🎨") && last.htmlStyle?.color === "#6A737D";
+		}
+		assert.ok(warm, "native grammar still truncates the trailing comment after 5 warm-up decoys");
+		// The private adapter keeps no per-source cache, but warm its grammar too.
+		await new Promise(resolve => uncachedMarkdownCode.highlight({ code: "const privateDecoy = 0; // 🎨", language: "js", themes: uncachedMarkdownCode.getThemes() }, resolve));
 		await f.render(<><section id="native"><MessageResponse mode="static">{`\`\`\`js\n${text}\n\`\`\``}</MessageResponse></section><div id="editor" contentEditable suppressContentEditableWarning>{text}</div></>);
 		const editor = document.querySelector("#editor")!;
 		const original = editor.firstChild;

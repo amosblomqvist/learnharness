@@ -255,7 +255,10 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
 	}
 	record.messages = messages;
-	record.updatedAt = new Date().toISOString();
+	// A manual transcript edit (preserveUpdatedAt) changes model-facing
+	// history but is NOT conversation activity: the record and its resume
+	// invalidation persist, the answered-at order does not.
+	if (options?.preserveUpdatedAt !== true) record.updatedAt = new Date().toISOString();
 	writeChat(record, options?.nativeSettlement === true);
 }
 

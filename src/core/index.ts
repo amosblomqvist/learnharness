@@ -104,6 +104,10 @@ export * from "./coverage.ts";
 // ONE session→markdown formatter — the extractor's view and the user-facing
 // export share it. Pure, browser-safe.
 export * from "./session-markdown.ts";
+// markdown-block-edit.ts (2026-12-19): list/replace editable fenced code,
+// Mermaid, display math and inline math blocks in stored markdown. Pure,
+// browser-safe (shared by the client editor and the server save route).
+export * from "./markdown-block-edit.ts";
 // side-chat.ts (shared side conversations): ask-input validation,
 // thread lookup and the side model's lesson document. Pure, browser-safe.
 export * from "./side-chat.ts";
