@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import type { DispatchJobStatus, LhMessage } from "@/src/core";
+import { packSessionMessages, unpackSessionMessages, type SessionViewMessage } from "@/src/core";
 import type { ComposerModelDisplay } from "./model-picker";
 
 interface SessionSeed {
@@ -13,9 +14,10 @@ interface SessionSeed {
 // and large-text encoding have different semantics. Job and model display
 // seeds also join by identity with transcript and settings reads.
 export function serializeSessionSeed(seed: SessionSeed): string {
-	return JSON.stringify(seed);
+	return JSON.stringify({ ...seed, messages: packSessionMessages(seed.messages) });
 }
 
 export function parseSessionSeed(json: string): SessionSeed {
-	return JSON.parse(json) as SessionSeed;
+	const packed: Omit<SessionSeed, "messages"> & { messages: SessionViewMessage[] } = JSON.parse(json);
+	return { ...packed, messages: unpackSessionMessages(packed.messages) };
 }
