@@ -1,0 +1,9 @@
+Metadata-Version: 2.4
+Name: cli-anything-learnharness
+Version: 0.1.0
+Requires-Python: >=3.10
+Requires-Dist: click>=8.1
+Requires-Dist: prompt-toolkit>=3
+Requires-Dist: filelock>=3
+Dynamic: requires-dist
+Dynamic: requires-python
