@@ -9,8 +9,9 @@ import { SEARCH_ENGINES, type SearchEngineId } from "../src/core/search.ts";
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-search-expansion-"));
 process.env.LH_DATA_DIR = path.join(dir, "data");
 process.env.LH_AUTH_FILE = path.join(dir, "auth.json");
-delete process.env.DEEPSEEK_API_KEY;
-for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
+const KEYED_ENGINES = SEARCH_ENGINES.flatMap((engine) => engine.envVar ? [engine] : []);
+const SEARCH_KEYS = [...KEYED_ENGINES.map(({ envVar }) => envVar), "OPENAI_API_KEY", "DEEPSEEK_API_KEY"];
+for (const envVar of SEARCH_KEYS) delete process.env[envVar];
 const { saveKey, deleteKey, keyStatuses } = await import("../src/server/keys.ts");
 const { writeSettings, readSettings } = await import("../src/store/settings.ts");
 const { searchStatus, searchProvider } = await import("../src/server/search.ts");
@@ -18,14 +19,12 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
 	globalThis.fetch = async () => { throw new Error("unexpected external request"); };
-	deleteKey("DEEPSEEK_API_KEY");
-	for (const { envVar } of SEARCH_ENGINES) deleteKey(envVar);
+	for (const envVar of SEARCH_KEYS) deleteKey(envVar);
 	writeSettings({ version: 1 });
 });
 after(() => {
 	globalThis.fetch = realFetch;
-	delete process.env.DEEPSEEK_API_KEY;
-	for (const { envVar } of SEARCH_ENGINES) delete process.env[envVar];
+	for (const envVar of SEARCH_KEYS) delete process.env[envVar];
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -82,11 +81,11 @@ for (const { id, envVar, url, header, prefix, payload } of engines) {
 }
 
 it("all six saved keys follow the approved Automatic order as keys are removed", () => {
-	for (const { id, envVar } of SEARCH_ENGINES) {
+	for (const { id, envVar } of KEYED_ENGINES) {
 		const fake = id === "tavily" ? "tvly-fake-key-1234567890" : id === "firecrawl" ? "fc-fake-key-1234567890" : `${id}-fake-key-1234567890`;
 		assert.equal(saveKey(envVar, fake).ok, true);
 	}
-	for (const { id, envVar } of SEARCH_ENGINES) {
+	for (const { id, envVar } of KEYED_ENGINES) {
 		assert.equal(searchStatus().engine, id);
 		assert.equal(searchProvider()?.id, id);
 		deleteKey(envVar);
@@ -117,7 +116,7 @@ it("DeepSeek model credentials never activate search or reach the search service
 	assert.ok(saveKey(search, "fake-search-credential").ok);
 	writeSettings({ version: 1, agent: { search: { engine: "deepseek-search" } } });
 	assert.deepEqual(await (await GET()).json(), {
-		available: true, engine: "deepseek-search", reason: "search engine: deepseek-search (chosen)",
+		available: true, engine: "deepseek-search", reason: "search engine: deepseek-search (chosen)", keyless: { "openai-search": "unsupported" },
 	});
 	const hit = { title: "Example", url: "https://example.org/", snippet: "Result" };
 	let calls = 0;
@@ -201,3 +200,51 @@ for (const guard of ["Stop", "tool deadline"] as const) {
 		}
 	});
 }
+
+it("an OpenAI model key, saved or in the environment, never activates search", async () => {
+	const { GET } = await import("../app/api/search/route.ts");
+	const idle = { available: false, engine: null, reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search, or choose OpenAI Search", keyless: { "openai-search": "ready" } };
+	writeSettings({ version: 1, agent: { models: { researcher: { model: { provider: "openai", id: "scratch-model" } } } } });
+	assert.ok(saveKey("OPENAI_API_KEY", "fake-model-credential").ok);
+	assert.deepEqual(await (await GET()).json(), idle);
+	assert.equal(searchProvider(), null);
+	deleteKey("OPENAI_API_KEY");
+	process.env.OPENAI_API_KEY = "fake-env-model-key";
+	try {
+		assert.deepEqual(searchStatus(), idle);
+		assert.equal(searchProvider(), null);
+	} finally { delete process.env.OPENAI_API_KEY; }
+});
+
+it("OpenAI Search follows the researcher's model and runs only when chosen", () => {
+	const researcher = (provider: string, engine?: SearchEngineId) =>
+		writeSettings({ version: 1, agent: { ...(engine ? { search: { engine } } : {}), models: { researcher: { model: { provider, id: "scratch-model" } } } } });
+
+	researcher("anthropic", "openai-search");
+	assert.deepEqual(searchStatus(), { available: false, engine: null, reason: 'search engine is set to "openai-search" but the researcher model does not use an OpenAI API key or a ChatGPT connection', keyless: { "openai-search": "unsupported" } });
+
+	researcher("openrouter", "openai-search");
+	assert.equal(searchStatus().keyless["openai-search"], "unsupported", "an OpenAI model reached through another provider cannot run it");
+
+	researcher("openai", "openai-search");
+	assert.equal(searchStatus().reason, 'search engine is set to "openai-search" but the OpenAI API key is missing');
+	assert.equal(searchStatus().keyless["openai-search"], "blocked");
+	assert.equal(searchProvider(), null);
+
+	assert.equal(saveKey("OPENAI_API_KEY", "sk-fake-key-1234567890").ok, true);
+	assert.deepEqual(searchStatus(), { available: true, engine: "openai-search", reason: "search engine: openai-search (chosen)", keyless: { "openai-search": "ready" } });
+	assert.equal(searchProvider()?.id, "openai-search");
+
+	researcher("openai");
+	assert.equal(searchStatus().available, false, "ready is not chosen: Automatic never picks it");
+	assert.equal(searchStatus().keyless["openai-search"], "ready");
+	assert.equal(searchProvider(), null);
+
+	assert.equal(saveKey("EXA_API_KEY", "exa-fake-key-1234567890").ok, true);
+	researcher("openai", "openai-search");
+	assert.equal(searchProvider()?.id, "openai-search", "the choice wins over a keyed engine");
+
+	researcher("chatgpt", "openai-search");
+	assert.equal(searchStatus().reason, 'search engine is set to "openai-search" but no ChatGPT account is connected');
+	assert.equal(searchProvider(), null, "a ChatGPT researcher never borrows the API key, and never falls back to Exa");
+});
