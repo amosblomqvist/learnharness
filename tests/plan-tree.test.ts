@@ -111,6 +111,18 @@ function newChat(title: string): string {
 }
 
 describe("plan_init — the author-once mermaid tool (execute against the real store)", () => {
+	it("preserves arrow text in node titles while saving edge chains", async () => {
+		const chatId = newChat("Plan: arrow labels");
+		const res = await exec(planTools({ chatId, chatStore }), "plan_init", {
+			mermaid: 'graph TD\n a[Input --> output] ==> b("Next (optional) -.-> step") --> c[Final ==> result]',
+		});
+		assert.equal(res.ok, true);
+		assert.deepEqual(chatStore.getChat(chatId)!.tree!.nodes.map((node) => node.title), [
+			"Input --> output", "Next (optional) -.-> step", "Final ==> result",
+		]);
+		assert.deepEqual(chatStore.getChat(chatId)!.tree!.edges, [E("a", "b"), E("b", "c")]);
+	});
+
 	it("parses a mermaid block, builds the tree, persists, returns the full tree", async () => {
 		const chatId = newChat("Plan: init");
 		const tools = planTools({ chatId, chatStore });
