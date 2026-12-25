@@ -658,7 +658,8 @@ across awaits. One physical key cannot fall through a foreground closed by that 
 
 Settings lists registered shortcuts under plugin names, including unbound/conflicting
 entries. Rebind assigns one chord; Clear saves unbound; Reset restores the optional
-plugin default. Overrides share `lh:keymap` under `plugin:<pluginId>:<actionId>` and
+plugin default. Overrides are saved with the app's own shortcuts under
+`plugin:<pluginId>:<actionId>`, stay across app restarts, and
 survive disable/re-enable or temporary absence. Reset all also removes these overrides.
 Only enabled/active registrations participate in dispatch/conflicts.
 

@@ -2,8 +2,9 @@
 /**
  * The Keyboard section (thin settings wave): view / rebind / reset over
  * core/keyboard.ts's registry. The overrides persist in localStorage
- * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), so rebinding
- * is INSTANT — the dispatcher reads the map per keydown, no reload.
+ * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), and in a device
+ * file on desktop (saved-shortcuts.ts). Rebinding is
+ * INSTANT — the dispatcher reads the map per keydown, no reload.
  *
  * Rebind flow: click Rebind → the row listens for the next keydown
  * (capture phase, preventDefault — nothing types anywhere), eventBinding
@@ -199,7 +200,7 @@ export function KeyboardSection() {
 				</SettingsRow>)}</div>
 			</div>)}
 			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+				<span className="text-xs text-muted-foreground/70">Saved on this device. Only the shortcuts you changed are kept.</span>
 				<button
 					type="button"
 					onClick={resetAll}
