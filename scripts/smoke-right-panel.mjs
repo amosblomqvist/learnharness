@@ -663,14 +663,19 @@ export function activate(ctx) {
 	const afterBlurDigit = await nativeQuestionState();
 	await click(`${dock} [data-kbdrow="0"]`);
 	const blockedBefore = forbidden.length;
-	await blurOnKey('Enter'); await page.keyboard.press('Enter'); await paint();
+	// Enter presses a control only when the keyboard put focus on it.
+	const byKeyboard = async focus => {
+		await page.keyboard.down('Home');
+		try { await focus(); } finally { await page.keyboard.up('Home'); }
+	};
+	await byKeyboard(() => blurOnKey('Enter')); await page.keyboard.press('Enter'); await paint();
 	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), 'Enter');
 	assert.equal(forbidden.length, blockedBefore, 'a leaf that blurs on Enter cannot attempt a native request');
 	assert.deepEqual(afterBlurDigit, nativeBefore, 'a leaf that blurs on a digit cannot select a native answer');
 	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'self-blur keys cannot advance the native question');
 	console.log('Custom top-bar leaf self-blur neither changes the native answer nor attempts a submit request');
 	if (await page.$(calculatorPopup)) { await page.keyboard.press('Escape'); await page.waitForSelector(calculatorPopup, { hidden: true }); }
-	await page.focus(calculator);
+	await byKeyboard(() => page.focus(calculator));
 	await page.keyboard.press('2'); await page.keyboard.press('ArrowRight');
 	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'focused top-bar custom control leaves question keys alone');
 	await page.keyboard.press('Enter'); await visible(calculatorPopup);
