@@ -157,7 +157,7 @@ export function projectMarkdown(text: string) {
     }
     if (!topLevel) return children;
     const blockFrom = from === 0 ? 0 : text.lastIndexOf("\n", from - 1) + 1;
-    const nextBreak = text.indexOf("\n", to);
+    const nextBreak = to > 0 && text[to - 1] === "\n" ? to : text.indexOf("\n", to);
     const blockTo = nextBreak === -1 ? text.length : nextBreak;
     const source = text.slice(blockFrom, blockTo);
     const block = node.type === "code" || node.type === "math" ? completeFence(source, node.type)
