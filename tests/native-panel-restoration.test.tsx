@@ -235,6 +235,26 @@ const planLayout: PanelLayout = { entries: [{ id: NATIVE_PLAN_IDENTITY }, { id: 
 	recent: [NATIVE_PLAN_IDENTITY, pluginIdentity], active: pluginIdentity, visible: true };
 const planPopup = () => document.querySelector<HTMLElement>('[data-testid="plan-popup"]');
 
+test("the main composer /plan action opens the session's actual Plan surface without submitting", async () => {
+	const f = await fixture(new Map(), { recordMessages: planMessages });
+	try {
+		assert.equal(planPopup(), null);
+		const editor = document.querySelector<HTMLElement>('[data-testid="composer"] [data-file-path-input]');
+		assert.ok(editor, "main composer");
+		await act(async () => { editor.focus(); });
+		await act(async () => {
+			editor.textContent = "/plan";
+			editor.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		const option = document.querySelector<HTMLElement>('[role="listbox"][aria-label="Slash commands"] [role="option"]');
+		assert.ok(option && option.textContent?.startsWith("/plan"));
+		await f.click(option);
+		assert.match(planPopup()?.textContent ?? "", /Synthetic plan node/);
+		assert.equal(editor.textContent, "");
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
 test("actual Chat restores Plan straight into its tab from saved session content; Unpin returns only a live cover", async () => {
 	const f = await fixture(stored(planLayout, 2), { recordMessages: planMessages });
 	try {
