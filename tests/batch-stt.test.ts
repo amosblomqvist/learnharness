@@ -131,6 +131,30 @@ for (const engine of ["openai", "groq", "custom"] as const) {
 	});
 }
 
+test("custom dictation strips the Qwen3-ASR wrapper, including the empty-audio marker", async () => {
+	writeSettings({ version: 1, dictation: custom });
+	for (const [upstream, expected] of [
+		["language Russian<asr_text> Привет!\n", "Привет!"],
+		["language None<asr_text>", ""],
+		["language English\nmodel note\n<asr_text>Hello", "Hello"],
+		["Say language English<asr_text>hello", "Say language English<asr_text>hello"],
+	] as const) {
+		const res = await batchTranscriptionPost(recording(custom), "custom", deps(async () => Response.json({ text: upstream })));
+		assert.equal(res.status, 200);
+		assert.deepEqual(await res.json(), { text: expected });
+	}
+});
+
+test("OpenAI and Groq transcripts are never rewritten", async () => {
+	const text = "language English<asr_text>hello";
+	for (const engine of ["openai", "groq"] as const) {
+		const config = { ...defaults, engine } as const;
+		writeSettings({ version: 1, dictation: config });
+		const res = await batchTranscriptionPost(recording(config), engine, deps(async () => Response.json({ text })));
+		assert.deepEqual(await res.json(), { text });
+	}
+});
+
 test("keyless custom and multilingual omit authorization and language; other cloud keys cannot substitute", async () => {
 	const config = { ...custom, language: "multi" } as const;
 	writeSettings({ version: 1, dictation: config });
