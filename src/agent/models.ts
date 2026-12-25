@@ -183,6 +183,32 @@ export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
 	return contentsChanged ? { ...payload, contents: nextContents } : payload;
 }
 
+const ANTHROPIC_WORKSPACE_HEADER = "anthropic-workspace-id";
+
+/**
+ * Anthropic rejects unscoped API keys unless the request names the workspace.
+ * Reflect the documented ANTHROPIC_WORKSPACE_ID env value (real env or the
+ * keys seam's reflected auth.json value) as a header for direct Anthropic
+ * requests, preserving any explicit caller header. Other anthropic-messages
+ * transports (e.g. gateway providers) never receive this Anthropic credential.
+ */
+function withAnthropicWorkspaceHeader(
+	model: Model<Api>,
+	requestOptions: SimpleStreamOptions,
+): SimpleStreamOptions {
+	if (model.provider !== "anthropic" || model.api !== "anthropic-messages") return requestOptions;
+	const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID?.trim();
+	if (!workspaceId) return requestOptions;
+	const headers = requestOptions.headers;
+	if (headers && Object.keys(headers).some((name) => name.toLowerCase() === ANTHROPIC_WORKSPACE_HEADER)) {
+		return requestOptions;
+	}
+	return {
+		...requestOptions,
+		headers: { ...headers, [ANTHROPIC_WORKSPACE_HEADER]: workspaceId },
+	};
+}
+
 function withGoogleSignatureGuard(
 	model: Model<Api>,
 	requestOptions: SimpleStreamOptions,
@@ -283,7 +309,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
+			return stream(wireModel, context, withAnthropicWorkspaceHeader(wireModel, withGoogleSignatureGuard(wireModel, requestOptions)));
 		},
 	};
 }
