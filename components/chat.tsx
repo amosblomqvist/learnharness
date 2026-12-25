@@ -40,7 +40,7 @@ import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { describeSubagentSteer, SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
-import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
+import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
@@ -52,7 +52,7 @@ import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-stee
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { JobsContext, SavedDispatchReturnsContext, savedDispatchReturns } from "@/components/jobs-context";
 import { StatsBar } from "@/components/stats-bar";
 import { useServerEvent, useServerResync } from "@/components/server-events";
@@ -95,7 +95,7 @@ import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
 import { jumpToSessionTarget, resolveOverviewTarget, SessionMessageNavigation } from "@/components/session-navigation";
 import type { OverviewDestination } from "./session-overview-model";
-import { SessionStructureTab, useSessionStructurePanel, type StructureOptions } from "./session-structure-panel";
+import { SessionStructureTab, useSessionStructureFilters, useSessionStructurePanel } from "./session-structure-panel";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { selectionActionsFor } from "@/components/selection-action-registry";
 import { createCiteAction, type CitationEditTarget } from "@/components/citation-actions";
@@ -444,7 +444,7 @@ export function Chat({
 	// F2 opens the title rename (the chat header owns the editing state).
 	useEffect(() => {
 		const onRename = () => {
-			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+			if (!isShownOnPage(sessionFindScopeRef.current, controller)) return;
 			setTitleDraft(titleText);
 			setRenaming(true);
 		};
@@ -501,13 +501,13 @@ export function Chat({
 	const closeAbortAsk = useCallback(() => { pluginAbortTarget.current = null; setAbortAsk(null); }, []);
 	useEffect(() => {
 		const onAbort = () => {
-			if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+			if (!isShownOnPage(sessionFindScopeRef.current, controller)) return;
 			const pluginQuestion = capturePluginQuestionDismissal(pluginDismissal.current.canonicalMessages);
 			const side = sideThreadStateRef.current;
 			const sideRoot = (side?.mode === "panel" ? rightPanelRef.current : sessionFindScopeRef.current)?.querySelector<HTMLElement>('[data-testid="side-thread"]') ?? null;
 			const target = escAbortTarget({
 				abortAsk: abortAskRef.current !== null,
-				sideThread: !!side && isInteractionScopeEligible(sideRoot, controller) &&
+				sideThread: !!side && isShownOnPage(sideRoot, controller) &&
 					(side.mode !== "popover" || !side.restored || !!sideRoot?.contains(document.activeElement)),
 				mermaidFocus: mermaidFocusRef.current !== null || figureFocusRef.current !== null,
 				planOpen: planOpenRef.current && !planDocked.current,
@@ -681,7 +681,7 @@ export function Chat({
 		const unsubscribes = DISCLOSURE_KINDS.map((kind) => {
 			const event = kbdEventForChat(DISCLOSURES[kind].action);
 			const onToggle = (request: Event) => {
-				if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+				if (!isShownOnPage(sessionFindScopeRef.current, controller)) return;
 				request.preventDefault();
 				toggleAllDisclosures(kind, expandByDefault[kind]);
 			};
@@ -1212,7 +1212,7 @@ export function Chat({
 	const closeSideThreadRef = useRef(closeSideThread);
 	closeSideThreadRef.current = closeSideThread;
 	const toggleQuestionThread = useCallback(() => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller)) return;
+		if (!isShownOnPage(sessionFindScopeRef.current, controller)) return;
 		if (revealDockedSideThread()) return;
 		if (sideThreadStateRef.current) closeSideThreadRef.current();
 		else openSideThread({ anchor: { kind: "composer" }, questionCallId: pendingRef.current?.toolCallId });
@@ -1307,15 +1307,6 @@ export function Chat({
 		void send({ type: "next" });
 	}, [nextReady, send, submissionRunner, pendingTextInput, composerClipboard]);
 
-	/* ENTER FROM ANYWHERE (owner round 16 refinement, 2026-10-06 —
-	 * keyboard-first): the move-on must not require composer focus. The
-	 * window-level Enter (typing surfaces and buttons excluded — a
-	 * focused composer/button keeps its own lane, so no double fire)
-	 * fires the signal from body focus, a scroll, anywhere. sendNext
-	 * self-guards on nextReady, so the listener is inert outside the
-	 * pause — the dock-mounted listeners are gone by then (docks unmount
-	 * when nothing is active; the two never overlap). */
-	useEnterSubmits(sendNext, sessionFindScopeRef);
 
 	const syncFromServer = useCallback(async () => {
 		const record = await readRecord().catch(() => undefined);
@@ -1800,7 +1791,7 @@ export function Chat({
 	});
 
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!isShownOnPage(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
 			return;
@@ -1857,14 +1848,12 @@ export function Chat({
 		const shortcut = kbdEventForChat("open-session-structure");
 		const onShortcut = (event: Event) => {
 			const opener = structureButtonRef.current;
-			if (opener && !opener.disabled && isInteractionScopeEligible(opener, controller) && openStructure(opener, true)) event.preventDefault();
+			if (opener && !opener.disabled && isShownOnPage(opener, controller) && openStructure(opener, true)) event.preventDefault();
 		};
 		window.addEventListener(shortcut, onShortcut);
 		return () => window.removeEventListener(shortcut, onShortcut);
 	}, [controller, openStructure]);
-	const [structureFilters, setStructureFilters] = useState<StructureOptions>({
-		headings: true, subheadings: false, learner: true, prose: false, questions: true, demos: false,
-	});
+	const [structureFilters, setStructureFilters] = useSessionStructureFilters(chatId);
 	const structureOpen = structurePanel.root !== null;
 	const overviewId = useCallback((source: LhViewMessage | LhViewPart) => structureOpen ? transcriptIds.entry(source, "overview") : undefined, [structureOpen, transcriptIds]);
 	const followStructure = useCallback((destination: OverviewDestination) => {
@@ -2157,7 +2146,7 @@ export function Chat({
 		    the transcript reserves its height. data-session-surface scopes the
 		    session's reading rules (keep inline code/math whole when they fit, globals.css). */}
 		<div ref={pageFrameRef} data-page-frame="" data-session-surface="" className="flex h-dvh min-w-0">
-			<div className="flex min-w-0 flex-1 flex-col">
+			<div data-lh-panel="main" className="relative flex min-w-0 flex-1 flex-col">
 				{/* The top bar is its own block (owner, top-fade round 4): in flow
 				    above the scroller on the plain page background — no gradient. Its
 				    bottom outline (border-b border-border) matches the one that
@@ -3133,33 +3122,12 @@ export function DockOverlay({
 	// invitation or collapsed by scroll — Enter is never dead. Any live
 	// dictation FINISHES FIRST (the flush lands in the reading-thinking
 	// field, its live claim — the nothing-gets-lost law), then the check
-	// opens. Typing surfaces, focused buttons, and keyboard-focused
-	// transcript summaries and payloads keep their own Enter. The reading-thinking field
-	// opens from inside; a mouse click on a transcript summary does not
-	// take Enter away from the waiting check.
-	useEffect(() => {
-		if ((!pending && !pluginQuestion && !unreadablePlugin) || expanded) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key !== "Enter" || e.altKey || e.defaultPrevented || rightPanelOrigin(e.target) || pluginQuestionKeySuppressed(e) || composingQuestionKey(e) || !isInteractionScopeEligible(blockRef.current, controller)) return;
-			if (e.shiftKey && !e.metaKey && !e.ctrlKey) return;
-			const t = e.target as HTMLElement | null;
-			if (
-				t &&
-				((t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range") ||
-				t.tagName === "TEXTAREA" ||
-				t.isContentEditable ||
-				t.closest("button") ||
-				transcriptSummaryKeepsNativeEnter(t) || toolPayloadOwnsEnter(t))
-			)
-				return;
-			e.preventDefault();
-			void finishDictation().then(() => {
-				expandAndRevealRef.current();
-			}, () => {});
-		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [pending, pluginQuestion, unreadablePlugin, expanded, controller]);
+	// opens. The reading-thinking field opens from inside.
+	useEnterSubmits(() => {
+		void finishDictation().then(() => {
+			expandAndRevealRef.current();
+		}, () => {});
+	}, blockRef, { rank: "open", modified: true, enabled: (!!pending || !!pluginQuestion || unreadablePlugin) && !expanded });
 
 	useEffect(() => {
 		const el = scrollRef.current;

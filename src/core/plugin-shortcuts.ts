@@ -6,8 +6,14 @@ export interface PluginShortcutViewScope {
 }
 export interface PluginActionShortcut {
 	readonly scope: "app" | PluginShortcutViewScope;
-	/** Canonical host spelling, e.g. mod+shift+d. Omit for initially unbound. */
+	/** Canonical host spelling, e.g. mod+shift+d or a single key such as z.
+	 * Escape, Tab and Enter are reserved. Omit for initially unbound. */
 	readonly defaultBinding?: string;
+	/** Also run the action while the key is held, at the keyboard's repeat
+	 * rate. A repeat is skipped while run is still going, and repeats stop for
+	 * that press once focus, the foreground, the page or the plugin changes.
+	 * Default false. Older apps ignore this and run once per press. */
+	readonly repeat?: boolean;
 }
 export interface PluginShortcutCandidate {
 	id: `plugin:${string}:${string}`;
@@ -22,6 +28,8 @@ export interface ResolvedPluginShortcut extends PluginShortcutCandidate {
 	source: "user" | "default";
 	status: "active" | "unbound" | "conflict" | "invalid";
 	reason?: string;
+	/** The core action this view shortcut replaces while its view is focused. */
+	priorityOver?: string;
 }
 export function pluginShortcutId(pluginId: string, actionId: string): PluginShortcutCandidate["id"] { return `plugin:${pluginId}:${actionId}`; }
 
@@ -32,17 +40,21 @@ export function isPluginShortcutBinding(binding: unknown): binding is string {
 	const key = parts[4]!;
 	if (["escape", "tab", "enter"].includes(key)) return false;
 	const functionKey = /^f(?:[1-9]|1\d|2[0-4])$/.test(key);
-	if (!parts[1] && !parts[2]) return functionKey;
-	return functionKey || /^[!-~]$/.test(key) && key === key.toLowerCase() ||
-		["arrowup", "arrowdown", "arrowleft", "arrowright", "backspace", "delete", "home", "end", "pageup", "pagedown", "insert", " "].includes(key);
+	const named = functionKey || ["arrowup", "arrowdown", "arrowleft", "arrowright", "backspace", "delete", "home", "end", "pageup", "pagedown", "insert", " "].includes(key);
+	if (parts[1] || parts[2]) return named || /^[!-~]$/.test(key) && key === key.toLowerCase();
+	// One key. Shift alone is already part of the character it types.
+	if (parts[3]) return functionKey;
+	return named || key.length === 1 && key === key.toLowerCase() && !/[\s\p{C}]/u.test(key);
 }
 
 export function preparePluginShortcut(value: unknown): PluginActionShortcut {
-	const invalid = (): never => { throw new Error("Plugin shortcut requires an explicit app or nonempty session/view scope and a valid optional defaultBinding"); };
+	const invalid = (): never => { throw new Error("Plugin shortcut requires an explicit app or nonempty session/view scope and a valid optional defaultBinding and boolean repeat"); };
 	if (!value || typeof value !== "object" || Array.isArray(value)) return invalid();
-	const { scope, defaultBinding } = value as Record<string, unknown>;
+	const { scope, defaultBinding, repeat } = value as Record<string, unknown>;
 	if (defaultBinding !== undefined && !isPluginShortcutBinding(defaultBinding)) return invalid();
-	if (scope === "app") return Object.freeze({ scope, ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
+	if (repeat !== undefined && typeof repeat !== "boolean") return invalid();
+	const options = { ...(defaultBinding !== undefined ? { defaultBinding } : {}), ...(repeat ? { repeat } : {}) };
+	if (scope === "app") return Object.freeze({ scope, ...options });
 	if (!scope || typeof scope !== "object" || Array.isArray(scope)) return invalid();
 	const { sessions, views } = scope as Record<string, unknown>;
 	if (sessions !== undefined && (!Array.isArray(sessions) || sessions.some(kind => kind !== "teaching" && kind !== "practice"))) return invalid();
@@ -51,7 +63,7 @@ export function preparePluginShortcut(value: unknown): PluginActionShortcut {
 	return Object.freeze({ scope: Object.freeze({
 		...(sessions ? { sessions: Object.freeze([...sessions as ("teaching" | "practice")[]]) } : {}),
 		...(views ? { views: Object.freeze([...views as string[]]) } : {}),
-	}), ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
+	}), ...options });
 }
 export function pluginShortcutScopesOverlap(a: PluginShortcutCandidate, b: PluginShortcutCandidate): boolean {
 	const x = a.shortcut.scope, y = b.shortcut.scope;
@@ -71,12 +83,18 @@ export function resolvePluginShortcuts(candidates: readonly PluginShortcutCandid
 		const base = { ...candidate, binding: typeof binding === "string" ? binding : "", source: user ? "user" as const : "default" as const };
 		if (binding === "") return { ...base, status: "unbound" };
 		if (!isPluginShortcutBinding(binding)) return { ...base, status: "invalid", reason: "Not an allowed plugin action shortcut" };
-		if (core.has(binding)) return { ...base, status: "conflict", reason: `Conflicts with core shortcut: ${core.get(binding)}` };
+		if (core.has(binding)) {
+			const scope = candidate.shortcut.scope;
+			return scope !== "app" && scope.views?.length
+				? { ...base, status: "active", priorityOver: core.get(binding)! }
+				: { ...base, status: "conflict", reason: `Conflicts with core shortcut: ${core.get(binding)}` };
+		}
 		return { ...base, status: "active" };
 	});
 	for (const row of rows) {
-		if (!row.binding || !isPluginShortcutBinding(row.binding) || core.has(row.binding)) continue;
-		const other = rows.find(other => other !== row && other.binding === row.binding && pluginShortcutScopesOverlap(row, other) && (row.source === "default" || other.source === "user"));
+		const lost = core.has(row.binding) && !row.priorityOver;
+		if (!row.binding || !isPluginShortcutBinding(row.binding) || lost) continue;
+		const other = rows.find(other => other !== row && other.binding === row.binding && !(core.has(other.binding) && !other.priorityOver) && pluginShortcutScopesOverlap(row, other) && (row.source === "default" || other.source === "user"));
 		if (other) { row.status = "conflict"; row.reason = `Conflicts with ${other.pluginName} · ${other.name}`; }
 	}
 	return rows;

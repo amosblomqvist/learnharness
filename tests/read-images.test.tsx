@@ -1,4 +1,5 @@
 import React, { act, useRef, useState } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoot } from "react-dom/client";
@@ -225,6 +226,7 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		const waitingCheck = () => { leakedActivation++; };
 		document.addEventListener("keydown", waitingCheck);
 		try {
+			keyboardFocus(summary, dom.window);
 			assert.equal((await key(summary, "Enter")).defaultPrevented, false);
 			assert.equal((await key(thumbnail, " ")).defaultPrevented, false);
 			assert.equal(leakedActivation, 0, "native activation stays in the READ trace, not the waiting check");

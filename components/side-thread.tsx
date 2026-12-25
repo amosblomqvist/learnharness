@@ -1,8 +1,9 @@
 "use client";
 
+import { mouseFocusedControl } from "./enter-submits";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
-import { actionForBinding, collectCitations, eventBinding, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
+import { actionForBinding, collectCitations, eventBinding, focusKeepsKey, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
@@ -113,11 +114,12 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	return (
 		<div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="side-thread" onKeyDown={(event) => {
 				if (!isInteractionScopeEligible(event.currentTarget, controller)) return;
-				if (dictation && actionForBinding(eventBinding(event.nativeEvent)) === "toggle-dictation") {
+				if (dictation && !focusKeepsKey(event.nativeEvent) && actionForBinding(eventBinding(event.nativeEvent)) === "toggle-dictation") {
 					event.preventDefault(); event.stopPropagation(); dictation.toggle();
 				} else if (event.key === "Enter") {
 					// This companion owns its controls even when docked. Preserve
 					// native button activation, but never submit the main question.
+					if (mouseFocusedControl(event.nativeEvent)) event.preventDefault();
 					event.stopPropagation();
 				}
 			}}>

@@ -1,5 +1,6 @@
 import React, { act, useRef } from "react";
 (globalThis as Record<string, unknown>).React = React;
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
@@ -151,7 +152,7 @@ describe("explicit plugin chrome", () => {
 			assert.equal(after?.surface === "session" && after.view.title, "New snapshot");
 			f.document.addEventListener("keydown", () => { externalKeys++; });
 			await act(async () => {
-				control()!.focus();
+				keyboardFocus(control()!, window);
 				for (const name of ["Enter", " ", "ArrowLeft", "1"]) assert.equal(key(control()!, name).defaultPrevented, false);
 			});
 			assert.deepEqual([leafKeys, externalKeys], [4, 0]);

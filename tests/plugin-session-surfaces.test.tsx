@@ -803,6 +803,33 @@ it("the actual native Plan and plugin cover share a host close frame, but retain
 	assert.equal(f.controller.isElementEligible(companion), true);
 }));
 
+for (const place of ["full-page view", "floating window"] as const) {
+	it(`a popover from a shadow root in a ${place} opens, is covered by another view and closes with its own`, async () => withFixture(async f => {
+		const caller = new AbortController();
+		const anchor = document.createElement("button"); anchor.textContent = "Shadow tool";
+		const content: PluginUiContent = container => {
+			const host = document.createElement("div"); container.append(host);
+			host.attachShadow({ mode: "open" }).append(anchor);
+		};
+		let owner!: { dispose(): void };
+		if (place === "full-page view") owner = await f.open("Owner", content);
+		else await act(async () => { owner = f.ui.openFloatingWindow({ title: "Owner", content }, { signal: caller.signal }); });
+		const popup = () => document.querySelector<HTMLElement>('[data-testid="plugin-popover"]');
+		let closes = 0;
+		await act(async () => { f.ui.openPopover(anchor, { title: "Tool", content: document.createElement("div"), onClose: () => { closes++; } }, { signal: caller.signal }); });
+		assert.ok(popup(), "the popover opens");
+		assert.equal(popup()!.hasAttribute("inert"), false);
+		const cover = await f.open("Another view");
+		assert.equal(popup()?.hasAttribute("inert"), true, "covered with its page");
+		await act(async () => cover.dispose());
+		// A floating window only holds its keys while focus is in it.
+		if (place === "full-page view") assert.equal(popup()?.hasAttribute("inert"), false);
+		await act(async () => owner.dispose());
+		assert.equal(popup(), null, "it closes with its view");
+		assert.equal(closes, 0, "as disposal, not as a user close");
+	}));
+}
+
 it("surface-owned menus/dialogs have explicit interaction ownership and one-Escape behavior", async () => withFixture(async f => {
 	await f.open("Owner", container => { const button = document.createElement("button"); button.dataset.anchor = ""; button.textContent = "Open"; container.append(button); });
 	const anchor = document.querySelector<HTMLElement>("[data-anchor]")!; anchor.focus();

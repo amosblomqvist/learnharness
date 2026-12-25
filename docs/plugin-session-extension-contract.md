@@ -486,9 +486,10 @@ physically fits; impossibly small frames cannot expose every hit target. No plug
 option, arbitrary tab-order manipulation or global live panel lifetime is provided.
 
 Opening a panel does not globally take focus or own Escape; the page remains interactive.
-Panel-focused keys cannot reach the main question/submit or field-cycle fallbacks. Tab and
-Shift+Tab do not traverse controls in the panel. A focused host input can still claim its
-own Shift+Tab thinking shortcut; nested documents own their own key events.
+Unclaimed Enter and digits from the panel reach the page's main action and visible question,
+so content must call `preventDefault()` on keys it handles. Tab does not cycle main-page fields
+from the panel, and Tab and Shift+Tab do not traverse its controls. A focused control can
+claim Shift+Tab; nested documents own their own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch entries only inside the panel when those chords reach the
 renderer; browser chrome can reserve them, so clicking a tab or using Left/Right/Home/End
 on focused tabs remains available. Eligible app/page-scoped plugin action shortcuts retain their existing

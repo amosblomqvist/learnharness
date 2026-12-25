@@ -43,7 +43,13 @@ export type KeyAction =
 	| "toggle-why"
 	| "toggle-agent-thinking"
 	| "open-session-structure"
-	| "toggle-question-thread";
+	| "toggle-question-thread"
+	| "focus-panel-left"
+	| "focus-panel-right"
+	| "scroll-up"
+	| "scroll-down"
+	| "scroll-half-up"
+	| "scroll-half-down";
 
 /** Where Settings and the cheat sheet group an action. The dispatcher and
  *  mounted surfaces enforce each action's runtime scope. */
@@ -65,12 +71,18 @@ export interface KeyActionDef {
 export const KEYBOARD_ACTIONS: readonly KeyActionDef[] = [
 	{ id: "toggle-dictation", label: "Toggle dictation", scope: "global", binding: "mod+d" },
 	{ id: "open-settings", label: "Open settings", scope: "global", binding: "mod+," },
-	{ id: "open-model-picker", label: "Model selector", scope: "global", binding: "mod+k" },
-	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "global", binding: "shift+tab" },
+	{ id: "open-model-picker", label: "Model selector", scope: "chat", binding: "mod+k" },
+	{ id: "cycle-thinking", label: "Cycle thinking level", scope: "chat", binding: "shift+tab" },
 	{ id: "toggle-sidebar", label: "Toggle sessions sidebar", scope: "global", binding: "mod+b" },
 	{ id: "toggle-right-panel", label: "Toggle right panel", scope: "global", binding: "mod+shift+b" },
 	{ id: "close-right-panel-tab", label: "Close right panel tab", scope: "right-panel", binding: "mod+w" },
 	{ id: "sessions-search", label: "Search sessions", scope: "global", binding: "mod+shift+f" },
+	{ id: "focus-panel-left", label: "Focus the panel to the left", scope: "global", binding: "alt+arrowleft" },
+	{ id: "focus-panel-right", label: "Focus the panel to the right", scope: "global", binding: "alt+arrowright" },
+	{ id: "scroll-up", label: "Scroll up", scope: "global", binding: "" },
+	{ id: "scroll-down", label: "Scroll down", scope: "global", binding: "" },
+	{ id: "scroll-half-up", label: "Scroll up half a page", scope: "global", binding: "" },
+	{ id: "scroll-half-down", label: "Scroll down half a page", scope: "global", binding: "" },
 	// (The Alt+↑/↓/↵ session cycle was RETIRED, owner 2026-10-10: barely
 	// used, felt laggy. Session navigation lives IN the search now — ↑/↓
 	// walk the filtered list, Enter opens (first match when nothing
@@ -141,8 +153,11 @@ export function saveOverrides(overrides: KeymapOverrides): void {
 export function effectiveKeymap(): Map<string, KeyAction> {
 	const overrides = loadOverrides();
 	const map = new Map<string, KeyAction>();
-	for (const def of KEYBOARD_ACTIONS) {
+	// Saved keys go in last: a default, such as a newly added one, never takes
+	// a key the learner chose for something else.
+	for (const saved of [false, true]) for (const def of KEYBOARD_ACTIONS) {
 		if (def.displayOnly) continue; // surface-owned, never dispatched
+		if ((overrides[def.id] !== undefined) !== saved) continue;
 		const binding = overrides[def.id] ?? def.binding;
 		if (typeof binding === "string" && binding) map.set(binding, def.id);
 	}
@@ -208,15 +223,43 @@ export function kbdEventForAction(action: KeyAction): string {
 	return `lh:kbd-${action}`;
 }
 
-/** True when the event lands in a typing surface (input, textarea, or a
- *  contentEditable). In one, only mod/alt combos (and Tab, which types
- *  nothing) may fire — bare keys belong to the field (typing, caret). */
-export function isTypingSurface(e: KeyboardEvent): boolean {
-	const target = e.target as HTMLElement | null;
-	if (!target) return false;
+/** The real origin, including a field inside a plugin's open shadow root. */
+export function keyOrigin(e: KeyboardEvent): HTMLElement | null {
+	return (e.composedPath?.()[0] ?? e.target) as HTMLElement | null;
+}
+
+/** Inputs that hold no text. They keep only the keys they use. */
+const CONTROL_INPUTS = new Set(["checkbox", "radio", "range", "button", "submit", "reset", "image", "file", "color"]);
+const SPACE_CONTROLS = "button, summary, audio, video, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], input[type='checkbox'], input[type='radio'], input[type='button'], input[type='submit'], input[type='reset'], input[type='image'], input[type='file'], input[type='color']";
+const SLIDERS = "input[type='range'], [role='slider']";
+const RADIOS = "input[type='radio'], [role='radio']";
+
+/** A typing surface: a text input, textarea, select or contentEditable. */
+export function isTextField(target: HTMLElement): boolean {
 	const tag = target.tagName;
-	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+	if (tag === "INPUT") return !CONTROL_INPUTS.has((target.getAttribute("type") ?? "").toLowerCase());
+	if (tag === "TEXTAREA" || tag === "SELECT") return true;
 	return target.isContentEditable;
+}
+
+/** True when the event lands in a typing surface. In one, only mod/alt combos
+ *  (and Tab, which types nothing) may fire — bare keys belong to the field. */
+export function isTypingSurface(e: KeyboardEvent): boolean {
+	const target = keyOrigin(e);
+	return !!target && isTextField(target);
+}
+
+/** Whatever is focused goes first. A press without Mod or Alt belongs to a
+ *  text field; Space belongs to the button or checkbox it would activate,
+ *  and arrows and paging keys to a slider. Controls that handle other keys
+ *  claim them with preventDefault. */
+export function focusKeepsKey(e: KeyboardEvent): boolean {
+	if (e.metaKey || e.ctrlKey || e.altKey) return false;
+	if (isTypingSurface(e)) return true;
+	const target = keyOrigin(e);
+	if (e.key === " ") return !!target?.closest?.(SPACE_CONTROLS);
+	if (/^(?:Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/.test(e.key) && target?.closest?.(SLIDERS)) return true;
+	return e.key.startsWith("Arrow") && !!target?.closest?.(RADIOS);
 }
 
 /** macOS styling for binding display ("⌘D", "⇧⇥", "⌥↑"). */

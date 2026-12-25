@@ -8,9 +8,9 @@ const candidate = (pluginId: string, actionId = "draw", scope: unknown = { sessi
 });
 const core = new Map([["mod+d", "Toggle dictation"]]);
 
-test("plugin shortcuts accept canonical modified single chords and function keys only", () => {
-	for (const binding of ["mod+d", "alt+shift+x", "mod+alt+shift+arrowdown", "f1", "f24", "shift+f3", "mod++", "mod+,", "mod+ "]) assert.equal(isPluginShortcutBinding(binding), true, binding);
-	for (const binding of ["", "d", "?", "arrowdown", "shift+d", "mod+enter", "alt+tab", "mod+escape", "Escape", "ctrl+d", "cmd+d", "mod+shift", "f25", "mod+d mod+x", "shift+mod+d", "mod+unidentified", "mod+space"]) assert.equal(isPluginShortcutBinding(binding), false, binding);
+test("plugin shortcuts accept canonical single keys and modified chords, never reserved keys", () => {
+	for (const binding of ["mod+d", "alt+shift+x", "mod+alt+shift+arrowdown", "f1", "f24", "shift+f3", "mod++", "mod+,", "mod+ ", "z", "0", "-", "=", "+", "?", "é", " ", "arrowdown", "pagedown"]) assert.equal(isPluginShortcutBinding(binding), true, binding);
+	for (const binding of ["", "Z", "shift+d", "shift+arrowdown", "enter", "tab", "escape", "shift+tab", "dead", "shift", "capslock", "mod+enter", "alt+tab", "mod+escape", "Escape", "ctrl+d", "cmd+d", "mod+shift", "f25", "mod+d mod+x", "shift+mod+d", "mod+unidentified", "mod+space"]) assert.equal(isPluginShortcutBinding(binding), false, binding);
 });
 
 test("shortcut scope is explicit, validated and detached from author arrays", () => {
@@ -20,7 +20,7 @@ test("shortcut scope is explicit, validated and detached from author arrays", ()
 	assert.deepEqual(definition, { scope: { sessions: ["teaching"], views: ["board"] } });
 	assert.ok(Object.isFrozen(definition)); assert.ok(Object.isFrozen(definition.scope));
 	assert.deepEqual(preparePluginShortcut({ scope: "app" }), { scope: "app" });
-	for (const value of [{}, { scope: {} }, { scope: { sessions: [] } }, { scope: "global" }, { scope: { sessions: ["quiz"] } }, { scope: { views: [""] } }, { scope: "app", defaultBinding: "d" }, { scope: "app", defaultBinding: "" }]) assert.throws(() => preparePluginShortcut(value), /shortcut/i);
+	for (const value of [{}, { scope: {} }, { scope: { sessions: [] } }, { scope: "global" }, { scope: { sessions: ["quiz"] } }, { scope: { views: [""] } }, { scope: "app", defaultBinding: "enter" }, { scope: "app", defaultBinding: "" }]) assert.throws(() => preparePluginShortcut(value), /shortcut/i);
 });
 
 test("scope overlap is static and plugin view IDs are owner-scoped", () => {
@@ -59,4 +59,15 @@ test("nonoverlapping shortcuts share chords; clear differs from reset; corrupt o
 	assert.equal(resolvePluginShortcuts([one], { [one.id]: "" }, core)[0]!.status, "unbound");
 	assert.equal(resolvePluginShortcuts([one], {}, core)[0]!.status, "active");
 	assert.equal(resolvePluginShortcuts([one], { [one.id]: "tab" }, core)[0]!.status, "invalid");
+});
+
+test("only a views shortcut may take a core key, and it says which action it replaces", () => {
+	const view = candidate("one", "draw", { views: ["pad"] }, "mod+d");
+	const [row] = resolvePluginShortcuts([view], {}, core);
+	assert.deepEqual([row!.status, row!.priorityOver], ["active", "Toggle dictation"]);
+	for (const scope of ["app", { sessions: ["teaching"] }]) {
+		assert.equal(resolvePluginShortcuts([candidate("one", "draw", scope, "mod+d")], {}, core)[0]!.status, "conflict");
+	}
+	const rival = candidate("one", "other", { views: ["pad"] }, "mod+d");
+	assert.ok(resolvePluginShortcuts([view, rival], {}, core).every(entry => entry.status === "conflict"), "two views on one core key still have no winner");
 });

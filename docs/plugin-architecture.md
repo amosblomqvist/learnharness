@@ -282,6 +282,8 @@ restored without focusing detached/covered controls. Browser Tab navigation rema
 unchanged. Declarative action shortcuts use `src/core/plugin-shortcuts.ts` for validation,
 static scope-overlap/conflict resolution, and `components/plugin-shortcuts.tsx` for
 route-keyed page readers and eligible dispatch through the existing action runner.
+Registered page windows and side panels carry `data-plugin-shortcut-view`, so a `views`
+scope follows its focused view into floating, pinned and covering placements.
 Shortcut metadata is captured at registration; dynamic disabled state stays live.
 The existing `lh:keymap` store, Keyboard Settings and cheat sheet include plugin actions.
 The interaction controller snapshots original foreground ownership at key capture;

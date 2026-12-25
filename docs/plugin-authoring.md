@@ -622,7 +622,12 @@ ctx.registerAction({
 ```
 
 `scope: "app"` explicitly enables an action across pages. Otherwise provide a nonempty
-`sessions` and/or `views` scope; view IDs always belong to this plugin. Registration
+`sessions` and/or `views` scope; view IDs always belong to this plugin. A view ID names
+one of your `registerView`, `registerPageWindow` or `registerSidePanel` registrations.
+Its shortcut also works while focus is inside that page window or side panel, floating,
+pinned or covering the page, and there it goes before a same-key shortcut that only
+matches the page underneath. The action still receives the current page's context.
+Registration
 captures a detached/frozen scope/default. Unregister/re-register to change them;
 `refreshActions()` remains for dynamic enabled state, not shortcut metadata changes.
 A shortcut requires no button placement, and actions without `shortcut` are unchanged.
@@ -630,11 +635,30 @@ Existing actions opting in must accept `placement: "keyboard"`, not assume `top-
 App-wide actions still receive actual session/plugin-view context on those pages.
 
 Bindings use the existing canonical `mod`, `alt`, `shift`, key order: `mod+shift+d`,
-`alt+x`, `f8`, etc. `mod` accepts Ctrl or Cmd. Only single Mod/Alt chords and function
-keys F1–F24 are supported. Escape/Tab/Enter combinations, bare typing/navigation keys,
-sequences and OS-wide hotkeys are not supported. Existing typing-surface guards apply;
-leaf editors get first refusal. Repeats, handled events and composition do not invoke
-plugin actions. Invocation uses the existing disabled/busy/error-handled action runner.
+`alt+x`, `f8`, etc. `mod` accepts Ctrl or Cmd. A binding is one key or one Mod/Alt chord.
+One key is a single lowercase character or symbol (`z`, `0`, `-`, `=`, `?`), `" "` for
+Space, a function key F1–F24, or `arrowup`, `arrowdown`, `arrowleft`, `arrowright`,
+`backspace`, `delete`, `home`, `end`, `pageup`, `pagedown` or `insert`. Shift is part of
+the character, so write `?`, not `shift+/`; Shift+letter matches the plain letter.
+Escape/Tab/Enter, sequences and OS-wide hotkeys are not supported.
+
+Whatever is focused goes first. A key without Mod or Alt types its character in a text
+field or select and does not invoke the action there, and Space activates a focused
+button instead. Leaf editors and controls get first refusal. Apps released before
+one-key support reject `registerAction` for a one-key `defaultBinding`, so set
+`minAppVersion` accordingly. Handled events and composition do not invoke plugin
+actions, and neither do key repeats unless the shortcut asks for them. Invocation uses
+the existing disabled/busy/error-handled action runner.
+
+Set `repeat: true` to also run the action while the key is held, at the keyboard's
+repeat rate, for steps such as zooming. Leave it off for toggles. It works with whatever
+binding the learner gives the action, one key or a chord. A repeat that arrives while
+`run` is still going, or while the action is disabled, is skipped, not queued. Repeats
+stop for that press, and reach nothing else, once focus moves, the foreground or page
+changes, the action is unregistered or rebound, the window loses focus or a modifier is
+pressed or released. If `run` moves focus or replaces the focused element, that ends
+them too. Apps released before `repeat` accept it and run the action once per press, so
+raise `minAppVersion` only if the action is no use without repeats.
 
 App-wide means across pages, not through blocking UI. Dialogs, menus, native expanded
 viewers and another plugin's foreground surface block shortcuts. An action remains
@@ -649,13 +673,28 @@ plugin default. Overrides share `lh:keymap` under `plugin:<pluginId>:<actionId>`
 survive disable/re-enable or temporary absence. Reset all also removes these overrides.
 Only enabled/active registrations participate in dispatch/conflicts.
 
-Core effective bindings always take precedence. Scope-overlapping competing plugin
+A `views` action may use a key that an app action uses. It replaces the app action
+while focus is inside that view, or on nothing while the view covers the page, and
+Settings says which action it takes priority over. App- and session-scoped plugin
+actions never override an app binding. Scope-overlapping competing plugin
 defaults remain inactive with no load-order winner. Explicit plugin assignments beat
 plugin defaults; Settings refuses core collisions and collisions with other explicit
 plugin assignments without changing saved bindings. Conflicts use declared scope overlap,
 not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord. If
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
+
+### Keys your view handles
+
+**Call `preventDefault()` on every key your view handles itself**, including Enter,
+Space and digits. A key you leave unhandled stays available to the host: Enter can
+submit the learner's open question or send their message, digits can pick an answer
+row, and a shortcut can run. This applies in the side panel and floating windows too.
+
+Enter presses a focused button, link or control with an interactive `role` only when
+the keyboard put focus on it. Clicking it does not make Enter press it again. If a key
+press inside your view moves focus between your own controls, the new control counts
+as keyboard-focused.
 
 ### Custom top-bar controls
 

@@ -38,7 +38,10 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	let active: Element = dom.document.body;
 	Object.defineProperty(dom.document, "activeElement", { get: () => active });
-	dom.window.HTMLElement.prototype.focus = function () { active = this; };
+	dom.window.HTMLElement.prototype.focus = function () {
+		active = this;
+		this.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+	};
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
