@@ -377,6 +377,7 @@ export function Chat({
 	};
 	const textTarget = (): Extract<PluginSubmissionTarget, { type: "text" }> | undefined => surfaceTarget ? { type: "text", sessionId: chatId, sessionKind: kind === "practice" ? "practice" : "teaching", surfaceTarget, channels: ["content"] } : undefined;
 	const scrollContextRef = useRef<StickToBottomContext | null>(null);
+	const stopTranscriptScroll = useCallback(() => scrollContextRef.current?.stopScroll(), []);
 	const sourceTextParts = useMemo(() => firstSourceTextParts(messages), [messages]);
 	const newestTurnFrom = newestLearnerTurnFrom(messages);
 	const sideEntries = useMemo(() => sideEntryPoints(nativeMessages, messages), [nativeMessages, messages]);
@@ -1979,7 +1980,7 @@ export function Chat({
 				key: `thought:${first.stepKey ?? first.key}`, kind: "work", provisional: !segments.length, rail: true,
 				descriptor: segments[0] && describeEntry(segments[0].part, "thinking", "reasoning", working, "tutor"),
 				node: <Reasoning isStreaming={working}>
-					<ReasoningTrigger />
+					<ReasoningTrigger stopScroll={stopTranscriptScroll} />
 					<ReasoningContent>{segments}</ReasoningContent>
 				</Reasoning>,
 			});
@@ -2056,7 +2057,8 @@ export function Chat({
 				key, actionRail: m.role === "assistant", entries: renderAssistantEntries(m, teach, status === "streaming" && mi === messages.length - 1, key),
 				wrap: (nodes, visible) => <Message from="assistant" className="lh-transcript-flow lh-transcript-assistant" data-transcript-row={visible ? "" : undefined}
 					data-older-transcript-row={visible ? older : undefined} data-transcript-anchor={visible ? undefined : ""}>
-					<MessageContent className={`lh-transcript-flow w-full${visible ? "" : " overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
+					{/* Clip, not hidden: a hidden row is a scroll container and would pin an open Thinking toggle in place. */}
+					<MessageContent className={`lh-transcript-flow w-full ${visible ? "overflow-clip" : "overflow-visible"}`} data-transcript-anchor={visible ? undefined : ""}>{nodes}</MessageContent>
 				</Message>,
 			};
 		}
