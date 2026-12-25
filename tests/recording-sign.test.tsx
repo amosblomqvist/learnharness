@@ -1,3 +1,4 @@
+import "./helpers/early-document.ts";
 import React, { act, useRef, type ReactNode } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
@@ -392,4 +393,58 @@ test("a top bar too thin to hold the button leaves it to the floating sign", asy
 	width = 1;
 	await f.settle();
 	assert.deepEqual([f.place(), f.signs()], ["float", 1]);
+});
+
+test("under a menu the dictation shortcut is not the sign's Stop", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ away: true, popup: true });
+	assert.equal(f.place(), "bar");
+	await f.press();
+	assert.equal(f.core.phase, "connecting");
+});
+
+test("a key still held after it stopped the recording does not start another", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ modal: true });
+	await f.press();
+	await f.finish();
+	await f.render({});
+	assert.equal(f.core.phase, "idle");
+	await f.press({ repeat: true });
+	assert.equal(f.core.phase, "idle");
+});
+
+test("the sign's tooltip names the shortcut only where it stops that recording", async t => {
+	const f = await fixture();
+	// What the tooltip's positioning asks of a browser.
+	const style = () => ({ getPropertyValue: () => "", animationName: "none", display: "block", direction: "ltr" });
+	const extra = { getComputedStyle: style, HTMLElement: f.window.HTMLElement, Element: f.window.Element, Node: f.window.Node,
+		DocumentFragment: f.window.DocumentFragment, requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} };
+	const saved = Object.keys(extra).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const);
+	Object.assign(globalThis, extra);
+	Object.assign(f.window, { getComputedStyle: style });
+	t.after(() => { for (const [key, descriptor] of saved) {
+		if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+	} });
+	const tooltip = async () => {
+		await act(async () => { f.sign()!.dispatchEvent(new f.window.Event("focusin", { bubbles: true })); });
+		const text = document.querySelector('[data-slot="tooltip-content"]')!.textContent!;
+		await act(async () => { f.sign()!.dispatchEvent(new f.window.Event("focusout", { bubbles: true })); });
+		return text;
+	};
+	await f.start(() => f.core.toggle());
+	await f.render({ away: true });
+	assert.match(await tooltip(), /^Stop dictation \(.+\)$/);
+	await f.speak("words");
+	await act(async () => { f.sign()!.click(); });
+	await f.finish();
+	await f.render({});
+	await f.start(() => f.mic.toggle());
+	// Toggle dictation does not reach a plugin's own recorder, except over a dialog.
+	for (const [scene, named] of [[{ view: true }, false], [{ view: true, noBar: true }, false], [{ modal: true }, true], [{ table: "dialog" }, true]] as const) {
+		await f.render(scene);
+		assert.equal((await tooltip()).includes("("), named, `${f.place()} ${JSON.stringify(scene)}`);
+	}
 });
