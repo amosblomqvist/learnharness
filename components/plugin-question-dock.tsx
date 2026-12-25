@@ -32,6 +32,7 @@ interface PluginQuestionDockProps {
 export function PluginQuestionDockContent({ viewReader, widthPreference, snapshot, chatId, draft, expanded, reveal, onExpand, ready, reconciliation, available, readingRef, onMicAvailable, send, dismiss, registration, prepareSubmission }: PluginQuestionDockProps & { registration?: QuestionRendererRegistration }) {
 	const controller = useOptionalInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
+	const content = useRef<HTMLDivElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
 	const thinking = useRef<HTMLDivElement>(null);
 	const lease = useRef<QuestionEditorLease | null>(null);
@@ -104,7 +105,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		finally { latch.current = false; setSubmitting(false); }
 	}, [controller, send, prepareSubmission]);
 	const latestSubmit = useRef(submit); latestSubmit.current = submit;
-	useEnterSubmits(() => { void latestSubmit.current(); }, root);
+	useEnterSubmits(() => { void latestSubmit.current(); }, content);
 	useEffect(() => ownPluginQuestionKeys({
 		eligible: key => current.current.expanded && !current.current.reveal && current.current.reconciliation === "ready" && current.current.ready && isInteractionScopeEligible(root.current, controller)
 			&& (key !== "Escape" || (current.current.available && !current.current.failed && !!current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && !!lease.current?.mounted && isInteractionScopeEligible(editor.current, controller))),
@@ -143,7 +144,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	const canSubmit = canonicalReady && ready && available && !!registration && leaseRegistration.current === registration && leaseKey.current === key && !failed && !!lease.current?.ready && draft.answer.status === "ready" && !submitting;
 	return <div ref={root} data-testid="plugin-question-dock">
 		{!expanded && <QuestionDockBar toolName="explain" question={snapshot.input.question} toolLabel={snapshot.label} variant={reveal ? "reveal" : "collapsed"} onExpand={() => { void finishDictation().then(onExpand, () => {}); }} />}
-		<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
+		<div ref={content} className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
 			<div className="space-y-3 px-4 py-3">
 				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.input.type === "predict" ? "Prediction" : snapshot.label}</div>
 				<PluginQuestionPresentation snapshot={snapshot} chatId={chatId} registration={mountRegistration} failed={() => { setFailed(true); lease.current?.dispose(); }} />

@@ -344,6 +344,28 @@ test("folding/canonical replacement preserve editor generation, active updates a
 	await f.commandSubmit(); assert.equal(f.state.sent.length, 1); assert.equal(f.state.sent[0]!.type, "plugin-question-answer");
 });
 
+test("pointer-focused collapsed bar keeps native Enter while expanded content still submits on Enter", async () => {
+	const f = await fixture();
+	f.state.expanded = false; await f.render();
+	const bar = document.querySelector<HTMLElement>('[data-testid="question-dock-bar"]')!;
+	// Match the browser's hidden collapsed content; linkedom has no computed CSS.
+	Object.defineProperty(window, "getComputedStyle", { configurable: true, value: (element: HTMLElement) => ({ visibility: element.classList.contains("invisible") ? "hidden" : "visible", display: "" }) });
+	const matches = bar.matches.bind(bar);
+	(bar as unknown as { matches: (selector: string) => boolean }).matches = selector => selector === ":focus-visible" ? false : matches(selector);
+	bar.focus();
+	const enter = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+	await act(async () => { bar.dispatchEvent(enter); });
+	assert.equal(enter.defaultPrevented, false);
+	assert.equal(f.state.sent.length, 0);
+	await act(async () => { bar.click(); });
+	assert.equal(f.state.expanded, true);
+	await f.render();
+	const expandedEnter = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+	await act(async () => { document.body.dispatchEvent(expandedEnter); });
+	assert.equal(expandedEnter.defaultPrevented, true);
+	assert.equal(f.state.sent.length, 1);
+});
+
 test("component host commands suppress IME/229 without preventing native editing, and covered scopes stay inert", async () => {
 	const f = await fixture();
 	let prevented = 0;
