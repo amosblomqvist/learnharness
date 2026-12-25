@@ -21,6 +21,8 @@ export interface Draft {
   palette?: string;
   width: number;
   height: number;
+  /** The width the question picture was wrapped to; it is kept while there is ink. */
+  wrap?: number;
   pixelRatio: number;
   strokes: Stroke[];
   hasInk: boolean;
@@ -112,11 +114,11 @@ export class Sheets {
     this.publish("sheet");
     return draft;
   }
-  /** Attach a late question picture. Not a drawing edit: an acceptance in flight still applies. */
-  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height">): void {
+  /** Attach a late or re-wrapped question picture. Not a drawing edit: an acceptance in flight still applies. */
+  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height" | "wrap">): void {
     const draft = state.draft;
     if (draft?.id !== id || draft.palette !== palette || !draft.reference) return;
-    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height };
+    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height, wrap: raster.wrap };
     this.publish("sheet");
   }
   update(state: SessionSheet, strokes: Stroke[]): void {

@@ -47,6 +47,28 @@ async function waitForReference(root: HTMLElement, slots: readonly HTMLElement[]
     schedule();
   });
 }
+function overflowRatio(unit: HTMLElement): number {
+  if (unit.clientWidth > 0 && unit.scrollWidth > unit.clientWidth + 1) return unit.clientWidth / unit.scrollWidth;
+  let box = unit.parentElement!;
+  while (!box.clientWidth && box.parentElement) box = box.parentElement;
+  const style = getComputedStyle(box);
+  const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const width = unit.getBoundingClientRect().width;
+  return width > room + 1 ? room / width : 1;
+}
+/** A formula, code block, table or picture cannot wrap. Shrink one that is wider
+ * than its room, as a picture of a scrolled box would cut it off. */
+function shrinkWide(root: HTMLElement): void {
+  for (const unit of root.querySelectorAll<HTMLElement>(".katex-display, .katex, pre, table, img, svg")) {
+    // The parts of a formula or drawing shrink with the whole.
+    if (unit.parentElement?.closest(".katex, .katex-display, svg")) continue;
+    for (let pass = 0; pass < 2; pass++) {
+      const ratio = overflowRatio(unit);
+      if (ratio >= 1) break;
+      unit.style.zoom = String((Number(unit.style.zoom) || 1) * ratio);
+    }
+  }
+}
 /** An SVG image fetches a unicode-range font subset only when its first layout
  * meets one of that subset's characters, so that layout falls back to another
  * font. Fonts this page already loaded from the same URLs are ready for it. */
@@ -71,16 +93,20 @@ export async function captureBackground(root: HTMLElement | undefined, slots: re
     let changed = false;
     const observer = new MutationObserver(() => { changed = true; });
     observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
-    let svg: string, fontEmbedCSS = "", svgWidth = 0, svgHeight = 0;
+    let svg: string, fontEmbedCSS = "", layoutWidth = 0, svgWidth = 0, svgHeight = 0;
     try {
       do {
         changed = false;
         await waitForReference(root, slots, signal);
         fontEmbedCSS = await referenceFontCSS(root, signal);
-        svgWidth = frozenSize?.width ?? root.clientWidth; svgHeight = frozenSize?.height ?? root.scrollHeight;
+        shrinkWide(root); observer.takeRecords();
+        // Anything still too wide widens the picture, to be panned to, instead of being cut off.
+        layoutWidth = root.clientWidth;
+        svgWidth = frozenSize?.width ?? (root.scrollWidth > layoutWidth + 1 ? root.scrollWidth : layoutWidth);
+        svgHeight = frozenSize?.height ?? root.scrollHeight;
         svg = await abortable(toSvg(root, { fontEmbedCSS, width: svgWidth, height: svgHeight,
           includeStyleProperties: cloneStyleProperties(window.getComputedStyle(document.documentElement)),
-          style: { position: "static", left: "0", top: "0", width: `${svgWidth}px`, height: `${svgHeight}px`, maxHeight: "none", overflow: "visible" } }), signal);
+          style: { position: "static", left: "0", top: "0", width: `${layoutWidth}px`, height: `${svgHeight}px`, maxHeight: "none", overflow: "visible" } }), signal);
       } while (changed);
     } finally { observer.disconnect(); }
     await abortable(loadEmbeddedFonts(fontEmbedCSS), signal);

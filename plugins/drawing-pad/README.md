@@ -40,13 +40,16 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   or problem tools, unavailable input, and ordinary input start blank. No answer keys,
   learner drafts/selections/confidence, custom payloads, or transcript are captured.
 - The window is a viewport onto unrestricted drawing coordinates, not a fitted sheet.
-  The reference uses the native composer's normal question-content width:
-  `calc(42rem - 2px)` (670 CSS pixels at a 16px root), derived from the current 46rem
-  dock column minus outer padding, shell borders, and question padding. It does not
-  use the window width, even when first opened in a narrow window. Height includes
-  the complete content. The reference's bottom center defines the world origin; the
-  camera places it 24px above the bottom edge. Resizing retains that bottom-center anchor
-  and the saved pan and zoom without rewrapping the reference or ink.
+  The reference wraps to the pad it is captured in, with a 12px margin each side, up to
+  the native composer's normal question-content width: `calc(42rem - 2px)` (670 CSS
+  pixels at a 16px root), derived from the current 46rem dock column minus outer
+  padding, shell borders, and question padding. Formulas, code, tables and pictures
+  that cannot wrap are shrunk to fit. Height includes the complete content.
+  While a sheet has no ink, a pad whose width changes wraps the question again; once
+  there is ink, the width is kept, so ink never moves relative to the question.
+  The reference's bottom center defines the world origin; the camera places it 56px
+  above the bottom edge, clear of the zoom buttons. Resizing retains that
+  bottom-center anchor and the saved pan and zoom.
   Pen and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
 - **Hand** drags the view, moving reference and ink together. Camera position and
@@ -83,7 +86,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   an untouched or explicitly cleared sheet captures a fresh reference and drops its
   history. An erased sheet with undo history retains its original background until
   cleared/reset.
-- Existing work retains its original reference content and geometry when reopened/resized.
+- Existing work retains its original reference content, wrapping and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,
   never substitute later question/input content, and recolor ink for the active app mode.
   Original strokes, dimensions, and Hand-pan position are preserved. The selected app

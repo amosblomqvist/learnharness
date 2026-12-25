@@ -28,9 +28,8 @@
 .drawing-pad-zoom > span { pointer-events: auto; }
 /* "50%" and "100%" take the same room, so the buttons do not move. */
 .drawing-pad-zoom > span:nth-child(2) button { min-width: 56px; font-variant-numeric: tabular-nums; }
-/* Native dock: 46rem column - 2rem outer padding - 2px shell borders
-   - 2rem question padding. Match its normal content width, never the window. */
-.drawing-pad-reference { position: absolute; left: -100000px; top: 0; width: calc(42rem - 2px); box-sizing: border-box; color: inherit; }
+/* Its width is set from the pad's when the question is captured (questionWrap). */
+.drawing-pad-reference { position: absolute; left: -100000px; top: 0; box-sizing: border-box; color: inherit; overflow-wrap: break-word; }
 /* Offscreen, content-visibility:auto never renders and collapses to its intrinsic placeholder size. */
 .drawing-pad-reference * { content-visibility: visible !important; }
 .drawing-pad-reference-label { margin-bottom: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
@@ -42,6 +41,6 @@
 /* The snapshot keeps each box's measured width but lays the text out again at zoom 1, where
    a line can come out a fraction of a pixel wider than on a scaled display. A label body
    shrink-wrapped to its text then wraps its last word below the box; filling the row leaves room. */
-.drawing-pad-reference-option-body { flex-grow: 1; }
+.drawing-pad-reference-option-body { flex-grow: 1; min-width: 0; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }

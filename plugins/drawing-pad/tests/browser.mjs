@@ -40,6 +40,7 @@ try {
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
     .drawing-pad-question button{width:32px;height:18px;padding:0;border-radius:9px;background:#555}.drawing-pad-question button[aria-checked="true"]{background:#bbb}
+    .katex-display { overflow-x: auto; overflow-y: hidden; }
     #registered-frame { position:fixed; inset:48px 0 0 220px; display:flex }
     #registered-frame main { position:relative; flex:1 }
     #registered-frame [data-right-panel] { position:relative; width:440px }
@@ -266,8 +267,8 @@ try {
     return { width: image.width, height: image.height, centerOffset: image.x + image.width / 2 - view.x - view.width / 2, bottomGap: view.bottom - image.bottom };
   });
   const initialReference = await referenceMetrics();
-  assert.equal(initialReference.width, 670); assert.equal(initialReference.centerOffset, 0); assert.equal(initialReference.bottomGap, 24);
-  group("normal native question-content width and a 24px bottom-center anchor");
+  assert.equal(initialReference.width, 670); assert.equal(initialReference.centerOffset, 0); assert.equal(initialReference.bottomGap, 56);
+  group("normal native question-content width in a wide pad and a bottom-center anchor clear of the zoom buttons");
   await page.screenshot({ path: path.join(evidence, "question-sheet.png") });
   group("real host Markdown/KaTeX reference, exact option order, no learner drafts");
   assert.deepEqual(await pageStyles(), stylesBefore);
@@ -430,23 +431,25 @@ try {
   await page.setViewport({ width: 1000, height: 700, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.equal(await bg(), bgBeforeResize); assert.deepEqual(await referenceSize(), referenceDimensions);
-  assert.equal((await referenceMetrics()).bottomGap, 24); assert.equal((await referenceMetrics()).centerOffset, 0);
+  assert.equal((await referenceMetrics()).bottomGap, 56); assert.equal((await referenceMetrics()).centerOffset, 0);
   assert.deepEqual(await run(() => { const c = document.querySelector(".drawing-pad-ink"), r = c.getBoundingClientRect(), v = document.querySelector(".drawing-pad-viewport"); return [r.width / c.width, r.height / c.height, r.width === v.clientWidth, r.height === v.clientHeight]; }), [1, 1, true, true]);
   await stroke(-.2);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.deepEqual(await referenceSize(), referenceDimensions); assert.equal(await bg(), bgBeforeResize);
-  assert.equal((await referenceMetrics()).bottomGap, 24);
+  assert.equal((await referenceMetrics()).bottomGap, 56);
   group("narrowing and widening resize only the viewport bitmap, retaining the bottom anchor without scaling");
 
   await page.setViewport({ width: 700, height: 650, deviceScaleFactor: 1 });
   await call("navigate", "fixed-width-narrow", "teaching", question); await open();
   const narrowReference = await referenceMetrics();
-  assert.deepEqual(narrowReference, initialReference, "even a new sheet in a narrower-than-reference viewport has identical wrapping and height");
-  assert.equal(await bg(), initialBackground);
+  assert.equal(narrowReference.width, 456, "a new sheet in a narrow pad wraps the question to it"); assert.equal(narrowReference.centerOffset, 0);
+  assert.equal(narrowReference.bottomGap, 56);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
+  await page.waitForFunction(() => document.querySelector(".drawing-pad-background").getBoundingClientRect().width === 670);
+  assert.equal(await bg(), initialBackground, "an untouched sheet is wrapped again when its pad changes width");
   await call("navigate", "practice", "practice", p2); await open();
-  group("new sheets use the same native content width and full reference at small and large window sizes");
+  group("a question wraps to its pad, up to the native content width, and re-wraps while there is no ink");
 
   await close();
   const p3 = { ...problem, problem: { statement: "New after a missed notification $3+3$.", occurrence: occurrence("p3") } };
@@ -621,7 +624,7 @@ try {
   await page.setViewport({ width: 1400, height: 800, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.deepEqual(await refPosition(), [movedReference[0] - 100, movedReference[1] - 100, movedReference[2], movedReference[3]]);
-  assert.equal((await referenceMetrics()).centerOffset, 200); assert.equal((await referenceMetrics()).bottomGap, 124);
+  assert.equal((await referenceMetrics()).centerOffset, 200); assert.equal((await referenceMetrics()).bottomGap, 156);
   assert.equal(images(await call("submit", { accept: false }))[0].data, initialWorldImage);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
@@ -1464,6 +1467,64 @@ try {
   await page.waitForSelector('.drawing-pad-status[role="alert"]:not([hidden])'); await zoomStaysClear("question failed", true);
   await run(() => { window.fixture.failMarkdown = false; }); await call("setTheme", "dark");
   group("at 320px the zoom controls stay clear of the toolbar and status text, with the question off, preparing, on and failed");
+
+  // A pinned 320px pad: the question wraps to it, and what cannot wrap shrinks into it.
+  const mark = color => `\\color{${color}}{\\rule{1em}{1em}}`;
+  const sum = Array.from({ length: 12 }, (_, i) => `a_{${i}}x^{${i}}`).join("+");
+  const wide = { ...firstQuestion, question: { ...firstQuestion.question, id: "wide", question:
+      `A ball is thrown upward at 20 m/s from the top of a 45 m building. How long does it take to reach the ground?\n\n$$\n${sum}+${mark("#ff00ff")}\n$$`,
+    context: `Inline $${sum}+${mark("#00ff00")}$ too.\n\n| acceleration | displacement | instantaneous | gravitational | measurement |\n|---|---|---|---|---|\n| a | b | c | d | $${mark("#00ffff")}$ |`,
+    options: [{ value: "a", label: "About five seconds, landing at thirty metres per second downward" },
+      { value: "b", label: "```\nconst landing_speed = Math.sqrt(initial_speed ** 2 + 2 * gravity * building_height);\n```" },
+      { value: "c", label: "```mermaid\nflowchart LR\n  A[Thrown upward] --> B[Highest point] --> C[Passes the roof] --> D[Still falling] --> E[Reaches the ground]\n```" }],
+    occurrence: { ...firstQuestion.question.occurrence, toolCallId: "wide" } } };
+  const picture = () => run(() => {
+    const image = document.querySelector(".drawing-pad-background"), pad = document.querySelector(".drawing-pad-root").getBoundingClientRect();
+    const r = image.getBoundingClientRect(), zoom = document.querySelector(".drawing-pad-zoom").getBoundingClientRect();
+    const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const marks = [[255, 0, 255], [0, 255, 0], [0, 255, 255]].map(color => {
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) if (color.every((value, c) => Math.abs(pixels[i + c] - value) < 40)) count++;
+      return count;
+    });
+    return { src: image.src, width: r.width, height: r.height, natural: image.naturalWidth, padWidth: pad.width,
+      left: r.left - pad.left, right: pad.right - r.right, aboveZoom: zoom.top - r.bottom, marks };
+  });
+  const wrappedTo = width => page.waitForFunction(width => {
+    const image = document.querySelector(".drawing-pad-background");
+    return image && !image.hidden && image.complete && image.naturalWidth === width && image.getBoundingClientRect().width === width;
+  }, {}, width);
+  const panelWidth = width => run(width => { document.querySelector("#registered-frame [data-right-panel]").style.width = `${width}px`; }, width);
+  const whole = (shot, name) => {
+    assert.equal(shot.natural, shot.width, `${name}: nothing had to widen the picture`);
+    for (const [i, count] of shot.marks.entries()) assert.ok(count >= 4, `${name}: the end of wide content ${i} is in the picture, ${shot.marks}`);
+  };
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", true); await call("setInput", wide); await setScale(100); await panelWidth(320);
+  await open(); await wrappedTo(670); whole(await picture(), "wide floating pad");
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await wrappedTo(296);
+  const narrow = await picture(); whole(narrow, "320px pinned pad");
+  assert.equal(narrow.padWidth, 320); assert.equal(narrow.left, 12); assert.equal(narrow.right, 12);
+  assert.ok(narrow.aboveZoom >= 8, `the question stays clear of the zoom buttons: ${narrow.aboveZoom}`);
+  await page.screenshot({ path: path.join(evidence, "narrow-question-wrapped.png") });
+  fs.writeFileSync(path.join(evidence, "narrow-question-picture.png"), Buffer.from(narrow.src.split(",")[1], "base64"));
+  await panelWidth(440); await wrappedTo(416); await panelWidth(320); await wrappedTo(296);
+  await stroke();
+  const inked = await picture(), sentImage = images(await call("submit", { accept: false }))[0].data;
+  assert.equal((await pngSize(sentImage))[0], 344, "the sent picture has the question as wrapped, plus its margin");
+  await panelWidth(440); await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal((await picture()).src, inked.src, "a resize never re-wraps a question under ink");
+  assert.equal(images(await call("submit", { accept: false }))[0].data, sentImage);
+  await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, inked.src); await waitForSheet();
+  const repainted = await picture(); whole(repainted, "after a theme change");
+  assert.deepEqual([repainted.width, repainted.height], [inked.width, inked.height], "a theme repaint keeps the wrapping");
+  await call("setTheme", "dark");
+  group("a question wraps to a 320px pad, wide formulas and tables shrink into it, and ink keeps it from re-wrapping");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }

@@ -3,7 +3,7 @@ import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
 import { PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
 import { referenceFor, mountReference, questionOccurrence } from "./reference.ts";
-import { catchZoom, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
+import { catchZoom, questionWrap, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
 import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
 import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
@@ -51,9 +51,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let opening = !state.draft;
   /** The sheet and palette whose question could not be rendered, so it is not retried in a loop. */
   let failed: { key: string; message: string } | undefined;
-  const renderKey = () => `${state.draft?.id}:${state.draft?.palette}`;
+  /** Ink keeps its place on the question, so a question with ink keeps its width. */
+  const wrapWidth = () => state.draft?.strokes.length && state.draft.wrap ||
+    questionWrap(viewport.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const renderKey = () => `${state.draft?.id}:${state.draft?.palette}:${wrapWidth()}`;
   /** The question is wanted on screen and has no picture yet. It never blocks drawing. */
   const questionMissing = () => sheets.showQuestion && !!state.draft?.reference && !state.draft.background;
+  /** A question shown for another pad width, with no ink on it yet, is wrapped again. */
+  const questionMisfit = () => sheets.showQuestion && !!state.draft?.background && !active && state.draft.wrap !== wrapWidth();
   // The first call fixes the context attributes. Keep this canvas CPU-backed:
   // an accelerated canvas made pan and erase frame times worse in device tests.
   let ink: CanvasRenderingContext2D | undefined;
@@ -382,7 +387,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (state.draft) opening = false;
     // A stale palette is repainted first, which publishes the sheet again.
     const wanted = failed?.key !== renderKey() &&
-      (state.draft ? questionMissing() && state.draft.palette === appPalette().key : opening);
+      (state.draft ? (questionMissing() || questionMisfit()) && state.draft.palette === appPalette().key : opening);
     if (disposed || signal.aborted || !wanted || !visible()) { preparation?.abort(); return; }
     if (preparation) return;
     const attempt = preparation = new AbortController();
@@ -405,14 +410,16 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         if (!draft.reference || !draft.palette) return;
         key = renderKey();
         reference = document.createElement("div"); reference.className = "drawing-pad-reference";
-        // Match the native question-content width independently of the viewport.
+        const wrap = wrapWidth(); reference.style.width = `${wrap}px`;
         reference.setAttribute("aria-hidden", "true");
         root.append(reference);
         referenceMount = mountReference(reference, ctx, draft.reference, captureSignal);
         const picture = await captureBackground(reference, referenceMount.slots, viewport.clientWidth, viewport.clientHeight,
           draft.backgroundColor, captureSignal);
         if (!visible() || captureSignal.aborted || draft.palette !== appPalette().key) return;
-        sheets.setQuestion(state, draft.id, draft.palette, picture);
+        // Never swap a shown question under ink drawn meanwhile.
+        if (state.draft?.background && (active || state.draft.strokes.length)) return;
+        sheets.setQuestion(state, draft.id, draft.palette, { ...picture, wrap });
       } catch (error) {
         if (!captureSignal.aborted && visible()) {
           failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Question off and on to try again.` };

@@ -10,12 +10,21 @@ export function exportRaster(bounds: Bounds, pixelRatio: number, imageScale: num
   return { width: Math.max(1, Math.min(2000, Math.round(bounds.width * scale))),
     height: Math.max(1, Math.min(2000, Math.round(bounds.height * scale))) };
 }
+/** Room under an anchored question for the zoom buttons: 32px, 12px from the edge
+ * and 12px clear of them. */
+const ANCHOR_GAP = 56;
 /** A camera translation; zoom scales around it. World (0, 0) is shown here and a
  * point lands at origin + zoom * world. A sheet opened for a question anchors the
- * origin 24px above the bottom edge; other blank sheets center it. Neither depends
- * on the question's size, so ink never moves when its picture arrives. */
+ * origin near the bottom edge; other blank sheets center it. Neither depends on
+ * the question's size, so ink never moves when its picture arrives. */
 export function viewOrigin(width: number, height: number, pan: Offset, anchored = false): Offset {
-  return { x: width / 2 + pan.x, y: (anchored ? height - 24 : height / 2) + pan.y };
+  return { x: width / 2 + pan.x, y: (anchored ? height - ANCHOR_GAP : height / 2) + pan.y };
+}
+/** The width a question wraps to in a pad this wide, with a 12px margin each side.
+ * A wide pad stops at the app's normal question-content width, whatever the window:
+ * 46rem column - 2rem outer padding - 2px shell borders - 2rem question padding. */
+export function questionWrap(padWidth: number, rootFontSize: number): number {
+  return Math.round(Math.max(160, Math.min(42 * rootFontSize - 2, padWidth - 24)));
 }
 /** The levels the zoom buttons step through. The ends are the camera's limits:
  * capping zoom-in keeps ink written while zoomed in large enough in world units

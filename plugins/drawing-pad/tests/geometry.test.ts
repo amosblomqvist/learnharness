@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { ZOOM_STEPS, exportBounds, catchZoom, wheelZoom, zoomStep, exportRaster, inkBounds, referenceBounds, viewOrigin, zoomAt } from "../src/geometry.ts";
+import { ZOOM_STEPS, exportBounds, catchZoom, wheelZoom, zoomStep, exportRaster, inkBounds, questionWrap, referenceBounds, viewOrigin, zoomAt } from "../src/geometry.ts";
 import type { Stroke } from "../src/strokes.ts";
 const pen = (x: number, y: number, pressure = .5): Stroke => ({ tool: "pen", points: [{ x, y, pressure }] });
 it("resize changes translation, never world scale; widening reveals both sides", () => {
@@ -9,19 +9,23 @@ it("resize changes translation, never world scale; widening reveals both sides",
   assert.deepEqual(viewOrigin(1200, 600, { x: -1200, y: 2000 }), { x: -600, y: 2300 });
   assert.deepEqual(referenceBounds(600, 200), { x: -300, y: -200, width: 600, height: 200 });
 });
-it("reference bottom remains 24px above the viewport edge, independent of height and pan", () => {
+it("reference bottom remains 56px above the viewport edge, independent of height and pan", () => {
   for (const [width, height, referenceHeight] of [[800, 600, 200], [1200, 900, 200], [300, 200, 1000]]) {
     const origin = viewOrigin(width!, height!, { x: 0, y: 0 }, true), reference = referenceBounds(670, referenceHeight!);
-    assert.equal(origin.x, width! / 2); assert.equal(origin.y + reference.y + reference.height, height! - 24);
+    assert.equal(origin.x, width! / 2); assert.equal(origin.y + reference.y + reference.height, height! - 56);
     const panned = viewOrigin(width!, height!, { x: -400, y: 300 }, true);
     assert.equal(panned.x, origin.x - 400); assert.equal(panned.y, origin.y + 300);
   }
 });
 it("bottom anchoring changes only the camera, never reference/export world bounds", () => {
   const history = [pen(-100, 300)]; const before = exportBounds(670, 250, history);
-  assert.deepEqual(viewOrigin(1000, 700, { x: 90, y: -120 }, true), { x: 590, y: 556 });
-  assert.deepEqual(viewOrigin(1400, 900, { x: 90, y: -120 }, true), { x: 790, y: 756 });
+  assert.deepEqual(viewOrigin(1000, 700, { x: 90, y: -120 }, true), { x: 590, y: 524 });
+  assert.deepEqual(viewOrigin(1400, 900, { x: 90, y: -120 }, true), { x: 790, y: 724 });
   assert.deepEqual(exportBounds(670, 250, history), before);
+});
+it("a question wraps to a narrow pad and stops at the app's question width", () => {
+  assert.equal(questionWrap(320, 16), 296); assert.equal(questionWrap(694, 16), 670); assert.equal(questionWrap(1600, 16), 670);
+  assert.equal(questionWrap(1600, 20), 838); assert.equal(questionWrap(0, 16), 160);
 });
 it("ink bounds include dot pressure and negative/remote coordinates", () => {
   assert.deepEqual(inkBounds([pen(-2000, 3000, 1)]), { x: -2002.25, y: 2997.75, width: 4.5, height: 4.5 });
