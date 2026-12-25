@@ -208,6 +208,9 @@ describe("export reflects what I see", () => {
 		assert.equal(res.status, 201);
 		const { theme } = (await res.json()) as { theme: Theme };
 		assert.equal(theme.id, "catppuccin-mocha-2", "the preset's id stays reserved");
-		assert.deepEqual(themeVars(effectiveColors(theme, undefined), theme.mode), readThemeBoot().vars);
+		assert.deepEqual(readThemeBoot().vars, {
+			...themeVars(effectiveColors(theme, undefined), theme.mode),
+			"--lh-prose-size": "16px",
+		});
 	});
 });
