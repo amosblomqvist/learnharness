@@ -182,12 +182,11 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
     ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
     ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
-    ["box-zoom", "Box zoom", "z", "toggleBoxZoom"],
   ] as const).map(([id, name, defaultBinding, method]) => ({
     id, name,
     shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding },
     disabled: context => !editingPad(context),
-    run(context) { editingPad(context)?.[method](); },
+    run(context) { editingPad(context)?.[method](context.placement === "keyboard"); },
   }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
     { key: "darkInkColor", label: "Dark mode ink color" },

@@ -296,8 +296,3 @@ it("a hidden question is left out of submissions while the sheet keeps it and th
   assert.equal(state.draft, draft); assert.equal(state.pan, pan);
   sheets.setShowQuestion(true); assert.equal(sheets.capture(state, q1)!.includeQuestion, true);
 });
-it("box zoom is one-shot: choosing it again returns the previous tool", () => {
-  const sheets = new Sheets(() => {}, () => {}), state = sheets.session("s", "teaching");
-  sheets.setTool(state, "eraser"); sheets.toggleBoxZoom(state); assert.equal(state.tool, "zoom");
-  sheets.toggleBoxZoom(state); assert.equal(state.tool, "eraser");
-});

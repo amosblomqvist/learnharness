@@ -30,7 +30,6 @@ export interface SessionSheet {
   readonly kind: "teaching" | "practice";
   draft?: Draft;
   tool: Tool;
-  toolBeforeZoom: Tool;
   pan: { x: number; y: number };
   zoom: number;
   readonly seenPoses: Set<string>;
@@ -58,7 +57,7 @@ export class Sheets {
   session(id: string, kind: SessionSheet["kind"]): SessionSheet {
     let state = this.sessions.get(id);
     if (!state) {
-      state = { id, kind, tool: "pen", toolBeforeZoom: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
+      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
     if (state.kind !== kind) throw new Error("Drawing session kind changed.");
@@ -126,12 +125,6 @@ export class Sheets {
     this.publish("ink");
   }
   setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }
-  /** Box zoom is a one-shot tool: choosing it again, or zooming, returns the one before. */
-  toggleBoxZoom(state: SessionSheet): void {
-    if (state.tool === "zoom") { this.setTool(state, state.toolBeforeZoom); return; }
-    state.toolBeforeZoom = state.tool; this.setTool(state, "zoom");
-  }
-  /** Camera movement is not a content edit and cannot invalidate an acceptance. */
   setCamera(state: SessionSheet, pan: SessionSheet["pan"], zoom = state.zoom): void { state.pan = pan; state.zoom = zoom; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
   /** Clear is an Undo-able history entry. Nothing to clear on an empty history or right after a Clear. */

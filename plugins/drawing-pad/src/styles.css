@@ -8,6 +8,11 @@
   min-height: 48px; padding: 8px 12px; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
+.drawing-pad-question {
+  display: flex; flex: 0 0 auto; gap: 8px; align-items: center; height: 32px; padding: 0 8px; border-radius: 6px;
+  background: var(--background); font-size: 12px; cursor: pointer; pointer-events: auto;
+}
+.drawing-pad-question > span:last-child { display: flex; }
 /* Keep the opacity of each edit button that was enabled before the gesture. */
 .drawing-pad-tools[data-undo-gesture-lock] > [data-tool="Undo"] button:disabled,
 .drawing-pad-tools[data-clear-gesture-lock] > [data-tool="Clear"] button:disabled { opacity: 1; }
@@ -18,13 +23,11 @@
 .drawing-pad-ink { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: default; }
 /* Where the question goes, above the zoom controls, and never in the way of drawing. */
 .drawing-pad-status { position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 24px 56px; font-size: 13px; text-align: center; pointer-events: none; }
-.drawing-pad-status[hidden], .drawing-pad-paper[hidden], .drawing-pad-zoom[hidden], .drawing-pad-box[hidden] { display: none; }
+.drawing-pad-status[hidden], .drawing-pad-paper[hidden], .drawing-pad-zoom[hidden] { display: none; }
 .drawing-pad-zoom { position: absolute; right: 12px; bottom: 12px; z-index: 1; display: flex; gap: 6px; align-items: center; pointer-events: none; }
 .drawing-pad-zoom > span { pointer-events: auto; }
 /* "50%" and "100%" take the same room, so the buttons do not move. */
 .drawing-pad-zoom > span:nth-child(2) button { min-width: 56px; font-variant-numeric: tabular-nums; }
-.drawing-pad-box { position: absolute; box-sizing: border-box; border: 1px dashed var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 8%, transparent); pointer-events: none; }
 /* Native dock: 46rem column - 2rem outer padding - 2px shell borders
    - 2rem question padding. Match its normal content width, never the window. */
 .drawing-pad-reference { position: absolute; left: -100000px; top: 0; width: calc(42rem - 2px); box-sizing: border-box; color: inherit; }

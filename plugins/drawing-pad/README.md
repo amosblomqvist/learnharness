@@ -25,8 +25,8 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
   you return. Closing the pad forgets the pin, not the session's unsent work.
-- The pad is blank unless **Show question** is on (off by default). Switch it with the
-  **Show question** / **Hide question** button on the pad or in Settings → Drawing Pad.
+- The pad is blank unless the question is on (off by default). Switch it with the
+  **Question** switch on the pad or **Show question** in Settings → Drawing Pad.
   Off, the question is neither shown nor included in the image you send, and a blank
   sheet exports only your ink. Switching never moves or erases ink. Turning it on
   shows the question captured when the sheet was opened, if it is still unanswered.
@@ -64,17 +64,15 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   scrolling is needed to leave.
 - **− 100% +** at the bottom right steps through 50, 67, 75, 80, 90, 100, 110, 125,
   150, 175 and 200% around the middle of the view. The percentage resets to 100%.
-- **Box zoom** is a one-shot tool: drag a box with the mouse or pen and the view
-  fits it without stretching, as far as 200% allows; tap to zoom one step in at that
-  point. Either way the previous tool returns. Choosing Box zoom again cancels it.
-- **-** and **=** step out and in, **0** returns to 100% and **Z** is Box zoom, while
-  you are working in the pad. Cmd/Ctrl+0, + and - remain the app's own zoom.
-- Zooming is ignored during a stroke, pan or box. Strokes keep their width in drawing
+- **-** and **=** step out and in and keep stepping while held, and **0** returns to
+  100%, while you are working in the pad. A rebound Cmd combination steps once per
+  press. Cmd/Ctrl+0, + and - remain the app's own zoom.
+- Zooming is ignored during a stroke or pan. Strokes keep their width in drawing
   coordinates, so they look thicker zoomed in, and export ignores zoom. The 200% cap
   keeps ink written while zoomed in large enough to stay readable in the exported image.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
-  Pen, Eraser, Hand, Box zoom, Undo, and the zoom buttons are icon-only controls with
+  Pen, Eraser, Hand, Undo, and the zoom buttons are icon-only controls with
   accessible names and tooltips; Clear and the percentage remain text. Controls form a compact top-left floating cluster, not a reserved
   toolbar row: the canvas fills the surface, and transparent gaps/padding pass pointer
   input through. Actual controls remain clickable above the ink. A held stylus eraser
@@ -128,7 +126,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 
 ## Keyboard shortcuts
 
-Settings → Keyboard → Drawing Pad lists all eight actions, including when the pad
+Settings → Keyboard → Drawing Pad lists all seven actions, including when the pad
 is closed. They use the host's shared action/shortcut registry, so Rebind, Clear,
 and Reset work without reloading.
 
@@ -141,7 +139,6 @@ and Reset work without reloading.
 | Zoom drawing out | - |
 | Zoom drawing in | = |
 | Reset drawing zoom | 0 |
-| Box zoom | Z |
 
 The first four are scoped to teaching/practice pages; the zoom keys are scoped to
 the pad and never fire while typing. All but Draw require a ready, open pad with
@@ -152,7 +149,8 @@ The Hand shortcut selects Hand just like its toolbar button; pressing it again
 keeps Hand selected. Cmd/Ctrl+Shift+E returns from Hand to Pen. Native Cmd+H (Hide)
 and Cmd+E are not overridden.
 The host blocks shortcuts behind dialogs, menus, or foreign-plugin surfaces and
-ignores held-key repeats/IME input. There is no separate hard-coded Undo listener.
+ignores held-key repeats/IME input, so the pad repeats a held zoom key itself. There
+is no separate hard-coded Undo listener.
 
 ## Settings
 
@@ -268,7 +266,7 @@ The fixture uses actual host Markdown/math/Mermaid and action/shortcut/Keyboard
 components. Surface shells, preference fields, submission acceptance and event
 transport remain adapters, not an installed app. It inspects canvas pixels and
 composite PNGs, export limits, camera-independent geometry, practice image suppression,
-remount/cancellation cleanup, fonts, shortcuts, zoom, box zoom and right-drag/pen gestures. `--built`
+remount/cancellation cleanup, fonts, shortcuts, zoom, held zoom keys and right-drag/pen gestures. `--built`
 loads `dist/main.js`; source-mode tests do not regenerate the bundle.
 
 Use disposable data and loopback fixtures, not real learning profiles or paid providers.

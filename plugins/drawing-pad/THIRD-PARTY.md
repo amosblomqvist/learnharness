@@ -25,7 +25,7 @@ package license is copied to `dist/licenses/html-to-image-LICENSE` during build.
 
 ## Lucide icons (lucide-react 1.33.0)
 
-https://lucide.dev — `pencil-line`, `scan-search`, `minus`, `plus`
+https://lucide.dev — `pencil-line`, `minus`, `plus`
 
 ISC License
 
