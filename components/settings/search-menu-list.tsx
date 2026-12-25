@@ -9,7 +9,7 @@ import { fuzzyScore } from "@/src/core";
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem,
 	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty, emptyAction,
-	disabled = false,
+	disabled = false, requireQueryOrHighlight = false,
 }: {
 	items: readonly T[] | undefined;
 	itemKey: (item: T) => string;
@@ -21,7 +21,7 @@ export function SearchMenuList<T>({
 	prioritize?: (item: T) => boolean;
 	isSelected: (item: T) => boolean;
 	onPick: (item: T) => void;
-	renderItem: (item: T) => ReactNode;
+	renderItem: (item: T, searching: boolean) => ReactNode;
 	searchTestid: string;
 	listTestid: string;
 	optionTestid: (item: T) => string;
@@ -33,6 +33,8 @@ export function SearchMenuList<T>({
 	 *  caller can return focus to search without a native Tab traversal. */
 	emptyAction?: (buttonRef: RefObject<HTMLButtonElement | null>, focusSearch: () => void) => ReactNode;
 	disabled?: boolean;
+	/** Enter needs a non-blank query or a highlighted result. */
+	requireQueryOrHighlight?: boolean;
 }) {
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | null>(null);
@@ -47,6 +49,7 @@ export function SearchMenuList<T>({
 		listRef.current?.querySelector(`[data-idx="${menuIdx}"]`)?.scrollIntoView({ block: "nearest" });
 	}, [menuIdx]);
 
+	const searching = query.trim() !== "";
 	const results = (items ?? [])
 		.map((item) => ({ item, score: fuzzyScore(query, ...searchTerms(item)) }))
 		.filter((result) => result.score !== null)
@@ -82,7 +85,7 @@ export function SearchMenuList<T>({
 						: Math.max((i ?? results.length) - 1, 0));
 				} else if (event.key === "Enter") {
 					const chosen = results[menuIdx ?? 0];
-					if (!disabled && chosen !== undefined) {
+					if (!disabled && chosen !== undefined && (!requireQueryOrHighlight || searching || menuIdx !== null)) {
 						event.preventDefault();
 						event.stopPropagation();
 						onPick(chosen);
@@ -105,7 +108,7 @@ export function SearchMenuList<T>({
 					className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left outline-none transition-colors hover:bg-muted ${
 						i === menuIdx ? "bg-accent/40 ring-1 ring-inset ring-border" : ""
 					}${isSelected(item) && i !== menuIdx ? " bg-muted/60" : ""}`}
-				>{renderItem(item)}</button>
+				>{renderItem(item, searching)}</button>
 			</li>)}
 		</ul>
 	</>;

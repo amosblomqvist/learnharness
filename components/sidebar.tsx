@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
+import { SessionFolderPicker } from "@/components/session-folder-picker";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
@@ -599,8 +600,9 @@ function SessionsSidebar() {
 	const listRef = useRef<HTMLDivElement>(null);
 
 	/* ── Wave 6 chunk A: context menu + inline rename + deletion ──
-	   Right-click a session row → MenuShell: the two management actions
-	   first (owner ruling), then — below a hairline — the extraction
+	   Right-click a session row → MenuShell: the management actions first
+	   (owner ruling: Rename + Delete; Export came later, #1640 adds Move
+	   to folder…), then — below a hairline — the extraction
 	   coverage block (owner-locked redesign 2026-09-24, order refined
 	   2026-09-24: Rename/Delete on top, the numbers + manual Extract
 	   affordance at the bottom). The anchor is the row that was
@@ -608,11 +610,14 @@ function SessionsSidebar() {
 	   shell measures it on its first (hidden) pass. */
 	const [ctxChatId, setCtxChatId] = useState<string | null>(null);
 	const ctxAnchorRef = useRef<HTMLElement | null>(null);
+	const [movingSessionId, setMovingSessionId] = useState<string | null>(null);
+	const pendingMove = useRef<{ id: string; parentId: string | null } | null>(null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState<ChatListItem | null>(null);
 
 	const openContext = (e: React.MouseEvent<HTMLButtonElement>, chat: ChatListItem) => {
 		e.preventDefault(); // suppress the native menu
+		setMovingSessionId(null);
 		ctxAnchorRef.current = e.currentTarget;
 		setCtxFolderId(null);
 		setCtxChatId(chat.id);
@@ -634,6 +639,40 @@ function SessionsSidebar() {
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, [ctxChatId, interactions]);
+
+	const moveSession = (id: string, parentId: string | null) => {
+		setMovingSessionId(null);
+		const move = { id, parentId };
+		pendingMove.current = move;
+		void changeFolders({ action: "move", kind: "source", id, parentId }).catch(() => {
+			if (pendingMove.current === move) pendingMove.current = null;
+		});
+	};
+
+	useEffect(() => {
+		const move = pendingMove.current;
+		if (!move || !organization || (placementOf(organization, move.id)?.folderId ?? null) !== move.parentId) return;
+		pendingMove.current = null;
+		// Moving between parents remounts the row and can drop focus to the body.
+		if (document.activeElement && document.activeElement !== document.body) return;
+		const list = listRef.current;
+		const row = list?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(move.id)}"]`);
+		if (row) {
+			row.focus();
+			return;
+		}
+		const seen = new Set<string>();
+		let id = move.parentId;
+		while (id !== null && !seen.has(id)) {
+			const folderRow = list?.querySelector<HTMLElement>(`[data-testid="sidebar-folder-${CSS.escape(id)}"]`);
+			if (folderRow) {
+				folderRow.focus();
+				return;
+			}
+			seen.add(id);
+			id = organization.folders.find((folder) => folder.id === id)?.parentId ?? null;
+		}
+	}, [organization]);
 
 	// Inline rename (owner ruling, wave 6): the row swaps to a text input;
 	// commit rides the SAME plumbing as the header rename — PUT the title,
@@ -709,6 +748,7 @@ function SessionsSidebar() {
 	const folderAnchorRef = useRef<HTMLElement | null>(null);
 	const openFolderContext = (e: React.MouseEvent<HTMLButtonElement>, id: string) => {
 		e.preventDefault();
+		setMovingSessionId(null);
 		folderAnchorRef.current = e.currentTarget;
 		setCtxChatId(null);
 		setCtxFolderId(id);
@@ -1076,8 +1116,9 @@ function SessionsSidebar() {
 				</div>
 
 				{/* The context menu (wave 6 + the extraction-UX redesign): the
-				    coverage block above, then exactly two management actions
-				    (owner ruling — no more). MenuShell owns placement/focus/arrow
+				    management actions, then the coverage block. The owner ruling was
+				    exactly two actions; Export and Move to folder… (#1640) were
+				    added since. MenuShell owns placement/focus/arrow
 				    cycling; the dismissal effect above owns the contract. */}
 				{ctxChatId !== null && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
@@ -1086,7 +1127,7 @@ function SessionsSidebar() {
 						preferredSide="down"
 						menuClass="flex w-52 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 					>
-						{/* The two management actions first, then the extraction block
+						{/* The management actions first, then the extraction block
 						    (owner refinement round, 2026-09-24): Rename/Delete stay at the
 						    top, the coverage numbers + Extract affordance sit below the
 						    hairline — the block is info + a stateful affordance, the
@@ -1103,6 +1144,19 @@ function SessionsSidebar() {
 						>
 							Rename
 						</button>
+						{organization && organization.folders.length > 0 && (
+							<button
+								type="button"
+								data-testid="ctx-move"
+								onClick={() => {
+									setCtxChatId(null);
+									setMovingSessionId(ctxChatId);
+								}}
+								className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
+							>
+								Move to folder…
+							</button>
+						)}
 						{/* Export as Markdown (owner, release polish 2026-10-06): the
 					    session-markdown engine's user-facing debut — same-origin
 						    anchor download; the route's Content-Disposition names the
@@ -1144,6 +1198,11 @@ function SessionsSidebar() {
 							</>
 						)}
 					</MenuShell>
+				)}
+
+				{movingSessionId !== null && organization && (
+					<SessionFolderPicker organization={organization} sessionId={movingSessionId} anchorRef={ctxAnchorRef}
+						onPick={(folderId) => moveSession(movingSessionId, folderId)} onClose={() => setMovingSessionId(null)} />
 				)}
 
 				{/* The folder menu (approved plan): Rename, New subfolder, Delete.

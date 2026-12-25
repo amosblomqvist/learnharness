@@ -217,6 +217,8 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   **↓** focuses that button, **Enter** activates it, and **↑** or activation
   returns focus to search. Menus without a search field instead move button focus
   with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
+- **Move to folder…:** uses the model search menu keys. **Enter** picks a folder
+  only when you have typed a query or highlighted a row.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen
