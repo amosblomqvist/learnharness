@@ -29,7 +29,7 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, THINKING_LEVELS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -134,8 +134,8 @@ function parseRoleOverride(value: unknown, role: string): { ok: true; override: 
 		};
 	}
 	if (raw.thinkingLevel !== undefined) {
-		if (typeof raw.thinkingLevel !== "string") {
-			return { ok: false, error: `${role}.thinkingLevel must be a string` };
+		if (typeof raw.thinkingLevel !== "string" || !(THINKING_LEVELS as readonly string[]).includes(raw.thinkingLevel)) {
+			return { ok: false, error: `${role}.thinkingLevel must be one of ${THINKING_LEVELS.join(", ")}` };
 		}
 		override.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
 	}
@@ -155,9 +155,10 @@ function parseBooleanMap(value: unknown, field: string): { map?: Record<string, 
 	return { map: out };
 }
 
-/** agent: { workerRequestConcurrency?, models?, tools?, prompts? } — model/thinking validity against
- *  the catalog is checked by the route (validateChatSettings discipline);
- *  prompt switch-on membership is checked by the route (needs the store). */
+/** agent: { workerRequestConcurrency?, models?, tools?, prompts? } — model
+ *  validity against the catalog is checked by the route (validateAgentSettings
+ *  discipline) and thinking levels clamp there (clampAgentLevels); prompt
+ *  switch-on membership is checked by the route (needs the store). */
 export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };

@@ -8,15 +8,16 @@
  *   section ∈ general | chat | agent | appearance | graph | compaction | models | dictation
  *   Body: the complete desired section object. Parse + validate strictly
  *   (server/settings-body.ts): a bad shape/type is a 400 carrying the
- *   supported list where one exists. The chat and models sections
+ *   supported list where one exists. The chat, models, and agent sections
  *   additionally pass the catalog gate (validateChatSettings /
- *   validateModelsSettings — unknown provider/model = 400, except unchanged
- *   model-slot selections may remain saved while unavailable). Thinking
- *   levels never reject a write (owner, interlude 2026-09-22): a pinned
- *   level CLAMPS to the named model's nearest supported level and the
- *   clamped value is stored — model swaps just work, same as the
- *   defaults route. The agent section additionally validates prompt
- *   switches — under the orphan-heal contract (interlude 2026-09-26): an
+ *   validateModelsSettings / validateAgentSettings — unknown provider/model
+ *   = 400, except unchanged saved selections may remain while unavailable).
+ *   Thinking levels never reject a write for validity against the model
+ *   (owner, interlude 2026-09-22): a pinned level CLAMPS to the named
+ *   model's nearest supported level and the clamped value is stored — model
+ *   swaps just work, same as the defaults route (unknown level strings are
+ *   still rejected by the parsers). The agent section additionally validates
+ *   prompt switches — under the orphan-heal contract (interlude 2026-09-26): an
  *   ON switch with its override file present is valid as-is; an ON whose
  *   file is gone (deleted outside the app, a disk wipe, or a record from
  *   before the delete-clears-switch fix) is an ORPHAN and is healed to
@@ -34,6 +35,7 @@ import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type Cha
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
+	clampAgentLevels,
 	clampChatLevel,
 	clampModelsLevels,
 	clearCustomSttKey,
@@ -43,6 +45,7 @@ import {
 	readSettingsRecord,
 	refreshWorkerRequestAdmission,
 	themeStore,
+	validateAgentSettings,
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
@@ -110,6 +113,10 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		// mirrored back by every write while the disabled toggle couldn't
 		// reach the OFF escape hatch. An ON with a real file stays valid.
 		const agent = parsed.settings as AgentSettings;
+		const verdict = validateAgentSettings(agent, record.agent);
+		if (!verdict.ok) {
+			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
+		}
 		const segments = new Set(allSegmentPaths());
 		const orphans: string[] = [];
 		for (const [path, on] of Object.entries(agent.prompts ?? {})) {
@@ -129,7 +136,8 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// translation piEngineForSpec applies at runtime) and the clamped
 	// value is what lands in the record. The chat section's bare levels
 	// clamp against the record's resolved strong slot (the chain's
-	// fallback); the models section's slots each carry their own model.
+	// fallback); the models section's slots each carry their own model;
+	// agent role levels clamp against the role's override model or slot.
 	// The agent section lands HEALED when orphaned prompt switches were
 	// found above (the healed copy) — after every write the record and
 	// file reality agree.
@@ -138,8 +146,8 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			? clampChatLevel(parsed.settings as ChatSettings, effectiveSettings().models.strong)
 			: section === "models"
 				? clampModelsLevels(parsed.settings as ModelsSettings)
-				: section === "agent" && agentHealed
-					? agentHealed
+				: section === "agent"
+					? clampAgentLevels(agentHealed ?? (parsed.settings as AgentSettings), record.models)
 					: parsed.settings;
 
 	// Read-modify-write ONE section of the record; everything else rides
