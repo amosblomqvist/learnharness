@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { validateToolArguments, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
 
 import {
 	activeProblemOf,
@@ -175,6 +175,50 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 		// the next, valid pose goes through.
 		const valid = await tool.execute("call_y", { ...PROBLEM_INPUT, target: ["n_parity"] } as never);
 		assert.equal(valid.isError, undefined);
+	});
+
+	it("a SCALAR string target normalizes to a one-item canonical id list (never silently untagged)", () => {
+		const tool = problemTool(createPracticeGate(ctxOf([])), graphNodes);
+		const byName = tool.prepareArguments!({ ...PROBLEM_INPUT, target: "Parity of a sum" }) as {
+			target?: string[];
+		};
+		assert.deepEqual(byName.target, ["n_parity"]);
+		const byId = tool.prepareArguments!({ ...PROBLEM_INPUT, target: "pairing" }) as {
+			target?: string[];
+		};
+		assert.deepEqual(byId.target, ["n_pairing"]);
+	});
+
+	it("malformed object/number targets survive prepare and are rejected, never silently untagged", async () => {
+		const gate = createPracticeGate(ctxOf([]));
+		const tool = problemTool(gate, graphNodes);
+		for (const target of [{ id: "n_parity" }, 123]) {
+			const prepared = tool.prepareArguments!({ ...PROBLEM_INPUT, target }) as { target?: unknown };
+			assert.deepEqual(prepared.target, target, `${JSON.stringify(target)} stays intact, not stripped`);
+			assert.equal(Object.hasOwn(prepared, "target"), true);
+		}
+		assert.throws(
+			() =>
+				validateToolArguments(tool as never, {
+					id: "call_x",
+					type: "toolCall",
+					name: "problem",
+					arguments: tool.prepareArguments!({ ...PROBLEM_INPUT, target: { id: "n_parity" } }),
+				} as never),
+			/Validation failed for tool "problem"/,
+		);
+		// pi's validator coerces a scalar number into ["123"]; admission then
+		// rejects it as an unknown proposition without arming the gate.
+		const validated = validateToolArguments(tool as never, {
+			id: "call_y",
+			type: "toolCall",
+			name: "problem",
+			arguments: tool.prepareArguments!({ ...PROBLEM_INPUT, target: 123 }),
+		} as never) as { target?: string[] };
+		assert.deepEqual(validated.target, ["123"]);
+		const rejected = await tool.execute("call_y", validated as never);
+		assert.equal(rejected.isError, true);
+		assert.equal(gate.problemActive, false);
 	});
 
 	it("UNTAGGED PROBLEMS (owner round 12): absent target poses freely; [] heals away to absent", async () => {
