@@ -39,6 +39,7 @@ for (const varName of [
 	"OLLAMA_API_KEY",
 	"DEEPSEEK_SEARCH_API_KEY",
 	"DEEPSEEK_API_KEY",
+	"ZAI_SEARCH_API_KEY",
 	"OPENAI_API_KEY",
 	"ZAI_API_KEY",
 ]) {
@@ -57,6 +58,7 @@ fs.writeFileSync(AUTH, JSON.stringify({ OPENAI_API_KEY: "sk-file-fresh-file-fres
 //  - the SAME var the file holds (the collision specimen: under the
 //    switch the FILE value must win, and the env copy must be deleted)
 process.env.DEEPSEEK_SEARCH_API_KEY = "fake-search-env";
+process.env.ZAI_SEARCH_API_KEY = "fake-zai-search-env";
 process.env.OPENROUTER_API_KEY = "sk-or-env-env-env";
 process.env.OPENAI_API_KEY = "sk-openai-env-env-env";
 process.env.QWEN_TOKEN_PLAN_API_KEY = "scratch-global-env";
@@ -80,6 +82,8 @@ describe("the fresh-user switch (boot under LH_IGNORE_ENV_KEYS=1)", () => {
 		assert.equal(envKeysIgnored(), true);
 		assert.equal(keyValue("DEEPSEEK_SEARCH_API_KEY"), undefined);
 		assert.equal(process.env.DEEPSEEK_SEARCH_API_KEY, undefined);
+		assert.equal(keyValue("ZAI_SEARCH_API_KEY"), undefined);
+		assert.equal(process.env.ZAI_SEARCH_API_KEY, undefined);
 	});
 
 	it("THE ENGINE PATH: env-only keys are DELETED from the process — pi-ai's native per-request env resolution finds nothing", () => {

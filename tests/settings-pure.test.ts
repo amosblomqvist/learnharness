@@ -276,6 +276,7 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 	const providers: ProviderKeyInfo[] = [
 		{ id: "groq", envVar: "GROQ_API_KEY", label: "Groq" },
 		{ id: "deepseek", envVar: "DEEPSEEK_API_KEY", label: "DeepSeek" },
+		{ id: "zai", envVar: "ZAI_API_KEY", label: "Z.AI" },
 		{ id: "openrouter", envVar: "OPENROUTER_API_KEY", label: "OpenRouter" },
 	];
 
@@ -287,6 +288,17 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 		assert.deepEqual(stored.providerRows.map((row) => row.id), ["DEEPSEEK_API_KEY"]);
 		for (const group of [absent, stored]) {
 			assert.ok(group.toolRows.some((row) => row.id === "DEEPSEEK_SEARCH_API_KEY" && row.present));
+		}
+	});
+
+	it("Z.AI Search leaves the model key independently addable or editable", () => {
+		const tools = AUTH_KEYS.map(({ id }) => synth(id, id === "ZAI_SEARCH_API_KEY"));
+		const absent = classifyKeys(tools, providers);
+		const stored = classifyKeys([...tools, synth("ZAI_API_KEY", true)], providers);
+		assert.ok(absent.addable.some((p) => p.id === "zai"));
+		assert.deepEqual(stored.providerRows.map((row) => row.id), ["ZAI_API_KEY"]);
+		for (const group of [absent, stored]) {
+			assert.ok(group.toolRows.some((row) => row.id === "ZAI_SEARCH_API_KEY" && row.present));
 		}
 	});
 
@@ -319,6 +331,7 @@ describe("classifyKeys — the Keys section's two-group projection", () => {
 			"FIRECRAWL_API_KEY",
 			"OLLAMA_API_KEY",
 			"DEEPSEEK_SEARCH_API_KEY",
+			"ZAI_SEARCH_API_KEY",
 		]);
 		assert.ok(out.toolRows[0]!.present);
 		assert.ok(!out.toolRows[1]!.present);

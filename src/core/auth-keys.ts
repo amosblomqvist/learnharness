@@ -72,6 +72,12 @@ export const AUTH_KEYS: readonly AuthKeyInfo[] = [
 		description: "Search queries are sent to DeepSeek and billed to your DeepSeek account.",
 		docsUrl: "https://platform.deepseek.com/api_keys",
 	},
+	{
+		id: "ZAI_SEARCH_API_KEY",
+		label: "Z.AI Search",
+		description: "Search queries are sent to Z.AI and billed to your Z.AI account.",
+		docsUrl: "https://z.ai/manage-apikey/apikey-list",
+	},
 ] as const;
 
 const AUTH_KEY_IDS: ReadonlySet<string> = new Set(AUTH_KEYS.map((k) => k.id));
@@ -183,7 +189,7 @@ export type KeyShapeResult = { ok: true } | { ok: false; error: string };
  * TRIMMED first (paste hygiene); empty-after-trim always fails.
  *
  * CURATED keys carry family rules (Tavily's tvly-… and Firecrawl's fc-…
- * prefixes; Brave, Exa, Ollama, DeepSeek Search and Deepgram use length floors + paste hygiene only).
+ * prefixes; Brave, Exa, Ollama, DeepSeek Search, Z.AI Search and Deepgram use length floors + paste hygiene only).
  * MODEL-PROVIDER keys use genericProviderKeyGuard below instead (families
  * vary by provider — only paste hygiene applies; owner spec: min length
  * ~12, no whitespace). OPENROUTER_API_KEY moved to the generic guard with
@@ -206,6 +212,7 @@ export function validateKeyShape(id: string, rawValue: string): KeyShapeResult {
 		case "EXA_API_KEY":
 		case "OLLAMA_API_KEY":
 		case "DEEPSEEK_SEARCH_API_KEY":
+		case "ZAI_SEARCH_API_KEY":
 			// No documented key prefix: use the provider-key paste guard.
 			return nonEmpty(12);
 		case "FIRECRAWL_API_KEY":
