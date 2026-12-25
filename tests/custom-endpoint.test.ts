@@ -280,6 +280,28 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(plain!), ["off"]);
 	});
 
+	it("sends the conversation's session id as session-affinity headers (#1641)", async () => {
+		const provider = buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: [{ id: "m" }], apiKey: "k" });
+		const [model] = provider.getModels();
+		const seen: Headers[] = [];
+		const fetch = (async (_input: unknown, init?: RequestInit) => {
+			seen.push(new Headers(init?.headers));
+			return new Response(JSON.stringify({ error: { message: "synthetic" } }), { status: 400, headers: { "content-type": "application/json" } });
+		}) as typeof globalThis.fetch;
+		const context = normalizeContext({ systemPrompt: "s", messages: [{ role: "user", content: "hi", timestamp: 0 }] });
+		piModels().setProvider(provider); // the app's path: the collection resolves the key
+		const send = (sessionId?: string) => piModels().streamSimple(model!, context, { fetch, maxRetries: 0, ...(sessionId ? { sessionId } : {}) }).result();
+		await send("chat-1");
+		await send("chat-2");
+		await send();
+		assert.equal(seen.length, 3);
+		assert.equal(seen[0]!.get("x-session-affinity"), "chat-1");
+		assert.equal(seen[0]!.get("session_id"), "chat-1");
+		assert.equal(seen[1]!.get("x-session-affinity"), "chat-2", "a different conversation gets a different id");
+		assert.equal(seen[2]!.get("x-session-affinity"), null, "no session id, no header");
+		piModels().deleteProvider(CUSTOM_PROVIDER.id);
+	});
+
 	it("registers the native provider in the shared collection", () => {
 		piModels().setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: [{ id: "live" }] }));
 		assert.ok(piModels().getProvider(CUSTOM_PROVIDER.id), "provider registered");
