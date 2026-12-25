@@ -68,11 +68,11 @@ export async function resizeImageInProcess(inputBytes, mimeType, options) {
         let targetWidth = originalWidth;
         let targetHeight = originalHeight;
         if (targetWidth > opts.maxWidth) {
-            targetHeight = Math.round((targetHeight * opts.maxWidth) / targetWidth);
+            targetHeight = Math.max(1, Math.round((targetHeight * opts.maxWidth) / targetWidth));
             targetWidth = opts.maxWidth;
         }
         if (targetHeight > opts.maxHeight) {
-            targetWidth = Math.round((targetWidth * opts.maxHeight) / targetHeight);
+            targetWidth = Math.max(1, Math.round((targetWidth * opts.maxHeight) / targetHeight));
             targetHeight = opts.maxHeight;
         }
         function tryEncodings(width, height, jpegQualities) {
