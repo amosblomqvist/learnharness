@@ -18,6 +18,9 @@ const CHECK_MS = 200;
 const NARROW_BAR_PX = 640;
 /** A live region says only what changes after it is on the page. */
 const SAY_MS = 100;
+/** A top bar thinner than this, as a zoomed narrow window can leave one,
+ * cannot hold the button. */
+const BAR_ROOM_PX = 64;
 
 const WORDS: Record<LiveRecording["kind"], { label: string; name: string; announcement: string }> = {
 	composer: { label: "Stop", name: "Stop dictation", announcement: "Dictation is on" },
@@ -87,9 +90,14 @@ function canBeSeen(control: HTMLElement, controller: InteractionLayersController
 	return !!frame && !containsThroughShadow(body, box) && containsThroughShadow(frame, box);
 }
 
+function hasRoom(marker: HTMLElement): boolean {
+	const width = marker.closest("header")?.getBoundingClientRect?.().width;
+	return !width || width >= BAR_ROOM_PX;
+}
+
 function placeFor(recording: LiveRecording, controller: InteractionLayersController | null): Place | null {
 	if ([...recording.controls].some(control => canBeSeen(control, controller))) return null;
-	const bar = [...bars].find(candidate => canBeSeen(candidate, controller));
+	const bar = [...bars].find(candidate => canBeSeen(candidate, controller) && hasRoom(candidate));
 	if (bar) return { kind: "bar", bar };
 	const modal = controller?.getActiveModal();
 	const host = modal && (modal.portalRef?.current ?? modal.rootRef.current);

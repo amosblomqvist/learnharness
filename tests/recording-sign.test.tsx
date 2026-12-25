@@ -380,3 +380,16 @@ test("in the bar of a view a dialog holds, the shortcut stops as the button does
 	assert.equal((await f.press()).defaultPrevented, true);
 	assert.equal(f.core.phase, "idle");
 });
+
+test("a top bar too thin to hold the button leaves it to the floating sign", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	const header = document.querySelector("header")!;
+	let width = 128;
+	header.getBoundingClientRect = () => ({ width } as DOMRect);
+	await f.render({ away: true });
+	assert.equal(f.place(), "bar");
+	width = 1;
+	await f.settle();
+	assert.deepEqual([f.place(), f.signs()], ["float", 1]);
+});

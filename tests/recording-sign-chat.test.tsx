@@ -32,6 +32,12 @@ test("an open side question's idle mic does not count as the message box's Stop"
 				Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 			}
 			Object.defineProperty(dom.window.HTMLElement.prototype, "getAnimations", { configurable: true, value: () => [] });
+			// The helper sizes every element like a chip; a top bar that thin holds no sign.
+			const proto = dom.window.HTMLElement.prototype, measure = proto.getBoundingClientRect;
+			proto.getBoundingClientRect = function () {
+				const box = measure.call(this);
+				return this.tagName === "HEADER" ? { ...box, width: 640, right: 640 } : box;
+			};
 			return () => {
 				Reflect.deleteProperty(dom.window.HTMLElement.prototype, "getAnimations");
 				for (const [key, descriptor] of saved) {
