@@ -2,31 +2,45 @@ import * as fs from "node:fs/promises";
 import { Type, type Static } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
-import type { JobRecord } from "../../core/contracts.ts";
+import { formatPdfAbortText, formatPdfToolResult, type JobRecord, type PdfResult } from "../../core/contracts.ts";
 import type { JobStore } from "../../core/ports.ts";
 import { checkLearnerImage } from "./learner-image.ts";
 import { checkPdfPage } from "./pdf-figure.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
 
 /**
- * Async sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model
- * protocol). SERVER-EXECUTED: each call creates the job record, fires the
- * background runner (via the injected spawn seam — the agent layer never
- * imports one), and resolves IMMEDIATELY with a fire-and-forget ack. The
- * teacher's turn does NOT end at the call; the result arrives later as a
- * steer message that wakes the teacher in a new turn. See contracts.ts
- * "THE ASYNC PROTOCOL".
+ * Sub-agent job tools (vision §2.5; W2/W6 kinds + the pi-model protocol).
+ * SERVER-EXECUTED:
+ * - `research`, `demo`, `visual`: fire-and-forget — create the job record,
+ *   fire the background runner via `spawn`, and resolve IMMEDIATELY with an
+ *   ack; results arrive later as steer messages (contracts.ts "THE ASYNC
+ *   PROTOCOL").
+ * - `pdf`: inline-awaited (#1315) — creates the tracked job record for live
+ *   progress + cancellation, runs the PDF reader via `spawn`, and awaits its
+ *   completion so the grounded brief returns directly in the tool result before
+ *   the turn continues.
  */
+
+export interface JobSpawnOptions {
+	/** When true (`pdf` tool), the caller awaits the returned Promise directly
+	 *  and receives the result inline rather than via a later steer. */
+	inline?: boolean;
+	/** Foreground turn cancellation signal. */
+	signal?: AbortSignal;
+}
 
 /** What the job tools need at execute time (injected by the composition root). */
 export interface JobToolContext {
 	chatId: string;
 	/** Creates the job record (deduped by toolCallId). */
 	jobStore: JobStore;
-	/** Fire the background runner for a fresh job — fire-and-forget. The
-	 *  input rides along because the spawn happens MID-STREAM, before
-	 *  onFinish persists the tool part — a transcript scan would race it. */
-	spawn: (job: JobRecord, input: ResearchInput | DemoInput | VisualInput | PdfInput) => void;
+	/** Start the runner for a fresh job. Fire-and-forget tools ignore the return
+	 *  value; `pdf` awaits the returned Promise when `options.inline` is true. */
+	spawn: (
+		job: JobRecord,
+		input: ResearchInput | DemoInput | VisualInput | PdfInput,
+		options?: JobSpawnOptions,
+	) => Promise<void> | void;
 	/** Search-provider availability, retained for existing composition seams.
 	 *  Research dispatch does not depend on it: web_fetch is keyless and
 	 *  web_search reports a missing provider as a recoverable tool result. */
@@ -117,9 +131,6 @@ const DEMO_ACK =
 const VISUAL_ACK =
 	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
 	"The verified figure arrives as a new message when ready and is rendered in the lesson; reference it then.";
-const PDF_ACK =
-	"This call is fire-and-forget: continue your turn and keep teaching — do not wait, poll, or mention waiting. " +
-	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
 
 const RESEARCH_DESCRIPTION =
 	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
@@ -143,11 +154,79 @@ const VISUAL_DESCRIPTION =
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the verified figure arrives later " +
 	"as a new message.";
 const PDF_DESCRIPTION =
-	"Dispatch a background sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
-	"reading for equations and diagrams) and returns a brief with page citations. Use it when the learner gives you a PDF path " +
-	"and you need its CONTENT for the lesson. The call is ASYNC and fire-and-forget — it resolves immediately and your turn " +
-	"continues; the brief arrives later as a new message. For quick looks at plain text or image files, use the read tool " +
-	"directly instead of dispatching. Local PDF paths follow File access settings; use ls to discover allowed folders.";
+	"Run a PDF-reading sub-agent that READS a learner-provided PDF on your behalf (triage, targeted extraction, visual page " +
+	"reading for equations and diagrams) and returns a brief with page citations directly as the tool result. Use it when the " +
+	"learner gives you a PDF path and you need its CONTENT for the lesson. The call waits until the reader finishes (parallel " +
+	"pdf calls in one turn run concurrently) so you have the full brief before teaching or checking. For quick looks at plain " +
+	"text or image files, use the read tool directly. Local PDF paths follow File access settings; use ls to discover allowed folders.";
+
+/** Bounded wait for inline-awaited PDF reading (10 minutes). Long enough for
+ *  multi-page extraction/visual reads while ensuring a stuck reader cannot hold
+ *  the turn open forever. */
+const PDF_TOOL_TIMEOUT_MS = 10 * 60_000;
+
+function isPdfResult(value: unknown): value is PdfResult {
+	if (typeof value !== "object" || value === null) return false;
+	const candidate = value as Partial<PdfResult>;
+	return (
+		typeof candidate.brief === "string" &&
+		typeof candidate.path === "string" &&
+		typeof candidate.question === "string" &&
+		Array.isArray(candidate.pagesConsulted)
+	);
+}
+
+/** Only reuse a prior job record for the exact same PDF call (kind + input).
+ *  Providers that reset tool-call IDs per turn (e.g. `call_0`) must never match
+ *  an earlier turn's PDF or research job. Legacy records without saved input
+ *  still match on kind + toolCallId. */
+function matchesPdfCall(job: JobRecord, input: PdfInput): boolean {
+	if (job.kind !== "pdf") return false;
+	if (job.input === undefined) return true;
+	const saved = job.input as Partial<PdfInput>;
+	return saved.path === input.path && saved.question === input.question;
+}
+
+async function runInlinePdf(
+	ctx: JobToolContext,
+	toolCallId: string,
+	input: PdfInput,
+	signal: AbortSignal | undefined,
+): Promise<unknown> {
+	// Admission uses the current boundary; the queued reader checks
+	// again at job start. Preserve raw args/history and replay IDs.
+	// A missing file or a folder fails the CALL, like visual's PDF
+	// check, so the teacher corrects the path in the same turn. The
+	// path is trimmed as the job runner trims it.
+	const found = ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId);
+	const existing = found && matchesPdfCall(found, input) ? found : null;
+	if (!existing) await checkPdfPath(resolveSourcePath(input.path.trim()));
+	signal?.throwIfAborted();
+	const job = existing ?? ctx.jobStore.createJob({ kind: "pdf", chatId: ctx.chatId, toolCallId, input, inline: true });
+	if (!existing) {
+		await ctx.spawn(job, input, { inline: true, signal });
+		if (signal?.aborted) throw new Error("Operation aborted");
+	}
+	const settled = ctx.jobStore.getJob?.(job.id) ?? job;
+	if (settled.kind === "pdf" && isPdfResult(settled.result)) {
+		return { text: formatPdfToolResult(settled.result), details: { ...settled.result, jobId: job.id } };
+	}
+	if (settled.status === "error") {
+		if (settled.error === "Aborted by learner" || settled.delivery?.kind === "abort") {
+			return { text: formatPdfAbortText(), details: { aborted: true, jobId: job.id } };
+		}
+		const failure: PdfResult = {
+			path: input.path,
+			question: input.question,
+			brief: `PDF failed: ${settled.error ?? "unknown error"}`,
+			pagesRead: [],
+			pagesConsulted: [],
+		};
+		return { text: formatPdfToolResult(failure), details: { ...failure, jobId: job.id } };
+	}
+	// Sync unit-test spawn stubs return void immediately without running a worker.
+	return `Dispatched (job ${job.id}).`;
+}
 
 /** Admission check for the pdf tool: the resolved path must be a file. */
 async function checkPdfPath(absolute: string): Promise<void> {
@@ -209,16 +288,12 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			label: "pdf",
 			description: PDF_DESCRIPTION,
 			parameters: pdfInputSchema,
-			execute: serverExecute("pdf", pdfInputSchema, async (input, { toolCallId, signal }) => {
-				// Admission uses the current boundary; the queued reader checks
-				// again at job start. Preserve raw args/history and replay IDs.
-				// A missing file or a folder fails the CALL, like visual's PDF
-				// check, so the teacher corrects the path in the same turn. The
-				// path is trimmed as the job runner trims it.
-				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) await checkPdfPath(resolveSourcePath(input.path.trim()));
-				signal?.throwIfAborted();
-				return dispatch(ctx, "pdf", toolCallId, PDF_ACK, input);
-			}),
+			execute: serverExecute(
+				"pdf",
+				pdfInputSchema,
+				(input, { toolCallId, signal }) => runInlinePdf(ctx, toolCallId, input, signal),
+				{ timeoutMs: PDF_TOOL_TIMEOUT_MS },
+			),
 		},
 	};
 }

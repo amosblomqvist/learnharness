@@ -13,4 +13,4 @@ Dispatch as many as you genuinely need — parallel when the questions are indep
 
 ## Learner source files
 
-His files: find/ls/grep/read, home-anchored — the file doctrine. One addition is yours alone: for **PDFs**, dispatch a `pdf` job instead of `read` — a background reader (triage, targeted extraction, visual page reading) returns a **brief with page citations** as a new message, the same fire-and-forget discipline as research. Give it the path plus the specific question you need answered.
+His files: find/ls/grep/read, home-anchored — the file doctrine. One addition is yours alone: for **PDFs**, call `pdf` instead of `read` — a dedicated reader sub-agent (triage, targeted extraction, visual page reading) runs and **waits to return a brief with page citations** directly as the tool result before you deliver learning material or checks grounded in it. Give it the path plus the specific question you need answered; multiple independent `pdf` calls in one turn run in parallel and all finish before your reply continues.

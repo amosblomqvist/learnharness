@@ -60,7 +60,10 @@ function isDispatchArtifact(Builtin: ComponentType<ArtifactPartProps>) {
 	return Builtin === JobCard || Builtin === PdfJobCard || Builtin === DemoCard || Builtin === VisualCard;
 }
 
-export function showsSettledArtifact(Builtin: ComponentType<ArtifactPartProps>, part: { state?: string }) {
+export function showsSettledArtifact(Builtin: ComponentType<ArtifactPartProps>, part: { state?: string; errorText?: string }) {
+	// Stop mid-read settles an awaited pdf call as an aborted error; its card
+	// shows the aborted chip. Other pdf call errors (bad path) stay hidden.
+	if (Builtin === PdfJobCard && part.state === "output-error") return /abort/i.test(part.errorText ?? "");
 	return !isDispatchArtifact(Builtin) || showsToolDispatch(part);
 }
 

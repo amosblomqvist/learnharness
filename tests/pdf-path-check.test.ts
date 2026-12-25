@@ -25,7 +25,7 @@ function setup(existing: JobRecord | null = null) {
 		},
 		findJobByToolCallId: () => existing,
 	};
-	const tools = jobTools({ chatId: "c1", jobStore: jobStore as JobStore, spawn: (job, input) => spawned.push({ job, input }) });
+	const tools = jobTools({ chatId: "c1", jobStore: jobStore as JobStore, spawn: (job, input) => { spawned.push({ job, input }); } });
 	return { pdf: tools.pdf!, created, spawned };
 }
 

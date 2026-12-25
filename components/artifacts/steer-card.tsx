@@ -1,15 +1,13 @@
 "use client";
 
-import { CircleX } from "lucide-react";
 import type { PdfResult, ResearchResult, SubagentArtifactData } from "@/src/core";
 import type { LhViewMessage, PluginBackgroundResult, PluginSurfaceTarget, SubagentResultMeta } from "@/src/core";
 import { isSubagentFailure } from "@/src/core";
 import { DemoOutputCard } from "@/components/artifacts/demo-card";
-import { PdfBriefCard, ResearchBriefCard } from "@/components/artifacts/job-card";
+import { AbortedBadge, PdfBriefCard, PdfCompleteBadge, ResearchBriefCard } from "@/components/artifacts/job-card";
 import { VisualOutputCard } from "@/components/artifacts/visual-card";
 import { PluginWorkerCard } from "@/components/artifacts/plugin-worker-card";
 import { WorkerResultDetails } from "@/components/artifacts/worker-result-presentation";
-import { TranscriptNote } from "@/components/transcript-entry";
 
 /** Space full failure briefs like the other returned artifact cards, not
  * like the short completion line that a successful brief starts with. */
@@ -92,42 +90,6 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 		case "visual":
 			return <VisualOutputCard output={data.result} messageId={message.id} initialInverted={data.ui?.inverted ?? false} />;
 	}
-}
-
-/** The aborted-job chip: mirrors the complete-badge one-liner — the
- * teacher's wake turn acknowledges the abort in the lesson itself,
- * this just marks what happened. */
-function AbortedBadge({ kind }: { kind: string }) {
-	return (
-		<TranscriptNote testId="job-aborted-badge">
-			<CircleX aria-hidden="true" className="size-3.5 shrink-0" />
-			<span className="font-medium uppercase tracking-wide">{kind}</span>
-			<span>aborted by the learner</span>
-		</TranscriptNote>
-	);
-}
-
-/** Quiet one-liner, the research-badge idiom ported to PDF: the brief is
- * too long to inline by default and the teacher's wake turn weaves it in;
- * the badge marks delivery, the collapsed details carries the full text
- * + consulted pages. */
-function PdfCompleteBadge({ result }: { result: PdfResult }) {
-	// The honest count is READ pages (extract/render — sources v1 split);
-	// the ?? is runtime tolerance for pre-split persisted steers.
-	const readPages = result.pagesRead ?? result.pagesConsulted;
-	return (
-		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
-				<span className="font-medium uppercase tracking-wide">PDF</span>
-				<span>reading complete</span>
-				{readPages.length > 0 && (
-					<span>
-						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
-					</span>
-				)}
-			</>}>
-			<PdfBriefCard output={result} />
-		</WorkerResultDetails>
-	);
 }
 
 /** Quiet one-liner, the dispatch-settled idiom — the lesson lives in the

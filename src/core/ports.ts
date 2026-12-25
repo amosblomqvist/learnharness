@@ -193,6 +193,8 @@ export interface CreateJobInit {
 	plugin?: PluginJobMetadata;
 	/** Saved on the job before its worker is spawned. */
 	input?: unknown;
+	/** True when an inline-awaited tool call (pdf) delivers the outcome in the active turn. */
+	inline?: boolean;
 }
 
 /** Mergeable fields — identity (id, kind, chatId, toolCallId, createdAt) is immutable. */
