@@ -17,9 +17,9 @@
  */
 
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import { after, describe, it } from "node:test";
-import type { AuditVerdicts, GraphChain, GraphNode, SessionFindings } from "../src/core/contracts.ts";
+import type { AuditVerdicts, ExtractionRunUsage, GraphChain, GraphNode, SessionFindings } from "../src/core/contracts.ts";
 import type { QuestionAnswerData } from "../src/core/question-core.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import { projectView as projectNative } from "../src/core/view.ts";
@@ -749,6 +749,92 @@ describe("graph ledger store", () => {
 		assert.equal(merged.statement, "Phrasing m1", "the FIRST line defines the node");
 		assert.ok(merged.aliases.includes("Phrasing m2"), "later phrasings join the aliases");
 		assert.deepEqual(merged.provenance.map((p) => p.messageId), ["m1", "m2"]);
+	});
+});
+
+describe("notes sources store (fail-closed)", () => {
+	const sampleUsage: ExtractionRunUsage = {
+		startedAt: 1,
+		at: "2026-10-01T00:00:00.000Z",
+		durationMs: 10,
+		stages: {
+			extractor: { model: "openrouter:test", steps: [] },
+			auditor: { model: "openrouter:test", steps: [] },
+		},
+	};
+
+	function withIsolatedSourcesFile(fn: () => void): void {
+		const hadFile = fs.existsSync(SOURCES_FILE);
+		const original = hadFile ? fs.readFileSync(SOURCES_FILE) : null;
+		try {
+			fn();
+		} finally {
+			fs.rmSync(SOURCES_FILE, { recursive: true, force: true });
+			if (original !== null) fs.writeFileSync(SOURCES_FILE, original);
+		}
+	}
+
+	it("returns [] when sources.json is absent (ENOENT)", () => {
+		withIsolatedSourcesFile(() => {
+			fs.rmSync(SOURCES_FILE, { force: true });
+			assert.deepEqual(graphStore.readSources(), []);
+			assert.equal(graphStore.deleteSources(new Set(["src_missing"])), 0);
+			assert.equal(fs.existsSync(SOURCES_FILE), false);
+		});
+	});
+
+	for (const [label, raw] of [
+		["invalid JSON", "{broken"],
+		["UTF-8 BOM with truncated JSON", "\uFEFF{\"ok\":"],
+		["array root", "[]"],
+		["null root", "null"],
+		[
+			"partial malformed entry",
+			JSON.stringify({
+				ok: { id: "ok", filePath: "/vault/ok.md", importedAt: "2026-10-01T00:00:00.000Z" },
+				bad: { id: 123 },
+			}),
+		],
+	] as const) {
+		it(`refuses corrupt sources.json (${label}) without overwriting disk bytes`, () => {
+			withIsolatedSourcesFile(() => {
+				const bytes = Buffer.from(raw, "utf-8");
+				fs.writeFileSync(SOURCES_FILE, bytes);
+				assert.throws(() => graphStore.readSources());
+				assert.throws(() => graphStore.upsertSource({ id: "src_new", filePath: "/vault/new.md", importedAt: "2026-10-01T00:00:00.000Z" }));
+				assert.throws(() => graphStore.deleteSources(new Set(["ok"])));
+				assert.throws(() => graphStore.appendSourceUsage("ok", sampleUsage));
+				assert.deepEqual(fs.readFileSync(SOURCES_FILE), bytes, "corrupt sources.json bytes must stay untouched");
+			});
+		});
+	}
+
+	it("refuses non-ENOENT read errors (EISDIR and EACCES) without modifying disk", (t) => {
+		withIsolatedSourcesFile(() => {
+			fs.rmSync(SOURCES_FILE, { recursive: true, force: true });
+			fs.mkdirSync(SOURCES_FILE);
+			assert.throws(() => graphStore.readSources(), { code: "EISDIR" });
+			assert.throws(() => graphStore.upsertSource({ id: "src_dir", filePath: "/vault/dir.md", importedAt: "2026-10-01T00:00:00.000Z" }), { code: "EISDIR" });
+			assert.throws(() => graphStore.deleteSources(new Set(["src_dir"])), { code: "EISDIR" });
+			assert.throws(() => graphStore.appendSourceUsage("src_dir", sampleUsage), { code: "EISDIR" });
+			assert.equal(fs.statSync(SOURCES_FILE).isDirectory(), true);
+		});
+
+		withIsolatedSourcesFile(() => {
+			const bytes = Buffer.from(JSON.stringify({ ok: { id: "ok", filePath: "/vault/ok.md", importedAt: "2026-10-01T00:00:00.000Z" } }), "utf-8");
+			fs.writeFileSync(SOURCES_FILE, bytes);
+			const origRead = fs.readFileSync;
+			t.mock.method(fs, "readFileSync", ((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+				if (file === SOURCES_FILE) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+				return (origRead as (...args: unknown[]) => unknown)(file, ...rest);
+			}) as typeof fs.readFileSync);
+			assert.throws(() => graphStore.readSources(), { code: "EACCES" });
+			assert.throws(() => graphStore.upsertSource({ id: "src_perm", filePath: "/vault/perm.md", importedAt: "2026-10-01T00:00:00.000Z" }), { code: "EACCES" });
+			assert.throws(() => graphStore.deleteSources(new Set(["ok"])), { code: "EACCES" });
+			assert.throws(() => graphStore.appendSourceUsage("ok", sampleUsage), { code: "EACCES" });
+			t.mock.restoreAll();
+			assert.deepEqual(fs.readFileSync(SOURCES_FILE), bytes, "unreadable sources.json bytes must stay untouched");
+		});
 	});
 });
 

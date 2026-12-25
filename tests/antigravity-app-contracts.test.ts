@@ -713,6 +713,28 @@ test("native side question is one fresh managed task, never assistant transcript
 	assert.match(followup.errorMessage ?? "", /synchronized native side thread/);
 });
 
+test("native side blank completion reports failure, preserves usage and never publishes a resume", { timeout: 15_000 }, async () => {
+	const runAcp = runFixture(`
+		send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'   '}}}});
+		reply(request.id,{stopReason:'end_turn',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
+	`);
+	const result = await streamSideAnswer({ engine, instructions: "Answer briefly.", turns: [{ role: "user", text: "Side question" }], runAcp });
+	assert.equal(result.outcome, "error");
+	assert.equal(result.text, "");
+	assert.equal(result.usage?.totalTokens, 16);
+	const service = createSideChatService({ chatStore, engineFor: async () => engine, instructions: () => "Answer briefly.", runAcp });
+	const chat = chatStore.createChat("Blank native side answer");
+	const prose = { ...createAssistantSnapshot(engine.model), id: "blank-lesson", stopReason: "stop" as const, content: [{ type: "text" as const, text: "A teaching passage" }] };
+	chatStore.saveMessages(chat.id, [newUserMessage("Teach me"), prose]);
+	const anchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "A teaching passage" };
+	await (await service.ask(chat.id, { anchor, text: "Side question", quotes: [] })).text();
+	const thread = chatStore.getChat(chat.id)!.sideChats![0]!;
+	assert.match(thread.messages.at(-1)?.error ?? "", /empty response/i);
+	assert.equal(thread.messages.at(-1)?.text, "");
+	assert.equal(chatStore.getSideAntigravityResume(chat.id, thread.id), undefined);
+	assert.equal(chatStore.getChat(chat.id)?.turns?.length, 1);
+});
+
 test("native side output limit saves the partial failure without preventing the next question", { timeout: 15_000 }, async () => {
 	let spawned = 0;
 	const run = runFixture(`
