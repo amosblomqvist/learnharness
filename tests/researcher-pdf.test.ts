@@ -138,6 +138,60 @@ describe("researcher pdf tools — download + triage", () => {
 		const ftp = asText(await tools.web_fetch_pdf!.execute!("t6", { url: "ftp://example.com/x.pdf" }));
 		assert.match(ftp, /invalid URL/);
 	});
+
+	it("accepts an octet-stream PDF recognized by its final .pdf URL", async () => {
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		safeFetchOverride.current = (async () => {
+			const resp = new Response(PDF_BYTES.slice().buffer as ArrayBuffer, {
+				headers: { "content-type": "application/octet-stream" },
+			});
+			Object.defineProperty(resp, "url", { value: "https://cdn.example.com/files/paper.pdf" });
+			return resp;
+		}) as typeof fetch;
+		try {
+			const out = await tools.web_fetch_pdf!.execute!("t13", { url: "https://example.com/download?id=1" });
+			assert.match(asText(out), /"page_count":2/);
+			assert.match((out as { details: { path: string } }).details.path, /\.pdf$/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("accepts a PDF when only the final response URL ends in .pdf", async () => {
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		safeFetchOverride.current = (async () => {
+			const resp = new Response(PDF_BYTES.slice().buffer as ArrayBuffer);
+			Object.defineProperty(resp, "url", { value: "https://cdn.example.com/files/paper.pdf" });
+			return resp;
+		}) as typeof fetch;
+		try {
+			const out = asText(await tools.web_fetch_pdf!.execute!("t14", { url: "https://example.com/download?id=1" }));
+			assert.match(out, /"page_count":2/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("rejects octet-stream non-PDF downloads at probe validation", async () => {
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		safeFetchOverride.current = (async () => {
+			const resp = new Response("not a pdf at all", {
+				headers: { "content-type": "application/octet-stream" },
+			});
+			Object.defineProperty(resp, "url", { value: "https://cdn.example.com/files/data.bin" });
+			return resp;
+		}) as typeof fetch;
+		try {
+			const out = asText(await tools.web_fetch_pdf!.execute!("t15", { url: "https://example.com/download?id=2" }));
+			assert.match(out, /web_fetch_pdf failed/);
+			assert.match(out, /not a readable PDF/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
 });
 
 describe("researcher pdf tools — the temp-dir wall", () => {
@@ -192,6 +246,57 @@ describe("web_fetch — PDF pointer + source header", () => {
 		try {
 			const out = asText(await web.web_fetch!.execute!("t12", { url: "https://example.com/page" }));
 			assert.match(out, /^Source: https:\/\/example\.com\/page \(HTTP 200\)/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("points octet-stream responses whose bytes start with the PDF magic at web_fetch_pdf", async () => {
+		const web = createWebTools(() => null);
+		safeFetchOverride.current = (async () =>
+			new Response(PDF_BYTES.slice().buffer as ArrayBuffer, {
+				headers: { "content-type": "application/octet-stream" },
+			})) as typeof fetch;
+		try {
+			const out = asText(await web.web_fetch!.execute!("t16", { url: "https://example.com/download?id=1" }));
+			assert.match(out, /PDF document/);
+			assert.match(out, /web_fetch_pdf/);
+			assert.doesNotMatch(out, /%PDF/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("points a response whose final URL ends in .pdf at web_fetch_pdf", async () => {
+		const web = createWebTools(() => null);
+		safeFetchOverride.current = (async () => {
+			const resp = new Response(PDF_BYTES.slice().buffer as ArrayBuffer);
+			Object.defineProperty(resp, "url", { value: "https://cdn.example.com/files/paper.pdf" });
+			return resp;
+		}) as typeof fetch;
+		try {
+			const out = asText(await web.web_fetch!.execute!("t17", { url: "https://example.com/download?id=1" }));
+			assert.match(out, /PDF document/);
+			assert.match(out, /web_fetch_pdf/);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("still rejects non-PDF octet-stream binaries as unsupported", async () => {
+		const web = createWebTools(() => null);
+		safeFetchOverride.current = (async () => {
+			const resp = new Response("PK\u0003\u0004 raw archive bytes", {
+				headers: { "content-type": "application/octet-stream" },
+			});
+			Object.defineProperty(resp, "url", { value: "https://cdn.example.com/files/archive.bin" });
+			return resp;
+		}) as typeof fetch;
+		try {
+			const out = asText(await web.web_fetch!.execute!("t18", { url: "https://example.com/download?id=2" }));
+			assert.match(out, /web_fetch failed/);
+			assert.match(out, /Unsupported content type: application\/octet-stream/);
+			assert.doesNotMatch(out, /raw archive bytes/);
 		} finally {
 			safeFetchOverride.current = undefined;
 		}
