@@ -14,6 +14,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
 import type { HeadlessApi, RenderPdfOptions } from "../src/agent/subagents/headless.ts";
 import type { ModelImageResizeOptions } from "../src/agent/image-processing/index.ts";
+import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 
@@ -164,6 +165,57 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.deepEqual(result.pagesConsulted, [1, 2]);
 	});
 
+	it("pages 'all' tracks the pages actually present in the extracted text", async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage(
+				[fauxToolCall("pdf_extract", { pages: "all" }, { id: "e1" })],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("All three pages read (p. 1).")]),
+		]);
+		const result = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "summarize the PDF" },
+			{ engine },
+		);
+		assert.equal(result.brief, "All three pages read (p. 1).");
+		assert.deepEqual(result.pagesRead, [1, 2, 3]);
+		assert.deepEqual(result.pagesConsulted, [1, 2, 3]);
+	});
+
+	it("extraction tracks only pages delivered, not out-of-range spec numbers", async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage(
+				[fauxToolCall("pdf_extract", { pages: "1,99" }, { id: "e1" })],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Only page 1 exists (p. 1).")]),
+		]);
+		const result = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "what is on page 99?" },
+			{ engine },
+		);
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(result.pagesConsulted, [1]);
+	});
+
+	it("truncated extraction does not count a page whose body falls past the cap", async (t) => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-trunc-"));
+		t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+		// Tuned so the page-2 header ends exactly at the 24,000-char cap and
+		// page 2's body is replaced by the truncation notice.
+		const runs = Array.from({ length: 344 }, (_, i) => ({ text: `line-${i}-` + "A".repeat(60), x: 20, y: 780 }));
+		const file = path.join(dir, "truncated.pdf");
+		fs.writeFileSync(file, tinyPdf([{ runs }, { runs: [{ text: "PAGE2BODY hello there", x: 20, y: 780 }] }]));
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Only page 1 was delivered (p. 1).")]),
+		]);
+		const result = await runPdfReaderAgent({ path: file, question: "summarize" }, { engine });
+		assert.equal(result.brief, "Only page 1 was delivered (p. 1).");
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(result.pagesConsulted, [1]);
+	});
+
 	it("the unread-finish gate: a brief with zero consultation is bounced, not delivered", async () => {
 		let nudged = false;
 		const engine = fauxEngine([
@@ -204,6 +256,29 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.deepEqual(result.pagesRead, [2, 3], "rendered pages are read pages");
 		assert.deepEqual(result.pagesConsulted, [2, 3]);
 		assert.deepEqual(headless.calls, ["render:2,3"]);
+	});
+
+	it("the render path: pages 'all' renders the first batch from page 1", async () => {
+		const headless = fakeHeadless();
+		let wanted: number[] = [];
+		const render = headless.renderPdfPages;
+		headless.renderPdfPages = (file, pages, opts) => {
+			wanted = pages;
+			return render(file, pages.filter((page) => page <= 3), opts);
+		};
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "all", dpi: 150 }, { id: "r1" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage([fauxText("Page 1 read visually (p. 1).")]),
+		]);
+		const result = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "what is on page 1?" },
+			{ engine, headless },
+		);
+		assert.deepEqual(wanted, [1, 2, 3, 4, 5, 6], "batch starts at page 1, capped at 6");
+		assert.deepEqual(result.pagesRead, [1, 2, 3], "only pages the 3-page PDF has are read");
+		assert.deepEqual(result.pagesConsulted, [1, 2, 3]);
 	});
 
 	for (const { name, resize, expectedFit } of [
