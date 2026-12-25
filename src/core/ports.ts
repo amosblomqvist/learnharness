@@ -204,8 +204,8 @@ export interface JobStore {
 	getJob(id: string): JobRecord | null;
 	/** Merge a patch into the record; null if unknown id. */
 	updateJob(id: string, patch: JobPatch): JobRecord | null;
-	/** All jobs for a chat, newest activity first. */
-	listJobs(chatId: string): JobRecord[];
+	/** All jobs, optionally scoped to one chat, newest activity first. */
+	listJobs(chatId?: string): JobRecord[];
 	/** The job fulfilling a given tool part, if any (spawn-hook dedup). */
 	findJobByToolCallId(chatId: string, toolCallId: string): JobRecord | null;
 	/** Delete every job record for a chat — running or finished (session-
