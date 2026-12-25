@@ -4,7 +4,7 @@ import { Type } from "typebox";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
 import { runSubagent } from "../src/agent/subagents/pi-run.ts";
 import { runResearcherAgent } from "../src/agent/subagents/researcher.ts";
-import { runSubmitAgent } from "../src/agent/subagents/submit-agent.ts";
+import { runSubmitAgent, SubmitMissingError } from "../src/agent/subagents/submit-agent.ts";
 
 function scripted(steps: FauxResponseStep[]) {
 	const faux = createFauxCore({ tokenSize: { min: 64, max: 64 } });
@@ -91,4 +91,55 @@ test("removing the cap does not reinterpret a naturally empty response as succes
 	const { faux, engine } = scripted([fauxAssistantMessage("")]);
 	assert.equal(await runResearcherAgent("Offline", { engine }), "");
 	assert.equal(faux.state.callCount, 1, "no new retry or finalization policy");
+});
+
+// #1495: a text reply without the submit call gets one reminder turn.
+const submitOpts = (engine: ReturnType<typeof scripted>["engine"]) => ({
+	role: "extractor" as const, toolName: "submit", toolDescription: "Submit fixture", parameters: Type.Object({ value: Type.String() }),
+	fill: (value: unknown) => value as { value: string }, engine, signal: undefined, systemPrompt: "Offline", prompt: "Offline",
+	onStep: () => {}, neverSubmitted: "Missing submission",
+});
+const submitTurn = fauxAssistantMessage([fauxToolCall("submit", { value: "accepted" }, { id: "good" })], { stopReason: "toolUse" });
+
+test("a text reply without the submit call gets one reminder, then the submission is accepted", async () => {
+	const { faux, engine } = scripted([
+		fauxAssistantMessage("Here are my findings as text."),
+		(context) => {
+			const last = context.messages.at(-1);
+			assert.equal(last?.role, "user");
+			assert.match(JSON.stringify(last), /Call submit now/);
+			return submitTurn;
+		},
+	]);
+	assert.deepEqual(await runSubmitAgent(submitOpts(engine)), { value: "accepted" });
+	assert.equal(faux.state.callCount, 2, "exactly one extra request");
+});
+
+test("a model that ignores the reminder fails with SubmitMissingError naming the model, after no third request", async () => {
+	const { faux, engine } = scripted([fauxAssistantMessage("Text only."), fauxAssistantMessage("Still text."), submitTurn]);
+	await assert.rejects(runSubmitAgent(submitOpts(engine)), (err: unknown) => {
+		assert.ok(err instanceof SubmitMissingError);
+		assert.equal(err.message, "Missing submission");
+		assert.equal(err.role, "extractor");
+		assert.equal(err.model, "faux:faux-1");
+		return true;
+	});
+	assert.equal(faux.state.callCount, 2);
+});
+
+test("a direct submission needs no reminder", async () => {
+	const { faux, engine } = scripted([submitTurn, fauxAssistantMessage("Must not reach")]);
+	assert.deepEqual(await runSubmitAgent(submitOpts(engine)), { value: "accepted" });
+	assert.equal(faux.state.callCount, 1);
+});
+
+test("no reminder once the turn budget is spent or the run was aborted", async () => {
+	const capped = scripted([fauxAssistantMessage("Text only."), submitTurn]);
+	await assert.rejects(runSubmitAgent({ ...submitOpts(capped.engine), maxTurns: 1 }), SubmitMissingError);
+	assert.equal(capped.faux.state.callCount, 1);
+
+	const controller = new AbortController();
+	const aborted = scripted([fauxAssistantMessage("Text only."), submitTurn]);
+	await assert.rejects(runSubmitAgent({ ...submitOpts(aborted.engine), signal: controller.signal, onStep: () => controller.abort() }), { name: "AbortError" });
+	assert.equal(aborted.faux.state.callCount, 1);
 });

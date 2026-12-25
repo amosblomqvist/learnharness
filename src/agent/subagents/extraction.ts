@@ -32,7 +32,7 @@ import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts";
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
-import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
+import { runSubmitAgent, healStringifiedArrays, SubmitMissingError } from "./submit-agent.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -746,6 +746,9 @@ export function formatExtractionError(err: unknown): string {
 	if (err instanceof ModelsNotConfiguredError) return err.envelope.error;
 	if (err instanceof ProviderKeyMissingError) return err.envelope.error;
 	if (err instanceof ExtractionStageUnavailableError) return err.message;
+	if (err instanceof SubmitMissingError && err.role === "extractor" && err.model) {
+		return `The extractor (model "${err.model}") ended without submitting findings. Choose a Cheap model that supports tool calls.`;
+	}
 	const raw = err instanceof Error ? err.message : typeof err === "string" ? err : "";
 	if (/background use (?:is off|disabled)/i.test(raw)) {
 		return "Extraction requires background use. Enable it for the selected connection in Providers.";
