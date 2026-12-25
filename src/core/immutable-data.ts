@@ -7,6 +7,11 @@ const immutable = new WeakSet<object>();
 const container = (value: object) => Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null;
 const immutableValue = (value: unknown): boolean => value === null || (typeof value === "object" ? immutable.has(value) : typeof value !== "function");
 
+// Identity indexes are safe only for snapshots proven immutable by this module.
+export function isOwnedImmutableData(value: object): boolean {
+	return immutable.has(value);
+}
+
 /** Detach host history at ingress, preserving undefined, sparse/malformed data
  * and TypeBox metadata for the existing parsers to judge. Never invoke getters
  * or freeze a caller's objects. Already owned subtrees retain their identity. */
