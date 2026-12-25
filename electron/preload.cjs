@@ -27,6 +27,10 @@
  *   window.lh.onOpenSettings(cb) — menu navigation, buffered until React
  *   subscribes after a window is reopened. Browser builds have no bridge.
  *
+ *   window.lh.showReplyNotification(chatId, outcome) asks main for a reply
+ *   notification. window.lh.onOpenReply(cb) subscribes to notification
+ *   clicks for this window and returns an unsubscribe function.
+ *
  *   window.lh.setAppearance(a) — the active theme's { mode, background }
  *   (theme wave, 2026-11-04): main sets nativeTheme.themeSource and
  *   repaints the native window background / control overlay to match.
@@ -110,6 +114,12 @@ contextBridge.exposeInMainWorld("lh", {
 	installUpdate: () => ipcRenderer.send("lh:update-install"),
 	getUpdateState: () => ipcRenderer.invoke("lh:update:get"),
 	checkForUpdates: () => ipcRenderer.invoke("lh:update:check"),
+	showReplyNotification: (chatId, outcome) => ipcRenderer.send("lh:reply-notification:show", chatId, outcome),
+	onOpenReply: (cb) => {
+		const listener = (_event, chatId) => cb(chatId);
+		ipcRenderer.on("lh:reply-notification:open", listener);
+		return () => ipcRenderer.removeListener("lh:reply-notification:open", listener);
+	},
 	onOpenSettings: (cb) => {
 		openSettingsListener = cb;
 		if (pendingOpenSettings !== null) {

@@ -102,6 +102,8 @@ declare global {
 			/** Explicit manual check also downloads and stages available updates. */
 			checkForUpdates?: () => Promise<void>;
 			installUpdate?: () => void;
+			showReplyNotification?: (chatId: string, outcome: "completed" | "failed") => void;
+			onOpenReply?: (cb: (chatId: string) => void) => () => void;
 			onOpenSettings?: (cb: (section: string) => void) => () => void;
 			takeStartupMessage?: () => Promise<StartupMessageOffer | null>;
 			dismissStartupMessage?: (id: string) => Promise<boolean>;

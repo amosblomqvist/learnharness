@@ -50,6 +50,7 @@ import {
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
 import { UpdateSettings } from "./update-settings.tsx";
+import { ReplyNotificationSettings } from "./reply-notification-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
 import { MENU_CLOSE_EVENT, MENU_OPEN_EVENT } from "@/components/menu-shell";
@@ -514,6 +515,10 @@ export function SettingsDialogBody({
 										onAutoUpdateChange={(on) =>
 											void write("general", { ...record.general, autoUpdate: on })
 										}
+									/>
+									<ReplyNotificationSettings
+										enabled={record.general?.replyNotifications === true}
+										onChange={(on) => void write("general", { ...writeOrder.current.record?.general, replyNotifications: on })}
 									/>
 								</SettingsSection>
 							)}

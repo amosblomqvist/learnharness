@@ -13,7 +13,11 @@ export interface ServerEvents {
 	"turn-started": { chatId: string };
 	/** A turn settled after turn persistence. Refetch the saved record; this
 	 * does not mean asynchronous extraction or background work has completed. */
-	"turn-settled": { chatId: string };
+	"turn-settled": {
+		chatId: string;
+		/** Absent when no reply was attempted or its result is unknown. */
+		outcome?: TurnOutcome;
+	};
 	/** A job record changed (dispatch, progress, settle, abort, recovery).
 	 *  chatId when known — consumers that own one chat filter on it. */
 	"jobs-changed": { chatId?: string };
@@ -42,6 +46,8 @@ export interface ServerEvents {
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
 }
+
+export type TurnOutcome = "completed" | "failed" | "stopped";
 
 export type ServerEventType = keyof ServerEvents;
 

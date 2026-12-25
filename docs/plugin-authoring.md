@@ -1379,7 +1379,7 @@ END cancels computing/queued work, not a completed result or pending delivery.
 ## Events, recovery and testing
 
 Backend `ctx.events.on` / frontend `ctx.onAppEvent` observe supported app events.
-`turn-settled` follows turn persistence, not completion of asynchronous extraction.
+`turn-settled` follows turn persistence, not completion of asynchronous extraction. It includes the reply outcome when known.
 Backend `ctx.events.emit(topic, jsonData)` notifies this plugin's frontend
 `onNotification`. This is live delivery, not a durable arbitrary event log. On reconnect,
 use `onResync` and fetch state. Release subscriptions on cleanup; avoid recursive emits.
