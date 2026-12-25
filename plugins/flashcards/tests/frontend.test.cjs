@@ -757,6 +757,32 @@ test('host surface close blocks late reveal and next-card responses', async () =
   } finally { h.dispose(); }
 });
 
+test('review Edit saves through the ticket, keeps failed drafts, and stays on the card for rating', async () => {
+  const h = await setup();
+  try {
+    click(h, 'Review all'); await flush();
+    const surface = surfaceRoot(h);
+    click(h, 'Reveal answer', surface); await flush();
+    click(h, 'Edit', surface);
+    const dialog = [...document.querySelectorAll('[role=dialog]')].at(-1);
+    assert.equal(dialog.getAttribute('aria-label'), 'Edit cue');
+    const [question, answer] = dialog.querySelectorAll('textarea');
+    assert.deepEqual([question.value, answer.value], ['Question **one**?', 'SECRET ANSWER']);
+    question.value = 'Clear question'; answer.value = 'Clear answer';
+    h.overrides['edit-review'] = async () => { throw new Error('Load the next card.'); };
+    click(h, 'Save', dialog); await flush();
+    assert.ok(dialog.isConnected && dialog.textContent.includes('Load the next card.')); assert.equal(question.value, 'Clear question');
+    delete h.overrides['edit-review'];
+    click(h, 'Save', dialog); await flush();
+    assert.equal(dialog.isConnected, false);
+    assert.deepEqual(operationCalls(h, 'edit-review').at(-1)[1], { ticketId: 't1', question: 'Clear question', answer: 'Clear answer' });
+    assert.ok(surface.textContent.includes('Clear question') && surface.textContent.includes('Clear answer'));
+    assert.equal(operationCalls(h, 'next-review').length, 1);
+    key(surface.querySelector('.fc-review-surface'), '3'); await flush();
+    assert.equal(operationCalls(h, 'rate-review').length, 1);
+  } finally { h.dispose(); }
+});
+
 test('cue menu editor retains failed drafts and sends version; preview and Archive stay distinct', async () => {
   const h = await setup();
   try {

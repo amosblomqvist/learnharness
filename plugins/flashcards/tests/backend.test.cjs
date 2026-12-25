@@ -820,6 +820,35 @@ test('review tickets invalidate when card content or scheduling settings change'
   assert.equal(h.disk().reviews.length, 0);
 });
 
+test('editing a revealed review keeps its ticket ratable and its schedule, while other changes still invalidate it', async t => {
+  const h = harness(t);
+  await h.generate(cards('p1', 'Original question'));
+  const { ticket } = await h.call('next-review');
+  const edit = { ticketId: ticket.id, question: 'Clearer question', answer: 'Clearer answer' };
+  await assert.rejects(h.call('edit-review', edit), /Reveal/);
+  await h.call('reveal-review', { ticketId: ticket.id });
+  const before = h.disk().propositions.p1;
+  await assert.rejects(h.call('edit-review', { ...edit, answer: ' ' }), /Answer/);
+  await h.call('edit-review', edit);
+  await h.call('edit-review', edit);
+  const after = h.disk().propositions.p1;
+  assert.deepEqual(after, { ...before, version: before.version + 2, cues: [{ ...before.cues[0], question: edit.question, answer: edit.answer }] });
+  assert.equal(h.disk().reviews.length, 0);
+  await h.call('rate-review', { ticketId: ticket.id, rating: 3, requestId: 'after-edit' });
+  assert.equal(h.disk().reviews.length, 1);
+  assert.equal(h.disk().propositions.p1.cues[0].question, edit.question);
+  await assert.rejects(h.call('edit-review', edit), /expired/);
+
+  const h2 = harness(t);
+  await h2.generate(cards('p1', 'Original question'));
+  const other = (await h2.call('next-review')).ticket;
+  await h2.call('reveal-review', { ticketId: other.id });
+  const p = h2.state().propositions[0];
+  await h2.call('save-cue', { propositionId: p.id, cueId: p.cues[0].id, question: 'Elsewhere', answer: 'Elsewhere', version: p.version });
+  await assert.rejects(h2.call('edit-review', { ...edit, ticketId: other.id }), /changed elsewhere/);
+  assert.equal(h2.state().propositions[0].cues[0].question, 'Elsewhere');
+});
+
 test('shared schedules charge every containing deck but admission uses only the studied deck; due is uncapped', async t => {
   let now = +new Date(2026, 0, 2, 12);
   t.mock.method(Date, 'now', () => now);

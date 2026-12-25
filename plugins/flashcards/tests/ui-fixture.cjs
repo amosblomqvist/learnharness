@@ -114,7 +114,7 @@ function fixture(document) {
       if (operation === 'rate-review') return { ok: true };
       if (operation === 'save-settings') { state.settings = { ...state.settings, ...input }; if (state.settings.thinkingOverride === null) delete state.settings.thinkingOverride; }
       if (operation === 'save-deck') Object.assign(state.decks.find(d => d.id === input.id), input);
-      if (operation === 'save-cue') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
+      if (operation === 'save-cue' || operation === 'edit-review') { Object.assign(state.propositions[0].cues[0], { question: input.question, answer: input.answer }); state.propositions[0].version++; }
       if (operation === 'delete-content') {
         const signature = JSON.stringify(input), prior = deletionReceipts.get(input.requestId);
         if (prior) {

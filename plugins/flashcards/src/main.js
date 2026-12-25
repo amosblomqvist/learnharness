@@ -148,12 +148,16 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editCue(proposition, cue, signal) {
+  function cueEditor(cue, signal, operation, target, onSaved) {
     dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
       const { question, answer } = cueFields(root, cue);
-      button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
+      button(actions, 'Save', run(async () => {
+        const saved = { question: question.value, answer: answer.value };
+        if (await mutate(operation, { ...target, ...saved }, ds)) { close(); onSaved?.(saved); }
+      }), ds, { variant: 'default' });
     });
   }
+  function editCue(proposition, cue, signal) { cueEditor(cue, signal, 'save-cue', { propositionId: proposition.id, cueId: cue.id, version: proposition.version }); }
   function deleteContents(scope, signal) {
     const state = snapshot;
     if (!state) return;
@@ -232,7 +236,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); }, onEdit: (ticketId, cue, cardSignal, onSaved) => cueEditor(cue, cardSignal, 'edit-review', { ticketId }, onSaved) });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';

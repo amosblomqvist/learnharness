@@ -19,7 +19,7 @@ async function setup({ delayedMount = false } = {}) {
   window.HTMLElement.prototype.focus = function () { focused = this; };
   const { createReviewController } = await import('../src/review.js');
   const view = new AbortController(), plugin = new AbortController();
-  const calls = [], surfaces = [], handles = [], markdowns = [];
+  const calls = [], surfaces = [], handles = [], markdowns = [], edits = [];
   const overrides = {};
   let refreshed = 0;
   const ctx = {
@@ -73,7 +73,7 @@ async function setup({ delayedMount = false } = {}) {
     const node = document.createElement(kind === 'button' ? 'button' : 'div');
     node.textContent = text; parent.append(node);
     let disposed = false;
-    const item = { kind, node, signal, options, update(props) { if ('disabled' in props) node.disabled = props.disabled; }, dispose() { if (disposed) return; disposed = true; node.remove(); }, get disposed() { return disposed; } };
+    const item = { kind, node, signal, options, update(props) { if ('disabled' in props) node.disabled = props.disabled; if ('text' in props) node.textContent = props.text; }, dispose() { if (disposed) return; disposed = true; node.remove(); }, get disposed() { return disposed; } };
     handles.push(item); signal.addEventListener('abort', () => item.dispose(), { once: true });
     return item;
   }
@@ -86,9 +86,10 @@ async function setup({ delayedMount = false } = {}) {
     },
     markdown(parent, text, signal) { markdowns.push(text); return handle('markdown', parent, text, signal); },
     onRated() { refreshed++; },
+    onEdit(ticketId, cue, signal, onSaved) { edits.push({ ticketId, cue, signal, onSaved }); },
   });
   return {
-    document, window, controller, calls, surfaces, handles, markdowns, overrides, view, plugin,
+    document, window, controller, calls, surfaces, handles, markdowns, edits, overrides, view, plugin,
     get refreshed() { return refreshed; },
     get surface() { return surfaces.at(-1); },
     get root() { return document.querySelector('.fc-review-surface'); },
@@ -109,6 +110,41 @@ async function setup({ delayedMount = false } = {}) {
     dispose() { controller.dispose(); view.abort(); plugin.abort(); },
   };
 }
+
+test('Edit appears only after reveal, updates the displayed card in place, and leaves rating keys usable', async () => {
+  const h = await setup();
+  const editButton = () => [...h.bottom.querySelectorAll('button')].find(node => node.textContent === 'Edit');
+  try {
+    h.controller.open({}); await flush();
+    assert.equal(editButton(), undefined);
+    h.click('Reveal answer'); await flush();
+    editButton().focus(); h.click('Edit');
+    assert.equal(h.document.activeElement, h.root, 'the dialog returns focus to the review, not the Edit button');
+    assert.deepEqual([h.edits[0].ticketId, h.edits[0].cue], ['t1', { question: 'QUESTION **markdown**', answer: 'SECRET ANSWER' }]);
+    h.edits[0].onSaved({ question: 'NEW QUESTION', answer: 'NEW ANSWER' });
+    assert.ok(h.card.textContent.includes('NEW QUESTION') && h.card.textContent.includes('NEW ANSWER'));
+    assert.equal(h.card.textContent.includes('SECRET ANSWER'), false);
+    h.click('Edit');
+    assert.deepEqual(h.edits[1].cue, { question: 'NEW QUESTION', answer: 'NEW ANSWER' });
+    const rating = deferred(); h.overrides['rate-review'] = () => rating.promise;
+    h.key(h.root, '3');
+    assert.equal(editButton().disabled, true, 'no edit while a rating is being saved');
+    rating.resolve({ ok: true }); await flush();
+    assert.equal(h.edits[0].signal.aborted, true);
+    h.edits[1].onSaved({ question: 'LATE', answer: 'LATE' });
+    assert.equal(h.card.textContent.includes('LATE'), false);
+    assert.equal(editButton(), undefined, 'the next question starts without Edit');
+  } finally { h.dispose(); }
+});
+
+test('extra practice has no Edit button', async () => {
+  const h = await setup();
+  try {
+    h.controller.openPractice([{ propositionName: 'Fact', question: 'Q', answer: 'A' }]);
+    h.click('Reveal answer');
+    assert.equal([...h.document.querySelectorAll('button')].some(node => node.textContent === 'Edit'), false);
+  } finally { h.dispose(); }
+});
 
 test('same-handle content replay stays open; late old question and cleanup cannot erase the fresh mount', async () => {
   const h = await setup();
