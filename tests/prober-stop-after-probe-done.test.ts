@@ -254,6 +254,59 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			assert.equal((pdResult.details as { ok?: unknown })?.ok, false);
 		});
 
+		it(`${provider}/${modelId}: same-batch clean question + probe_done refuses probe_done without a pre-seeded question`, async () => {
+			const chatId = chatStore.createChat(`Same-batch clean question + refused probe_done (${provider})`).id;
+			const delivered: SteerMessage[] = [];
+
+			const { engine, faux } = scripted(provider, modelId, [
+				fauxAssistantMessage(
+					[
+						fauxToolCall("probe", PROBE_QUESTION, { id: "q-clean-same-batch" }),
+						fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd-same-batch" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxText("Must not run a 2nd turn while a clean question is open.")]),
+			]);
+
+			const agent = createProberAgent({ chatId, chatStore, jobStore, deliver: (s) => delivered.push(s), spawn: () => {} }, { engine });
+			await agent.prompt("Show me a question.");
+
+			assert.equal(faux.state.callCount, 1, "clean same-batch question must end the turn in 1 model call");
+			assert.equal(delivered.length, 0, "refused probe_done must not queue handoff");
+			const pdResult = agent.state.messages.find((m) => m.role === "toolResult" && m.toolCallId === "pd-same-batch");
+			assert.ok(pdResult && pdResult.role === "toolResult");
+			assert.equal(pdResult.isError, false);
+			assert.equal((pdResult.details as { ok?: unknown })?.ok, false);
+		});
+
+		it(`${provider}/${modelId}: failed probe authoring does not block same-batch probe_done`, async () => {
+			const chatId = chatStore.createChat(`Failed probe + accepted probe_done (${provider})`).id;
+			const delivered: SteerMessage[] = [];
+
+			const { engine, faux } = scripted(provider, modelId, [
+				fauxAssistantMessage(
+					[
+						fauxToolCall("probe", { ...PROBE_QUESTION, correctAnswer: "not-an-option" }, { id: "q-failed-same-batch" }),
+						fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd-after-failed" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+			]);
+
+			const agent = createProberAgent({ chatId, chatStore, jobStore, deliver: (s) => delivered.push(s), spawn: () => {} }, { engine });
+			await agent.prompt("Show me a question.");
+
+			assert.equal(faux.state.callCount, 1);
+			const probeResult = agent.state.messages.find((m) => m.role === "toolResult" && m.toolCallId === "q-failed-same-batch");
+			assert.ok(probeResult && probeResult.role === "toolResult");
+			assert.equal(probeResult.isError, true);
+			const pdResult = agent.state.messages.find((m) => m.role === "toolResult" && m.toolCallId === "pd-after-failed");
+			assert.ok(pdResult && pdResult.role === "toolResult");
+			assert.equal((pdResult.details as { ok?: unknown })?.ok, true);
+			assert.equal(delivered.length, 1, "failed question pose must not set the gate");
+		});
+
 		it(`${provider}/${modelId}: errored probe_done (isError: true) does NOT stop the turn`, async () => {
 			const chatId = chatStore.createChat(`Errored probe_done (${provider})`).id;
 			const delivered: SteerMessage[] = [];

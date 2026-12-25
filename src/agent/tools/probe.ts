@@ -15,6 +15,38 @@ export interface ProbeDoneContext {
 	deliver: (steer: SteerMessage) => void;
 }
 
+/** TURN-SCOPED GATE STATE (the same-batch pose incident): probe_done used
+ *  to read the STORED record — but the record freezes at the turn's
+ *  write-ahead (persistTurn lands only at turn END and drops the question
+ *  placeholder), so a clean question + probe_done in one batch let
+ *  probe_done pass against the stale record. Seeds ONCE from the record at
+ *  construction (one prober per request); question poses flip this closure. */
+export interface ProbeGate {
+	questionPosed: boolean;
+}
+
+/** Seed the turn's gate from the record (only a cleanly-posed question counts). */
+export function createProbeGate(ctx: ProbeDoneContext): ProbeGate {
+	const record = ctx.chatStore?.getChat(ctx.chatId);
+	return { questionPosed: !!record?.messages && hasUnresolvedQuestion(record.messages) };
+}
+
+/** Wrap a prober question tool so a clean pose (questionResult only) sets the
+ *  gate; a failed authoring pose returns invalidInputResult and leaves it
+ *  open for probe_done + retry. */
+export function gateQuestionPose(tool: AgentTool<any>, gate: ProbeGate): AgentTool<any> {
+	return {
+		...tool,
+		execute: async (toolCallId, input, signal) => {
+			const result = await tool.execute(toolCallId, input, signal);
+			if (!result.isError && result.details === null && (result as { terminate?: boolean }).terminate === true) {
+				gate.questionPosed = true;
+			}
+			return result;
+		},
+	};
+}
+
 /** Does the transcript already carry a concluded probe (any state)?
  *  Wave B: the native scan (any probe_done tool call, any state) — same
  *  semantics the UIMessage part scan had. */
@@ -46,7 +78,10 @@ function probeConcluded(messages: readonly LhMessage[]): boolean {
  * result) is also the construction seam: from that result on, every request
  * builds the TEACHER agent. Bare calls and refused results keep probing.
  */
-export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<any>> {
+export function probeDoneTool(
+	ctx: ProbeDoneContext,
+	gate: ProbeGate = createProbeGate(ctx),
+): Record<string, AgentTool<any>> {
 	return {
 		probe_done: {
 			name: "probe_done",
@@ -67,7 +102,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				const record = ctx.chatStore.getChat(ctx.chatId);
 				if (!record) return { ok: false, error: `Chat not found: ${ctx.chatId}` };
 
-				if (hasUnresolvedQuestion(record.messages)) {
+				if (gate.questionPosed || hasUnresolvedQuestion(record.messages)) {
 					return {
 						ok: false,
 						error:
