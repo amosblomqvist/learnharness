@@ -1471,12 +1471,12 @@ try {
   // A pinned 320px pad: the question wraps to it, and what cannot wrap shrinks into it.
   const mark = color => `\\color{${color}}{\\rule{1em}{1em}}`;
   const sum = Array.from({ length: 12 }, (_, i) => `a_{${i}}x^{${i}}`).join("+");
-  const wide = { ...firstQuestion, question: { ...firstQuestion.question, id: "wide", question:
+  const wide = { ...firstQuestion, question: { ...firstQuestion.question, id: "wide", mode: "single-select", question:
       `A ball is thrown upward at 20 m/s from the top of a 45 m building. How long does it take to reach the ground?\n\n$$\n${sum}+${mark("#ff00ff")}\n$$`,
     context: `Inline $${sum}+${mark("#00ff00")}$ too.\n\n| acceleration | displacement | instantaneous | gravitational | measurement |\n|---|---|---|---|---|\n| a | b | c | d | $${mark("#00ffff")}$ |`,
     options: [{ value: "a", label: "About five seconds, landing at thirty metres per second downward" },
       { value: "b", label: "```\nconst landing_speed = Math.sqrt(initial_speed ** 2 + 2 * gravity * building_height);\n```" },
-      { value: "c", label: "```mermaid\nflowchart LR\n  A[Thrown upward] --> B[Highest point] --> C[Passes the roof] --> D[Still falling] --> E[Reaches the ground]\n```" }],
+      { value: "c", label: "```mermaid\nflowchart LR\n  A[Thrown upward] --> B[Highest point] --> C[Passes the roof] --> D[Still falling] --> E[Reaches the ground]\n  style E fill:#ff8800\n```" }],
     occurrence: { ...firstQuestion.question.occurrence, toolCallId: "wide" } } };
   const picture = () => run(() => {
     const image = document.querySelector(".drawing-pad-background"), pad = document.querySelector(".drawing-pad-root").getBoundingClientRect();
@@ -1484,7 +1484,7 @@ try {
     const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
     const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
     const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    const marks = [[255, 0, 255], [0, 255, 0], [0, 255, 255]].map(color => {
+    const marks = [[255, 0, 255], [0, 255, 0], [0, 255, 255], [255, 136, 0]].map(color => {
       let count = 0;
       for (let i = 0; i < pixels.length; i += 4) if (color.every((value, c) => Math.abs(pixels[i + c] - value) < 40)) count++;
       return count;
@@ -1496,7 +1496,7 @@ try {
     const image = document.querySelector(".drawing-pad-background");
     return image && !image.hidden && image.complete && image.naturalWidth === width && image.getBoundingClientRect().width === width;
   }, {}, width);
-  const panelWidth = width => run(width => { document.querySelector("#registered-frame [data-right-panel]").style.width = `${width}px`; }, width);
+  const panelWidth = width => page.evaluate(width => { document.querySelector("#registered-frame [data-right-panel]").style.width = `${width}px`; }, width);
   const whole = (shot, name) => {
     assert.equal(shot.natural, shot.width, `${name}: nothing had to widen the picture`);
     for (const [i, count] of shot.marks.entries()) assert.ok(count >= 4, `${name}: the end of wide content ${i} is in the picture, ${shot.marks}`);
