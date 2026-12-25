@@ -10,18 +10,31 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import {
+	createFauxCore,
+	fauxAssistantMessage,
+	fauxText,
+	fauxToolCall,
+	type AssistantMessage,
+	type ToolResultMessage,
+} from "@earendil-works/pi-ai";
 
 import {
 	activeProblemOf,
+	asAgentMessages,
+	needsContinuation,
+	newUserMessage,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	type LhMessage,
 } from "../src/core/native-messages.ts";
+import type { ChatStore } from "../src/core/ports.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
 import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
+import { runPiTurn } from "../src/server/pi/ui-stream.ts";
+import { persistTurn } from "../src/server/turn-service.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -235,6 +248,63 @@ describe("the practice agent", () => {
 		assert.equal(typeof agent.prompt, "function");
 		assert.equal(typeof agent.steer, "function");
 		assert.equal(typeof agent.waitForIdle, "function");
+	});
+
+	it("stops in 1 model call when a batch emits a valid problem followed by a second problem refused as already active", async () => {
+		const user = newUserMessage("Give me a practice problem.");
+		const record: { id: string; messages: LhMessage[]; kind: string } = {
+			id: "c_mixed_problem",
+			messages: [user],
+			kind: "practice",
+		};
+		const store = {
+			getChat: (_id: string) => record,
+			saveMessages: (_id: string, messages: LhMessage[]) => {
+				record.messages = messages;
+			},
+		};
+		const faux = createFauxCore({});
+		faux.setResponses([
+			fauxAssistantMessage(
+				[
+					fauxToolCall(PRACTICE_PROBLEM_TOOL, PROBLEM_INPUT, { id: "call_p1" }),
+					fauxToolCall(PRACTICE_PROBLEM_TOOL, { ...PROBLEM_INPUT, statement: "Second problem in same batch." }, { id: "call_p2" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxText("Must not run a second turn while the first problem is active.")]),
+		]);
+
+		const agent = createPracticeAgent(
+			{ chatId: record.id, chatStore: store },
+			{
+				engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+				messages: asAgentMessages(record.messages),
+			},
+		);
+		const handle = runPiTurn({
+			agent,
+			updateFlushMs: 0,
+			onFinish: (messages, aborted) => {
+				persistTurn(store as unknown as ChatStore, record.id, 1, messages, aborted);
+			},
+		});
+		const wire = await new Response(handle.subscribe()).text();
+		assert.ok(wire.endsWith("data: [DONE]\n\n"));
+
+		assert.equal(faux.state.callCount, 1, "a clean problem pose must stop the turn even when a sibling problem call is refused");
+		assert.equal(record.messages.filter((m) => m.role === "assistant").length, 1);
+		const results = record.messages.filter((m): m is LhMessage & ToolResultMessage => m.role === "toolResult");
+		assert.equal(results.length, 2);
+		const first = results.find((r) => r.toolCallId === "call_p1");
+		const second = results.find((r) => r.toolCallId === "call_p2");
+		assert.ok(first && !first.isError, "first problem pose ack persists cleanly");
+		assert.ok(second && second.isError, "refused second problem call persists as an error result");
+		const secondBlock = second.content[0];
+		assert.ok(secondBlock && secondBlock.type === "text");
+		assert.match(secondBlock.text, /a problem is already active/);
+		assert.equal(activeProblemOf(record.messages)?.toolCallId, "call_p1");
+		assert.equal(needsContinuation(record.messages), false);
 	});
 });
 
