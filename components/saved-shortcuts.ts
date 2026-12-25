@@ -8,6 +8,22 @@ import { readShortcuts, SHORTCUTS_KEY, writeShortcuts } from "../electron/shortc
 import { uiPreference } from "./ui-preferences";
 
 const kept = new WeakSet<Window>();
+const unsaved = new WeakSet<Window>();
+const UNSAVED_EVENT = "lh:shortcuts-unsaved-changed";
+
+/** True while the desktop file couldn't be read, or the last write to it failed. */
+export const shortcutsUnsaved = (win: Window): boolean => unsaved.has(win);
+
+export function watchShortcutsUnsaved(changed: () => void): () => void {
+	window.addEventListener(UNSAVED_EVENT, changed);
+	return () => window.removeEventListener(UNSAVED_EVENT, changed);
+}
+
+function setUnsaved(win: Window & typeof globalThis, failed: boolean): void {
+	if (failed) unsaved.add(win);
+	else unsaved.delete(win);
+	win.dispatchEvent(new win.Event(UNSAVED_EVENT));
+}
 
 export function keepShortcutsAcrossLaunches(win: Window & typeof globalThis): void {
 	if (!win.lh?.uiPreferences || kept.has(win)) return;
@@ -16,8 +32,9 @@ export function keepShortcutsAcrossLaunches(win: Window & typeof globalThis): vo
 	const save = () => {
 		// A failed write leaves the file behind until the next save, which
 		// writes every changed shortcut again.
-		try { void file.write(writeShortcuts(loadOverrides()))?.catch(() => {}); }
-		catch { /* Storage is optional. */ }
+		try {
+			void file.write(writeShortcuts(loadOverrides()))?.then(() => setUnsaved(win, false), () => setUnsaved(win, true));
+		} catch { setUnsaved(win, true); }
 	};
 	try {
 		const raw = file.read(); // The desktop bridge answers synchronously.
@@ -35,6 +52,7 @@ export function keepShortcutsAcrossLaunches(win: Window & typeof globalThis): vo
 	} catch {
 		// An unreadable file means default shortcuts. Nothing is saved over it,
 		// nor over a good file whose shortcuts couldn't be put in effect.
+		setUnsaved(win, true);
 		try { win.localStorage.removeItem(SHORTCUTS_KEY); }
 		catch { /* Storage is optional. */ }
 	}

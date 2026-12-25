@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { rightPanelLayouts } from "../components/right-panel-layout";
-import { keepShortcutsAcrossLaunches } from "../components/saved-shortcuts";
+import { keepShortcutsAcrossLaunches, shortcutsUnsaved } from "../components/saved-shortcuts";
 import { DEFAULT_STRUCTURE_FILTERS, rememberStructureFilters, structureFiltersFor } from "../components/session-structure-filters";
 import type { DesktopUIPreferences } from "../components/ui-preferences";
 import { RIGHT_PANEL_LAYOUT_KEY as key } from "../electron/right-panel-layout-codec.cjs";
@@ -290,6 +290,7 @@ test("changed shortcuts survive restarts at another origin, including ones for a
 	saveOverrides(unknown);
 	await tick();
 	assert.deepEqual(shortcutsIn(profile), { version: 1, shortcuts: unknown }, "only what was changed");
+	assert.equal(shortcutsUnsaved(window), false);
 	assert.deepEqual(fs.readdirSync(profile), [shortcutsFileName], "a file of its own, which older builds don't read");
 
 	launch(t, profile, "http://127.0.0.1:41422");
@@ -329,6 +330,7 @@ test("a damaged shortcuts file means default shortcuts and is left as it is", as
 		const host = launch(t, profile, "http://localhost:3000", changed);
 		assert.deepEqual(loadOverrides(), {});
 		assert.equal(actionForBinding("mod+y"), "toggle-why");
+		assert.equal(shortcutsUnsaved(window), true);
 		saveOverrides(changed);
 		rightPanelLayouts(host.document).update(view, () => saved);
 		await tick();
