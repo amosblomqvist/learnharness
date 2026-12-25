@@ -264,7 +264,7 @@ export function createPluginUiStore() {
 				};
 			}
 			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating", targetOrProps: PluginSurfaceTarget | Props,
-				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation) {
+				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }) {
 				const options = explicitOptions ?? propsOrOptions as PluginDockableWidgetOptions;
 				// An expired caller has no authority to capture or validate a page.
 				if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
@@ -279,7 +279,7 @@ export function createPluginUiStore() {
 				let frameReady: FloatingFrame | undefined;
 				return mount(original, props, options, (props, runtime) => {
 					const content = <PluginContent content={props.content} runtime={runtime} className="h-full w-full" />;
-					const common = { title: props.title, pluginId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
+					const common = { title: props.title, pluginId, viewId: registered?.viewId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
 					return kind === "cover" ? <PluginSurface {...common} background={props.background} runtime={runtime}>{content}</PluginSurface>
 						: <PluginFloatingWindow {...common} signal={runtime.signal} beforeDispose={beforeDispose} passive={registered?.passive}
 							rememberedFrame={registered?.frame} onFrameReady={registered && (next => { frameReady = next; })}
@@ -339,7 +339,7 @@ export function createPluginUiStore() {
 				[openRegisteredWidget]: (source, presentation) => openPageWidget(source.presentation === "surface" ? "cover" : "floating", {
 					title: source.title, background: source.background, onClose: presentation.close,
 					content: (container: HTMLElement) => source.mount(container, presentation.boundary.readPanelContext!, () => presentation.failed()),
-				}, { signal: source.signal, dockable: source.dockable }, undefined, presentation),
+				}, { signal: source.signal, dockable: source.dockable }, undefined, { ...presentation, viewId: source.id }),
 				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
 					signal, activation: lifetime, report, eligible: () => !!interactions && isInteractionScopeEligible(editor, interactions),
 				}),

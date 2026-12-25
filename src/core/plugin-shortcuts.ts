@@ -6,7 +6,8 @@ export interface PluginShortcutViewScope {
 }
 export interface PluginActionShortcut {
 	readonly scope: "app" | PluginShortcutViewScope;
-	/** Canonical host spelling, e.g. mod+shift+d. Omit for initially unbound. */
+	/** Canonical host spelling, e.g. mod+shift+d or a single key such as z.
+	 * Escape, Tab and Enter are reserved. Omit for initially unbound. */
 	readonly defaultBinding?: string;
 }
 export interface PluginShortcutCandidate {
@@ -32,9 +33,11 @@ export function isPluginShortcutBinding(binding: unknown): binding is string {
 	const key = parts[4]!;
 	if (["escape", "tab", "enter"].includes(key)) return false;
 	const functionKey = /^f(?:[1-9]|1\d|2[0-4])$/.test(key);
-	if (!parts[1] && !parts[2]) return functionKey;
-	return functionKey || /^[!-~]$/.test(key) && key === key.toLowerCase() ||
-		["arrowup", "arrowdown", "arrowleft", "arrowright", "backspace", "delete", "home", "end", "pageup", "pagedown", "insert", " "].includes(key);
+	const named = functionKey || ["arrowup", "arrowdown", "arrowleft", "arrowright", "backspace", "delete", "home", "end", "pageup", "pagedown", "insert", " "].includes(key);
+	if (parts[1] || parts[2]) return named || /^[!-~]$/.test(key) && key === key.toLowerCase();
+	// One key. Shift alone is already part of the character it types.
+	if (parts[3]) return functionKey;
+	return named || key.length === 1 && key === key.toLowerCase() && !/[\s\p{C}]/u.test(key);
 }
 
 export function preparePluginShortcut(value: unknown): PluginActionShortcut {

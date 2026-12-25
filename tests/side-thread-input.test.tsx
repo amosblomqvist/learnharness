@@ -68,6 +68,24 @@ test("side Send finishes speech before reading the authoritative draft, even bef
 	assert.equal(f.saved(), "");
 });
 
+test("a one-key dictate shortcut types into the side composer and works from the rest of the companion", async t => {
+	const f = await fixture(false);
+	Object.defineProperty(f.dom.window, "localStorage", { configurable: true, value: { getItem: () => JSON.stringify({ "toggle-dictation": "m" }) } });
+	// The linkedom window writes through to globals: don't leave the keymap behind.
+	t.after(() => { Reflect.deleteProperty(f.dom.window, "localStorage"); });
+	const press = async (target: Element) => {
+		const event = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), {
+			key: "m", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+		});
+		await act(async () => { target.dispatchEvent(event); });
+		return event;
+	};
+	assert.equal((await press(document.querySelector("textarea")!)).defaultPrevented, false);
+	assert.equal(f.toggles(), 0);
+	assert.equal((await press(document.querySelector('[data-testid="side-thread"]')!)).defaultPrevented, true);
+	assert.equal(f.toggles(), 1);
+});
+
 test("the dictate chord in the side composer is consumed locally, not also sent to the main recorder", async () => {
 	const f = await fixture(false);
 	let reachedWindow = 0;

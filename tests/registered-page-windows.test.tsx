@@ -71,6 +71,7 @@ it("registered floats use one exact page opening, remember placement and remount
 		await act(async () => { stale = f.float.open(); f.float.open(target); });
 		assert.equal(f.mounts.length, 1);
 		const first = f.mounts[0]!;
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "floating placement");
 		assert.equal(first.context.surfaceTarget, target);
 		assert.equal(first.context.surface, "plugin-view");
 		assert.deepEqual(layout().floating?.map(entry => entry.id), [floatingId]);
@@ -123,6 +124,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		assert.equal(layout().floating, undefined);
 		assert.ok(first.input.closest("[data-right-panel]") === panel().region, "successful pin moves the existing field into the panel");
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "pinned placement");
 		assert.equal(first.input.value, "live");
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.equal(f.writes.length, writes + 2);
@@ -156,6 +158,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.equal(panel().region.hidden, false);
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.ok(get("[data-plugin-session-surface]").contains(f.mounts.find(mount => mount.id === "cover")!.input));
+		assert.equal(get("[data-plugin-session-surface]").getAttribute("data-plugin-shortcut-view"), "cover");
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		await f.enter("second"); await act(async () => { f.float.open(); });
 		await f.enter();

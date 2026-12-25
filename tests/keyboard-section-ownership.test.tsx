@@ -76,7 +76,7 @@ afterEach(async () => {
 	cleanup?.(); cleanup = undefined;
 });
 
-it("a covered Settings recorder ignores child keys/Escape, and resumes recording Tab when its owner is active", async () => {
+it("a covered Settings recorder ignores child keys/Escape, and resumes receiving Tab when its owner is active", async () => {
 	const f = fixture(); let childCloses = 0, parentCloses = 0;
 	let openChild!: () => void;
 	function Harness() {
@@ -105,17 +105,21 @@ it("a covered Settings recorder ignores child keys/Escape, and resumes recording
 	await f.key("Escape"); assert.equal(childCloses, 2); assert.equal(parentCloses, 0);
 	assert.equal(isArmed(), true);
 	const tab = await f.key("Tab");
-	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "tab" });
-	assert.equal(isArmed(), false); assert.equal(parentCloses, 0);
+	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), {}, "Tab is reserved");
+	assert.match(document.querySelector("[role='alert']")!.textContent!, /reserved/);
+	assert.equal(isArmed(), true); assert.equal(parentCloses, 0);
+	await f.key("k"); assert.deepEqual(loadOverrides(), { find: "k" });
+	assert.equal(isArmed(), false);
 });
 
-it("an active Settings recorder consumes Escape without dismissing Settings and still records Shift+Tab", async () => {
+it("an active Settings recorder consumes Escape without dismissing Settings and refuses Shift+Tab as reserved", async () => {
 	const f = fixture(); let closes = 0;
 	await f.render(<HostDialog open onClose={() => { closes++; return "blocked"; }}><h2>Settings</h2><KeyboardSection /></HostDialog>);
 	await arm(); const escape = await f.key("Escape");
 	assert.equal(escape.defaultPrevented, true); assert.equal(isArmed(), false); assert.equal(closes, 0);
 	assert.deepEqual(loadOverrides(), {});
 	await arm(); const tab = await f.key("Tab", true);
-	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "shift+tab" });
-	assert.equal(isArmed(), false); assert.equal(closes, 0);
+	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), {});
+	assert.match(document.querySelector("[role='alert']")!.textContent!, /reserved/);
+	assert.equal(isArmed(), true); assert.equal(closes, 0);
 });

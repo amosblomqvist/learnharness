@@ -30,8 +30,8 @@ import {
 	actionForBinding,
 	bindingForAction,
 	eventBinding,
+	focusKeepsKey,
 	formatBinding,
-	isTypingSurface,
 	kbdEventForAction,
 	KEYBOARD_ACTIONS,
 } from "@/src/core";
@@ -158,10 +158,16 @@ export function KeyboardShortcuts() {
 			const action = actionForBinding(eventBinding(e));
 			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
 
-			// The input guard: inside a typing surface only mod/alt combos
-			// fire (they never type a character). Bare keys — "?" included —
-			// pass through so the field keeps them. Tab already returned above.
-			if (isTypingSurface(e) && !(e.metaKey || e.ctrlKey || e.altKey)) return;
+			// One-key bindings: whatever is focused goes first, and nothing
+			// acts behind a dialog or menu. A claimed press must not then type
+			// into a field the action focuses. Tab already returned above.
+			if (!(e.metaKey || e.ctrlKey || e.altKey)) {
+				if (focusKeepsKey(e)) return;
+				const layer = controller?.getEventOwner(e) ?? controller?.getTopLayerFor(e.target);
+				// A dialog can hold a view layer of its own, on top of it.
+				if (controller?.getActiveModal() || (layer && layer.kind !== "view")) return;
+				e.preventDefault();
+			}
 
 			// Dispatch: global commands we own run here; surface commands
 			// ride the window event for the mounted surface to catch.

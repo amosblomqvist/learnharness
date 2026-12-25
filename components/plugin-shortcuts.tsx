@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginShortcutId, pluginShortcutMatches, resolvePluginShortcuts, eventBinding, isTypingSurface, type PluginPageActionContext, type PluginShortcutCandidate, type KeymapOverrides } from "@/src/core";
+import { KEYBOARD_ACTIONS, KEYMAP_CHANGED_EVENT, loadOverrides, pluginShortcutId, pluginShortcutMatches, resolvePluginShortcuts, eventBinding, focusKeepsKey, type PluginPageActionContext, type PluginShortcutCandidate, type KeymapOverrides } from "@/src/core";
 import { usePlugins } from "./plugins";
 import type { FrontendPlugin, PluginFrontendManager } from "./plugin-manager";
 import type { InteractionLayersController } from "./interaction-layers";
@@ -45,10 +45,17 @@ export function pluginShortcutScopeLabel(candidate: PluginShortcutCandidate): st
 	return scope === "app" ? "App-wide" : [...(scope.sessions ?? []).map(kind => kind === "teaching" ? "Teaching" : "Practice"), ...(scope.views?.length ? [`Views: ${scope.views.join(", ")}`] : [])].join(" · ");
 }
 
+/** The registered plugin view holding the keys: the one containing focus, or
+ * the page window covering the page when focus fell outside every view. */
+function focusedPluginView(target: EventTarget | null, cover: HTMLElement | null) {
+	const root = (target as Element | null)?.closest?.("[data-plugin-shortcut-view]") ?? cover?.closest("[data-plugin-shortcut-view]");
+	return root ? { pluginId: root.getAttribute("data-plugin-shortcut-owner"), viewId: root.getAttribute("data-plugin-shortcut-view")! } : undefined;
+}
+
 /** Window-bubble fallback only; never an independent low-level plugin listener. */
 export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: PluginFrontendManager | null, controller: InteractionLayersController | null): boolean {
 	if (!manager || !controller || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.getModifierState?.("AltGraph")) return false;
-	if (isTypingSurface(event) && !(event.metaKey || event.ctrlKey || event.altKey)) return false;
+	if (focusKeepsKey(event)) return false;
 	const binding = eventBinding(event), snapshot = manager.getSnapshot();
 	const rows = resolvePluginShortcuts(pluginShortcutCandidates(snapshot.plugins), loadOverrides(), coreShortcutBindings()).filter(row => row.binding === binding && row.status === "active");
 	if (!rows.length) return false;
@@ -59,15 +66,20 @@ export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: Plug
 	let page: PluginPageActionContext | undefined;
 	try { page = manager.shortcutPageContext(); } catch { return false; }
 	if (!page) return false;
+	const view = focusedPluginView(event.target, foreground?.kind === "view" ? foreground.rootRef.current : null);
+	const inView = ({ pluginId, shortcut: { scope } }: PluginShortcutCandidate) =>
+		pluginId === view?.pluginId && scope !== "app" && !!scope.views?.includes(view.viewId);
 	const eligible = rows.filter(row => {
-		if (!pluginShortcutMatches(row, page)) return false;
+		if (!inView(row) && !pluginShortcutMatches(row, page)) return false;
 		if (!foreground) return true;
 		const root = foreground.rootRef.current;
 		return foreground.kind === "view" && root?.getAttribute("data-plugin-shortcut-owner") === row.pluginId &&
-			!!findCurrentSurfaceBoundary(document)?.stack?.contains(root);
+			!!findCurrentSurfaceBoundary(document)?.body.contains(root);
 	});
-	if (eligible.length !== 1) return false;
-	const row = eligible[0]!, plugin = snapshot.plugins.find(plugin => plugin.info.id === row.pluginId), action = plugin?.actions.find(action => action.id === row.actionId);
+	// The focused view goes before shortcuts that only belong to the page.
+	const focused = eligible.filter(inView), chosen = focused.length ? focused : eligible;
+	if (chosen.length !== 1) return false;
+	const row = chosen[0]!, plugin = snapshot.plugins.find(plugin => plugin.info.id === row.pluginId), action = plugin?.actions.find(action => action.id === row.actionId);
 	if (!action) return false;
 	const invoked = manager.tryRunAction(row.pluginId, action, () => ({ ...page, placement: "keyboard" }));
 	if (invoked) event.preventDefault();
