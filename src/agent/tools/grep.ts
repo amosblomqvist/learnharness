@@ -126,7 +126,7 @@ export const grepTool: AgentTool<typeof grepInput> = {
 			} catch {
 				continue;
 			}
-			const lines = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+			const lines = content.replace(/\r\n/g, "\n").split("\n");
 			const rel = multiRoot ? filePath : isDirectory
 				? path.relative(searchPath, filePath).split(path.sep).join("/")
 				: path.basename(filePath);
