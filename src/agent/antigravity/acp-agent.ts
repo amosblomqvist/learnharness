@@ -69,10 +69,21 @@ export function createAssistantSnapshot(model: Model<Api>): AssistantMessage & P
 
 export function acpUsage(usage: AcpUsage): AssistantMessage["usage"] {
 	const input = usage.inputTokens ?? 0;
-	const output = (usage.outputTokens ?? 0) + (usage.thoughtTokens ?? 0);
+	const rawOutput = usage.outputTokens ?? 0;
+	const thought = usage.thoughtTokens ?? 0;
 	const cacheRead = usage.cachedReadTokens ?? 0;
 	const cacheWrite = usage.cachedWriteTokens ?? 0;
-	return { input, output, cacheRead, cacheWrite, totalTokens: usage.totalTokens ?? (input + output + cacheRead + cacheWrite), cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const baseTotal = input + rawOutput + cacheRead + cacheWrite;
+	const validThought = Number.isFinite(thought) && thought > 0;
+	const validRawOutput = Number.isFinite(rawOutput) && rawOutput >= 0;
+	const validBase = Number.isFinite(baseTotal) && usage.totalTokens !== undefined && Number.isFinite(usage.totalTokens);
+	const thoughtExcluded = validThought && validRawOutput && (rawOutput < thought || (validBase && usage.totalTokens === baseTotal + thought));
+	const output = thoughtExcluded ? rawOutput + thought : rawOutput;
+	return {
+		input, output, cacheRead, cacheWrite,
+		totalTokens: usage.totalTokens ?? (input + output + cacheRead + cacheWrite),
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
 }
 
 export function buildAcpPromptBlocks(messages: readonly AgentMessage[]): AcpContentBlock[] {
