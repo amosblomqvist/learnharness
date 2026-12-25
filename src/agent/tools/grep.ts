@@ -107,10 +107,6 @@ export const grepTool: AgentTool<typeof grepInput> = {
 				scanTimedOut = true;
 				break;
 			}
-			if (matchCount >= effectiveLimit) {
-				limitReached = true;
-				break;
-			}
 			let fileStat;
 			try {
 				fileStat = await fs.stat(filePath);
@@ -163,7 +159,7 @@ export const grepTool: AgentTool<typeof grepInput> = {
 				: "No matches found");
 		}
 		const { content, truncated } = capOutput(outLines);
-		if (limitReached || matchCount >= effectiveLimit) notices.push(`${effectiveLimit} matches limit reached`);
+		if (limitReached) notices.push(`${effectiveLimit} matches limit reached`);
 		if (linesTruncated) notices.push(`Some lines truncated to ${GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines`);
 		if (truncated) notices.push(`${formatSize(MAX_OUTPUT_BYTES)} limit reached`);
 		if (timedOut || scanTimedOut) notices.push("search timed out after 10s — partial results, narrow the directory");
