@@ -10,6 +10,9 @@ import { Separator } from "./ui/separator";
 
 const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
 
+/** The learner's quote rail and surface color in both transcript and outline. */
+export const transcriptLearnerSurfaceClass = "border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card";
+
 /** Buttons and native summaries share the look, not each other's behavior. */
 export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-(--lh-transcript-heading) transition-colors hover:text-foreground focus-visible:text-foreground`;
 

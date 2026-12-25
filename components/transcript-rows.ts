@@ -1,4 +1,4 @@
-import { textPartMessageId, type LhViewMessage, type LhViewPart } from "@/src/core";
+import { textPartMessageId, teachStepIndex, type LhViewMessage, type LhViewPart, type Phase3 } from "@/src/core";
 
 /** Rendering boundaries only. The canonical grouped view and native history
  * stay intact; a long assistant run must not become one enormous DOM row. */
@@ -57,6 +57,14 @@ export function estimateTranscriptRow(row: TranscriptRow, width = 900): number {
 	let height = row.gapAfter;
 	for (let index = row.start; index < row.end; index++) height += estimatePart(row.message.parts[index]!, width);
 	return Math.max(32, height);
+}
+
+
+/** Match the transcript's exact Teaching cut, including inside a group
+ * whose earlier provider step is still presenting the Plan. */
+export function transcriptTeachingCut(message: LhViewMessage, index: number, phases: readonly Phase3[]): number | null {
+	return message.role === "assistant" && index > 0 && phases[index] === "teach" && phases[index - 1] !== "teach"
+		? teachStepIndex(message.parts) : null;
 }
 
 export function isSubagentSteer(message: LhViewMessage): boolean {

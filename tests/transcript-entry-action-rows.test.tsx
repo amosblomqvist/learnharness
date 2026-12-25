@@ -698,3 +698,60 @@ test("production Chat admits real transcript rows and isolates a scoped refresh 
 		assert.equal(column.querySelectorAll(".lh-transcript-action-rail").length, 2, "only the native side rails are still mounted");
 	} finally { await f.close(); }
 });
+
+test("Session structure reveals an unmounted opening request before navigating", async () => {
+	const messages: LhMessage[] = [
+		{ id: "opening", role: "user", timestamp: 1, content: "Opening request to reveal" },
+		...Array.from({ length: 120 }, (_, i) => assistant(`step-${i}`, [text(`A later passage ${i}.`)])),
+	];
+	const f = await mountPluginChrome({ activate() {} },
+		<Chat chatId="one" title="Structure virtual jump" initialMessages={messages} />, {
+		pathname: "/chat/one",
+		prepareDom(dom) {
+			const changes: (() => void)[] = [];
+			const define = (object: object, key: string, descriptor: PropertyDescriptor) => {
+				const saved = Object.getOwnPropertyDescriptor(object, key);
+				Object.defineProperty(object, key, { configurable: true, ...descriptor });
+				changes.push(() => { if (saved) Object.defineProperty(object, key, saved); else Reflect.deleteProperty(object, key); });
+			};
+			define(dom.window, "location", { value: new URL("http://fixture/chat/one") });
+			define(dom.window, "localStorage", { value: { getItem: () => null, setItem() {} } });
+			const proto = dom.window.HTMLElement.prototype;
+			define(proto, "offsetWidth", { get(this: HTMLElement) { return this.clientWidth; } });
+			define(proto, "offsetHeight", { value: 64 });
+			define(proto, "clientHeight", { value: 350 });
+			define(proto, "scrollHeight", { value: 4500 });
+			define(proto, "scrollTop", { value: 3750, writable: true });
+			define(proto, "clientTop", { value: 0 });
+			define(proto, "scrollTo", { value(this: HTMLElement, options: ScrollToOptions) {
+				if (typeof options.top === "number") this.scrollTop = options.top;
+				this.dispatchEvent(new dom.window.Event("scroll"));
+			} });
+			define(proto, "getAnimations", { value: () => [] });
+			define(dom.window, "requestAnimationFrame", { value: globalThis.requestAnimationFrame });
+			define(globalThis, "ResizeObserver", { value: class { observe() {} unobserve() {} disconnect() {} } });
+			return () => changes.reverse().forEach(fn => fn());
+		},
+		fetch: async input => {
+			const url = String(input);
+			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+			if (url === "/api/settings") return Response.json({});
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
+			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
+			assert.fail(`Unexpected fixture request: ${url}`);
+		},
+	});
+	try {
+		const opening = () => f.document.querySelector('[data-testid="user-message"]');
+		assert.equal(opening(), null, "opening is initially outside the mounted transcript window");
+		await f.click(f.document.querySelector<HTMLButtonElement>('[data-testid="session-structure-chip"]')!);
+		const destination = f.document.querySelector<HTMLButtonElement>('[aria-label="You: Opening request to reveal"]');
+		assert.ok(destination, "the structure panel includes the unmounted request");
+		await f.click(destination);
+		for (let i = 0; i < 10 && !opening(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 5)); });
+		assert.match(opening()?.textContent ?? "", /Opening request to reveal/);
+		await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+		assert.ok(opening()?.closest("[data-source-arrival]"), "the exact revealed row receives the arrival flash");
+	} finally { await f.close(); }
+});
