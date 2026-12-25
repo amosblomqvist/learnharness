@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
+import { practiceRetryStatement, practiceStatementExcerpt } from "./practice-retry-statement";
+import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -13,6 +15,39 @@ import { afterPathInputComposition, isPathInputComposing, PathInput } from "@/co
 import { restoreSubmittedText, type PrepareThinkingSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import { cn } from "@/lib/utils";
+
+/** The saved record is the prefix of live history. The dock may already own
+ * a newer streamed pose, or contain an optimistic, unconfirmed first attempt. */
+export function hasPracticeAttempt(saved: readonly LhMessage[], pose: PluginSubmissionOccurrence, live = saved): boolean {
+	const isOwner = (m: LhMessage) => m.id === pose.messageId;
+	const index = live.findIndex(isOwner);
+	const owner = saved[index];
+	if (owner?.role !== "assistant" || owner.id !== pose.messageId || index !== live.findLastIndex(isOwner)) return false;
+	const call = owner.content[pose.contentIndex];
+	if (pose.toolName !== "problem" || call?.type !== "toolCall" || call.name !== pose.toolName || call.id !== pose.toolCallId
+		|| owner.content.some((c, i) => i !== pose.contentIndex && c.type === "toolCall" && c.id === pose.toolCallId)) return false;
+	for (let i = index + 1; i < saved.length; i++) {
+		const message = saved[i]!;
+		if (message.role === "assistant" && message.content.some(c => c.type === "toolCall" && c.id === pose.toolCallId)) break;
+		if (message.role === "custom" && message.customType === "practice-thinking"
+			&& (message.details as { problemCallId?: string } | null)?.problemCallId === pose.toolCallId) return true;
+	}
+	return false;
+}
+
+function FollowUpReference({ fullStatement, context }: { fullStatement: string; context: string | null }) {
+	const [full, setFull] = useState(false);
+	return (
+		<>
+			{context !== null && <button type="button" aria-expanded={full} onClick={() => setFull(!full)}
+				className="mb-1 flex cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+				<ChevronRightIcon className={cn("size-3", full && "rotate-90")} />
+				{full ? "Hide full problem" : "Show full problem"}
+			</button>}
+			<ToolContentResponse>{full || context === null ? fullStatement : context}</ToolContentResponse>
+		</>
+	);
+}
 
 /**
  * The practice dock (practice sessions, owner design 2026-10-04): an
@@ -25,8 +60,8 @@ import { cn } from "@/lib/utils";
  * many submissions; each starts a turn.
  *
  * Collapse (scroll-up → slim bar) is owned by the DockOverlay; this
- * component is content only, and the expanded form stays MOUNTED while
- * collapsed (hidden) so a half-written trace survives scrolling.
+ * component keeps the draft above the collapsed/expanded branches so
+ * a half-written trace survives scrolling.
  *
  * The commitment (modelSolution, decisionPoints, …) rides the tool call's
  * arguments and is NOT rendered here — only the statement is the
@@ -41,6 +76,7 @@ export interface PracticeDockProps {
 	/** The pose's arguments — only the statement is the learner's (the
 	 *  mode badge would edge toward announcing the target; dropped). */
 	input: { statement: string };
+	followUp?: boolean;
 	/** Collapse state, owned by the DockOverlay. */
 	expanded: boolean;
 	onExpand: () => void;
@@ -66,8 +102,16 @@ export interface PracticeDockProps {
 	compactionRunning?: boolean;
 }
 
-export function PracticeDock({ viewReader, problemCallId, input, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
+export function PracticeDock({ viewReader, problemCallId, input, followUp, expanded, onExpand, onSubmit, onPrepareSubmission, customInput, hasPendingInput = false, preparing = false, onEscape, compactionRunning = false }: PracticeDockProps) {
 	const controller = useOptionalInteractionLayers();
+	// Saved tool arguments can still contain a number after boundary validation.
+	const rawStatement: unknown = input?.statement;
+	const source = typeof rawStatement === "string" ? rawStatement : "";
+	const legacyNumber = typeof rawStatement === "number" && Number.isFinite(rawStatement) ? rawStatement : undefined;
+	const statement = useMemo(() => customInput ? { full: source, context: null }
+		: practiceRetryStatement(source), [source, customInput]);
+	// Preserve the renderer's legacy non-string path despite its string prop type.
+	const fullStatement = (legacyNumber ?? statement.full) as string;
 	const clipboard = useLearnerImageClipboard(Boolean(expanded && onPrepareSubmission && !customInput));
 	const rootRef = useRef<HTMLElement>(null);
 	const [nativeThinking, setNativeThinking] = useState("");
@@ -142,8 +186,8 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 				className="flex w-full cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon className="size-4 shrink-0 rotate-90" />
-				<span className="font-medium">Problem</span>
-				<span className="min-w-0 flex-1 truncate">{input.statement}</span>
+				<span className="font-medium">{followUp ? "Your thinking" : "Problem"}</span>
+				{!expanded && !followUp && <span className="min-w-0 flex-1 truncate">{legacyNumber ?? (customInput ? source : practiceStatementExcerpt(statement.full))}</span>}
 			</button>
 		);
 	if (!expanded && !customInput) return bar;
@@ -158,10 +202,14 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			    markdown + LaTeX rendered, capped by the measured column
 			    (--dock-max-h; the old fixed 40vh cut long problems short). */}
 			<div data-dock-scroll-area="" className="max-h-[var(--dock-max-h,40vh)] overflow-y-auto px-4 pt-3 pb-2">
-				<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
-				<div className="lh-prose text-[15px]">
-					<ToolContentResponse>{input.statement}</ToolContentResponse>
-				</div>
+				{followUp ? <FollowUpReference key={source} fullStatement={fullStatement} context={statement.context} /> : (
+					<>
+						<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
+						<div className="lh-prose text-[15px]">
+							<ToolContentResponse>{fullStatement}</ToolContentResponse>
+						</div>
+					</>
+				)}
 			</div>
 
 			{customInput?.editor}

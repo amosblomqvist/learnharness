@@ -106,7 +106,7 @@ import { createSideQuestionActions, SideThreadBody, SideThreadPanel, SideThreadP
 import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-thread";
 import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
-import { PracticeDock } from "@/components/practice-dock";
+import { PracticeDock, hasPracticeAttempt } from "@/components/practice-dock";
 import { PluginProblemDockContent, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { practiceProblemForCall } from "@/src/core";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
@@ -2343,6 +2343,7 @@ export function Chat({
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
+					practiceFollowUp={!!activeProblemOccurrence && !activeProblem?.pluginProblem && hasPracticeAttempt(canonicalMessages, activeProblemOccurrence, nativeMessages)}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
@@ -2672,7 +2673,7 @@ export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	answerImageDraft, practiceDraftKey,
+	answerImageDraft, practiceDraftKey, practiceFollowUp,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
@@ -2710,6 +2711,7 @@ export function DockOverlay({
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	answerImageDraft?: ClipboardImageDraft;
 	practiceDraftKey?: string;
+	practiceFollowUp?: boolean;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
 	onPrepareThinking: PrepareThinkingSubmission;
 	pendingThinkingInput: boolean;
@@ -3320,6 +3322,7 @@ export function DockOverlay({
 								<PracticeDock
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
+									followUp={practiceFollowUp}
 									input={practice.input as { statement: string }}
 									expanded={expanded}
 									onExpand={() => {
