@@ -41,39 +41,36 @@ import { answeredOptionLetters, answerForPresentation } from "./answer-presentat
  *  commits at POSE time. The markdown blocks join them the same way the
  *  view seam folds cards (clean-only: a refused pose's result is errored
  *  and renders nothing before this join is ever reached). */
-export interface MarkdownContext {
-	messages: ReadonlyArray<LhMessage>;
-	/** toolCallId → the call part's name + arguments. */
-	calls: Map<string, { name: string; args: Record<string, unknown> | undefined }>;
-	failedOutputCalls?: ReadonlySet<string>;
-	/** Explicit export-only projection; omitted by model-facing callers. */
-	learnerRecord?: boolean;
-	/** The preceding matching call per result, never a later reuse of its id. */
-	answeredInputs?: ReadonlyMap<ToolResultMessage, Record<string, unknown>>;
+interface MarkdownCall {
+	name: string;
+	messageId: string;
+	args: Record<string, unknown> | undefined;
 }
 
-function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
-	const calls: MarkdownContext["calls"] = new Map();
-	const answeredInputs = learnerRecord ? new Map<ToolResultMessage, Record<string, unknown>>() : undefined;
+export interface MarkdownContext {
+	messages: ReadonlyArray<LhMessage>;
+	/** Each result belongs to the nearest preceding call, even if a later response restarts at call_0. */
+	calls: ReadonlyMap<ToolResultMessage, MarkdownCall>;
+	failedOutputCalls: ReadonlySet<string>;
+	learnerRecord?: boolean;
+}
+
+export function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
+	const latest = new Map<string, MarkdownCall>();
+	const calls = new Map<ToolResultMessage, MarkdownCall>();
 	for (const message of messages) {
-		if (answeredInputs && message.role === "toolResult" && !message.isError) {
-			const call = calls.get(message.toolCallId);
-			if (call?.name === message.toolName && call.args) answeredInputs.set(message, call.args);
+		if (message.role === "toolResult" && !message.isError) {
+			const call = latest.get(message.toolCallId);
+			if (call?.name === message.toolName) calls.set(message, call);
 		}
-		if ((message as { role?: string }).role !== "assistant") continue;
-		const content = (message as { content?: unknown }).content;
-		if (!Array.isArray(content)) continue;
-		for (const part of content) {
-			const block = part as { type?: string; id?: string; name?: string; arguments?: unknown };
+		if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+		for (const block of message.content) {
 			if (block.type === "toolCall" && typeof block.id === "string") {
-				calls.set(block.id, {
-					name: typeof block.name === "string" ? block.name : "",
-					args: (block.arguments ?? undefined) as Record<string, unknown> | undefined,
-				});
+				latest.set(block.id, { name: block.name, messageId: message.id, args: block.arguments });
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, answeredInputs };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -252,7 +249,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 						? "Recall"
 						: "Recall check"; // explain — the teach free-recall name
 		const isChoice = result.toolName === "quiz" || result.toolName === "probe";
-		const input = ctx?.answeredInputs?.get(result);
+		const input = learnerRecord ? ctx?.calls.get(result)?.args : undefined;
 		const kind = isChoice ? "quiz" : "explain";
 		// The answered card's projection may recover the public Why/reference
 		// answer, question and old display labels from the preceding call. Never derive
@@ -285,7 +282,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		return { heading: "Problem", body: [pluginProblem.input.statement] };
 	}
 	if (ctx !== undefined && result.toolName === PRACTICE_PROBLEM_TOOL) {
-		const statement = ctx.calls.get(result.toolCallId)?.args?.statement;
+		const statement = ctx.calls.get(result)?.args?.statement;
 		return {
 			heading: "Problem",
 			body: [typeof statement === "string" && statement.trim() ? statement.trim() : "(no statement)"],
@@ -293,7 +290,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	if (ctx !== undefined && result.toolName === PRACTICE_CONCLUDE_TOOL) {
-		const args = ctx.calls.get(result.toolCallId)?.args;
+		const args = ctx.calls.get(result)?.args;
 		const outcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
 		const verdict = typeof args?.verdict === "string" && args.verdict.trim() ? args.verdict.trim() : undefined;
 		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
@@ -301,7 +298,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
 		// The reveal (owner round, 2026-10-05): the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.
-		const input = problemInputForConclude(ctx.messages, result.toolCallId);
+		const owner = ctx.calls.get(result)?.messageId;
+		const input = owner ? problemInputForConclude(ctx.messages, result.toolCallId, owner) : undefined;
 		const solution = typeof input?.modelSolution === "string" && input.modelSolution.trim() ? input.modelSolution.trim() : undefined;
 		if (solution !== undefined) body.push(`> **Model solution**\n>\n> ${solution.replace(/\n/g, "\n> ")}`);
 		return { heading: "Concluded", body };
@@ -310,7 +308,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	if (result.toolName === "ask_user_question") {
 		const body = questionBody(out?.questionText, learnerRecord);
 		if (learnerRecord) {
-			body.push(...optionBody(out, "ask", ctx?.answeredInputs?.get(result)));
+			body.push(...optionBody(out, "ask", ctx?.calls.get(result)?.args));
 			if (typeof out?.text === "string" && out.text.trim()) body.push({ quotedText: `The learner answered: ${out.text.trim()}` });
 			if (typeof out?.other === "string" && out.other.trim()) body.push("**Other:**", { quotedText: out.other });
 			if (out?.dismissed === true) body.push("The learner skipped this question.");

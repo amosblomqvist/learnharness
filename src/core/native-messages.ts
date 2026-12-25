@@ -533,6 +533,28 @@ function cleanToolCallIds(messages: readonly LhMessage[]): Set<string> {
 	return ids;
 }
 
+/** The calls that went through, keyed `messageIndex:contentIndex`. A clean
+ *  result belongs to the nearest preceding call with its id and tool name, so
+ *  a later response that restarts at call_0 never vouches for an earlier,
+ *  rejected call (or the reverse). */
+function cleanCallOccurrences(messages: readonly LhMessage[]): Set<string> {
+	const latest = new Map<string, { key: string; name: string }>();
+	const keys = new Set<string>();
+	messages.forEach((m, mi) => {
+		const role = (m as { role?: string }).role;
+		if (role === "toolResult") {
+			const result = m as ToolResultMessage;
+			const call = latest.get(result.toolCallId);
+			if (!result.isError && call?.name === result.toolName) keys.add(call.key);
+		} else if (role === "assistant") {
+			(m as AssistantMessage).content.forEach((block, bi) => {
+				if (block.type === "toolCall") latest.set(block.id, { key: `${mi}:${bi}`, name: block.name });
+			});
+		}
+	});
+	return keys;
+}
+
 /** Common practice pose recognition, independent of the currently enabled plugins. */
 export function practiceProblemForCall(messages: readonly LhMessage[], occurrence: PluginSubmissionOccurrence): { input: unknown; pluginProblem?: PluginProblemSnapshot } | null {
 	const owner = messages.find(message => message.id === occurrence.messageId && message.role === "assistant") as (AssistantMessage & { id: string }) | undefined;
@@ -563,9 +585,12 @@ export function modelSolutionForConclude(
 export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
+	concludeMessageId?: string,
 ): { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown } | undefined {
+	// Older providers restarted their call IDs at call_0 in every response.
 	let mi = messages.findIndex(
 		(m) =>
+			(concludeMessageId === undefined || m.id === concludeMessageId) &&
 			(m as { role?: string }).role === "assistant" &&
 			(m as AssistantMessage).content.some(
 				(b) => b.type === "toolCall" && b.id === concludeCallId,
@@ -573,7 +598,7 @@ export function problemInputForConclude(
 	);
 	if (mi < 0) return undefined;
 	const concludeMessageIndex = mi;
-	const clean = cleanToolCallIds(messages);
+	const clean = cleanCallOccurrences(messages);
 	for (; mi >= 0; mi--) {
 		const m = messages[mi]!;
 		if ((m as { role?: string }).role !== "assistant") continue;
@@ -583,7 +608,7 @@ export function problemInputForConclude(
 			: assistant.content.length - 1;
 		for (let bi = lastIndex; bi >= 0; bi--) {
 			const block = assistant.content[bi]!;
-			if (block.type !== "toolCall" || !clean.has(block.id)) continue;
+			if (block.type !== "toolCall" || !clean.has(`${mi}:${bi}`)) continue;
 			const problem = practiceProblemForCall(messages, { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name });
 			if (!problem) continue;
 			return (problem.input ?? undefined) as
