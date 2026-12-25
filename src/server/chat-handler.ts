@@ -5,6 +5,7 @@ import {
 	createPracticeAgent,
 	createProberAgent,
 	createTeacherAgent,
+	probeHandoffDelivererFor,
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
@@ -30,7 +31,7 @@ import {
 	steerLiveChat,
 	unregisterLiveAgent,
 } from "./jobs.ts";
-import { runPiTurn } from "./pi/ui-stream.ts";
+import { runPiTurn, type PiTurnHandle } from "./pi/ui-stream.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
@@ -60,7 +61,7 @@ import {
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
-import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
+import { beginTurn, endTurn, isTurnOwner, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -68,9 +69,9 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
-import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
+import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, runningTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { normalizePracticeAppend, persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasUnresolvedQuestion, isNeutralTailMarker, nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, selectedPracticeHistoryOf } from "../core/native-messages.ts";
+import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, selectedPracticeHistoryOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions, composeSessionKindInstructions, type AgentSessionKind } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -90,7 +91,7 @@ import {
 	retryDrops, hasPendingAcpLearnerWriteFailure,
 	type TurnInput,
 } from "../core/input-events.ts";
-import { steerDelivered } from "../core/contracts.ts";
+import { buildProbeHandoffSteer, steerDelivered } from "../core/contracts.ts";
 import type { CallUsage, ChatRecord } from "../core/contracts.ts";
 
 /**
@@ -381,7 +382,7 @@ export async function handleChatInput(
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
 	}
-	if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
+	if ((input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 	let questionResolver: QuestionTypeResolver | undefined;
 	let problemResolver: ProblemTypeResolver | undefined;
@@ -445,6 +446,7 @@ export async function handleChatInput(
 	if (isSubscriptionProvider(conversation.provider) || conversation.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(conversation.provider);
 	const refreshed = stores.chatStore.getChat(chatId);
 	if (!refreshed) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	record = refreshed;
 	const poseError = nativePoseAdmission(refreshed);
 	if (poseError) return Response.json({ error: poseError }, { status: 409 });
 	if (isSubscriptionProvider(conversation.provider)) {
@@ -655,12 +657,21 @@ export async function handleChatInput(
 	// input is the only steer appender; in-run delivery rides pi's own
 	// follow-up queue and never builds an input event at all.
 	let preparation: TurnPreparation | undefined;
+	let turnOwner: object | undefined;
+	let turnHandle: PiTurnHandle | undefined;
+	let constructed: TeachingAgent | undefined;
 	let turnClaimed = false;
 	let handedOff = false;
 	let inputSaved = false;
+	const isCurrentOwner = () => preparation
+		? preparation.isCurrent()
+		: turnOwner !== undefined && isTurnOwner(chatId, turnOwner) && (turnHandle === undefined || runningTurn(chatId) === turnHandle);
 	const releaseOwnership = () => {
 		if (preparation) preparation.finish();
-		else { endTurn(chatId); unregisterTurn(chatId); }
+		else if (turnOwner) {
+			endTurn(chatId, turnOwner);
+			if (turnHandle) unregisterTurn(chatId, turnHandle);
+		}
 	};
 	// The entire owned region includes grading, persistence and construction.
 	// Every pre-handoff exit closes waiting views and releases its own claim.
@@ -674,7 +685,7 @@ export async function handleChatInput(
 		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		if (compactionInFlight(chatId))
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
-		if ((input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
+		if ((input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") && isTurnRunning(chatId))
 			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") {
 			const questionSubmission = input.type === "plugin-question-answer" ? preparePluginQuestionSubmission({ id: chatId, messages: record.messages }, input, questionResolver!) : undefined;
@@ -741,13 +752,23 @@ export async function handleChatInput(
 
 	// One turn per chat, ever. A second request while a turn runs means a
 	// stale/remounted client raced a live one — letting it through would
-	// double-run the teacher and clobber the first turn's persist.
-	if (!preparation && !beginTurn(chatId)) {
-		console.info(`[chat ${chatId}] turn already in flight — request rejected`);
-		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+	// double-run the teacher and clobber the first turn's persist. Mint a
+	// per-turn owner token for ALL turns so late settlement after MAX_TURN_MS
+	// TTL eviction can never clobber a successor.
+	if (!preparation) {
+		const owner = {};
+		if (!beginTurn(chatId, owner)) {
+			console.info(`[chat ${chatId}] turn already in flight — request rejected`);
+			return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+		}
+		turnOwner = owner;
 	}
 
 	turnClaimed = true;
+	// Recompute background cause synchronously from compactedRecord.messages
+	// right after ownership is claimed (zero intervening awaits), so a racing
+	// background wake during preflight cannot be misclassified as foreground.
+	callPurpose.background = input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground");
 
 	// Write-ahead persistence: the input's native appends go on disk BEFORE
 	// the turn starts - the learner's answer is durable the instant the
@@ -769,13 +790,15 @@ export async function handleChatInput(
 	// An automatic batch has not been admitted; refuse it without persisting
 	// its markers. Its existing caller retains/restores the queued work.
 	if (sideContextBlocked && isSubscriptionProvider(conversation.provider) && input.type === "steers") {
-		endTurn(chatId);
+		releaseOwnership();
+		turnClaimed = false;
 		return new Response(sideBudgetError().message, { status: 400 });
 	}
 	// Only the learner/automatic input is write-ahead. Raw exchanges are
 	// already durable in sideChats; their delivery entries join the SDK
 	// request at its preparation boundary, and publish only if admitted.
 	const merged = [...record.messages, ...appends];
+	const usedToolCallIds = new Set(collectToolCallIds(merged));
 	// Retry preserves every persisted attempt. Pi needs a non-assistant
 	// tail to start continue(), so its temporary history omits the trailing
 	// failures only. Count that SAME temporary prefix at settlement, or the
@@ -863,7 +886,7 @@ export async function handleChatInput(
 			persistBaseCount = merged.length;
 			noteSteersDurable(chatId, merged);
 		},
-		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed, automaticIds, retainedIds),
+		restoreAutomatic: (automaticIds, retainedIds) => restoreUncommittedAutomatic(chatId, constructed!, automaticIds, retainedIds),
 	});
 	let pendingSideBudgetError: Error | undefined;
 	const nativeAcp = nativeConversation;
@@ -909,6 +932,7 @@ export async function handleChatInput(
 		engine,
 		callPurpose,
 		requestCycle,
+		usedToolCallIds,
 		...(nativeAcp ? {
 			acpResume: {
 				resume: selectedPracticeSession ? undefined : stores.chatStore.getChat(chatId)?.antigravityResume,
@@ -958,7 +982,7 @@ export async function handleChatInput(
 				const rejected = new Set([...tentativeSideIds].filter((id) => !admittedSideIds.has(id)));
 				// Only unadmitted reference entries are withdrawn from transient
 				// loop state. No saved prefix, learner steer or completed tool is removed.
-				constructed.state.messages = constructed.state.messages.filter((message) => !rejected.has((message as LhMessage).id));
+				constructed!.state.messages = constructed!.state.messages.filter((message) => !rejected.has((message as LhMessage).id));
 				requestCycle?.rejectLocalRequest(rejected);
 				throw pendingSideBudgetError;
 			}
@@ -1011,7 +1035,7 @@ export async function handleChatInput(
 	// the practitioner from turn 1 — no prober→teacher split, no
 	// plan/question tools; problem + conclude and the practice side-tool registry.
 	// buildAgent stays honored (the test seam is uniform across kinds).
-	const constructed: TeachingAgent = buildAgent
+	const agent: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching, phase })
 		: phase === "free" ? createFreeAgent({
 			chatId,
@@ -1063,7 +1087,6 @@ export async function handleChatInput(
 					{
 						chatId,
 						chatStore: stores.chatStore,
-						deliver: (steer) => void deliverJobResult(steer),
 						// Fix wave (2026-09-20): the prober carries research + pdf
 						// dispatch (owner ruling — phase-omnipresent), so its ctx
 						// needs the same job wiring as the teacher's.
@@ -1077,6 +1100,7 @@ export async function handleChatInput(
 					},
 					agentOpts,
 				);
+	constructed = agent;
 
 	// A test-injected agent gets no usage collector (tests assert the
 	// transcript, not the money channel); when it's ours, usage flows through
@@ -1095,7 +1119,7 @@ export async function handleChatInput(
 		// run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
-		registerLiveAgent(chatId, constructed, !automaticTurn,
+		registerLiveAgent(chatId, agent, !automaticTurn,
 			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined,
 			canUseSession);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
@@ -1135,14 +1159,14 @@ export async function handleChatInput(
 			finally {
 				nativeAdmission?.resolve(false);
 				releaseOwnership();
-				unregisterLiveAgent(chatId);
+				unregisterLiveAgent(chatId, agent);
 				const persisted = stores.chatStore.getChat(chatId)?.messages ?? [];
 				reconcileUserSteers(chatId, persisted);
-				settleSteers(chatId, persisted, true, constructed);
+				settleSteers(chatId, persisted, true, agent);
 			}
 		};
 		const handle = runPiTurn({
-			agent: constructed,
+			agent,
 			requestCycle,
 			...(canUseSession ? { retainMessage: (message: AgentMessage) => retainJobSteer(chatId, message) } : {}),
 			...(assertNativeWork ? {
@@ -1158,7 +1182,7 @@ export async function handleChatInput(
 			// supplies the same fresh cargo on the first/recovery call, with
 			// normal lifecycle events and no extra provider request.
 			beforeCycle: () => {
-				for (const message of agentOpts.contextUpdates!(constructed.state.messages)) constructed.steer(message);
+				for (const message of agentOpts.contextUpdates!(agent.state.messages)) agent.steer(message);
 			},
 			// The coalescing window seam (COMPACTION LAW, 2026-10-09): tests
 			// tighten it via LH_UPDATE_FLUSH_MS; production rides the 100ms
@@ -1169,7 +1193,7 @@ export async function handleChatInput(
 			// ids per response (DeepSeek) then gets fresh unique ids for this
 			// turn's calls at the wire boundary, on the wire, in the record,
 			// and in the next turn's context alike.
-			usedToolCallIds: new Set(collectToolCallIds(merged)),
+			usedToolCallIds,
 			// Stream-level failures are provider/transport internals — masked,
 			// like the SDK defaults. Tool-input validation messages never
 			// route through here: they ride the error-result path and reach the
@@ -1182,7 +1206,10 @@ export async function handleChatInput(
 			},
 			onSettleError: settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
-				if (preparation && !preparation.isCurrent()) return;
+				if (!isCurrentOwner()) {
+					unregisterLiveAgent(chatId, agent);
+					return;
+				}
 				if (!allowNativePublication()) { settleRevokedNativeWork(); return; }
 				nativeAdmission?.resolve(false);
 				let nativeFailures;
@@ -1197,16 +1224,19 @@ export async function handleChatInput(
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
 				try { settleDismissal(); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
-				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
+				finally { releaseOwnership(); unregisterLiveAgent(chatId, agent); }
 				// The canonical save may have succeeded before later bookkeeping
 				// threw. Reconcile against actual durability, never replay input
 				// merely because usage/extraction/other settlement work failed.
 				const persisted = stores.chatStore.getChat(chatId)?.messages ?? [];
 				reconcileUserSteers(chatId, persisted);
-				settleSteers(chatId, persisted, true, constructed);
+				settleSteers(chatId, persisted, true, agent);
 			},
 			onFinish: (turnMessages, isAborted, practiceTargets, selectedPractice) => {
-				if (preparation && !preparation.isCurrent()) return;
+				if (!isCurrentOwner()) {
+					unregisterLiveAgent(chatId, agent);
+					return;
+				}
 				if (!allowNativePublication()) { settleRevokedNativeWork(turnMessages); return; }
 				nativeAdmission?.resolve(false);
 				// Wave B: append only messages past the temporary agent prefix.
@@ -1316,8 +1346,19 @@ export async function handleChatInput(
 				// what this run actually persisted (in-run injections
 				// resolve; stranded markers return to pending), then let
 				// the pump take any stragglers down the idle wake.
-				unregisterLiveAgent(chatId);
-				settleSteers(chatId, stamped, false, constructed);
+				unregisterLiveAgent(chatId, agent);
+				// TURN-4: queue probe-handoff strictly AFTER persistTurn has
+				// durably committed probe_done, so persistence failures never
+				// fire premature handoffs or poison deterministic steer_probe_<chatId>.
+				if (record.kind !== "practice" && !teaching && hasProbeDone(stamped)) {
+					try {
+						const deliverHandoff = probeHandoffDelivererFor(agent) ?? ((steer) => void deliverJobResult(steer));
+						deliverHandoff(buildProbeHandoffSteer(chatId));
+					} catch (err) {
+						console.error(`[chat ${chatId}] probe handoff queueing failed:`, err);
+					}
+				}
+				settleSteers(chatId, stamped, false, agent);
 				// Composer steers (2026-10-03): delivered ids dropped, stranded
 				// ones stay parked for the chat's next run (the registry is the
 				// stranding safety net — the agent's undrained copy died above).
@@ -1363,9 +1404,10 @@ export async function handleChatInput(
 		// (POST /api/activity/abort, kind "turn"). Registration after the
 		// runPiTurn call is race-free: the agent loop only ticks in later
 		// microtasks, so settle (and thus unregister) cannot beat us here.
+		turnHandle = handle;
 		if (preparation) preparation.handoff(handle);
 		else registerTurn(chatId, handle);
-		if (!automaticTurn && isTurnRunning(chatId)) clearForegroundTurnRequirement(chatId);
+		if (!automaticTurn && isCurrentOwner()) clearForegroundTurnRequirement(chatId);
 		handedOff = true;
 		// CONNECTION DIET B (owner, 2026-10-10 — the parallel-session freeze
 		// postmortem): the POST no longer holds the turn's SSE stream open for
@@ -1408,10 +1450,10 @@ export async function handleChatInput(
 	} finally {
 		if (turnClaimed && !handedOff) {
 			try {
-				if (!preparation || preparation.isCurrent()) settleDismissal();
+				if (isCurrentOwner()) settleDismissal();
 			} catch (err) { console.error(`[chat ${chatId}] parked dismissal failed:`, err); }
 			finally {
-				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
+				if (constructed) unregisterLiveAgent(chatId, constructed);
 				releaseOwnership();
 			}
 		}

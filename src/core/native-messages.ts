@@ -1134,13 +1134,18 @@ export interface QuestionCall extends Omit<PendingQuestion, "key"> {
 	status: "streaming" | "answerable" | "malformed" | "failed";
 }
 
-/** Newest native assistant only; siblings remain in call order. No result
- * alone is NOT proof of a posed question: failed generations never execute
- * their calls, and older records can contain truncated/unvalidated inputs. */
+/** Newest native assistant only; siblings remain in call order. An
+ *  intervening non-neutral user message cleanly supersedes earlier unresolved
+ *  builtin questions so a late answer can never land after that user turn and
+ *  break tool-result adjacency in toLlmMessages. No result alone is NOT proof
+ *  of a posed question: failed generations never execute their calls, and
+ *  older records can contain truncated/unvalidated inputs. */
 export function questionCallsOf(messages: readonly LhMessage[]): QuestionCall[] {
 	for (let mi = messages.length - 1; mi >= 0; mi--) {
-		const assistant = messages[mi]!;
-		if (assistant.role !== "assistant") continue;
+		const message = messages[mi]!;
+		if (message.role === "user") return [];
+		if (message.role !== "assistant") continue;
+		const assistant = message;
 		// A host error closes only the historical native pose it names. It
 		// must not suppress an unrelated newer assistant's question.
 		if (nativePoseErrorSnapshot(assistant) && messages.slice(0, mi).some(owner => nativePoseBlocked(owner, [assistant]))) continue;

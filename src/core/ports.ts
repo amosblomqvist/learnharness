@@ -59,6 +59,8 @@ export interface PluginTaskRecordStore {
 export interface ChatWriteOptions {
 	/** Native ACP input and settlement must commit by rename, even without a resume reference. */
 	nativeSettlement?: boolean;
+	/** Atomic plan-tree update committed in the same write as messages. */
+	tree?: PlanTree;
 }
 
 export interface ChatStore {

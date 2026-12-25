@@ -12,10 +12,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import { probeDoneTool } from "../src/agent/tools/probe.ts";
-import type { SteerMessage } from "../src/core/contracts.ts";
+import { buildProbeHandoffSteer, HANDOFF_TEXT, type SteerMessage } from "../src/core/contracts.ts";
 import { hasProbeDone, type LhMessage } from "../src/core/native-messages.ts";
 import { phaseAt3Lh } from "../src/core/phases.ts";
-import { HANDOFF_TEXT } from "../src/core/contracts.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { PATHS } from "../config.ts";
 
@@ -69,7 +68,7 @@ async function execute(tools: ReturnType<typeof probeDoneTool>, input: unknown) 
 }
 
 describe("probe_done: the probe→planning seam", () => {
-	it("ok path: records the assessment and queues the handoff steer (deterministic id)", async () => {
+	it("ok path: records the assessment without premature mid-turn handoff and blocks a second call via ProbeGate", async () => {
 		const chatId = newChat("Probe: ok");
 		const delivered: SteerMessage[] = [];
 		const tools = probeDoneTool({ chatId, chatStore, deliver: (s) => delivered.push(s) });
@@ -77,13 +76,18 @@ describe("probe_done: the probe→planning seam", () => {
 		const res = await execute(tools, { assessment: ASSESSMENT });
 		assert.equal(res.ok, true);
 		assert.equal(res.error, undefined);
-		assert.equal(delivered.length, 1, "the handoff is queued exactly once");
-		assert.equal(delivered[0]!.id, `steer_probe_${chatId}`);
-		// Native marker (Wave B): the model-facing HANDOFF_TEXT rides content;
-		// the UI keys off customType; the chat id rides details.
-		assert.equal(delivered[0]!.customType, "probe-handoff");
-		assert.equal(delivered[0]!.content, HANDOFF_TEXT);
-		assert.equal((delivered[0]!.details as { chatId: string }).chatId, chatId);
+		assert.equal(delivered.length, 0, "probe_done.execute must not fire handoff mid-turn before persistTurn");
+
+		const second = await execute(tools, { assessment: ASSESSMENT });
+		assert.equal(second.ok, false, "same-turn second probe_done is refused by ProbeGate");
+		assert.match(second.error!, /already concluded/i);
+
+		// Verify the deterministic handoff steer shape that chat-handler queues post-persistTurn.
+		const steer = buildProbeHandoffSteer(chatId);
+		assert.equal(steer.id, `steer_probe_${chatId}`);
+		assert.equal(steer.customType, "probe-handoff");
+		assert.equal(steer.content, HANDOFF_TEXT);
+		assert.equal((steer.details as { chatId: string }).chatId, chatId);
 	});
 
 	it("hands off an evidence-based assessment without a known ceiling", async () => {
@@ -97,7 +101,7 @@ describe("probe_done: the probe→planning seam", () => {
 			summary: "The goal is to connect the geometric intuition to the derivative definition.",
 		};
 		assert.equal((await execute(tool, { assessment })).ok, true);
-		assert.equal(delivered.length, 1);
+		assert.equal(delivered.length, 0, "handoff delivery is deferred to chat-handler post-persistTurn");
 	});
 
 	it("REFUSES while a question is still open — resolve it first", async () => {
@@ -194,7 +198,8 @@ describe("probe completion: matched successful results only (PR130 foundation)",
 			const delivered: SteerMessage[] = [];
 			const tools = probeDoneTool({ chatId, chatStore, deliver: (s) => delivered.push(s) });
 			assert.equal((await execute(tools, { assessment: ASSESSMENT })).ok, true);
-			assert.equal(delivered.length, 1, "only the fresh invocation queues a handoff");
+			assert.equal(delivered.length, 0, "handoff delivery is deferred to chat-handler post-persistTurn");
+			assert.equal((await execute(tools, { assessment: ASSESSMENT })).ok, false, "ProbeGate blocks duplicate conclusion in the same turn");
 			assert.deepEqual(before, snapshot, "the scans never mutate history");
 			assert.deepEqual(chatStore.getChat(chatId)!.messages, snapshot, "the tool does not delete or replay saved attempts");
 		});

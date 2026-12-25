@@ -16,8 +16,8 @@ import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
 import { jobTools, type DemoInput, type JobToolContext, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
-import { planTools, type PlanToolContext } from "./tools/plan.ts";
-import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
+import { planTools, type PlanToolContext, type PlanTreeCell } from "./tools/plan.ts";
+import { createProbeGate, probeDoneTool, type ProbeDoneContext, type ProbeGate } from "./tools/probe.ts";
 import { proberGraphTools } from "./tools/graph.ts";
 import { readTool } from "./tools/read.ts";
 import { lsTool } from "./tools/ls.ts";
@@ -44,8 +44,9 @@ export function createFreeTools(ctx: FreeToolContext, enabled?: EnabledTools, de
 	}, enabled));
 }
 
-export { jobTools };
-export type { ProbeDoneContext } from "./tools/probe.ts";
+export { jobTools, createProbeGate };
+export type { ProbeDoneContext, ProbeGate } from "./tools/probe.ts";
+export type { PlanTreeCell } from "./tools/plan.ts";
 
 /**
  * The agent-split tool composition (docs/archive/probe-teach-split.md §1): the
@@ -235,7 +236,7 @@ export const probeQuizTool: AgentTool<typeof probeQuizInputSchema> = {
 /** The teacher's free-recall variant (nodeId-validated, same seam as the
  *  teach quiz — phases/plan recognize BOTH tool names). */
 export function teachExplainToolFor(
-	ctx: Pick<PlanToolContext, "chatId" | "chatStore">,
+	ctx: Pick<PlanToolContext, "chatId" | "chatStore" | "planTree">,
 ): AgentTool<typeof explainInputObject> {
 	return {
 		name: "explain",
@@ -300,13 +301,36 @@ export interface ProberToolContext extends ProbeDoneContext {
  *  settings seam (core/pending.ts): any tool explicitly false is dropped
  *  from the registry. probe_done stays always-on regardless — it is how
  *  the phase ENDS; a prober that can never conclude is a lockout. */
+/** Gate a prober question tool against the turn's ProbeGate so same-turn
+ *  [probe_done, probe] is rejected cleanly and [probe, probe_done] marks a
+ *  question open before probe_done executes. Parallel question poses remain
+ *  allowed (questionOpen only blocks probe_done, not sibling questions). */
+function gateProberQuestionTool<T extends AgentTool<any>>(tool: T, gate: ProbeGate): T {
+	return {
+		...tool,
+		execute: async (toolCallId, input, signal, onUpdate) => {
+			if (gate.probeConcluded) {
+				return invalidInputResult(tool.name, [
+					"the probe is already concluded — do not pose another question after probe_done",
+				]);
+			}
+			const result = await tool.execute(toolCallId, input, signal, onUpdate);
+			if (!(result as { isError?: boolean }).isError) {
+				gate.questionOpen = true;
+			}
+			return result;
+		},
+	};
+}
+
 export function createProberTools(
 	ctx: ProberToolContext,
 	enabled?: EnabledTools,
+	gate: ProbeGate = createProbeGate(ctx),
 ): Record<string, AgentTool<any>> {
 	// probe_done is re-added AFTER the filter, always-on by construction — it
 	// is how the phase ENDS; a prober that can never conclude is a lockout.
-	const done = probeDoneTool(ctx);
+	const done = probeDoneTool(ctx, gate);
 	// The job tools build over the SAME context/gates as the teacher's
 	// (one builder, one gating semantic); the prober carries a SUBSET:
 	const jobs = jobTools({
@@ -326,7 +350,9 @@ export function createProberTools(
 	// differently-typed literals makes the whole object's type a union —
 	// unusable as Record<string, AgentTool<any>> downstream).
 	const quizzing: Record<string, AgentTool<any>> =
-		mechanics === "free" ? { recall: probeExplainTool } : { probe: probeQuizTool };
+		mechanics === "free"
+			? { recall: gateProberQuestionTool(probeExplainTool, gate) }
+			: { probe: gateProberQuestionTool(probeQuizTool, gate) };
 	// healToolRecord (owner, 2026-10-09 — the whitehead generalization):
 	// the standard argument heal over the WHOLE registry — every tool,
 	// not just the one the latest wobble incident landed on.
@@ -334,7 +360,7 @@ export function createProberTools(
 		...filterEnabledTools(
 			{
 				...quizzing,
-				ask_user_question: askUserQuestionTool,
+				ask_user_question: gateProberQuestionTool(askUserQuestionTool, gate),
 				// The learner-filesystem set is always-on (user-decided 2026-09,
 				// sources v1): the prober inspects and LOCATES learner-referenced
 				// files while assessing the edge. Read-only by construction.
@@ -366,10 +392,12 @@ export function createProberTools(
 // ─── the teacher's question tools (quiz carries the position field) ──────────
 
 /** The nodeId-against-live-tree check the teacher's quiz chains after the
- *  shared authoring contract (the old superRefine, verbatim). */
-function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeId: string): string | null {
-	const record = ctx.chatStore.getChat(ctx.chatId);
-	const known = record?.tree?.nodes.map((n) => n.id) ?? [];
+ *  shared authoring contract (the old superRefine, verbatim). Consults the
+ *  turn-scoped planTree cell first so same-turn plan_init updates validate
+ *  before persistTurn commits record.tree atomically with record.messages. */
+function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore" | "planTree">, nodeId: string): string | null {
+	const tree = ctx.planTree?.current ?? ctx.chatStore.getChat(ctx.chatId)?.tree;
+	const known = tree?.nodes.map((n) => n.id) ?? [];
 	if (!known.includes(nodeId)) {
 		return (
 			`nodeId "${nodeId}" matches no node in this session's plan map. ` +
@@ -383,12 +411,13 @@ function nodeIdProblem(ctx: Pick<PlanToolContext, "chatId" | "chatStore">, nodeI
 
 /** Build the teach-side quiz tool for one request (exported for tests): the authoring contract
  *  + the per-session plan-nodeId validation (both run in execute — the
- *  grading contract is untouched). Reads the LIVE chat record, so rewrites
- *  mid-turn are honored, and with no tree yet every nodeId is rejected.
+ *  grading contract is untouched). Reads the turn-scoped planTree cell or
+ *  live chat record, so rewrites mid-turn are honored, and with no tree yet
+ *  every nodeId is rejected.
  *  nodeId is REQUIRED (owner ruling 2026-09-26): the untagged ad-hoc quiz is
  *  gone — off-map checks route through ask_user_question, and the teach
  *  seam (first tagged quiz) is structurally guaranteed. */
-export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore">): AgentTool<typeof quizInputObject> {
+export function teachQuizToolFor(ctx: Pick<PlanToolContext, "chatId" | "chatStore" | "planTree">): AgentTool<typeof quizInputObject> {
 	return {
 		name: "quiz",
 		label: "quiz",
