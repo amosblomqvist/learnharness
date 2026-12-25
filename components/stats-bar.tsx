@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
+import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionModelSnapshot, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
@@ -51,6 +51,7 @@ export function StatsBar({
 	dictationSlot,
 	chatId,
 	leadingSlot,
+	initialModel,
 	onModelChange,
 	portalHostRef,
 }: {
@@ -63,6 +64,7 @@ export function StatsBar({
 	 *  record; absent on the draft surfaces, where it binds the strong
 	 *  slot (the new-session default). */
 	chatId?: string;
+	initialModel?: SessionModelSnapshot;
 	/** The same effective identity the visible model control owns. */
 	onModelChange?: (model: string | undefined) => void;
 	/** In a session, the unclipped page body keeps the panel in the same
@@ -251,7 +253,7 @@ export function StatsBar({
 			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
 			<div className="lh-composer-actions">
 				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
-				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
+				<ModelControl key={chatId} chatId={chatId} initial={initialModel} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
 			</div>
 		</div>
 		</div>

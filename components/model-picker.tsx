@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
+import { resolveConversationSpec, resolveSlot, type ChatSettings, type ModelCatalogEntry, type ModelCatalogResponse, type ModelsSettings, type SessionModelSnapshot, type UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
@@ -51,9 +51,9 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
 /**
  * THE CONVERSATION MODEL CONTROL — dual-bound (owner, per-session models,
  * 2026-09-28). WITH a chatId (the in-session stats bar): the pills bind
- * THE SESSION'S OWN record — reads GET /api/chats/:id (its settings field;
+ * THE SESSION'S OWN record — seeded by the page, then refreshed by GET /api/chats/:id/settings;
  * a legacy unstamped record falls back to the strong slot's display,
- * exactly what the engine resolves), writes PUT /api/chats/:id/settings
+ * exactly what the engine resolves. Writes PUT /api/chats/:id/settings
  * (validated + level-clamped server-side). The session owns its model +
  * thinking level from birth; the strong slot never reaches it again.
  *
@@ -64,8 +64,9 @@ export function catalogLimits(catalog: Pick<ModelCatalogResponse, "models">): Ma
  * changing the new-session default. Unpicked reads "—" (the
  * no-factory-fallback language: the UI never presents a default model).
  */
-export function ModelControl({ chatId, onModelChange, seed, onFit }: {
+export function ModelControl({ chatId, initial, onModelChange, seed, onFit }: {
 	chatId?: string;
+	initial?: SessionModelSnapshot;
 	onModelChange?: (model: string | undefined) => void;
 	seed?: ModelDisplaySeed;
 	onFit?: (modelCells: number, thinkingCells: number) => void;
@@ -74,27 +75,25 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
 	// means no session record is known yet, not permission to inherit Strong.
-	const [session, setSession] = useState<{ settings?: ChatSettings }>();
+	const [session, setSession] = useState(initial);
+	const sessionRead = useRef(0);
 	const [open, setOpen] = useState<"model" | "thinking" | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
-	// The record read — BOTH mount and the cross-surface signal land
-	// here (fix wave: another surface's models write re-reads into the
-	// pill live; own writes also notify, and the refetch is idempotent).
-	// Dual-bound: chat mode reads BOTH the session record (the source of
-	// truth) and the models section (the display fallback for a legacy
-	// unstamped session — exactly what the engine resolves); draft mode
-	// reads the models section alone.
+	// An existing lesson gets both values from one snapshot. A late refresh
+	// must not overwrite a newer refresh or a confirmed session pick.
 	const readRecord = useCallback(() => {
 		if (chatId) {
-			fetch(`/api/chats/${chatId}`)
-				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<{ settings?: ChatSettings }>; })
-				.then((body) => setSession({ settings: body.settings }))
-				.catch(() => {
-					/* same read-only posture as a models-section failure */
-				});
+			const generation = ++sessionRead.current;
+			fetch(`/api/chats/${encodeURIComponent(chatId)}/settings`)
+				.then((r) => { if (!r.ok) throw new Error(`session read failed: ${r.status}`); return r.json() as Promise<SessionModelSnapshot>; })
+				.then((body) => {
+					if (generation === sessionRead.current && body.settings) setSession(body);
+				})
+				.catch(() => { /* keep the last confirmed selection */ });
+			return;
 		}
 		fetch("/api/settings")
 			.then((r) => r.json() as Promise<{ settings: { models?: ModelsSettings } | null }>)
@@ -103,8 +102,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	}, [chatId]);
 
 	useEffect(() => {
-		readRecord();
-	}, [readRecord]);
+		if (!initial) readRecord();
+	}, [initial, readRecord]);
 
 	useSettingsSaved((section) => {
 		if (section === "models") readRecord();
@@ -117,18 +116,13 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// this session's identity (including to the Send guard). Draft mode is
 	// the strong slot itself.
 	const strong = models?.strong;
-	const override: ChatSettings | undefined = chatId
-		? session ? {
-				model: session.settings?.model ?? strong?.model,
-				thinkingLevel: session.settings?.thinkingLevel ?? strong?.thinkingLevel,
-			} : undefined
-		: strong;
-	const effectiveId = override?.model?.id;
-	const effectiveProvider = override?.model?.provider;
+	const conversation = chatId && session ? resolveConversationSpec(session.settings, resolveSlot(session.strong)) : null;
+	const effectiveId = chatId ? conversation?.id : strong?.model?.id;
+	const effectiveProvider = chatId ? conversation?.provider : strong?.model?.provider;
 	useEffect(() => {
 		onModelChange?.(effectiveProvider && effectiveId ? `${effectiveProvider}:${effectiveId}` : undefined);
 	}, [effectiveProvider, effectiveId, onModelChange]);
-	const storedLevel = override?.thinkingLevel;
+	const storedLevel = chatId ? conversation?.thinkingLevel : strong?.thinkingLevel;
 	const entry = catalog?.models.find(
 		(m) => m.id === effectiveId && m.provider === effectiveProvider,
 	);
@@ -143,12 +137,9 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// the paint and row budget together so even the pre-hydration toolbar has
 	// the right height. Learning a ladder from GET /api/models must not restack
 	// it; a different model is the only thing that starts a different budget.
-	const recordReady = chatId
-		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
-		: models !== undefined;
-	const displayModel = recordReady ? override?.model : seed?.model;
-	const displayId = displayModel?.id;
-	const displayProvider = displayModel?.provider;
+	const recordReady = chatId ? session !== undefined : models !== undefined;
+	const displayId = recordReady ? effectiveId : seed?.model?.id;
+	const displayProvider = recordReady ? effectiveProvider : seed?.model?.provider;
 	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
 		? defaultOrderLevel(seed.levels) : undefined;
 	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
@@ -240,7 +231,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 					return;
 				}
 				const stored = (await res.json().catch(() => null)) as { settings?: ChatSettings } | null;
-				setSession({ settings: stored?.settings ?? next });
+				sessionRead.current++;
+				setSession((previous) => ({ ...previous, settings: stored?.settings ?? next }));
 				setOpen(null);
 			} catch {
 				setError("Could not reach the server — try again.");

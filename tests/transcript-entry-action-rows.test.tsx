@@ -210,6 +210,7 @@ test("the page seed preserves ordinary saved JSON without normalising strings, i
 		messages: history,
 		jobs: [{ id: "job-1", toolCallId: "call", kind: "research" as const, status: "running" as const, activity: "Reading the lesson", createdAt: "2026-01-01T00:00:00Z" }],
 		modelDisplay: { model: { provider: "custom", id: "$fixture" }, levels: ["off", "low"] as const },
+		modelSnapshot: { settings: { model: { provider: "custom", id: "$fixture" } }, strong: undefined },
 	};
 	const saved = await Response.json(seed).json();
 	const decoded = parseSessionSeed(serializeSessionSeed(seed));

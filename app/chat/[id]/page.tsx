@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { ChatFromSeed } from "@/components/chat";
 import { serializeSessionSeed } from "@/components/session-seed";
-import { slotsConfigured } from "@/src/core";
+import { sessionModelSnapshot, slotsConfigured } from "@/src/core";
 import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -26,6 +26,7 @@ export default async function ChatPage({
 		messages: projectNativePoseMessages(chat, inFlight),
 		jobs: readDispatchJobStatuses(chat.id),
 		modelDisplay: firstComposerModel(record?.models, chat.settings),
+		modelSnapshot: sessionModelSnapshot(chat.settings, record?.models?.strong),
 	});
 	return (
 		<ChatFromSeed
