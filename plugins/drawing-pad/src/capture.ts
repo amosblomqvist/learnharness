@@ -59,9 +59,17 @@ function overflowRatio(unit: HTMLElement): number {
 /** A formula, code block, table or picture cannot wrap. Shrink one that is wider
  * than its room, as a picture of a scrolled box would cut it off. */
 function shrinkWide(root: HTMLElement): void {
-  for (const unit of root.querySelectorAll<HTMLElement>(".katex-display, .katex, pre, table, img, svg")) {
-    // The parts of a formula or drawing shrink with the whole.
-    if (unit.parentElement?.closest(".katex, .katex-display, svg")) continue;
+  // A display formula's number is laid over the end of its line. Put it in the
+  // line when the formula reaches it, so the two stay apart and shrink together.
+  for (const tag of root.querySelectorAll<HTMLElement>(".katex-display .katex-tag")) {
+    const end = Math.max(...[...tag.parentElement!.querySelectorAll(":scope > .katex-base")].map(base => base.getBoundingClientRect().right));
+    if (end < tag.getBoundingClientRect().left) continue;
+    tag.style.position = "static"; tag.style.paddingLeft = "1em";
+  }
+  // The app keeps a formula and the punctuation touching it in one .lh-nobreak group.
+  for (const unit of root.querySelectorAll<HTMLElement>(".katex-display, .lh-nobreak, .katex, pre, table, img, svg")) {
+    // The parts of a group, formula or drawing shrink with the whole.
+    if (unit.parentElement?.closest(".lh-nobreak, .katex, .katex-display, svg")) continue;
     for (let pass = 0; pass < 2; pass++) {
       const ratio = overflowRatio(unit);
       if (ratio >= 1) break;

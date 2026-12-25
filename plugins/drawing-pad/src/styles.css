@@ -32,6 +32,10 @@
 .drawing-pad-reference { position: absolute; left: -100000px; top: 0; box-sizing: border-box; color: inherit; overflow-wrap: break-word; }
 /* Offscreen, content-visibility:auto never renders and collapses to its intrinsic placeholder size. */
 .drawing-pad-reference * { content-visibility: visible !important; }
+/* The app lets wide math scroll. A picture cannot: a scroller would cut it off or paint a bar over it. */
+.drawing-pad-reference :is(.katex-display, .katex, .lh-nobreak) { overflow: visible !important; }
+/* The room those scrollers take around their math cancels out, except that shrunk math would fill it and overhang. */
+.drawing-pad-reference :is(.katex, .lh-nobreak) { padding: 0 !important; margin: 0 !important; max-width: 100% !important; }
 .drawing-pad-reference-label { margin-bottom: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
 .drawing-pad-reference-question { margin-bottom: 12px; font-weight: 500; }
 .drawing-pad-reference-context { margin-bottom: 12px; font-size: 13px; color: var(--muted-foreground); }

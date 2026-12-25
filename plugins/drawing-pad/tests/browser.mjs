@@ -28,19 +28,17 @@ try {
       builder.onResolve({ filter: /^node:crypto$/ }, args => ({ path: args.path, external: true, sideEffects: false }));
     } }] });
   assert.doesNotMatch(fs.readFileSync(path.join(evidence, "fixture.js"), "utf8"), /(?:from\s*|import\s*)["']node:/, "the fixture must not retain any Node runtime import");
-  const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
+  const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/app-math.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
     html.dark{color-scheme:dark}html.light{color-scheme:light}
     *{box-sizing:border-box} body{margin:0;background:var(--background);color:var(--foreground);font-family:monospace} #bar{height:48px;display:flex;gap:12px;padding:8px 240px;background:var(--card)} button{font:inherit;font-size:12px;padding:6px 10px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:6px;cursor:pointer} button[data-variant=secondary]{background:var(--border)}button:disabled{opacity:.4}button svg{display:block;width:16px;height:16px}input{background:var(--background);color:var(--foreground);border:1px solid var(--border)}
     #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:16px;line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
     /* Match Streamdown's code line layout without loading the host Tailwind stylesheet. */
     [data-streamdown="code-block-body"] code > span { display: block; }
-    /* The session page's inline math rule from app/globals.css, and its prose font split into unicode-range subsets as next/font serves it. */
-    [data-session-surface] :not(.katex-display) > .katex { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; vertical-align: baseline; baseline-source: first; }
+    /* The session page's prose font split into unicode-range subsets as next/font serves it. */
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
     .drawing-pad-question button{width:32px;height:18px;padding:0;border-radius:9px;background:#555}.drawing-pad-question button[aria-checked="true"]{background:#bbb}
-    .katex-display { overflow-x: auto; overflow-y: hidden; }
     #registered-frame { position:fixed; inset:48px 0 0 220px; display:flex }
     #registered-frame main { position:relative; flex:1 }
     #registered-frame [data-right-panel] { position:relative; width:440px }
@@ -54,6 +52,12 @@ try {
     let file, type;
     if (url.pathname === "/") { response.setHeader("content-type", "text/html"); response.end(html); return; }
     if (url.pathname === "/favicon.ico") { response.writeHead(204).end(); return; }
+    if (url.pathname === "/app-math.css") {
+      const css = fs.readFileSync(path.join(repo, "app/globals.css"), "utf8");
+      const from = css.indexOf("/* Display math:"), to = css.indexOf("/* The adaptive question probe");
+      if (from < 0 || to < from) { response.writeHead(500).end(); return; }
+      response.setHeader("content-type", "text/css"); response.end(css.slice(from, to)); return;
+    }
     if (url.pathname === "/styles/capture-parent.css") { response.setHeader("content-type", "text/css"); response.end('@import url("./nested/fonts.css");'); return; }
     if (url.pathname === "/styles/nested/fonts.css") { response.setHeader("content-type", "text/css"); response.end('@import url("./deeper.css"); .drawing-pad-reference{font-family:"Drawing Fixture, Nested",serif} @font-face{font-family:UnusedReference;src:url(../../forbidden-unused-font.woff2)}'); return; }
     if (url.pathname === "/styles/nested/deeper.css") { response.setHeader("content-type", "text/css"); response.end('@supports (font-family:serif){@media screen{@font-face{font-family:"Drawing Fixture, Nested";font-display:swap;src:url("../../fonts/cmunbx.ttf") format("truetype")}}}'); return; }
@@ -75,7 +79,9 @@ try {
     console.log(`Drawing Pad interactive fixture: ${origin}`);
     await new Promise(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   } else {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"],
+    // Headless Chrome hides scrollbars, which would keep one out of the question pictures checked here.
+    ignoreDefaultArgs: ["--hide-scrollbars"] });
   page = await browser.newPage(); await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   page.on("pageerror", error => errors.push(error.stack ?? String(error)));
@@ -1319,7 +1325,7 @@ try {
 
   await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
   const longFormula = { ...question, question: { ...question.question, id: "recolor-scope", question: "Does the formula keep its line?",
-    options: [{ value: "a", label: `$${"x = ".repeat(40)}x$` }, { value: "b", label: "Plain text." }] } };
+    options: [{ value: "a", label: `$\\sqrt{${"x + ".repeat(40)}x}$?` }, { value: "b", label: "Plain text." }] } };
   await call("navigate", "recolor-scope", "teaching", longFormula); await open(); await stroke();
   const darkReference = await bg(); await call("setTheme", "light");
   await page.waitForFunction(previous => document.querySelector(".drawing-pad-background")?.src !== previous, { timeout: 30000 }, darkReference); await waitForSheet();
@@ -1480,6 +1486,7 @@ try {
       { value: "b", label: "```\nconst landing_speed = Math.sqrt(initial_speed ** 2 + 2 * gravity * building_height);\n```" },
       { value: "c", label: "```mermaid\nflowchart LR\n  A[Thrown upward] --> B[Highest point] --> C[Passes the roof] --> D[Still falling] --> E[Reaches the ground]\n  style E fill:#ff8800\n```" }],
     occurrence: { ...firstQuestion.question.occurrence, toolCallId: "wide" } } };
+  const asSessionPage = () => run(() => document.querySelector("#registered-frame").setAttribute("data-session-surface", ""));
   const picture = () => run(() => {
     const image = document.querySelector(".drawing-pad-background"), pad = document.querySelector(".drawing-pad-root").getBoundingClientRect();
     const r = image.getBoundingClientRect(), zoom = document.querySelector(".drawing-pad-zoom").getBoundingClientRect();
@@ -1505,7 +1512,7 @@ try {
   };
   await run(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
-  await call("showQuestion", true); await call("setInput", wide); await setScale(100); await panelWidth(320);
+  await call("showQuestion", true); await call("setInput", wide); await asSessionPage(); await setScale(100); await panelWidth(320);
   await open(); await wrappedTo(670); whole(await picture(), "wide floating pad");
   await page.click("[data-page-surface-corner-pin]");
   await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await wrappedTo(296);
@@ -1527,6 +1534,64 @@ try {
   assert.deepEqual([repainted.width, repainted.height], [inked.width, inked.height], "a theme repaint keeps the wrapping");
   await call("setTheme", "dark");
   group("a question wraps to a 320px pad, wide formulas and tables shrink into it, and ink keeps it from re-wrapping");
+  // Math that is wider than a narrow pad: nothing is cut off, painted over by a scrollbar or printed on top of itself.
+  const squares = "\\sqrt{(x_2-x_1)^2+(y_2-y_1)^2+(z_2-z_1)^2+(w_2-w_1)^2}";
+  const terms = Array.from({ length: 16 }, (_, i) => `a_{${i}}`).join("+");
+  const math = { ...firstQuestion, question: { ...firstQuestion.question, id: "math", question:
+      `What is $\\color{#00ff00}{${squares}}$?\n\n$$\nd=${squares}\n$$\n\n$$\n\\sqrt{${terms}}\n$$\n\n$$\n\\overbrace{1+2+3+4+5+6+7+8+9+10+11+12+13}^{91}\n$$\n\n$$\ns = ut + \\frac{1}{2}at^2 = 20\\cdot 3 + 5 \\cdot 9 = ${mark("#ff00ff")} \\tag{\\color{#ff8800}{\\rule{1em}{1em}}}\n$$`,
+    occurrence: { ...firstQuestion.question.occurrence, toolCallId: "math" } } };
+  const inspect = () => run(() => {
+    const image = document.querySelector(".drawing-pad-background"), { naturalWidth: width, naturalHeight: height } = image;
+    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const boxes = [[0, 255, 0], [255, 0, 255], [255, 136, 0]].map(() => ({ left: width, right: -1, top: height, bottom: -1 }));
+    let bar = 0, rows = 0;
+    for (let y = 0; y < height; y++) {
+      let grey = 0;
+      for (let x = 0; x < width; x++) {
+        const [r, g, b] = pixels.subarray((y * width + x) * 4);
+        if (Math.abs(r - g) < 8 && Math.abs(g - b) < 8 && r > 40 && r < 130) grey++;
+        for (const [i, color] of [[0, 255, 0], [255, 0, 255], [255, 136, 0]].entries()) if (Math.abs(r - color[0]) < 60 && Math.abs(g - color[1]) < 60 && Math.abs(b - color[2]) < 60) {
+          const box = boxes[i]; box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
+        }
+      }
+      rows = grey > width / 2 ? rows + 1 : 0; bar = Math.max(bar, rows);
+    }
+    const [formula, end, tag] = boxes;
+    let after = 0;
+    for (let y = formula.top; y <= formula.bottom; y++) for (let x = formula.right + 1; x < width; x++) if (pixels[(y * width + x) * 4] > 160 && pixels[(y * width + x) * 4 + 2] > 160) after++;
+    return { src: image.src, natural: width, shown: image.getBoundingClientRect().width, after, bar, end, tag };
+  });
+  const readable = async (width, name) => {
+    await wrappedTo(width).catch(async error => {
+      const found = await page.$eval(".drawing-pad-background", image => image.naturalWidth);
+      throw new Error(`${name}: the picture is ${found}px wide, not ${width}px`, { cause: error });
+    });
+    const shot = await inspect();
+    fs.writeFileSync(path.join(evidence, `math-${name}.png`), Buffer.from(shot.src.split(",")[1], "base64"));
+    assert.equal(shot.natural, width, `${name}: nothing had to widen the picture`);
+    assert.ok(shot.after >= 8, `${name}: the question mark after the long formula is in the picture: ${shot.after}`);
+    assert.ok(shot.bar < 4, `${name}: no scrollbar is painted into the picture: ${shot.bar} rows`);
+    assert.ok(shot.end.right >= 0 && shot.tag.left > shot.end.right, `${name}: the formula's number stays clear of its end: ${JSON.stringify([shot.end, shot.tag])}`);
+    return shot;
+  };
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", true); await call("setInput", math); await asSessionPage(); await setScale(100); await panelWidth(320);
+  await open(); await readable(670, "floating");
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await readable(296, "320px");
+  await panelWidth(440); await readable(416, "440px");
+  await panelWidth(320); await wrappedTo(296); await stroke();
+  const darkPicture = (await inspect()).src;
+  await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, darkPicture); await waitForSheet();
+  const light = await page.$eval(".drawing-pad-background", image => image.src);
+  await call("setTheme", "dark");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, light); await waitForSheet();
+  await readable(296, "repainted");
+  group("long math in a narrow question keeps its punctuation and numbering, without scrollbars, through a theme repaint");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }
