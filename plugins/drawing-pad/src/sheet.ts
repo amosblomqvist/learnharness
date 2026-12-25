@@ -21,7 +21,7 @@ export interface MountedSheet {
   resetZoom(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
-  input: PluginSessionViewInput, signal: AbortSignal, toggleQuestion: () => Promise<void>): MountedSheet {
+  input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
   const toolbar = document.createElement("div"); toolbar.className = "drawing-pad-tools";
   toolbar.setAttribute("role", "group");
@@ -113,12 +113,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const undo = toolButton("Undo", undoHistory, UNDO);
   const clear = toolButton("Clear", () => { if (canClear()) sheets.clear(state); });
-  const questionRow = document.createElement("label"); questionRow.className = "drawing-pad-question";
-  const questionText = document.createElement("span"); questionText.textContent = "Question";
-  const questionSwitch = document.createElement("span");
-  questionRow.append(questionText, questionSwitch); toolbar.append(questionRow);
-  let checked = sheets.showQuestion;
-  const question = ctx.ui.mountToggle(questionSwitch, { label: "Question", checked, onChange: () => toggleQuestion() }, { signal });
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
   const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
   const resetZoom = zoomFromMiddle(() => 1);
@@ -153,7 +147,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     renderZoom();
     setButton(undo, { disabled: !canUndo() });
     setButton(clear, { disabled: !canClear() });
-    if (checked !== sheets.showQuestion) question.update({ checked: checked = sheets.showQuestion });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
     const error = (!draft || questionMissing()) && failed?.key === renderKey() ? failed.message : undefined;
     status.hidden = draft ? !questionMissing() : !opening;
@@ -400,7 +393,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         sheets.setQuestion(state, draft.id, draft.palette, { ...picture, wrap });
       } catch (error) {
         if (!captureSignal.aborted && visible()) {
-          failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Question off and on to try again.` };
+          failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Show question off and on to try again.` };
           renderChrome();
         }
       } finally {
@@ -416,7 +409,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
     unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
-    question.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
   };
   signal.addEventListener("abort", dispose, { once: true });

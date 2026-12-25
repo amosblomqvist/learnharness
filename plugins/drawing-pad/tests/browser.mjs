@@ -38,7 +38,6 @@ try {
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
-    .drawing-pad-question button{width:32px;height:18px;padding:0;border-radius:9px;background:#555}.drawing-pad-question button[aria-checked="true"]{background:#bbb}
     #registered-frame { position:fixed; inset:48px 0 0 220px; display:flex }
     #registered-frame main { position:relative; flex:1 }
     #registered-frame [data-right-panel] { position:relative; width:440px }
@@ -160,15 +159,13 @@ try {
   const shown = () => page.$eval(".drawing-pad-background", image => !image.hidden && image.getBoundingClientRect().height > 0);
   const inkPixels = () => page.$eval(".drawing-pad-ink", canvas => canvas.toDataURL());
   const exported = async () => images(await call("submit", { accept: false }))[0].data;
-  const toggle = async (on, target = '.drawing-pad-question button[role="switch"]') => {
-    await page.click(target);
-    await page.waitForFunction(on => document.querySelector('.drawing-pad-question button[role="switch"]').getAttribute("aria-checked") === String(on), {}, on);
-    await waitForSheet();
-  };
+  const toggle = async on => { await call("showQuestion", on); await waitForSheet(); };
+  const noQuestionControl = async name => assert.deepEqual(await run(() => [...document.querySelectorAll(
+    '.drawing-pad-root :is(button, input, label, [role="switch"])')].filter(control => control.getAttribute("role") === "switch" ||
+    /question/i.test(`${control.getAttribute("aria-label")} ${control.title} ${control.textContent}`)).length), 0, `${name}: the pad has no Question control`);
   await call("navigate", "blank-by-default", "teaching", question); await open();
   assert.equal(await shown(), false, "the question is hidden until asked for");
-  assert.deepEqual(await run(() => { const row = document.querySelector(".drawing-pad-question"), control = row.querySelector('button[role="switch"]');
-    return [row.textContent, control.getAttribute("aria-label"), control.getAttribute("aria-checked")]; }), ["Question", "Question", "false"]);
+  await noQuestionControl("question off");
   const far = await (await page.$(".drawing-pad-ink")).boundingBox();
   await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
   for (let i = 0; i < 2; i++) {
@@ -186,8 +183,8 @@ try {
   assert.ok(withQuestion[1] > 800, `a shown question is part of the image: ${withQuestion}`);
   await toggle(false);
   assert.equal(await inkPixels(), inkShown); assert.equal(await shown(), false); assert.equal(await exported(), inkAlone);
-  await toggle(true, ".drawing-pad-question > span:first-child"); assert.equal(await shown(), true);
-  group("the Question switch is off by default, works from its word too, moves no ink, and controls the submitted image");
+  await toggle(true); assert.equal(await shown(), true); await noQuestionControl("question on");
+  group("the question is off by default with no control on the pad, and the Show question setting updates an open pad, moves no ink, and controls the submitted image");
 
   const waitForError = () => page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]:not([hidden])'), { timeout: 30000 });
   const sendsNoQuestion = async message => { const size = await pngSize(await exported()); assert.ok(size[0] < 500 && size[1] < 500, `${message}: ${size}`); };
@@ -203,9 +200,9 @@ try {
     if (shownAtOpen) await toggle(false);
     else {
       assert.equal(await run(() => window.fixture.markdownLog.length), attempts, "a hidden question is not even rendered");
-      await button("Question"); await waitForError();
+      await call("showQuestion", true); await waitForError();
       assert.equal(await inkPixels(), drawn); await sendsNoQuestion("a failed render adds nothing");
-      await button("Question"); await waitForSheet();
+      await toggle(false);
     }
     await fail(false); await toggle(true);
     assert.equal(await shown(), true, "turning the question on again retries it"); assert.equal(await inkPixels(), drawn);
@@ -1517,7 +1514,7 @@ try {
   await page.click("[data-page-surface-corner-pin]");
   await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await wrappedTo(296);
   const narrow = await picture(); whole(narrow, "320px pinned pad");
-  assert.equal(narrow.padWidth, 320); assert.equal(narrow.left, 12); assert.equal(narrow.right, 12);
+  await noQuestionControl("320px pinned pad"); assert.equal(narrow.padWidth, 320); assert.equal(narrow.left, 12); assert.equal(narrow.right, 12);
   assert.ok(narrow.aboveZoom >= 8, `the question stays clear of the zoom buttons: ${narrow.aboveZoom}`);
   await page.screenshot({ path: path.join(evidence, "narrow-question-wrapped.png") });
   fs.writeFileSync(path.join(evidence, "narrow-question-picture.png"), Buffer.from(narrow.src.split(",")[1], "base64"));

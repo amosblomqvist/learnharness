@@ -99,16 +99,6 @@ function handleButton(container, initial) {
   button.onclick = () => Promise.resolve(props.onClick()).catch(error => errors.push(String(error)));
   render(); return { update(next) { props = { ...props, ...next }; render(); }, dispose() { button.remove(); } };
 }
-function handleToggle(container, initial) {
-  let props = initial;
-  const button = document.createElement("button"); button.type = "button"; button.setAttribute("role", "switch"); container.append(button);
-  const render = () => {
-    button.setAttribute("aria-label", props.label); button.setAttribute("aria-checked", String(props.checked));
-    button.disabled = !!props.disabled;
-  };
-  button.onclick = () => Promise.resolve(props.onChange(!props.checked)).catch(error => errors.push(String(error)));
-  render(); return { update(next) { props = { ...props, ...next }; render(); }, dispose() { button.remove(); } };
-}
 function showSettings() {
   const panel = document.querySelector("#settings"), field = document.querySelector("#dark-ink");
   if (panel.hidden) settingsLayerOff = layers.register({ id: "settings", kind: "modal", rootRef: { current: panel } });
@@ -160,7 +150,6 @@ const ctx = {
   app: { pathname: () => pathname },
   ui: {
     mountButton: handleButton,
-    mountToggle: handleToggle,
     mountMarkdown(container, props, options) {
       markdownLog.push(props.text);
       if (window.fixture.failMarkdown) throw new Error("Fixture question failure.");
@@ -240,7 +229,8 @@ function submissionFor() {
 }
 window.fixture = {
   errors, calls, attempts, markdownLog, mathSeen: false, diagramSeen: false, holdMarkdown: false, placement: undefined, failSetting: false, failLifecycle: false,
-  async showQuestion(showQuestion) { await ctx.call("set-show-question", { showQuestion }); },
+  // The Settings → Drawing Pad row, the only place the question is switched.
+  async showQuestion(showQuestion) { await settingsSchema.rows.find(row => row.label === "Show question").onChange(showQuestion); },
   releaseMarkdown() { for (const render of heldMarkdown.splice(0)) render(); },
   pendingMarkdown() { return heldMarkdown.length; },
   holdPoseReads: false,

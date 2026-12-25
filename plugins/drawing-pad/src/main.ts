@@ -69,7 +69,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     pageSessions.set(path, sessionId);
     sheets.observePoses(state, acceptedPoseKeys(view.messages), !hadState);
     sheets.dropUntouched(state);
-    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal, toggleQuestion);
+    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal);
     if (signal.aborted || disposed) { mounted.dispose(); return; }
     const pad: PagePad = { session: state, signal, mounted };
     pagePads.set(target, pad);
@@ -123,7 +123,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         title: "Drawing pad", background: "opaque",
         content(container, signal) {
           if (pad.closed || signal.aborted) return;
-          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal, toggleQuestion);
+          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal);
           pad.mounted = mounted;
           return () => {
             mounted.dispose();
@@ -209,7 +209,6 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   async function setShowQuestion(showQuestion: boolean): Promise<void> {
     applySettings(await ctx.call("set-show-question", { showQuestion }));
   }
-  function toggleQuestion(): Promise<void> { return setShowQuestion(!current!.showQuestion); }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);

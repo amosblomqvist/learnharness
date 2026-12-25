@@ -8,11 +8,6 @@
   min-height: 48px; padding: 8px 12px; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
-.drawing-pad-question {
-  display: flex; flex: 0 0 auto; gap: 8px; align-items: center; height: 32px; padding: 0 8px; border-radius: 6px;
-  background: var(--background); font-size: 12px; cursor: pointer; pointer-events: auto;
-}
-.drawing-pad-question > span:last-child { display: flex; }
 /* Keep the opacity of each edit button that was enabled before the gesture. */
 .drawing-pad-tools[data-undo-gesture-lock] > [data-tool="Undo"] button:disabled,
 .drawing-pad-tools[data-clear-gesture-lock] > [data-tool="Clear"] button:disabled { opacity: 1; }

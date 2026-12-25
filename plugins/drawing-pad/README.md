@@ -25,8 +25,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
   you return. Closing the pad forgets the pin, not the session's unsent work.
-- The pad is blank unless the question is on (off by default). Switch it with the
-  **Question** switch on the pad or **Show question** in Settings → Drawing Pad.
+- The pad is blank unless the question is on (off by default). Switch it with
+  **Show question** in Settings → Drawing Pad; the pad has no control for it, and an
+  open pad follows the setting at once.
   Off, the question is neither shown nor included in the image you send, and a blank
   sheet exports only your ink. Switching never moves or erases ink. Turning it on
   shows the question captured when the sheet was opened, if it is still unanswered.
