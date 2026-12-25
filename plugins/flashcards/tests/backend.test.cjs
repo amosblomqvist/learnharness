@@ -17,7 +17,7 @@ const result = (...rows) => ({ propositions: rows });
 // persistent tasks, explicit accepted-result validation, and no model execution.
 function workerService() {
   const tasks = new Map(), subscriptions = new Map(), waiters = new Map();
-  const definitions = new Map(); let starts = 0;
+  const definitions = new Map(), started = []; let starts = 0;
   const terminal = task => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(task.status);
   const emit = task => {
     for (const listener of subscriptions.get(task.id) ?? []) listener(structuredClone(task));
@@ -28,12 +28,18 @@ function workerService() {
     start(workerId, options) {
       assert.ok(definitions.has(workerId));
       assert.equal(options.purpose, 'user');
-      assert.deepEqual(options.options, { timeoutMs: 120000, maxRetries: 0 }, 'use native output handling without a plugin maxTokens override');
+      if (options.model?.provider === 'antigravity') {
+        assert.equal(options.timeoutMs, 120000, 'keep the worker deadline at the top level for Antigravity');
+        assert.equal(Object.hasOwn(options, 'options'), false, 'Antigravity rejects raw inference options');
+      } else {
+        assert.deepEqual(options.options, { timeoutMs: 120000, maxRetries: 0 }, 'use native output handling without a plugin maxTokens override');
+      }
       assert.equal(Object.hasOwn(options, 'maxTurns'), false, 'official workers omit the optional turn cap');
       assert.ok(options.requestId);
       const prior = [...tasks.values()].find(task => task.requestId === options.requestId);
       if (prior) return structuredClone(prior);
       starts++;
+      started.push(structuredClone(options));
       const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), status: 'running', turns: 0, activity: 'waiting' };
       tasks.set(task.id, task);
       return structuredClone(task);
@@ -59,7 +65,7 @@ function workerService() {
     cancel(id) { tasks.get(id).cancelRequested = true; },
   };
   return {
-    service, tasks, get starts() { return starts; },
+    service, tasks, started, get starts() { return starts; },
     stage(id, value) {
       const task = tasks.get(id);
       definitions.get(task.workerId).validateResult(value, { input: task.input });
@@ -1212,4 +1218,19 @@ test('settings validate atomically and model resolution fails explicitly without
   await assert.rejects(h.call('preflight', { propositionIds: ['p1'] }), /Configure the cheap model slot/);
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
+});
+
+test('antigravity workers use top-level timeoutMs and omit raw inference options', async t => {
+  const h = harness(t);
+  h.catalog = {
+    slots: { cheap: { model: { provider: 'antigravity', id: 'gemini-helium' }, thinkingLevel: 'high' } },
+    models: [{ provider: 'antigravity', id: 'gemini-helium', name: 'Gemini Helium', supportedLevels: ['low', 'medium', 'high'], contextWindow: 100000, maxTokens: 8192 }],
+  };
+  const [task] = await h.start(['p1']);
+  const [startOptions] = h.workers.started;
+  assert.equal(startOptions.timeoutMs, 120000);
+  assert.equal(Object.hasOwn(startOptions, 'options'), false);
+  await h.complete(task, result(cards('p1', 'Antigravity cue')));
+  assert.equal(h.state().batch.status, 'completed');
+  assert.equal(h.state().propositions[0].cues.length, 1);
 });
