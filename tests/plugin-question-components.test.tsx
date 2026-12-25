@@ -1,4 +1,5 @@
 import React, { act, useRef, useState } from "react";
+import { clearFocusFlash } from "../components/arrival-flash";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -232,7 +233,9 @@ test("native plugin question editor uses controlled option UI without bypassing 
 	assert.equal((await pressQuestionKey("Enter")).defaultPrevented, true); assert.equal(f.state.sent.length, 1);
 	assert.equal((await pressQuestionKey("Enter", { ctrlKey: true })).defaultPrevented, true); assert.equal(f.state.sent.length, 2);
 	assert.deepEqual(calls, ["Escape", "Enter"], "reserved Mod+Enter never reaches the editor hook");
+	clearFocusFlash();
 	await pressQuestionKey("Tab"); assert.ok(document.activeElement === document.querySelector('[data-testid="thinking-field"] [data-file-path-input]'));
+	assert.equal(document.querySelectorAll(".lh-focus-flash").length, 1, "the field Tab lands in flashes");
 	await pressQuestionKey("Tab"); assert.ok(document.activeElement === b);
 	f.state.ready = false; await f.render(); assert.ok(b.hasAttribute("disabled"));
 	assert.equal((await pressQuestionKey("Enter", { ctrlKey: true })).defaultPrevented, false); assert.equal(f.state.sent.length, 2);

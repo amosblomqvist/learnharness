@@ -26,6 +26,7 @@ import { rightPanelState } from "../components/right-panel-state.ts";
 import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { bindPluginContentScope } from "../components/plugin-content-scope";
 import { ownPluginQuestionKeys } from "../components/plugin-question-keys";
+import { clearFocusFlash } from "../components/arrival-flash";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -302,11 +303,22 @@ it("portaled plugin popup retains only its own model/thinking input profile, nev
 it("question's visible plain-Tab row/thinking cycle survives native Tab prevention, but does nothing behind a modal", async () => {
 	const f = fixture();
 	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} /><div data-testid="modal" tabIndex={-1} /></>);
+	// Each box gets its own left edge, so the one flashing can be told apart.
+	for (const [edge, box] of [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")].entries()) {
+		box.getBoundingClientRect = () => ({ left: edge + 1, top: 0, right: edge + 2, bottom: 1 }) as DOMRect;
+	}
+	const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(node =>
+		[...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")][parseInt(node.style.left) - 1]?.getAttribute("data-testid") ??
+		[...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")][parseInt(node.style.left) - 1]?.getAttribute("data-question-options"));
 	const first = await f.key(document.body, "Tab"); assert.equal(first.defaultPrevented, true);
 	assert.ok(f.focus().closest("[data-kbdrow]"));
+	assert.deepEqual(flashed(), [""], "the answer list flashes");
 	await f.key(f.focus(), "Tab"); assert.ok(f.focus().closest("[data-testid='thinking-field']"));
+	assert.deepEqual(flashed(), ["thinking-field"]);
+	clearFocusFlash();
 	const remove = f.addLayer("modal", "modal", get("modal")); get("modal").focus();
 	await f.key(get("modal"), "Tab"); assert.equal(f.focus(), get("modal"));
+	assert.deepEqual(flashed(), []);
 	remove();
 });
 

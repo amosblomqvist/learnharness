@@ -75,15 +75,21 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 ## Moving between panels
 
 The sidebar, the page and the side panel sit side by side. **Alt+Left** and
-**Alt+Right** (⌥ on macOS) move focus one panel over and outline it. They skip a
-hidden panel without opening it, stop at the outer ones, and return to where
-focus last was in that panel. Arriving does not choose a control, so **Enter**
-runs the page's main action. A control you had already reached by keyboard, with
-no click since, keeps its focus ring and **Enter** presses it. In a text field
-with text, a combination that edits text stays with the field: Option+Left/Right
-jumps by word on macOS. Windows and Linux jump by word with Ctrl+arrow, so
-Alt+Left/Right switches panels from any field there. The same rule applies if you
-rebind these actions; an empty field keeps none of them.
+**Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
+without opening it, stop at the outer ones, and return to where focus last was
+in that panel. Arriving does not choose a control, so **Enter** runs the page's
+main action. A control you had already reached by keyboard, with no click since,
+keeps its focus ring and **Enter** presses it. In a text field with text, a
+combination that edits text stays with the field: Option+Left/Right jumps by
+word on macOS. Windows and Linux jump by word with Ctrl+arrow, so Alt+Left/Right
+switches panels from any field there. The same rule applies if you rebind these
+actions; an empty field keeps none of them.
+
+A keyboard move between areas flashes an outline around where you landed, for as
+long as the band on a passage you jump to: the panel for Alt+Left/Right, and the
+field or answer list for **Tab**. At an outer panel, Alt+Left/Right flashes the
+one you are in. Clicks do not flash. What **Space** or **Enter** will act on
+stays marked, as the walked answer row or the focus ring.
 
 ## Scrolling
 

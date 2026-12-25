@@ -1,13 +1,14 @@
 /** Keyless browser proof that Enter runs the page's main action, and that the
- * panel focus and scroll shortcuts work. Real Chrome is needed: it turns
+ * panel focus and scroll shortcuts work, and that the answer keys work from the
+ * real Drawing Pad, so run `npm run plugins:build-core` first. Real Chrome is needed: it turns
  * :focus-visible on during the Enter keydown, and has real focus, layout and
  * scrolling, which linkedom cannot show. No model calls, real profile or external browser traffic.
  * Typed text only sends with a model connected, so a keyless custom provider on
  * loopback stands in for one.
  * CHROME_PATH must name a Chrome for Testing or Chromium binary.
  * Set LH_KEYBOARD_SMOKE_PORT to use a specific loopback port, and
- * LH_KEYBOARD_SMOKE_SHOTS to an existing folder to keep a picture of the
- * focused-panel outline. */
+ * LH_KEYBOARD_SMOKE_SHOTS to an existing folder to keep pictures of the flash
+ * on a focused panel or field. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -22,6 +23,7 @@ import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-l
 
 if (process.platform === "win32") throw new Error("Keyboard smoke requires POSIX owned process groups");
 const root = path.resolve(import.meta.dirname, "..");
+assert.ok(fs.existsSync(path.join(root, "core-plugins/drawing-pad/main.js")), "Run `npm run plugins:build-core` first");
 const chrome = process.env.CHROME_PATH;
 assert.ok(chrome && fs.existsSync(chrome), "Set CHROME_PATH to a local Chrome for Testing or Chromium binary");
 const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-keyboard-"));
@@ -54,6 +56,8 @@ function seed(data) {
 	] }));
 	fs.mkdirSync(path.join(data, "chats"), { recursive: true });
 	chat("chat_question", "teach", [assistant("a", [{ type: "text", text: lesson }, { type: "toolCall", id: "q1", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "Two." } }], "toolUse")]);
+	// Its own, so that what is drawn here rides along on no other case's send.
+	chat("chat_drawn", "teach", [assistant("a", [{ type: "text", text: lesson }, { type: "toolCall", id: "q1", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "Two." } }], "toolUse")]);
 	chat("chat_idle", "teach", [assistant("a", [{ type: "text", text: lesson }], "stop")]);
 	chat("chat_between", "practice", [
 		call("p1", "problem", { statement: "What is one plus one?", modelSolution: "Two." }), result("p1", "problem"),
@@ -88,7 +92,7 @@ function seed(data) {
   const cover = ctx.registerPageWindow({ id: 'cover', title: 'Cover', presentation: 'surface', background: 'opaque', mount(host) { const body = document.createElement('div'); body.textContent = 'Cover'; host.append(body); } });
   window.__openProofCover = () => cover.open();
 }`);
-	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true }, communityEnabled: true }));
+	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true, "drawing-pad": true }, communityEnabled: true }));
 }
 
 try {
@@ -135,6 +139,22 @@ try {
 		return request.continue();
 	});
 
+	// A flash lasts 650 ms, so record each as it appears instead of racing it.
+	await page.evaluateOnNewDocument(() => {
+		window.__flashes = [];
+		const near = (a, b) => ["left", "top", "width", "height"].reduce((sum, side) => sum + Math.abs(a[side] - b[side]), 0);
+		new MutationObserver(records => {
+			for (const node of records.flatMap(record => [...record.addedNodes])) {
+				if (!node.classList?.contains("lh-focus-flash")) continue;
+				const rect = node.getBoundingClientRect(), style = getComputedStyle(node);
+				const [box] = [...document.querySelectorAll("[data-lh-panel], [data-lh-flash-box], [data-attachment-composer]")]
+					.sort((a, b) => near(rect, a.getBoundingClientRect()) - near(rect, b.getBoundingClientRect()));
+				window.__flashes.push({ at: box.dataset.lhPanel ?? box.dataset.testid ?? (box.hasAttribute("data-question-options") ? "answers" : "composer"),
+					off: Math.round(near(rect, box.getBoundingClientRect())), z: Number(style.zIndex), animation: `${style.animationName} ${style.animationDuration} ${style.animationTimingFunction}` });
+			}
+		}).observe(document, { childList: true, subtree: true });
+	});
+
 	const composer = '[data-testid="composer"] [contenteditable="true"], [data-testid="composer"] textarea';
 	const answer = '[data-testid="question-dock"] button[data-kbdrow]';
 	const open = async (route, ready, keymap) => {
@@ -171,20 +191,13 @@ try {
 	const scrolled = name => page.evaluate(name => window.__shadow[name].scrollTop, name);
 	const shot = name => process.env.LH_KEYBOARD_SMOKE_SHOTS
 		? page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, name) }) : undefined;
-	/** The outline's level over the column, and the highest full-page view's. */
-	const outlineLevels = () => page.evaluate(() => {
-		const ranks = [...document.querySelectorAll("[data-page-surface-frame]")].map(frame => {
-			// A view's rank is on whichever box around its frame sets one.
-			let rank = 0;
-			for (let node = frame; node && node.dataset.lhPanel !== "main"; node = node.parentElement) rank = Math.max(rank, Number(getComputedStyle(node).zIndex) || 0);
-			return rank;
-		});
-		return { outline: Number(getComputedStyle(document.querySelector('[data-lh-panel="main"]'), "::after").zIndex), view: Math.max(0, ...ranks), views: ranks.length };
-	});
-	const aroundColumn = async (views, when) => {
-		const levels = await outlineLevels();
-		assert.ok(levels.views === views && levels.view > 100 && levels.outline >= levels.view, `${when}: ${JSON.stringify(levels)}`);
-	};
+	/** The highest full-page view's level. */
+	const viewLevel = () => page.evaluate(() => Math.max(0, ...[...document.querySelectorAll("[data-page-surface-frame]")].map(frame => {
+		// A view's rank is on whichever box around its frame sets one.
+		let rank = 0;
+		for (let node = frame; node && node.dataset.lhPanel !== "main"; node = node.parentElement) rank = Math.max(rank, Number(getComputedStyle(node).zIndex) || 0);
+		return rank;
+	})));
 	const popover = () => page.evaluate(() => {
 		const popup = document.querySelector('[data-testid="plugin-popover"]');
 		if (!popup) return "none";
@@ -201,9 +214,21 @@ try {
 		await page.keyboard.down("Alt"); await page.keyboard.press(`Arrow${side}`); await page.keyboard.up("Alt"); await delay(400);
 	};
 	const focusedPanel = () => page.evaluate(() => document.activeElement.closest("[data-lh-panel]")?.dataset.lhPanel ?? null);
-	const outlined = () => page.evaluate(() => [...document.querySelectorAll("[data-lh-panel]")]
-		// The outline is a pseudo-element; its border style reads "solid" even when absent.
-		.filter(panel => getComputedStyle(panel, "::after").content !== "none").map(panel => panel.dataset.lhPanel));
+	/** The flashes since the last look. */
+	const flashes = () => page.evaluate(() => window.__flashes.splice(0));
+	const flashed = async () => (await flashes()).map(flash => flash.at);
+	/** Picture a flash while it is still bright. */
+	const shotFlash = async (name, key) => {
+		await page.keyboard.down("Alt"); await page.keyboard.press(`Arrow${key}`); await page.keyboard.up("Alt");
+		await shot(name); await delay(400);
+	};
+	/** Press the digit of the answer after the picked one, so a change shows it arrived. */
+	const picked = () => page.$$eval('[data-testid="question-dock"] [data-kbdrow]', rows => rows.findIndex(row => row.getAttribute("aria-checked") === "true"));
+	const digitPicks = async (when, expected = true) => {
+		const before = await picked(), next = before === 0 ? 1 : 0;
+		await press(String(next + 1));
+		assert.equal(await picked(), expected ? next : before, `a digit ${when}`);
+	};
 	const inComposer = () => page.evaluate(selector => document.activeElement.matches(selector), composer);
 	const pinPad = async () => { await openPad(); await click("[data-page-widget-pin]"); };
 	const transcript = body => page.evaluate(body => {
@@ -225,29 +250,67 @@ try {
 			await pinPad(); await click(composer);
 			await altArrow("Right");
 			assert.equal(await focusedPanel(), "side");
-			assert.deepEqual(await outlined(), ["side"]);
-			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-side.png") });
+			assert.deepEqual(await flashed(), ["side"]);
 			const address = page.url();
 			await altArrow("Right");
 			assert.equal(await focusedPanel(), "side", "the outer panel stays");
-			await altArrow("Left");
+			assert.deepEqual(await flashed(), ["side"], "and flashes, to show where you are");
+			await shotFlash("panel-main.png", "Left");
 			assert.equal(await inComposer(), true, "focus returns to the message box");
-			assert.deepEqual(await outlined(), ["main"]);
-			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-main.png") });
-			await altArrow("Left");
+			assert.deepEqual(await flashed(), ["main"]);
+			await shotFlash("panel-sidebar.png", "Left");
 			assert.equal(await focusedPanel(), "sidebar");
-			assert.deepEqual(await outlined(), ["sidebar"]);
-			if (process.env.LH_KEYBOARD_SMOKE_SHOTS) await page.screenshot({ path: path.join(process.env.LH_KEYBOARD_SMOKE_SHOTS, "panel-sidebar.png") });
+			assert.deepEqual(await flashed(), ["sidebar"]);
 			await altArrow("Right");
 			assert.equal(await focusedPanel(), "main");
 			assert.equal(page.url(), address, "the browser did not navigate");
+		}],
+		["Tab flashes what it lands in, a click does not, and the flash goes", async () => {
+			await open("/chat/chat_question", answer);
+			await clickTranscript(); await click(answer); await click('[data-testid="thinking-field"] [data-file-path-input]');
+			assert.deepEqual(await flashed(), [], "clicks do not flash");
+			const tab = async name => {
+				await page.keyboard.press("Tab"); await delay(100); await shot(name);
+				await delay(800);
+				assert.equal(await page.$(".lh-focus-flash"), null, "the flash goes");
+				return flashes();
+			};
+			const [answers] = await tab("flash-answers.png");
+			assert.deepEqual([answers.at, answers.off, answers.animation], ["answers", 0, "lh-source-arrival 0.65s ease-out"]);
+			assert.deepEqual((await tab("flash-thinking.png")).map(flash => [flash.at, flash.off]), [["thinking-field", 0]]);
+			await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+			try {
+				const [still] = await tab("flash-reduced.png");
+				assert.equal(still.animation, "lh-source-arrival 0.65s steps(1)");
+			} finally { await page.emulateMediaFeatures([]); }
+			await open("/chat/chat_idle", composer);
+			await clickTranscript(); await page.keyboard.press("Tab"); await delay(100); await shot("flash-composer.png");
+			assert.deepEqual((await flashes()).map(flash => [flash.at, flash.off]), [["composer", 0]]);
+		}],
+		["digits answer from the real Drawing Pad", async () => {
+			await open("/chat/chat_drawn", answer);
+			await click('button[aria-label^="Draw"]'); await delay(1500);
+			await digitPicks("does nothing while the full-page pad covers the question", false);
+			await click("[data-page-widget-pin]"); await delay(1200);
+			await digitPicks("with the pad just docked");
+			const ink = await (await page.waitForSelector(".drawing-pad-ink", { visible: true })).boundingBox();
+			await page.mouse.move(ink.x + 60, ink.y + 200); await page.mouse.down();
+			await page.mouse.move(ink.x + 140, ink.y + 260, { steps: 5 }); await page.mouse.up(); await delay(500);
+			await digitPicks("after a stroke");
+			for (const tool of ["Eraser", "Pen", "Undo"]) {
+				await click(`[data-tool="${tool}"] button`);
+				await digitPicks(`after the ${tool} button`);
+			}
+			await click('[data-tool$=" question"] button'); await delay(1500);
+			await digitPicks("after showing or hiding the question on the pad");
+			await shot("drawing-pad-digits.png");
 		}],
 		["a message box with text keeps Alt+arrows", async () => {
 			await open("/chat/chat_idle", composer);
 			await click(composer); await page.keyboard.type("two words");
 			await altArrow("Left");
 			assert.equal(await inComposer(), true);
-			assert.deepEqual(await outlined(), []);
+			assert.deepEqual(await flashed(), []);
 		}],
 		["a focused side panel tab leaves Alt+arrows to the panels", async () => {
 			await open("/chat/chat_idle", composer);
@@ -324,9 +387,9 @@ try {
 			await altArrow("Left");
 			await page.evaluate(() => window.__openProofOther()); await delay(700);
 			await altArrow("Right");
-			assert.equal(await focusedPanel(), "side", "focus reaches the panel with the outline");
+			assert.equal(await focusedPanel(), "side", "focus reaches the panel that flashes");
 			assert.equal(await shadowFocused("button"), false);
-			assert.deepEqual(await outlined(), ["side"]);
+			assert.deepEqual((await flashed()).at(-1), "side");
 		}],
 		["shadow-root lists scroll beside a full-page view and inside one", async () => {
 			await open("/chat/chat_idle", composer, { "scroll-half-down": "]" });
@@ -338,34 +401,23 @@ try {
 			await clickShadow("covering"); await press("]");
 			assert.equal(await scrolled("covering"), 50, "the view's own list");
 		}],
-		["the outline goes around a column covered by a view, under a dialog", async () => {
+		["the flash shows over a view that covers the column, also the top one of two", async () => {
 			await open("/chat/chat_idle", composer);
 			await clickTranscript(); await openCover();
-			await altArrow("Left"); await altArrow("Right");
-			assert.deepEqual(await outlined(), ["main"]);
-			await aroundColumn(1, "one view");
-			await shot("panel-covered.png");
-			await page.keyboard.down("Meta"); await page.keyboard.press("Comma"); await page.keyboard.up("Meta"); await delay(900);
-			assert.equal(!!await settingsOpen(), true, "Settings opens");
-			const under = await page.evaluate(() => ({
-				dialog: Number(getComputedStyle(document.querySelector('[role="dialog"][data-interaction-layer]')).zIndex),
-				outline: Number(getComputedStyle(document.querySelector('[data-lh-panel="main"]'), "::after").zIndex) || 0,
-			}));
-			await shot("panel-covered-dialog.png");
-			assert.ok(under.dialog > under.outline, JSON.stringify(under));
+			const level = async () => {
+				await altArrow("Left"); await flashes();
+				await shotFlash("flash-covered.png", "Right");
+				const [flash] = await flashes();
+				assert.equal(flash.at, "main");
+				return flash.z;
+			};
+			const one = await level(), view = await viewLevel();
+			assert.ok(view > 100 && one >= view, `one view: flash ${one}, view ${view}`);
+			await page.evaluate(() => window.__openProofList()); await delay(900);
+			const two = await level(), top = await viewLevel();
+			assert.ok(top > view && two >= top, `two views: flash ${two}, view ${top}`);
 			await press("Escape");
-			assert.equal(await settingsOpen(), false, "Settings closes");
-			assert.deepEqual(await outlined(), ["main"]);
-			await aroundColumn(1, "after the dialog");
-		}],
-		["the outline stays around the column when the top one of two views closes", async () => {
-			await open("/chat/chat_idle", composer);
-			await clickTranscript(); await openCover(); await page.evaluate(() => window.__openProofList()); await delay(900);
-			await altArrow("Left"); await altArrow("Right");
-			await aroundColumn(2, "two views");
-			await press("Escape");
-			await aroundColumn(1, "one left");
-			await shot("panel-covered-after-escape.png");
+			assert.equal(await level(), one, "back to the lower view's level");
 		}],
 		...["floating window", "full-page view"].map(place => [`a popover opens from a shadow root in a ${place} and is covered with it`, async () => {
 			await open("/chat/chat_idle", composer);
@@ -376,18 +428,13 @@ try {
 			await openCover();
 			assert.equal(await popover(), "hidden", "under the newer view");
 		}]),
-		["a floating window over a covered column", async () => {
+		["the flash stays under a floating window", async () => {
 			await open("/chat/chat_idle", composer);
-			await clickTranscript(); await openCover(); await openPad();
-			const hit = () => page.$eval('[data-testid="plugin-floating-window"]', node => {
-				const box = node.getBoundingClientRect(), top = document.elementFromPoint(box.x + box.width / 2, box.y + 20);
-				return { visible: node.contains(top), z: getComputedStyle(node.closest("[data-plugin-floating-window]")).zIndex };
-			});
-			const before = await hit();
-			await altArrow("Left"); await altArrow("Right");
-			await shot("panel-covered-window.png");
-			console.log(`  floating window over the view: ${JSON.stringify(before)}, outline ${await page.$eval('[data-lh-panel="main"]', node => getComputedStyle(node, "::after").zIndex)}`);
-			assert.equal(before.visible, false, "the view paints over floating windows, so the outline covers none");
+			await clickTranscript(); await openPad();
+			const windowLevel = await page.$eval('[data-testid="plugin-floating-window"]', node => Number(getComputedStyle(node.closest("[data-plugin-floating-window]")).zIndex));
+			await clickTranscript(); await flashes(); await altArrow("Left");
+			const [flash] = await flashes();
+			assert.ok(flash.z < windowLevel, `flash ${flash.z}, window ${windowLevel}`);
 		}],
 		["half a page jumps, and scrolling up stops the transcript following", async () => {
 			await open("/chat/chat_idle", composer, { "scroll-half-up": "[", "scroll-half-down": "]" });

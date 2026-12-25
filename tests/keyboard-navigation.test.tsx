@@ -14,6 +14,9 @@ import { InteractionLayersProvider, useInteractionLayers, type InteractionLayers
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { fieldKeepsKey, focusNeighbourPanel, trackPanels } from "../components/panel-focus.ts";
 import { IS_MAC } from "../src/core/keyboard.ts";
+import { ARRIVAL_MS } from "../components/arrival-flash";
+import { useFieldCycle } from "../components/field-cycle";
+import { setTimeout as delay } from "node:timers/promises";
 
 let cleanup: (() => Promise<void>) | undefined;
 afterEach(async () => { await cleanup?.(); cleanup = undefined; });
@@ -126,7 +129,8 @@ async function page(overrides: Record<string, string> = {}) {
 		fire("focusin", this, {}, within);
 	} });
 	define("getBoundingClientRect", { writable: true, value(this: HTMLElement) {
-		return { left: number(this, "data-x"), width: number(this, "data-w") };
+		const left = number(this, "data-x"), width = number(this, "data-w"), height = number(this, "data-h") || 100;
+		return { left, width, right: left + width, top: 0, height, bottom: height };
 	} });
 	define("clientHeight", { get(this: HTMLElement) { return number(this, "data-h"); } });
 	define("clientWidth", { get(this: HTMLElement) { return this.hasAttribute("data-h") ? 100 : 0; } });
@@ -144,7 +148,8 @@ async function page(overrides: Record<string, string> = {}) {
 
 	const runs: string[] = [];
 	let controller!: InteractionLayersController;
-	function Action() { controller = useInteractionLayers(); useEnterSubmits(() => { runs.push("main"); }); return null; }
+	const fields = () => ["composer", "side-input"].map(id => document.getElementById(id) as HTMLElement);
+	function Action() { controller = useInteractionLayers(); useEnterSubmits(() => { runs.push("main"); }); useFieldCycle(fields); return null; }
 	const router = { bfcacheId: "navigation-fixture", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 	let root!: Root;
 	await act(async () => {
@@ -166,6 +171,7 @@ async function page(overrides: Record<string, string> = {}) {
 		}
 	};
 	const get = (id: string) => document.getElementById(id) as HTMLElement;
+	const outlines = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")];
 	const arrow = (side: "Left" | "Right", extra: Record<string, unknown> = {}) => {
 		const event = fire("keydown", active, { key: `Arrow${side}`, code: `Arrow${side}`, altKey: true, ...extra });
 		fire("keyup", active, { key: `Arrow${side}`, code: `Arrow${side}` });
@@ -207,9 +213,11 @@ async function page(overrides: Record<string, string> = {}) {
 			box.innerHTML = html;
 			get(parent).append(box);
 		},
-		rank: (id: string) => get(id).style.getPropertyValue("--lh-panel-cover-rank") ?? "",
 		focused: () => active.id,
-		marked: () => [...document.querySelectorAll("[data-lh-panel-current]")].map(node => node.id),
+		outlines,
+		/** What is flashing, named by its left edge. */
+		flashed: () => outlines().map(node => ({ "0px": "sidebar", "200px": "main", "800px": "side" })[node.style.left] ?? node.style.left),
+		level: () => outlines()[0]?.style.zIndex,
 		click(element: HTMLElement) { fire("pointerdown", element); element.focus(); },
 		down(key: string, extra: Record<string, unknown> = {}) { return fire("keydown", active, { key, code: `Key${key.toUpperCase()}`, ...extra }); },
 		up(key: string, extra: Record<string, unknown> = {}) { fire("keyup", active, { key, code: `Key${key.toUpperCase()}`, ...extra }); },
@@ -225,20 +233,46 @@ async function page(overrides: Record<string, string> = {}) {
 }
 
 describe("panel focus shortcuts", () => {
-	it("moves to the neighbouring panel without wrapping and marks it", async () => {
+	it("moves to the neighbouring panel without wrapping and flashes it", async () => {
 		const f = await page();
 		assert.equal(f.arrow("Right").defaultPrevented, true);
 		assert.equal(f.focused(), "side-entry");
-		assert.deepEqual(f.marked(), ["side"]);
+		assert.deepEqual(f.flashed(), ["side"]);
+		const [first] = f.outlines();
 		assert.equal(f.arrow("Right").defaultPrevented, true, "the outer panel still claims it, so a browser never goes Back");
 		assert.equal(f.focused(), "side-entry");
+		assert.deepEqual(f.flashed(), ["side"], "the outer panel flashes again, to show where you are");
+		assert.notEqual(f.outlines()[0], first, "a second move restarts the flash");
 		f.arrow("Left");
 		assert.equal(f.focused(), "main");
+		assert.deepEqual(f.flashed(), ["main"]);
 		f.arrow("Left");
 		assert.equal(f.focused(), "sidebar");
-		assert.deepEqual(f.marked(), ["sidebar"]);
-		f.fire("pointerdown", f.get("transcript"));
-		assert.deepEqual(f.marked(), []);
+		assert.deepEqual(f.flashed(), ["sidebar"], "only one panel flashes");
+	});
+
+	it("flashes for a moment, and never for a click", async () => {
+		const f = await page();
+		f.click(f.get("composer")); f.click(f.get("side-button"));
+		assert.deepEqual(f.flashed(), []);
+		f.arrow("Left");
+		assert.deepEqual(f.flashed(), ["main"]);
+		await delay(ARRIVAL_MS + 50);
+		assert.deepEqual(f.flashed(), []);
+	});
+
+	it("flashes the field Tab lands in", async () => {
+		const f = await page();
+		const tab = () => f.down("Tab", { code: "Tab" });
+		f.click(f.get("session"));
+		await act(async () => { tab(); });
+		assert.equal(f.focused(), "composer");
+		assert.equal(f.outlines().length, 1);
+		const [first] = f.outlines();
+		await act(async () => { tab(); });
+		assert.equal(f.focused(), "side-input");
+		assert.equal(f.outlines().length, 1);
+		assert.notEqual(f.outlines()[0], first);
 	});
 
 	it("skips a hidden panel and opens nothing", async () => {
@@ -247,7 +281,7 @@ describe("panel focus shortcuts", () => {
 		f.get("sidebar").setAttribute("aria-hidden", "true");
 		f.arrow("Right"); f.arrow("Left");
 		assert.equal(f.focused(), "");
-		assert.deepEqual(f.marked(), []);
+		assert.deepEqual(f.flashed(), ["main"], "with nowhere to go, the page's own panel shows");
 		assert.equal(f.get("side").hasAttribute("hidden"), true);
 	});
 
@@ -350,7 +384,7 @@ describe("panel focus shortcuts", () => {
 		const before = f.focused();
 		f.arrow("Right");
 		assert.equal(f.focused(), before);
-		assert.deepEqual(f.marked(), []);
+		assert.deepEqual(f.flashed(), []);
 	});
 
 	it("leaves the keys to an open menu", async () => {
@@ -419,7 +453,7 @@ describe("panels holding shadow roots", () => {
 		f.get("other-entry").removeAttribute("hidden");
 		f.arrow("Right");
 		assert.equal(f.focused(), "other-entry");
-		assert.deepEqual(f.marked(), ["side"]);
+		assert.deepEqual(f.flashed(), ["side"]);
 	});
 
 	it("scrolls a panel's shadow content rather than the page, also with a view over the page", async () => {
@@ -465,7 +499,7 @@ describe("shadow roots after the app shell is gone", () => {
 		f.fire("pointerdown", inside.get("second"));
 		inside.get("second").focus();
 		assert.equal(inside.get("second").hasAttribute("data-lh-mouse-focus"), false, "focus origin");
-		const release = trackPanels(f.window as unknown as Window, null);
+		const release = trackPanels(f.window as unknown as Window);
 		focusNeighbourPanel(f.document as unknown as Document, f.get("composer"), 1, null);
 		assert.equal(f.focused(), "first", "panel memory");
 		release();
@@ -514,58 +548,33 @@ describe("which panel the learner is in", () => {
 		assert.equal(f.focused(), "composer");
 	});
 
-	it("drops the outline when focus goes elsewhere and skips a panel with no width", async () => {
+	it("skips a panel with no width", async () => {
 		const f = await page();
-		f.arrow("Right");
-		f.get("composer").focus();
-		assert.deepEqual(f.marked(), []);
+		f.click(f.get("composer"));
 		f.get("sidebar").setAttribute("data-w", "0");
 		f.arrow("Left");
 		assert.equal(f.focused(), "composer");
-		assert.deepEqual(f.marked(), []);
 	});
 
-	it("lifts the outline over a view that covers the column, whenever it opens", async () => {
+	it("flashes over a view that covers the column", async () => {
 		const f = await page();
-		const settle = () => Promise.resolve();
 		f.arrow("Right"); f.arrow("Left");
-		assert.equal(f.rank("main"), "");
+		assert.equal(f.level(), "59", "under floating windows");
 		const close = f.openCover();
-		await settle();
-		assert.equal(f.rank("main"), "101");
-		close();
-		await settle();
-		assert.equal(f.rank("main"), "");
-		f.openCover();
+		f.arrow("Right"); f.arrow("Left");
+		assert.equal(f.level(), "101");
 		f.arrow("Left");
-		await settle();
-		assert.equal(f.rank("main"), "");
-		assert.equal(f.rank("sidebar"), "");
+		assert.equal(f.level(), "59", "the sidebar is not covered");
+		close();
 		f.arrow("Right");
-		assert.equal(f.rank("main"), "101", "at once when focus moves");
+		assert.equal(f.level(), "59");
 	});
 
-	it("ranks the outline after the other listeners have restored a view", async () => {
+	it("takes the flash with the app shell", async () => {
 		const f = await page();
-		f.arrow("Right"); f.arrow("Left");
-		const close = f.openCover();
-		// As the surface region does: its own listener clears a lower view's inert.
-		f.get("cover").setAttribute("inert", "");
-		const stop = f.controller.subscribe(() => { f.get("cover").removeAttribute("inert"); });
-		const closeAbove = f.controller.register({ id: "above", kind: "view", rootRef: { current: f.get("code") } });
-		await Promise.resolve();
-		assert.equal(f.rank("main"), "101");
-		closeAbove(); stop(); close();
-	});
-
-	it("ranks nothing once the app shell is gone", async () => {
-		const f = await page();
-		f.arrow("Right"); f.arrow("Left");
-		f.openCover();
-		const closing = f.unmount();
-		await closing;
-		assert.equal(f.rank("main"), "");
-		assert.deepEqual(f.marked(), []);
+		f.arrow("Right");
+		await f.unmount();
+		assert.deepEqual(f.flashed(), []);
 	});
 
 	it("scrolls a floating window only for a learner in it", async () => {

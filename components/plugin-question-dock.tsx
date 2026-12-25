@@ -17,6 +17,7 @@ import { createQuestionEditorLease, type QuestionEditorLease } from "./plugin-qu
 import { PluginQuestionPresentation, questionMountContext } from "./plugin-question-slots";
 import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { Button } from "./ui/button";
+import { flashFocus } from "./arrival-flash";
 
 const keyOf = (snapshot: PluginQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
 
@@ -124,6 +125,8 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 			// chain must blur instead of wrapping straight back into the editor.
 			if (key === "Escape" && chain.length === 1) { if (active instanceof HTMLElement) active.blur(); return; }
 			const index = chain.findIndex(field => field.contains()); chain[(index + 1) % chain.length]!.focus();
+			const landed = document.activeElement;
+			if (landed && landed !== document.body) flashFocus(landed, controller);
 		},
 	}), [controller, readingRef]);
 
@@ -149,11 +152,11 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 				<PluginQuestionPresentation snapshot={snapshot} chatId={chatId} registration={mountRegistration} failed={() => { setFailed(true); lease.current?.dispose(); }} />
 				{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 				{unavailable && <p role="status" className="text-sm text-muted-foreground">Question unavailable</p>}
-				<div ref={editor} className={unavailable || failed ? "hidden" : "min-w-0"} />
+				<div ref={editor} data-lh-flash-box="" className={unavailable || failed ? "hidden" : "min-w-0"} />
 			</div>
 			{/* Plugin DOM is intentionally outside the footer's native form. */}
 			<form onSubmit={event => { event.preventDefault(); void submit(); }} className="border-t border-border/60 p-1.5">
-				<div data-testid={snapshot.showThinking ? "thinking-field" : undefined}
+				<div data-testid={snapshot.showThinking ? "thinking-field" : undefined} data-lh-flash-box={snapshot.showThinking ? "" : undefined}
 					className={snapshot.showThinking ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
