@@ -99,3 +99,36 @@ test("a non-string updatedAt cannot blank or reorder the healthy sidebar entries
 	assert.match(String(logged.mock.calls[0]?.arguments[0]), /\[chat chat_damaged\].*updatedAt/);
 	assert.deepEqual(fs.readFileSync(file), bytes);
 });
+
+test("a record whose embedded id differs from its filename cannot rewrite the victim", (t) => {
+	const logged = t.mock.method(console, "error", () => {});
+	const victimFile = path.join(data, "chats", `${healthy.id}.json`);
+	const victimBytes = fs.readFileSync(victimFile);
+	const aliasId = "chat_alias_victim";
+	const aliasFile = path.join(data, "chats", `${aliasId}.json`);
+	const aliasBytes = Buffer.from(`${JSON.stringify({ ...healthy, id: healthy.id }, null, 2)}\n`);
+	fs.writeFileSync(aliasFile, aliasBytes);
+
+	assert.throws(() => chatStore.renameChat(aliasId, "Hijacked"), { message: `Chat not found: ${aliasId}` });
+	assert.equal(chatStore.getChat(aliasId), null);
+	assert.ok(!chatStore.listChats().some(chat => chat.id === aliasId));
+	assert.match(String(logged.mock.calls[0]?.arguments[0]), /\[chat chat_alias_victim\].*does not match the filename/);
+	assert.deepEqual(fs.readFileSync(victimFile), victimBytes);
+	assert.deepEqual(fs.readFileSync(aliasFile), aliasBytes);
+});
+
+for (const invalid of [{ messages: null }, { messages: ["x"] }, { messages: "oops" }, { title: 17 }, { createdAt: 17 }]) {
+	test(`isolates malformed core fields: ${JSON.stringify(invalid)}`, async (t) => {
+		const logged = t.mock.method(console, "error", () => {});
+		const bytes = saveDamaged({ ...damaged, ...invalid });
+
+		assert.equal(chatStore.getChat(damaged.id), null);
+		assert.match(String(logged.mock.calls[0]?.arguments[0]), /\[chat chat_damaged\].*malformed record/);
+		const list = chatStore.listChats();
+		assert.ok(list.some(chat => chat.id === healthy.id));
+		assert.ok(!list.some(chat => chat.id === damaged.id));
+		const response = await getChatRoute(new Request(chatUrl), { params: Promise.resolve({ id: damaged.id }) });
+		assert.equal(response.status, 404);
+		assert.deepEqual(fs.readFileSync(file), bytes);
+	});
+}

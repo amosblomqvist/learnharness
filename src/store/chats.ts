@@ -87,11 +87,20 @@ function getStoredChat(id: string): StoredChatWithSideResume | null {
 	// this build (the downgrade scenario) reads as absent, never misparsed —
 	// the next read-modify-write must not rewrite what it doesn't understand.
 	const v = "version" in parsed ? parsed.version : undefined;
-	if (typeof v === "number" && v > CURRENT_CHAT_VERSION) {
-		console.error(`[chat ${id}] record stamped with schema version ${v} > ${CURRENT_CHAT_VERSION} — this app build is older; refusing to read it`);
+	if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > CURRENT_CHAT_VERSION)) {
+		console.error(`[chat ${id}] invalid schema version ${JSON.stringify(v)} (expected an integer in 1..${CURRENT_CHAT_VERSION}) — refusing to read it`);
 		return null;
 	}
 	const record = parsed as StoredChatWithSideResume;
+	if (record.id !== id) {
+		console.error(`[chat ${id}] record id ${JSON.stringify(record.id)} does not match the filename — refusing to read it`);
+		return null;
+	}
+	if (typeof record.title !== "string" || typeof record.createdAt !== "string" || typeof record.updatedAt !== "string" ||
+		!Array.isArray(record.messages) || !record.messages.every(isJsonObject)) {
+		console.error(`[chat ${id}] malformed record: expected string title, createdAt and updatedAt, and an array of message objects — refusing to read it`);
+		return null;
+	}
 	// Refuse malformed side threads before reading resume refs or letting a
 	// read-modify-write silently persist a damaged record.
 	const { sideChats } = record;
