@@ -256,6 +256,24 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // tools read it fresh per call (allowed folders + the app's private paths).
 setFileAccessPolicy(fileAccessPolicy);
 
+/** The compaction gate's view of the context an input will produce: saved
+ *  messages, the input's own appends, side-conversation entries, and Retry's
+ *  temporary omissions. Retry must not compact against the failed tail it is
+ *  about to drop, and new input counts even with no side updates. */
+export function projectInputContext(
+	current: { messages: LhMessage[]; kind?: string },
+	input: TurnInput,
+	updatesAfter: (after: LhMessage[]) => LhMessage[],
+): readonly LhMessage[] {
+	const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
+	const after = [...current.messages, ...next];
+	if (hasUnresolvedQuestion(after)) return current.messages;
+	const updates = updatesAfter(after);
+	const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
+	const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
+	return projected.filter((message) => !omitted.has(message.id));
+}
+
 /** The route-facing entry: parse {chatId, input} and run one turn. */
 export async function handleChatRequest(
 	req: Request,
@@ -516,14 +534,8 @@ export async function handleChatInput(
 						const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) });
 						return updates.length ? [...current.messages, ...updates] : current.messages;
 					}
-					const next = input.type === "steers" ? input.steers.filter((entry) => !steerDelivered(current.messages, entry.id)) : inputAppends(current, input);
-					const after = [...current.messages, ...next];
-					if (hasUnresolvedQuestion(after)) return current.messages;
-					const updates = sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after);
-					if (!updates.length) return current.messages;
-					const projected = [...current.messages, ...(input.type === "answer" || input.type === "retry-question" ? [...next, ...updates] : [...updates, ...next])];
-					const omitted = input.type === "retry" ? retryDrops(current.messages) : new Set<string>();
-					return projected.filter((message) => !omitted.has(message.id));
+					return projectInputContext(current, input,
+						(after) => sideConversationEntries({ messages: current.messages, sideChats: sideContext.snapshot(chatId) }, after));
 				} catch (error) {
 					if (error instanceof ChatInputError) return current.messages; // normal input validation follows the gate
 					throw error;
