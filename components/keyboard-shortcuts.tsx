@@ -45,6 +45,7 @@ import { installEnterDispatch } from "./enter-submits";
 import { claimHeldKey } from "./held-keys";
 import { scrollByKey } from "./key-scroll";
 import { fieldKeepsKey, focusNeighbourPanel, trackPanels } from "./panel-focus";
+import { dialogSignStop } from "./recording-sign";
 import { useSettingsDialog } from "@/components/settings/settings-dialog.tsx";
 import { usePlugins } from "./plugins";
 import { dispatchPluginActionShortcut, pluginShortcutScopeLabel, usePluginShortcutRows } from "./plugin-shortcuts";
@@ -139,6 +140,17 @@ export function KeyboardShortcuts() {
 			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) { claimHeldKey(e); return; }
 			const action = actionForBinding(eventBinding(e));
 			if (!action) { if (dispatchPluginActionShortcut(e, manager, controller)) claimHeldKey(e); return; }
+
+			// Over a dialog the recording sign shows, the dictation shortcut is
+			// its Stop, for whichever recording that is. It never starts one.
+			const stopBySign = action === "toggle-dictation" && controller?.getActiveModal() ? dialogSignStop() : null;
+			if (stopBySign) {
+				if (!(e.metaKey || e.ctrlKey || e.altKey) && focusKeepsKey(e)) return;
+				e.preventDefault();
+				claimHeldKey(e);
+				if (!e.repeat) stopBySign();
+				return;
+			}
 
 			// One-key bindings: whatever is focused goes first, and nothing
 			// acts behind a dialog or menu. A claimed press must not then type

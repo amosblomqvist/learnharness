@@ -2,11 +2,13 @@ import React, { act, useRef, type ReactNode } from "react";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
 import { InteractionLayersProvider, useInteractionLayer } from "../components/interaction-layers.tsx";
+import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "../components/page-surface-frame.tsx";
 import { usePluginDictation } from "../components/plugin-dictation.tsx";
-import { TopBarRecordingSign } from "../components/recording-sign.tsx";
+import { dialogSignStop, RecordingSign, TopBarRecordingSign } from "../components/recording-sign.tsx";
 import { SideThreadBody } from "../components/side-thread.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
 
@@ -36,13 +38,15 @@ let dispose: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-interface Scene { view?: boolean; barView?: boolean; modal?: boolean; popup?: boolean; floating?: boolean; away?: boolean; side?: boolean; barMic?: boolean }
+interface Scene { view?: boolean; barView?: boolean; modal?: boolean; popup?: boolean; floating?: boolean; away?: boolean; side?: boolean; barMic?: boolean; noBar?: boolean; paneView?: boolean }
 
 function Layer({ kind, id }: { kind: "modal" | "popup" | "view"; id: string }) {
 	const root = useRef<HTMLDivElement>(null);
-	useInteractionLayer({ kind, enabled: true, rootRef: root });
-	return <div id={id} ref={root} />;
+	const host = useRef<HTMLDivElement>(null);
+	useInteractionLayer({ kind, enabled: true, rootRef: root, portalRef: host });
+	return <div id={id} ref={root}><textarea id={`${id}-field`} /><div id={`${id}-host`} ref={host} /></div>;
 }
+const router = { bfcacheId: "recording-sign", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 function View({ children }: { children?: ReactNode }) {
 	const root = useRef<HTMLDivElement>(null);
 	const layer = usePageSurfaceLayer({ enabled: true, rootRef: root });
@@ -79,10 +83,10 @@ async function fixture() {
 		mic = usePluginDictation({ append: (text) => { plugin.push(text); } });
 		const shown: Dictation = { ...core, active: core.destinationId === "main" && core.active };
 		const barMic: Dictation = { ...mic };
-		return <div data-page-frame="">
+		return <><AppRouterContext.Provider value={router}><KeyboardShortcuts /></AppRouterContext.Provider><RecordingSign /><div data-page-frame="">
 			<div>
 				<header>
-					<TopBarRecordingSign />
+					{!scene.noBar && <TopBarRecordingSign />}
 					{scene.barMic && <DictationBar dictation={barMic} />}
 					{scene.barView && <View />}
 				</header>
@@ -101,11 +105,12 @@ async function fixture() {
 			{scene.floating && <Layer kind="view" id="floating" />}
 			{scene.popup && <Layer kind="popup" id="popup" />}
 			{scene.modal && <Layer kind="modal" id="modal" />}
-		</div>;
+			{scene.paneView && <View />}
+		</div></>;
 	}
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
-	const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 260)); }); };
+	const settle = async () => { await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); }); };
 	const render = async (next: Scene = scene) => {
 		scene = next;
 		await act(async () => { root.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
@@ -115,12 +120,22 @@ async function fixture() {
 	await render();
 	await act(async () => { notifySettingsSaved("dictation"); });
 	return {
-		main, side, plugin, render, settle,
+		main, side, plugin, render, settle, window: dom.window,
 		get core() { return core; },
 		get mic() { return mic; },
 		sign: () => document.querySelector<HTMLButtonElement>('[data-testid="recording-sign"]'),
 		signs: () => document.querySelectorAll('[data-testid="recording-sign"]').length,
 		said: () => document.querySelector('[role="status"].sr-only')!.textContent,
+		/** Where the sign is drawn. */
+		place: () => document.querySelector('header [data-testid="recording-sign"]') ? "bar"
+			: document.querySelector('#modal-host [data-testid="recording-sign"]') ? "dialog"
+				: document.querySelector('[data-testid="recording-sign-floating"]') ? "float" : "none",
+		async press(extra: Record<string, unknown> = {}, target: Element = document.body) {
+			const event = new dom.window.Event("keydown", { bubbles: true, cancelable: true });
+			Object.assign(event, { key: "d", code: "KeyD", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, repeat: false }, extra);
+			await act(async () => { target.dispatchEvent(event); });
+			return event;
+		},
 		async start(toggle: () => void) {
 			await act(async () => { toggle(); });
 			await settle();
@@ -232,4 +247,79 @@ test("a side question whose panel is gone shows the sign", async () => {
 	await f.start(() => document.querySelector<HTMLButtonElement>('[data-testid="side-dictation-toggle"]')!.click());
 	await f.render({});
 	assert.equal(f.sign()!.textContent, "Stop side question");
+});
+
+test("the top bar holds the sign; without one in sight it floats, and there is only one", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ away: true });
+	assert.deepEqual([f.place(), f.signs()], ["bar", 1]);
+	await f.render({ away: true, noBar: true });
+	assert.deepEqual([f.place(), f.signs()], ["float", 1]);
+	assert.equal(f.said(), "Dictation is on");
+	// A view over the whole pane covers the bar as well.
+	await f.render({ paneView: true });
+	assert.deepEqual([f.place(), f.signs()], ["float", 1]);
+});
+
+test("over a dialog the sign is inside it, and clicking it keeps the words", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.speak("said before the dialog");
+	assert.equal(dialogSignStop(), null);
+	await f.render({ modal: true });
+	assert.deepEqual([f.place(), f.signs()], ["dialog", 1]);
+	assert.equal(f.said(), "Dictation is on");
+	await act(async () => { f.sign()!.click(); });
+	await f.finish();
+	assert.deepEqual(f.main, ["said before the dialog"]);
+	assert.equal(dialogSignStop(), null);
+	assert.equal(f.signs(), 0);
+});
+
+test("over a dialog the dictation shortcut stops the running recording once, and never starts one", async () => {
+	const f = await fixture();
+	await f.render({ modal: true });
+	assert.equal((await f.press()).defaultPrevented, false);
+	assert.equal(f.core.phase, "idle");
+	await f.render({});
+	await f.start(() => f.mic.toggle());
+	await f.speak("plugin words");
+	await f.render({ modal: true });
+	assert.equal(f.place(), "dialog");
+	assert.equal((await f.press({ repeat: true })).defaultPrevented, true);
+	assert.equal(f.mic.phase, "recording", "a held key does nothing");
+	await f.press();
+	assert.equal(f.mic.phase, "stopping");
+	await f.press();
+	await f.finish();
+	assert.deepEqual(f.plugin, ["plugin words"]);
+	assert.equal(f.core.phase, "idle");
+	await f.press();
+	assert.equal(f.core.phase, "idle", "with nothing to stop the dialog blocks it again");
+});
+
+test("over a dialog a one-key binding stops too, except while typing", async t => {
+	const f = await fixture();
+	Object.defineProperty(f.window, "localStorage", { configurable: true, value: { getItem: () => JSON.stringify({ "toggle-dictation": "m" }) } });
+	// The linkedom window writes through to globals: don't leave the keymap behind.
+	t.after(() => { Reflect.deleteProperty(f.window, "localStorage"); });
+	await f.start(() => f.core.toggle());
+	await f.render({ modal: true });
+	const m = { key: "m", code: "KeyM", ctrlKey: false };
+	assert.equal((await f.press(m, document.getElementById("modal-field")!)).defaultPrevented, false);
+	assert.equal(f.core.phase, "connecting");
+	await f.press(m);
+	assert.notEqual(f.core.phase, "connecting");
+});
+
+test("a claimed key keeps the shortcut, and Escape leaves the recording running", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ modal: true });
+	const field = document.getElementById("modal-field")!;
+	field.addEventListener("keydown", event => event.preventDefault());
+	await f.press({}, field);
+	await f.press({ key: "Escape", code: "Escape", ctrlKey: false });
+	assert.equal(f.core.phase, "connecting");
 });
