@@ -229,18 +229,30 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 			.filter((line) => !liveChainIds.has(line.id))
 			.map((line) => line.id),
 	);
-	const positions = graphStore.readPositions();
 	const knownNodeIds = new Set(nodeLines.map((line) => line.id));
-	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(
-			([id]) => (live.has(id) || !knownNodeIds.has(id)) && !deadChainIds.has(id),
-		),
+	prunePositionLedgers(
+		graphStore,
+		(id) => (live.has(id) || !knownNodeIds.has(id)) && !deadChainIds.has(id),
 	);
-	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
-		graphStore.writePositions(prunedPositions);
-	}
 
 	return stats;
+}
+
+/** Prune BOTH layout ledgers — the 2D positions and the 3D view's
+ *  separate one (approved 3D plan: deleted data leaves no trace in
+ *  either) — to the ids `keep` accepts. Each ledger is rewritten only
+ *  when something actually drops, so an untouched file keeps its mtime
+ *  (the graph revision moves only for real changes). */
+function prunePositionLedgers(
+	graphStore: Pick<GraphStore, "readPositions" | "writePositions" | "readPositions3D" | "writePositions3D">,
+	keep: (id: string) => boolean,
+): void {
+	const positions = graphStore.readPositions();
+	const pruned = Object.fromEntries(Object.entries(positions).filter(([id]) => keep(id)));
+	if (Object.keys(pruned).length !== Object.keys(positions).length) graphStore.writePositions(pruned);
+	const positions3D = graphStore.readPositions3D();
+	const pruned3D = Object.fromEntries(Object.entries(positions3D).filter(([id]) => keep(id)));
+	if (Object.keys(pruned3D).length !== Object.keys(positions3D).length) graphStore.writePositions3D(pruned3D);
 }
 
 // ─── single-node deletion (node interlude, owner-locked full-death) ───────────
@@ -305,11 +317,7 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 		const outChains = chainLines.filter((line) => line.id !== nodeId);
 		if (outChains.length === chainLines.length) return null; // unknown argument
 		graphStore.rewriteLedgers({ chains: outChains });
-		const positions = graphStore.readPositions();
-		if (positions[nodeId] !== undefined) {
-			const { [nodeId]: _dead, ...rest } = positions;
-			graphStore.writePositions(rest);
-		}
+		prunePositionLedgers(graphStore, (id) => id !== nodeId);
 		return { chainsRemoved: chainLines.length - outChains.length };
 	}
 
@@ -331,13 +339,7 @@ export function deleteNodeTraces(graphStore: GraphStore, nodeId: string): NodeDe
 	// The resting positions die with the node and every dead chain.
 	const liveChainIds = new Set(outChains.map((line) => line.id));
 	const deadChainIds = new Set(chainLines.filter((line) => !liveChainIds.has(line.id)).map((line) => line.id));
-	const positions = graphStore.readPositions();
-	const prunedPositions = Object.fromEntries(
-		Object.entries(positions).filter(([id]) => id !== nodeId && !deadChainIds.has(id)),
-	);
-	if (Object.keys(prunedPositions).length !== Object.keys(positions).length) {
-		graphStore.writePositions(prunedPositions);
-	}
+	prunePositionLedgers(graphStore, (id) => id !== nodeId && !deadChainIds.has(id));
 
 	return {
 		chainsRemoved: chainLines.length - outChains.length,

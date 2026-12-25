@@ -88,6 +88,7 @@ function memoryLedgers(): GraphStore {
 		deleteSources: (ids) => [...ids].reduce((n, id) => n + Number(sources.delete(id)), 0),
 		appendSourceUsage: (id, value) => { const source = sources.get(id); if (source) source.extractions!.push(value); },
 		readPositions: () => structuredClone(positions), writePositions: (value) => { positions = structuredClone(value); },
+		readPositions3D: () => ({}), writePositions3D: () => {},
 		rewriteLedgers: () => { throw new Error("unexpected destructive write"); },
 	};
 }
