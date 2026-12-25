@@ -531,6 +531,12 @@ export interface GraphSettings {
 	 *  delays extraction — the user's stated cost/thoroughness tradeoff,
 	 *  not a misconfiguration to police. */
 	extractionChunkTokens?: number;
+	/** How many files the notes import (Extract files…) sends at once
+	 *  (#1613; it was a hardcoded 3). FACTORY DEFAULT 3, RANGE 1–8
+	 *  (IMPORT_CONCURRENCY_MIN/MAX): the sanitizer clamps into it and floors
+	 *  fractions, the PUT rejects outside it. The client queue reads it per
+	 *  slot, so a change applies to files not yet started. */
+	importConcurrency?: number;
 }
 
 /**
@@ -629,7 +635,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 			DISCLOSURE_KINDS.map((kind) => [kind, DISCLOSURES[kind].expandByDefault]),
 		) as Record<DisclosureKind, boolean>,
 	},
-	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096 },
+	graph: { enabled: true, rendering: true, extractionChunkTokens: 4096, importConcurrency: 3 },
 	compaction: { thresholdTokens: 150_000, includeReasoning: false },
 };
 
@@ -637,6 +643,10 @@ export const FACTORY_SETTINGS: FactorySettings = {
  *  — see its doc for the penny-batch rationale; the settings PUT names this
  *  in its rejection, the sanitizer clamps to it). */
 export const EXTRACTION_CHUNK_TOKENS_FLOOR = 500;
+
+/** The notes-import concurrency range (GraphSettings.importConcurrency). */
+export const IMPORT_CONCURRENCY_MIN = 1;
+export const IMPORT_CONCURRENCY_MAX = 8;
 
 // ─── Sanitizer ─────────────────────────────────────────────────────────────
 
@@ -923,6 +933,12 @@ function sanitizeGraph(raw: Record<string, unknown>): GraphSettings {
 	const rawTokens = raw.extractionChunkTokens;
 	if (typeof rawTokens === "number" && Number.isFinite(rawTokens) && rawTokens > 0) {
 		out.extractionChunkTokens = Math.max(EXTRACTION_CHUNK_TOKENS_FLOOR, Math.floor(rawTokens));
+	}
+	// importConcurrency (#1613): any finite number floors and clamps into
+	// 1–8; anything else drops to the factory default at resolution.
+	const rawConcurrency = raw.importConcurrency;
+	if (typeof rawConcurrency === "number" && Number.isFinite(rawConcurrency)) {
+		out.importConcurrency = clamp(Math.floor(rawConcurrency), IMPORT_CONCURRENCY_MIN, IMPORT_CONCURRENCY_MAX);
 	}
 	return out;
 }

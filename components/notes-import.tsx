@@ -6,6 +6,8 @@ import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
 import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { useSettingsSaved } from "@/components/settings-signal";
+import { FACTORY_SETTINGS, resolveSettings } from "@/src/core";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath } from "./notes-import-queue";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
@@ -64,11 +66,25 @@ export async function postNotesImport(files: readonly File[]): Promise<NotesImpo
 	return parseNotesImportResults(body, files);
 }
 
+// graph.importConcurrency (#1613), re-read on mount and on every graph save.
+// A failed read keeps the last known value (the factory 3 until one lands).
+let importConcurrency = FACTORY_SETTINGS.graph.importConcurrency;
+async function refreshImportConcurrency(): Promise<void> {
+	try {
+		const res = await fetch("/api/settings");
+		if (!res.ok) return;
+		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
+		importConcurrency = resolveSettings(body.settings ?? null).graph.importConcurrency;
+	} catch { /* keep the last known value */ }
+}
+
 // Client module singleton: shared by both home views and successive selections.
 // SSR never appends Files, and uses the immutable empty server snapshot.
-const pageImportQueue = createNotesImportQueue(postNotesImport);
+const pageImportQueue = createNotesImportQueue(postNotesImport, () => importConcurrency);
 export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () => void } = {}) {
 	const snapshot = useSyncExternalStore(pageImportQueue.subscribe, pageImportQueue.getSnapshot, () => EMPTY_IMPORT_QUEUE);
+	useEffect(() => { void refreshImportConcurrency(); }, []);
+	useSettingsSaved((section) => { if (section === "graph") void refreshImportConcurrency(); });
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
 	const seenCompletion = useRef(snapshot.completion);

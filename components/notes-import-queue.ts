@@ -1,4 +1,5 @@
 import { IMPORT_EXTENSIONS, MAX_IMPORT_BYTES, validNotesPath } from "@/lib/notes-import-limits";
+import { FACTORY_SETTINGS } from "@/src/core";
 import type { NotesImportResult } from "./notes-import";
 
 export const notesPath = (file: File): string => file.webkitRelativePath || file.name;
@@ -25,8 +26,13 @@ export const EMPTY_IMPORT_QUEUE: ImportQueueSnapshot = { importing: false, error
 
 /** PR198's refill-on-completion, one-request-per-file transport, extended to
  * accept later selections. One instance per page, NOT three workers per click.
- * Only pending/in-flight Files are retained; no retry or persisted upload queue. */
-export function createNotesImportQueue(post: (files: readonly File[]) => Promise<NotesImportResult[]>) {
+ * Only pending/in-flight Files are retained; no retry or persisted upload queue.
+ * `limit` (graph.importConcurrency) is read for every slot, so a change applies
+ * to files not yet started; in-flight files are never cancelled. */
+export function createNotesImportQueue(
+	post: (files: readonly File[]) => Promise<NotesImportResult[]>,
+	limit: () => number = () => FACTORY_SETTINGS.graph.importConcurrency,
+) {
 	const listeners = new Set<() => void>();
 	const pending: { file: File; index: number }[] = [];
 	const failures = new Map<number, string>();
@@ -41,7 +47,7 @@ export function createNotesImportQueue(post: (files: readonly File[]) => Promise
 	// Normalize a synchronously throwing transport to the same async settlement.
 	const send = async (file: File) => post([file]);
 	function pump(): void {
-		while (active < 3 && pending.length > 0) {
+		while (active < limit() && pending.length > 0) {
 			const { file, index } = pending.shift()!;
 			active++;
 			void (async () => {

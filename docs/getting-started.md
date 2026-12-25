@@ -63,7 +63,7 @@ For lessons, attach material to a session instead. Use the graph's **Extract fil
 
 In **Chains**, use a folder row's **New subfolder** button to name a child folder. Press Enter to create it or Escape to cancel. Drag sources or folders into the hierarchy to reorganize them. These folders are shared with the session sidebar; they do not move your original files or duplicate graph nodes.
 
-- Files are limited to **25 MiB each**. Imports queue independently, with up to three files in flight.
+- Files are limited to **25 MiB each**. Imports queue independently, with up to three files in flight by default; change it in **Settings → Graph → Parallel imports** (1–8).
 - Within the accepted extensions, PDFs are recognized by their `%PDF-` header and converted locally, without OCR. Image-only pages are skipped and counted; scanner text can be inaccurate. Check the import's notices.
 - Other files are read as UTF-8. A zero byte in the first 8 KiB causes rejection before source registration or model calls. This catches many binary files renamed to `.txt`, but is not complete binary detection; UTF-16 text is not decoded correctly and is often rejected. Save text as UTF-8.
 - Imported text then goes through model-based proposition/chain extraction. Local PDF conversion does not make the whole import offline.

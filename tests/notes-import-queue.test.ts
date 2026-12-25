@@ -28,6 +28,27 @@ it("one appendable queue stays three-wide across same-tick selections, refilling
 	assert.equal(calls.length, 6, "no automatic retry");
 });
 
+it("the in-flight limit comes from the getter (graph.importConcurrency), read again for every slot", async () => {
+	const pending: (() => void)[] = [];
+	const transport = async ([f]: readonly File[]) => new Promise<NotesImportResult[]>((resolve) => pending.push(() => resolve([success(f!.name)])));
+	const names = ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md", "g.md"];
+	const serial = createNotesImportQueue(transport, () => 1);
+	serial.append(names.map((name) => file(name)));
+	assert.equal(pending.length, 1, "a limit of 1 sends one file at a time");
+	pending[0]!(); await tick();
+	assert.equal(pending.length, 2);
+	pending.length = 0;
+	let limit = 5;
+	const wide = createNotesImportQueue(transport, () => limit);
+	wide.append(names.map((name) => file(name)));
+	assert.equal(pending.length, 5, "a limit of 5 sends five at once");
+	limit = 2;
+	pending[0]!(); pending[1]!(); pending[2]!(); await tick();
+	assert.equal(pending.length, 5, "a lowered limit starts nothing new while 2 are still in flight");
+	pending[3]!(); await tick();
+	assert.equal(pending.length, 6, "and refills up to the new limit as slots free");
+});
+
 it("errors/notices keep selection order across appends even when requests settle backwards", async () => {
 	const pending: ((results: NotesImportResult[]) => void)[] = [];
 	const queue = createNotesImportQueue(async () => new Promise((resolve) => pending.push(resolve)));

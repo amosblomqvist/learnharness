@@ -245,6 +245,23 @@ describe("parseGraphSettingsBody", () => {
 		assert.equal(parseGraphSettingsBody({ extractionChunkTokens: null }).ok, false);
 	});
 
+	it("importConcurrency: whole files between 1 and 8 (#1613)", () => {
+		const ok = parseGraphSettingsBody({ enabled: true, importConcurrency: 5 });
+		assert.ok(ok.ok);
+		assert.deepEqual(ok.settings, { enabled: true, importConcurrency: 5 });
+		const fraction = parseGraphSettingsBody({ importConcurrency: 2.7 });
+		assert.ok(fraction.ok);
+		assert.equal(fraction.settings.importConcurrency, 2);
+		for (const out of [0, 9, -1]) {
+			const rejected = parseGraphSettingsBody({ importConcurrency: out });
+			assert.equal(rejected.ok, false, `${out} rejected`);
+			assert.match(rejected.ok === false ? rejected.error : "", /between 1 and 8/);
+		}
+		assert.equal(parseGraphSettingsBody({ importConcurrency: "3" }).ok, false);
+		assert.equal(parseGraphSettingsBody({ importConcurrency: NaN }).ok, false);
+		assert.equal(parseGraphSettingsBody({ importConcurrency: null }).ok, false);
+	});
+
 	it("the dead wave-6 rungs in a body are ignored — the section collapses on write", () => {
 		// Old clients may still send {embedding: true, embeddingModel: …};
 		// the parser reads ONLY the master switch — the dead keys are not
