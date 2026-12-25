@@ -238,7 +238,7 @@ function registerLanguage({ ctx, store, options, kindOf }: Repository, code: str
       ctx.registerInstructions({ agents: ["practice"], sessionKinds: practice, text: PRACTICE_NOTE }),
       ctx.registerInstructions({ agents: ["prober"], sessionKinds: lessons, text: PROBER_NOTE }),
       ctx.registerTools({ agents: [...AGENTS], sessionKinds: all, create: ({ chatId, sessionKindId, agent }) =>
-        createTools(store, kindOf(sessionKindId), agent, () => ({ chatId, messages: ctx.learning.getSession(chatId)?.messages ?? [] }), language => options.drillAudio?.ready(language) ?? false) }),
+        agent === "free" ? [] : createTools(store, kindOf(sessionKindId), agent, () => ({ chatId, messages: ctx.learning.getSession(chatId)?.messages ?? [] }), language => options.drillAudio?.ready(language) ?? false) }),
       // The lesson summary card, for the teacher of the lesson kinds only.
       ctx.registerTools({ agents: ["teacher"], sessionKinds: lessons, create: ({ chatId, sessionKindId }) => {
         const kind = kindOf(sessionKindId);
