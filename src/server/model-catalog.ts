@@ -66,6 +66,7 @@ import {
 	BACKGROUND_MODEL_ROLES,
 	MODEL_SLOTS,
 	customProviderUsable,
+	type AgentSettings,
 	type BackgroundModelRole,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -367,6 +368,15 @@ export function clampModelsLevels(settings: ModelsSettings): ModelsSettings {
 				: slot;
 	}
 	return out;
+}
+
+/** Clamp a pinned effort only against an explicit side-question model. */
+export function clampSideQuestionLevel(agent: AgentSettings): AgentSettings {
+	const override = agent.models?.sideQuestion;
+	if (!override?.model || override.thinkingLevel === undefined) return agent;
+	const { provider, id } = override.model;
+	const thinkingLevel = clampLevelFor(provider, id, override.thinkingLevel);
+	return { ...agent, models: { ...agent.models, sideQuestion: { ...override, thinkingLevel } } };
 }
 
 /** The chat-section write's level translation: a pinned thinkingLevel

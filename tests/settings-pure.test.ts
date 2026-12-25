@@ -13,6 +13,7 @@ import { BUILTIN_THEMES, DEFAULT_THEME } from "../src/core";
 import {
 	composePromptSwitch,
 	composeSearchEngine,
+	composeSideQuestionModel,
 	composeSlotModel,
 	composeTool,
 	composeWorkerRequestConcurrency,
@@ -232,6 +233,33 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 		// clearing thinking keeps the model
 		const after2 = composeSlotModel(prev, "strong", "zai", "glm-4.7-flash", "");
 		assert.deepEqual(after2.strong, { model: { provider: "zai", id: "glm-4.7-flash" } }, "thinking dropped, model kept");
+	});
+
+	it("composeSideQuestionModel sets and clears each field independently", () => {
+		const model = { provider: "zai", id: "glm-4.7-flash" };
+		const effort = { thinkingLevel: "high" } as const;
+		const both = { model, ...effort };
+		const onlyModel = composeSideQuestionModel(undefined, { model });
+		assert.deepEqual(onlyModel, { models: { sideQuestion: { model } } });
+		const onlyEffort = composeSideQuestionModel(undefined, effort);
+		assert.deepEqual(onlyEffort, { models: { sideQuestion: effort } });
+		const combined = composeSideQuestionModel(onlyModel, both);
+		assert.deepEqual(combined, { models: { sideQuestion: both } });
+		assert.deepEqual(composeSideQuestionModel(combined, { model, thinkingLevel: undefined }), onlyModel);
+		assert.deepEqual(composeSideQuestionModel(combined, { model: undefined, ...effort }), onlyEffort);
+		assert.deepEqual(composeSideQuestionModel(onlyEffort, {}), {});
+	});
+
+	it("composeSideQuestionModel preserves sibling roles and other agent settings", () => {
+		const researcher = { thinkingLevel: "low" } as const;
+		const sideQuestion = { thinkingLevel: "high" } as const;
+		const tools = { research: false };
+		const before = { tools, workerRequestConcurrency: 3, models: { researcher, sideQuestion } };
+		const cleared = composeSideQuestionModel(before, {});
+		assert.deepEqual(cleared, { tools, workerRequestConcurrency: 3, models: { researcher } });
+		assert.equal(cleared.tools, tools);
+		assert.equal(cleared.models?.researcher, researcher);
+		assert.deepEqual(before.models, { researcher, sideQuestion });
 	});
 
 	it("composeSearchEngine: null REMOVES the pin (auto-activation's resting state)", () => {
