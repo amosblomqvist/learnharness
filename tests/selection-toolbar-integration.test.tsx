@@ -210,16 +210,25 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		const prose = (value: string) => [...message.querySelectorAll("p")].find(p => p.textContent === value)!.firstChild!;
 		const mermaid = message.querySelector('[data-testid="md-mermaid"]')!;
 		const mounted = message.querySelector('[data-plugin-renderer="Plugin code block (lesson)"]')!;
-		for (const name of ["Ask", "Cite", "Save selection"]) {
-			await act(async () => {
-				dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted);
-				f.document.dispatchEvent(new window.Event("selectionchange"));
-				await new Promise(resolve => setTimeout(resolve, 20));
-			});
-			const button = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')].find(button => button.textContent === name);
-			assert.ok(button, name);
-			await f.click(button);
-		}
+		const runActions = async (select: () => void) => {
+			for (const name of ["Ask", "Cite", "Save selection"]) {
+				await act(async () => {
+					select();
+					f.document.dispatchEvent(new window.Event("selectionchange"));
+					await new Promise(resolve => setTimeout(resolve, 20));
+				});
+				const button = [...f.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')].find(button => button.textContent === name);
+				assert.ok(button, name);
+				await f.click(button);
+			}
+		};
+		await runActions(() => dom.select(cell, 0, 4));
+		assert.equal(passage?.text, "high");
+		assert.equal(cited?.text, "high");
+		assert.equal(pluginRun?.text, "high");
+		assert.equal(pluginRun?.markdown, "**high**");
+
+		await runActions(() => dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted));
 		assert.ok(passage && cited && pluginRun);
 		assert.equal(passage.text, wanted);
 		assert.equal(cited.text, wanted);

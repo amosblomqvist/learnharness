@@ -56,6 +56,14 @@ describe("selectedHtmlToMarkdown", () => {
 		assert.equal(list.children[1]?.children[1]?.type, "list");
 	});
 
+	it("keeps table slice separators between adjacent emphasis runs and escapes literal cell pipes", () => {
+		const markdown = convert('<div><strong>a|b</strong><span data-selection-cell-gap=" | ">separator</span><strong>c</strong><span data-selection-cell-gap="&#10;">separator</span><em>d</em></div>');
+		assert.equal(markdown, "**a&#124;b** | **c**  \n*d*");
+		const [paragraph] = read(markdown);
+		assert.ok(paragraph?.type === "paragraph");
+		assert.deepEqual(paragraph.children.map(part => part.type), ["strong", "text", "strong", "break", "emphasis"]);
+	});
+
 	it("passes through a table's original atomic Markdown, including pipes and math", () => {
 		const table = "| Norm   | Ausdruck |\n| :---: | -------: |\n" + String.raw`| $\left\|x\right\|$ | **stark** |`;
 		const { document } = parseHTML("<html><body><div>table placeholder</div></body></html>");

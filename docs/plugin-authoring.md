@@ -503,10 +503,12 @@ streamed text. One source is one native message; selections spanning messages ar
 ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
 normalized projection of the message and up to 32 normalized units of prefix/suffix).
-It uses the same text as Ask and Cite: rendered prose and ordinary code stay plain;
-formulas carry TeX delimiters, and rendered tables, Mermaid and plugin code blocks
-carry their whole Markdown source, even if the selection only touches part of a
-block. Blank lines separate those Markdown blocks from adjacent text. Selecting
+Ask and Cite use the same text. Rendered prose and ordinary code stay plain,
+and formulas carry TeX delimiters. Whole tables, Mermaid diagrams and plugin code
+blocks carry their Markdown source. A partial table selection includes the selected
+cell text and link labels. It uses ` | ` between cells and a line break between rows.
+Within a single cell, line breaks stay intact. Across cells, in-cell breaks become
+spaces. Blank lines separate tables and fences from adjacent text. Selecting
 only a diagram with no selectable text remains unsupported. This is not the raw
 Markdown of the entire message or `Selection.toString()`. No DOM, live Range, native
 record or hidden transcript is supplied. Text/source/selector metadata is detached
@@ -516,7 +518,10 @@ To retain formatting (for example when appending to a Markdown note), use
 `selection.markdown ?? selection.text` in `run`. The optional `markdown` is
 reconstructed from the selected passage: it keeps headings, emphasis, lists and
 other supported Markdown structure, but link labels do not include destinations.
-Tables, Mermaid and plugin fences carry the same atomic Markdown as in `text`.
+Whole tables, Mermaid and plugin fences carry the same Markdown as in `text`.
+Partial tables keep inline formatting and use Markdown hard breaks between rows.
+When a cross-cell selection contains block structure other than line breaks,
+the host supplies only `text`.
 The host omits `markdown` from `visible` and `disabledLabel`, on older hosts and
 when it cannot reliably reconstruct the selection. `run` may receive a different
 frozen object than the predicates; the quote, page target and signal are unchanged.
