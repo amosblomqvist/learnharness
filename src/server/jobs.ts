@@ -71,22 +71,25 @@ import {
 import type { TurnInput, UserSteerInput } from "../core/input-events.ts";
 import { hasUnresolvedQuestion, endsInDismissal, endsInQuestionRecovery, newUserSteer, probeHandoffOwed, type LhMessage } from "../core/native-messages.ts";
 import { prepareSubmissionImages, submissionImagePolicyKey } from "./submission-images.ts";
-import { fireJobAbort, isJobLive } from "../agent/subagents/aborts.ts";
+import { fireJobAbort, isJobLive, jobAbortAuthority, type JobDeliveryAuthority } from "../agent/subagents/aborts.ts";
 import { stores, effectiveSettings } from "./stores.ts";
 import { resolveConversationSpec } from "../core/settings-resolution.ts";
 import { connectionBackgroundAllowed, isSubscriptionProvider, onSubscriptionChange } from "../agent/subscription-connections.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
+import { isNativeSessionKind } from "../core/session-kinds.ts";
+import { resolveChatSessionKind, sessionKindStillCurrent } from "./session-kinds.ts";
 import { turnRequiresForeground } from "./turn-runs.ts";
-import type { Agent } from "@earendil-works/pi-agent-core";
+import type { SavedChatRecord } from "../core/contracts/chat.ts";
+import type { Agent, AgentMessage } from "@earendil-works/pi-agent-core";
 
 /** Fires one server-side teacher turn: (chatId, input) → HTTP-ish status.
  *  Wave C: the input is the IDLE WAKE — every queued marker as the turn's
  *  input appends (the handler appends them natively under the wake's own
  *  turn claim; one composition for every turn). */
-export type TurnRunner = (chatId: string, input: TurnInput) => Promise<number>;
+export type TurnRunner = (chatId: string, input: TurnInput, canDeliver?: () => boolean) => Promise<number>;
 
 /** Re-runs a job's sub-agent loop (crash recovery for orphaned jobs). */
-export type JobRespawn = (jobId: string) => void;
+export type JobRespawn = (jobId: string, canUseSession?: () => boolean, sessionSignal?: AbortSignal) => void;
 export type PluginJobRecovery = (job: JobRecord) => Promise<void>;
 export function setPluginJobRecovery(recover: PluginJobRecovery): void {
 	state().recoverPlugin = recover;
@@ -95,6 +98,9 @@ export function setPluginJobRecovery(recover: PluginJobRecovery): void {
 interface QueuedSteer {
 	steer: SteerMessage;
 	promise: Promise<void>;
+	/** Supplied by the originating worker, never inferred at enqueue or restore. */
+	authority?: JobDeliveryAuthority;
+	detachAuthority?: () => void;
 	/** Wake cargo remains owned here, but must not steer into its own run. */
 	waking?: boolean;
 	/** The constructed vehicle, once startup claims a turn. Until then only
@@ -133,6 +139,7 @@ interface WakeState {
 	pumping: Set<string>;
 	/** Throttle bookkeeping for the stale-job sweep. */
 	lastSweepAt: number;
+	preparingRespawns?: Set<string>;
 	stopConnectionWatch?: () => void;
 	automaticDeferred: WeakSet<Agent>;
 	/** Chats whose probe-handoff wake failed; suppressed on poll until a foreground run, delivery, or restart. */
@@ -206,6 +213,7 @@ export function noteSteersDurable(chatId: string, persisted: readonly LhMessage[
 }
 
 function removeEntry(chatId: string, entry: QueuedSteer): void {
+	entry.detachAuthority?.();
 	const remaining = (state().queues.get(chatId) ?? []).filter((candidate) => candidate !== entry);
 	if (remaining.length > 0) state().queues.set(chatId, remaining);
 	else state().queues.delete(chatId);
@@ -225,7 +233,10 @@ export function discardChatDeliveries(chatId: string): void {
 	s.queues.delete(chatId);
 	s.userSteers.delete(chatId);
 	s.failedHandoffs.delete(chatId);
-	for (const entry of queue) entry.resolve();
+	for (const entry of queue) {
+		entry.detachAuthority?.();
+		entry.resolve();
+	}
 }
 
 /** Finalize a delivered steer's job bookkeeping — job steers only. */
@@ -235,18 +246,71 @@ function finalizeSteer(steer: SteerMessage): void {
 }
 
 /** Queue one logical delivery per ID, including in-flight wake cargo.
- * Job promises resolve on durable marker acceptance (or session deletion);
- * failed starts stay pending. Non-job probe handoffs keep their existing
- * wake-acceptance/error semantics. Workers never await this promise. */
-export function deliverJobResult(steer: SteerMessage): Promise<void> {
+ * Job promises resolve on durable marker acceptance (or session deletion),
+ * reject on lost authority, and stay pending after failed starts. Non-job
+ * probe handoffs keep their wake-acceptance/error semantics. Workers never
+ * await this promise. */
+export function deliverJobResult(steer: SteerMessage, current?: () => boolean, signal?: AbortSignal): Promise<void> {
 	const chatId = chatIdOf(steer);
+	const saved = chatId ? stores.chatStore.getChat(chatId) : null;
+	if (saved && !isNativeSessionKind(saved.kind) && !retainJobSteer(chatId, steer)) {
+		const abandoned = Promise.reject(new DOMException("Saved session delivery was revoked", "AbortError"));
+		void abandoned.catch(() => undefined); // fire-and-forget callers still own no delivery
+		return abandoned;
+	}
 	if (steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
-	const entry = queueSteer(chatId, steer);
+	const entry = queueSteer(chatId, steer, false, current && { current, signal });
 	void pump(chatId);
 	return entry.promise;
 }
 
-function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedSteer {
+function deliveryCurrent(entry: QueuedSteer, saved: SavedChatRecord | null): boolean {
+	if (!jobIdOf(entry.steer)) return true; // probe-handoff has its own admission
+	const authority = entry.authority;
+	return authority ? !authority.signal?.aborted && authority.current() : !!saved && isNativeSessionKind(saved.kind);
+}
+
+/** A canonical receipt that won the race stays delivered. Otherwise only
+ * the pending obligation goes away; a terminal computation is not edited. */
+function abandonRevokedDelivery(chatId: string, entry: QueuedSteer): void {
+	const jobId = jobIdOf(entry.steer);
+	if (!jobId || !state().queues.get(chatId)?.includes(entry)) return;
+	const record = stores.chatStore.getChat(chatId);
+	if (record && steerDelivered(record.messages, entry.steer.id)) { completeEntry(chatId, entry); return; }
+	const job = stores.jobStore.getJob(jobId);
+	try {
+		if (job?.delivery?.status === "pending" && job.status !== "running") {
+			stores.jobStore.updateJob(jobId, { delivery: undefined, updatedAt: job.updatedAt });
+		}
+	} catch (error) {
+		entry.deferred = true;
+		console.error(`[job ${jobId}] could not clear revoked delivery:`, error);
+		return;
+	}
+	removeEntry(chatId, entry);
+	entry.reject(new DOMException("Saved session delivery was revoked", "AbortError"));
+}
+
+/** Pi may have drained a live marker before its next request is refused.
+ * Do not stream or save that transient copy after the queue abandoned it.
+ * Existing canonical history remains true, regardless of old metadata. */
+export function retainJobSteer(chatId: string, message: AgentMessage): boolean {
+	if (message.role !== "custom" || (message.customType !== "subagent-steer" && message.customType !== "subagent-abort")) return true;
+	const jobId = jobIdOf(message as SteerMessage);
+	if (!jobId || (message as LhMessage).id !== `steer_${jobId}`) return true;
+	const job = stores.jobStore.getJob(jobId);
+	if (!job || job.chatId !== chatId || job.status === "running" || job.delivery) return true;
+	const saved = stores.chatStore.getChat(chatId);
+	return !!saved && steerDelivered(saved.messages, `steer_${jobId}`);
+}
+
+function pruneRevokedDeliveries(chatId: string, saved = stores.chatStore.getChat(chatId)): void {
+	for (const entry of state().queues.get(chatId) ?? []) {
+		if (!deliveryCurrent(entry, saved)) abandonRevokedDelivery(chatId, entry);
+	}
+}
+
+function queueSteer(chatId: string, steer: SteerMessage, first = false, authority?: JobDeliveryAuthority): QueuedSteer {
 	const queue = state().queues.get(chatId) ?? [];
 	const existing = queue.find((entry) => entry.steer.id === steer.id);
 	if (existing) return existing;
@@ -255,10 +319,17 @@ function queueSteer(chatId: string, steer: SteerMessage, first = false): QueuedS
 	const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
 	// Recovery/registration may own an entry with no waiting caller.
 	void promise.catch(() => undefined);
-	const entry: QueuedSteer = { steer, promise, resolve, reject };
+	const entry: QueuedSteer = { steer, promise, resolve, reject, authority };
 	if (first) queue.unshift(entry);
 	else queue.push(entry);
 	state().queues.set(chatId, queue);
+	if (authority?.signal) {
+		const revoke = () => abandonRevokedDelivery(chatId, entry);
+		authority.signal.addEventListener("abort", revoke, { once: true });
+		entry.detachAuthority = () => authority.signal?.removeEventListener("abort", revoke);
+	}
+	const saved = stores.chatStore.getChat(chatId);
+	if (saved && !deliveryCurrent(entry, saved)) abandonRevokedDelivery(chatId, entry);
 	return entry;
 }
 
@@ -276,14 +347,20 @@ export function automaticFollowUpAllowed(chatId: string, agent?: Agent): boolean
 	return connectionBackgroundAllowed(provider);
 }
 
+// The admission check belongs to the exact live agent, not a kind id that
+// might have been unregistered and reinstalled since this turn started.
+const steerSessionChecks = new WeakMap<Agent, () => boolean>();
 function handOffEligible(chatId: string, agent: Agent): void {
+	const saved = stores.chatStore.getChat(chatId);
+	pruneRevokedDeliveries(chatId, saved);
+	if (steerSessionChecks.get(agent)?.() === false) return;
 	const queue = state().queues.get(chatId);
 	// Keep automatic results in their owning registry. Never mix them into a
 	// foreground batch without express account consent. Learner steers below
 	// remain deliverable, including the first poll of an answer run.
 	if (automaticFollowUpAllowed(chatId, agent) && queue && queue.length > 0) {
 		for (const entry of queue) {
-			if (!entry.waking && !entry.deferred && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
+			if (!entry.waking && !entry.deferred && deliveryCurrent(entry, saved) && entry.handedTo !== agent && entry.steer.customType !== "probe-handoff") {
 				agent.steer(entry.steer);
 				entry.handedTo = agent;
 			}
@@ -310,7 +387,8 @@ function handOffEligible(chatId: string, agent: Agent): void {
  *  markers are steered into the run right here. The settle seam cannot
  *  beat the registration: settlement needs a streamed response, which
  *  never happens inside the constructor call. */
-export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>): void {
+export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = true, wakeSteerIds?: ReadonlySet<string>, canSteer?: () => boolean): void {
+	if (canSteer) steerSessionChecks.set(agent, canSteer);
 	state().liveAgents.set(chatId, agent);
 	restorePendingDeliveries(chatId);
 	if (allowDeferred) state().failedHandoffs.delete(chatId);
@@ -337,7 +415,7 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	if (!agent) return "settled";
 	const model = agent.state.model;
 	const session = stores.chatStore.getChat(chatId);
-	if (!model || !session) return "stale";
+	if (!model || !session || steerSessionChecks.get(agent)?.() === false) return "stale";
 	const policy = submissionImagePolicyKey({ model });
 	const { text, id } = input;
 	const images = await prepareSubmissionImages(input.images, { model });
@@ -345,7 +423,7 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
 	if (!currentSession || currentSession.createdAt !== session.createdAt || currentSession.kind !== session.kind) return "stale";
 	const current = state().liveAgents.get(chatId);
 	if (!current) return "settled";
-	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy) return "stale";
+	if (current !== agent || current.state.model !== model || submissionImagePolicyKey({ model }) !== policy || steerSessionChecks.get(agent)?.() === false) return "stale";
 	// No await may separate the identity/policy check from this registry handoff.
 	return steerLiveChat(chatId, newUserSteer(text, id, images)) ? "accepted" : "settled";
 }
@@ -355,7 +433,7 @@ export async function prepareAndSteerChat(chatId: string, input: UserSteerInput)
  * No live agent means the caller may fall back to an ordinary send. */
 export function steerLiveChat(chatId: string, message: LhMessage): boolean {
 	const agent = state().liveAgents.get(chatId);
-	if (!agent) return false;
+	if (!agent || steerSessionChecks.get(agent)?.() === false) return false;
 	const entry: UserSteerEntry = { message };
 	const q = state().userSteers.get(chatId) ?? [];
 	q.push(entry);
@@ -414,6 +492,7 @@ export function restoreUncommittedAutomatic(chatId: string, agent: Agent, automa
  * stranded in a settled agent's queue, so the registry stays the truth and
  * the dead agent's copy is simply abandoned (GC'd with the agent). */
 export function settleSteers(chatId: string, persisted: { id?: string }[], failed = false, settledAgent?: Agent): void {
+	pruneRevokedDeliveries(chatId);
 	const queue = state().queues.get(chatId);
 	if (!queue || queue.length === 0) return;
 	const deliveredIds = new Set(persisted.map((m) => m.id).filter(Boolean));
@@ -422,6 +501,7 @@ export function settleSteers(chatId: string, persisted: { id?: string }[], faile
 		if (deliveredIds.has(entry.steer.id)) {
 			if (entry.steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
 			finalizeSteer(entry.steer);
+			entry.detachAuthority?.();
 			entry.resolve();
 		} else {
 			const handedHere = entry.handedTo !== undefined && (!settledAgent || entry.handedTo === settledAgent);
@@ -453,8 +533,8 @@ export interface AbortOutcome {
  * Completed computation cannot be aborted: its pending result belongs to
  * the session. For unfinished computation, save error "Aborted by learner"
  * and its pending abort notice BEFORE firing synchronous worker callbacks.
- * Then kill the registered worker and queue the deterministic abort marker.
- * Delivery acknowledgement never overwrites the computation outcome.
+ * END always kills the registered worker; its notice needs the original
+ * worker's session authority. Acknowledgement never changes the outcome.
  *
  * The runner writes the usage folded so far in its finally (merge patch),
  * so an aborted job's money record survives the kill.
@@ -468,14 +548,16 @@ export function abortJob(jobId: string): AbortOutcome {
 		return { ok: false, reason: "not_running" };
 	}
 
+	const authority = jobAbortAuthority(jobId);
 	stores.jobStore.updateJob(jobId, {
 		status: "error", error: "Aborted by learner", activity: "aborted",
 		delivery: { kind: "abort", status: "pending" },
 	});
-	fireJobAbort(jobId);
-	void deliverJobResult(buildAbortSteer(job)).catch(() => {
-		/* The saved pending abort notice remains owned by the session. */
-	});
+	// Own the notice before synchronous kill callbacks can restore from disk.
+	// Start its pump only after killing the worker.
+	try { queueSteer(job.chatId, buildAbortSteer(job), false, authority); }
+	finally { fireJobAbort(jobId); }
+	void pump(job.chatId);
 	return { ok: true };
 }
 
@@ -522,6 +604,7 @@ async function pump(chatId: string): Promise<void> {
 				s.queues.delete(chatId);
 				s.failedHandoffs.delete(chatId);
 				for (const entry of queue) {
+					entry.detachAuthority?.();
 					entry.reject(new Error(`chat ${chatId} not found — cannot deliver steer ${entry.steer.id}`));
 				}
 				continue;
@@ -531,7 +614,8 @@ async function pump(chatId: string): Promise<void> {
 			// (an in-run injection persisted, a wake completed, or a duplicate
 			// deliver raced in). Resolve and flip without re-firing anything.
 			noteSteersDurable(chatId, record.messages);
-			const stillPending = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred);
+			pruneRevokedDeliveries(chatId, record);
+			const stillPending = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && deliveryCurrent(entry, record));
 			if (stillPending.length === 0) { parked = true; return; }
 			if (!automaticFollowUpAllowed(chatId, s.liveAgents.get(chatId))) { parked = true; return; }
 
@@ -586,7 +670,8 @@ async function pump(chatId: string): Promise<void> {
 			// A live run may have delivered some markers while the gates were
 			// closed — re-check: only still-missing markers ride the wake.
 			noteSteersDurable(chatId, fresh.messages);
-			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo);
+			pruneRevokedDeliveries(chatId, fresh);
+			const fire = (s.queues.get(chatId) ?? []).filter((entry) => !entry.waking && !entry.deferred && !entry.handedTo && deliveryCurrent(entry, fresh));
 			if (fire.length === 0) return;
 
 			// THE DISMISSAL PAUSE (owner design 2026-10-03, "A2"): the record
@@ -616,7 +701,8 @@ async function pump(chatId: string): Promise<void> {
 			// Fire the wake with cargo still registered. A 409 releases its
 			// vehicle flag and retries after the existing backoff, without
 			// appending another registry entry.
-			const status = await s.turnRunner(chatId, { type: "steers", steers }).catch((err: unknown) => {
+			const canDeliver = fire.some(entry => entry.authority) ? () => fire.every(entry => deliveryCurrent(entry, fresh)) : undefined;
+			const status = await s.turnRunner(chatId, { type: "steers", steers }, canDeliver).catch((err: unknown) => {
 				console.error(`[steer ${steers.map((x) => x.id).join(",")}] wake turn crashed:`, err);
 				return -1;
 			});
@@ -625,6 +711,7 @@ async function pump(chatId: string): Promise<void> {
 			const owned = fire.filter((entry) => s.queues.get(chatId)?.includes(entry));
 			if (status === 403 || status === 409) {
 				for (const entry of owned) { entry.waking = false; entry.wakeAgent = undefined; }
+				if (canDeliver?.() === false) { pruneRevokedDeliveries(chatId); continue; }
 				if (status === 403) { parked = true; return; }
 				await delay(RETRY_BACKOFF_MS[Math.min(attempt++, RETRY_BACKOFF_MS.length - 1)]!);
 				continue;
@@ -716,11 +803,11 @@ function restorePendingDeliveries(chatId: string): void {
 	noteSteersDurable(chatId, record.messages);
 	for (const stored of stores.jobStore.listJobs(chatId)) {
 		const live = isJobLive(stored.id);
-		// Plugin result preparation persists an honest generic fallback before
-		// awaiting the author formatter. Do not deliver that fallback early
-		// while the live formatter still owns preparation; a restart has no
-		// registration and can restore it without replaying author code.
-		if (stored.kind === "plugin" && live && !(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id)) continue;
+		// Do not compete with a live worker creating its queue entry: the
+		// original binding must come from that worker, not a fresh restoration.
+		// Plugin workers may also still be preparing their presentation.
+		if (live && (stored.kind === "plugin" || !isNativeSessionKind(record.kind)) &&
+			!(state().queues.get(chatId) ?? []).some((entry) => jobIdOf(entry.steer) === stored.id)) continue;
 		const job = live ? stored : normalizeLegacyResult(stored);
 		if (job.delivery?.status !== "pending") continue;
 		const steer = job.delivery.kind === "abort" ? buildAbortSteer(job)
@@ -728,7 +815,11 @@ function restorePendingDeliveries(chatId: string): void {
 			: job.result ? buildSubagentSteer(job, job.result as never) : undefined;
 		if (!steer) continue;
 		if (steerDelivered(record.messages, steer.id)) finalizeSteer(steer);
-		else queueSteer(chatId, steer);
+		else {
+			// Reuse an existing entry if present. A disk-only obligation has no
+			// original capture; it can only be restored for a native destination.
+			queueSteer(chatId, steer);
+		}
 	}
 }
 
@@ -787,7 +878,8 @@ export function recoverStaleJobs(): void {
 		for (const chat of stores.chatStore.listChats()) {
 			for (const job of stores.jobStore.listJobs(chat.id)) {
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
-				if (!stores.chatStore.getChat(job.chatId)) continue;
+				const saved = stores.chatStore.getChat(job.chatId);
+				if (!saved) continue;
 				if (isTurnRunning(job.chatId)) continue;
 				const recovered = normalizeLegacyResult(job);
 				if (recovered.delivery?.status === "pending") {
@@ -806,6 +898,10 @@ export function recoverStaleJobs(): void {
 					}
 					// The sub-agent loop itself died with the process: re-spawn.
 					if (!s.respawn) continue;
+					if (!isNativeSessionKind(saved.kind)) {
+						void recoverBoundJob(s, job, saved).catch((err) => console.error(`[job ${job.id}] recovery admission failed:`, err));
+						continue;
+					}
 					stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
 					s.respawn(job.id);
 				}
@@ -814,6 +910,23 @@ export function recoverStaleJobs(): void {
 	} catch (err) {
 		console.error("[jobs] stale-job recovery sweep failed:", err);
 	}
+}
+
+/** Only a fresh, compatible saved session may admit orphaned builtin work.
+ * Do not refresh the capture later in the runner or at a model continuation. */
+async function recoverBoundJob(s: WakeState, job: JobRecord, saved: SavedChatRecord): Promise<void> {
+	const preparing = s.preparingRespawns ??= new Set();
+	if (preparing.has(job.id)) return;
+	preparing.add(job.id);
+	try {
+		const session = await resolveChatSessionKind(saved);
+		const canUseSession = () => sessionKindStillCurrent(session, saved, stores.chatStore.getChat(saved.id));
+		if (session.status !== "plugin" || !canUseSession() || isJobLive(job.id) || isTurnRunning(saved.id)) return;
+		const current = stores.jobStore.getJob(job.id);
+		if (!s.respawn || current?.chatId !== saved.id || current.status !== "running" || current.result || current.delivery) return;
+		stores.jobStore.updateJob(job.id, { activity: "recovering: re-running" });
+		s.respawn(job.id, canUseSession, session.signal);
+	} finally { preparing.delete(job.id); }
 }
 
 /** The handoff has no job record. A restart between the prober's durable

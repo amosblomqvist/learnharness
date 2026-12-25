@@ -68,7 +68,7 @@ test("legacy native READ bytes survive JSON reload and transcript compaction wit
 test("binding thumbnails adds nothing to the projected transcript or a plugin's session snapshot", () => {
 	const messages = [call, result];
 	const transcript = projectView(messages);
-	const source = { sessionId: "read-fixture", kind: "teaching", title: "Synthetic record", messages, transcript,
+	const source = { sessionId: "read-fixture", kind: "teaching", sessionKindId: "teach", title: "Synthetic record", messages, transcript,
 		status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null,
 		queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 	} as const;

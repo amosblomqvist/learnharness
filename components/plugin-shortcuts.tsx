@@ -42,7 +42,7 @@ export function usePluginShortcutPage(pathname: string, read: () => PluginPageAc
 }
 export function pluginShortcutScopeLabel(candidate: PluginShortcutCandidate): string {
 	const scope = candidate.shortcut.scope;
-	return scope === "app" ? "App-wide" : [...(scope.sessions ?? []).map(kind => kind === "teaching" ? "Teaching" : "Practice"), ...(scope.views?.length ? [`Views: ${scope.views.join(", ")}`] : [])].join(" · ");
+	return scope === "app" ? "App-wide" : [...(scope.sessions ?? []).map(kind => kind.charAt(0).toUpperCase() + kind.slice(1)), ...(scope.views?.length ? [`Views: ${scope.views.join(", ")}`] : [])].join(" · ");
 }
 
 /** The registered plugin view holding the keys: the one containing focus, or

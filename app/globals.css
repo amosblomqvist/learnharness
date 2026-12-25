@@ -1174,6 +1174,12 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-electron header.lh-wco-gutter:has(> [data-right-panel-reveal]:not([hidden])) {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
+/* Keep a named plugin kind legible until the title reaches its minimum.
+   The tag retains a full shrink factor so it can then release all remaining
+   overflow without squeezing its icon or the More button. No other bar changes. */
+button[data-plugin-chrome-title]:has(~ [data-session-plugin-kind-label]) {
+	flex-shrink: 10000;
+}
 /* Normally the top-bar contents participate directly in the standard flex
    row. When the companion reveal is shown, give the rest of the chrome a
    bounded horizontal rail so its fixed controls cannot push the reveal

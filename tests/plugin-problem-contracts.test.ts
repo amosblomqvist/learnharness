@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Type } from "typebox";
 import { preparePluginProblemType, createPluginProblemParameters, validatePluginProblemInput, validatePluginProblemSubmission, readPluginProblemSnapshot } from "../src/core/plugin-problems.ts";
 import { validatePluginSchema } from "../src/core/plugin-validation.ts";
+import { pluginProblemTools } from "../src/agent/plugin-problem-tools.ts";
 
 const definition = () => preparePluginProblemType({ id: "code", label: "Coding problem", contractVersion: 1,
   tool: { toolName: "coding_problem", description: "Pose a coding practice problem." },
@@ -19,6 +20,14 @@ test("plugin problems keep native common fields and independently validate their
   const accepted = validatePluginProblemInput(d, { chatId: "chat", input });
   assert.equal(accepted.ok, true);
   if (accepted.ok) { assert.notEqual(accepted.value, input); assert.ok(Object.isFrozen(accepted.value.payload)); }
+});
+
+test("new additive poses still write the exact v1 snapshot encoding", async () => {
+  const [pose] = pluginProblemTools([{ pluginId: "coding", definition: definition(), signal: new AbortController().signal, requireActive() {} }], "chat", { problemActive: false });
+  const result = await pose!.execute("call", input);
+  assert.notEqual(result.isError, true);
+  const encoded = JSON.stringify(result.details).replace(/"problemId":"[^"]+"/, '"problemId":"fixture"');
+  assert.equal(encoded, '{"pluginProblem":{"protocolVersion":1,"problemId":"fixture","pluginId":"coding","typeId":"code","label":"Coding problem","contractVersion":1,"input":{"statement":"Write a function.","mode":"composition","modelSolution":"function f() { return 1; }","payload":{"starter":"function f() {}"}},"problemSchema":{"type":"object","required":["starter"],"properties":{"starter":{"type":"string"}}},"submissionSchema":{"type":"string"},"requiresSubmissionRefinement":false,"requiresProcessing":false}}');
 });
 
 test("problem definitions freeze schemas, validate tool identities and reject async refinements", () => {

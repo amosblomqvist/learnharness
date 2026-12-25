@@ -18,18 +18,33 @@
  * (status error "Aborted by learner" + the abort steer); the runner only unwinds.
  */
 
-interface LhAbortGlobal {
-	__lhJobAborts?: Map<string, AbortController>;
+export interface JobDeliveryAuthority {
+	current: () => boolean;
+	signal?: AbortSignal;
 }
 
-function registry(): Map<string, AbortController> {
+interface JobAbortRegistration {
+	controller: AbortController;
+	deliveryAuthority?: JobDeliveryAuthority;
+}
+
+interface LhAbortGlobal {
+	__lhJobAborts?: Map<string, JobAbortRegistration>;
+}
+
+function registry(): Map<string, JobAbortRegistration> {
 	const g = globalThis as typeof globalThis & LhAbortGlobal;
 	return (g.__lhJobAborts ??= new Map());
 }
 
 /** The runner registers its controller at job start (idempotent overwrite). */
-export function registerJobAbort(jobId: string, controller: AbortController): void {
-	registry().set(jobId, controller);
+export function registerJobAbort(jobId: string, controller: AbortController, current?: () => boolean, signal?: AbortSignal): void {
+	registry().set(jobId, { controller, deliveryAuthority: current && { current, signal } });
+}
+
+/** END is local; only this original worker's capture may authorize its notice. */
+export function jobAbortAuthority(jobId: string): JobDeliveryAuthority | undefined {
+	return registry().get(jobId)?.deliveryAuthority;
 }
 
 /** The runner unregisters in its finally block (job settled or unwound). */
@@ -52,9 +67,9 @@ export function isJobLive(jobId: string): boolean {
  * the job's loop is not executing. The endpoint separately refuses abort
  * for a finished worker, even while its session delivery remains pending. */
 export function fireJobAbort(jobId: string): boolean {
-	const controller = registry().get(jobId);
-	if (!controller) return false;
+	const registration = registry().get(jobId);
+	if (!registration) return false;
 	registry().delete(jobId);
-	controller.abort();
+	registration.controller.abort();
 	return true;
 }

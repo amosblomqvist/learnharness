@@ -23,3 +23,13 @@ export const practiceProblemInputSchema = Type.Object({
 		description: "REQUIRED — the full solution, moves in order, committed BEFORE the learner sees the problem. This IS the reveal — conclude shows it verbatim; never re-author it.",
 	}),
 });
+
+/** A bound pose advertises only the target vocabulary of its own record. */
+export function practiceTargetParameters<T extends { properties: Record<string, unknown> }>(schema: T, description: string | undefined): T {
+	const { target, ...rest } = schema.properties;
+	return {
+		...schema,
+		properties: description === undefined ? rest : { ...schema.properties, target: { ...(target as object), description } },
+		...(description === undefined ? { additionalProperties: false } : {}),
+	};
+}

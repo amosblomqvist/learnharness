@@ -1,6 +1,9 @@
 /** Declarative action shortcuts and deterministic, browser-safe resolution. */
+import type { PluginSessionShape } from "./plugins.ts";
+import { isPluginSessionShape } from "./session-kinds.ts";
+
 export interface PluginShortcutViewScope {
-	readonly sessions?: readonly ("teaching" | "practice")[];
+	readonly sessions?: readonly PluginSessionShape[];
 	/** View IDs always belong to the registering plugin. */
 	readonly views?: readonly string[];
 }
@@ -48,11 +51,11 @@ export function preparePluginShortcut(value: unknown): PluginActionShortcut {
 	if (scope === "app") return Object.freeze({ scope, ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
 	if (!scope || typeof scope !== "object" || Array.isArray(scope)) return invalid();
 	const { sessions, views } = scope as Record<string, unknown>;
-	if (sessions !== undefined && (!Array.isArray(sessions) || sessions.some(kind => kind !== "teaching" && kind !== "practice"))) return invalid();
+	if (sessions !== undefined && (!Array.isArray(sessions) || sessions.some(kind => !isPluginSessionShape(kind)))) return invalid();
 	if (views !== undefined && (!Array.isArray(views) || views.some(id => typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id)))) return invalid();
 	if (!(Array.isArray(sessions) && sessions.length) && !(Array.isArray(views) && views.length)) return invalid();
 	return Object.freeze({ scope: Object.freeze({
-		...(sessions ? { sessions: Object.freeze([...sessions as ("teaching" | "practice")[]]) } : {}),
+		...(sessions ? { sessions: Object.freeze([...sessions as PluginSessionShape[]]) } : {}),
 		...(views ? { views: Object.freeze([...views as string[]]) } : {}),
 	}), ...(defaultBinding !== undefined ? { defaultBinding } : {}) });
 }
@@ -61,7 +64,7 @@ export function pluginShortcutScopesOverlap(a: PluginShortcutCandidate, b: Plugi
 	return x === "app" || y === "app" || !!x.sessions?.some(kind => y.sessions?.includes(kind)) ||
 		a.pluginId === b.pluginId && !!x.views?.some(id => y.views?.includes(id));
 }
-export function pluginShortcutMatches(candidate: PluginShortcutCandidate, context: { surface: "session"; kind: "teaching" | "practice" } | { surface: "plugin-view"; pluginId: string; viewId: string } | { surface: "app" }): boolean {
+export function pluginShortcutMatches(candidate: PluginShortcutCandidate, context: { surface: "session"; kind: PluginSessionShape } | { surface: "plugin-view"; pluginId: string; viewId: string } | { surface: "app" }): boolean {
 	const scope = candidate.shortcut.scope;
 	if (scope === "app") return true;
 	if (context.surface === "session") return !!scope.sessions?.includes(context.kind);

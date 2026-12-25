@@ -32,6 +32,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 - [native-messages](native-messages.md)
 - [phases](phases.md)
 - [plugin-agents](plugin-agents.md)
+- [plugin-practice](plugin-practice.md)
 - [plugin-problems](plugin-problems.md)
 - [plugin-questions](plugin-questions.md)
 - [plugin-shortcuts](plugin-shortcuts.md)
@@ -49,6 +50,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 
 | Type | Module |
 | --- | --- |
+| [ChatKind](contracts-chat.md#chatkind) | `contracts-chat` |
 | [ChatListItem](contracts-chat.md#chatlistitem) | `contracts-chat` |
 | [ChatRecord](contracts-chat.md#chatrecord) | `contracts-chat` |
 | [CoverageEntry](contracts-graph.md#coverageentry) | `contracts-graph` |
@@ -56,6 +58,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [GraphNode](contracts-graph.md#graphnode) | `contracts-graph` |
 | [GraphSnapshot](contracts-graph.md#graphsnapshot) | `contracts-graph` |
 | [JsonValue](plugin-questions.md#jsonvalue) | `plugin-questions` |
+| [LhMessage](native-messages.md#lhmessage) | `native-messages` |
 | [ModelCatalogResponse](contracts-models.md#modelcatalogresponse) | `contracts-models` |
 | [NativePluginProblemDefinition](plugin-problems.md#nativepluginproblemdefinition) | `plugin-problems` |
 | [NotesSource](contracts-graph.md#notessource) | `contracts-graph` |
@@ -92,6 +95,11 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer) | `plugins` |
 | [PluginCodeHighlightRange](plugin-ui.md#plugincodehighlightrange) | `plugin-ui` |
 | [PluginComposerProps](plugin-ui.md#plugincomposerprops) | `plugin-ui` |
+| [PluginConcludeBinding](plugin-problems.md#pluginconcludebinding) | `plugin-problems` |
+| [PluginConcludedProblemData](plugin-problems.md#pluginconcludedproblemdata) | `plugin-problems` |
+| [PluginConcludeInput](plugin-problems.md#pluginconcludeinput) | `plugin-problems` |
+| [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer) | `plugin-problems` |
+| [PluginConcludeTypeDefinition](plugin-problems.md#pluginconcludetypedefinition) | `plugin-problems` |
 | [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops) | `plugin-ui` |
 | [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops) | `plugin-ui` |
 | [PluginConfidenceValue](plugin-ui.md#pluginconfidencevalue) | `plugin-ui` |
@@ -100,8 +108,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginDictationProps](plugin-ui.md#plugindictationprops) | `plugin-ui` |
 | [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops) | `plugin-ui` |
 | [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions) | `plugin-ui` |
+| [PluginExtractNowResult](plugins.md#pluginextractnowresult) | `plugins` |
 | [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops) | `plugin-ui` |
 | [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle) | `plugin-ui` |
+| [PluginFreeSessionKindDefinition](plugins.md#pluginfreesessionkinddefinition) | `plugins` |
 | [PluginFrontendContext](plugins.md#pluginfrontendcontext) | `plugins` |
 | [PluginFrontendModule](plugins.md#pluginfrontendmodule) | `plugins` |
 | [PluginGraphFileData](plugins.md#plugingraphfiledata) | `plugins` |
@@ -113,6 +123,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInfo](plugins.md#plugininfo) | `plugins` |
 | [PluginInputProps](plugin-ui.md#plugininputprops) | `plugin-ui` |
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
+| [PluginKindSummary](plugins.md#pluginkindsummary) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
@@ -129,6 +140,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration) | `plugins` |
 | [PluginPendingInput](plugin-agents.md#pluginpendinginput) | `plugin-agents` |
 | [PluginPopoverProps](plugin-ui.md#pluginpopoverprops) | `plugin-ui` |
+| [PluginPracticeLifecyclePair](plugins.md#pluginpracticelifecyclepair) | `plugins` |
+| [PluginPracticeSessionKindDefinition](plugins.md#pluginpracticesessionkinddefinition) | `plugins` |
+| [PluginPracticeTargetContext](plugins.md#pluginpracticetargetcontext) | `plugins` |
+| [PluginPracticeTargets](plugins.md#pluginpracticetargets) | `plugins` |
 | [PluginProblemEditorHandle](plugin-problems.md#pluginproblemeditorhandle) | `plugin-problems` |
 | [PluginProblemEditorProps](plugin-problems.md#pluginproblemeditorprops) | `plugin-problems` |
 | [PluginProblemInput](plugin-problems.md#pluginprobleminput) | `plugin-problems` |
@@ -143,6 +158,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginProblemSubmissionValidationContext](plugin-problems.md#pluginproblemsubmissionvalidationcontext) | `plugin-problems` |
 | [PluginProblemTypeDefinition](plugin-problems.md#pluginproblemtypedefinition) | `plugin-problems` |
 | [PluginProblemValidationContext](plugin-problems.md#pluginproblemvalidationcontext) | `plugin-problems` |
+| [PluginPromptPart](plugins.md#pluginpromptpart) | `plugins` |
 | [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread) | `plugin-questions` |
 | [PluginQuestionAnswer](plugin-questions.md#pluginquestionanswer) | `plugin-questions` |
 | [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate) | `plugin-questions` |
@@ -160,17 +176,47 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginQuestionOccurrenceMap](plugin-questions.md#pluginquestionoccurrencemap) | `plugin-questions` |
 | [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer) | `plugin-questions` |
 | [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot) | `plugin-questions` |
+| [PluginQuestionTeachPresentation](plugin-questions.md#pluginquestionteachpresentation) | `plugin-questions` |
 | [PluginQuestionTypeDefinition](plugin-questions.md#pluginquestiontypedefinition) | `plugin-questions` |
 | [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext) | `plugin-questions` |
 | [PluginQuestionValidationResult](plugin-questions.md#pluginquestionvalidationresult) | `plugin-questions` |
 | [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant) | `plugin-questions` |
+| [PluginRecordBatch](plugins.md#pluginrecordbatch) | `plugins` |
+| [PluginRecordKindDefinition](plugins.md#pluginrecordkinddefinition) | `plugins` |
+| [PluginRecordKindSummary](plugins.md#pluginrecordkindsummary) | `plugins` |
+| [PluginRecordPracticeConclusion](plugins.md#pluginrecordpracticeconclusion) | `plugins` |
+| [PluginRecords](plugins.md#pluginrecords) | `plugins` |
+| [PluginRecordView](plugins.md#pluginrecordview) | `plugins` |
 | [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow) | `plugins` |
 | [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel) | `plugins` |
+| [PluginSavedProblemSnapshot](plugin-problems.md#pluginsavedproblemsnapshot) | `plugin-problems` |
+| [PluginSavedQuestionAttempt](plugin-questions.md#pluginsavedquestionattempt) | `plugin-questions` |
+| [PluginSavedQuestionSnapshot](plugin-questions.md#pluginsavedquestionsnapshot) | `plugin-questions` |
+| [PluginSelectedProblemEditorProps](plugin-problems.md#pluginselectedproblemeditorprops) | `plugin-problems` |
+| [PluginSelectedProblemInput](plugin-problems.md#pluginselectedprobleminput) | `plugin-problems` |
+| [PluginSelectedProblemMountContext](plugin-problems.md#pluginselectedproblemmountcontext) | `plugin-problems` |
+| [PluginSelectedProblemProcessingContext](plugin-problems.md#pluginselectedproblemprocessingcontext) | `plugin-problems` |
+| [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer) | `plugin-problems` |
+| [PluginSelectedProblemSnapshot](plugin-problems.md#pluginselectedproblemsnapshot) | `plugin-problems` |
+| [PluginSelectedProblemSubmissionValidationContext](plugin-problems.md#pluginselectedproblemsubmissionvalidationcontext) | `plugin-problems` |
+| [PluginSelectedProblemTypeDefinition](plugin-problems.md#pluginselectedproblemtypedefinition) | `plugin-problems` |
+| [PluginSelectedProblemValidationContext](plugin-problems.md#pluginselectedproblemvalidationcontext) | `plugin-problems` |
+| [PluginSelectedQuestionAttempt](plugin-questions.md#pluginselectedquestionattempt) | `plugin-questions` |
+| [PluginSelectedQuestionInput](plugin-questions.md#pluginselectedquestioninput) | `plugin-questions` |
+| [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer) | `plugin-questions` |
+| [PluginSelectedQuestionSnapshot](plugin-questions.md#pluginselectedquestionsnapshot) | `plugin-questions` |
+| [PluginSelectedQuestionTypeDefinition](plugin-questions.md#pluginselectedquestiontypedefinition) | `plugin-questions` |
 | [PluginSelection](plugins.md#pluginselection) | `plugins` |
 | [PluginSelectionAction](plugins.md#pluginselectionaction) | `plugins` |
 | [PluginSelectionSource](plugins.md#pluginselectionsource) | `plugins` |
 | [PluginSelectOption](plugin-ui.md#pluginselectoption) | `plugin-ui` |
 | [PluginSelectProps](plugin-ui.md#pluginselectprops) | `plugin-ui` |
+| [PluginSessionKindDefinition](plugins.md#pluginsessionkinddefinition) | `plugins` |
+| [PluginSessionKindId](contracts-chat.md#pluginsessionkindid) | `contracts-chat` |
+| [PluginSessionKindPrompt](plugins.md#pluginsessionkindprompt) | `plugins` |
+| [PluginSessionKindSummary](plugins.md#pluginsessionkindsummary) | `plugins` |
+| [PluginSessionKindToolDelta](plugins.md#pluginsessionkindtooldelta) | `plugins` |
+| [PluginSessionShape](plugins.md#pluginsessionshape) | `plugins` |
 | [PluginSessionViewContext](plugin-view-context.md#pluginsessionviewcontext) | `plugin-view-context` |
 | [PluginSessionViewInput](plugin-view-context.md#pluginsessionviewinput) | `plugin-view-context` |
 | [PluginSettingsRegistration](plugins.md#pluginsettingsregistration) | `plugins` |
@@ -182,6 +228,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration) | `plugins` |
 | [PluginSliderProps](plugin-ui.md#pluginsliderprops) | `plugin-ui` |
 | [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops) | `plugin-ui` |
+| [PluginStorage](plugins.md#pluginstorage) | `plugins` |
 | [PluginSubmission](plugin-submissions.md#pluginsubmission) | `plugin-submissions` |
 | [PluginSubmissionChannel](plugin-submissions.md#pluginsubmissionchannel) | `plugin-submissions` |
 | [PluginSubmissionContent](plugin-submissions.md#pluginsubmissioncontent) | `plugin-submissions` |
@@ -197,6 +244,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginTaskRecord](plugin-workers.md#plugintaskrecord) | `plugin-workers` |
 | [PluginTaskSnapshot](plugin-workers.md#plugintasksnapshot) | `plugin-workers` |
 | [PluginTaskStatus](plugin-workers.md#plugintaskstatus) | `plugin-workers` |
+| [PluginTeachingSessionKindDefinition](plugins.md#pluginteachingsessionkinddefinition) | `plugins` |
 | [PluginTextareaProps](plugin-ui.md#plugintextareaprops) | `plugin-ui` |
 | [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops) | `plugin-ui` |
 | [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops) | `plugin-ui` |
@@ -227,6 +275,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops) | `plugin-ui` |
 | [PluginWorkerService](plugin-workers.md#pluginworkerservice) | `plugin-workers` |
 | [PluginWorkerStartOptions](plugin-workers.md#pluginworkerstartoptions) | `plugin-workers` |
+| [PluginWriteScope](plugins.md#pluginwritescope) | `plugins` |
 | [Position](contracts-graph.md#position) | `contracts-graph` |
 | [SessionCheckpoint](contracts-graph.md#sessioncheckpoint) | `contracts-graph` |
 
@@ -235,7 +284,6 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 These are reachable through public data, event, inheritance or helper-type relationships. Types not re-exported from the SDK root cannot be imported by name from that root; access them through public types rather than private app imports.
 
 - [CallUsage](contracts-chat.md#callusage) — `contracts-chat`
-- [ChatKind](contracts-chat.md#chatkind) — `contracts-chat`
 - [ChatSettings](contracts-chat.md#chatsettings) — `contracts-chat`
 - [ChatSummary](contracts-chat.md#chatsummary) — `contracts-chat`
 - [ExtractionRunUsage](contracts-chat.md#extractionrunusage) — `contracts-chat`
@@ -262,8 +310,15 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [ServerEvents](events.md#serverevents) — `events`
 - [ServerEventType](events.md#servereventtype) — `events`
 - [LhMarkerMessage](native-messages.md#lhmarkermessage) — `native-messages`
-- [LhMessage](native-messages.md#lhmessage) — `native-messages`
+- [PracticeTargetAnnotation](native-messages.md#practicetargetannotation) — `native-messages`
 - [Phase3](phases.md#phase3) — `phases`
+- [SelectedPracticeCloseAck](plugin-practice.md#selectedpracticecloseack) — `plugin-practice`
+- [SelectedPracticePoseAck](plugin-practice.md#selectedpracticeposeack) — `plugin-practice`
+- [Immutable](plugin-problems.md#immutable) — `plugin-problems`
+- [QuestionAttemptFields](plugin-questions.md#questionattemptfields) — `plugin-questions`
+- [QuestionDefinition](plugin-questions.md#questiondefinition) — `plugin-questions`
+- [QuestionRenderer](plugin-questions.md#questionrenderer) — `plugin-questions`
+- [QuestionSnapshotFields](plugin-questions.md#questionsnapshotfields) — `plugin-questions`
 - [Immutable](plugin-submissions.md#immutable) — `plugin-submissions`
 - [ImmutableJson](plugin-submissions.md#immutablejson) — `plugin-submissions`
 - [ImmutableJsonArray](plugin-submissions.md#immutablejsonarray) — `plugin-submissions`
@@ -275,8 +330,13 @@ These are reachable through public data, event, inheritance or helper-type relat
 - [Immutable](plugin-view-context.md#immutable) — `plugin-view-context`
 - [ImmutableJson](plugin-view-context.md#immutablejson) — `plugin-view-context`
 - [ProblemInput](plugin-view-context.md#probleminput) — `plugin-view-context`
+- [ProblemViewDraft](plugin-view-context.md#problemviewdraft) — `plugin-view-context`
 - [QuestionInput](plugin-view-context.md#questioninput) — `plugin-view-context`
+- [QuestionViewDraft](plugin-view-context.md#questionviewdraft) — `plugin-view-context`
+- [SelectedProblemInput](plugin-view-context.md#selectedprobleminput) — `plugin-view-context`
 - [Target](plugin-view-context.md#target) — `plugin-view-context`
+- [ImmutableRecordJson](plugins.md#immutablerecordjson) — `plugins`
+- [PluginSessionKindDefinitionBase](plugins.md#pluginsessionkinddefinitionbase) — `plugins`
 - [ClientQuestion](question-core.md#clientquestion) — `question-core`
 - [QuestionKind](question-core.md#questionkind) — `question-core`
 - [QuestionMode](question-core.md#questionmode) — `question-core`
@@ -296,4 +356,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **180 public types**, **57 supporting declarations**, **1082 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **228 public types**, **68 supporting declarations**, **1297 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -15,7 +15,7 @@ import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "../compon
 import type { PluginQuestionDraft } from "../components/session-core.ts";
 import type { QuestionRendererRegistration } from "../components/plugin-manager.ts";
 import type { ChatInput } from "../src/core/index.ts";
-import type { PluginQuestionEditorProps, PluginQuestionEditorHandle, PluginQuestionSnapshot, PluginQuestionRenderer } from "../src/core/plugin-questions.ts";
+import type { PluginQuestionEditorProps, PluginQuestionEditorHandle, PluginQuestionSnapshot, PluginSavedQuestionSnapshot, PluginQuestionRenderer } from "../src/core/plugin-questions.ts";
 
 const saved: PluginQuestionSnapshot = { protocolVersion: 1, pluginId: "fixture", typeId: "code", label: "Code", variant: "probe", questionId: "q1", contractVersion: 1, occurrence: { messageId: "a", contentIndex: 0, toolCallId: "call", toolName: "code" }, input: { question: "Public question", payload: { reference: "PRIVATE_REFERENCE" } }, questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: false, requiresAnswerRefinement: false };
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes; }); return { promise, resolve }; };
@@ -49,7 +49,8 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	Socket.all = [];
 	const draft: PluginQuestionDraft = { answer: { status: "empty" }, thinking: "", readingThinking: "" };
 	const uiStore = createPluginUiStore(), activation = new AbortController(), ui = uiStore.createUi({ signal: activation.signal });
-	const state = { snapshot: { ...saved, showThinking: options.thinking ?? false, ...(options.check ? { variant: "teach" as const, input: { ...saved.input, type: "check" as const, nodeId: "node" } } : {}) }, expanded: !options.check, reveal: !!options.check, ready: options.ready ?? true, reconciliation: options.reconciliation ?? "ready" as "ready" | "syncing" | "failed", available: options.available ?? true, mic: false, sent: [] as ChatInput[], dismissed: 0, mounts: 0, disposed: 0, updates: [] as boolean[], speech: [] as string[], fallback: [] as string[] };
+	const snapshot: PluginQuestionSnapshot = { ...saved, showThinking: options.thinking ?? false, ...(options.check ? { variant: "teach" as const, input: { ...saved.input, type: "check" as const, nodeId: "node" } } : {}) };
+	const state = { snapshot: snapshot as PluginSavedQuestionSnapshot, expanded: !options.check, reveal: !!options.check, ready: options.ready ?? true, reconciliation: options.reconciliation ?? "ready" as "ready" | "syncing" | "failed", available: options.available ?? true, mic: false, sent: [] as ChatInput[], dismissed: 0, mounts: 0, disposed: 0, updates: [] as boolean[], speech: [] as string[], fallback: [] as string[] };
 	const mount = deferred<PluginQuestionEditorHandle>(); const delivery = deferred<void>();
 	let editorProps!: PluginQuestionEditorProps;
 	let registration: QuestionRendererRegistration | undefined = options.missing ? undefined : { pluginId: "fixture", renderer: { id: "code", supportedContractVersions: [1], ...(options.question ? { mountQuestion: options.question } : {}), mountAnswerEditor(container, props) {
@@ -101,6 +102,35 @@ test("silent plugin preparation keeps its submit latch and current draft without
 	if (captured?.type === "plugin-question-answer") assert.equal(captured.answer, "newer unsent code");
 	assert.deepEqual(f.draft.answer, { status: "ready", value: "newer unsent code" });
 	assert.equal(f.state.sent.length, 0); assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), false);
+});
+
+test("selected reveal stays closed until opened and never mounts a legacy renderer", async () => {
+	const f = await fixture({ check: true });
+	const legacy = f.registration!;
+	f.state.snapshot = { ...saved, protocolVersion: 3, teachPresentation: "reveal", variant: "teach",
+		input: { question: saved.input.question, payload: saved.input.payload, nodeId: "node" } };
+	await f.render();
+	assert.equal(f.state.mounts, 0);
+	assert.ok(document.querySelector('[data-testid="teach-check-reveal"]'));
+	f.state.reveal = false; f.state.expanded = true;
+	await f.render();
+	assert.equal(f.state.mounts, 0);
+	assert.match(document.body.textContent ?? "", /Question unavailable/);
+	assert.doesNotMatch(document.body.textContent ?? "", /PRIVATE_REFERENCE/);
+	f.state.reveal = true; f.state.expanded = false;
+	f.replaceRegistration({ ...legacy, renderer: { ...legacy.renderer, availability: "selected" } });
+	await f.render();
+	assert.equal(f.state.mounts, 0, "even a matching renderer cannot mount before reveal");
+	f.state.reveal = false; f.state.expanded = true;
+	f.draft.readingThinking = "I noticed this before opening";
+	await f.render();
+	assert.equal(f.state.mounts, 1);
+	assert.equal(f.editorProps.input.nodeId, "node");
+	assert.equal("type" in f.editorProps.input, false);
+	await f.commandSubmit();
+	const sent = f.state.sent[0];
+	assert.equal(sent?.type, "plugin-question-answer");
+	assert.equal(sent?.readingThinking, "I noticed this before opening");
 });
 
 test("missing renderer keeps safe public fallback, thinking drafts and dismiss; no payload or raw errors", async () => {
@@ -632,6 +662,16 @@ test("renderer replacement cancels an old capture rather than delivering it to t
 	f.replaceRegistration({ ...f.registration!, renderer: { ...f.registration!.renderer, mountAnswerEditor(_container, props) { props.onChange({ status: "ready", value: "new" }); return { update() {}, focus() {}, dispose() {}, appendTranscript(text) { replacementSpeech.push(text); } }; } } });
 	await f.render();
 	assert.equal(f.dictation.active, false); assert.deepEqual(replacementSpeech, []); assert.deepEqual(f.state.speech, []); assert.deepEqual(f.state.fallback, []);
+});
+
+test("a plugin question mounts and submits without the donor confidence control", async () => {
+	const f = await fixture();
+	assert.equal("mountConfidence" in f.editorProps, false);
+	assert.equal(document.querySelector('[data-testid="confidence-slider"]'), null);
+	await f.commandSubmit();
+	const sent = f.state.sent.at(-1);
+	assert.equal(sent?.type, "plugin-question-answer");
+	assert.equal(sent && "confidence" in sent, false);
 });
 
 test("failed speech aborts question reveal, retains reading and allows an explicit retry", async () => {
