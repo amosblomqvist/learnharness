@@ -266,7 +266,7 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 		const output = [{ type: "web_search_call", id: "ws_scratch", status: "completed", action: { type: "search", sources: [{ type: "url", url: "https://example.invalid/" }] } }];
 		responseEvents = [{ type: "response.created", response: { id: "resp_scratch" } }, complete(output)];
 		const used: number[] = [];
-		assert.deepEqual(await openAIWebSearch("scratch query", 3, { model: { provider, id: model.id }, onUsage: (step) => used.push(step.input) }), output);
+		assert.deepEqual(await openAIWebSearch("scratch query", 3, undefined, { model: { provider, id: model.id }, onUsage: (step) => used.push(step.input) }), output);
 		assert.deepEqual(used, [10]);
 		assert.equal(requests.length, 1);
 		assert.equal(requests[0]!.url, "https://api.openai.com/v1/responses");
@@ -285,15 +285,15 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 		const used: number[] = [];
 		for (const events of [[{ type: "error", code: "server_error", message: secret }], [{ type: "response.incomplete", response: { status: "incomplete", output: [], incomplete_details: { reason: secret }, usage } }]]) {
 			responseEvents = events;
-			await assert.rejects(openAIWebSearch("q", 3, { model: job, onUsage: (step) => used.push(step.input) }), (error: Error) => !error.message.includes(secret));
+			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: job, onUsage: (step) => used.push(step.input) }), (error: Error) => !error.message.includes(secret));
 		}
 		assert.deepEqual(used.filter(Boolean), [10], "the incomplete response reported its tokens");
 		requests = [];
 		const stopped = new AbortController();
 		stopped.abort();
-		await assert.rejects(openAIWebSearch("q", 3, { model: job, signal: stopped.signal, onUsage: () => assert.fail("a cancelled call bills nothing") }));
+		await assert.rejects(openAIWebSearch("q", 3, stopped.signal, { model: job, onUsage: () => assert.fail("a cancelled call bills nothing") }));
 		for (const other of [{ provider, id: "not-in-any-catalog" }, { provider: "openrouter", id: "openai/gpt-5" }, undefined]) {
-			await assert.rejects(openAIWebSearch("q", 3, { model: other }), /needs a researcher model on an OpenAI API key or ChatGPT connection/);
+			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: other }), /needs a researcher model on an OpenAI API key or ChatGPT connection/);
 		}
 		assert.equal(requests.length, 0);
 	});
@@ -302,7 +302,7 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 test("an OpenAI API-key search cut short at the output limit still returns the pages it had", async () => {
 	const output = [{ type: "web_search_call", id: "ws_scratch", status: "completed", action: { type: "search", sources: [{ type: "url", url: "https://example.invalid/" }] } }];
 	responseEvents = [{ type: "response.incomplete", response: { status: "incomplete", output, incomplete_details: { reason: "max_output_tokens" }, usage } }];
-	assert.deepEqual(await openAIWebSearch("q", 3, { model: { provider: "openai", id: model.id } }), output);
+	assert.deepEqual(await openAIWebSearch("q", 3, undefined, { model: { provider: "openai", id: model.id } }), output);
 });
 
 test("an OpenAI API-key search failure is explained from the HTTP status alone", async () => {
@@ -310,7 +310,7 @@ test("an OpenAI API-key search failure is explained from the HTTP status alone",
 	try {
 		for (const [status, cause] of [[400, "OpenAI rejected the request; the researcher's model may not support web search"], [401, "OpenAI rejected the API key"]] as const) {
 			responseStatus = status;
-			await assert.rejects(openAIWebSearch("q", 3, { model: job }), { message: `OpenAI web search request failed (${status}): ${cause}` });
+			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: job }), { message: `OpenAI web search request failed (${status}): ${cause}` });
 		}
 	} finally { responseStatus = 200; }
 });

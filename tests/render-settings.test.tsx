@@ -232,6 +232,10 @@ describe("AgentSection (thin SSR)", () => {
 			<AgentSection agent={{ search: { engine: "ollama" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
 		);
 		assert.ok(ollama.includes("Ollama"), "an Ollama pin reads by its label");
+		const deepseek = renderToStaticMarkup(
+			<AgentSection agent={{ search: { engine: "deepseek-search" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
+		);
+		assert.ok(deepseek.includes("DeepSeek Search"), "a DeepSeek Search pin reads by its label");
 		const openai = renderToStaticMarkup(
 			<AgentSection agent={{ search: { engine: "openai" } }} models={undefined} graph={undefined} onSectionChange={() => {}} onModelsChange={() => {}} />,
 		);

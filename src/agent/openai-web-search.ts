@@ -1,5 +1,5 @@
 import { normalizeContext, type StreamFunction } from "@earendil-works/pi-ai";
-import type { SearchContext } from "../core/search.ts";
+import type { SearchJob } from "../core/search.ts";
 import { chatGPTModel } from "./chatgpt-bridge.ts";
 import { chatGPTStream } from "./chatgpt-stream.ts";
 import { piModels } from "./models.ts";
@@ -11,7 +11,7 @@ import { workerRequestStream } from "./worker-request-admission.ts";
  *  route, an OpenAI API key or a ChatGPT plan, and never on the other.
  *  Resolves to the response's output items: the search calls and the cited
  *  answer. */
-export async function openAIWebSearch(query: string, count: number, { model: job, signal, onUsage }: SearchContext): Promise<unknown[]> {
+export async function openAIWebSearch(query: string, count: number, signal?: AbortSignal, { model: job, onUsage }: SearchJob = {}): Promise<unknown[]> {
 	const models = piModels();
 	const chatgpt = job?.provider === "chatgpt";
 	const model = chatgpt ? chatGPTModel(job.id) : job?.provider === "openai" ? models.getModel(job.provider, job.id) : undefined;
