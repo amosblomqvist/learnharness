@@ -61,13 +61,10 @@ export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): Sear
 			const data = (await resp.json()) as {
 				results?: Array<{ title?: string; url?: string; content?: string }>;
 			};
-			return (data.results ?? [])
-				.filter((r) => typeof r.url === "string" && r.url)
-				.map((r) => ({
-					title: r.title ?? r.url ?? "",
-					url: r.url ?? "",
-					snippet: (r.content ?? "").replace(/\n/g, " ").slice(0, 500),
-				}));
+			return (data.results ?? []).flatMap((r): SearchHit[] => {
+				if (!r || typeof r !== "object") return [];
+				return searchHit(r.title, r.url, r.content);
+			});
 		},
 	};
 }
@@ -97,13 +94,10 @@ export function braveProvider(apiKey: string, fetchFn: FetchLike = fetch): Searc
 			const data = (await resp.json()) as {
 				web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
 			};
-			return (data.web?.results ?? [])
-				.filter((r) => typeof r.url === "string" && r.url)
-				.map((r) => ({
-					title: r.title ?? r.url ?? "",
-					url: r.url ?? "",
-					snippet: (r.description ?? "").replace(/\n/g, " ").slice(0, 500),
-				}));
+			return (data.web?.results ?? []).flatMap((r): SearchHit[] => {
+				if (!r || typeof r !== "object") return [];
+				return searchHit(r.title, r.url, r.description);
+			});
 		},
 	};
 }
