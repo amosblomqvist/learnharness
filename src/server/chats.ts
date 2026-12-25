@@ -9,6 +9,7 @@ import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
 import { titleFromPrompt } from "../core/contracts.ts";
+import type { JobStore } from "../core/ports.ts";
 import { graphRevision } from "./graph.ts";
 import { stores } from "./stores.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
@@ -78,7 +79,7 @@ export type ChatDeleteOutcome =
  *      the wind-down finds the chat gone at its merge and aborts with
  *      nothing merged.
  */
-export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, { status: 409 }> | null {
+export function runningWorkBlocker(chatId: string, jobs: Pick<JobStore, "listJobs"> = stores.jobStore): Extract<ChatDeleteOutcome, { status: 409 }> | null {
 	if (isTurnRunning(chatId)) {
 		return {
 			ok: false,
@@ -91,7 +92,7 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	// Legacy records kept completed workers running until delivery. A saved
 	// result without a live loop is pending session data, not computing work;
 	// deletion must not depend on a prior recovery poll to recognize it.
-	const runningJobs = stores.jobStore.listJobs(chatId).filter((job) =>
+	const runningJobs = jobs.listJobs(chatId).filter((job) =>
 		job.status === "running" && (!job.result || isJobLive(job.id)));
 	if (runningJobs.length > 0) {
 		return {
@@ -142,10 +143,14 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
  * re-checks synchronously before its own sync block. */
 export async function settleChatsForDeletion(chatIds: readonly string[]):
 	Promise<{ chatId: string; failure: Exclude<ChatDeleteOutcome, { ok: true } | { status: 404 }> } | null> {
-	for (const chatId of chatIds) {
-		const blocker = runningWorkBlocker(chatId);
-		if (blocker) return { chatId, failure: blocker };
-	}
+	const preflight = stores.jobStore.withDeletionJobs(chatIds, (jobs) => {
+		for (const chatId of chatIds) {
+			const blocker = runningWorkBlocker(chatId, jobs);
+			if (blocker) return { chatId, failure: blocker };
+		}
+		return null;
+	});
+	if (preflight) return preflight;
 	const ids = new Set(chatIds);
 	const winding = () => extractionStatuses().find((run) => ids.has(run.chatId))?.chatId;
 	for (const run of extractionStatuses()) if (ids.has(run.chatId)) abortExtraction(run.chatId);
@@ -161,12 +166,12 @@ export async function settleChatsForDeletion(chatIds: readonly string[]):
 
 /** Source deletion has already purged the selected batch's graph traces.
  * Remove the remaining session data with the same gates/cleanup and no await. */
-export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
+export function deleteIdleChatRecord(chatId: string, jobs: Pick<JobStore, "listJobs" | "deleteJobsForChat"> = stores.jobStore): Extract<ChatDeleteOutcome, { ok: false }> | { ok: true } {
 	if (!stores.chatStore.getChat(chatId)) return { ok: false, status: 404, code: "not_found", error: "No such session" };
-	const blocker = runningWorkBlocker(chatId);
+	const blocker = runningWorkBlocker(chatId, jobs);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
-	finishChatRecordDeletion(chatId);
+	finishChatRecordDeletion(chatId, jobs);
 	// ChatStore can swallow unlink failures. Do not tell source deletion to
 	// discard placement/folders while the conversation still exists.
 	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
@@ -181,8 +186,8 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
 }
 
-function finishChatRecordDeletion(chatId: string): number {
-	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
+function finishChatRecordDeletion(chatId: string, jobs: Pick<JobStore, "deleteJobsForChat"> = stores.jobStore): number {
+	const jobsRemoved = jobs.deleteJobsForChat(chatId);
 	if (stores.chatStore.deleteChat(chatId)) {
 		// Retire only our local runtime/cache. The native CLI history belongs
 		// to the user's account and is never deleted with a LearnHarness chat.
