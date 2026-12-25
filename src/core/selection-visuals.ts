@@ -14,6 +14,8 @@ export interface SelectionVisual {
 	chatId: string;
 	messageId: string;
 	selector: TextSelector;
+	/** Exact description of a validated tutor-authored suggestion tag. */
+	suggestion?: string;
 	createdAt: string;
 	status: "running" | "complete" | "error" | "cancelled";
 	open: boolean;

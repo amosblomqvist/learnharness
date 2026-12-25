@@ -20,6 +20,7 @@
 		"lint": "eslint .",
 		"typecheck": "tsc --noEmit",
 		"visuals:setup": "node scripts/setup-visuals.mjs",
+		"visuals:proposal": "node --import tsx scripts/visuals/demo-proposal.mjs",
 		"plugins:setup": "node scripts/setup-plugins.mjs",
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",

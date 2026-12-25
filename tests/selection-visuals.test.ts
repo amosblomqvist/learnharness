@@ -115,3 +115,36 @@ test("artifact routes enforce same-origin actions and serve isolated downloadabl
 	const oversized = await selectionVisualResponse(new Request(url, { method: "POST", headers: { origin: "http://localhost:3000", "x-learnharness-visual": "1" }, body: "x".repeat(48001) }), savedChat.id, "vis_route");
 	assert.equal(oversized.status, 413);
 });
+
+test("suggestion clicks validate canonical tags and reuse completed work", async () => {
+ const description = "Show a circle growing.";
+ const tagged = { ...chat, messages: [{ ...chat.messages[0], content: [{ type: "text", text: `A circle grows.\n\n<visualize>${description}</visualize>` }] }] } as ChatRecord;
+ let modelCalls = 0;
+ const service = createSelectionVisualService({ store: store(), chat: () => tagged, engine: async () => { modelCalls++; return engine; }, generate: async () => output });
+ assert.deepEqual(service.list(chat.id), []); assert.equal(modelCalls, 0);
+ await assert.rejects(service.start(chat.id, { messageId: "msg_test", suggestion: "A forged request" }), /no longer present/);
+ assert.equal(modelCalls, 0);
+ const record = await service.start(chat.id, { messageId: "msg_test", suggestion: description });
+ await service.settled(chat.id, record.id);
+ const again = await service.start(chat.id, { messageId: "msg_test", suggestion: description });
+ assert.equal(again.id, record.id); assert.equal(modelCalls, 1);
+ assert.equal(service.read(chat.id, record.id)?.suggestion, description);
+});
+
+test("video assets support browser seeking with bounded byte ranges", async () => {
+	const { selectionVisualResponse } = await import("../src/server/selection-visuals.ts");
+	const { selectionVisualStore } = await import("../src/store/selection-visuals.ts");
+	const { stores } = await import("../src/server/stores.ts");
+	const savedChat = stores.chatStore.createChat("Video range fixture");
+	selectionVisualStore.write({ version: 1, id: "vis_video", chatId: savedChat.id, ...selection, createdAt: "now", status: "complete", open: true, activity: "Ready", output: { renderer: "manim", format: "mp4", content: Buffer.from("0123456789").toString("base64"), source: "# fixture" } });
+	const get = (range?: string) => selectionVisualResponse(new Request(`http://localhost:3000/api/chats/${savedChat.id}/visualizations/vis_video?asset=render`, { headers: range ? { range } : {} }), savedChat.id, "vis_video");
+	const whole = await get();
+	assert.equal(whole.status, 200); assert.equal(whole.headers.get("accept-ranges"), "bytes"); assert.equal(whole.headers.get("content-length"), "10"); assert.equal(await whole.text(), "0123456789");
+	for (const [range, body, bounds] of [["bytes=2-4", "234", "2-4"], ["bytes=7-", "789", "7-9"], ["bytes=-3", "789", "7-9"], ["bytes=8-100", "89", "8-9"]] as const) {
+		const res = await get(range); assert.equal(res.status, 206); assert.equal(res.headers.get("content-range"), `bytes ${bounds}/10`); assert.equal(res.headers.get("content-length"), String(body.length)); assert.equal(await res.text(), body);
+	}
+	for (const range of ["bytes=10-", "bytes=5-2", "bytes=-0"]) {
+		const res = await get(range); assert.equal(res.status, 416); assert.equal(res.headers.get("content-range"), "bytes */10"); assert.equal(await res.text(), "");
+	}
+	assert.equal((await get("bytes=0-1,4-5")).status, 200);
+});

@@ -1,3 +1,4 @@
+import { visualSuggestions } from "../core/visual-suggestions.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatRecord } from "../core/contracts.ts";
 import { parseVisualSelection, summarizeSelectionVisual, visualIdValid, type SelectionVisual } from "../core/selection-visuals.ts";
@@ -39,18 +40,22 @@ export function createSelectionVisualService(deps: {
 		const previous = retryId ? current(chatId, retryId) : null;
 		if (retryId && !previous) throw new Error("Unknown visualization");
 		if (previous?.status === "complete") throw new Error("This visualization is already complete");
-		const selection = previous ?? parseVisualSelection(input);
+		const raw = input as { messageId?: unknown; suggestion?: unknown } | null;
+		const suggested = previous?.suggestion ?? raw?.suggestion;
+		if (suggested !== undefined && (typeof suggested !== "string" || !suggested.trim() || suggested.length > 800)) throw new Error("Invalid visualization suggestion");
+		const selection = previous ?? (typeof suggested === "string" ? parseVisualSelection({ messageId: raw?.messageId, selector: { text: suggested, start: 0, end: suggested.length, prefix: "", suffix: "" } }) : parseVisualSelection(input));
 		const message = chat.messages.find(m => m.id === selection.messageId && m.role === "assistant");
 		if (!message || message.role !== "assistant" || message.stopReason === "pending") throw new Error("Select settled tutor text in this session");
 		const prose = userFacingTextOf(message.content, failedOutputCallIds(chat.messages)).join("\n\n");
 		if (!prose.trim()) throw new Error("The selected message has no tutor prose");
+		if (typeof suggested === "string" && !visualSuggestions(prose).some(tag => tag.text === suggested)) throw new Error("This suggestion is no longer present in the tutor message");
 		// Deduplicate before and after asynchronous catalog readiness.
-		const same = () => deps.store.list(chatId).find(v => v.messageId === selection.messageId && JSON.stringify(v.selector) === JSON.stringify(selection.selector) && runs.has(key(chatId, v.id)));
+		const same = () => deps.store.list(chatId).find(v => v.messageId === selection.messageId && (suggested !== undefined ? v.suggestion === suggested : v.suggestion === undefined && JSON.stringify(v.selector) === JSON.stringify(selection.selector)) && (runs.has(key(chatId, v.id)) || (suggested !== undefined && v.status === "complete")));
 		const running = same(); if (running) return running;
 		const engine = await deps.engine();
 		if (!deps.chat(chatId)) throw new Error("Session was deleted");
 		const duplicate = same(); if (duplicate) return duplicate;
-		const record: SelectionVisual = { version: 1, id: previous?.id ?? `vis_${randomUUID()}`, chatId, messageId: selection.messageId, selector: selection.selector,
+		const record: SelectionVisual = { version: 1, id: previous?.id ?? `vis_${randomUUID()}`, chatId, messageId: selection.messageId, selector: selection.selector, ...(typeof suggested === "string" ? { suggestion: suggested } : {}),
 			createdAt: previous?.createdAt ?? new Date().toISOString(), status: "running", open: previous?.open ?? true, activity: "Preparing visualization…", model: `${engine.model.provider}:${engine.model.id}`, ...(previous?.usage ? { usage: previous.usage } : {}) };
 		save(record);
 		const controller = new AbortController();
@@ -114,7 +119,27 @@ export async function selectionVisualResponse(request: Request, chat: string, id
 			if (asset === "source") return new Response(output.source, { headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": `attachment; filename="visualization.${output.renderer === "manim" || output.renderer === "matplotlib" ? "py" : output.format}"` } });
 			if (asset !== "render" && asset !== "download") return Response.json({ error: "Unknown asset" }, { status: 400 });
 			const content = output.format === "png" || output.format === "mp4" ? new Uint8Array(Buffer.from(output.content, "base64")) : output.content;
-			return new Response(content, { headers: { ...HEADERS, "Content-Type": MIME[output.format], "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'", ...(asset === "download" ? { "Content-Disposition": `attachment; filename="visualization.${output.format}"` } : {}) } });
+			const headers = new Headers({ ...HEADERS, "Content-Type": MIME[output.format], "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'", ...(asset === "download" ? { "Content-Disposition": `attachment; filename="visualization.${output.format}"` } : {}) });
+			if (output.format === "mp4" && content instanceof Uint8Array) {
+				const size = content.byteLength;
+				headers.set("Accept-Ranges", "bytes");
+				headers.set("Content-Length", String(size));
+				const range = request.headers.get("range");
+				// Ignore unsupported/malformed ranges; support a single byte range for video seeking.
+				const match = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+				if (match && (match[1] || match[2])) {
+					const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]));
+					const end = match[1] && match[2] ? Math.min(size - 1, Number(match[2])) : size - 1;
+					if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= size) {
+						headers.set("Content-Range", `bytes */${size}`); headers.set("Content-Length", "0");
+						return new Response(null, { status: 416, headers });
+					}
+					headers.set("Content-Range", `bytes ${start}-${end}/${size}`);
+					headers.set("Content-Length", String(end - start + 1));
+					return new Response(content.slice(start, end + 1), { status: 206, headers });
+				}
+			}
+			return new Response(content, { headers });
 		}
 		if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405 });
 		if (request.headers.get("x-learnharness-visual") !== "1" || request.headers.get("origin") !== origin) return Response.json({ error: "A same-origin visualization action is required" }, { status: 403 });

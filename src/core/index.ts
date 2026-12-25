@@ -120,3 +120,5 @@ export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
 
 export * from "./selection-visuals.ts";
+
+export * from "./visual-suggestions.ts";

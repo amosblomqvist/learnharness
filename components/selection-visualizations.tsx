@@ -18,7 +18,11 @@ async function post(chat: string, body: unknown, id?: string) {
 
 /** Locate the enclosing block, never split a paragraph, formula, or list item.
  * Portals are isolated from the source projection so saved offsets stay stable. */
-export function visualizationBlock(viewport: HTMLElement, visual: Pick<SelectionVisualSummary, "messageId" | "selector">): Element | null {
+export function visualizationBlock(viewport: HTMLElement, visual: Pick<SelectionVisualSummary, "messageId" | "selector" | "suggestion">): Element | null {
+	if (visual.suggestion !== undefined) {
+		return Array.from(viewport.querySelectorAll<HTMLElement>("[data-visual-suggestion]")).find(node =>
+			node.dataset.visualSuggestion === visual.suggestion && node.closest("[data-source-message-id]")?.getAttribute("data-source-message-id") === visual.messageId) ?? null;
+	}
 	const range = resolveCitationRange(viewport, visual.messageId, visual.selector);
 	if (!range) return null;
 	// Atomic Markdown/formula ranges end in their parent just after the block.
@@ -87,7 +91,7 @@ function AnchoredVisual({ viewport, visual, onAction }: { viewport: HTMLElement;
 		});
 		observer.observe(viewport, { childList: true, subtree: true });
 		return () => { observer.disconnect(); if (frame !== undefined) cancelAnimationFrame(frame); slot.remove(); };
-	}, [viewport, visual.id, visual.messageId, visual.selector.text, visual.selector.start, visual.selector.end, visual.selector.prefix, visual.selector.suffix]);
+	}, [viewport, visual.id, visual.messageId, visual.selector.text, visual.selector.start, visual.selector.end, visual.selector.prefix, visual.selector.suffix, visual.suggestion]);
 	return host ? createPortal(<VisualDisclosure visual={visual} onAction={onAction} />, host) : null;
 }
 
@@ -112,7 +116,7 @@ export function useSelectionVisualizations(chatId: string, viewport: HTMLElement
 	useServerResync(() => void refresh());
 	const running = visuals.some(v => v.status === "running");
 	useEffect(() => { if (!running) return; const timer = setInterval(() => void refresh(), 2000); return () => clearInterval(timer); }, [running, refresh]);
-	const create = useCallback(async (selection: { messageId: string; selector: TextSelector }, retryId?: string) => {
+	const create = useCallback(async (selection: { messageId: string; selector: TextSelector; suggestion?: string }, retryId?: string) => {
 		const epoch = generation.current;
 		const id = retryId ?? `pending_${crypto.randomUUID()}`;
 		const placeholder: SelectionVisualSummary = { version: 1, id, chatId, ...selection, open: true, status: "running", activity: "Preparing visualization…", createdAt: new Date().toISOString() };
@@ -151,5 +155,13 @@ export function useSelectionVisualizations(chatId: string, viewport: HTMLElement
 		onSelect: capture => { void create({ messageId: capture.messageId, selector: { ...capture.selector } }); return true; },
 	}), [settledIds, create]);
 	const content = <>{actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}{viewport && visuals.map(visual => <AnchoredVisual key={visual.id} viewport={viewport} visual={visual} onAction={onAction} />)}</>;
-	return { action, content };
+	const suggest = (messageId: string, description: string) => {
+		const existing = visuals.find(v => v.messageId === messageId && v.suggestion === description);
+		if (existing?.status === "running") return;
+		if (existing?.status === "complete") { onAction(existing, "open", true); return; }
+		void create({ messageId, selector: { text: description, start: 0, end: description.length, prefix: "", suffix: "" }, suggestion: description }, existing?.id);
+	};
+	return { action, content, suggest, settled: (id?: string) => !!id && settledIds.has(id),
+		isBusy: (id: string, description: string) => visuals.some(v => v.messageId === id && v.suggestion === description && v.status === "running") };
+
 }

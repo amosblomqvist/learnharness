@@ -11,6 +11,20 @@ The result appears after the paragraph/block where the selection ends, in an ini
 
 This invokes the application's own renderers, not private ChatGPT or Claude UI tools. Hosted model calls still consume the selected provider's quota. Rendering itself is local. Visualizations are attached artifacts, not new tutor turns; they do not advance the lesson or feed into graph extraction.
 
+## Tutor-suggested visuals
+
+A teacher or practice agent can place a short standalone tag after a passage:
+
+```text
+<visualize>Show how the shear moves the grid while preserving area.</visualize>
+```
+
+The settled tutor message displays a **Visualize** button at that position. Merely displaying the button does not invoke the Vision model, run Python, or create an artifact. Clicking uses the same renderer workflow as the text-selection action. The server checks that the description belongs to a tag in the saved tutor message; forged or stale descriptions are refused. Completed suggestions are reused, and failed or cancelled suggestions can be retried.
+
+The tag must occupy its own line and contain 1–800 characters of plain description. Tags inside code, comments, HTML containers, quoted examples, user text, and tool output do not create buttons. A short instruction tells the tutor to use at most one suggestion per response, only when it clearly improves understanding. This adds no main-agent tool schema. The main transcript retains the tag for saved-history continuity; rendered visuals remain separate artifacts.
+
+See the [feature proposal and reproducible demonstrations](visualization-proposal.md).
+
 ## Optional Python setup
 
 From a source checkout, with Python 3.11+ available:

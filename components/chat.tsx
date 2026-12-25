@@ -1,5 +1,7 @@
 "use client";
 
+import { TutorVisualSuggestions } from "@/components/tutor-visual-suggestions";
+
 import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
@@ -1925,7 +1927,7 @@ export function Chat({
 				return entry(
 					<div id={jumpId ? messageAnchorId(jumpId) : undefined} data-source-message-id={sourceId ?? undefined} className="lh-source-passage" data-transcript-anchor={blank ? "" : undefined}
 						data-transcript-entry-text={blank ? undefined : ""}>
-						{!blank && <MessageResponse streaming={streaming}>{part.text}</MessageResponse>}
+						{!blank && <TutorVisualSuggestions text={part.text!} streaming={streaming} settled={selectionVisuals.settled(sourceId ?? undefined)} messageId={sourceId ?? undefined} onVisualize={selectionVisuals.suggest} isBusy={selectionVisuals.isBusy} />}
 					</div>, blank ? "anchor" : "prose", blank ? undefined : "message",
 				);
 			}

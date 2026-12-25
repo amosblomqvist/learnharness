@@ -31,3 +31,4 @@
 These guides follow the repository source. For a particular installed release, use the documentation at its Git tag and its release notes. Archived plans are historical; unmerged proposals are not documented as available features.
 
 - [Visualizations from selected text](selection-visualizations.md) — inline plots, mathematical animations, and interactive widgets.
+- [Visualization proposal and demos](visualization-proposal.md) — click-to-generate tutor suggestions, screenshots, and original local animations.

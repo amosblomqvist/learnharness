@@ -1,0 +1,74 @@
+{
+  "scriptedProvider": true,
+  "subscriptionCalls": 0,
+  "lessons": [
+    {
+      "id": "derivative",
+      "title": "From secant to tangent",
+      "renderer": "matplotlib"
+    },
+    {
+      "id": "warp",
+      "title": "A grid can bend without changing area",
+      "renderer": "manim"
+    },
+    {
+      "id": "sum",
+      "title": "A triangular sum becomes a rectangle",
+      "renderer": "manim"
+    },
+    {
+      "id": "distributivity",
+      "title": "Distributivity keeps every unit square",
+      "renderer": "manim"
+    },
+    {
+      "id": "matrix",
+      "title": "A determinant measures area scale",
+      "renderer": "manim"
+    }
+  ],
+  "requests": [
+    {
+      "lesson": "derivative",
+      "tool": "render_visual"
+    },
+    {
+      "lesson": "derivative",
+      "tool": "finish_visual"
+    },
+    {
+      "lesson": "warp",
+      "tool": "render_visual"
+    },
+    {
+      "lesson": "warp",
+      "tool": "finish_visual"
+    },
+    {
+      "lesson": "sum",
+      "tool": "render_visual"
+    },
+    {
+      "lesson": "sum",
+      "tool": "finish_visual"
+    },
+    {
+      "lesson": "distributivity",
+      "tool": "render_visual"
+    },
+    {
+      "lesson": "distributivity",
+      "tool": "finish_visual"
+    },
+    {
+      "lesson": "matrix",
+      "tool": "render_visual"
+    },
+    {
+      "lesson": "matrix",
+      "tool": "finish_visual"
+    }
+  ],
+  "browserErrors": []
+}
