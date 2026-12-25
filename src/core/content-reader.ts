@@ -244,11 +244,14 @@ export function outsideTexComments(body: string, transform: (part: string) => st
 /** One extra JSON-string layer, local to a complete standalone fence. The
  * layer-aware idea is from joneskim's PR #67; unlike its historical parser
  * placement this is display-only. Never replace individual code escapes.
- * A valid profile is structural evidence, NOT proof of the author's intent. */
+ * Bare double quotes (not preceded by an odd backslash run) are escaped
+ * before decoding: weak models often encode line breaks but leave program
+ * quotes unescaped. A valid profile is structural evidence, NOT proof of intent. */
 function decodeEscapedCodeFence(raw: string): string | null {
 	if (/[\r\n]/.test(raw)) return null; // mixed physical/encoded layout
+	const layer = raw.replace(/"/g, (quote, offset: number) => escaped(raw, offset) ? quote : '\\"');
 	let decoded: string;
-	try { decoded = JSON.parse(`"${raw}"`) as string; } catch { return null; }
+	try { decoded = JSON.parse(`"${layer}"`) as string; } catch { return null; }
 	const lines = decoded.split(/\r?\n/);
 	if (lines.length < 2) return null;
 	const open = /^[ ]{0,3}(`{3,}|~{3,})/.exec(lines[0]!)?.[1];
