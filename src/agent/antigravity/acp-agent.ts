@@ -452,7 +452,13 @@ export interface AcpFrontendOptions {
 	};
 	/** Side-thread host only: quote the lesson/anchor on first dispatch and
 	 * current working context on each dispatch, without inventing saved turns. */
-	sidePromptContext?: { before?: string; after?: string; freshLesson?: () => Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns"> };
+	sidePromptContext?: {
+		before?: string;
+		after?: string;
+		freshLesson?: () => Pick<AcpHistoryHandoffOptions, "lessonContext" | "lessonTurns">;
+		/** Current segment figures are transient context, never part of the durable resume prefix. */
+		freshImages?: () => Promise<ImageContent[]>;
+	};
 }
 
 type Listener = (event: AgentEvent, signal: AbortSignal) => void | Promise<void>;
@@ -694,7 +700,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				return [...history, ...(legacySideBefore ? [{ type: "text" as const, text: legacySideBefore }] : []), ...cargo, ...(after ? [{ type: "text" as const, text: after }] : [])];
 			};
 			const archive = (start: number) => canonical.slice(start, handoff?.inputStart).filter((_message, index) => !handoff?.omitHistoryIndices?.has(start + index));
-			const replayPrompt = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}): AcpContentBlock[] | undefined => {
+			const replayPrompt = (history: readonly AgentMessage[], input: readonly AgentMessage[], options: AcpHistoryHandoffOptions = {}, extraCargo?: readonly AcpContentBlock[]): AcpContentBlock[] | undefined => {
 				const results = input.filter(message => message.role === "toolResult");
 				const pastCalls = new Set(history.flatMap(message => message.role === "assistant" ? message.content.flatMap(block => block.type === "toolCall" ? [block.id] : []) : []));
 				const batch = handoff?.requiredBatch;
@@ -733,7 +739,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (bounded) throw new LessonReplayRefusal("The required Antigravity handoff context does not fit or its pending input is no longer available. Switch this lesson to another provider to continue.");
 					return;
 				}
-				const blocks = prompt(input, cargo);
+				const blocks = prompt(input, extraCargo?.length ? [...cargo, ...extraCargo] : cargo);
 				if (bounded && promptTextBytes(blocks) > ANTIGRAVITY_MAX_PROMPT_BYTES) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
 				return blocks;
 			};
@@ -770,7 +776,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 				}
 			}
-			const freshBlocks = () => {
+			const freshBlocks = async () => {
 				if (!handoff) {
 					if (resumeRef) { invalidate(); throw new Error("Antigravity saved session does not match this chat or its current context"); }
 					if (opts.pendingExternalInput) throw new Error("Antigravity cannot answer an external input without a synchronized native session");
@@ -789,11 +795,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const contentIndex = owner.content.findIndex(block => block.type === "toolCall" && block.id === answer.toolCallId && block.name === answer.toolName);
 					preparedInput = { message: owner, contentIndex, arguments: opts.preparedExternalInput };
 				}
-				const blocks = replayPrompt(history, currentInput, { compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput });
+				const freshImages = opts.sidePromptContext?.freshImages ? await opts.sidePromptContext.freshImages() : undefined;
+				const blocks = replayPrompt(
+					history,
+					currentInput,
+					{ compactionTail: currentTail, lessonContext: opts.sidePromptContext?.before, ...opts.sidePromptContext?.freshLesson?.(), preparedInput },
+					freshImages,
+				);
 				if (!blocks) throw new Error("The required Antigravity handoff context does not fit or its pending input is no longer available");
 				return blocks;
 			};
-			let blocks = resumeBlocks ?? freshBlocks();
+			let blocks = resumeBlocks ?? await freshBlocks();
 			let mutationStarted = false;
 			const openSession = async (target?: AntigravityResumeReference): Promise<LiveAcpChatSession> => {
 				if (chatId && (await retiringSessions.get(chatId) === false || liveChatSessions.has(chatId))) throw new Error("The previous Antigravity process did not stop; its session cannot be safely resumed");
@@ -888,7 +900,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				// Only a confirmed-retired, pre-prompt resume attempt can fall
 				// back. New process, fresh bearer, at most one prompt dispatch.
 				if (!handoff || !(error instanceof NativeResumeUnavailable) || signal.aborted) throw error;
-				blocks = freshBlocks();
+				blocks = await freshBlocks();
 				live = await openSession();
 			}
 			if (chatId) liveChatSessions.set(chatId, live);
