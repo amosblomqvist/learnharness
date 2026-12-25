@@ -158,46 +158,58 @@ it("the dedicated environment key opts into search without a saved key", async (
 	}
 });
 
-for (const guard of ["Stop", "tool deadline"] as const) {
-	it(`web_search releases a stalled response on ${guard}`, { timeout: 1_000 }, async () => {
-		const { createWebTools } = await import("../src/agent/tools/web.ts");
-		const { toolTimeoutMs } = await import("../src/agent/tool-execute.ts");
-		assert.ok(saveKey("DEEPSEEK_SEARCH_API_KEY", "fake-search-credential").ok);
-		const { web_search } = createWebTools(searchProvider);
-		const secret = "fake-cancellation-reason";
-		const expected = "web_search failed: DeepSeek search API request cancelled or timed out";
-		let calls = 0;
-		let cancelled = false;
-		const reading = Promise.withResolvers<void>();
-		globalThis.fetch = async (_url, init) => {
-			calls++;
-			const signal = init?.signal;
-			assert.ok(signal && !signal.aborted);
-			return new Response(new ReadableStream({
-				pull() { reading.resolve(); },
-				cancel() {
-					assert.ok(signal.aborted);
-					cancelled = true;
-				},
-			}, { highWaterMark: 0 }));
-		};
-		const previousTimeout = toolTimeoutMs.current;
-		try {
-			if (guard === "tool deadline") toolTimeoutMs.current = 50;
-			const stopped = AbortSignal.abort(new Error(secret));
-			assert.equal((await web_search!.execute!("stopped", { query: "example" }, stopped)).details, expected);
-			assert.equal(calls, 0, "an already-stopped search never dispatches");
-			const stop = new AbortController();
-			const result = web_search!.execute!("pending", { query: "example" }, stop.signal);
-			if (guard === "Stop") {
-				await reading.promise;
-				stop.abort(new Error(secret));
+const abortEngines = [
+	{ id: "tavily", label: "Tavily", envVar: "TAVILY_API_KEY", key: "tvly-fake-key-1234567890" },
+	{ id: "brave", label: "Brave", envVar: "BRAVE_API_KEY", key: "brave-fake-key-1234567890" },
+	{ id: "exa", label: "Exa", envVar: "EXA_API_KEY", key: "exa-fake-key-1234567890" },
+	{ id: "firecrawl", label: "Firecrawl", envVar: "FIRECRAWL_API_KEY", key: "fc-fake-key-1234567890" },
+	{ id: "ollama", label: "Ollama", envVar: "OLLAMA_API_KEY", key: "ollama-fake-key-1234567890" },
+	{ id: "deepseek-search", label: "DeepSeek", envVar: "DEEPSEEK_SEARCH_API_KEY", key: "deepseek-fake-key-1234567890" },
+] as const;
+
+for (const { id, label, envVar, key } of abortEngines) {
+	for (const guard of ["Stop", "tool deadline"] as const) {
+		it(`${id}: web_search releases a stalled response on ${guard}`, { timeout: 1_000 }, async () => {
+			const { createWebTools } = await import("../src/agent/tools/web.ts");
+			const { toolTimeoutMs } = await import("../src/agent/tool-execute.ts");
+			assert.ok(saveKey(envVar, key).ok);
+			assert.equal(searchProvider()?.id, id);
+			const { web_search } = createWebTools(searchProvider);
+			const secret = "fake-cancellation-reason";
+			const expected = `web_search failed: ${label} search API request cancelled or timed out`;
+			let calls = 0;
+			let cancelled = false;
+			const reading = Promise.withResolvers<void>();
+			globalThis.fetch = async (_url, init) => {
+				calls++;
+				const signal = init?.signal;
+				assert.ok(signal && !signal.aborted);
+				return new Response(new ReadableStream({
+					pull() { reading.resolve(); },
+					cancel() {
+						assert.ok(signal.aborted);
+						cancelled = true;
+					},
+				}, { highWaterMark: 0 }));
+			};
+			const previousTimeout = toolTimeoutMs.current;
+			try {
+				if (guard === "tool deadline") toolTimeoutMs.current = 50;
+				const stopped = AbortSignal.abort(new Error(secret));
+				assert.equal((await web_search!.execute!("stopped", { query: "example" }, stopped)).details, expected);
+				assert.equal(calls, 0, "an already-stopped search never dispatches");
+				const stop = new AbortController();
+				const result = web_search!.execute!("pending", { query: "example" }, stop.signal);
+				if (guard === "Stop") {
+					await reading.promise;
+					stop.abort(new Error(secret));
+				}
+				assert.equal((await result).details, expected);
+				assert.equal(calls, 1);
+				assert.equal(cancelled, true);
+			} finally {
+				toolTimeoutMs.current = previousTimeout;
 			}
-			assert.equal((await result).details, expected);
-			assert.equal(calls, 1);
-			assert.equal(cancelled, true);
-		} finally {
-			toolTimeoutMs.current = previousTimeout;
-		}
-	});
+		});
+	}
 }

@@ -197,3 +197,53 @@ describe("web_fetch — PDF pointer + source header", () => {
 		}
 	});
 });
+
+for (const guard of ["Stop", "tool deadline"] as const) {
+	it(`web_fetch_pdf releases a stalled download on ${guard}`, { timeout: 1_000 }, async () => {
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		const { toolTimeoutMs } = await import("../src/agent/tool-execute.ts");
+		let cancelled = false;
+		const state: { calls: number; signal?: AbortSignal } = { calls: 0 };
+		const reading = Promise.withResolvers<void>();
+		safeFetchOverride.current = async (_url, init) => {
+			state.calls++;
+			state.signal = init.signal ?? undefined;
+			assert.ok(state.signal && !state.signal.aborted);
+			return new Response(new ReadableStream({
+				pull() { reading.resolve(); },
+				cancel() {
+					assert.ok(state.signal?.aborted);
+					cancelled = true;
+				},
+			}, { highWaterMark: 0 }), { headers: { "content-type": "application/pdf" } });
+		};
+		const previousTimeout = toolTimeoutMs.current;
+		try {
+			const stopped = AbortSignal.abort(new Error("fake-cancellation-reason"));
+			const pre = await tools.web_fetch_pdf!.execute!("stopped", { url: "https://example.com/paper.pdf" }, stopped);
+			assert.match(asText(pre), /web_fetch_pdf failed/);
+			assert.equal(state.calls, 0, "an already-stopped download never dispatches");
+			if (guard === "tool deadline") toolTimeoutMs.current = 50;
+			const stop = new AbortController();
+			const pending = tools.web_fetch_pdf!.execute!(
+				"pending",
+				{ url: "https://example.com/paper.pdf" },
+				guard === "Stop" ? stop.signal : undefined,
+			);
+			if (guard === "Stop") {
+				await reading.promise;
+				stop.abort(new Error("fake-cancellation-reason"));
+			}
+			const out = await pending;
+			assert.match(asText(out), /web_fetch_pdf failed for https:\/\/example\.com\/paper\.pdf/);
+			assert.equal(state.calls, 1);
+			assert.equal(state.signal?.aborted, true);
+			assert.equal(cancelled, true);
+			assert.deepEqual(await fs.readdir(dir), [], "no partial PDF is written");
+		} finally {
+			toolTimeoutMs.current = previousTimeout;
+			safeFetchOverride.current = undefined;
+		}
+	});
+}
