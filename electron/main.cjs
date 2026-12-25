@@ -63,6 +63,7 @@ const DATA_DIR = () => path.join(app.getPath("userData"), "data");
 // it current after live saves. This helper needs no compiled server bundle.
 const { normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("./appearance-chrome.cjs");
 let appearance = normalizeAppearance(null);
+let currentLocale = "en";
 
 function applyChrome(win) {
 	if (win.isDestroyed()) return;
@@ -420,7 +421,7 @@ function createWindow(url, beforeLoad) {
 		openExternalLink(target);
 		return { action: "deny" };
 	});
-	attachContextMenu(win, { Menu });
+	attachContextMenu(win, { Menu, getLocale: () => currentLocale });
 
 	beforeLoad?.(win);
 	void win.loadURL(url);
@@ -657,31 +658,80 @@ function desktopLocale() {
 /** macOS needs an application menu with the Edit roles — without one,
  *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
 function installMenu() {
-	const ru = desktopLocale() === "ru";
+	const ru = currentLocale === "ru";
 	const text = ru ? {
-		check: "Проверить обновления…", edit: "Правка", view: "Вид", actual: "Исходный размер",
-		zoomIn: "Увеличить", zoomOut: "Уменьшить", reload: "Перезагрузить", devTools: "Инструменты разработчика",
+		about: `О программе ${app.name}`,
+		check: "Проверить обновления…",
+		hide: `Скрыть ${app.name}`,
+		hideOthers: "Скрыть остальные",
+		quit: `Выйти из ${app.name}`,
+		edit: "Правка",
+		undo: "Отменить",
+		redo: "Повторить",
+		cut: "Вырезать",
+		copy: "Копировать",
+		paste: "Вставить",
+		selectAll: "Выделить всё",
+		view: "Вид",
+		actual: "Исходный размер",
+		zoomIn: "Увеличить",
+		zoomOut: "Уменьшить",
+		reload: "Перезагрузить",
+		devTools: "Инструменты разработчика",
 		fullscreen: "Полный экран",
+		window: "Окно",
+		minimize: "Свернуть",
+		close: "Закрыть",
 	} : {
-		check: "Check for Updates…", edit: "Edit", view: "View", actual: "Actual Size",
-		zoomIn: "Zoom In", zoomOut: "Zoom Out", reload: "Reload", devTools: "Toggle Developer Tools",
+		about: `About ${app.name}`,
+		check: "Check for Updates…",
+		hide: `Hide ${app.name}`,
+		hideOthers: "Hide Others",
+		quit: `Quit ${app.name}`,
+		edit: "Edit",
+		undo: "Undo",
+		redo: "Redo",
+		cut: "Cut",
+		copy: "Copy",
+		paste: "Paste",
+		selectAll: "Select All",
+		view: "View",
+		actual: "Actual Size",
+		zoomIn: "Zoom In",
+		zoomOut: "Zoom Out",
+		reload: "Reload",
+		devTools: "Toggle Developer Tools",
 		fullscreen: "Toggle Full Screen",
+		window: "Window",
+		minimize: "Minimize",
+		close: "Close",
 	};
 	const template = [
 		{
 			label: app.name,
 			submenu: [
-				{ role: "about" },
+				{ role: "about", ...(ru ? { label: text.about } : {}) },
 				// Manual checks report their result in Settings → General.
 				{ label: text.check, click: () => checkForUpdatesFromMenu() },
 				{ type: "separator" },
-				{ role: "hide" },
-				{ role: "hideOthers" },
+				{ role: "hide", ...(ru ? { label: text.hide } : {}) },
+				{ role: "hideOthers", ...(ru ? { label: text.hideOthers } : {}) },
 				{ type: "separator" },
-				{ role: "quit" },
+				{ role: "quit", ...(ru ? { label: text.quit } : {}) },
 			],
 		},
-		{ label: text.edit, submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+		{
+			label: text.edit,
+			submenu: [
+				{ role: "undo", ...(ru ? { label: text.undo } : {}) },
+				{ role: "redo", ...(ru ? { label: text.redo } : {}) },
+				{ type: "separator" },
+				{ role: "cut", ...(ru ? { label: text.cut } : {}) },
+				{ role: "copy", ...(ru ? { label: text.copy } : {}) },
+				{ role: "paste", ...(ru ? { label: text.paste } : {}) },
+				{ role: "selectAll", ...(ru ? { label: text.selectAll } : {}) },
+			],
+		},
 		{
 			label: text.view,
 			submenu: [
@@ -711,7 +761,14 @@ function installMenu() {
 				{ role: "togglefullscreen", label: text.fullscreen },
 			],
 		},
-		{ role: "windowMenu" },
+		ru ? {
+			role: "windowMenu",
+			label: text.window,
+			submenu: [
+				{ role: "minimize", label: text.minimize },
+				{ role: "close", label: text.close },
+			],
+		} : { role: "windowMenu" },
 	];
 	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -834,6 +891,7 @@ async function main() {
 		if (!(await fs.promises.lstat(folder)).isDirectory() || await shell.openPath(folder)) throw new Error("Could not open the plugins folder.");
 	});
 
+	currentLocale = desktopLocale();
 	installMenu();
 
 	// Auto-update (Wave C): wire the updater before the window so the
@@ -877,6 +935,13 @@ async function main() {
 		appearance = normalizeAppearance(next);
 		nativeTheme.themeSource = themeSourceFor(appearance.mode);
 		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+	});
+	ipcMain.on("lh:locale", (event, next) => {
+		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
+		const resolved = next === "ru" ? "ru" : "en";
+		if (resolved === currentLocale) return;
+		currentLocale = resolved;
+		installMenu();
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {

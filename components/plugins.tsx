@@ -93,6 +93,12 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 	const i18n = useI18n();
 	const i18nRef = useRef(i18n);
 	i18nRef.current = i18n;
+	const localeListenersRef = useRef<Set<(locale: "en" | "ru") => void>>(new Set());
+	useEffect(() => {
+		for (const listener of localeListenersRef.current) {
+			try { listener(i18n.locale); } catch { /* plugin listener errors must not break host */ }
+		}
+	}, [i18n.locale]);
 	useEffect(() => {
 		if (!window.__lhPluginWindow || window.__lhPluginWindow.disposed) {
 			window.__lhPluginWindow = createPluginWindowOwner({
@@ -102,6 +108,10 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 					formatDate: (value, options) => i18nRef.current.formatDate(value, options),
 					formatNumber: (value, options) => i18nRef.current.formatNumber(value, options),
 					plural: (count, forms) => i18nRef.current.plural(count, forms),
+					onChange: (listener) => {
+						localeListenersRef.current.add(listener);
+						return () => { localeListenersRef.current.delete(listener); };
+					},
 				},
 				reservedCodeBlockLanguages: [BUILTIN_MERMAID_LANGUAGE], reservedToolNames: reservedToolRendererNames(),
 				fetch: (...args) => fetch(...args), importModule: importPluginModule,

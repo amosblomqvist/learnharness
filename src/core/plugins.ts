@@ -52,6 +52,8 @@ export interface PluginI18n {
 	formatDate(value: Date | number | string, options?: Intl.DateTimeFormatOptions): string;
 	formatNumber(value: number, options?: Intl.NumberFormatOptions): string;
 	plural(count: number, forms: { one: string; few?: string; many?: string; other: string }): string;
+	/** Subscribe to live interface locale changes. Returns an unsubscribe function. */
+	onChange?: (listener: (locale: "en" | "ru") => void) => () => void;
 }
 export interface PluginInfo {
 	id: string;
