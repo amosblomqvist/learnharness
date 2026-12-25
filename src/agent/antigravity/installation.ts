@@ -4,19 +4,20 @@ import { externalCliEnv } from "../../core/auth-env.ts";
 import { parseAntigravityVersion } from "../../core/antigravity-version.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../../core/contracts/antigravity.ts";
 import { getAntigravityBinary } from "./binary.ts";
+import { trackAntigravityChild } from "./activity.ts";
 
 export type ReadAntigravityVersion = (binary: string) => Promise<string>;
 
 /** No shell, auth-status command, model call, or credential-file inspection. */
 export const readAntigravityVersion: ReadAntigravityVersion = (binary) => new Promise((resolve, reject) => {
-	execFile(binary, ["--version"], {
+	trackAntigravityChild(execFile(binary, ["--version"], {
 		cwd: tmpdir(),
 		env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
 		windowsHide: true,
 		timeout: 5_000,
 		killSignal: "SIGKILL",
 		maxBuffer: 4_096,
-	}, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+	}, (error, stdout) => (error ? reject(error) : resolve(stdout))));
 });
 
 function versionMeetsMinimum({ parts, prerelease }: NonNullable<ReturnType<typeof parseAntigravityVersion>>): boolean {

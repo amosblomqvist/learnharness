@@ -203,7 +203,7 @@ test("metadata discovery refuses offers and preserves scratch cwd on unconfirmed
 
 // A synthetic CLI, never the installed command. Its log proves exactly
 // which protocol operations the discovery path initiated end to end.
-test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("opt-in catalog hydrates the provider once, refreshes explicitly, and removes failed/outdated offers", { skip: process.platform === "win32", timeout: 15_000 }, async t => {
 	const dir = await mkdtemp(join(tmpdir(), "lh-agy-catalog-test-"));
 	const old = { ...process.env };
 	const log = join(dir, "rpc.log");
@@ -330,7 +330,25 @@ worker.stdout.once('data', () => rl.createInterface({input:process.stdin}).on('l
 		assert.equal((await refreshAntigravityCatalog({ force: true })).modelCount, 3);
 		assert.equal((await readFile(log, "utf8")).match(/session\/close/g)?.length, closes, "unadvertised close must not be called");
 		assert.equal(antigravityAvailable(), true);
-		settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+		const { reserveAntigravityUsage } = await import("../src/agent/antigravity/activity.ts");
+		const hold = reserveAntigravityUsage();
+		assert.ok(hold);
+		try {
+			const check = () => antigravityInstallationResponse(statusRequest({ "x-learnharness-antigravity": "1" })).then(r => r.json());
+			const cached = await refreshAntigravityCatalog();
+			const deadline = new AbortController();
+			const timeout = AbortSignal.timeout;
+			const timer = t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 10_000 ? deadline.signal : timeout(ms));
+			const busy = check();
+			deadline.abort();
+			assert.deepEqual(await busy, { ...cached, catalogError: "Antigravity is still finishing a usage check. Try again when it is idle." });
+			timer.mock.restore();
+
+			const pending = check();
+			settingsStore.writeSettings({ version: 1, antigravity: { enabled: false } });
+			await refreshConnectionCatalog("antigravity"); // invalidates and aborts the pending check
+			assert.deepEqual(await pending, { minimumVersion: first.minimumVersion, version: null, state: "version-unchecked" });
+		} finally { hold.release(); }
 		assert.equal(antigravityAvailable(), false);
 		assert.equal(antigravityRuntimeAllowed(), false, "cached metadata cannot re-enable a revoked opt-in");
 		assert.equal((await antigravityInstallationResponse(statusRequest({ "x-learnharness-antigravity": "1" }))).status, 403);

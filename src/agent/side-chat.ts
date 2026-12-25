@@ -186,7 +186,7 @@ export async function streamSideAnswer(opts: {
 				prepareRequest: async request => { opts.signal?.throwIfAborted(); await opts.nativeThread?.prepare(); capture?.begin(request.model, request.context, request.thinkingLevel); },
 				...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 				finishTurn: () => ({ action: "end" }),
-			}, { ...opts.nativeThread?.options, runAcp: opts.runAcp, onUsage: value => { usage = value; },
+			}, { ...opts.nativeThread?.options, runAcp: opts.runAcp, interruptUsageCheck: !!opts.nativeThread, onUsage: value => { usage = value; },
 				normalizeAssistant: opts.nativeThread && (message => {
 					if (message.stopReason !== "stop") return message;
 					nativeAnswerAt = new Date().toISOString();
