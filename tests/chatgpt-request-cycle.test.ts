@@ -26,6 +26,7 @@ const model = piModels().getModel("openai", "gpt-5") as Model<"openai-responses"
 let epoch = 1, revision = 1, background = true;
 let cut: "lease" | "payload" | "full" | "afterFetch" | "none" = "none";
 let leases: boolean[] = [], fetches = 0, toolFirst = false;
+let holdLease: ((release: () => void) => void) | undefined;
 const status = () => ({ available: true, pending: false, allowBackgroundUse: background, activeId: "scratch", accounts: [{ id: "scratch", registration: "oaiapp_scratch", email: "dummy@example.invalid", connected: true, planEnabled: true, background: !background }], error: null });
 const ipc = (m: unknown) => (process.emit as (name: string, m: unknown) => boolean)("message", m);
 function revoke(full = false) {
@@ -42,7 +43,10 @@ before(() => {
    if (m.background && (cut === "lease" || cut === "full")) { const full = cut === "full"; cut = "none"; revoke(full); }
   }
   const value = { epoch, authorityRevision: epoch, revision, ...(m.op === "lease" ? { accountId: "scratch", accessToken: "dummy-oauth-native" } : { status: status(), accountId: "scratch", models: [{ id: model.id, name: "Scratch" }] }) };
-  queueMicrotask(() => ipc({ channel: "lh:chatgpt", id: m.id, op: m.op, ok: true, value })); callback?.(); return true;
+  const reply = () => queueMicrotask(() => ipc({ channel: "lh:chatgpt", id: m.id, op: m.op, ok: true, value }));
+  if (m.op === "lease" && holdLease) { const hook = holdLease; holdLease = undefined; hook(reply); }
+  else reply();
+  callback?.(); return true;
  } });
  globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
@@ -222,6 +226,51 @@ for (const admission of ["accepted", "denied"] as const) test(`handler publishes
  assert.deepEqual(saved.messages.slice(0, original.length), original); assert.deepEqual(saved.sideChats, threads);
  assert.equal(saved.messages.filter((m) => m.role === "custom" && m.customType === "side-question").length, admission === "denied" ? 0 : 2);
  assert.equal(sideConversationEntries(saved).length, admission === "denied" ? 2 : 0, "unadmitted references must stay deliverable");
+});
+
+test("TURN-1: aborting staged automatic ChatGPT turn during hung IPC lease returns 403 and persists neither steer nor synthetic error", { timeout: 5000 }, async () => {
+ epoch++; revision++; background = true; cut = "none"; leases = []; fetches = 0; toolFirst = false;
+ await refreshChatGPTModels([model]);
+ const { chatStore } = await import("../src/store/chats.ts");
+ const { handleChatInput } = await import("../src/server/chat-handler.ts");
+ const { runningTurn } = await import("../src/server/turn-runs.ts");
+ const chat = chatStore.createChat("TURN-1 hung lease abort");
+ chatStore.saveSettings(chat.id, { model: { provider: "chatgpt", id: model.id } });
+ const original = [newUserMessage("Initial learner")];
+ chatStore.saveMessages(chat.id, original);
+ const auto = automatic("handler-auto-hung-lease");
+
+ let releaseLease!: () => void;
+ const leasePending = new Promise<void>((resolve) => {
+  holdLease = (release) => { releaseLease = release; resolve(); };
+ });
+
+ const responsePromise = handleChatInput(
+  chat.id,
+  { type: "steers", steers: [auto] } as Parameters<typeof handleChatInput>[1],
+  (opts) => createTeacherAgent(undefined, { ...opts, tools: {} }),
+ );
+
+ await leasePending;
+ const turn = runningTurn(chat.id);
+ assert.ok(turn, "turn handle should be registered while IPC lease is pending");
+ const wirePromise = new Response(turn.subscribe()).text();
+
+ // Abort while chatGPTLease is still suspended: WatchdogStream settles BEFORE noDispatch() can run.
+ turn.abort();
+
+ const [response, wire] = await Promise.all([responsePromise, wirePromise]);
+ assert.equal(response.status, 403);
+ assert.equal(fetches, 0);
+ assert.deepEqual(leases, [true]);
+ assert.equal(wire.includes(`"id":"${auto.id}"`), false, "unadmitted staged steer must not appear on wire");
+ const saved = chatStore.getChat(chat.id)!;
+ assert.deepEqual(saved.messages, original, "unadmitted staged steer and synthetic abort must not persist to disk");
+
+ // Late IPC lease completion after settlement must not mutate persisted state.
+ releaseLease();
+ await new Promise((resolve) => setImmediate(resolve));
+ assert.deepEqual(chatStore.getChat(chat.id)!.messages, original);
 });
 
 test("full native record reconstruction preserves original causes and reports genuine ambiguity", () => {

@@ -281,10 +281,10 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 				spec.beforeCycle?.();
 				await agent.continue();
 				if (!requestCycle) break;
-				const denied = requestCycle.deniedBeforeDispatch;
+				const committed = requestCycle.committed;
 				const locallyRejected = requestCycle.locallyRejected;
 				const outcome = requestCycle.finishNativeCycle(agent.state.messages);
-				if (denied || locallyRejected) agent.state.messages = outcome.messages;
+				if (!committed || locallyRejected) agent.state.messages = outcome.messages;
 				if (outcome.action !== "resumeForeground") {
 					handle({ type: "agent_end", messages: [...agent.state.messages] });
 					break;
@@ -298,6 +298,11 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			if (settled) {
 				console.error("[turn] error after settlement:", err);
 				return;
+			}
+			if (requestCycle && !requestCycle.committed) {
+				requestCycle.abort();
+				const outcome = requestCycle.finishNativeCycle(agent.state.messages);
+				agent.state.messages = outcome.messages;
 			}
 			console.error("[turn] agent loop failed:", err);
 			reportedErrorText = onError?.(err) ?? "An error occurred.";

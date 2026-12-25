@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { once } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { getEventListeners, once } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { afterEach, beforeEach, type TestContext } from "node:test";
 
-import { Agent } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentEvent, type AgentMessage } from "@earendil-works/pi-agent-core";
+import { Type } from "typebox";
 import {
 	createFauxCore,
 	createProvider,
@@ -45,7 +46,9 @@ import {
 	configureWorkerRequestAdmission,
 	createWorkerRequestScope,
 } from "../src/agent/worker-request-admission.ts";
-import { usageWasAdmitted } from "../src/agent/subscription-request-cycle.ts";
+import { SubscriptionRequestCycle, usageWasAdmitted } from "../src/agent/subscription-request-cycle.ts";
+import { createTeacherAgent } from "../src/agent/teacher-agent.ts";
+import { runPiTurn } from "../src/server/pi/ui-stream.ts";
 import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
 import { createClaudeCodeStreamFunction, type RunClaude } from "../src/agent/claude-code/stream.ts";
 import { retryDrops } from "../src/core/input-events.ts";
@@ -1461,5 +1464,496 @@ test("rejected source.result() finalizes cleanly via finalizeFailure with zero u
 		}
 	} finally {
 		process.off("unhandledRejection", onUnhandled);
+	}
+});
+
+// ---------------------------------------------------------------------------
+// TURN-1: Pre-dispatch WatchdogStream abort/timeout racing ahead of noDispatch()
+// ---------------------------------------------------------------------------
+
+for (const trigger of ["stall-timeout", "caller-abort"] as const) {
+	for (const mode of ["staged-auto", "inrun-mixed"] as const) {
+		test(`TURN-1: pre-dispatch WatchdogStream ${trigger} before noDispatch() strips/restores automatic steers and clears held events (${mode})`, { timeout: 5000 }, async () => {
+			const clock = new FakeClock();
+			const seed = newUserMessage("Initial learner");
+			const auto = {
+				id: "auto-turn1",
+				role: "custom" as const,
+				customType: "subagent-steer" as const,
+				content: "Automatic background steer",
+				details: { jobId: "job-turn1" },
+				display: true,
+				timestamp: 2,
+			};
+			const learner = { ...newUserMessage("Late learner message"), id: "learner-turn1" };
+			const staged = mode === "staged-auto";
+			const initialMessages = staged ? [seed, auto] : [seed];
+			const purpose = { background: staged };
+			const scope = { accountId: "acct-1", epoch: 1, authorityRevision: 1, selectedModelId: MODEL.id };
+
+			let restored = 0;
+			let committedStaged = 0;
+			let usageCount = 0;
+			let finalMessages: AgentMessage[] = [];
+			let leaseStarted!: () => void;
+			const leaseReached = new Promise<void>((resolve) => { leaseStarted = resolve; });
+			let releaseHungLease!: () => void;
+			const hungLease = new Promise<void>((resolve) => { releaseHungLease = resolve; });
+
+			const cycle = new SubscriptionRequestCycle({
+				initialMessages,
+				staged: staged ? [auto] : undefined,
+				foregroundOwed: !staged,
+				purpose,
+				scopeCurrent: () => true,
+				commitStaged: () => { committedStaged++; },
+				restoreAutomatic: (automaticIds, retainedIds) => {
+					restored++;
+					assert.ok(automaticIds.has(auto.id), "unadmitted automatic steer must be restored");
+					assert.ok(!retainedIds.has(auto.id), "unadmitted automatic steer must not be retained");
+					agent.clearSteeringQueue();
+				},
+			});
+
+			// Simulates chatGPTStream/nativeSubscriptionStream awaiting a hung IPC lease
+			// before calling beforeDispatch() or noDispatch().
+			const watched = streamWatchdog((_model, _context, options) => {
+				const out = new AssistantMessageEventStream();
+				void (async () => {
+					cycle.captured(scope);
+					leaseStarted();
+					await hungLease;
+					// Late teardown after WatchdogStream has already settled must not commit or crash.
+					if (options?.signal?.aborted) {
+						cycle.noDispatch("all");
+					}
+					out.end();
+				})();
+				return out;
+			}, {
+				firstEventTimeoutMs: 1000,
+				idleEventTimeoutMs: 500,
+				setTimeoutFn: clock.setTimeoutFn,
+				clearTimeoutFn: clock.clearTimeoutFn,
+			});
+
+			const agent = createTeacherAgent(undefined, {
+				engine: { model: MODEL, streamFn: watched },
+				messages: initialMessages,
+				chatId: "turn1-regression",
+				tools: {},
+				callPurpose: purpose,
+				requestCycle: cycle,
+				onUsage: () => { usageCount++; },
+			});
+			if (!staged) {
+				agent.steer(auto);
+				agent.steer(learner);
+			}
+
+			let settleDone!: () => void;
+			const finished = new Promise<void>((resolve) => { settleDone = resolve; });
+			const handle = runPiTurn({
+				agent,
+				requestCycle: cycle,
+				onFinish: (messages) => {
+					finalMessages = messages;
+					settleDone();
+				},
+			});
+			const wirePromise = new Response(handle.subscribe()).text();
+
+			await leaseReached;
+			assert.equal(cycle.committed, false);
+			assert.equal(cycle.deniedBeforeDispatch, false);
+
+			if (trigger === "stall-timeout") {
+				clock.advance(1000);
+			} else {
+				handle.abort();
+			}
+
+			await finished;
+			const wire = await wirePromise;
+			const wireEvents = wire
+				.split("\n\n")
+				.filter((line) => line.startsWith("data: {"))
+				.map((line) => JSON.parse(line.slice(6)) as AgentEvent);
+
+			// Watchdog settled before provider ever called noDispatch()
+			assert.equal(cycle.deniedBeforeDispatch, false, "race reproduced: noDispatch had not run before settle");
+			assert.equal(cycle.committed, false);
+			assert.equal(cycle.dispatched, false);
+			assert.equal(await cycle.admission, false, "uncommitted pre-dispatch failure must resolve admission false");
+			assert.equal(committedStaged, 0, "staged automatic prefix must never commit");
+			assert.equal(restored, 1, "restoreAutomatic must run once even without noDispatch()");
+			assert.equal(usageCount, 0, "no phantom usage may be recorded");
+			assert.equal(finalMessages.some((m) => (m as { id?: string }).id === auto.id), false, "unadmitted automatic steer must not leak to onFinish");
+			assert.equal(finalMessages.some((m) => m.role === "assistant"), false, "uncommitted synthetic error/abort must not leak to onFinish");
+			if (!staged) {
+				assert.equal(finalMessages.filter((m) => (m as { id?: string }).id === learner.id).length, 1, "learner steer must remain retained");
+			}
+			assert.equal(wire.includes(`"id":"${auto.id}"`), false, "unadmitted automatic steer must not appear on wire");
+			assert.equal(wireEvents.filter((e) => e.type === "agent_start").length, 1);
+			assert.equal(wireEvents.filter((e) => e.type === "agent_end").length, 1);
+			assert.throws(() => cycle.beforeDispatch(scope), /Subscription admission cancelled/, "settled cycle must refuse late beforeDispatch");
+
+			releaseHungLease();
+			await tick();
+			assert.equal(clock.activeCount, 0);
+		});
+	}
+}
+
+test("TURN-1: multi-step tool turn preserves committed step 1 while stripping/restoring uncommitted step 2 automatic steer on WatchdogStream stall", { timeout: 5000 }, async () => {
+	const clock = new FakeClock();
+	const seed = newUserMessage("Run tool");
+	const auto = {
+		id: "auto-step2",
+		role: "custom" as const,
+		customType: "subagent-steer" as const,
+		content: "Late step-2 automatic steer",
+		details: { jobId: "job-step2" },
+		display: true,
+		timestamp: 2,
+	};
+	const purpose = { background: false };
+	const scope = { accountId: "acct-1", epoch: 1, authorityRevision: 1, selectedModelId: MODEL.id };
+
+	let step = 0;
+	let restored = 0;
+	let usageCount = 0;
+	let finalMessages: AgentMessage[] = [];
+	let step2Started!: () => void;
+	const step2Reached = new Promise<void>((resolve) => { step2Started = resolve; });
+
+	const cycle = new SubscriptionRequestCycle({
+		initialMessages: [seed],
+		foregroundOwed: true,
+		purpose,
+		scopeCurrent: () => true,
+		restoreAutomatic: (automaticIds, retainedIds) => {
+			restored++;
+			assert.ok(automaticIds.has(auto.id));
+			assert.ok(!retainedIds.has(auto.id));
+			agent.clearSteeringQueue();
+		},
+	});
+
+	const watched = streamWatchdog(() => {
+		step++;
+		const out = new AssistantMessageEventStream();
+		if (step === 1) {
+			cycle.captured(scope);
+			cycle.beforeDispatch(scope);
+			const toolMsg = makeMessage({
+				stopReason: "toolUse",
+				content: [{ type: "toolCall", id: "call_step1", name: "ping", arguments: {} }],
+			});
+			queueMicrotask(() => {
+				out.push({ type: "start", partial: toolMsg });
+				out.push({ type: "done", reason: "toolUse", message: toolMsg });
+				out.end();
+			});
+			return out;
+		}
+		// Step 2: hang pre-dispatch without calling beforeDispatch() or noDispatch()
+		cycle.captured(scope);
+		step2Started();
+		return out;
+	}, {
+		firstEventTimeoutMs: 1000,
+		idleEventTimeoutMs: 500,
+		setTimeoutFn: clock.setTimeoutFn,
+		clearTimeoutFn: clock.clearTimeoutFn,
+	});
+
+	const agent = createTeacherAgent(undefined, {
+		engine: { model: MODEL, streamFn: watched },
+		messages: [seed],
+		chatId: "turn1-step2",
+		tools: {
+			ping: {
+				name: "ping",
+				label: "ping",
+				description: "test tool",
+				parameters: Type.Object({}),
+				execute: async () => {
+					agent.steer(auto);
+					return { content: [{ type: "text" as const, text: "pong" }], details: {} };
+				},
+			},
+		},
+		callPurpose: purpose,
+		requestCycle: cycle,
+		onUsage: () => { usageCount++; },
+	});
+
+	let settleDone!: () => void;
+	const finished = new Promise<void>((resolve) => { settleDone = resolve; });
+	const handle = runPiTurn({
+		agent,
+		requestCycle: cycle,
+		onFinish: (messages) => {
+			finalMessages = messages;
+			settleDone();
+		},
+	});
+	const wirePromise = new Response(handle.subscribe()).text();
+
+	await step2Reached;
+	assert.equal(cycle.committed, false, "step 2 is not committed");
+	assert.equal(cycle.dispatched, true, "step 1 was committed");
+	clock.advance(1000);
+
+	await finished;
+	const wire = await wirePromise;
+	assert.equal(await cycle.admission, true, "step 1 admission stays true");
+	assert.equal(restored, 1, "step 2 automatic steer restored");
+	assert.equal(usageCount, 1, "only committed step 1 recorded usage");
+	assert.equal(finalMessages.filter((m) => m.role === "assistant").length, 1, "committed step 1 assistant retained, uncommitted step 2 error stripped");
+	assert.equal(finalMessages.filter((m) => m.role === "toolResult").length, 1, "completed step 1 toolResult retained");
+	assert.equal(finalMessages.some((m) => (m as { id?: string }).id === auto.id), false, "step 2 automatic steer stripped");
+	assert.equal(wire.includes(`"id":"${auto.id}"`), false, "step 2 automatic steer never leaked to wire");
+	assert.equal(clock.activeCount, 0);
+});
+
+// ---------------------------------------------------------------------------
+// PROV-4: Interactive Claude Code abort propagation & zero listener leaks
+// ---------------------------------------------------------------------------
+
+async function waitForRemoval(targetPath: string, timeoutMs = 3000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (existsSync(targetPath)) {
+		if (Date.now() >= deadline) break;
+		await new Promise((resolve) => setTimeout(resolve, 25));
+	}
+}
+
+test("PROV-4: interactive WatchdogStream Claude Code abort during tool execution kills parked child and deletes temp dirs immediately", { timeout: 10_000 }, async (t) => {
+	const clock = new FakeClock();
+	const heldRead = { id: "toolu_prov4_abort", name: "read", arguments: { path: "notes.md" } };
+	const toolUseLines = [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: heldRead.id, name: "mcp__learnharness__read", input: {} } }),
+		streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(heldRead.arguments) } }),
+		streamEvent({ type: "content_block_stop", index: 0 }),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+	];
+
+	const { runClaude: baseRunClaude, children } = createFakeClaudeRun(t, [...toolUseLines, callTool(heldRead), HOLD]);
+	const turnDirs: Array<{ cwd: string; privateDir: string }> = [];
+	const runClaude: RunClaude = (args, options) => {
+		const mcpIdx = args.indexOf("--mcp-config");
+		assert.ok(mcpIdx >= 0 && args[mcpIdx + 1]);
+		turnDirs.push({ cwd: options.cwd, privateDir: dirname(args[mcpIdx + 1]!) });
+		return baseRunClaude(args, options);
+	};
+
+	// Interactive path: streamWatchdog directly wraps Claude Code WITHOUT WorkerRequestStream.
+	const watchedClaude = streamWatchdog(createClaudeCodeStreamFunction(runClaude), {
+		firstEventTimeoutMs: 1000,
+		idleEventTimeoutMs: 500,
+		setTimeoutFn: clock.setTimeoutFn,
+		clearTimeoutFn: clock.clearTimeoutFn,
+	});
+
+	const controller = new AbortController();
+	const turn1 = watchedClaude(
+		claudeModel(),
+		normalizeContext({ messages: [HI], tools: [READ_TOOL] }),
+		{ sessionId: `${SESSION_ID}-prov4-abort`, signal: controller.signal },
+	);
+	const events = await collect(turn1);
+	const turn1Msg = await turn1.result();
+
+	assert.equal(turn1Msg.stopReason, "toolUse");
+	assert.equal(events.at(-1)?.type, "done");
+	assert.equal(clock.activeCount, 0, "watchdog timer cleared after toolUse");
+	assert.equal(children.length, 1);
+	assert.equal(children[0]!.signalCode, null, "child parked waiting for tool result");
+	assert.equal(turnDirs.length, 1);
+	assert.equal(existsSync(turnDirs[0]!.cwd), true, "cwd temp dir exists while parked");
+	assert.equal(existsSync(turnDirs[0]!.privateDir), true, "private temp dir exists while parked");
+	assert.equal(getEventListeners(controller.signal, "abort").length, 1, "exactly one handoff abort listener on callerSignal");
+
+	// Tool wait exceeding watchdog timeout must NOT kill parked child
+	clock.advance(5000);
+	assert.equal(children[0]!.signalCode, null, "watchdog must not abort parked child during tool execution");
+
+	// Aborting interactive turn during tool execution must immediately kill child and clean temp dirs
+	controller.abort(new Error("user stopped turn"));
+	await waitForExit(children[0]!);
+	await waitForRemoval(turnDirs[0]!.cwd);
+	await waitForRemoval(turnDirs[0]!.privateDir);
+
+	assert.equal(existsSync(turnDirs[0]!.cwd), false, "cwd temp dir removed immediately on interactive abort");
+	assert.equal(existsSync(turnDirs[0]!.privateDir), false, "private temp dir removed immediately on interactive abort");
+	assert.equal(getEventListeners(controller.signal, "abort").length, 0, "no abort listeners retained after abort");
+});
+
+test("PROV-4: interactive multi-turn Claude Code session reuses parked child across 4 tool rounds with zero abort listener accumulation", { timeout: 10_000 }, async (t) => {
+	const clock = new FakeClock();
+	const calls = [1, 2, 3, 4].map((i) => ({ id: `toolu_prov4_r${i}`, name: "read", arguments: { path: `step-${i}.md` } }));
+	const scenario: string[] = [];
+	for (const call of calls) {
+		scenario.push(
+			streamEvent({ type: "message_start", message: { usage: {} } }),
+			streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: call.id, name: "mcp__learnharness__read", input: {} } }),
+			streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(call.arguments) } }),
+			streamEvent({ type: "content_block_stop", index: 0 }),
+			streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+			streamEvent({ type: "message_stop" }),
+			callTool(call),
+		);
+	}
+	scenario.push(REPLY);
+
+	const { runClaude, children } = createFakeClaudeRun(t, scenario);
+	const watchedClaude = streamWatchdog(createClaudeCodeStreamFunction(runClaude), {
+		firstEventTimeoutMs: 1000,
+		idleEventTimeoutMs: 500,
+		setTimeoutFn: clock.setTimeoutFn,
+		clearTimeoutFn: clock.clearTimeoutFn,
+	});
+
+	const controller = new AbortController();
+	const sessionId = `${SESSION_ID}-prov4-multi`;
+	const history: Message[] = [HI];
+
+	for (let i = 0; i < calls.length; i++) {
+		const stream = watchedClaude(
+			claudeModel(),
+			normalizeContext({ messages: history, tools: [READ_TOOL] }),
+			{ sessionId, signal: controller.signal },
+		);
+		const events = await collect(stream);
+		const msg = await stream.result();
+		assert.equal(msg.stopReason, "toolUse", `round ${i + 1} settles toolUse`);
+		assert.equal(events.at(-1)?.type, "done");
+		assert.equal(children.length, 1, `round ${i + 1} reuses the single parked child`);
+		assert.equal(children[0]!.signalCode, null, `child stays parked after round ${i + 1}`);
+		assert.equal(
+			getEventListeners(controller.signal, "abort").length,
+			1,
+			`round ${i + 1} must retain exactly 1 abort listener (no accumulation)`,
+		);
+		history.push(msg, toToolResult(calls[i]!, `res-${i + 1}`));
+	}
+
+	const finalStream = watchedClaude(
+		claudeModel(),
+		normalizeContext({ messages: history, tools: [READ_TOOL] }),
+		{ sessionId, signal: controller.signal },
+	);
+	const finalMsg = await finalStream.result();
+	assert.equal(finalMsg.stopReason, "stop");
+	assert.equal(children.length, 1, "final round reused the same parked child");
+	const textBlock = finalMsg.content.find((b) => b.type === "text");
+	assert.equal(textBlock?.type === "text" ? textBlock.text : "", "res-1 | res-2 | res-3 | res-4");
+	await waitForExit(children[0]!);
+	assert.equal(getEventListeners(controller.signal, "abort").length, 0, "all abort listeners cleaned up after final stop");
+	assert.equal(clock.activeCount, 0);
+});
+
+test("PROV-4: interactive paused-iterator return retires parked child, nested watchdogs propagate abort, and stateless toolUse retains zero listeners", { timeout: 10_000 }, async (t) => {
+	const heldRead = { id: "toolu_prov4_paused", name: "read", arguments: { path: "notes.md" } };
+	const toolUseLines = [
+		streamEvent({ type: "message_start", message: { usage: {} } }),
+		streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: heldRead.id, name: "mcp__learnharness__read", input: {} } }),
+		streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(heldRead.arguments) } }),
+		streamEvent({ type: "content_block_stop", index: 0 }),
+		streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" }, usage: {} }),
+		streamEvent({ type: "message_stop" }),
+	];
+
+	// Part A: interactive paused-iterator .result() + iterator.return() retires undelivered parked child
+	{
+		const clock = new FakeClock();
+		const { runClaude, children } = createFakeClaudeRun(t, [...toolUseLines, callTool(heldRead), HOLD]);
+		const watchedClaude = streamWatchdog(createClaudeCodeStreamFunction(runClaude), {
+			firstEventTimeoutMs: 1000,
+			idleEventTimeoutMs: 500,
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+		const controller = new AbortController();
+		const stream = watchedClaude(
+			claudeModel(),
+			normalizeContext({ messages: [HI], tools: [READ_TOOL] }),
+			{ sessionId: `${SESSION_ID}-prov4-paused`, signal: controller.signal },
+		);
+		const it = stream[Symbol.asyncIterator]();
+		const msg = await stream.result();
+		assert.equal(msg.stopReason, "toolUse");
+		assert.equal(children[0]!.signalCode, null);
+		assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+
+		await it.return?.();
+		await waitForExit(children[0]!);
+		assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+	}
+
+	// Part B: nested streamWatchdog wrappers compose continuation handoff without WorkerRequestStream
+	{
+		const clock = new FakeClock();
+		const { runClaude, children } = createFakeClaudeRun(t, [...toolUseLines, callTool(heldRead), HOLD]);
+		const innerWrapped = streamWatchdog(createClaudeCodeStreamFunction(runClaude), {
+			firstEventTimeoutMs: 2000,
+			idleEventTimeoutMs: 1000,
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+		const outerWrapped = streamWatchdog(innerWrapped, {
+			firstEventTimeoutMs: 1000,
+			idleEventTimeoutMs: 500,
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+		const controller = new AbortController();
+		const stream = outerWrapped(
+			claudeModel(),
+			normalizeContext({ messages: [HI], tools: [READ_TOOL] }),
+			{ sessionId: `${SESSION_ID}-prov4-nested`, signal: controller.signal },
+		);
+		await collect(stream);
+		assert.equal(children.length, 1);
+		assert.equal(children[0]!.signalCode, null);
+		assert.equal(getEventListeners(controller.signal, "abort").length, 1);
+
+		controller.abort();
+		await waitForExit(children[0]!);
+		assert.equal(getEventListeners(controller.signal, "abort").length, 0);
+	}
+
+	// Part C: stateless HTTP-style toolUse retains zero abort listeners across 20 rounds
+	{
+		const clock = new FakeClock();
+		const wrapped = streamWatchdog(() => {
+			const source = new AssistantMessageEventStream();
+			const msg = makeMessage({
+				stopReason: "toolUse",
+				content: [{ type: "toolCall", id: "call_stateless", name: "read", arguments: {} }],
+			});
+			queueMicrotask(() => {
+				source.push({ type: "done", reason: "toolUse", message: msg });
+				source.end();
+			});
+			return source;
+		}, {
+			firstEventTimeoutMs: 1000,
+			idleEventTimeoutMs: 500,
+			setTimeoutFn: clock.setTimeoutFn,
+			clearTimeoutFn: clock.clearTimeoutFn,
+		});
+		const controller = new AbortController();
+		for (let i = 0; i < 20; i++) {
+			const stream = wrapped(MODEL, CONTEXT, { signal: controller.signal });
+			const events = await collect(stream);
+			assert.equal(events.at(-1)?.type, "done");
+			assert.equal(getEventListeners(controller.signal, "abort").length, 0, `round ${i + 1} stateless toolUse must leave 0 abort listeners`);
+		}
+		assert.equal(clock.activeCount, 0);
 	}
 });

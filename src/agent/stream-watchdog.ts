@@ -1,7 +1,7 @@
 import type { AssistantMessage, AssistantMessageEvent, SimpleStreamOptions, StreamFunction } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { markUnadmittedUsage } from "./subscription-request-cycle.ts";
-import { forwardWorkerContinuation } from "./worker-request-admission.ts";
+import { bridgeWorkerContinuation, type ContinuationBridge } from "./worker-request-admission.ts";
 
 export const DEFAULT_FIRST_EVENT_TIMEOUT_MS = 120_000;
 export const HIGH_THINKING_FIRST_EVENT_TIMEOUT_MS = 240_000;
@@ -104,7 +104,9 @@ class WatchdogStream extends AssistantMessageEventStream {
 	private readonly innerController = new AbortController();
 	private readonly callerSignal?: AbortSignal;
 	private readonly firstEventTimeoutMs: number;
-	private unlinkContinuation?: () => void;
+	private continuationBridge?: ContinuationBridge;
+	private retireContinuation?: () => void;
+	private deliveredContinuation = false;
 	private readonly closedToolCallIndexes = new Set<number>();
 	private woken = false;
 	private wakeResolve!: () => void;
@@ -133,7 +135,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 		}
 
 		activityRegistry().set(this.innerController.signal, this.onActivity);
-		this.unlinkContinuation = forwardWorkerContinuation(this.callerSignal, this.innerController.signal);
+		this.continuationBridge = bridgeWorkerContinuation(this.callerSignal, this.innerController.signal);
 		this.callerSignal?.addEventListener("abort", this.onCallerAbort, { once: true });
 		this.armTimer();
 
@@ -234,8 +236,8 @@ class WatchdogStream extends AssistantMessageEventStream {
 	private cleanup(): void {
 		this.clearTimer();
 		activityRegistry().delete(this.innerController.signal);
-		this.unlinkContinuation?.();
-		this.unlinkContinuation = undefined;
+		this.continuationBridge?.unlink();
+		this.continuationBridge = undefined;
 		this.callerSignal?.removeEventListener("abort", this.onCallerAbort);
 	}
 
@@ -267,10 +269,20 @@ class WatchdogStream extends AssistantMessageEventStream {
 		if (abortInner) this.stopSource(abortReason);
 	}
 
-	/** Normal source completion: clean up timers/bridges and resolve result(),
-	 * NEVER aborting innerController so parked continuations remain intact. */
+	/** Normal source completion: hand off any locally owned parked continuation
+	 * directly onto callerSignal (so interactive aborts propagate immediately
+	 * with zero listener leaks), clean up timers/bridges, and resolve result(),
+	 * NEVER aborting innerController on non-aborted completion so parked
+	 * continuations remain intact. */
 	private finishNormal(message: AssistantMessage): void {
 		if (this.final) return;
+		const bridge = this.continuationBridge;
+		this.continuationBridge = undefined;
+		if (this.callerSignal?.aborted && !this.innerController.signal.aborted) {
+			this.innerController.abort(this.callerSignal.reason);
+		}
+		this.retireContinuation = bridge?.handoffLocal(message);
+		bridge?.unlink();
 		this.cleanup();
 		this.final = message;
 		super.end(message);
@@ -427,6 +439,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 						break;
 					case "done":
 						this.finishNormal(event.message);
+						this.deliveredContinuation = event.message === this.final && !!this.retireContinuation;
 						terminal = true;
 						break;
 					case "error":
@@ -455,7 +468,12 @@ class WatchdogStream extends AssistantMessageEventStream {
 			}
 			terminal = true;
 			const event = this.terminalEvent();
-			if (event) yield event;
+			if (event) {
+				if (event.type === "done" && event.message === this.final && this.retireContinuation) {
+					this.deliveredContinuation = true;
+				}
+				yield event;
+			}
 		} catch (error) {
 			if (terminal) return;
 			this.finalizeFailure(error, "Stream failed");
@@ -463,6 +481,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 			const event = this.terminalEvent();
 			if (event) yield event;
 		} finally {
+			if (!this.deliveredContinuation) this.retireContinuation?.();
 			if (!terminal) this.abortEarly();
 		}
 	}
@@ -473,6 +492,7 @@ class WatchdogStream extends AssistantMessageEventStream {
 		const iterator = this.events();
 		const originalReturn = iterator.return.bind(iterator);
 		iterator.return = (value) => {
+			if (!this.deliveredContinuation) this.retireContinuation?.();
 			if (!this.final) this.abortEarly();
 			return originalReturn(value);
 		};
@@ -480,7 +500,10 @@ class WatchdogStream extends AssistantMessageEventStream {
 	}
 
 	override end(message?: AssistantMessage): void {
-		if (this.final) return;
+		if (this.final) {
+			if (message === undefined && !this.deliveredContinuation) this.retireContinuation?.();
+			return;
+		}
 		const finalMessage = message ?? this.buildSyntheticMessage("aborted", "Stream closed");
 		this.cleanup();
 		this.final = finalMessage;
