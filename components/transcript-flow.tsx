@@ -20,6 +20,8 @@ export interface TranscriptEntry {
 	/** Reserve a stable wrapper even before an action is available. */
 	rail?: boolean;
 	descriptor?: TranscriptEntryDescriptor;
+	/** Session Structure's exact row destination, independent of plugin actions. */
+	overviewId?: string;
 	actions?: ReactNode;
 	/** Only a native side action at an attached zero-height dock anchor. */
 	dockOnlyAction?: DockOnlyTranscriptAction;
@@ -51,7 +53,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 	return groups.map(({ key: groupKey, entries, actionRail, wrap }) => {
 		let visible = false;
 		const nodes: ReactNode[] = [];
-		for (const { key, kind, node, provisional, rail, descriptor, actions, dockOnlyAction } of entries) {
+		for (const { key, kind, node, provisional, rail, descriptor, overviewId, actions, dockOnlyAction } of entries) {
 			let space: ReactNode;
 			const dockNeighbor = isVisibleKind(kind) ? precedingDockAction : undefined;
 			if (kind === "attached" || isVisibleKind(kind)) precedingDockAction = dockOnlyAction;
@@ -73,7 +75,7 @@ export function renderTranscriptFlow(groups: readonly TranscriptGroup[], pluginA
 			}
 			// Keep the row mounted as its rule or actions change.
 			const body = rail || (actionRail && (kind === "prose" || kind === "block"))
-				? <div className="lh-transcript-action-entry" tabIndex={-1}>{node}
+				? <div className="lh-transcript-action-entry" data-session-overview-entry={overviewId} tabIndex={-1}>{node}
 					{(actions || (pluginActions && descriptor)) && <TranscriptRowActions scope={pluginActions} {...descriptor} native={actions} dockNeighbor={dockNeighbor} />}
 				</div>
 				: node;
