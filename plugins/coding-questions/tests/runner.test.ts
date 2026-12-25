@@ -6,7 +6,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { runTests } from "../src/runner.ts";
+import { buildTestRunnerEnv, runTests } from "../src/runner.ts";
 import type { CodingTests } from "../src/test-result.ts";
 
 async function fixture(t: TestContext) {
@@ -133,7 +133,7 @@ process.stdin.on('end', () => console.log(JSON.stringify({cwd: process.cwd(), fi
   await assertEmptyWorkspace(f.dataDirectory, f.questionId);
 });
 
-test("passes argv literally with no shell expansion and inherits environment", async (t) => {
+test("passes argv literally with no shell expansion and inherits allowlisted runtime environment", async (t) => {
   const f = await fixture(t);
   const args = ["hello world", "*", "$HOME", "$(echo injected)", "; echo injected", "\"quotes\"", ""];
   const source = `console.log(JSON.stringify({args: process.argv.slice(1), path: process.env.PATH, home: process.env.HOME}))`;
@@ -143,6 +143,88 @@ test("passes argv literally with no shell expansion and inherits environment", a
   assert.deepEqual(actual.args, args);
   assert.equal(actual.path, process.env.PATH);
   assert.equal(actual.home, process.env.HOME);
+});
+
+test("buildTestRunnerEnv keeps Windows and POSIX runtime essentials and strips secrets and unlisted vars", () => {
+  const built = buildTestRunnerEnv({
+    Path: "C:\\Windows\\System32;C:\\Node",
+    SystemRoot: "C:\\Windows",
+    COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+    PATHEXT: ".COM;.EXE;.BAT;.CMD",
+    USERPROFILE: "C:\\Users\\learner",
+    HOME: "/home/learner",
+    TMPDIR: "/tmp",
+    NODE_PATH: "/opt/node_modules",
+    PYTHONUTF8: "1",
+    CARGO_HOME: "/home/learner/.cargo",
+    OPENAI_API_KEY: "dummy-openai-key-value",
+    ANTHROPIC_API_KEY: "dummy-anthropic-key-value",
+    ANTHROPIC_AUTH_TOKEN: "dummy-anthropic-auth-token",
+    LH_DESKTOP_API_SECRET: "desktop-secret",
+    LH_DATA_DIR: "/data",
+    ELECTRON_RUN_AS_NODE: "1",
+    NODE_OPTIONS: "--require /evil.js",
+    CUSTOM_UNLISTED_SECRET: "nope",
+  });
+  assert.equal(built.Path, "C:\\Windows\\System32;C:\\Node");
+  assert.equal(built.SystemRoot, "C:\\Windows");
+  assert.equal(built.COMSPEC, "C:\\Windows\\System32\\cmd.exe");
+  assert.equal(built.PATHEXT, ".COM;.EXE;.BAT;.CMD");
+  assert.equal(built.USERPROFILE, "C:\\Users\\learner");
+  assert.equal(built.HOME, "/home/learner");
+  assert.equal(built.TMPDIR, "/tmp");
+  assert.equal(built.NODE_PATH, "/opt/node_modules");
+  assert.equal(built.PYTHONUTF8, "1");
+  assert.equal(built.CARGO_HOME, "/home/learner/.cargo");
+  assert.equal(built.OPENAI_API_KEY, undefined);
+  assert.equal(built.ANTHROPIC_API_KEY, undefined);
+  assert.equal(built.ANTHROPIC_AUTH_TOKEN, undefined);
+  assert.equal(built.LH_DESKTOP_API_SECRET, undefined);
+  assert.equal(built.LH_DATA_DIR, undefined);
+  assert.equal(built.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(built.NODE_OPTIONS, undefined);
+  assert.equal(built.CUSTOM_UNLISTED_SECRET, undefined);
+});
+
+test("spawned coding test process cannot read API keys, desktop secrets, or unlisted env vars", async (t) => {
+  const f = await fixture(t);
+  const injected: Record<string, string> = {
+    OPENAI_API_KEY: "dummy-runner-leak-check-openai",
+    ANTHROPIC_AUTH_TOKEN: "dummy-runner-leak-check-anthropic",
+    LH_DESKTOP_API_SECRET: "dummy-runner-leak-check-desktop",
+    ELECTRON_RUN_AS_NODE: "1",
+    UNLISTED_TEST_SECRET: "should-not-leak",
+  };
+  const saved = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(injected)) {
+    saved.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+  t.after(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const source = `console.log(JSON.stringify({
+    openai: process.env.OPENAI_API_KEY ?? null,
+    anthropic: process.env.ANTHROPIC_AUTH_TOKEN ?? null,
+    desktop: process.env.LH_DESKTOP_API_SECRET ?? null,
+    electron: process.env.ELECTRON_RUN_AS_NODE ?? null,
+    unlisted: process.env.UNLISTED_TEST_SECRET ?? null,
+    hasPath: Boolean(process.env.PATH || process.env.Path),
+  }))`;
+  const result = await runTests({ ...f, tests: nodeTests(source) });
+  assert.equal(result.status, "passed");
+  const observed = JSON.parse(result.stdout);
+  assert.deepEqual(observed, {
+    openai: null,
+    anthropic: null,
+    desktop: null,
+    electron: null,
+    unlisted: null,
+    hasPath: true,
+  });
 });
 
 test("uses normal PATH lookup instead of requiring an absolute program", async (t) => {

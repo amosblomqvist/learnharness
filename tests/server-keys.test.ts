@@ -35,6 +35,9 @@ for (const varName of [
 	"GOOGLE_SEARCH_API_KEY",
 	"GOOGLE_CSE_ID",
 	"OPENAI_API_KEY",
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_OAUTH_TOKEN",
 	"FUTURE_PLANS_TOKEN",
 	...Object.keys(process.env).filter((name) => name.startsWith("QWEN_TOKEN_PLAN_")),
 ]) {
@@ -260,6 +263,7 @@ describe("saveKey / deleteKey (immediate effect, no restart)", () => {
 			assert.ok(isWritableAuthKey("OPENAI_API_KEY"));
 			assert.ok(!isWritableAuthKey("FUTURE_PLANS_TOKEN"));
 			assert.ok(!isWritableAuthKey("ANTHROPIC_AUTH_TOKEN"), "anthropic alternates stay env-only");
+			assert.ok(!isWritableAuthKey("ANTHROPIC_OAUTH_TOKEN"), "anthropic oauth stays env-only");
 		});
 
 		it("delete of a provider key: env + file both cleared", () => {
@@ -283,6 +287,70 @@ describe("resolveKeyStatuses (pure projection)", () => {
 		assert.ok(row, "the curated id is always in the projection");
 		assert.equal(row.source, "env");
 		assert.ok(!row.shadowedByEnv, "same value both places: redundant, not shadowed");
+	});
+
+	it("surfaces non-empty ANTHROPIC_AUTH_TOKEN/OAUTH_TOKEN as env rows and shadows file-backed ANTHROPIC_API_KEY", () => {
+		for (const tokenVar of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"] as const) {
+			const rows = resolveKeyStatuses(
+				{ ANTHROPIC_API_KEY: "sk-ant-file-key-012345" },
+				{ ANTHROPIC_API_KEY: "sk-ant-file-key-012345", [tokenVar]: "tok-ant-env-value-9999" },
+				new Set([tokenVar]),
+				new Set(["ANTHROPIC_API_KEY"]),
+			);
+			const tokenRow = rows.find((s) => s.id === tokenVar);
+			assert.ok(tokenRow, `${tokenVar} must appear as an env status row`);
+			assert.equal(tokenRow.source, "env");
+			assert.equal(tokenRow.present, true);
+			assert.equal(tokenRow.shadowedByEnv, false);
+			const apiRow = rows.find((s) => s.id === "ANTHROPIC_API_KEY");
+			assert.ok(apiRow);
+			assert.equal(apiRow.source, "file");
+			assert.equal(apiRow.shadowedByEnv, true, `${tokenVar} has higher precedence than file ANTHROPIC_API_KEY`);
+		}
+	});
+
+	it("ignores empty/whitespace ANTHROPIC_AUTH_TOKEN/OAUTH_TOKEN and never surfaces hand-edited file entries", () => {
+		const rows = resolveKeyStatuses(
+			{ ANTHROPIC_API_KEY: "sk-ant-file-key-012345", ANTHROPIC_AUTH_TOKEN: "hand-edited-file-token" },
+			{ ANTHROPIC_API_KEY: "sk-ant-file-key-012345", ANTHROPIC_AUTH_TOKEN: "   ", ANTHROPIC_OAUTH_TOKEN: "" },
+			new Set(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"]),
+			new Set(["ANTHROPIC_API_KEY"]),
+		);
+		assert.equal(rows.some((s) => s.id === "ANTHROPIC_AUTH_TOKEN"), false);
+		assert.equal(rows.some((s) => s.id === "ANTHROPIC_OAUTH_TOKEN"), false);
+		const apiRow = rows.find((s) => s.id === "ANTHROPIC_API_KEY")!;
+		assert.equal(apiRow.shadowedByEnv, false);
+	});
+
+	it("providerKeyPresent recognizes non-empty Anthropic env-only tokens and ignores empty/whitespace values", () => {
+		assert.equal(providerKeyPresent("anthropic"), false);
+		try {
+			process.env.ANTHROPIC_AUTH_TOKEN = "   ";
+			assert.equal(providerKeyPresent("anthropic"), false);
+			process.env.ANTHROPIC_AUTH_TOKEN = "tok-ant-live-012345";
+			assert.equal(providerKeyPresent("anthropic"), true);
+			delete process.env.ANTHROPIC_AUTH_TOKEN;
+			process.env.ANTHROPIC_OAUTH_TOKEN = "oauth-ant-live-012345";
+			assert.equal(providerKeyPresent("anthropic"), true);
+		} finally {
+			delete process.env.ANTHROPIC_AUTH_TOKEN;
+			delete process.env.ANTHROPIC_OAUTH_TOKEN;
+		}
+	});
+
+	it("initAuthEnv never reflects hand-edited env-only Anthropic tokens from auth.json into process.env", () => {
+		const beforeRaw = fs.readFileSync(AUTH, "utf8");
+		try {
+			const vars = JSON.parse(beforeRaw) as Record<string, string>;
+			fs.writeFileSync(AUTH, JSON.stringify({ ...vars, ANTHROPIC_AUTH_TOKEN: "file-should-not-leak", ANTHROPIC_OAUTH_TOKEN: "file-oauth-should-not-leak" }));
+			initAuthEnv();
+			assert.equal(process.env.ANTHROPIC_AUTH_TOKEN, undefined);
+			assert.equal(process.env.ANTHROPIC_OAUTH_TOKEN, undefined);
+		} finally {
+			delete process.env.ANTHROPIC_AUTH_TOKEN;
+			delete process.env.ANTHROPIC_OAUTH_TOKEN;
+			fs.writeFileSync(AUTH, beforeRaw);
+		}
 	});
 });
 

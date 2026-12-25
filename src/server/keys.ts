@@ -40,10 +40,12 @@
  */
 
 import {
+	ALL_ENV_ONLY_PROVIDER_VARS,
 	AUTH_KEYS,
 	AUTH_PROVIDER_KEYS,
 	AUTH_PROVIDER_ENV_VARS,
 	CUSTOM_PROVIDER,
+	ENV_ONLY_PROVIDER_VARS,
 	type AuthKeyInfo,
 	type AuthKeyStatus,
 	genericProviderKeyGuard,
@@ -86,6 +88,17 @@ export function envKeysIgnored(): boolean {
 	return process.env.LH_IGNORE_ENV_KEYS === "1";
 }
 
+function isNonEmptyEnv(value: string | undefined): value is string {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+const HIGHER_PRECEDENCE_ENV_VARS_BY_KEY: ReadonlyMap<string, readonly string[]> = new Map(
+	AUTH_PROVIDER_KEYS.flatMap((p) => {
+		const alts = ENV_ONLY_PROVIDER_VARS[p.id];
+		return alts && alts.length > 0 ? [[p.envVar, alts] as const] : [];
+	}),
+);
+
 /**
  * The boot fill-gap — idempotent. First call snapshots which managed names
  * are real env; later calls (HMR re-import, or after a hand-edit) only fill
@@ -94,7 +107,11 @@ export function envKeysIgnored(): boolean {
  */
 export function initAuthEnv(): void {
 	const record = boot();
-	const fileVars = Object.fromEntries(Object.entries(authStore.authVars()).filter(([name]) => name !== CUSTOM_AUTH_BINDING));
+	const fileVars = Object.fromEntries(
+		Object.entries(authStore.authVars()).filter(
+			([name]) => name !== CUSTOM_AUTH_BINDING && !ALL_ENV_ONLY_PROVIDER_VARS.has(name),
+		),
+	);
 	const managed = new Set<string>([
 		...Object.keys(fileVars),
 		...AUTH_KEYS.map((k) => k.id),
@@ -105,17 +122,24 @@ export function initAuthEnv(): void {
 		CUSTOM_PROVIDER.envVar,
 	]);
 	if (envKeysIgnored()) {
-		// THE FRESH-USER SWITCH: delete every managed env var (re-run on
-		// every call — a reintroduced var never resurrects). realEnv stays
-		// EMPTY (nothing counts as env); the fill-gap below then reflects
-		// auth.json keys so engines still see mid-session additions.
+		// THE FRESH-USER SWITCH: delete every managed env var and env-only
+		// provider credential (re-run on every call — a reintroduced var never
+		// resurrects). realEnv stays EMPTY (nothing counts as env); the
+		// fill-gap below then reflects auth.json keys so engines still see
+		// mid-session additions.
 		for (const name of managed) {
+			delete process.env[name];
+		}
+		for (const name of ALL_ENV_ONLY_PROVIDER_VARS) {
 			delete process.env[name];
 		}
 	} else if (record.realEnv.size === 0 && record.fillGap.size === 0) {
 		// First init in this process: what's already in the env is REAL env.
 		for (const name of managed) {
 			if (process.env[name] !== undefined) record.realEnv.add(name);
+		}
+		for (const name of ALL_ENV_ONLY_PROVIDER_VARS) {
+			if (isNonEmptyEnv(process.env[name])) record.realEnv.add(name);
 		}
 	}
 	for (const [name, value] of Object.entries(fileVars)) {
@@ -128,9 +152,13 @@ export function initAuthEnv(): void {
 }
 
 /** Is this env-var name one the keys system manages (curated, provider,
- *  or held in the file)? */
+ *  or held in the file)? Env-only provider alternates are explicitly excluded. */
 function isManagedName(name: string): boolean {
-	return name !== CUSTOM_AUTH_BINDING && (isWritableAuthKey(name) || name in authStore.authVars());
+	return (
+		name !== CUSTOM_AUTH_BINDING &&
+		!ALL_ENV_ONLY_PROVIDER_VARS.has(name) &&
+		(isWritableAuthKey(name) || name in authStore.authVars())
+	);
 }
 
 /**
@@ -146,16 +174,39 @@ export function resolveKeyStatuses(
 	 *  discovery surface). Curated keys always get rows, present or not. */
 	providerEnvVars: ReadonlySet<string> = new Set(),
 ): AuthKeyStatus[] {
-	const ids = new Set<string>([...AUTH_KEYS.map((k) => k.id), ...Object.keys(fileVars)]);
+	const ids = new Set<string>([
+		...AUTH_KEYS.map((k) => k.id),
+		...Object.keys(fileVars).filter((name) => !ALL_ENV_ONLY_PROVIDER_VARS.has(name)),
+	]);
 	for (const envVar of providerEnvVars) {
+		if (ALL_ENV_ONLY_PROVIDER_VARS.has(envVar)) continue;
 		if (env[envVar] !== undefined || fileVars[envVar] !== undefined) ids.add(envVar);
+	}
+	for (const envOnlyVar of ALL_ENV_ONLY_PROVIDER_VARS) {
+		if (realEnv.has(envOnlyVar) && isNonEmptyEnv(env[envOnlyVar])) ids.add(envOnlyVar);
 	}
 	const rows: AuthKeyStatus[] = [];
 	for (const id of ids) {
 		if (id === CUSTOM_AUTH_BINDING) continue;
+		if (ALL_ENV_ONLY_PROVIDER_VARS.has(id)) {
+			const envValue = env[id];
+			if (!realEnv.has(id) || !isNonEmptyEnv(envValue)) continue;
+			rows.push({
+				id,
+				info: null,
+				present: true,
+				masked: `${maskKey(envValue)} (${envValue.trim().length} chars)`,
+				source: "env",
+				shadowedByEnv: false,
+			});
+			continue;
+		}
 		const envValue = env[id];
 		const fileValue = fileVars[id];
 		const isRealEnv = realEnv.has(id);
+		const higherPrecedenceEnv = (HIGHER_PRECEDENCE_ENV_VARS_BY_KEY.get(id) ?? []).some(
+			(alt) => realEnv.has(alt) && isNonEmptyEnv(env[alt]),
+		);
 		// Env wins: the live value is the env's when set (real or reflected —
 		// post fill-gap the file's values LIVE in env, so realEnv is what
 		// distinguishes a REAL env var from the store's own reflection).
@@ -168,7 +219,7 @@ export function resolveKeyStatuses(
 			// the entire credential. Preserve inventory, return no key characters.
 			masked: live !== undefined ? id === CUSTOM_PROVIDER.envVar ? "••••" : `${maskKey(live)} (${live.trim().length} chars)` : null,
 			source: isRealEnv ? "env" : live !== undefined ? "file" : "none",
-			shadowedByEnv: isRealEnv && fileValue !== undefined && envValue !== fileValue,
+			shadowedByEnv: (isRealEnv && fileValue !== undefined && envValue !== fileValue) || (fileValue !== undefined && higherPrecedenceEnv),
 		});
 	}
 	return rows;
@@ -207,7 +258,14 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
+	if (!info) return true;
+	if (keyValue(info.envVar) !== undefined) return true;
+	if (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined) return true;
+	if (!envKeysIgnored()) {
+		const envOnlyVars = ENV_ONLY_PROVIDER_VARS[provider];
+		if (envOnlyVars?.some((name) => isNonEmptyEnv(process.env[name]))) return true;
+	}
+	return false;
 }
 
 /**

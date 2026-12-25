@@ -7,7 +7,7 @@
  * composition root (src/server/stores.ts); nothing else constructs it.
  */
 
-import * as fs from "node:fs";
+import fs from "node:fs"; // default import so tests can inject unlink failures on fs.unlinkSync
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { PATHS } from "../../config.ts";
@@ -353,8 +353,9 @@ function deleteChat(id: string): boolean {
 		removeLeftoverTemps(chatFile(id));
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
-	} catch {
-		return false; // never existed, already deleted, or unreadable — same answer
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw err;
 	}
 }
 
