@@ -267,11 +267,11 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		const current = deps.chatStore.getChat(chatId);
 		if (!current) throw new Error(`Chat not found: ${chatId}`);
 		const end = messages.length;
-		deps.chatStore.saveMessages(chatId, [...current.messages.slice(0, end), marker, ...current.messages.slice(end)]);
+		const next = [...current.messages.slice(0, end), marker, ...current.messages.slice(end)];
 		// The money channel: the summary is a real model call on the
 		// session's own engine — its usage keys to the marker (provenance:
 		// the transcript shows the compaction divider at the marker).
-		deps.chatStore.appendTurnUsage(chatId, {
+		const turn = {
 			id: crypto.randomUUID(),
 			messageId: marker.id,
 			at: details.at,
@@ -286,7 +286,8 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 					reasoningTokens: usage.reasoning ?? 0,
 				},
 			],
-		});
+		};
+		deps.chatStore.saveMessages(chatId, next, { usage: turn });
 		// Notify-then-fetch: the record gained the marker (the client's
 		// dividers appear) and the status event ends the send gate.
 		emit("record-changed", { chatId });
