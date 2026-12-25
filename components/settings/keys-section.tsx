@@ -46,7 +46,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { useDictationLanguage } from "@/components/dictation-preference";
-import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
+import { CustomDictationSettings, DictateButtonSetting, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
@@ -663,6 +663,7 @@ export function KeysSection({
 					</p>}
 					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
 				</>}
+				<DictateButtonSetting />
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">
 				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (

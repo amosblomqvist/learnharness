@@ -34,7 +34,7 @@ export function PluginDictationControl({ dictation, disabled = false }: {
 		});
 	}, []);
 	return (
-		<div ref={rootRef} className="min-w-0 flex-1" data-testid="plugin-dictation-control">
+		<div ref={rootRef} className="min-w-0 flex-1 empty:hidden" data-testid="plugin-dictation-control">
 			<DictationBar dictation={dictation} disabled={disabled} />
 		</div>
 	);

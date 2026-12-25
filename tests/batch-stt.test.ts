@@ -21,7 +21,7 @@ const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
-	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
+	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", showButton: true,
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
 const fakeKeys = { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq", unknown: { preserve: true } };

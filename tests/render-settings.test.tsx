@@ -24,6 +24,7 @@ import type { GraphSettings } from "../src/core/index.ts";
 import { SettingsDialogBody, SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
 import { KEYBOARD_ACTIONS } from "../src/core/index.ts";
 import { DictationLanguageSetting } from "../components/dictation-language.tsx";
+import { DictateButtonSetting } from "../components/settings/dictation-settings.tsx";
 import { SettingsMenuTrigger } from "../components/settings/controls.tsx";
 import { SubscriptionConnections } from "../components/settings/subscription-connections.tsx";
 
@@ -128,6 +129,19 @@ describe("the shared settings dropdown trigger", () => {
 		assert.ok(!unavailable.includes('disabled=""'));
 		assert.ok(unavailable.includes("cursor-not-allowed"));
 		assert.ok(!unavailable.includes("hover:border-muted-foreground/50"));
+	});
+});
+
+describe("Dictation button setting (thin SSR)", () => {
+	it("renders the Show Dictate button toggle row, on by default", () => {
+		const html = renderToStaticMarkup(<DictateButtonSetting />);
+		const row = html.split('data-testid="row-dictation-show-button"')[1]?.split("</div>")[0] ?? "";
+		assert.ok(row.includes(">Show Dictate button</span>"));
+		assert.ok(row.includes("Off hides the composer button; shortcuts still work"));
+		const toggle = tagOf(html, "toggle-show-dictate-button");
+		assert.ok(toggle.includes('role="switch"'));
+		assert.ok(toggle.includes('aria-checked="true"'));
+		assert.ok(toggle.includes('aria-label="Show Dictate button"'));
 	});
 });
 

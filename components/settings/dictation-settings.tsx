@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
-import { SettingsMenuTrigger, SettingsRow } from "./controls";
+import { SettingsMenuTrigger, SettingsRow, Toggle } from "./controls";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
@@ -67,6 +67,15 @@ export function DictationEngineSetting() {
 		</SettingsRow>
 		{preference.error && <p role="alert" className="text-xs text-destructive">{preference.error}</p>}
 	</>;
+}
+
+export function DictateButtonSetting() {
+	const preference = useDictationLanguage();
+	return <SettingsRow label="Show Dictate button" hint="Off hides the composer button; shortcuts still work" testid="row-dictation-show-button">
+		<Toggle label="Show Dictate button" checked={preference.section?.showButton !== false}
+			disabled={preference.saving || preference.section === undefined}
+			onChange={(on) => void preference.savePatch({ showButton: on })} />
+	</SettingsRow>;
 }
 
 export function GroqDictationModelSetting() {

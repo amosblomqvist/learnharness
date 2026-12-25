@@ -16,6 +16,27 @@ test("engine and language saves preserve the entire confirmed dictation section"
 	assert.equal((await store.getConfig()).engine, "groq");
 });
 
+test("button visibility saves preserve the entire confirmed section and never block recording", async () => {
+	let section: DictationSettings = { engine: "deepgram", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3-turbo" };
+	let fail = false;
+	const store = createDictationLanguageStore(async (_url, init) => {
+		if (init?.method === "PUT") {
+			if (fail) return Response.json({}, { status: 500 });
+			section = JSON.parse(init.body as string);
+			return Response.json({ settings: { version: 1, dictation: section } });
+		}
+		return Response.json({ settings: { version: 1, dictation: section }, dictationEngine: section.engine });
+	});
+	await store.getConfig();
+	fail = true;
+	assert.equal(await store.savePatch({ showButton: false }), false);
+	assert.equal((await store.confirmRecordingConfig())?.engine, "deepgram");
+	fail = false;
+	assert.equal(await store.savePatch({ showButton: false }), true);
+	assert.deepEqual(section, { engine: "deepgram", language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech", groqModel: "whisper-large-v3-turbo", showButton: false });
+	assert.equal((await store.getConfig()).showButton, false);
+});
+
 test("a failed engine switch never records under the previous engine", async () => {
 	let fail = true;
 	const store = createDictationLanguageStore(async (_url, init) => {
