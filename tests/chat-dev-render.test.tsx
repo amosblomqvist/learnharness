@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
+import { sessionFindRanges } from "../components/session-find-dom.ts";
 import { ActivityProvider } from "../components/activity-dock.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { PluginsProvider } from "../components/plugins.tsx";
@@ -15,7 +16,7 @@ import { SidebarProvider } from "../components/sidebar.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
 import { ANTIGRAVITY_TOOL_REQUEST_UNANSWERED } from "../src/core/contracts/antigravity.ts";
 import { messageAnchorId } from "../src/core/session-navigation.ts";
-import { newAnswerResult, type LhMessage } from "../src/core/native-messages.ts";
+import { newAnswerResult, newProblemDismissedMarker, newThinkingMessage, type LhMessage } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { buildAbortSteer, buildJobFailureSteer, buildProbeHandoffSteer, buildSubagentSteer, type JobRecord } from "../src/core/contracts/jobs.ts";
 
@@ -24,7 +25,7 @@ import { buildAbortSteer, buildJobFailureSteer, buildProbeHandoffSteer, buildSub
 // afterwards throws "object is not extensible" and the page returns 500.
 // Production builds skip the seal, so only dev broke. This renders the chat
 // the same way, inside the providers app/layout.tsx and AppShell give it.
-function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = []) {
+function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = [], kind: "teach" | "practice" = "teach") {
 	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
 	return renderToString(
 			<AppRouterContext.Provider value={router}>
@@ -36,7 +37,7 @@ function renderChat(messages: LhMessage[], initialJobs: JobRecord[] = []) {
 							<ActivityProvider>
 								<InteractionLayersProvider>
 									<SettingsDialogProvider>
-										<Chat chatId="chat_dev_render" title="Dev render" kind="teach" initialMessages={messages} initialJobs={initialJobs} initialConfigured={false} />
+										<Chat chatId="chat_dev_render" title="Dev render" kind={kind} initialMessages={messages} initialJobs={initialJobs} initialConfigured={false} />
 									</SettingsDialogProvider>
 								</InteractionLayersProvider>
 							</ActivityProvider>
@@ -71,6 +72,42 @@ const researchFailed = { brief: "Research failed: fixture failure.", sources: []
 describe("chat server render (React development build)", () => {
 	it("renders an empty teaching chat without throwing", () => {
 		assert.match(renderChat([]), /Dev render/);
+	});
+
+	it("shows the current Practice statement only in the dock until its first submitted attempt", () => {
+		const pose = (id: string, statement: string): LhMessage[] => [
+			assistant(id, [{ type: "text", text: "Keep the table nearby." },
+				{ type: "toolCall", name: "problem", id: "reused", arguments: { statement } }], "toolUse"),
+			{ role: "toolResult", id: `ack-${id}`, toolName: "problem", toolCallId: "reused", content: [], details: null, isError: false, timestamp: 3 },
+		];
+		const page = (history: LhMessage[]) => parseHTML(`<html><body>${renderChat(history, [], "practice")}</body></html>`).document;
+		const transcript = (d: ReturnType<typeof page>) => [...d.querySelectorAll('[data-testid="problem-card"]')].map(card => card.textContent);
+		const first = pose("first", "How many rows?");
+		const unanswered = page([...first, newThinkingMessage("some-other-problem", "Unrelated attempt.")]);
+		assert.match(unanswered.querySelector('[data-testid="practice-dock"]')!.textContent, /How many rows/);
+		assert.deepEqual(transcript(unanswered), []);
+		assert.equal(sessionFindRanges(unanswered.body, "How many rows?").length, 1);
+		assert.match(unanswered.querySelector("[data-session-find-root]")!.textContent, /Keep the table nearby/);
+
+		const answered = [...first, newThinkingMessage("reused", "I counted three.")];
+		const after = page(answered);
+		assert.equal(sessionFindRanges(after.body, "How many rows?").length, 1);
+		assert.deepEqual(transcript(after), ["ProblemHow many rows?"]);
+		assert.match(after.querySelector("[data-session-find-root]")!.textContent, /How many rows\?.*I counted three/s);
+
+		// An older attempt with the same provider call ID belongs to the first pose.
+		const second = page([...answered, ...pose("second", "How many columns?")]);
+		assert.deepEqual(transcript(second), ["ProblemHow many rows?"]);
+		assert.match(second.querySelector('[data-testid="practice-dock"]')!.textContent, /How many columns/);
+
+		// If the native message ID is also ambiguous, neither historical card is safe to hide.
+		const ambiguous = page([...first, ...pose("first", "How many columns?")]);
+		assert.deepEqual(transcript(ambiguous), ["ProblemHow many rows?", "ProblemHow many columns?"]);
+
+		// Once the dock gives up the problem, don't remove its only copy.
+		const dismissed = page([...first, newProblemDismissedMarker("reused")]);
+		assert.equal(dismissed.querySelector('[data-testid="practice-dock"]'), null);
+		assert.deepEqual(transcript(dismissed), ["ProblemHow many rows?"]);
 	});
 
 	it("shows the specific Antigravity tool refusal on the ordinary retry card", () => {
