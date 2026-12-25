@@ -370,12 +370,22 @@ it("a walked native question coexists with focused plugin controls without steal
 		assert.equal(nativeRow.querySelector("kbd"), null);
 		assert.equal(get("plugin-options").querySelector("kbd"), null);
 		const beforeDigits = changes.length;
-		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("button,input,select,textarea")!; control.focus();
-			for (const digit of ["1", "2"]) assert.equal((await f.key(control, digit)).defaultPrevented, false, `${id}: ${digit}`);
-			assert.equal(dock.querySelector('[data-kbdrow][aria-checked="true"]'), null, `native selection unchanged on ${id}`);
-			assert.equal(changes.length, beforeDigits, `no new number shortcut on ${id}`);
+		const control = (id: string) => get(`plugin-${id}`).querySelector<HTMLElement>("button,input,select,textarea")!;
+		const picked = () => dock.querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+		// Text and number fields, drop-downs and plugin answer lists use digits.
+		for (const id of ["options", "select", "number", "textarea"]) {
+			control(id).focus();
+			for (const digit of ["1", "2"]) assert.equal((await f.key(control(id), digit)).defaultPrevented, false, `${id}: ${digit}`);
+			assert.equal(picked(), null, `native selection unchanged on ${id}`);
 		}
+		// The other controls ignore digits, so those still reach the question.
+		for (const [index, id] of ["toggle", "range", "confidence", "segments", "disclosure", "checkbox"].entries()) {
+			const row = (index + 1) % 2; // ends on the first row, which the Space check below acts on
+			control(id).focus();
+			assert.equal((await f.key(control(id), String(row + 1))).defaultPrevented, true, id);
+			assert.equal(picked(), String(row), `${id} lets a digit pick an answer`);
+		}
+		assert.equal(changes.length, beforeDigits, "no digit changes a plugin control");
 		// Native keys remain global when no standalone control owns them.
 		document.body.focus(); assert.equal((await f.key(document.body, " ")).defaultPrevented, true);
 		assert.equal(nativeRow.getAttribute("aria-checked"), "true");
