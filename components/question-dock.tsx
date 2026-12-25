@@ -900,7 +900,7 @@ function QuestionDockForm({
 		</div>
 	);
 	const optionList = qd.mode === "text" ? null : (
-		<div ref={optionsRef} data-question-options="" data-lh-flash-box="">
+		<div ref={optionsRef} data-question-options="" data-lh-flash-box="" className="rounded-lg">
 			<div className={QC_OPTION_LIST} role={qd.mode === "multi-select" ? "group" : "radiogroup"}>
 				{qd.options.map((opt, i) => {
 					const isSel = sel.selected.has(i);
