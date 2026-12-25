@@ -197,6 +197,24 @@ test("native demo layout is v2, session-only and stores only an exact steer ID",
 	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
 });
 
+test("Structure layout restores only tab placement for the exact session", () => {
+	const structure: PanelIntent = { id: ["native-structure"] };
+	const plan: PanelIntent = { id: ["native-plan"] };
+	const backing = preference();
+	const store = createPanelLayoutStore(backing);
+	const hidden = layout([structure, plan], [plan.id, structure.id], false, 375);
+	store.update(SESSION, () => hidden);
+	const raw = backing.read()!;
+	assert.equal(JSON.parse(raw).version, 2);
+	assert.equal(writeViews(readViews(raw)!), raw);
+	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), hidden);
+	assert.deepEqual(createPanelLayoutStore(backing).get(["session", "chat_other"]), empty);
+	const encoded = (key: PanelViewKey, value: PanelLayout) => JSON.stringify({ version: 2, views: [view(key, value)] });
+	assert.equal(readViews(encoded(HOME, layout([structure]))), undefined);
+	assert.equal(readViews(encoded(SESSION, { ...empty, floating: [structure] })), undefined);
+	assert.equal(readViews(encoded(SESSION, layout([{ ...structure, nativeThread: native.nativeThread }]))), undefined);
+});
+
 test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {
 	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
 	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
