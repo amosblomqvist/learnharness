@@ -112,6 +112,8 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 				intoLabel: result(select(before, 0, linkButton.firstChild, 1)),
 				upToLabel: result(select(before, 0, linkButton.firstChild, 0)),
 			};
+			const linkLabel = linkButton.querySelector("[data-streamdown=strong], strong").firstChild;
+			linkResults.labelOnly = result(select(linkLabel, 0, linkLabel, linkLabel.length));
 			const lessons = sourceElements(viewport, "lesson");
 			const resolves = (id, selector, range) => {
 				const hit = resolveCitationRange(viewport, id, selector);
@@ -123,6 +125,10 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 				range.selectNode(node);
 				return range;
 			};
+			// Until links were part of the quote, the text on either side closed up.
+			const beforeLinks = select(before, 5, afterLink, 5);
+			linkResults.resolves = [beforeLinks.selector, createTextSelector("Link start  link end.", 5, 16)]
+				.map(selector => resolves("link", selector, beforeLinks.range));
 			const whole = select(first, 0, last, last.length);
 			const oldAtomic = readSourceText(lessons).text;
 			const atomicOffset = oldAtomic.indexOf(table);
@@ -238,14 +244,16 @@ test("Chromium Range boundaries use the same tutor chunks for text and Markdown"
 			assert.doesNotMatch(html, /<ol\b/);
 			assert.match(html, /<p\b[^>]*>7\) literal prose<\/p>/);
 		});
-		await t.test("selected link labels excluded by the legacy projection cannot claim a rich match", () => {
-			const { across, intoLabel, upToLabel } = results.linkResults;
-			assert.deepEqual(across.selector, { text: "Link start  link end.", start: 0, end: 20, prefix: "", suffix: "" });
-			assert.equal(across.markdown, undefined);
-			assert.equal(intoLabel.selector.text, "Link start ");
-			assert.deepEqual(intoLabel.selector, upToLabel.selector);
-			assert.equal(intoLabel.markdown, undefined);
-			assert.equal(upToLabel.markdown, "Link start");
+		await t.test("link labels are part of the quote and older citations without them still resolve", () => {
+			const { across, intoLabel, upToLabel, labelOnly, resolves } = results.linkResults;
+			assert.equal(across.selector.text, "Link start visible bold label link end.");
+			assert.equal(across.markdown, across.selector.text);
+			assert.equal(intoLabel.selector.text, "Link start v");
+			assert.equal(intoLabel.markdown, "Link start v");
+			assert.equal(upToLabel.selector.text, "Link start ");
+			assert.equal(labelOnly.selector.text, "bold");
+			assert.equal(labelOnly.markdown, "bold");
+			assert.deepEqual(resolves, [true, true]);
 		});
 	} finally {
 		await browser?.close();

@@ -15,7 +15,8 @@ const NON_CONTENT = "button, input, textarea, select, [role=button], [contentedi
 const SOURCE_NON_CONTENT = `${NON_CONTENT}, svg`;
 const BLOCKS = new Set(["ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "H1", "H2", "H3", "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION", "TABLE", "TD", "TH", "TR", "UL"]);
 const LEGACY_TEX = 'annotation[encoding="application/x-tex"]';
-/** Native Streamdown link safety renders links as buttons. */
+/** Native Streamdown link safety renders links as buttons. Their labels are
+ * message text, unlike other controls. */
 const LINK = 'button[data-streamdown="link"]';
 
 /** What a break inside a cell reads as. A quote of several cells uses a space,
@@ -72,8 +73,9 @@ export function readSourceText(sources: readonly Element[]) {
 
 /** Without Markdown blocks this must reproduce the pre-block citation text
  * byte for byte, including its single line breaks. Tables in `expanded` read
- * as cells separated by " | " with one line per row, not as their Markdown. */
-function projectSourceText(sources: readonly Element[], markdownBlocks: boolean, expanded?: ReadonlyMap<Element, CellBreak>): { text: string; chunks: TextChunk[] } {
+ * as cells separated by " | " with one line per row, not as their Markdown.
+ * Citation text saved before link labels were quoted has no `links`. */
+function projectSourceText(sources: readonly Element[], markdownBlocks: boolean, expanded?: ReadonlyMap<Element, CellBreak>, links = markdownBlocks): { text: string; chunks: TextChunk[] } {
 	let text = "";
 	const chunks: TextChunk[] = [];
 	let pendingGap = "";
@@ -124,7 +126,7 @@ function projectSourceText(sources: readonly Element[], markdownBlocks: boolean,
 			if (tex) add(element, isDisplayFormula(element) ? `$$${tex}$$` : `$${tex}$`, true);
 			return;
 		}
-		if (element.matches(SOURCE_NON_CONTENT) && !(cell && element.matches(LINK))) return;
+		if (element.matches(SOURCE_NON_CONTENT) && !(links && element.matches(LINK))) return;
 		const md = markdownBlocks ? element.getAttribute("data-selection-markdown") : null;
 		if (md) {
 			const breaks = cell ? undefined : expanded?.get(element);
@@ -213,9 +215,6 @@ export interface CapturedSelection {
 	viewport: Element;
 	messageId: string;
 	range: Range;
-	/** Only rich reconstruction consults the original selection before the
-	 * projection tightens it past excluded content at the ends. */
-	originalRange?: Range;
 	selector: TextSelector;
 }
 
@@ -336,7 +335,7 @@ export function captureSelection(viewport: Element, selection: Selection | null)
 	const tight = range.cloneRange();
 	if (first.atomic) tight.setStartBefore(first.node); else tight.setStart(start.node, start.offset);
 	if (last.atomic) tight.setEndAfter(last.node); else tight.setEnd(end.node, end.offset);
-	return { viewport, messageId, range: tight, originalRange: range, selector };
+	return { viewport, messageId, range: tight, selector };
 }
 
 type SelectedContent = { node: Node; value: string } & (
@@ -362,31 +361,8 @@ function isHiddenForSelectionMarkdown(element: Element): boolean {
 		style.clipPath === "inset(50%)" || style.clip === "rect(0px, 0px, 0px, 0px)");
 }
 
-export function excludesSelectionMarkdown(element: Element, inCell = false): boolean {
-	return (element.matches(RICH_NON_CONTENT) && !(inCell && element.matches(LINK))) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
-}
-
-/** Outside tables a link label is not in the quote, so a selected label
- * cannot claim a rich match either.
- * Check text slices, not whether the Range touches the button element. */
-function selectsUnprojectedLink(sources: Element[], selected: TextChunk[], range: Range): boolean {
-	const projected = new Set(selected.map(chunk => chunk.node));
-	const atomic = selected.filter(chunk => chunk.atomic);
-	for (const source of sources) {
-		for (const link of source.querySelectorAll(LINK)) {
-			if (!range.intersectsNode(link) || atomic.some(chunk => chunk.node.contains(link))) continue;
-			const walker = link.ownerDocument.createTreeWalker(link, 4 /* SHOW_TEXT */);
-			for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-				if (projected.has(text) || !selectableSlice({ node: text, start: 0, end: (text as Text).length }, range, true)) continue;
-				let node: Node | null = text;
-				for (; node; node = node.parentElement) {
-					if (isClosedDetailsBody(node) || (node.nodeType === 1 && isHiddenForSelectionMarkdown(node as Element))) break;
-				}
-				if (!node) return true;
-			}
-		}
-	}
-	return false;
+export function excludesSelectionMarkdown(element: Element): boolean {
+	return (element.matches(RICH_NON_CONTENT) && !element.matches(LINK)) || isClosedDetailsBody(element) || isHiddenForSelectionMarkdown(element);
 }
 
 /** The rich serializer uses the same content and boundaries as the quote.
@@ -404,11 +380,10 @@ export function selectedContent(capture: CapturedSelection): { sources: Element[
 	const checked = new Set<Node>();
 	for (const chunk of selected) {
 		for (let node: Node | null = chunk.node; node && !checked.has(node); node = node.parentElement) {
-			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element, !!chunk.cell) : isClosedDetailsBody(node)) return null;
+			if (node.nodeType === 1 ? excludesSelectionMarkdown(node as Element) : isClosedDetailsBody(node)) return null;
 			checked.add(node);
 		}
 	}
-	if (selectsUnprojectedLink(sources, selected, capture.originalRange ?? capture.range)) return null;
 	return { sources, expanded, parts: selected.map(chunk => {
 		const { node } = chunk;
 		if (chunk.atomic === "markdown-block") return { node, kind: "markdown-block", value: text.slice(chunk.start, chunk.end) };
@@ -449,6 +424,7 @@ export function resolveCitationRange(viewport: Element, messageId: string, selec
 	function* projections() {
 		const current = projectSourceText(sources, true);
 		yield current;
+		if (sources.some(source => source.querySelector(LINK))) yield projectSourceText(sources, true, undefined, false);
 		if (!current.chunks.some(chunk => chunk.atomic === "markdown-block")) return; // identical projections
 		yield projectSourceText(sources, false);
 		// A quote reads at most two tables as cells: where it starts and ends.

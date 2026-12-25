@@ -141,7 +141,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 	const table = "| Key | Value |\n| --- | --- |\n| entry | **highlight** |";
 	const diagram = "```mermaid title=source\nflowchart LR\nAlpha --> Beta\n```";
 	const plugin = "```lesson title=source\nfirst line\n```";
-	const markdown = ["Opening", table, diagram, plugin, "Ending"].join("\n\n");
+	const markdown = ["Opening", table, diagram, plugin, "Ending", "See [the **guide**](https://example.test/private)."].join("\n\n");
 	const wanted = ["ening", table, diagram, plugin, "Ending"].join("\n\n");
 	let dom!: ReturnType<typeof selectionDom>;
 	let passage: SideThreadOpenArgs["passage"];
@@ -197,6 +197,13 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		assert.equal(pluginRun?.text, "high");
 		assert.equal(pluginRun?.markdown, "**high**");
 
+		const linked = prose("See the guide."), label = linked.parentNode!.querySelector('[data-streamdown="link"]')!;
+		await runActions(() => dom.select(linked, 0, 1, linked.parentNode!.lastChild!, label.firstChild!, label.querySelector("strong")!.firstChild!));
+		assert.equal(passage?.text, "See the guide.");
+		assert.equal(cited?.text, "See the guide.");
+		assert.equal(pluginRun?.text, "See the guide.");
+		assert.equal(pluginRun?.markdown, "See the **guide**.");
+
 		await runActions(() => dom.select(prose("Opening"), 2, 6, prose("Ending"), cell, mermaid, mounted));
 		assert.ok(passage && cited && pluginRun);
 		assert.equal(passage.text, wanted);
@@ -208,8 +215,8 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		assert.deepEqual(pluginRun.selector, passage.selector);
 		assert.equal(start, 2);
 		assert.equal(prefix, "Op");
-		assert.equal(suffix, "");
-		const legacyText = ["Opening", "Key", "Value", "entry", "highlight", "Plugin preview", "Ending"].join("\n");
+		assert.equal(suffix, " See the guide.");
+		const legacyText = ["Opening", "Key", "Value", "entry", "highlight", "Plugin preview", "Ending", "See ."].join("\n");
 		const idx = legacyText.indexOf("highlight");
 		const legacy = { version: 1 as const, chatId: "lesson", messageId: "m1", ...createTextSelector(legacyText, idx, idx + 4)! };
 		await f.render(<Page saved={[legacy, cited]} />);

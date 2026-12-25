@@ -598,10 +598,10 @@ export interface PluginSelection {
 	 * inline formatting, with a hard break between rows. Links keep only labels.
 	 * run may receive a different frozen object than the selection predicates. */
 	readonly markdown?: string;
-	/** Selected text as used by Ask and Cite: rendered prose and ordinary code,
-	 * TeX formulas, whole GFM tables, and full Mermaid and plugin Markdown fences.
-	 * Partial tables include selected cell text and link labels, with pipes between
-	 * cells and line breaks between rows. */
+	/** Selected text as used by Ask and Cite: rendered prose with
+	 * link labels, ordinary code, TeX formulas, whole GFM tables, and full Mermaid
+	 * and plugin Markdown fences. Partial tables include only the selected
+	 * cell text, with pipes between cells and line breaks between rows. */
 	readonly text: string;
 	readonly source: PluginSelectionSource;
 	/** UTF-16 offsets into the whitespace-normalized projected message text, with

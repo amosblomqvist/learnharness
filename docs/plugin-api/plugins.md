@@ -3468,10 +3468,10 @@ readonly markdown?: string;
 
 ### PluginSelection text
 
-Selected text as used by Ask and Cite: rendered prose and ordinary code,
-TeX formulas, whole GFM tables, and full Mermaid and plugin Markdown fences.
-Partial tables include selected cell text and link labels, with pipes between
-cells and line breaks between rows.
+Selected text as used by Ask and Cite: rendered prose with
+link labels, ordinary code, TeX formulas, whole GFM tables, and full Mermaid
+and plugin Markdown fences. Partial tables include only the selected
+cell text, with pipes between cells and line breaks between rows.
 
 ```ts
 readonly text: string;

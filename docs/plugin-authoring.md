@@ -513,9 +513,9 @@ ineligible. `PluginSelection` contains the exact projected selected text, source
 message ID, session ID/kind and quote selector (UTF-16 offsets in the whitespace-
 normalized projection of the message and up to 32 normalized units of prefix/suffix).
 Ask and Cite use the same text. Rendered prose and ordinary code stay plain,
-and formulas carry TeX delimiters. Whole tables, Mermaid diagrams and plugin code
-blocks carry their Markdown source. A partial table selection includes the selected
-cell text and link labels. It uses ` | ` between cells and a line break between rows.
+links keep only their labels, and formulas carry TeX delimiters. Whole tables,
+Mermaid diagrams and plugin code blocks carry their Markdown source. A partial
+table selection includes only the selected cell text. It uses ` | ` between cells and a line break between rows.
 Within a single cell, line breaks stay intact. Across cells, in-cell breaks become
 spaces. Blank lines separate tables and fences from adjacent text. Selecting
 only a diagram with no selectable text remains unsupported. This is not the raw
