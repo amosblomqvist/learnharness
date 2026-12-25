@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -484,6 +484,49 @@ test("SDK subscription tool continuation preserves original admitted and denied 
 	assert.equal(ledger(f.directory).length, 1, "denied continuation never becomes a billed line");
 });
 
+test("onUsage creates a missing data directory and refuses non-regular usage ledgers", (t) => {
+	const f = fixture(t);
+	const nested = join(f.directory, "nested", "data");
+	const adapter = createPluginInference({ signal: f.signal.signal, dataDirectory: nested }, f.deps);
+	adapter.onUsage(spec, usage());
+	assert.equal(ledger(nested).length, 1);
+	assert.deepEqual(readdirSync(nested), ["usage.jsonl"]);
+	const blocked = fixture(t);
+	mkdirSync(join(blocked.directory, "usage.jsonl"));
+	assert.throws(() => blocked.adapter.onUsage(spec, usage()), /Unsafe plugin inference usage ledger/);
+});
+
+test("onUsage refuses a symlinked usage ledger without modifying its target", (t) => {
+	const f = fixture(t);
+	const outside = mkdtempSync(join(tmpdir(), "lh-plugin-inference-outside-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	const target = join(outside, "usage.jsonl");
+	writeFileSync(target, "outside ledger\n");
+	try { symlinkSync(target, join(f.directory, "usage.jsonl"), "file"); }
+	catch (error) {
+		if (["EPERM", "EACCES", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) { t.skip("symlinks need extra rights on this machine"); return; }
+		throw error;
+	}
+	assert.throws(() => f.adapter.onUsage(spec, usage()), /Unsafe plugin inference usage ledger/);
+	assert.equal(readFileSync(target, "utf8"), "outside ledger\n");
+});
+
+test("onUsage refuses a linked data directory without modifying its target", (t) => {
+	const f = fixture(t);
+	const outside = mkdtempSync(join(tmpdir(), "lh-plugin-inference-outside-"));
+	t.after(() => rmSync(outside, { recursive: true, force: true }));
+	writeFileSync(join(outside, "usage.jsonl"), "outside ledger\n");
+	const linked = join(f.directory, "linked-data");
+	try { symlinkSync(outside, linked, process.platform === "win32" ? "junction" : "dir"); }
+	catch (error) {
+		if (["EPERM", "EACCES", "ENOSYS"].includes((error as NodeJS.ErrnoException).code ?? "")) { t.skip("directory links need extra rights on this machine"); return; }
+		throw error;
+	}
+	const adapter = createPluginInference({ signal: f.signal.signal, dataDirectory: linked }, f.deps);
+	assert.throws(() => adapter.onUsage(spec, usage()), /Unsafe plugin inference usage directory/);
+	assert.equal(readFileSync(join(outside, "usage.jsonl"), "utf8"), "outside ledger\n");
+});
+
 test("managed accounting write failures are visible without logging request content; onUsage itself throws", { timeout: 3000 }, async (t) => {
 	const f = fixture(t, { produce(stream) {
 		const m = { ...output(), stopReason: "stop" as const, content: [{ type: "text" as const, text: "Native success" }] };
@@ -491,7 +534,7 @@ test("managed accounting write failures are visible without logging request cont
 	} });
 	const blocked = join(f.directory, "not-a-directory"); writeFileSync(blocked, "fixture");
 	const broken = createPluginInference({ signal: f.signal.signal, dataDirectory: blocked }, f.deps);
-	assert.throws(() => broken.onUsage(spec, usage()), /EEXIST|ENOTDIR/);
+	assert.throws(() => broken.onUsage(spec, usage()), /Unsafe plugin inference usage directory/);
 	const errors = t.mock.method(console, "error", () => {});
 	const service = createPluginAgentService({ store: createPluginAgentRecordStore(join(f.directory, "agents")), engineFor: broken.engineFor, onUsage: broken.onUsage });
 	t.after(() => service.dispose());
@@ -518,7 +561,7 @@ test("incomplete transport streams become explicit errors; usage persistence fai
 	// any real host storage or relying on platform permission behavior.
 	const blocked = join(g.directory, "not-a-directory"); writeFileSync(blocked, "fixture");
 	const broken = createPluginInference({ signal: g.signal.signal, dataDirectory: blocked }, g.deps);
-	await assert.rejects(broken.inference.complete(request()), /EEXIST|ENOTDIR/);
+	await assert.rejects(broken.inference.complete(request()), /Unsafe plugin inference usage directory/);
 	assert.equal(readFileSync(join(g.directory, "usage.jsonl"), "utf8"), "existing ledger\n");
 });
 

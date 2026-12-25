@@ -119,8 +119,23 @@ export function createPluginInference(
 			input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, totalTokens: usage.totalTokens,
 			cost: { input: usage.cost.input, output: usage.cost.output, cacheRead: usage.cost.cacheRead, cacheWrite: usage.cost.cacheWrite, total: usage.cost.total },
 		} };
-		fs.mkdirSync(directory, { recursive: true });
-		fs.appendFileSync(path.join(/* turbopackIgnore: true */ directory, "usage.jsonl"), `${JSON.stringify(row)}\n`, { mode: 0o600 });
+		const ledger = path.join(/* turbopackIgnore: true */ directory, "usage.jsonl");
+		let dirStat: fs.Stats;
+		try { dirStat = fs.lstatSync(directory); }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			fs.mkdirSync(directory, { recursive: true });
+			dirStat = fs.lstatSync(directory);
+		}
+		if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) throw new Error("Unsafe plugin inference usage directory");
+		const existing = fs.lstatSync(ledger, { throwIfNoEntry: false });
+		if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) throw new Error("Unsafe plugin inference usage ledger");
+		const fd = fs.openSync(ledger, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+		try {
+			const opened = fs.fstatSync(fd);
+			if (!opened.isFile() || opened.nlink !== 1 || (existing && (opened.dev !== existing.dev || opened.ino !== existing.ino))) throw new Error("Unsafe plugin inference usage ledger");
+			fs.writeFileSync(fd, `${JSON.stringify(row)}\n`);
+		} finally { fs.closeSync(fd); }
 	};
 	const engineFor = async (model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine> => {
 		check(signal);
