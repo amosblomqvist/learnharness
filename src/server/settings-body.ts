@@ -85,7 +85,7 @@ function asRecord(body: unknown): Record<string, unknown> | null {
 	return body as Record<string, unknown>;
 }
 
-/** general: { autoUpdate?: boolean } */
+/** Parse a replacement General section. */
 export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<GeneralSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
@@ -95,6 +95,12 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 			return { ok: false, error: "autoUpdate must be a boolean" };
 		}
 		settings.autoUpdate = raw.autoUpdate;
+	}
+	if (raw.replyNotifications !== undefined) {
+		if (typeof raw.replyNotifications !== "boolean") {
+			return { ok: false, error: "replyNotifications must be a boolean" };
+		}
+		settings.replyNotifications = raw.replyNotifications;
 	}
 	return { ok: true, settings };
 }

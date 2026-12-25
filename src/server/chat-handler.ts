@@ -51,6 +51,7 @@ import {
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import type { TurnOutcome } from "../core/events.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { applyParkedDismissal } from "./dismissal-park.ts";
@@ -592,9 +593,9 @@ export async function handleChatInput(
 	let turnClaimed = false;
 	let handedOff = false;
 	let inputSaved = false;
-	const releaseOwnership = () => {
-		if (preparation) preparation.finish();
-		else { endTurn(chatId); unregisterTurn(chatId); }
+	const releaseOwnership = (outcome?: TurnOutcome) => {
+		if (preparation) preparation.finish(outcome);
+		else { endTurn(chatId, undefined, outcome); unregisterTurn(chatId); }
 	};
 	// The entire owned region includes grading, persistence and construction.
 	// Every pre-handoff exit closes waiting views and releases its own claim.
@@ -973,6 +974,7 @@ export async function handleChatInput(
 		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
 		let stampedThisTurn: readonly LhMessage[] = [];
+		let loopFailed = false;
 		const handle = runPiTurn({
 			agent: constructed,
 			requestCycle,
@@ -997,6 +999,7 @@ export async function handleChatInput(
 			// route through here: they ride the error-result path and reach the
 			// transcript directly (the retry context the model saw).
 			onError: (error) => {
+				loopFailed = true;
 				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
 				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
 				console.error(`[chat ${chatId}] turn error:`, error);
@@ -1017,7 +1020,7 @@ export async function handleChatInput(
 				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error), nativeFailures);
 				try { applyParkedDismissal(stores.chatStore, chatId, writeOptions); }
 				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
-				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
+				finally { releaseOwnership("failed"); unregisterLiveAgent(chatId); }
 				// The canonical save may have succeeded before later bookkeeping
 				// threw. Reconcile against actual durability, never replay input
 				// merely because usage/extraction/other settlement work failed.
@@ -1082,7 +1085,11 @@ export async function handleChatInput(
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted
 				// record — endTurn only after persistTurn has done its job.
-				releaseOwnership();
+				const lastAssistant = stamped.findLast(message => message.role === "assistant");
+				const outcome = isAborted || lastAssistant?.stopReason === "aborted" ? "stopped"
+					: loopFailed || lastAssistant?.stopReason === "error" ? "failed"
+					: lastAssistant ? "completed" : undefined;
+				releaseOwnership(outcome);
 				// Wave C steer settlement: the live agent is dead (no more
 				// followUp handoffs) - reconcile the steer registry against
 				// what this run actually persisted (in-run injections

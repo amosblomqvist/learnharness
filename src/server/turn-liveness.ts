@@ -21,7 +21,7 @@
  * second writer. Handoff restores the teacher TTL with a fresh timestamp.
  */
 
-import { emit } from "../core/events.ts";
+import { emit, type TurnOutcome } from "../core/events.ts";
 import { clearTurnFailureNotice } from "./turn-runs.ts";
 
 interface TurnOwner {
@@ -75,10 +75,10 @@ export function beginTurn(chatId: string, preparationOwner?: object): boolean {
  * owner fences cleanup against a newer turn; omitted retains the original
  * unconditional end API for ordinary turns.
  */
-export function endTurn(chatId: string, owner?: object): void {
+export function endTurn(chatId: string, owner?: object, outcome?: TurnOutcome): void {
 	if (owner && owners().get(chatId)?.token !== owner) return;
 	owners().delete(chatId);
-	if (inFlight.delete(chatId)) emit("turn-settled", { chatId });
+	if (inFlight.delete(chatId)) emit("turn-settled", outcome === undefined ? { chatId } : { chatId, outcome });
 }
 
 /** Private ownership fence for preparation and its handed-off teacher. */

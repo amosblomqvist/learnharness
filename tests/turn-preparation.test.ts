@@ -4,7 +4,7 @@ import { claimPreparingTurn } from "../src/server/turn-preparation.ts";
 import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.ts";
 import { abortTurn, registerTurn, rememberTurnFailure, runningTurn, settledTurnResponse, unregisterTurn } from "../src/server/turn-runs.ts";
 import type { PiTurnHandle } from "../src/server/pi/ui-stream.ts";
-import { subscribe } from "../src/core/events.ts";
+import { subscribe, type ServerEvent } from "../src/core/events.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const terminal = 'data: {"type":"turn-settled"}\n\ndata: [DONE]\n\n';
@@ -187,17 +187,18 @@ describe("private turn preparation ownership", () => {
 	it("settlement announces once and cannot unregister a successor admitted by a settlement listener", () => {
 		const id = chatId();
 		const prep = claimPreparingTurn(id)!;
+		prep.handoff(teacher().handle);
 		const next: { prep: ReturnType<typeof claimPreparingTurn> } = { prep: null };
-		let settled = 0;
+		const settled: ServerEvent<"turn-settled">[] = [];
 		const off = subscribe((event) => {
 			if (event.type !== "turn-settled" || event.chatId !== id) return;
-			settled++;
+			settled.push(event);
 			assert.equal(isTurnRunning(id), false);
 			next.prep = claimPreparingTurn(id);
 		});
 		try {
-			prep.finish(); prep.finish();
-			assert.equal(settled, 1);
+			prep.finish("completed"); prep.finish();
+			assert.deepEqual(settled, [{ type: "turn-settled", chatId: id, outcome: "completed" }]);
 			assert.ok(next.prep);
 			assert.equal(next.prep.isCurrent(), true);
 			assert.ok(runningTurn(id), "late unregister did not remove the successor");

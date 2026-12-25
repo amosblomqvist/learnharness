@@ -16,7 +16,7 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { after, describe, it } from "node:test";
+import { after, describe, it, type TestContext } from "node:test";
 import {
 	createFauxCore,
 	fauxAssistantMessage,
@@ -30,6 +30,7 @@ import { createTeacherTools } from "../src/agent/tools.ts";
 import { handleChatInput, handleChatRequest } from "../src/server/chat-handler.ts";
 import { effectiveSettings } from "../src/server/stores.ts";
 import { isTurnRunning } from "../src/server/turn-liveness.ts";
+import { subscribe, type ServerEvent } from "../src/core/events.ts";
 import { deliverJobResult, registerLiveAgent, setTurnRunner, steerLiveChat, unregisterLiveAgent } from "../src/server/jobs.ts";
 import { SessionModel } from "../components/session-core.ts";
 import { buildSubagentSteer } from "../src/core/contracts.ts";
@@ -175,6 +176,14 @@ async function drainRunning(chatId: string): Promise<string> {
 	const handle = runningTurn(chatId);
 	if (!handle) assert.fail(`no running turn to drain: ${chatId}`);
 	return new Response(handle.subscribe()).text();
+}
+
+function observeSettlements(t: TestContext, chatId: string) {
+	const events: ServerEvent<"turn-settled">[] = [];
+	t.after(subscribe(event => {
+		if (event.type === "turn-settled" && event.chatId === chatId) events.push(event);
+	}));
+	return events;
 }
 
 function waitFor(cond: () => boolean, timeoutMs = 8000, what = "condition"): Promise<void> {
@@ -366,9 +375,10 @@ describe("teacher chat flow (scripted model)", () => {
 		assert.equal(res.status, 400);
 	});
 
-	it("refuses malformed inputs with a clean 400 — no liveness effects, no lockout", async () => {
+	it("refuses malformed inputs with a clean 400 — no liveness effects, no lockout", async t => {
 		const chat = createConfiguredChat("Test: malformed input");
 		createdChats.push(chat.id);
+		const settlements = observeSettlements(t, chat.id);
 
 		// A text event with no text: refused at the parse boundary.
 		const res = await handleChatRequest(post(chat.id, { type: "text" }), agentFactory(scriptedTeacher(defaultLesson).engine));
@@ -383,14 +393,14 @@ describe("teacher chat flow (scripted model)", () => {
 		);
 		assert.equal(res2.status, 400, "an answer with no pending question call is refused");
 		assert.equal(isTurnRunning(chat.id), false);
+		assert.deepEqual(settlements, []);
 
 		// And the chat is NOT locked: the next (valid) turn is accepted.
-		const ok = await handleChatRequest(
+		await drainTurn(
 			post(chat.id, { type: "text", text: "teach me" }),
 			agentFactory(scriptedTeacher(defaultLesson).engine),
 		);
-		assert.equal(ok.status, 200);
-		await drain(ok);
+		assert.deepEqual(settlements, [{ type: "turn-settled", chatId: chat.id, outcome: "completed" }]);
 	});
 
 	it("streams the toolCall partial before tool_execution_start/end (protocol pin for the 'Writing a question…' shimmer)", async () => {
@@ -856,11 +866,12 @@ describe("chat store", () => {
 });
 
 describe("canonical persistence failures", () => {
-	it("refuses a failed input save without building an agent or leaving a live turn", async () => {
+	it("refuses a failed input save without building an agent or leaving a live turn", async t => {
 		const { engine } = scriptedTeacher(defaultLesson);
 		const chat = createConfiguredChat("Test: failed answer write-ahead");
 		createdChats.push(chat.id);
 		await drainTurn(post(chat.id, { type: "text", text: "quiz me" }), agentFactory(engine));
+		const settlements = observeSettlements(t, chat.id);
 		const before = chatStore.getChat(chat.id)!.messages;
 		const save = chatStore.saveMessages;
 		let builds = 0;
@@ -881,14 +892,16 @@ describe("canonical persistence failures", () => {
 			assert.equal(isTurnRunning(chat.id), false);
 			assert.equal(runningTurn(chat.id), undefined);
 			assert.deepEqual(chatStore.getChat(chat.id)!.messages, before);
+			assert.deepEqual(settlements, [{ type: "turn-settled", chatId: chat.id }]);
 		} finally { chatStore.saveMessages = save; }
 	});
 
-	it("reports a failed reply save before DONE while keeping the accepted answer durable", async () => {
+	it("reports a failed reply save before DONE while keeping the accepted answer durable", async t => {
 		const { engine } = scriptedTeacher(defaultLesson);
 		const chat = createConfiguredChat("Test: failed reply persistence");
 		createdChats.push(chat.id);
 		await drainTurn(post(chat.id, { type: "text", text: "quiz me" }), agentFactory(engine));
+		const settlements = observeSettlements(t, chat.id);
 		const save = chatStore.saveMessages;
 		let writes = 0;
 		chatStore.saveMessages = (id, messages) => {
@@ -904,6 +917,7 @@ describe("canonical persistence failures", () => {
 			assert.equal(isTurnRunning(chat.id), false);
 			assert.equal(runningTurn(chat.id), undefined);
 			assert.equal(chatStore.getChat(chat.id)!.messages.at(-1)?.role, "toolResult");
+			assert.deepEqual(settlements, [{ type: "turn-settled", chatId: chat.id, outcome: "failed" }]);
 			// The normal submitter may not reach GET /stream until AFTER the
 			// failing turn has left the live registry. It must still see it.
 			const late = await streamRoute.GET(new Request("http://test/stream"), { params: Promise.resolve({ id: chat.id }) });
@@ -1150,6 +1164,21 @@ describe("the key-presence turn gate (provider-key interlude, 2026-09-25)", () =
 });
 
 describe("background-turn runner (owner ruling 2026-09-25: every turn is a server-side process, clients are views)", () => {
+	for (const source of ["assistant response", "agent loop"] as const) {
+		it(`reports a failed outcome for an error from the ${source}`, async t => {
+			const chat = createConfiguredChat("Test: turn error outcome");
+			createdChats.push(chat.id);
+			const settlements = observeSettlements(t, chat.id);
+			const { engine } = scriptedTeacher(() => [() => fauxAssistantMessage("", { stopReason: "error", errorMessage: "synthetic provider error" })]);
+			await drainTurn(post(chat.id, { type: "text", text: "teach me" }), opts => {
+				const agent = createTeacherAgent(undefined, { engine, messages: opts.messages });
+				if (source === "agent loop") agent.continue = async () => { throw new Error("synthetic loop error"); };
+				return agent;
+			});
+			assert.deepEqual(settlements, [{ type: "turn-settled", chatId: chat.id, outcome: "failed" }]);
+		});
+	}
+
 	it("CONNECTION DIET B (owner, 2026-10-10): the POST acks and closes — the response never holds the turn's stream", async () => {
 		let release!: () => void;
 		const gate = new Promise<void>((r) => (release = r));
@@ -1249,10 +1278,11 @@ describe("background-turn runner (owner ruling 2026-09-25: every turn is a serve
 		assert.ok(JSON.stringify(record.messages).includes(long), "persistTurn wrote the settled message in full");
 	});
 
-	it("remote abort: any client can stop a running turn; the partial persists; subscribers close cleanly", async () => {
+	it("remote abort: any client can stop a running turn; the partial persists; subscribers close cleanly", async t => {
 		const engine = abortableTeacher();
 		const chat = createConfiguredChat("Test: remote abort");
 		createdChats.push(chat.id);
+		const settlements = observeSettlements(t, chat.id);
 
 		const res = await handleChatRequest(post(chat.id, { type: "text", text: "wait forever" }), agentFactory(engine));
 		assert.equal(res.status, 200);
@@ -1270,6 +1300,7 @@ describe("background-turn runner (owner ruling 2026-09-25: every turn is a serve
 		const saved = chatStore.getChat(chat.id)!;
 		assert.ok(saved.messages.length >= 2, "the partial transcript persisted via the usual settle path");
 		assert.equal(runningTurn(chat.id), undefined, "handle unregistered after the aborted settle");
+		assert.deepEqual(settlements, [{ type: "turn-settled", chatId: chat.id, outcome: "stopped" }]);
 
 		// Honest 409 semantics: there is nothing left to abort.
 		assert.deepEqual(abortTurn(chat.id), { ok: false, reason: "not_running" }, "second abort is not_running");

@@ -5,6 +5,7 @@
  * never aborts preparation or another view.
  */
 import type { PiTurnHandle } from "./pi/ui-stream.ts";
+import type { TurnOutcome } from "../core/events.ts";
 import { beginTurn, endTurn, handoffTurn, isTurnOwner } from "./turn-liveness.ts";
 import { registerTurn, runningTurn, settledTurnResponse, unregisterTurn } from "./turn-runs.ts";
 
@@ -12,7 +13,7 @@ export interface TurnPreparation {
 	readonly signal: AbortSignal;
 	isCurrent(): boolean;
 	handoff(realHandle: PiTurnHandle): void;
-	finish(): void;
+	finish(outcome?: TurnOutcome): void;
 }
 
 /** Claims the existing per-session turn gate, with no await or separate job.
@@ -110,14 +111,14 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 			real = realHandle;
 			connectWaiting();
 		},
-		finish() {
+		finish(outcome) {
 			if (finished) return;
 			finished = true;
 			connectWaiting();
 			// Keep the handle registered until liveness settlement, matching
 			// ordinary turns. Both deletions are fenced against a successor,
 			// including one admitted by a teacher TTL expiration.
-			endTurn(chatId, owner);
+			endTurn(chatId, owner, outcome);
 			unregisterTurn(chatId, outer);
 		},
 	};
