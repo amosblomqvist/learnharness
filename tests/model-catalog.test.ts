@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { after, describe, it } from "node:test";
+import fsDefault from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { after, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 const testData = fs.mkdtempSync(path.join(os.tmpdir(), "lh-cli-catalog-data-"));
 process.env.LH_DATA_DIR = testData;
@@ -378,9 +380,21 @@ function withClaudeInstalled(installed: boolean, fn: () => void, enabled = true)
 	process.env.HOME = dir;
 	delete process.env.npm_config_prefix;
 
+	// Discovery also checks fixed install directories outside PATH and HOME.
+	const accessSync = fsDefault.accessSync;
+	const access = mock.method(fsDefault, "accessSync", (candidate: fs.PathLike, mode?: number) => {
+		if (mode === fs.constants.X_OK && typeof candidate === "string"
+			&& /^(claude|claude\.exe)$/i.test(path.basename(candidate)) && path.dirname(candidate) !== dir) {
+			throw new Error("Claude executable is outside the fixture directory");
+		}
+		accessSync(candidate, mode);
+	});
+	syncBuiltinESMExports();
 	try {
 		fn();
 	} finally {
+		access.mock.restore();
+		syncBuiltinESMExports();
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) delete process.env[name];
 			else process.env[name] = value;
