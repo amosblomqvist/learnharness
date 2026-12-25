@@ -26,6 +26,36 @@ test("raster images reuse the figure viewport without SVG markup, white backing 
 	assert.doesNotMatch(html, /filter:invert|bg-white/);
 });
 
+test("rendered diagrams mount their node at the measured width with zoom controls", async () => {
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const previous = new Map<string, PropertyDescriptor | undefined>();
+	for (const [key, value] of Object.entries({ window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	}
+	const root = createRoot(document.getElementById("root")!);
+	const node = document.createElement("div");
+	node.append(document.createElementNS("http://www.w3.org/2000/svg", "svg"));
+	try {
+		await act(async () => root.render(<InteractionLayersProvider><MermaidOverlay rendered={{ node, width: 960, height: 480 }} onClose={() => {}} /></InteractionLayersProvider>));
+		const overlay = document.querySelector('[data-testid="mermaid-overlay"]')!;
+		const holder = overlay.querySelector("[data-lh-overlay-chart]")!;
+		assert.equal(overlay.getAttribute("aria-label"), "Diagram focus");
+		assert.equal(holder.firstElementChild, node);
+		assert.equal(holder.parentElement?.style.width, "960px");
+		assert.equal(overlay.querySelector("img"), null);
+		for (const label of ["Zoom out", "Fit diagram to view", "Zoom in"]) {
+			assert.ok(overlay.querySelector(`[aria-label="${label}"]`));
+		}
+	} finally {
+		await act(async () => root.unmount());
+		for (const [key, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
 test("clicking a thumbnail opens the same accepted bytes in the shared viewer and X closes it", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const previous = new Map<string, PropertyDescriptor | undefined>();

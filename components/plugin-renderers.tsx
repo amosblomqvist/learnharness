@@ -42,7 +42,7 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown 
 	const body = <div ref={container} data-plugin-renderer={label} data-selection-markdown={markdown} className="min-w-0" />;
 	// Use a host-owned column; a floating corner could cover the plugin's
 	// diagram or controls, and a failed renderer has its own fallback copy.
-	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}{corner}</div> : body;
+	return corner ? <div data-plugin-block className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}{corner}</div> : body;
 }
 
 export function PluginCodeBlock({ language, source, meta, incomplete, fallback, corner, getMarkdown }: Omit<PluginCodeBlockProps, "signal"> & {

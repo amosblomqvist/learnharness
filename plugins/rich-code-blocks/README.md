@@ -48,7 +48,8 @@ size, normal labels are approximately **19.4 px**. Text-relative SVG width follo
 surrounding font-size changes without replacing the SVG or recompiling TeX. Authored relative font sizes (including
 subscripts), diagram proportions and the original tight viewBox are preserved.
 Wide TikZ diagrams scroll horizontally within their own wrapper instead of
-shrinking their labels. The wrapper uses **12 px padding** and centering without
+shrinking their labels. Use the full-screen button to fit the whole diagram
+and pan or zoom. The wrapper uses **12 px padding** and centering without
 extra margins or blank drawing space. Chemistry and music use natural sizing
 and fit-to-width behavior.
 

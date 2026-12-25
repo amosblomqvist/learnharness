@@ -22,8 +22,9 @@
  * top-right corner, revealed on hover — copying the SOURCE (table → GFM,
  * ordinary code → text, Mermaid and plugin blocks → Markdown fences,
  * math → TeX with display delimiters). Hover doesn't shift layout; the icon
- * lives in dead corner space or outside the plugin mount. Mermaid also gets
- * an EXPAND icon (opens the session overlay) when a chat page is mounted.
+ * lives in dead corner space or outside the plugin mount. Mermaid and TikZ
+ * also get an EXPAND icon (opens the session overlay) when a chat page is
+ * mounted.
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -230,6 +231,34 @@ function MermaidInline({ chart, getSource }: { chart: string; getSource: () => s
 	);
 }
 
+/** Opens a copy of this block's rendered TikZ in the session overlay. The copy
+ *  keeps the plugin's wrapper, which carries its theme colors. CSS hides the
+ *  button until the plugin has rendered an svg. A separate component, so only
+ *  TikZ blocks re-render when the session context changes. */
+function ExpandTikz() {
+	const openRendered = useSessionMermaid()?.openRendered;
+	if (!openRendered) return null;
+	return (
+		<Hint label="Open full-screen" side="bottom">
+			<button
+				type="button"
+				aria-label="Expand diagram"
+				data-testid="md-tikz-expand"
+				className="hidden size-6 items-center justify-center rounded-md text-muted-foreground/70 opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/md:opacity-100 group-has-[[data-plugin-renderer]_svg]/md:flex"
+				onClick={(e) => {
+					blurAfterPointerClick(e);
+					const svg = e.currentTarget.closest("[data-plugin-block]")?.querySelector("[data-plugin-renderer] svg");
+					if (!svg?.parentElement) return;
+					const { width, height } = svg.getBoundingClientRect();
+					openRendered({ node: svg.parentElement.cloneNode(true) as HTMLElement, width, height });
+				}}
+			>
+				<MaximizeIcon className="size-3.5" />
+			</button>
+		</Hint>
+	);
+}
+
 /** The Streamdown `code` override: inline code passes through with the
  *  house inline classes; block fences split — mermaid renders as the bare
  *  chart above, everything else delegates to streamdown's exported
@@ -276,8 +305,10 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 			/>
 		</div>
 	);
+	const copy = <CopyCorner getText={getFence} label="Copy source" />;
+	const corner = language === "tikz" ? <div className="flex flex-col">{copy}<ExpandTikz /></div> : copy;
 	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
-		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label="Copy source" />} />;
+		getMarkdown={getFence} corner={corner} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
