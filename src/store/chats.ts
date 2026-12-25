@@ -62,6 +62,36 @@ const publicSide = ({ antigravityResume: _native, ...thread }: StoredSideChatThr
 function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 	return { ...record, ...(record.sideChats ? { sideChats: record.sideChats.map(publicSide) } : {}) };
 }
+type ChatMessageWriteListener = (chatId: string) => void;
+
+interface LhChatWriteGlobal {
+	__lhChatMessageWriteListeners?: Set<ChatMessageWriteListener>;
+}
+
+function messageWriteListeners(): Set<ChatMessageWriteListener> {
+	const g = globalThis as typeof globalThis & LhChatWriteGlobal;
+	return (g.__lhChatMessageWriteListeners ??= new Set());
+}
+
+/** Process-local notification for server waiters (e.g. waitForIdle) when a
+ *  chat's transcript or existence changes — avoids polling the JSON file while
+ *  keeping content writes silent on the public SSE bus (THE SILENCE LAW). */
+export function onChatMessagesChanged(listener: ChatMessageWriteListener): () => void {
+	const set = messageWriteListeners();
+	set.add(listener);
+	return () => set.delete(listener);
+}
+
+function notifyChatMessagesChanged(chatId: string): void {
+	for (const listener of [...messageWriteListeners()]) {
+		try {
+			listener(chatId);
+		} catch (err) {
+			console.error(`[chat ${chatId}] message-write listener failed:`, err);
+		}
+	}
+}
+
 // Ordinary saves keep the Windows in-place fallback even if they carry a
 // resume reference forward. Native input, settlement and reference barriers do not.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
@@ -257,6 +287,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, options?.nativeSettlement === true);
+	notifyChatMessagesChanged(id);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.
@@ -352,6 +383,7 @@ function deleteChat(id: string): boolean {
 		fs.unlinkSync(chatFile(id));
 		removeLeftoverTemps(chatFile(id));
 		emit("chats-changed", {}); // only a real removal — the present-entry law
+		notifyChatMessagesChanged(id);
 		return true;
 	} catch {
 		return false; // never existed, already deleted, or unreadable — same answer

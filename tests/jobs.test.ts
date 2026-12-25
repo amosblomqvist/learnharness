@@ -1107,6 +1107,79 @@ describe("wake pipeline (src/server/jobs.ts)", () => {
 		assert.equal(jobStore.getJob(jobId)!.status, "done");
 	});
 
+	it("does not re-read chatStore.getChat while parked on a pending quiz or live turn", async () => {
+		const { chatId, steer } = setup();
+		let fired = 0;
+		setTurnRunner(async () => {
+			fired++;
+			return 200;
+		});
+
+		chatStore.saveMessages(chatId, [
+			{ id: "u1", role: "user", content: "hello", timestamp: 1 } as never,
+			{
+				id: "a1",
+				role: "assistant",
+				content: [{ type: "toolCall", id: "quiz-call", name: "quiz", arguments: { question: "q", choices: ["a", "b"] } as never }],
+				api: "openai-completions",
+				provider: "openrouter",
+				model: "test",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				stopReason: "toolUse",
+				timestamp: 1,
+			} as never,
+		]);
+
+		const originalGetChat = chatStore.getChat;
+		let reads = 0;
+		chatStore.getChat = ((id: string) => {
+			if (id === chatId) reads++;
+			return originalGetChat(id);
+		}) as typeof chatStore.getChat;
+
+		try {
+			const delivery = deliverJobResult(steer);
+			// Let the initial pump check + park in waitForIdle settle.
+			await delay(50);
+			const readsAfterPark = reads;
+
+			// Previously waitForIdle polled chatStore.getChat every 400ms (3+ reads in 1200ms).
+			await delay(1200);
+			assert.equal(reads, readsAfterPark, "zero idle chat reads while parked behind an unanswered quiz");
+			assert.equal(fired, 0, "no wake while the quiz is pending");
+
+			// While a turn is running, answering the quiz must still park without polling disk until turn-settled.
+			assert.equal(beginTurn(chatId), true);
+			const record = originalGetChat(chatId)!;
+			chatStore.saveMessages(chatId, [
+				...record.messages,
+				{
+					id: "r1",
+					role: "toolResult",
+					toolCallId: "quiz-call",
+					toolName: "quiz",
+					content: [{ type: "text", text: "answered" }],
+					details: { answer: "a", correct: true, explanation: "" },
+					isError: false,
+					timestamp: 1,
+				} as never,
+			]);
+			await delay(50);
+			const readsDuringTurn = reads;
+			await delay(900);
+			assert.equal(reads, readsDuringTurn, "zero chat reads while waiting for a running turn to settle");
+			assert.equal(fired, 0, "no wake while the turn is still running");
+
+			endTurn(chatId);
+			await waitFor(() => fired > 0, 8000, "wake immediately after turn-settled");
+			await delivery;
+		} finally {
+			endTurn(chatId);
+			discardChatDeliveries(chatId);
+			chatStore.getChat = originalGetChat;
+		}
+	});
+
 	for (const pause of ["dismissal", "question recovery"] as const) it(`the ${pause} pause holds deliveries until the user's next turn settles`, async () => {
 		const { chatId, jobId, steer } = setup();
 		let fired = 0;
