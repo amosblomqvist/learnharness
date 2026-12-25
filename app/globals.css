@@ -1198,6 +1198,19 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 .lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
 	-webkit-app-region: no-drag;
 }
+/* A narrow column can leave a top bar shorter than what it holds, and the rest
+   runs on under the next panel. The recording sign's Stop stays at the bar's
+   visible end then, over whatever is there. */
+header.lh-wco-gutter:has([data-testid="recording-sign"]) {
+	overflow: hidden;
+}
+header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
+	position: sticky;
+	right: 0.75rem;
+	z-index: 1;
+	background: var(--background);
+	box-shadow: -0.5rem 0 var(--background);
+}
 .lh-wco-floating {
 	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
 	max-width: max(0px, calc(100% - 5.5rem - var(--lh-wco-right, 0px) - var(--lh-panel-reveal-offset, 0px)));
