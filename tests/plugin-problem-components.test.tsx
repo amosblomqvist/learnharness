@@ -8,6 +8,7 @@ import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
+import { clearFocusFlash } from "../components/arrival-flash.ts";
 import type { PluginProblemDraft } from "../components/session-core.ts";
 import type { ProblemRendererRegistration } from "../components/plugin-manager.ts";
 import type { PluginProblemSnapshot, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmission, PluginSubmissionTarget, PluginSurfaceTarget, PluginQuestionEditorKey } from "../src/core/index.ts";
@@ -170,8 +171,17 @@ test("native plugin problem editor composes choice widget focus and selection wi
   assert.equal((await press("Enter")).defaultPrevented, true); assert.equal(f.state.inputs.length, 0, "editor explicitly claimed Enter; no activation is synthesized");
   assert.equal((await press("Enter", { metaKey: true })).defaultPrevented, true); assert.equal(f.state.inputs.length, 1);
   assert.deepEqual(calls, ["Enter"]); assert.deepEqual(f.state.inputs[0], { type: "plugin-problem-submission", problemId: snapshot.problemId, occurrence, submission: "b", thinking: "original thinking" });
+  // Tab flashes the box it lands in; the boxes are told apart by their left edge.
+  const boxes = [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")];
+  assert.equal(boxes.length, 2, "the editor and the thinking field");
+  boxes.forEach((box, index) => { box.getBoundingClientRect = () => ({ left: index * 100, top: 0, right: index * 100 + 50, bottom: 20, width: 50, height: 20 }) as DOMRect; });
+  const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(outline => outline.style.left);
+  clearFocusFlash();
   await press("Tab"); assert.ok(document.activeElement === document.querySelector('[data-testid="practice-thinking-field"] [data-file-path-input]'));
+  assert.deepEqual(flashed(), ["100px"], "the thinking field flashes");
   await press("Tab"); assert.ok(document.activeElement === b);
+  assert.deepEqual(flashed(), ["0px"], "the editor flashes");
+  clearFocusFlash();
   f.state.ready = false; await f.render(); assert.ok(b.hasAttribute("disabled"));
   assert.equal((await press("Enter", { ctrlKey: true })).defaultPrevented, false); assert.equal(f.state.inputs.length, 1);
 });

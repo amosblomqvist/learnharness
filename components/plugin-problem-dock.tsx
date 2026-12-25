@@ -9,6 +9,7 @@ import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
+import { flashFocus } from "./arrival-flash";
 import { isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
@@ -110,6 +111,8 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     cycle() {
       const thinking = root.current?.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]');
       if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
+      const landed = document.activeElement;
+      if (landed && landed !== document.body) flashFocus(landed, controller);
     },
   }), [controller]);
   const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
@@ -121,7 +124,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
         editor: <div className="px-4 py-2">
           {reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing problem…</p>}
           {unavailable && <p role="status" className="text-sm text-muted-foreground">Problem unavailable</p>}
-          <div ref={editor} hidden={unavailable || failed} />
+          <div ref={editor} data-lh-flash-box="" hidden={unavailable || failed} />
         </div>,
         prepare: (captureThinking, clearThinking) => { void latestSubmit.current(captureThinking, clearThinking); },
       }} />
