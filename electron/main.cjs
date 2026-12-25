@@ -166,7 +166,7 @@ const trustedAppWindows = new Set();
 // anything main-side is recoverable by logging it. Log-and-continue.
 process.on("uncaughtException", (err) => {
 	try {
-		log(`uncaught: ${err?.stack ?? err}`);
+		log(`uncaught: ${err?.stack ?? err}`, { sync: true });
 	} catch {
 		/* nothing left to write to */
 	}
@@ -202,7 +202,70 @@ function freePort() {
  *  effect on the next model call — no restart. Real environment variables
  *  still win over the file inside the child (its documented rule). */
 
-function log(line) {
+let logStream = null;
+let logFilePath = null;
+const pendingLogEntries = [];
+
+function resolveLogFilePath() {
+	try {
+		return path.join(app.getPath("userData"), "logs", "main.log");
+	} catch {
+		return logFilePath;
+	}
+}
+
+function pruneFlushedLogEntries() {
+	while (pendingLogEntries.length > 0 && pendingLogEntries[0].flushed) {
+		pendingLogEntries.shift();
+	}
+}
+
+function getLogStream() {
+	try {
+		const file = resolveLogFilePath();
+		if (!file) return null;
+		if (logStream && logFilePath === file && !logStream.destroyed) return logStream;
+		logStream?.end();
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		logFilePath = file;
+		const stream = fs.createWriteStream(file, { flags: "a" });
+		stream.on("error", () => {
+			if (logStream === stream) logStream = null;
+		});
+		logStream = stream;
+		return stream;
+	} catch {
+		return null;
+	}
+}
+
+/** Synchronously flush any buffered async log lines to disk so fatal errors
+ *  and abrupt exits (app.exit / process exit / uncaughtException) never drop logs. */
+function flushLogsSync() {
+	const stream = logStream;
+	logStream = null;
+	if (stream && !stream.destroyed) {
+		try {
+			stream.destroy();
+		} catch {
+			/* best effort */
+		}
+	}
+	if (pendingLogEntries.length === 0) return;
+	const buffered = pendingLogEntries.filter((e) => !e.flushed).map((e) => e.text).join("");
+	pendingLogEntries.length = 0;
+	if (!buffered) return;
+	try {
+		const file = resolveLogFilePath();
+		if (!file) return;
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		fs.appendFileSync(file, buffered);
+	} catch {
+		/* best effort */
+	}
+}
+
+function log(line, { sync = false } = {}) {
 	const stamp = new Date().toISOString();
 	if (stdoutState !== "broken") {
 		try {
@@ -220,10 +283,29 @@ function log(line) {
 	}
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
+	const entry = `[${stamp}] ${line}\n`;
+	if (sync) {
+		flushLogsSync();
+		try {
+			const file = resolveLogFilePath();
+			if (file) {
+				fs.mkdirSync(path.dirname(file), { recursive: true });
+				fs.appendFileSync(file, entry);
+			}
+		} catch {
+			/* best effort */
+		}
+		return;
+	}
 	try {
-		const dir = path.join(app.getPath("userData"), "logs");
-		fs.mkdirSync(dir, { recursive: true });
-		fs.appendFileSync(path.join(dir, "main.log"), `[${stamp}] ${line}\n`);
+		const stream = getLogStream();
+		if (!stream) return;
+		const pending = { text: entry, flushed: false };
+		pendingLogEntries.push(pending);
+		stream.write(entry, () => {
+			pending.flushed = true;
+			pruneFlushedLogEntries();
+		});
 	} catch {
 		/* best effort */
 	}
@@ -278,19 +360,27 @@ function startServer(port) {
 }
 
 /** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+function waitUntilUp(url, timeoutMs = 30_000) {
+	const deadline = Date.now() + timeoutMs;
+	let delay = 25;
 	return new Promise((resolve, reject) => {
-		const attempt = (n) => {
+		const attempt = () => {
 			const req = http.get(url, (res) => {
 				res.resume();
 				resolve(res.statusCode !== undefined);
 			});
 			req.on("error", () => {
-				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) {
+					reject(new Error(`server never answered on ${url}`));
+					return;
+				}
+				const wait = Math.min(delay, remaining);
+				delay = Math.min(delay * 2, 100);
+				setTimeout(attempt, wait);
 			});
 		};
-		attempt(tries);
+		attempt();
 	});
 }
 
@@ -709,8 +799,12 @@ async function main() {
 
 	// The child must not outlive us — cover every quit path.
 	app.on("before-quit", killServer);
+	app.on("before-quit", flushLogsSync);
+	app.on("will-quit", flushLogsSync);
 	process.on("exit", killServer);
+	process.on("exit", flushLogsSync);
 	process.on("SIGHUP", killServer);
+	process.on("SIGHUP", flushLogsSync);
 
 	await app.whenReady();
 
@@ -752,11 +846,10 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
 		log(`starting server: ${serverEntry()}`);
 		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
 		await startServer(new URL(url).port);
-		await waitUntilUp(url);
+		await Promise.all([waitUntilUp(url), subscriptions.ready]);
 		log(`server up: ${url}`);
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
@@ -770,7 +863,7 @@ async function main() {
 			log(`dev server ready: ${devUrl}`);
 		} catch (error) {
 			if (!startup.signal.aborted) {
-				log(`dev server startup failed: ${error?.message ?? error}`);
+				log(`dev server startup failed: ${error?.message ?? error}`, { sync: true });
 				app.exit(1);
 			}
 			return;
