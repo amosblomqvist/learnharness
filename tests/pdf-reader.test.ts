@@ -14,6 +14,8 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { runPdfReaderAgent } from "../src/agent/subagents/pdf-reader.ts";
 import type { HeadlessApi, RenderPdfOptions } from "../src/agent/subagents/headless.ts";
 import type { ModelImageResizeOptions } from "../src/agent/image-processing/index.ts";
+import { VECTOR_FIGURE_THRESHOLD, type PdfTaskLoader } from "../src/agent/subagents/pdf-ops.ts";
+import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
 const FIXTURE = path.join(import.meta.dirname, "fixtures", "sample-3page.pdf");
 
@@ -277,5 +279,206 @@ describe("pdf-reader loop (faux engine)", () => {
 		assert.ok(!result.brief.includes("never reached"));
 		assert.deepEqual(result.pagesRead, []);
 		assert.deepEqual(result.pagesConsulted, []);
+	});
+
+	it("run-scoped session opens the PDF once across info -> search -> extract and destroys it once", async () => {
+		const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+		let opens = 0;
+		let destroys = 0;
+		const loadTask: PdfTaskLoader = (data) => {
+			opens++;
+			const real = pdfjs.getDocument({ data, verbosity: 0 });
+			return {
+				promise: real.promise,
+				destroy: async () => {
+					destroys++;
+					await real.destroy();
+				},
+			};
+		};
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_info", {}, { id: "i1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_search", { query: "force", literal: true }, { id: "s1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "2" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Force appears on page 2 (p. 2).")]),
+		]);
+		const result = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "Where is force mentioned?" },
+			{ engine, loadTask },
+		);
+		assert.match(result.brief, /Force appears on page 2/);
+		assert.equal(opens, 1, "PDF opened exactly once across probe + info + search + extract");
+		assert.equal(destroys, 1, "loading task destroyed exactly once");
+	});
+
+	it("closes the session if initialization throws immediately after openPdfReadSession or if the loop crashes", async () => {
+		const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+		const makeSpy = () => {
+			let opens = 0;
+			let destroys = 0;
+			const loadTask: PdfTaskLoader = (data) => {
+				opens++;
+				const real = pdfjs.getDocument({ data, verbosity: 0 });
+				return {
+					promise: real.promise,
+					destroy: async () => {
+						destroys++;
+						await real.destroy();
+					},
+				};
+			};
+			return { loadTask, getOpens: () => opens, getDestroys: () => destroys };
+		};
+
+		// 1) Failure right after openPdfReadSession (before the loop starts)
+		const initSpy = makeSpy();
+		const throwingOpts: Parameters<typeof runPdfReaderAgent>[1] = { loadTask: initSpy.loadTask };
+		Object.defineProperty(throwingOpts, "engine", {
+			enumerable: true,
+			get() {
+				throw new Error("simulated engine init crash");
+			},
+		});
+		await assert.rejects(
+			() => runPdfReaderAgent({ path: FIXTURE, question: "init failure" }, throwingOpts),
+			/simulated engine init crash/,
+		);
+		assert.equal(initSpy.getOpens(), 1);
+		assert.equal(initSpy.getDestroys(), 1, "session closed even when setup after openPdfReadSession throws");
+
+		// 2) Failure inside the tool loop
+		const loopSpy = makeSpy();
+		const crashEngine = fauxEngine([]);
+		crashEngine.streamFn = () => {
+			throw new Error("simulated stream crash");
+		};
+		const crashResult = await runPdfReaderAgent(
+			{ path: FIXTURE, question: "loop crash" },
+			{ engine: crashEngine, loadTask: loopSpy.loadTask },
+		);
+		assert.match(crashResult.brief, /PDF failed: the reader crashed — simulated stream crash/);
+		assert.equal(loopSpy.getOpens(), 1);
+		assert.equal(loopSpy.getDestroys(), 1, "session closed when the loop throws");
+	});
+
+	it("pdf_info emits Outline (TOC) and [vector-fig] signals into the model context", async () => {
+		const curveParts = ["50 400 m"];
+		for (let i = 0; i < VECTOR_FIGURE_THRESHOLD; i++) {
+			const x = 60 + i * 20;
+			curveParts.push(`${x} 420 ${x + 5} 440 ${x + 15} 400 c`);
+		}
+		curveParts.push("S");
+
+		const file = path.join(os.tmpdir(), `pdf-reader-toc-vec-${process.pid}.pdf`);
+		fs.writeFileSync(file, tinyPdf(
+			[
+				{ runs: [{ text: "Table only page", x: 72, y: 700 }], rawOps: ["50 600 200 20 re S"] },
+				{ runs: [{ text: "Vector diagram page", x: 72, y: 700 }], rawOps: [curveParts.join(" ")] },
+			],
+			{
+				outline: [
+					{ title: "Chapter 1", page: 1, items: [{ title: "1.1 Diagram", page: 2 }] },
+				],
+			},
+		));
+		try {
+			const engine = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf_info", {}, { id: "i1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1-2" }, { id: "e1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("See Chapter 1 (p. 1) and diagram (p. 2).")]),
+			]);
+			let seenContext = "";
+			const origStream = engine.streamFn;
+			engine.streamFn = (...args) => {
+				seenContext = JSON.stringify(args[1]);
+				return origStream(...args);
+			};
+			const result = await runPdfReaderAgent({ path: file, question: "Summarize" }, { engine });
+			assert.match(result.brief, /See Chapter 1/);
+			assert.match(seenContext, /Outline \(TOC\):/);
+			assert.match(seenContext, /- Chapter 1 \(p\. 1\)/);
+			assert.match(seenContext, /  - 1\.1 Diagram \(p\. 2\)/);
+			assert.match(seenContext, /p1:.*vec=0/);
+			assert.ok(!/p1:[^\n\\]*\[vector-fig\]/.test(seenContext), "table-only p1 must not be flagged [vector-fig]");
+			assert.match(seenContext, /p2:.*vec=\d+.*\[vector-fig\]/);
+		} finally {
+			fs.rmSync(file, { force: true });
+		}
+	});
+
+	it('pdf_extract("all") records all document pages as read without triggering the unread-finish nudge', async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "all" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("All three pages summarized (p. 1, p. 2, p. 3).")]),
+			fauxAssistantMessage([fauxText("Unexpected post-nudge response.")]),
+		]);
+		let calls = 0;
+		const contexts: string[] = [];
+		const origStream = engine.streamFn;
+		engine.streamFn = (...args) => {
+			calls++;
+			contexts.push(JSON.stringify(args[1]));
+			return origStream(...args);
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Summarize all pages" }, { engine });
+		assert.equal(calls, 2, "must finish after extract without an unread-finish nudge");
+		assert.ok(!contexts.some((c) => c.includes("without consulting any page")), "must not emit unread-finish nudge");
+		assert.equal(result.brief, "All three pages summarized (p. 1, p. 2, p. 3).");
+		assert.deepEqual(result.pagesRead, [1, 2, 3]);
+		assert.deepEqual(result.pagesConsulted, [1, 2, 3]);
+	});
+
+	it('pdf_render("all") renders all pages on a 3-page PDF and caps at 6 pages on a 10-page PDF', async () => {
+		// 3-page fixture: [1, 2, 3]
+		const headless3 = fakeHeadless();
+		const engine3 = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "all", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Rendered all 3 pages (p. 1, p. 2, p. 3).")]),
+		]);
+		const res3 = await runPdfReaderAgent({ path: FIXTURE, question: "Inspect all pages" }, { engine: engine3, headless: headless3 });
+		assert.deepEqual(headless3.calls, ["render:1,2,3"]);
+		assert.deepEqual(res3.pagesRead, [1, 2, 3]);
+		assert.deepEqual(res3.pagesConsulted, [1, 2, 3]);
+
+		// 10-page synthetic PDF: capped to RENDER_BATCH_CAP (6) -> [1..6]
+		const file10 = path.join(os.tmpdir(), `pdf-reader-10page-${process.pid}.pdf`);
+		fs.writeFileSync(
+			file10,
+			tinyPdf(Array.from({ length: 10 }, (_, idx) => ({ runs: [{ text: `Page ${idx + 1} content`, x: 72, y: 700 }] }))),
+		);
+		try {
+			const headless10 = fakeHeadless();
+			const engine10 = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "all", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("Rendered first batch of 6 pages (p. 1-6).")]),
+			]);
+			const res10 = await runPdfReaderAgent({ path: file10, question: "Inspect pages" }, { engine: engine10, headless: headless10 });
+			assert.deepEqual(headless10.calls, ["render:1,2,3,4,5,6"]);
+			assert.deepEqual(res10.pagesRead, [1, 2, 3, 4, 5, 6]);
+			assert.deepEqual(res10.pagesConsulted, [1, 2, 3, 4, 5, 6]);
+		} finally {
+			fs.rmSync(file10, { force: true });
+		}
+	});
+
+	it('pdf_render short-circuits without calling renderPdfPages when page spec matches nothing ("abc-def", "99")', async () => {
+		const headless = fakeHeadless();
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "abc-def", dpi: 100 }, { id: "r1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_render", { pages: "99", dpi: 100 }, { id: "r2" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "e1" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Recovered with page 1 extraction (p. 1).")]),
+		]);
+		let lastContext = "";
+		const origStream = engine.streamFn;
+		engine.streamFn = (...args) => {
+			lastContext = JSON.stringify(args[1]);
+			return origStream(...args);
+		};
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Read valid pages" }, { engine, headless });
+		assert.deepEqual(headless.calls, [], "renderPdfPages must not be called when page spec resolves to empty");
+		assert.match(lastContext, /ERROR: no pages rendered \(spec matched nothing\?\)/);
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(result.pagesConsulted, [1]);
 	});
 });

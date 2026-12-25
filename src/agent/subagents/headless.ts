@@ -658,13 +658,17 @@ async function renderPdfPages(
 	// without it pdfjs renders non-embedded standard fonts via fallback);
 	// verbosity 0 = errors only (JBIG2 noise on scanned PDFs).
 	const loadingTask = pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
-	const doc = await loadingTask.promise;
 	try {
+		const doc = await loadingTask.promise;
 		const out: RenderedPdfPage[] = [];
 		for (const pageNo of pages) {
 			if (pageNo < 1 || pageNo > doc.numPages) continue;
 			const page = await doc.getPage(pageNo);
-			out.push({ page: pageNo, png: await paintPdfPage(page, renderOpts) });
+			try {
+				out.push({ page: pageNo, png: await paintPdfPage(page, renderOpts) });
+			} finally {
+				page.cleanup();
+			}
 		}
 		return out;
 	} finally {

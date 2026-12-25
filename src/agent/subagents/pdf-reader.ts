@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
 import { createAppAgent } from "../app-agent.ts";
+import * as fs from "node:fs/promises";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
@@ -14,7 +15,7 @@ import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptur
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
-import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
+import { openPdfReadSession, parsePageSpec, type PdfReadSession, type PdfTaskLoader } from "./pdf-ops.ts";
 
 /**
  * The pdf-reader sub-agent (sources v0, 2026-09): reads a learner-provided
@@ -39,17 +40,19 @@ You operate in an isolated context. The task gives you the PDF path and the ques
 everything you know.
 
 Reading doctrine — always in this order:
-1. TRIAGE FIRST: call pdf_info. It returns page count plus per-page signals (text_length,
-   image_count, math_density). Never read or render anything before this.
+1. TRIAGE FIRST: call pdf_info. It returns page count, the document Outline (TOC) if present,
+   and per-page signals (text_length, image_count, vector_ops / [vector-fig], math_density).
+   Never read or render anything before this.
 2. Pick a strategy by document size:
    - SHORT (≤ 10 pages): extract the full text; render every page that has meaningful
-     math_density or images (you read equations and diagrams visually, not as extracted text).
-   - MEDIUM (11-40 pages): extract promising pages; render only flagged pages (math- or
-     image-heavy, or where extraction looks thin).
-   - LONG (> 40 pages): pdf_search for the question's key terms first; extract and render only
-     the pages that hit. Never read a long document front-to-back.
-3. When the extracted text of a page looks math- or diagram-heavy, or garbled, RENDER that
-   page and read it visually before drawing conclusions from it.
+     math_density, images, or [vector-fig] (you read equations and diagrams visually, not as extracted text).
+   - MEDIUM (11-40 pages): extract promising pages; render only flagged pages (math-, image-,
+     or [vector-fig]-heavy, or where extraction looks thin).
+   - LONG (> 40 pages): if pdf_info returned an Outline (TOC), jump directly to the relevant
+     chapter/section page range first; otherwise (or to pinpoint terms) call pdf_search first;
+     extract and render only the relevant pages. Never read a long document front-to-back.
+3. When a page is marked [vector-fig], or when the extracted text looks math- or diagram-heavy
+   or garbled, RENDER that page and read it visually before drawing conclusions from it.
 4. Render DPI guidance: 100 for text-dominant pages, 150 the default, 200 for dense small
    print (math details, fine diagrams).
 
@@ -80,6 +83,8 @@ export interface PdfReaderOptions {
 	chatId?: string;
 	/** Test seam for Antigravity ACP pdf-reader runs. */
 	runAcp?: RunAcpBinary;
+	/** Server-internal loading-task seam for lifecycle tests. */
+	loadTask?: PdfTaskLoader;
 }
 
 export interface PdfReaderInput extends PdfToolInput {}
@@ -95,7 +100,7 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 	return {
 		pdf_info: {
 			name: "pdf_info",
-			description: "Metadata + per-page triage signals for the PDF (page count, text length, image count, math density). ALWAYS call this first.",
+			description: "Metadata, document Outline (TOC), and per-page triage signals for the PDF (page count, text length, image count, vector ops, math density). ALWAYS call this first.",
 			parameters: Type.Object({}),
 		},
 		pdf_extract: {
@@ -131,22 +136,35 @@ export function createPdfTools(_pdfPath: string): Record<string, Tool> {
 }
 
 /** pdf_info's body (the loop's dispatch target): the triage readout. */
-async function pdfInfoText(pdfPath: string): Promise<string> {
-	const info = await pdfInfo(pdfPath);
+async function pdfInfoText(session: PdfReadSession): Promise<string> {
+	const info = await session.info();
 	const lines = [
 		`File: ${info.path}`,
 		`Pages: ${info.page_count} (mean text length/page: ${info.mean_text_length})`,
-		...info.pages.map(
-			(p) =>
-				`p${p.page}: len=${p.text_length} img=${p.image_count} math=${p.math_density.toFixed(2)}`,
-		),
 	];
+	if (info.outline.length > 0) {
+		lines.push("Outline (TOC):");
+		for (const entry of info.outline) {
+			const indent = "  ".repeat(entry.level);
+			const pageSuffix = entry.page !== null ? ` (p. ${entry.page})` : "";
+			lines.push(`${indent}- ${entry.title}${pageSuffix}`);
+		}
+		if (info.outline_truncated) {
+			lines.push(`[Outline truncated at ${info.outline.length} entries]`);
+		}
+	}
+	for (const p of info.pages) {
+		const vecFlag = p.has_vector_figures ? " [vector-fig]" : "";
+		lines.push(
+			`p${p.page}: len=${p.text_length} img=${p.image_count} vec=${p.vector_ops} math=${p.math_density.toFixed(2)}${vecFlag}`,
+		);
+	}
 	return lines.join("\n");
 }
 
 /** pdf_extract's body: capped text extraction with the narrow-the-spec notice. */
-async function pdfExtractText(pdfPath: string, pages: string): Promise<string> {
-	const text = await pdfExtract(pdfPath, pages);
+async function pdfExtractText(session: PdfReadSession, pages: string): Promise<string> {
+	const text = await session.extract(pages);
 	if (text.length > EXTRACT_CAP) {
 		return `${text.slice(0, EXTRACT_CAP)}\n\n[Output truncated at ${EXTRACT_CAP} chars — narrow the page spec and extract in smaller batches.]`;
 	}
@@ -176,41 +194,31 @@ export async function runPdfReaderAgent(
 ): Promise<PdfResult> {
 	const maxIterations = opts.maxIterations;
 	let pdfPath = input.path;
-	let openError: string | null;
+	let opened: PdfReadSession | null = null;
+	let openError: string | null = null;
 	// Source denial is an ordinary upfront PDF failure, before parsing,
 	// rendering or any model request (including direct reader invocations).
 	try {
 		pdfPath = resolveSourcePath(input.path);
-		openError = await probeReadable(pdfPath);
+		const stat = await fs.stat(pdfPath);
+		if (!stat.isFile()) {
+			openError = "not a regular file";
+		} else if (stat.size === 0) {
+			openError = "file is empty";
+		} else {
+			opened = await openPdfReadSession(pdfPath, { signal: opts.abortSignal, loadTask: opts.loadTask });
+		}
 	} catch (err) {
+		if (opts.abortSignal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+			return { path: pdfPath, question: input.question, brief: "PDF failed: the reader crashed — aborted", pagesRead: [], pagesConsulted: [] };
+		}
 		openError = err instanceof Error ? err.message : String(err);
 	}
-	if (openError) {
-		return { path: pdfPath, question: input.question, brief: `PDF failed: ${openError}`, pagesRead: [], pagesConsulted: [] };
+	if (openError || !opened) {
+		return { path: pdfPath, question: input.question, brief: `PDF failed: ${openError ?? "unable to open PDF"}`, pagesRead: [], pagesConsulted: [] };
 	}
-	const headless = opts.headless ?? getHeadless();
-	// No Chrome gate (Wave E, 2026-10-10): pdf_render is native now
-	// (pdfjs paints into @napi-rs/canvas in-process) — the whole pdf-reader
-	// runs browser-free; text tools always worked without one.
 
-	const tools = createPdfTools(pdfPath);
-	const toolDeclarations = Object.values(tools);
-	const engine = opts.engine ?? piEngineFor("pdfReader");
-	// BYOK (owner, 2026-09-22): the level rides the injected engine — no
-	// factory pin to consult (engine.level is the resolved/clamped value).
-	const reasoning = engine.level;
-	const sessionId = randomUUID();
-	const capture = createBackgroundCapture({ role: "pdfReader", runId: sessionId, sourceId: opts.chatId });
-	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
-	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
-	const prompt = [
-		`PDF path: ${pdfPath}`,
-		`Question (what the teacher needs from this document): ${input.question || "(no question — give a structural overview)"}`,
-		"",
-		"Read the document per your doctrine, then produce your final brief in the required format.",
-	].join("\n");
-
-	let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
+	const session = opened;
 	/** Every page the reader extracted or rendered (the citation set). */
 	const consulted = new Set<number>();
 	/** Pages genuinely READ — extract or render output entered the loop.
@@ -220,268 +228,303 @@ export async function runPdfReaderAgent(
 	let finalText = "";
 	let nudged = false;
 	let captureError: unknown;
+	let capture: BackgroundCapture | undefined;
+	let requests: ReturnType<typeof createWorkerRequestScope> | undefined;
 
-	// The task owns tool execution and the citation ledger. Both frontends
-	// use these same operations; only the image carrier is transport-specific.
-	type RenderedPage = { page: number; image: ProcessImageResult };
-	type ToolOutcome = { kind: "text"; text: string } | { kind: "render"; dpi: number; images: RenderedPage[] };
-	const pageBlocks = (pages: RenderedPage[]) => pages.flatMap(({ page, image }) => image.ok
-		? [
-			{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
-			{ type: "image" as const, data: image.data, mimeType: image.mimeType },
-		]
-		: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]);
-	const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
-		switch (name) {
-			case "pdf_info": {
-				opts.onActivity?.("pdf_info: triaging");
-				return { kind: "text", text: await pdfInfoText(pdfPath) };
-			}
-			case "pdf_extract": {
-				const spec = String(args.pages ?? "all");
-				opts.onActivity?.(`pdf_extract: ${spec}`);
-				const text = await pdfExtractText(pdfPath, spec);
-				for (const page of specNumbers(spec, Infinity)) {
-					consulted.add(page);
-					read.add(page);
-				}
-				return { kind: "text", text };
-			}
-			case "pdf_search": {
-				const query = String(args.query ?? "");
-				const contextLines = numOr(args.context_lines, 3);
-				const literal = Boolean(args.literal);
-				opts.onActivity?.(`pdf_search: "${query}"`);
-				// Search-hit context lines count as consultation, not reading.
-				const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
-				for (const h of hits) consulted.add(h.page);
-				const cap = hits.slice(0, 40);
-				const text = cap.length === 0
-					? "No hits."
-					: cap.map((h) => `=== Page ${h.page}, line ${h.line} ===\n${h.context}`).join("\n") +
-						(hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
-				return { kind: "text", text };
-			}
-			case "pdf_render": {
-				const spec = String(args.pages ?? "1");
-				const dpi = numOr(args.dpi, 150);
-				const wanted = specNumbers(spec, RENDER_BATCH_CAP);
-				opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
-				const resize = engine.model.inputLimits?.images?.resize;
-				const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
-				// Bound the canvas before allocation; processImage enforces the
-				// model's individual width, height and byte constraints afterward.
-				const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
-				const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
-				if (pages.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
-				const images: RenderedPage[] = [];
-				for (const p of pages) {
-					const image = await processImage(p.png, "image/png", { resizeOptions: resize });
-					opts.abortSignal?.throwIfAborted();
-					images.push({ page: p.page, image });
-					if (image.ok) {
-						consulted.add(p.page);
-						read.add(p.page);
-					}
-				}
-				return { kind: "render", dpi, images };
-			}
-			default: return { kind: "text", text: `ERROR: unknown tool "${name}"` };
-		}
-	};
-
+	// Zero-leak window: outer try/finally starts immediately after openPdfReadSession
+	// so even setup failures (getHeadless, piEngineFor, capture/requests) always close the session.
 	try {
-		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
-			opts.abortSignal?.throwIfAborted();
-			const acpSessionKey = `pdf-reader:${sessionId}`;
-			const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
-			const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
-				...tools[name]!, label,
-				execute: async (_id, args: Record<string, unknown>) => {
-					const outcome = await executeTool(name, args ?? {});
-					if (outcome.kind === "text") return { content: [{ type: "text", text: outcome.text }], details: null, isError: outcome.text.startsWith("ERROR:") };
-					return {
-						content: [
-							{ type: "text", text: `Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI (${outcome.images.map((pg) => `p${pg.page}`).join(", ")}). Read the images carefully (equations, diagrams, layout).` },
-							...pageBlocks(outcome.images),
-						],
-						details: null,
-					};
-				},
-			}));
-			let turns = 0;
-			const agent = createAppAgent({
-				identity: APP_IDENTITY,
-				sessionId,
-				initialState: {
-					systemPrompt: INSTRUCTIONS,
-					model: engine.model,
-					thinkingLevel: reasoning,
-					tools: agentTools,
-					messages: messages as AgentMessage[],
-				},
-				streamFn: streamEngine.streamFn,
-				...(opts.chatId ? { onProviderStreamEvent: providerEventObserver(opts.chatId, "job:pdfReader") } : {}),
-				prepareRequest: (request) => {
-					opts.abortSignal?.throwIfAborted();
-					capture?.begin(request.model, request.context, request.thinkingLevel);
-				},
-				finishTurn: () => {
-					turns++;
-					if (maxIterations !== undefined && turns >= maxIterations) return { action: "end" };
-				},
-			}, {
-				chatId: acpSessionKey,
-				acquireRequest: acquireNativeWorkerRequest,
-				onUsage: (usage) => opts.onUsage?.(usage),
-				runAcp: opts.runAcp,
-			});
-			const onAbort = () => agent.abort();
-			opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
-			let errorMessage: string | undefined;
-			let aborted = false;
-			agent.subscribe((event: AgentEvent) => {
-				if (event.type !== "message_end") return;
-				const role = (event.message as { role?: string }).role;
-				if (role === "assistant") {
-					const m = event.message as AssistantMessage;
-					capture?.reply(m);
-					if (m.stopReason === "aborted") aborted = true;
-					else if (m.stopReason === "error") errorMessage = m.errorMessage ?? "the model call failed";
-				} else if (role === "toolResult") {
-					capture?.toolResult(event.message as ToolResultMessage);
+		const headless = opts.headless ?? getHeadless();
+		// No Chrome gate (Wave E, 2026-10-10): pdf_render is native now
+		// (pdfjs paints into @napi-rs/canvas in-process) — the whole pdf-reader
+		// runs browser-free; text tools always worked without one.
+
+		const tools = createPdfTools(pdfPath);
+		const toolDeclarations = Object.values(tools);
+		const engine = opts.engine ?? piEngineFor("pdfReader");
+		// BYOK (owner, 2026-09-22): the level rides the injected engine — no
+		// factory pin to consult (engine.level is the resolved/clamped value).
+		const reasoning = engine.level;
+		const sessionId = randomUUID();
+		capture = createBackgroundCapture({ role: "pdfReader", runId: sessionId, sourceId: opts.chatId });
+		requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+		const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
+		const prompt = [
+			`PDF path: ${pdfPath}`,
+			`Question (what the teacher needs from this document): ${input.question || "(no question — give a structural overview)"}`,
+			"",
+			"Read the document per your doctrine, then produce your final brief in the required format.",
+		].join("\n");
+
+		let messages: Message[] = [{ role: "user", content: prompt, timestamp: Date.now() }];
+
+		// The task owns tool execution and the citation ledger. Both frontends
+		// use these same operations; only the image carrier is transport-specific.
+		type RenderedPage = { page: number; image: ProcessImageResult };
+		type ToolOutcome = { kind: "text"; text: string } | { kind: "render"; dpi: number; images: RenderedPage[] };
+		const pageBlocks = (pages: RenderedPage[]) => pages.flatMap(({ page, image }) => image.ok
+			? [
+				{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
+				{ type: "image" as const, data: image.data, mimeType: image.mimeType },
+			]
+			: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]);
+		const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
+			switch (name) {
+				case "pdf_info": {
+					opts.onActivity?.("pdf_info: triaging");
+					return { kind: "text", text: await pdfInfoText(session) };
 				}
-			});
-			try {
-				await agent.continue();
-				if (aborted || opts.abortSignal?.aborted) {
-					const err = new Error("aborted");
-					err.name = "AbortError";
-					throw err;
+				case "pdf_extract": {
+					const spec = String(args.pages ?? "all");
+					opts.onActivity?.(`pdf_extract: ${spec}`);
+					const text = await pdfExtractText(session, spec);
+					for (const page of parsePageSpec(spec, session.numPages)) {
+						consulted.add(page);
+						read.add(page);
+					}
+					return { kind: "text", text };
 				}
-				if (errorMessage !== undefined) throw new Error(errorMessage);
-				if (consulted.size === 0 && !nudged && (maxIterations === undefined || turns < maxIterations)) {
-					if (!commitLiveAcpSession(acpSessionKey, agent.state.messages)) throw new Error("Antigravity PDF reader's native continuation is not synchronized");
-					nudged = true;
-					await agent.prompt({
-						role: "user",
-						content: UNREAD_FINISH_MESSAGE,
-						timestamp: Date.now(),
-					});
+				case "pdf_search": {
+					const query = String(args.query ?? "");
+					const contextLines = numOr(args.context_lines, 3);
+					const literal = Boolean(args.literal);
+					opts.onActivity?.(`pdf_search: "${query}"`);
+					// Search-hit context lines count as consultation, not reading.
+					const { hits } = await session.search(query, { contextLines, literal });
+					for (const h of hits) consulted.add(h.page);
+					const cap = hits.slice(0, 40);
+					const text = cap.length === 0
+						? "No hits."
+						: cap.map((h) => `=== Page ${h.page}, line ${h.line} ===\n${h.context}`).join("\n") +
+							(hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
+					return { kind: "text", text };
+				}
+				case "pdf_render": {
+					const spec = String(args.pages ?? "1");
+					const dpi = numOr(args.dpi, 150);
+					const wanted = parsePageSpec(spec, session.numPages).slice(0, RENDER_BATCH_CAP);
+					opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+					if (wanted.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
+					const resize = engine.model.inputLimits?.images?.resize;
+					const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
+					// Bound the canvas before allocation; processImage enforces the
+					// model's individual width, height and byte constraints afterward.
+					const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
+					const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
+					if (pages.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
+					const images: RenderedPage[] = [];
+					for (const p of pages) {
+						const image = await processImage(p.png, "image/png", { resizeOptions: resize });
+						opts.abortSignal?.throwIfAborted();
+						images.push({ page: p.page, image });
+						if (image.ok) {
+							consulted.add(p.page);
+							read.add(p.page);
+						}
+					}
+					return { kind: "render", dpi, images };
+				}
+				default: return { kind: "text", text: `ERROR: unknown tool "${name}"` };
+			}
+		};
+
+		try {
+			if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+				opts.abortSignal?.throwIfAborted();
+				const acpSessionKey = `pdf-reader:${sessionId}`;
+				const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
+				const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+					...tools[name]!, label,
+					execute: async (_id, args: Record<string, unknown>) => {
+						const outcome = await executeTool(name, args ?? {});
+						if (outcome.kind === "text") return { content: [{ type: "text", text: outcome.text }], details: null, isError: outcome.text.startsWith("ERROR:") };
+						return {
+							content: [
+								{ type: "text", text: `Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI (${outcome.images.map((pg) => `p${pg.page}`).join(", ")}). Read the images carefully (equations, diagrams, layout).` },
+								...pageBlocks(outcome.images),
+							],
+							details: null,
+						};
+					},
+				}));
+				let turns = 0;
+				const agent = createAppAgent({
+					identity: APP_IDENTITY,
+					sessionId,
+					initialState: {
+						systemPrompt: INSTRUCTIONS,
+						model: engine.model,
+						thinkingLevel: reasoning,
+						tools: agentTools,
+						messages: messages as AgentMessage[],
+					},
+					streamFn: streamEngine.streamFn,
+					...(opts.chatId ? { onProviderStreamEvent: providerEventObserver(opts.chatId, "job:pdfReader") } : {}),
+					prepareRequest: (request) => {
+						opts.abortSignal?.throwIfAborted();
+						capture?.begin(request.model, request.context, request.thinkingLevel);
+					},
+					finishTurn: () => {
+						turns++;
+						if (maxIterations !== undefined && turns >= maxIterations) return { action: "end" };
+					},
+				}, {
+					chatId: acpSessionKey,
+					acquireRequest: acquireNativeWorkerRequest,
+					onUsage: (usage) => opts.onUsage?.(usage),
+					runAcp: opts.runAcp,
+				});
+				const onAbort = () => agent.abort();
+				opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+				let errorMessage: string | undefined;
+				let aborted = false;
+				agent.subscribe((event: AgentEvent) => {
+					if (event.type !== "message_end") return;
+					const role = (event.message as { role?: string }).role;
+					if (role === "assistant") {
+						const m = event.message as AssistantMessage;
+						capture?.reply(m);
+						if (m.stopReason === "aborted") aborted = true;
+						else if (m.stopReason === "error") errorMessage = m.errorMessage ?? "the model call failed";
+					} else if (role === "toolResult") {
+						capture?.toolResult(event.message as ToolResultMessage);
+					}
+				});
+				try {
+					await agent.continue();
 					if (aborted || opts.abortSignal?.aborted) {
 						const err = new Error("aborted");
 						err.name = "AbortError";
 						throw err;
 					}
 					if (errorMessage !== undefined) throw new Error(errorMessage);
+					if (consulted.size === 0 && !nudged && (maxIterations === undefined || turns < maxIterations)) {
+						if (!commitLiveAcpSession(acpSessionKey, agent.state.messages)) throw new Error("Antigravity PDF reader's native continuation is not synchronized");
+						nudged = true;
+						await agent.prompt({
+							role: "user",
+							content: UNREAD_FINISH_MESSAGE,
+							timestamp: Date.now(),
+						});
+						if (aborted || opts.abortSignal?.aborted) {
+							const err = new Error("aborted");
+							err.name = "AbortError";
+							throw err;
+						}
+						if (errorMessage !== undefined) throw new Error(errorMessage);
+					}
+					const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
+					const last = assistants[assistants.length - 1];
+					finalText = last
+						? last.content
+							.filter((c): c is { type: "text"; text: string } => c.type === "text")
+							.map((c) => c.text)
+							.join("")
+							.trim()
+						: "";
+					return {
+						path: pdfPath,
+						question: input.question,
+						brief: finalText || "(no brief text)",
+						pagesRead: [...read].sort((a, b) => a - b),
+						pagesConsulted: [...consulted].sort((a, b) => a - b),
+					};
+				} finally {
+					opts.abortSignal?.removeEventListener("abort", onAbort);
+					await closeLiveAcpSession(acpSessionKey);
 				}
-				const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
-				const last = assistants[assistants.length - 1];
-				finalText = last
-					? last.content
+			}
+
+			for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
+				const result = await streamOnce(
+					streamEngine,
+					INSTRUCTIONS,
+					messages,
+					toolDeclarations,
+					sessionId,
+					reasoning,
+					opts.abortSignal,
+					opts.chatId ? providerEventObserver(opts.chatId, "job:pdfReader") : undefined,
+					capture,
+				);
+				// Money channel: each iteration is one model call.
+				opts.onUsage?.(result.usage);
+				messages = [...messages, result];
+
+				const toolCalls = result.content.filter(
+					(c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall",
+				);
+				if (toolCalls.length === 0) {
+					finalText = result.content
 						.filter((c): c is { type: "text"; text: string } => c.type === "text")
 						.map((c) => c.text)
 						.join("")
-						.trim()
-					: "";
-				return {
-					path: pdfPath,
-					question: input.question,
-					brief: finalText || "(no brief text)",
-					pagesRead: [...read].sort((a, b) => a - b),
-					pagesConsulted: [...consulted].sort((a, b) => a - b),
-				};
-			} finally {
-				opts.abortSignal?.removeEventListener("abort", onAbort);
-				await closeLiveAcpSession(acpSessionKey);
-			}
-		}
+						.trim();
+					// The gate stays on CONSULTED, not read: search-hit context
+					// lines are genuine consultation (anti-fabrication duty) — a
+					// search-only brief is honest. pagesRead is the UI's honest
+					// count, not a delivery gate.
+					if (consulted.size === 0 && !nudged) {
+						nudged = true;
+						messages = [
+							...messages,
+							{ role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() },
+						];
+						continue;
+					}
+					return { path: pdfPath, question: input.question, brief: finalText || "(no brief text)", pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
+				}
 
-		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
-			const result = await streamOnce(
-				streamEngine,
-				INSTRUCTIONS,
-				messages,
-				toolDeclarations,
-				sessionId,
-				reasoning,
-				opts.abortSignal,
-				opts.chatId ? providerEventObserver(opts.chatId, "job:pdfReader") : undefined,
-				capture,
-			);
-			// Money channel: each iteration is one model call.
-			opts.onUsage?.(result.usage);
-			messages = [...messages, result];
+				const toolResults: ToolResultMessage[] = [];
+				/** Rendered pages this batch, appended as images AFTER the tool
+				 *  results — the visual-maker's image-in-the-loop idiom. */
+				let renderedImages: RenderedPage[] | null = null;
 
-			const toolCalls = result.content.filter(
-				(c): c is Extract<typeof c, { type: "toolCall" }> => c.type === "toolCall",
-			);
-			if (toolCalls.length === 0) {
-				finalText = result.content
-					.filter((c): c is { type: "text"; text: string } => c.type === "text")
-					.map((c) => c.text)
-					.join("")
-					.trim();
-				// The gate stays on CONSULTED, not read: search-hit context
-				// lines are genuine consultation (anti-fabrication duty) — a
-				// search-only brief is honest. pagesRead is the UI's honest
-				// count, not a delivery gate.
-				if (consulted.size === 0 && !nudged) {
-					nudged = true;
+				for (const call of toolCalls) {
+					try {
+						const outcome = await executeTool(call.name, (call.arguments ?? {}) as Record<string, unknown>);
+						if (outcome.kind === "text") toolResults.push(toolText(call.id, call.name, outcome.text));
+						else {
+							renderedImages = [...(renderedImages ?? []), ...outcome.images];
+							toolResults.push(toolText(call.id, call.name,
+								`Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI — processed images or explicit omission notes follow below. Read the images carefully (equations, diagrams, layout).`));
+						}
+					} catch (err) {
+						const msg = err instanceof Error ? err.message : String(err);
+						toolResults.push(toolText(call.id, call.name, `ERROR: ${msg}`));
+					}
+				}
+
+				for (const result of toolResults) capture?.toolResult(result);
+				messages = [...messages, ...toolResults];
+				if (renderedImages) {
 					messages = [
 						...messages,
-						{ role: "user", content: UNREAD_FINISH_MESSAGE, timestamp: Date.now() },
+						{
+							role: "user",
+							content: [
+								{
+									type: "text",
+									text: `The rendered page(s), in order (${renderedImages.map((p) => `p${p.page}`).join(", ")}):`,
+								},
+								...pageBlocks(renderedImages),
+							],
+							timestamp: Date.now(),
+						},
 					];
-					continue;
-				}
-				return { path: pdfPath, question: input.question, brief: finalText || "(no brief text)", pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
-			}
-
-			const toolResults: ToolResultMessage[] = [];
-			/** Rendered pages this batch, appended as images AFTER the tool
-			 *  results — the visual-maker's image-in-the-loop idiom. */
-			let renderedImages: RenderedPage[] | null = null;
-
-			for (const call of toolCalls) {
-				try {
-					const outcome = await executeTool(call.name, (call.arguments ?? {}) as Record<string, unknown>);
-					if (outcome.kind === "text") toolResults.push(toolText(call.id, call.name, outcome.text));
-					else {
-						renderedImages = [...(renderedImages ?? []), ...outcome.images];
-						toolResults.push(toolText(call.id, call.name,
-							`Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI — processed images or explicit omission notes follow below. Read the images carefully (equations, diagrams, layout).`));
-					}
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					toolResults.push(toolText(call.id, call.name, `ERROR: ${msg}`));
 				}
 			}
-
-			for (const result of toolResults) capture?.toolResult(result);
-			messages = [...messages, ...toolResults];
-			if (renderedImages) {
-				messages = [
-					...messages,
-					{
-						role: "user",
-						content: [
-							{
-								type: "text",
-								text: `The rendered page(s), in order (${renderedImages.map((p) => `p${p.page}`).join(", ")}):`,
-							},
-							...pageBlocks(renderedImages),
-						],
-						timestamp: Date.now(),
-					},
-				];
-			}
+		} catch (err) {
+			captureError = err;
+			const msg = err instanceof Error ? err.message : String(err);
+			return { path: pdfPath, question: input.question, brief: `PDF failed: the reader crashed — ${msg}`, pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
 		}
 	} catch (err) {
 		captureError = err;
-		const msg = err instanceof Error ? err.message : String(err);
-		return { path: pdfPath, question: input.question, brief: `PDF failed: the reader crashed — ${msg}`, pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
+		throw err;
 	} finally {
-		requests.close();
+		await session.close().catch(() => {});
+		requests?.close();
 		capture?.finish(captureError);
 	}
 
@@ -497,45 +540,8 @@ export async function runPdfReaderAgent(
 
 // ─── small helpers ───────────────────────────────────────────────────────────
 
-/** Parse a page spec into concrete page numbers, capped. */
-function specNumbers(spec: string, cap: number): number[] {
-	// total = Infinity: bounds come from the document at execution time; the
-	// cap alone protects the batch.
-	const parts = spec.trim().toLowerCase() === "all" ? [`${cap}`] : spec.split(",");
-	const out = new Set<number>();
-	for (const part of parts) {
-		const p = part.trim();
-		if (!p) continue;
-		if (p.includes("-")) {
-			const [s, e] = p.split("-", 2) as [string, string];
-			const start = Math.max(1, parseInt(s, 10) || 1);
-			const end = Math.min(parseInt(e, 10) || start, start + cap - 1);
-			for (let pg = start; pg <= end && out.size < cap; pg++) out.add(pg);
-		} else {
-			const pg = parseInt(p, 10);
-			if (Number.isFinite(pg) && pg >= 1 && out.size < cap) out.add(pg);
-		}
-	}
-	return [...out].sort((a, b) => a - b);
-}
-
 function numOr(v: unknown, dflt: number): number {
 	return typeof v === "number" && Number.isFinite(v) ? v : dflt;
-}
-
-/** Cheap upfront readability probe — real parsing happens inside the tools. */
-async function probeReadable(pdfPath: string): Promise<string | null> {
-	try {
-		const fs = await import("node:fs/promises");
-		const stat = await fs.stat(pdfPath);
-		if (!stat.isFile()) return "not a regular file";
-		if (stat.size === 0) return "file is empty";
-		// parse probe: pdfProbe throws pdfjs's precise error for garbage files
-		await pdfProbe(pdfPath);
-		return null;
-	} catch (err) {
-		return err instanceof Error ? err.message : String(err);
-	}
 }
 
 /** One raw model call (no agent loop): the visual-maker's streamOnce,
