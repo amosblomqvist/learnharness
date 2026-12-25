@@ -40,6 +40,7 @@ import { AnsweredCard } from "@/components/answered-card";
 import { MalformedQuestion } from "@/components/malformed-question";
 import { describeSubagentSteer, SubagentSteerCard } from "@/components/artifacts/steer-card";
 import { ChatSessionComposer } from "@/components/composer";
+import { rememberDraft, useSavedDraft } from "@/components/saved-draft";
 import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
@@ -692,14 +693,13 @@ export function Chat({
 			for (const unsubscribe of unsubscribes) unsubscribe();
 		};
 	}, [controller, expandByDefault]);
-	const applyReadingThinking = useCallback((v: string) => {
-		readingThinkingRef.current = v;
-	}, []);
 	const clearReadingThinking = useCallback(() => {
 		readingThinkingRef.current = "";
 		setReadingThinkingSeed((previous) => ({ ...previous, value: "", revision: previous.revision + 1 }));
 	}, []);
 	const pendingQuestionId = pendingPlugin ? pluginQuestionOccurrenceKey(pendingPlugin.occurrence) : pending?.key ?? null;
+	const questionDraftKey = pendingQuestionId ? `chat:${chatId}:question:${pendingQuestionId}` : undefined;
+	const readingDraftKey = questionDraftKey && `${questionDraftKey}:reading`;
 	useLayoutEffect(() => {
 		// Different calls never share a draft; a failed submission of THIS
 		// call restores the reading channel alongside the form's snapshot.
@@ -711,6 +711,15 @@ export function Chat({
 				: { questionId: pendingQuestionId, value, revision: previous.revision + 1 },
 		);
 	}, [pendingQuestionId, questionDraft, pluginQuestionDraft]);
+	const saveReadingDraft = useSavedDraft(readingDraftKey, value => {
+		readingThinkingRef.current = value;
+		if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value;
+		setReadingThinkingSeed(previous => ({ questionId: pendingQuestionId, value, revision: previous.revision + 1 }));
+	});
+	const applyReadingThinking = useCallback((v: string) => {
+		readingThinkingRef.current = v;
+		saveReadingDraft(v);
+	}, [saveReadingDraft]);
 
 	// The phase at every message (one linear fold): the transcript draws a
 	// color-coded dotted divider at each boundary; the header chip reads the
@@ -725,13 +734,19 @@ export function Chat({
 	const textRef = useRef("");
 	const composerInputRef = useRef<HTMLDivElement>(null);
 	const composerEditRevision = useRef(0);
-	const applyText = useCallback((v: string) => {
+	const restoreText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
 		refreshComposer();
 	}, [refreshComposer]);
+	const saveComposerDraft = useSavedDraft(`chat:${chatId}:composer`, restoreText);
+	const applyText = useCallback((v: string) => {
+		restoreText(v);
+		saveComposerDraft(v);
+	}, [restoreText, saveComposerDraft]);
 	const recordComposerText = useCallback((v: string) => {
 		textRef.current = v; composerEditRevision.current++;
-	}, []);
+		saveComposerDraft(v);
+	}, [saveComposerDraft]);
 	// Saved slot completeness is live, but the session's selected route
 	// comes from its own ordinary model control, never today's Strong pin.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
@@ -787,7 +802,12 @@ export function Chat({
 			const input = { type: "answer" as const, toolCallId: original.toolCallId, occurrence: target.question.occurrence, answer: { ...answer, ...(images ? { images } : {}) } };
 			if (clipboard?.files.length && images) assertClipboardSubmissionFits(chatId, input);
 			attempt.deliver();
-			return send(input, () => { clipboard?.accepted(); attempt.accepted(); }, original.key, attempt.refused);
+			return send(input, () => {
+				rememberDraft(questionDraftKey, "");
+				rememberDraft(readingDraftKey, "");
+				clipboard?.accepted();
+				attempt.accepted();
+			}, original.key, attempt.refused);
 		});
 	};
 	const thinkingTarget = (): Extract<PluginSubmissionTarget, { type: "thinking" }> | undefined => {
@@ -875,11 +895,12 @@ export function Chat({
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
 		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
 		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
-		let captured = "", capturedRevision = 0;
+		let captured = "", capturedDraft = "", capturedRevision = 0;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		return runSubmission(target, async signal => {
 			capturedRevision = composerEditRevision.current;
-			captured = supplied ?? textRef.current.trim();
+			capturedDraft = textRef.current;
+			captured = supplied ?? capturedDraft.trim();
 			clipboard = captureImages?.();
 			return { type: "text", content: { text: captured, images: await encodeClipboardImages(clipboard?.files ?? [], signal) } };
 		}, () => submissionLive.current.ready && !pendingQuestionOf(submissionLive.current.nativeMessages) && !pendingPluginQuestionOf(submissionLive.current.nativeMessages) && !activeProblemOf(submissionLive.current.nativeMessages), async (prepared, attempt) => {
@@ -892,21 +913,27 @@ export function Chat({
 			const clearText = () => {
 				if (isPathInputComposing(composerInputRef.current) || composerEditRevision.current !== capturedRevision || textRef.current.trim() !== captured) return;
 				const previous = textRef.current;
-				applyText("");
+				// Only hide the visible draft until the transport acknowledges it.
+				restoreText("");
 				return previous;
 			};
 			let previewed = false, delivered = false;
-			let clearedText: string | undefined;
+			let clearedText: string | undefined, previewRevision: number | undefined;
 			const preview = () => {
 				previewed = true;
 				clearedText = clearText();
+				if (clearedText !== undefined) previewRevision = composerEditRevision.current;
 				clipboard?.hide();
 			};
 			const accepted = () => {
 				delivered = true;
 				// A queued steer has no optimistic transcript row. Its existing
 				// ACK clears the draft unless it fell back to an ordinary send.
-				if (!previewed) clearText();
+				if (!previewed) {
+					if (clearText() !== undefined) saveComposerDraft("", capturedDraft);
+				} else if (previewRevision === composerEditRevision.current) {
+					saveComposerDraft("", capturedDraft);
+				}
 				clipboard?.accepted();
 				openingAccepted?.();
 				attempt.accepted();
@@ -3293,6 +3320,7 @@ export function DockOverlay({
 							) : pending ? (
 								<QuestionDock
 									viewReader={nativeViewReader}
+									draftKey={chatId ? `chat:${chatId}:question:${pending.key}` : undefined}
 									toolName={pending.tool as "quiz" | "probe" | "ask_user_question" | "explain" | "recall"}
 									toolCallId={pending.toolCallId}
 									input={pending.input as never}
@@ -3318,7 +3346,9 @@ export function DockOverlay({
 								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
 							) : practice ? (
 								<PracticeDock
+									key={practice.toolCallId}
 									viewReader={practiceViewReader}
+									draftKey={chatId ? `chat:${chatId}:practice:${practice.toolCallId}` : undefined}
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
 									expanded={expanded}

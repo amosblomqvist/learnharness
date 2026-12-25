@@ -230,12 +230,18 @@ test("learner composers treat images as sendable content rather than Next or Sto
 	} finally { await f.close(); }
 });
 
-for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sends"} clipboard images, retaining refusal and newer edits`, async () => {
+for (const [busy, keepNewer] of [[false, true], [true, true], [false, false], [true, false]] as const) test(`production Chat ${busy ? "steers" : "sends"} clipboard images and ${keepNewer ? "keeps newer drafts" : "clears the acknowledged draft"}`, async () => {
+	const chatId = `clipboard-${busy ? "steer" : "send"}${keepNewer ? "" : "-unchanged"}`;
 	const messages: LhMessage[] = [{ ...fauxAssistantMessage("A synthetic lesson"), id: "lesson" }];
 	const posts: (ChatInput | UserSteerInput)[] = [];
 	let settle!: (response: Response) => void;
 	let disconnect!: (error: Error) => void;
 	let stopped = 0;
+	const values = new Map<string, string>();
+	const savedDraft = () => {
+		window.dispatchEvent(new window.Event("pagehide"));
+		return values.get(`lh:draft:chat:${chatId}:composer`);
+	};
 	let streamWriter!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { streamWriter = controller; } });
 	const model = { provider: "fixture", id: "fixture-model", name: "Fixture", input: ["text", "image"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
@@ -243,13 +249,12 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 	Object.assign(globalThis, { React, FileReader: FixtureFileReader, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
 	let mounted: Awaited<ReturnType<typeof mountPluginChrome>> | undefined;
 	try {
-		mounted = await mountPluginChrome({ activate() {} }, <Chat chatId="one" title="Clipboard fixture" initialMessages={messages} initiallyInFlight={busy} initialConfigured />, {
-			pathname: "/chat/one",
+		mounted = await mountPluginChrome({ activate() {} }, <Chat chatId={chatId} title="Clipboard fixture" initialMessages={messages} initiallyInFlight={busy} initialConfigured />, {
+			pathname: `/chat/${chatId}`,
 			prepareDom(dom) {
 				const prototype = dom.window.HTMLElement.prototype;
 				const changes = [[dom.window, "location"], [dom.window, "localStorage"], [prototype, "getAnimations"], [prototype, "offsetWidth"]].map(([object, key]) => ({ object: object as object, key: key as string, descriptor: Object.getOwnPropertyDescriptor(object, key as string) }));
-				const values = new Map<string, string>();
-				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL("http://fixture/chat/one") });
+				Object.defineProperty(dom.window, "location", { configurable: true, value: new URL(`http://fixture/chat/${chatId}`) });
 				Object.defineProperty(dom.window, "localStorage", { configurable: true, value: { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key) } });
 				Object.defineProperty(prototype, "getAnimations", { configurable: true, value: () => [] });
 				Object.defineProperty(prototype, "offsetWidth", { configurable: true, get() { return this.clientWidth; } });
@@ -259,12 +264,12 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 				const url = String(input);
 				if (url === "/api/models") return Response.json({ providers: [{ id: "fixture", keyPresent: true }], models: [model], slots: Object.fromEntries(["strong", "cheap", "vision"].map(slot => [slot, { model: { provider: model.provider, id: model.id } }])) });
 				if (url === "/api/settings") return Response.json({});
-				if (url === "/api/chats/one") return Response.json({ id: "one", messages, turnInFlight: busy });
-				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
-				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: busy });
-				if (url === "/api/chats/one/stream") return new Response(stream);
+				if (url === `/api/chats/${chatId}`) return Response.json({ id: chatId, messages, turnInFlight: busy });
+				if (url === `/api/chats/${chatId}/side-chats`) return Response.json({ threads: [] });
+				if (url === `/api/jobs?chatId=${chatId}`) return Response.json({ jobs: [], turnInFlight: busy });
+				if (url === `/api/chats/${chatId}/stream`) return new Response(stream);
 				if (url === "/api/activity/abort") { stopped++; return Response.json({ ok: true }); }
-				if (url === (busy ? "/api/chats/one/steer" : "/api/chat") && init?.method === "POST") {
+				if (url === (busy ? `/api/chats/${chatId}/steer` : "/api/chat") && init?.method === "POST") {
 					posts.push(JSON.parse(String(init.body)).input);
 					return new Promise<Response>((resolve, reject) => { settle = resolve; disconnect = reject; });
 				}
@@ -280,7 +285,7 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 			await act(async () => field().dispatchEvent(event));
 		};
 		const submit = async () => act(async () => form().dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
-		const draft = busy ? "" : "A synthetic example";
+		const draft = busy ? "Queued thought" : "A synthetic example";
 		if (!busy) {
 			await paste(photo("invalid.gif"), draft);
 			await submit();
@@ -290,7 +295,7 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 			assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /native base64/);
 			await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Remove invalid.gif"]')!.click());
 		}
-		await paste(photo("first.gif"));
+		await paste(photo("first.gif"), busy ? draft : "");
 		assert.deepEqual(thumbLabels(host), ["first.gif"]);
 		assert.equal(form().querySelector('button[type="submit"]')?.getAttribute("aria-label"), "Send");
 		await submit();
@@ -308,7 +313,11 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 			assert.ok(row.textContent?.includes(draft));
 			assert.ok(row.querySelector('[data-testid="submitted-images"] img'));
 			assert.equal(field().textContent, "");
+			assert.equal(savedDraft(), draft, "optimistic preview must keep the persisted draft until ACK");
 			assert.deepEqual(thumbLabels(host), []);
+		} else {
+			assert.equal(field().textContent, draft, "queued steers do not preview-clear the composer");
+			assert.equal(savedDraft(), draft);
 		}
 		await act(async () => settle(new Response("The selected model does not support images. Your input has been kept.", { status: 400 })));
 		assert.equal(field().textContent, draft);
@@ -324,17 +333,23 @@ for (const busy of [false, true]) test(`production Chat ${busy ? "steers" : "sen
 			assert.equal(posts.length, 2);
 			await act(async () => disconnect(new Error("Synthetic network loss")));
 			assert.equal(field().textContent, `${draft}\n\nSecond draft`);
+			assert.equal(savedDraft(), `${draft}\n\nSecond draft`);
 			assert.deepEqual(thumbLabels(host), ["first.gif", "second.gif"]);
 			assert.equal(posts.length, 2, "recovery never retries the send by itself");
 			await submit();
 			assert.deepEqual(posts[2], { type: "text", text: `${draft}\n\nSecond draft`, images: [...first.images!, ...first.images!] });
 			messages.push(newUserMessage(`${draft}\n\nSecond draft`, [...first.images!, ...first.images!]));
 		}
-		await paste(photo("newer.gif"), "New draft");
+		if (keepNewer) await paste(photo("newer.gif"), "New draft");
 		await act(async () => settle(Response.json({ ok: true })));
-		assert.deepEqual(thumbLabels(host), ["newer.gif"]);
-		assert.equal(field().textContent, "New draft");
+		assert.deepEqual(thumbLabels(host), keepNewer ? ["newer.gif"] : []);
+		// In the queued case there was no preview, so pasting appends to the
+		// still-visible draft. Both its old and newly pasted text must survive.
+		const expectedNewer = busy ? `${draft}New draft` : "New draft";
+		assert.equal(savedDraft(), keepNewer ? expectedNewer : undefined, "ACK should remove only the acknowledged draft");
+		assert.equal(field().textContent, keepNewer ? expectedNewer : "");
 	} finally {
+		if (mounted) savedDraft();
 		await mounted?.close();
 		try { streamWriter.close(); } catch { /* stream already cancelled */ }
 		for (const [key, descriptor] of descriptors) if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
