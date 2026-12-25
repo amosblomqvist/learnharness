@@ -51,7 +51,9 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 		const frame = rail.current, actions = stack.current;
 		if (!frame || !actions || !interactions || typeof ResizeObserver === "undefined") return;
 		const doc = frame.ownerDocument;
-		const column = dockNeighborId ? frame.closest("[data-session-find-root]") : null;
+		// A virtual step is a Find root too; dock neighbors can be in a
+		// different step of the same transcript column.
+		const column = dockNeighborId ? frame.closest("[data-session-find-root]:not([data-index][data-transcript-row])") : null;
 		const candidate = dockNeighborId ? doc.getElementById(dockNeighborId) : null;
 		const dockButton = candidate?.tagName === "BUTTON" && column?.contains(candidate)
 			&& candidate.closest(".lh-transcript-action-rail[data-at-anchor]") ? candidate as HTMLButtonElement : null;

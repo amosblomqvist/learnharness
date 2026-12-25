@@ -86,5 +86,5 @@ export function useDemoTranscriptRows(messages: readonly LhViewMessage[], replay
 	useLayoutEffect(() => {
 		previous.current = { target, messages: rows.map(row => row.message) };
 	});
-	return { rows, reportDemoOpen };
+	return { rows, reportDemoOpen, runningDemoIds: new Set([...open].filter(([, owner]) => owner === target).map(([id]) => id)) };
 }
