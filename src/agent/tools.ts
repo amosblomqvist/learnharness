@@ -1,3 +1,4 @@
+import { sessionConclusionTool } from "./tools/session-conclusion.ts";
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { invalidInputResult, questionResult, serverExecute } from "./tool-execute.ts";
@@ -426,7 +427,7 @@ export function quizMechanics(enabled?: EnabledTools): "choice" | "free" {
  *  quizzing tools (the derivation above is their only switch). */
 function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	if (!enabled) return undefined;
-	const { explain: _e, quiz: _q, ...rest } = enabled;
+	const { explain: _e, quiz: _q, conclude_session: _conclusion, ...rest } = enabled;
 	return rest;
 }
 
@@ -460,6 +461,7 @@ export function createTeacherTools(
 			// with practice and always on — it shows the learner their own file.
 			show_image: createShowImageTool(ctx),
 			...planTools(ctx),
+			...sessionConclusionTool(ctx),
 			...jobTools({ chatId: ctx.chatId, jobStore: ctx.jobStore, spawn: ctx.spawn, searchAvailable: ctx.searchAvailable }),
 		},
 		withoutMechanics(enabled),

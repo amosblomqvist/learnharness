@@ -17,8 +17,9 @@ import {
 	type LayoutNode,
 	type PlanLayout,
 } from "@/components/plan-layout";
-import type { PlanBlockData, PlanNodeStatus, PlanTree, PluginSurfaceTarget } from "@/src/core";
+import type { PlanBlockData, PlanNodeStatus, PlanTree, PluginSurfaceTarget, SessionConclusion } from "@/src/core";
 import { derivedNodeStatus, derivePlanStatuses } from "@/src/core";
+import { SessionConclusionActions, type SessionConclusionActionsProps } from "./session-conclusion-actions";
 import { Hint } from "@/components/ui/hint";
 import { useAppearance } from "@/components/settings/appearance";
 import { InteractionLayerOwner } from "./interaction-layers";
@@ -283,6 +284,8 @@ const BOX: Record<PlanNodeStatus, string> = {
 	// edge passing behind the box composites UNDER the fill — dimmed to
 	// half, not shown straight through (owner, round 9).
 	visited: "fill-background/50 stroke-line-strong",
+	covered: "fill-background/50 stroke-line-strong",
+	skipped: "fill-card stroke-border stroke-dasharray-[4_3]",
 	current: "fill-background/50 stroke-line-strong",
 	// The grayed-out not-yet-visited look stays as-is (owner).
 	upcoming: "fill-card stroke-border",
@@ -291,6 +294,8 @@ const BOX: Record<PlanNodeStatus, string> = {
 // measures the heaviest of them), or boxes stop fitting their text.
 const TEXT: Record<PlanNodeStatus, string> = {
 	visited: `fill-line-strong ${LABEL_TYPE}`,
+	covered: `fill-line-strong ${LABEL_TYPE}`,
+	skipped: `fill-muted-foreground/80 ${LABEL_TYPE}`,
 	current: `fill-line-strong ${LABEL_TYPE} font-medium`,
 	upcoming: `fill-muted-foreground/80 ${LABEL_TYPE}`,
 };
@@ -601,11 +606,12 @@ const POPUP_PAD = GLOW_REACH;
  * territory. Surface 80% + blur (owner decision): the transcript ghosts
  * through while the focus owns the session area.
  */
-interface PlanPopupProps {
+interface PlanPopupProps extends SessionConclusionActionsProps {
 	messages: readonly PopupMessage[];
 	onClose: () => void;
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
 	onFollowNode?: (href: string, docked: boolean) => void;
+	conclusion?: SessionConclusion;
 }
 
 /** A stable portal lets the host move the live React diagram without
@@ -641,14 +647,14 @@ export function SessionPlanPopup({ pageTarget, onDockChange, restored = false, .
 	return mount ? createPortal(<PlanPopup {...props} dock={mount.dock} onDockChange={onDockChange} />, mount.target) : null;
 }
 
-export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onDockChange }: PlanPopupProps & {
+export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onDockChange, conclusion, ...actions }: PlanPopupProps & {
 	dock?: DockablePageWidget;
 	onDockChange?(docked: boolean): void;
 }) {
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
-		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
-		[tree, messages],
+		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1], conclusion) : null),
+		[tree, messages, conclusion],
 	);
 	const statusOf = (id: string): PlanNodeStatus => (statuses ? derivedNodeStatus(statuses, id) : "upcoming");
 
@@ -859,6 +865,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 						<PlanLayoutProbe probe={plan.probe} />
 						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
 							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<div className="pointer-events-auto"><SessionConclusionActions {...actions} concluded={!!conclusion} /></div>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
 								<Hint label="Zoom out" side="bottom">
 									<button
