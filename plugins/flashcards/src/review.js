@@ -136,7 +136,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs) => button(parent, "Retry next card", nextReview, cs);
+      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
       async function nextReview() {
         if (content.signal.aborted) return;
         const pending = reset();
@@ -164,7 +164,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           const failed = cause => {
             if (cs.aborted) return;
             error.textContent = message(cause);
-            if (!retryButton) retryButton = retry(footer, cs);
+            if (!retryButton) retryButton = retry(footer, cs, () => {
+              if (ratingBusy || cs.aborted) return;
+              return nextReview();
+            });
           };
           revealAction = async () => {
             if (revealBusy || revealed || cs.aborted) return;
@@ -184,6 +187,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 focusOwned();
                 ratingBusy = true;
                 ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                retryButton?.update({ disabled: true });
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -196,7 +200,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) {
+                    ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                    retryButton?.update({ disabled: false });
+                  }
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
