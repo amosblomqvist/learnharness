@@ -167,6 +167,11 @@ export function activate(ctx) {
 		try { await page.keyboard.press("Tab"); }
 		finally { for (const modifier of modifiers.reverse()) await page.keyboard.up(modifier); }
 	};
+	// Enter presses a control only when the keyboard put focus on it.
+	const byKeyboard = async focus => {
+		await page.keyboard.down('Home');
+		try { await focus(); } finally { await page.keyboard.up('Home'); }
+	};
 	const bounds = () => page.evaluate(() => {
 		const panel = document.querySelector("[data-right-panel]:not([hidden])"), body = panel.parentElement;
 		const rect = element => { const r = element.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
@@ -301,7 +306,7 @@ export function activate(ctx) {
 		assert.ok(k1 > k0, 'wheel zoom also works over the floating X');
 		assert.ok(Math.abs(x1 + (cursor.localX - x0) * k1 / k0 - cursor.localX) < 1 &&
 			Math.abs(y1 + (cursor.localY - y0) * k1 / k0 - cursor.localY) < 1, 'wheel over X keeps the viewport point under the cursor fixed');
-		await page.focus(fit); await page.keyboard.press('Enter'); await delay(250); await assertPlanFit();
+		await byKeyboard(() => page.focus(fit)); await page.keyboard.press('Enter'); await delay(250); await assertPlanFit();
 		const fitted = await planTransform(); assert.ok(fitted.every((value, i) => Math.abs(value - floor[i]) < 0.5), 'Fit returns to the centered floor');
 	};
 	const coverMotionFailures = [];
@@ -663,11 +668,6 @@ export function activate(ctx) {
 	const afterBlurDigit = await nativeQuestionState();
 	await click(`${dock} [data-kbdrow="0"]`);
 	const blockedBefore = forbidden.length;
-	// Enter presses a control only when the keyboard put focus on it.
-	const byKeyboard = async focus => {
-		await page.keyboard.down('Home');
-		try { await focus(); } finally { await page.keyboard.up('Home'); }
-	};
 	await byKeyboard(() => blurOnKey('Enter')); await page.keyboard.press('Enter'); await paint();
 	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), 'Enter');
 	assert.equal(forbidden.length, blockedBefore, 'a leaf that blurs on Enter cannot attempt a native request');
