@@ -550,9 +550,16 @@ export function modelSolutionForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
 ): string | undefined {
-	const input = problemInputForConclude(messages, concludeCallId);
-	return typeof input?.modelSolution === "string" ? input.modelSolution : undefined;
+	return practiceConclusionReveal(problemInputForConclude(messages, concludeCallId));
 }
+
+export function practiceConclusionReveal(input: PracticeConclusionInput | undefined): string | undefined {
+	const solution = input?.modelSolution;
+	return typeof solution === "string" ? solution : undefined;
+}
+
+type PracticeConclusionInput = { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown };
+type ToolCallPosition = { messageIndex: number; contentIndex: number };
 
 /** The full pose-side fold (owner round 17, 2026-10-06 — observability):
  * EVERYTHING the agent filled into the problem call — mode, target ids,
@@ -563,32 +570,49 @@ export function modelSolutionForConclude(
 export function problemInputForConclude(
 	messages: readonly LhMessage[],
 	concludeCallId: string,
-): { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown } | undefined {
-	let mi = messages.findIndex(
-		(m) =>
-			(m as { role?: string }).role === "assistant" &&
-			(m as AssistantMessage).content.some(
-				(b) => b.type === "toolCall" && b.id === concludeCallId,
-			),
-	);
-	if (mi < 0) return undefined;
-	const concludeMessageIndex = mi;
+): PracticeConclusionInput | undefined {
+	for (const [messageIndex, message] of messages.entries()) {
+		if (message.role !== "assistant") continue;
+		const contentIndex = message.content.findIndex(block => block.type === "toolCall" && block.id === concludeCallId);
+		if (contentIndex >= 0) return priorPracticeInput(messages, cleanToolCallIds(messages), { messageIndex, contentIndex });
+	}
+	return undefined;
+}
+
+/** Many cards in the same projection share ACK history and the first call
+ * position for each id. Keep those lookups local to this projection; do not
+ * cache a plugin's interpretation of a saved contract. */
+export function practiceConclusionInputReader(messages: readonly LhMessage[]): (callId: string) => PracticeConclusionInput | undefined {
 	const clean = cleanToolCallIds(messages);
-	for (; mi >= 0; mi--) {
+	const first = new Map<string, ToolCallPosition>();
+	for (const [messageIndex, message] of messages.entries()) {
+		if (message.role !== "assistant") continue;
+		for (const [contentIndex, block] of message.content.entries()) {
+			if (block.type === "toolCall" && !first.has(block.id)) first.set(block.id, { messageIndex, contentIndex });
+		}
+	}
+	return callId => {
+		if (typeof callId !== "string") return problemInputForConclude(messages, callId);
+		const position = first.get(callId);
+		return position ? priorPracticeInput(messages, clean, position) : undefined;
+	};
+}
+
+function priorPracticeInput(
+	messages: readonly LhMessage[],
+	clean: ReadonlySet<string>,
+	conclude: ToolCallPosition,
+): PracticeConclusionInput | undefined {
+	for (let mi = conclude.messageIndex; mi >= 0; mi--) {
 		const m = messages[mi]!;
-		if ((m as { role?: string }).role !== "assistant") continue;
-		const assistant = m as AssistantMessage;
-		const lastIndex = mi === concludeMessageIndex
-			? assistant.content.findIndex(block => block.type === "toolCall" && block.id === concludeCallId) - 1
-			: assistant.content.length - 1;
+		if (m.role !== "assistant") continue;
+		const lastIndex = mi === conclude.messageIndex ? conclude.contentIndex - 1 : m.content.length - 1;
 		for (let bi = lastIndex; bi >= 0; bi--) {
-			const block = assistant.content[bi]!;
+			const block = m.content[bi]!;
 			if (block.type !== "toolCall" || !clean.has(block.id)) continue;
 			const problem = practiceProblemForCall(messages, { messageId: m.id, contentIndex: bi, toolCallId: block.id, toolName: block.name });
 			if (!problem) continue;
-			return (problem.input ?? undefined) as
-				| { statement?: unknown; mode?: unknown; target?: unknown; modelSolution?: unknown }
-				| undefined;
+			return (problem.input ?? undefined) as PracticeConclusionInput | undefined;
 		}
 	}
 	return undefined;

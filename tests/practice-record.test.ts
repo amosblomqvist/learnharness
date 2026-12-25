@@ -398,6 +398,85 @@ describe("modelSolutionForConclude (the conclusion's hero is the pose's commitme
 		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), "first");
 	});
 
+	it("keeps the first call position for reused ids, regardless of tool name", () => {
+		const early = problemPose("p-first", "first");
+		const other = concludeCall("solved")[0] as LhMessage & AssistantMessage;
+		const firstCall = { ...other, id: "ordinary", content: [{ type: "toolCall" as const, id: "call_conclude_solved", name: "read", arguments: {} }] };
+		const refused = problemPose("p-refused", "not accepted");
+		(refused[1]! as LhMessage & ToolResultMessage).isError = true;
+		const messages = [
+			...early,
+			firstCall,
+			...refused,
+			...problemPose("p-later", "later"),
+			...concludeCall("solved"),
+			...concludeCall("movedOn"),
+		];
+		const cards = projectView(messages).flatMap(message => message.parts).filter(part => part.type === "tool-conclude");
+		assert.deepEqual(cards.map(part => part.reveal), ["first", "later"]);
+	});
+
+
+	it("looks up the first physical conclude once, even among other calls in the same assistant message", () => {
+		let unrelatedIdReads = 0;
+		const [conclusion] = concludeCall("solved") as (LhMessage & AssistantMessage)[];
+		const messages = [
+			...problemPose(),
+			{
+				...conclusion!,
+				content: [
+					{ type: "toolCall" as const, get id() { unrelatedIdReads++; return "other"; }, name: "read", arguments: {} },
+					...conclusion!.content,
+				],
+			},
+		];
+		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), "Show that…");
+		// One location scan, then the separate backward scan for a settled pose.
+		assert.equal(unrelatedIdReads, 2, "the physical call location is not looked up a second time");
+	});
+
+	it("does not read the conclusion ledger in histories without conclusions", () => {
+		let unrelatedAckReads = 0;
+		const extra: LhMessage & ToolResultMessage = {
+			id: "unpaired", role: "toolResult", toolCallId: "unpaired", toolName: "read", content: [], details: null, timestamp: 0,
+			get isError() { unrelatedAckReads++; return false; },
+		};
+		const view = projectView([...problemPose(), extra]);
+		assert.ok(view.some(message => message.parts.some(part => part.type === "tool-problem")));
+		assert.equal(unrelatedAckReads, 0, "ordinary history never builds the conclusion ledger");
+	});
+
+	it("reads the settled-result ledger once for several conclusions", () => {
+		let reads = 0;
+		const extra: LhMessage & ToolResultMessage = {
+			id: "unpaired", role: "toolResult", toolCallId: "unpaired", toolName: "read", content: [], details: null, timestamp: 0,
+			get isError() { reads++; return false; },
+		};
+		const messages = [
+			extra,
+			...problemPose("p-first", "first"),
+			...concludeCall("solved"),
+			...problemPose("p-next", "second"),
+			...concludeCall("movedOn"),
+		];
+		const cards = projectView(messages).flatMap(message => message.parts).filter(part => part.type === "tool-conclude");
+		assert.deepEqual(cards.map(part => part.reveal), ["first", "second"]);
+		assert.equal(reads, 1, "the native ACK results are not rescanned once per card");
+	});
+
+	it("does not reveal a non-text value from an old saved pose", () => {
+		const posed = problemPose();
+		const owner = posed[0] as AssistantMessage;
+		const tool = owner.content[0];
+		assert.ok(tool?.type === "toolCall");
+		tool.arguments = { ...tool.arguments, modelSolution: 42 };
+		const messages = [...posed, ...concludeCall("solved")];
+		assert.equal(modelSolutionForConclude(messages, "call_conclude_solved"), undefined);
+		const card = projectView(messages).flatMap(message => message.parts).find(part => part.type === "tool-conclude");
+		assert.ok(card);
+		assert.equal(card.reveal, undefined);
+	});
+
 	it("projectView enriches the conclude part with the reveal", () => {
 		const messages = [...problemPose(), ...concludeCall("solved")];
 		const view = projectView(messages);
