@@ -123,6 +123,22 @@ describe("researcher pdf tools — download + triage", () => {
 		}
 	});
 
+	it("pdf_search caps hits at 40 with truncation metadata and rejects an empty query", async () => {
+		const dir = await newDir();
+		const file = path.join(dir, "many-hits.pdf");
+		// 45 pages, each with one matching line → 45 hits before the cap.
+		await fs.writeFile(file, buildPdf(Array.from({ length: 45 }, (_, i) => `needle line on page ${i + 1}`)));
+		const tools = createPdfReadTools(dir);
+		const out = await tools.pdf_search!.execute!("tcap", { path: "many-hits.pdf", query: "needle" });
+		const details = (out as { details: { hits: unknown[]; total_hits: number; truncated: boolean; hint?: string } }).details;
+		assert.equal(details.hits.length, 40);
+		assert.equal(details.total_hits, 45);
+		assert.equal(details.truncated, true);
+		assert.match(details.hint ?? "", /Narrow the query/);
+		const empty = asText(await tools.pdf_search!.execute!("tempty", { path: "many-hits.pdf", query: "   " }));
+		assert.match(empty, /pdf_search failed: Search query must not be empty/);
+	});
+
 	it("rejects non-PDF responses and non-http(s) schemes with error strings", async () => {
 		const dir = await newDir();
 		const tools = createPdfReadTools(dir);
