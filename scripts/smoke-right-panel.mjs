@@ -699,6 +699,13 @@ export function activate(ctx) {
 	await page.keyboard.press("2");
 	assert.equal(await page.$eval(`${dock} [data-kbdrow="1"]`, row => row.getAttribute('aria-checked')), "true", "native number selection remains available beside the panel");
 	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "native keys leave the panel's controlled values untouched");
+	for (const control of [`${panelControl('panel-toggle')} [role="switch"]`, `${panelControl('panel-confidence')} input`]) {
+		await click(`${dock} [data-kbdrow="1"]`);
+		await page.focus(control); await page.keyboard.press("1");
+		assert.equal(await page.$eval(`${dock} [data-kbdrow="0"]`, row => row.getAttribute('aria-checked')), "true", "a control that ignores digits leaves them to the question");
+	}
+	await click(`${dock} [data-kbdrow="1"]`);
+	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "those digits change nothing in the panel");
 	// The cover paints only the main body. Tab does not move panel focus,
 	// and Escape stays local even with a main view in the global stack.
 	await click('[aria-label="UI Showcase surface"]');
