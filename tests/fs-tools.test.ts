@@ -372,6 +372,16 @@ describe("grep (pi port)", () => {
 		assert.match(limited, /\[1 matches limit reached\]/);
 	});
 
+	it("single-file search honors glob", async () => {
+		const file = path.join(FIXTURE, "notes", "calculus.md");
+		const excluded = await runText(grepTool, { pattern: "derivative", path: file, glob: "*.ts" });
+		assert.equal(excluded, "No matches found", "non-matching glob skips the file");
+		const included = await runText(grepTool, { pattern: "derivative", path: file, glob: "*.md" });
+		assert.match(included, /^calculus\.md:2: /, "matching glob searches the file");
+		const unfiltered = await runText(grepTool, { pattern: "derivative", path: file });
+		assert.match(unfiltered, /^calculus\.md:2: /, "no glob is unchanged");
+	});
+
 	it("no-match message matches pi", async () => {
 		const out = await runText(grepTool, { pattern: "zzzz", path: FIXTURE });
 		assert.equal(out, "No matches found");
