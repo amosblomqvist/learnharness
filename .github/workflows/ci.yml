@@ -65,6 +65,11 @@ jobs:
         env:
           NODE_ENV: test
           ELECTRON_RUN_AS_NODE: "1"
+      - name: Native Windows Notes lock and restart
+        if: runner.os == 'Windows'
+        run: node --import tsx --test --test-name-pattern="real Windows delete-sharing lock" tests/session-notes-deletion.test.ts
+        env:
+          NODE_ENV: test
       - run: npm run build
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
