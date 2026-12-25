@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { applyOrganizationAction, canMoveFolder, chainSourceDirectory, emptySourceOrganization, folderIsEmpty, parseOrganizationAction, parseSourceOrganization, placeImportedSource } from "../src/core/source-organization.ts";
+import {
+	applyOrganizationAction,
+	canMoveFolder,
+	chainSourceDirectory,
+	emptySourceOrganization,
+	folderIsEmpty,
+	folderPathOf,
+	parseChatFolderTarget,
+	parseOrganizationAction,
+	parseSourceOrganization,
+	placeChatInFolder,
+	placeImportedSource,
+	readSourceOrganizationSafe,
+	rootFolderIdOf,
+	type SourceOrganization,
+} from "../src/core/source-organization.ts";
 import { sourceFileLabel } from "../src/core/source-label.ts";
 
 let sequence = 0;
@@ -94,4 +109,124 @@ it("action validation rejects invalid shapes, but trims nonempty names like sess
 
 it("corrupt/newer organization refuses instead of silently resetting or allowing cycles", () => {
 	for (const raw of [{ version: 2, folders: [], placements: {} }, { version: 1, folders: [{ id: "a", name: "A", parentId: "a", createdAt: "x" }], placements: {} }, { version: 1, folders: [], placements: { s: { folderId: "gone" } } }]) assert.throws(() => parseSourceOrganization(raw), /invalid or newer/);
+});
+
+it("rootFolderIdOf and folderPathOf resolve ancestor chains and guard against cycles and missing parents", () => {
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "root", name: "Biology", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "sub", name: "Week 1", parentId: "root", createdAt: "2026-10-02T00:00:00Z" },
+			{ id: "cycA", name: "CycA", parentId: "cycB", createdAt: "2026-10-03T00:00:00Z" },
+			{ id: "cycB", name: "CycB", parentId: "cycA", createdAt: "2026-10-04T00:00:00Z" },
+			{ id: "dangling", name: "Dangling", parentId: "missing", createdAt: "2026-10-05T00:00:00Z" },
+		],
+		placements: {
+			inRoot: { folderId: "root" },
+			inSub: { folderId: "sub" },
+			unfiled: { folderId: null },
+			inCycle: { folderId: "cycA" },
+			inDangling: { folderId: "dangling" },
+		},
+	};
+	assert.equal(rootFolderIdOf(org, "inRoot"), "root");
+	assert.equal(rootFolderIdOf(org, "inSub"), "root");
+	assert.equal(rootFolderIdOf(org, "unfiled"), null);
+	assert.equal(rootFolderIdOf(org, "absent"), null);
+	assert.equal(rootFolderIdOf(org, "inCycle"), null);
+	assert.equal(rootFolderIdOf(org, "inDangling"), null);
+
+	assert.equal(folderPathOf(org, "inRoot"), "Biology");
+	assert.equal(folderPathOf(org, "inSub"), "Biology/Week 1");
+	assert.equal(folderPathOf(org, "unfiled"), null);
+	assert.equal(folderPathOf(org, "absent"), null);
+	assert.equal(folderPathOf(org, "inCycle"), null);
+	assert.equal(folderPathOf(org, "inDangling"), null);
+});
+
+it("readSourceOrganizationSafe warns and falls back to empty organization on read error", () => {
+	const okState = placeImportedSource(emptySourceOrganization(), "s1", "Bio/a.md", fresh);
+	assert.deepEqual(readSourceOrganizationSafe({ read: () => okState }), okState);
+	const warns: unknown[][] = [];
+	const origWarn = console.warn;
+	console.warn = (...args: unknown[]) => { warns.push(args); };
+	try {
+		const fallback = readSourceOrganizationSafe({ read: () => { throw new Error("corrupt"); } });
+		assert.deepEqual(fallback, emptySourceOrganization());
+		assert.equal(warns.length, 1);
+	} finally {
+		console.warn = origWarn;
+	}
+});
+
+it("placeChatInFolder resolves folderId or root folderName with NFC case-insensitive match and deterministic createdAt/id tie-break", () => {
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "sub_cafe", name: "Caf\u00e9", parentId: "other", createdAt: "2026-09-01T00:00:00Z" },
+			{ id: "other", name: "Other", parentId: null, createdAt: "2026-09-01T00:00:00Z" },
+			{ id: "root_b", name: "Caf\u00e9", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "root_a", name: "cafe\u0301", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "root_late", name: "CAF\u00c9", parentId: null, createdAt: "2026-10-02T00:00:00Z" },
+		],
+		placements: {},
+	};
+	// Matches root_a over root_b (same createdAt, id asc) and ignores subfolder sub_cafe
+	const matched = placeChatInFolder(org, "c1", { folderName: "  CA\u0066E\u0301 " }, fresh);
+	assert.equal(matched.placements.c1?.folderId, "root_a");
+	assert.equal(matched.folders.length, org.folders.length);
+
+	// Creates a new root folder when no root matches
+	const created = placeChatInFolder(matched, "c2", { folderName: "New Subject" }, () => ({ id: "f_new", createdAt: "2026-10-05T00:00:00Z" }));
+	assert.equal(created.placements.c2?.folderId, "f_new");
+	assert.deepEqual(created.folders.find((f) => f.id === "f_new"), { id: "f_new", name: "New Subject", parentId: null, createdAt: "2026-10-05T00:00:00Z" });
+
+	// By folderId (including nested folder)
+	const byId = placeChatInFolder(created, "c3", { folderId: "sub_cafe" }, fresh);
+	assert.equal(byId.placements.c3?.folderId, "sub_cafe");
+	assert.throws(() => placeChatInFolder(created, "c4", { folderId: "missing" }, fresh), /no longer exists/);
+
+	// parseChatFolderTarget validation
+	assert.equal(parseChatFolderTarget({}), null);
+	assert.equal(parseChatFolderTarget({ folderId: null }), null);
+	assert.deepEqual(parseChatFolderTarget({ folderId: "f1" }), { folderId: "f1" });
+	assert.deepEqual(parseChatFolderTarget({ folderName: "  Bio  " }), { folderName: "Bio" });
+	assert.throws(() => parseChatFolderTarget({ folderId: "f1", folderName: "Bio" }), /not both/i);
+	assert.throws(() => parseChatFolderTarget({ folderId: "" }));
+	assert.throws(() => parseChatFolderTarget({ folderName: "   " }));
+});
+
+it("placeImportedSource with targetFolderId scopes importPath and manual folder reuse strictly inside targetFolderId and preserves re-import idempotency", () => {
+	let state: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "bio", name: "Biology", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "phys", name: "Physics", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			// Two manual sibling folders under phys to test deterministic tie-break (createdAt asc, id asc)
+			{ id: "phys_w1_b", name: "Week 1", parentId: "phys", createdAt: "2026-10-02T00:00:00Z" },
+			{ id: "phys_w1_a", name: "week 1", parentId: "phys", createdAt: "2026-10-02T00:00:00Z" },
+		],
+		placements: {},
+	};
+
+	// 1. Import Week 1/a.md into Biology -> creates Biology/Week 1 (does NOT touch Physics's manual Week 1)
+	state = placeImportedSource(state, "s_bio1", "Week 1/a.md", fresh, "bio");
+	const bioW1 = state.placements.s_bio1?.folderId!;
+	assert.ok(bioW1 && bioW1 !== "phys_w1_a" && bioW1 !== "phys_w1_b");
+	assert.equal(state.folders.find((f) => f.id === bioW1)?.parentId, "bio");
+
+	// 2. Import Week 1/b.md into Physics -> reuses Physics's manual phys_w1_a (NOT Biology's importPath Week 1, tie-break id asc)
+	state = placeImportedSource(state, "s_phys1", "Week 1/b.md", fresh, "phys");
+	assert.equal(state.placements.s_phys1?.folderId, "phys_w1_a");
+
+	// 3. Re-import idempotency: existing placement always wins even when targetFolderId changes
+	const same = placeImportedSource(state, "s_bio1", "Week 1/a.md", fresh, "phys");
+	assert.equal(same, state, "existing placement is preserved unchanged on re-import");
+
+	// 4. Bare file with targetFolderId lands directly in targetFolderId
+	state = placeImportedSource(state, "s_bare", "summary.md", fresh, "bio");
+	assert.equal(state.placements.s_bare?.folderId, "bio");
+
+	// 5. Missing targetFolderId throws
+	assert.throws(() => placeImportedSource(state, "s_bad", "a.md", fresh, "missing"), /no longer exists/);
 });

@@ -68,12 +68,13 @@ import { MIN_CLUSTER_SIZE } from "./clusters.ts";
 import { formatChainLine } from "./chains.ts";
 import { attachImpToCommunities, birthSessionOf, birthSessionPartition } from "./session-clusters.ts";
 import { sourceFileLabel } from "./source-label.ts";
-import type { ChatStore, GraphStore } from "./ports.ts";
+import type { ChatStore, GraphStore, SourceOrganizationStore } from "./ports.ts";
 
 /** The storage ports every graph operation needs, passed explicitly. */
 export interface GraphDeps {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	sourceOrganizationStore?: SourceOrganizationStore;
 }
 
 /** "n_" + 12 hex chars (contracts.ts GraphNode.id — store-assigned). */
@@ -110,6 +111,10 @@ export interface MergeSource {
 	 *  extracted batch — undefined (notes path / coverage-less callers) →
 	 *  the legacy whole-chat checkpoint is written instead. */
 	coverage?: CoverageEntry[];
+	/** Optional audit-scope snapshot restricting identity-link targets in
+	 *  step 1. Out-of-scope link verdicts fall back to creating a new node;
+	 *  step 2 chain resolution still resolves against the full existingIds. */
+	allowedLinkNodeIds?: ReadonlySet<string>;
 }
 
 /** The run's provenance point. Chat-level by default (submit-schema slim,
@@ -179,7 +184,8 @@ export function mergeFindings(
 		const points = pointOf(chatId, p.messageId);
 		const linkTo = linkOf.get(p.id);
 		let graphNodeId: string;
-		if (linkTo !== undefined && existingIds.has(linkTo)) {
+		const linkAllowed = source.allowedLinkNodeIds === undefined || source.allowedLinkNodeIds.has(linkTo ?? "");
+		if (linkTo !== undefined && existingIds.has(linkTo) && linkAllowed) {
 			// Identity verdict: this proposition IS that node. Append a link
 			// line — the session's phrasings (statement + aliases) join the
 			// node's aliases, the provenance unions. Reads merge by id.

@@ -11,9 +11,12 @@ process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}\n");
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { GET, POST } = await import("../app/api/graph/sources/route.ts");
+const { POST: importPost } = await import("../app/api/graph/import/route.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sourceDirectory } = await import("../src/server/source-organization.ts");
+const { extraction } = await import("../src/server/chat-handler.ts");
 const { SOURCE_ORGANIZATION_FILE } = await import("../config.ts");
+const { tinyPdf } = await import("./helpers/tiny-pdf.ts");
 const change = (action: unknown) => POST(new Request("http://localhost/api/graph/sources", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(action) }));
 const sourceId = (filePath: string) => `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
 
@@ -104,4 +107,61 @@ it("newer/corrupt data refuses reads and writes without overwriting its bytes", 
 			assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), value);
 		}
 	} finally { fs.writeFileSync(SOURCE_ORGANIZATION_FILE, before); }
+});
+
+it("POST /api/graph/import rejects invalid folderId before worker pool with 0 PDF/import/register work", async () => {
+	const realImport = extraction.importNotes;
+	const realRegister = sourceDirectory.registerImport;
+	let importCalls = 0;
+	let registerCalls = 0;
+	extraction.importNotes = async () => { importCalls++; return { nodes: 0, chains: 0 }; };
+	sourceDirectory.registerImport = () => { registerCalls++; };
+	try {
+		for (const badFolderId of ["nonexistent_folder", "   "]) {
+			const form = new FormData();
+			// Include a valid PDF (and an invalid PDF) to prove worker pool / PDF conversion never runs
+			form.append("files", new File([tinyPdf([{ runs: [{ text: "Slide 1", x: 72, y: 700 }] }])], "lecture.pdf"));
+			form.append("folderId", badFolderId);
+			const res = await importPost(new Request("http://localhost/api/graph/import", { method: "POST", body: form }));
+			assert.equal(res.status, 400);
+			const json = await res.json();
+			assert.deepEqual(json.results, []);
+			assert.equal(importCalls, 0);
+			assert.equal(registerCalls, 0);
+		}
+	} finally {
+		extraction.importNotes = realImport;
+		sourceDirectory.registerImport = realRegister;
+	}
+});
+
+it("POST /api/graph/import with valid folderId places Week 1 imports into separate subject subtrees without cross-subject collision", async () => {
+	const bio = (await (await change({ action: "create-folder", name: "BioImport", parentId: null })).json()).createdFolderId as string;
+	const phys = (await (await change({ action: "create-folder", name: "PhysImport", parentId: null })).json()).createdFolderId as string;
+	const realImport = extraction.importNotes;
+	extraction.importNotes = async (_input, onAdmitted) => {
+		onAdmitted?.();
+		return { nodes: 0, chains: 0 };
+	};
+	try {
+		const uploadTo = (folderId: string, relPath: string, name: string) => {
+			const form = new FormData();
+			form.append("files", new File(["notes"], name));
+			form.append("paths", relPath);
+			form.append("folderId", folderId);
+			return importPost(new Request("http://localhost/api/graph/import", { method: "POST", body: form }));
+		};
+		assert.equal((await uploadTo(bio, "Week 1/bio.md", "bio.md")).status, 200);
+		assert.equal((await uploadTo(phys, "Week 1/phys.md", "phys.md")).status, 200);
+
+		const org = stores.sourceOrganizationStore.read();
+		const bioPlacement = org.placements[sourceId("Week 1/bio.md")]?.folderId;
+		const physPlacement = org.placements[sourceId("Week 1/phys.md")]?.folderId;
+		assert.ok(bioPlacement && physPlacement);
+		assert.notEqual(bioPlacement, physPlacement, "Week 1 folders remain isolated per target subject folder");
+		assert.equal(org.folders.find((f) => f.id === bioPlacement)?.parentId, bio);
+		assert.equal(org.folders.find((f) => f.id === physPlacement)?.parentId, phys);
+	} finally {
+		extraction.importNotes = realImport;
+	}
 });

@@ -4,8 +4,8 @@ import type { ChatStore, GraphStore, SourceOrganizationStore } from "../core/por
 import { getGraph } from "../core/graph.ts";
 import { sourceFileLabel } from "../core/source-label.ts";
 import {
-	applyOrganizationAction, parseOrganizationAction, placeImportedSource, placementOf,
-	type SourceDirectory, type SourceEntry,
+	applyOrganizationAction, parseOrganizationAction, placeChatInFolder, placeImportedSource, placementOf,
+	type ChatFolderTarget, type SourceDirectory, type SourceEntry,
 } from "../core/source-organization.ts";
 
 export class SourceOrganizationInputError extends Error {}
@@ -51,9 +51,36 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 		}
 		return { ...read(), ...(createdFolderId ? { createdFolderId } : {}) };
 	}
+	function validateChatFolderTarget(target: ChatFolderTarget): void {
+		const state = deps.sourceOrganizationStore.read();
+		if ("folderId" in target) {
+			if (target.folderId !== null && !state.folders.some((f) => f.id === target.folderId)) {
+				throw new SourceOrganizationInputError("Folder no longer exists.");
+			}
+			return;
+		}
+		if (!target.folderName.trim()) {
+			throw new SourceOrganizationInputError("Folder name must be a non-empty string.");
+		}
+	}
+	function placeChat(chatId: string, target: ChatFolderTarget): string | null {
+		const state = deps.sourceOrganizationStore.read();
+		let next;
+		try { next = placeChatInFolder(state, chatId, target, freshFolder); }
+		catch (error) { throw new SourceOrganizationInputError((error as Error).message); }
+		deps.sourceOrganizationStore.write(next);
+		return placementOf(next, chatId)?.folderId ?? null;
+	}
+	function validateImportFolder(folderId: string): void {
+		if (!folderId.trim()) throw new SourceOrganizationInputError("Invalid folderId.");
+		const state = deps.sourceOrganizationStore.read();
+		if (!state.folders.some((f) => f.id === folderId)) {
+			throw new SourceOrganizationInputError("Folder no longer exists.");
+		}
+	}
 	/** On admission, before source upsert and extraction. The source key is
 	 * the pipeline's unchanged path hash; no source text is stored here. */
-	function registerImport(filePath: string): void {
+	function registerImport(filePath: string, targetFolderId?: string | null): void {
 		const id = `src_${createHash("sha256").update(filePath).digest("hex").slice(0, 12)}`;
 		const state = deps.sourceOrganizationStore.read();
 		// Legacy imports with no organization record already live at root.
@@ -63,10 +90,10 @@ export function createSourceDirectory(deps: { chatStore: ChatStore; graphStore: 
 			deps.sourceOrganizationStore.write(state);
 			return;
 		}
-		const next = placeImportedSource(state, id, filePath, freshFolder);
+		const next = placeImportedSource(state, id, filePath, freshFolder, targetFolderId);
 		if (next !== state) deps.sourceOrganizationStore.write(next);
 	}
-	return { read, change, registerImport };
+	return { read, change, registerImport, validateChatFolderTarget, placeChat, validateImportFolder };
 }
 
 export const sourceDirectory = createSourceDirectory(stores);
