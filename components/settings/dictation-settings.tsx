@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import {
+	DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngine, isGroqDictationModel, normalizeBaseUrl,
+	type LocalSttStatus,
+} from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
+import { dictationLanguageLabel } from "@/components/dictation-engines";
+import { usePlugins } from "@/components/plugins";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
 import { MenuShell } from "@/components/menu-shell";
@@ -11,14 +16,22 @@ import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 
 /** Small fixed catalog, using the same shell and keyboard behavior as the
  * other settings menus. No search box needed for two or five choices. */
-function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick }: {
+interface DictationChoice {
+	id: string;
+	label: string;
+	/** Absent for built-in engines, which serve every listed language. */
+	languages?: readonly string[];
+}
+
+function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick, language }: {
 	label: string;
 	selected: string;
-	choices: readonly { id: string; label: string }[];
+	choices: readonly DictationChoice[];
 	placeholder: string;
 	testid: string;
 	disabled: boolean;
 	onPick: (id: string) => void;
+	language?: string;
 }) {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
@@ -43,11 +56,20 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 		{open && !disabled && <MenuShell anchorRef={triggerRef} testid={`${testid}-menu`} preferredSide="down"
 			menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 			onClose={reason => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}>
-			{choices.map(choice => <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`}
-				className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground ${selected === choice.id ? "bg-muted/60" : ""}`}
-				onClick={() => { setOpen(false); triggerRef.current?.focus(); onPick(choice.id); }}>
-				<span>{choice.label}</span>{selected === choice.id && <span aria-hidden>✓</span>}
-			</button>)}
+			{choices.map(choice => {
+				const missing = language !== undefined && choice.languages !== undefined && !choice.languages.includes(language)
+					? dictationLanguageLabel(language)
+					: null;
+				return <button type="button" key={choice.id} data-testid={`${testid}-${choice.id}`} disabled={missing !== null || disabled}
+					className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-card-foreground disabled:cursor-not-allowed disabled:opacity-50 ${selected === choice.id ? "bg-muted/60" : ""}`}
+					onClick={() => { setOpen(false); triggerRef.current?.focus(); onPick(choice.id); }}>
+					<span className="flex min-w-0 flex-col gap-0.5">
+						<span>{choice.label}</span>
+						{missing && <span className="text-[11px] text-muted-foreground">Cannot transcribe {missing}</span>}
+					</span>
+					{selected === choice.id && <span aria-hidden>✓</span>}
+				</button>;
+			})}
 		</MenuShell>}
 	</>;
 }
@@ -55,14 +77,19 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 export function DictationEngineSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
+	const installed = usePlugins().snapshot.dictationEngines ?? [];
 	const selected = preference.selectedEngine ?? "";
 	const placeholder = preference.section === undefined ? "Loading…" : preference.selectedEngine === undefined ? "Engine not confirmed" : "Choose an engine";
 	const disabled = active || preference.saving || preference.section === undefined;
+	const choices: DictationChoice[] = [
+		...DICTATION_ENGINES.map(({ id, label }) => ({ id, label })),
+		...installed.map(({ engine }) => ({ id: engine.id, label: engine.label, languages: engine.languages })),
+	];
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
-			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder={placeholder}
+			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={choices} placeholder={placeholder} language={preference.language}
 				testid="dictation-engine" disabled={disabled} onPick={value => {
-					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
+					if (isDictationEngine(value)) void preference.savePatch({ engine: value });
 				}} />
 		</SettingsRow>
 		{preference.error && <p role="alert" className="text-xs text-destructive">{preference.error}</p>}

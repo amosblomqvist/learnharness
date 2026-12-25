@@ -1173,6 +1173,68 @@ Thrown/rejected saves show errors. Validate backend inputs too.
 The host does not load/save plugin settings. Publish accepted rows through the handle
 only after successful persistence; mutating a schema does not create a reactive store.
 
+## Dictation engines
+
+`ctx.registerDictationEngine(engine)` offers a speech-to-text engine that the Dictation
+control can select in place of the built-in ones. The learner picks the engine in
+Settings → Providers → Dictation; the language stays a separate choice, so an engine
+declares which language codes it can serve and is only selectable while the selected
+language is one of them.
+
+```ts
+import type { PluginDictationEngine } from "learnharness-plugin-api";
+
+export function activate(ctx) {
+	ctx.registerDictationEngine({
+		id: "local-asr",           // lowercase hyphen slug; built-in engine ids are reserved
+		label: "Local recogniser",
+		languages: ["en", "it"],   // DictationLanguage codes; unknown codes never match a selected language
+		ready: async (language, { signal }) => {       // optional preflight
+			await ensureModel(language, signal);         // download happens here
+			return { ready: true };
+		},
+		open: async ({ language, onTranscript, onError, onClose, signal }) => {
+			const session = await startEngine(language);
+			return {
+				push: (frame) => session.feed(frame),   // linear16 mono 16 kHz
+				finish: async () => { onTranscript(session.flush()); await session.close(); },
+				cancel: () => session.abort(),
+			};
+		},
+	});
+}
+```
+
+The host owns capture: it calls `open` once per recording, feeds every 16-bit PCM frame from
+the microphone worklet to `push`, and tears the session down through `finish` (keep the
+speech) or `cancel` (discard it). Report transcripts through `onTranscript` as they commit —
+the host buffers them and writes the joined text to the input once, exactly as it does for
+the built-in engines.
+
+`ready` runs before the microphone opens, which is where slow preparation belongs: download a
+model, warm a worker, then resolve `{ready: true}`. It receives the same `signal` the host
+aborts when the learner cancels the start. Resolve `{ready: false, detail}` only for a
+condition a retry cannot clear — the host refuses the recording and shows `detail`, so a
+"not downloaded yet" answer would block the feature instead of triggering the download.
+The start watchdog bounds `open`, never `ready`: a first-use download may take as long as it
+needs.
+
+Plugin engines need no provider key: the host skips credential checks entirely. A rejected
+`open`, an `onError`, or an `onClose` ends the recording and releases the microphone;
+`signal` aborts the session when the learner navigates away. An
+`onError` that arrives after some speech was already finalized still delivers that text to
+the input; `onClose` resolves with whatever was committed so far. `finish` has a 60-second
+budget before an unresponsive engine is torn down; `cancel` after a finished `finish` is a
+no-op.
+
+Registration is plugin-scoped: the engine is offered only while its plugin is active, and the
+activation or `register` cleanup removes it. Invalid ids, labels, language lists and
+duplicate ids throw. A saved selection of a plugin engine that is no longer installed or
+active makes the next dictation start fail closed with a setup error and opens the dictation
+settings instead of silently falling back to a different service, so the learner knows which
+engine was asked for. An engine that cannot serve the selected language is shown disabled in
+the picker with its reason, and starting it is refused before the microphone opens.
+
 ## Uploaded documents
 
 Frontend `ctx.documents.toMarkdown(file, {signal}?)` takes a browser `File` and resolves

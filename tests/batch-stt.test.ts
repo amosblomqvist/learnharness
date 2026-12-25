@@ -63,13 +63,17 @@ test("settings reports the live engine choice, without exposing credentials or p
 	assert.ok(!JSON.stringify(legacy).includes("fake-deepgram"));
 	writeSettings({ version: 1, dictation: { engine: "parakeet" } });
 	assert.equal((await (await getSettings()).json()).dictationEngine, "parakeet");
+	// A plugin engine id is a valid routing choice even though the server cannot
+	// know whether a plugin currently provides it.
+	writeSettings({ version: 1, dictation: { engine: "local-stt" } });
+	assert.equal((await (await getSettings()).json()).dictationEngine, "local-stt");
 });
 
 test("malformed persisted engine cannot fall back to a legacy Deepgram key", async () => {
 	fs.writeFileSync(authFile, JSON.stringify({ ...fakeKeys, DEEPGRAM_API_KEY: "fake-deepgram" }));
 	for (const raw of [
 		'{', 'null', '[]',
-		...([null, [], "parakeet", { engine: null }, { engine: "not-an-engine" }, { engine: 7 }].map(dictation => JSON.stringify({ version: 1, dictation }))),
+		...([null, [], "parakeet", { engine: null }, { engine: "Not_An_Engine" }, { engine: 7 }].map(dictation => JSON.stringify({ version: 1, dictation }))),
 	]) {
 		fs.writeFileSync(SETTINGS_FILE, raw);
 		const body = await (await getSettings()).json();
