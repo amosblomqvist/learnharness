@@ -6,6 +6,8 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
 import { InteractionLayersProvider, useInteractionLayer } from "../components/interaction-layers.tsx";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
+import { ChainTableOverlay } from "../components/chain-table.tsx";
+import { ServerEventsProvider } from "../components/server-events.tsx";
 import { PageSurfaceFrame, usePageSurfaceLayer } from "../components/page-surface-frame.tsx";
 import { usePluginDictation } from "../components/plugin-dictation.tsx";
 import { dialogSignStop, RecordingSign, TopBarRecordingSign } from "../components/recording-sign.tsx";
@@ -38,14 +40,18 @@ let dispose: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-interface Scene { view?: boolean; barView?: boolean; modal?: boolean; popup?: boolean; floating?: boolean; away?: boolean; side?: boolean; barMic?: boolean; noBar?: boolean; paneView?: boolean }
+interface Scene { view?: boolean; barView?: boolean; modal?: boolean; popup?: boolean; floating?: boolean; away?: boolean; side?: boolean; barMic?: boolean; noBar?: boolean; paneView?: boolean; table?: "page" | "dialog" }
 
-function Layer({ kind, id }: { kind: "modal" | "popup" | "view"; id: string }) {
+function Layer({ kind, id, children }: { kind: "modal" | "popup" | "view"; id: string; children?: ReactNode }) {
 	const root = useRef<HTMLDivElement>(null);
 	const host = useRef<HTMLDivElement>(null);
 	useInteractionLayer({ kind, enabled: true, rootRef: root, portalRef: host });
-	return <div id={id} ref={root}><textarea id={`${id}-field`} /><div id={`${id}-host`} ref={host} /></div>;
+	return <div id={id} ref={root}><textarea id={`${id}-field`} /><div id={`${id}-host`} ref={host} />{children}</div>;
 }
+const events = () => ({ close() {}, onOpen() {}, onEvent() {} });
+const table = (inDialog?: boolean) => <ServerEventsProvider connect={events}>
+	<ChainTableOverlay open registerInteraction={!inDialog} pickerChrome={inDialog} nodes={[]} chains={[]} sessions={{}} fileSources={{}} onClose={() => {}} />
+</ServerEventsProvider>;
 const router = { bfcacheId: "recording-sign", back() {}, forward() {}, refresh() {}, push() {}, replace() {}, prefetch() {} };
 function View({ children }: { children?: ReactNode }) {
 	const root = useRef<HTMLDivElement>(null);
@@ -64,6 +70,7 @@ async function fixture() {
 		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet, ResizeObserver: class { observe() {} disconnect() {} },
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string) => url === "/api/stt/token" ? Response.json({ token: "test-token" })
+			: url === "/api/graph/sources" ? Response.json({ sources: [], organization: { version: 1, folders: [], placements: {} } })
 			: Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" }),
 	})) {
 		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -106,6 +113,8 @@ async function fixture() {
 			{scene.popup && <Layer kind="popup" id="popup" />}
 			{scene.modal && <Layer kind="modal" id="modal" />}
 			{scene.paneView && <View />}
+			{scene.table === "page" && table()}
+			{scene.table === "dialog" && <Layer kind="modal" id="picker">{table(true)}</Layer>}
 		</div></>;
 	}
 	const { createRoot } = await import("react-dom/client");
@@ -322,4 +331,22 @@ test("a claimed key keeps the shortcut, and Escape leaves the recording running"
 	await f.press({}, field);
 	await f.press({ key: "Escape", code: "Escape", ctrlKey: false });
 	assert.equal(f.core.phase, "connecting");
+});
+
+test("the chain table's own bar holds the sign", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ noBar: true, table: "page" });
+	assert.deepEqual([f.place(), f.signs()], ["bar", 1]);
+	assert.ok(f.sign()!.closest('[data-testid="chain-table"] header'));
+});
+
+test("in the bar of a view a dialog holds, the shortcut stops as the button does", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ table: "dialog" });
+	assert.ok(f.sign()!.closest("#picker header"));
+	assert.equal(f.signs(), 1);
+	assert.equal((await f.press()).defaultPrevented, true);
+	assert.equal(f.core.phase, "idle");
 });

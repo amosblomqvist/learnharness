@@ -44,10 +44,11 @@ function useSign() {
 	}, () => sign, () => null);
 }
 
-/** What the sign over a dialog does, while one shows. The dictation shortcut
- * does the same, as Tab can't reach the button. */
+/** The Stop of the sign over a dialog. For a caller with a dialog open: any
+ * sign is then in it, at the top or in the bar of a view it holds. The
+ * dictation shortcut does the same, as Tab can't reach the button. */
 export function dialogSignStop(): (() => void) | null {
-	return sign?.place.kind === "dialog" ? sign.recording.stop : null;
+	return sign?.recording.stop ?? null;
 }
 
 /** Hidden, in an unselected tab or closed panel, under a dialog or under a
@@ -105,6 +106,7 @@ function SignButton({ recording, compact, namesShortcut }: { recording: LiveReco
 /** Marks where in a top bar the sign goes. */
 export function TopBarRecordingSign() {
 	const current = useSign();
+	const controller = useOptionalInteractionLayers();
 	const [root, setRoot] = useState<HTMLElement | null>(null);
 	const mark = useCallback((node: HTMLDivElement | null) => {
 		if (!node) return;
@@ -112,20 +114,21 @@ export function TopBarRecordingSign() {
 		bars.add(node);
 		return () => { bars.delete(node); };
 	}, []);
+	const here = current?.place.kind === "bar" && current.place.bar === root ? current.recording : null;
+	const shown = !!here;
 	const [narrow, setNarrow] = useState(false);
 	useLayoutEffect(() => {
-		const bar = root?.closest("header");
+		const bar = shown && root?.closest("header");
 		if (!bar || typeof ResizeObserver === "undefined") return;
 		const measure = () => setNarrow(bar.clientWidth < NARROW_BAR_PX);
 		measure();
 		const observer = new ResizeObserver(measure);
 		observer.observe(bar);
 		return () => observer.disconnect();
-	}, [root]);
-	const here = current?.place.kind === "bar" && current.place.bar === root ? current.recording : null;
+	}, [root, shown]);
 	return <div ref={mark} className={here ? "flex shrink-0 items-center gap-1.5" : "contents"}>
 		{/* Toggle dictation does not reach a plugin's own recorder. */}
-		{here && <SignButton recording={here} compact={narrow} namesShortcut={here.kind !== "plugin"} />}
+		{here && <SignButton recording={here} compact={narrow} namesShortcut={here.kind !== "plugin" || !!controller?.getActiveModal()} />}
 	</div>;
 }
 
