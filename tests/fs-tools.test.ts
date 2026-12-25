@@ -364,6 +364,33 @@ describe("grep (pi port)", () => {
 		assert.ok(!out.includes("linear.txt"));
 	});
 
+	it("overlapping context prints each source line once and keeps both match markers", async (t) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-grep-context-"));
+		t.after(() => fs.rm(root, { recursive: true }));
+		const file = path.join(root, "context.txt");
+		await fs.writeFile(file, "intro\nneedle first\nneedle second\ntail");
+		const out = await runText(grepTool, { path: file, pattern: "needle", context: 1 });
+		assert.equal(out, "context.txt-1- intro\ncontext.txt:2: needle first\ncontext.txt:3: needle second\ncontext.txt-4- tail");
+	});
+
+	it("shared context between separated matches stays in source order without duplicates", async (t) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-grep-context-"));
+		t.after(() => fs.rm(root, { recursive: true }));
+		const file = path.join(root, "context-separated.txt");
+		await fs.writeFile(file, "needle first\nbetween\nneedle second");
+		const out = await runText(grepTool, { path: file, pattern: "needle", context: 1 });
+		assert.equal(out, "context-separated.txt:1: needle first\ncontext-separated.txt-2- between\ncontext-separated.txt:3: needle second");
+	});
+
+	it("a match beyond the limit stays a context line without admitting an extra match", async (t) => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "lh-grep-context-"));
+		t.after(() => fs.rm(root, { recursive: true }));
+		const file = path.join(root, "context-limit.txt");
+		await fs.writeFile(file, "intro\nneedle first\nneedle second\ntail");
+		const out = await runText(grepTool, { path: file, pattern: "needle", context: 1, limit: 1 });
+		assert.equal(out, "context-limit.txt-1- intro\ncontext-limit.txt:2: needle first\ncontext-limit.txt-3- needle second\n\n[1 matches limit reached]");
+	});
+
 	it("single-file search prints basename; match limit notices pi-style", async () => {
 		const file = path.join(FIXTURE, "notes", "calculus.md");
 		const out = await runText(grepTool, { pattern: "e", path: file });
