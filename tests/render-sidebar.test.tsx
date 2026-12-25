@@ -14,7 +14,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SessionRow, timeAgo } from "../components/sidebar.tsx";
+import { SessionRow, SidebarLogo, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
@@ -175,5 +175,20 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 	it("a practice row with a posed problem says the problem is waiting", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
+	});
+});
+
+describe("SidebarLogo (#1076)", () => {
+	it("names the graph while graph rendering is on: home IS the graph view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering />);
+		assert.match(html, /href="\/"/);
+		assert.match(html, /aria-label="Knowledge graph"/);
+		assert.doesNotMatch(html, /aria-label="Home"/);
+	});
+
+	it("stays Home while rendering is off: home is the chains view", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
 	});
 });

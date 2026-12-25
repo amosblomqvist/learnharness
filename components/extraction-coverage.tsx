@@ -63,6 +63,8 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
+	/** graph.rendering — also read by the sidebar logo's label (#1076). */
+	rendering: boolean;
 	chunkTokens: number;
 }
 
@@ -74,7 +76,7 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 		if (!res.ok) return null;
 		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
