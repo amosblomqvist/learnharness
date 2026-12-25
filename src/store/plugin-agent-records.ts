@@ -33,11 +33,23 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 	// Plugin data directories are runtime inputs, never deployment assets.
 	const root = path.resolve(/* turbopackIgnore: true */ directory);
 	fs.mkdirSync(root, { recursive: true });
+	const directoryExists = () => {
+		let stat: fs.Stats;
+		try { stat = fs.lstatSync(root); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+		if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe plugin agent store directory");
+		return true;
+	};
+	if (!directoryExists()) throw new Error("Unsafe plugin agent store directory");
 	const filename = (id: string) => { safeId(id); return path.join(/* turbopackIgnore: true */ root, `${id}.json`); };
 	const get = (id: string): StoredPluginAgentRecord | null => {
 		const file = filename(id);
+		if (!directoryExists()) return null;
 		let text: string;
-		try { text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8"); }
+		try {
+			const stat = fs.lstatSync(file);
+			if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe plugin agent record file: ${id}`);
+			text = fs.readFileSync(/* turbopackIgnore: true */ file, "utf8");
+		}
 		catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 			throw error;
@@ -49,7 +61,11 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 		resumeNamespace: fs.realpathSync(root),
 		get,
 		list() {
-			return fs.readdirSync(/* turbopackIgnore: true */ root).filter((name) => name.endsWith(".json")).sort().map((name) => {
+			if (!directoryExists()) return [];
+			let names: string[];
+			try { names = fs.readdirSync(/* turbopackIgnore: true */ root); }
+			catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return []; throw error; }
+			return names.filter((name) => name.endsWith(".json")).sort().map((name) => {
 				const id = name.slice(0, -5);
 				const record = get(id);
 				if (!record) throw new Error(`Plugin agent record disappeared while loading: ${id}`);
@@ -69,6 +85,14 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 			}
 			const body = `${JSON.stringify(next, null, "\t")}\n`;
 			validate(JSON.parse(body), record.id);
+			if (!directoryExists()) fs.mkdirSync(root, { recursive: true });
+			if (!directoryExists()) throw new Error("Unsafe plugin agent store directory");
+			try {
+				const stat = fs.lstatSync(file);
+				if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`Unsafe plugin agent record file: ${record.id}`);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
 			const temporary = path.join(root, `.${record.id}.${randomUUID()}.tmp`);
 			let fd: number | undefined;
 			try {
