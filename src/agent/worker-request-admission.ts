@@ -102,6 +102,64 @@ export function offerWorkerContinuation(signal: AbortSignal | undefined, offer: 
 	if (request) request.offer = offer;
 }
 
+/** Bridge a wrapper's inner AbortSignal to the outer request's continuation slot
+ * so intermediate layers (such as the stream inactivity watchdog) preserve
+ * parked-child handoff without knowing about provider internals. */
+export function forwardWorkerContinuation(outer: AbortSignal | undefined, inner: AbortSignal): () => void {
+	const request = outer && continuations.get(outer);
+	if (!request) return () => {};
+	continuations.set(inner, request);
+	return () => {
+		if (continuations.get(inner) === request) continuations.delete(inner);
+	};
+}
+
+export interface ContinuationBridge {
+	/** Unregister `inner` from the continuation table without disturbing any
+	 * outer owner's slot. */
+	unlink: () => void;
+	/** When no outer request owns continuation handoff (e.g. an interactive turn
+	 * wrapped only by WatchdogStream), transfer a matching parked tool
+	 * continuation directly onto `outer` so caller aborts propagate immediately
+	 * without retaining watchdog abort listeners across turns. */
+	handoffLocal: (message: AssistantMessage) => (() => void) | undefined;
+}
+
+/** Bridge an intermediate wrapper's `inner` AbortSignal to the continuation
+ * registry. If `outer` already belongs to an outer request (e.g. a scoped
+ * WorkerRequestStream or an outer wrapper), forward `inner` to that shared
+ * slot. Otherwise, when `outer` is present, allocate a local slot so the
+ * wrapper can hand off parked tool continuations directly onto `outer` upon
+ * normal `toolUse` completion. */
+export function bridgeWorkerContinuation(outer: AbortSignal | undefined, inner: AbortSignal): ContinuationBridge {
+	if (!outer) return { unlink: () => {}, handoffLocal: () => undefined };
+	const existing = continuations.get(outer);
+	if (existing) {
+		continuations.set(inner, existing);
+		return {
+			unlink: () => {
+				if (continuations.get(inner) === existing) continuations.delete(inner);
+			},
+			handoffLocal: () => undefined,
+		};
+	}
+	const local: { offer?: Continuation } = {};
+	continuations.set(inner, local);
+	return {
+		unlink: () => {
+			if (continuations.get(inner) === local) continuations.delete(inner);
+		},
+		handoffLocal: (message) => {
+			const offer = local.offer;
+			local.offer = undefined;
+			if (message.stopReason !== "toolUse" || offer?.message !== message || inner.aborted || outer.aborted) {
+				return undefined;
+			}
+			return offer.handoff(outer);
+		},
+	};
+}
+
 /** One pull-through consumer, no copied event queue. Native producers retain
  * their own buffering; result-only callers drain and discard rather than retain.
  * Source result observation is independent of downstream iteration, so a paused

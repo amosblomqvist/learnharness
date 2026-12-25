@@ -30,9 +30,11 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  private release?: (event: AgentEvent) => void;
  private held: AgentEvent[] = [];
  private snapshot: AgentMessage[] = [];
+ private prepared = false;
  private seen: Set<string>;
  private automatic = new Set<string>();
- private committed = false;
+ private stepCommitted = false;
+ private settled = false;
  private denied?: NoDispatchKind;
  private scope?: AdmissionScope;
  private originalScope?: AdmissionScope;
@@ -49,12 +51,14 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  private resolveAdmission!: (admitted: boolean) => void;
  readonly admission = new Promise<boolean>((resolve) => { this.resolveAdmission = resolve; });
  constructor(private readonly options: CycleOptions) {
+  this.snapshot = [...options.initialMessages];
   this.seen = new Set(options.initialMessages.map(idOf).filter((id): id is string => !!id));
   for (const message of options.staged ?? []) { const id = idOf(message); if (id) this.seen.delete(id); }
   this.foregroundOwed = options.foregroundOwed;
   this.inheritedBackground = options.purpose.background;
  }
  get dispatched(): boolean { return this.anyDispatch; }
+ get committed(): boolean { return this.stepCommitted; }
  get deniedBeforeDispatch(): boolean { return this.denied !== undefined; }
  get locallyRejected(): boolean { return this.localRejection; }
  /** A local context refusal is not provider admission or an authorization
@@ -68,7 +72,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
  bindRelease(release: (event: AgentEvent) => void): () => void { this.release = release; return () => { this.release = undefined; }; }
  prepare(request: PrepareRequestContext): void {
   const messages = request.context.messages as AgentMessage[];
-  this.snapshot = [...messages]; this.automatic = new Set();
+  this.snapshot = [...messages]; this.prepared = true; this.automatic = new Set();
   let learner = false;
   for (const m of messages) {
    const id = idOf(m); if (!id || this.seen.has(id)) continue;
@@ -84,12 +88,12 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   if (event.type === "agent_start") { if (this.started) return true; this.started = true; return false; }
   if (event.type === "agent_end") return true; // settle only after native activeRun is cleared
   if (event.type === "turn_start") {
-   this.committed = false; this.denied = undefined; this.scope = undefined;
+   this.stepCommitted = false; this.prepared = false; this.denied = undefined; this.scope = undefined;
    // A retained learner batch from the denied cycle already owns its turn_start.
    if (!this.held.some((e) => e.type === "turn_start")) this.held.push(event);
    return true;
   }
-  if (!this.committed) { this.held.push(event); return true; }
+  if (!this.stepCommitted) { this.held.push(event); return true; }
   return false;
  }
  captured(scope: AdmissionScope): void {
@@ -98,7 +102,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
   this.originalScope ??= { ...scope };
  }
  beforeDispatch(scope: AdmissionScope): void {
-  if (this.userAborted || this.denied || this.committed || !this.scope || JSON.stringify(scope) !== JSON.stringify(this.scope) || !this.options.scopeCurrent(scope)) throw new Error("Subscription admission cancelled");
+  if (this.settled || this.userAborted || this.denied || this.stepCommitted || !this.scope || JSON.stringify(scope) !== JSON.stringify(this.scope) || !this.options.scopeCurrent(scope)) throw new Error("Subscription admission cancelled");
   if (!this.stagedCommitted && (this.options.staged?.length ?? 0) > 0) {
    this.options.commitStaged?.(); // synchronous durable prefix, before visibility and fetch
    this.stagedCommitted = true;
@@ -106,18 +110,19 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
    const boundary = this.held.findIndex((event) => event.type === "turn_start");
    this.held.splice(boundary < 0 ? 0 : boundary + 1, 0, ...stagedEvents);
   }
-  this.committed = true; this.anyDispatch = true; this.foregroundOwed = false;
+  this.stepCommitted = true; this.anyDispatch = true; this.foregroundOwed = false;
   this.inheritedBackground = this.options.purpose.background;
   for (const m of this.snapshot) { const id = idOf(m); if (id) this.seen.add(id); }
   const events = this.held; this.held = [];
   for (const event of events) this.release?.(event);
   this.resolveFirst(true);
  }
- noDispatch(kind: NoDispatchKind): void { if (!this.committed) this.denied = this.userAborted ? "all" : kind; }
- acceptsUsage(_message: AssistantMessage): boolean { return this.committed; }
+ noDispatch(kind: NoDispatchKind): void { if (!this.stepCommitted && !this.settled) this.denied = this.userAborted ? "all" : kind; }
+ acceptsUsage(_message: AssistantMessage): boolean { return this.stepCommitted; }
  private resolveFirst(value: boolean) { if (!this.firstResolved) { this.firstResolved = true; this.resolveAdmission(value); } }
  finishNativeCycle(settledMessages: readonly AgentMessage[] = this.snapshot): { action: "settle" | "resumeForeground"; messages: AgentMessage[] } {
   if (this.localRejection) {
+   this.settled = true;
    const messages = settledMessages.filter((m) => !this.automatic.has(idOf(m) ?? "") && !this.rejectedContextIds.has(idOf(m) ?? ""));
    const retainedIds = new Set(messages.map(idOf).filter((id): id is string => !!id));
    this.options.restoreAutomatic(this.automatic, retainedIds);
@@ -130,12 +135,35 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
    this.held = [];
    return { action: "settle", messages };
   }
-  if (!this.denied) { this.resolveFirst(this.anyDispatch); return { action: "settle", messages: [] }; }
-  const messages = this.snapshot.filter((m) => !this.automatic.has(idOf(m) ?? ""));
+  if (this.stepCommitted) {
+   this.settled = true;
+   this.resolveFirst(this.anyDispatch);
+   return { action: "settle", messages: [] };
+  }
+  // Uncommitted pre-dispatch termination: handles both explicit noDispatch()
+  // and outer stream abort/stall timeout (e.g. WatchdogStream) settling before
+  // async lease or denial teardown completes.
+  const baseMessages = this.prepared ? this.snapshot : settledMessages;
+  const uncommittedAutomatic = new Set(this.automatic);
+  if (!this.prepared) {
+   if (!this.stagedCommitted) {
+    for (const m of this.options.staged ?? []) {
+     const id = idOf(m);
+     if (id) uncommittedAutomatic.add(id);
+    }
+   }
+   for (let i = 0; i < baseMessages.length; i++) {
+    const m = baseMessages[i]!;
+    const id = idOf(m);
+    if (!id || this.seen.has(id)) continue;
+    if (nativeInputCause(m, baseMessages.slice(0, i)) === "automatic") uncommittedAutomatic.add(id);
+   }
+  }
+  const messages = baseMessages.filter((m) => !uncommittedAutomatic.has(idOf(m) ?? ""));
   const retainedIds = new Set(messages.map(idOf).filter((id): id is string => !!id));
-  this.options.restoreAutomatic(this.automatic, retainedIds);
+  this.options.restoreAutomatic(uncommittedAutomatic, retainedIds);
   this.resolveFirst(false); // queue deferral is installed before initial fire cargo returns
-  this.held = this.held.filter((e) => (e.type === "turn_start") || ((e.type === "message_start" || e.type === "message_end") && e.message.role !== "assistant" && !this.automatic.has(idOf(e.message) ?? "")));
+  this.held = this.held.filter((e) => (e.type === "turn_start") || ((e.type === "message_start" || e.type === "message_end") && e.message.role !== "assistant" && !uncommittedAutomatic.has(idOf(e.message) ?? "")));
   const retry = this.denied === "background" && !this.userAborted && !this.resumed && this.foregroundOwed && !!this.scope && this.options.scopeCurrent(this.scope);
   if (retry) {
    this.resumed = true; this.options.purpose.background = false;
@@ -145,6 +173,7 @@ export class SubscriptionRequestCycle implements SubscriptionDispatchLifecycle {
    this.options.staged = undefined;
    return { action: "resumeForeground", messages };
   }
+  this.settled = true;
   this.held = [];
   return { action: "settle", messages };
  }
