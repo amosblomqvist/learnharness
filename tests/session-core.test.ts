@@ -24,7 +24,7 @@ import { afterEach, describe, it } from "node:test";
 import { absorbed, pendingCallTool, SessionModel } from "../components/session-core.ts";
 import type { ChatInput } from "../src/core/input-events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import { newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf } from "../src/core/native-messages.ts";
+import { activeProblemOf, newUserMessage, newAnswerResult, newThinkingMessage, needsContinuation, endsInDismissal, pendingQuestionOf, PRACTICE_PROBLEM_TOOL } from "../src/core/native-messages.ts";
 import { endsInFailedTurn, newCompactionMarker, newPlanBlockMessage, projectView } from "../src/core/index.ts";
 import { buildProbeHandoffSteer, buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { dismissedAnswer } from "../src/core/question-core.ts";
@@ -1177,6 +1177,122 @@ describe("answer submission recovery", () => {
 		assert.equal(posts, 1);
 		assert.deepEqual(m.getState().nativeMessages, [question, newer]);
 		assert.equal(m.status, "ready");
+	});
+});
+
+describe("optimistic dismissal rollback on a failed write", () => {
+	const question = {
+		...assistantMsg("question", "Q?"),
+		content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "Q?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A", explanation: "A is correct." } }],
+	} as LhMessage;
+	const answer = buildAnswer({ id: "q1", kind: "quiz", question: "Q?", mode: "single-select", options: [], createdAt: "fixture" }, { dontKnow: true, thinking: "keep my reasoning" });
+	const draft = {
+		form: {
+			selection: { selected: new Set([0]), otherSelected: false, dontKnow: false },
+			thinking: "keep my reasoning",
+			other: "",
+			text: "",
+			confidenceIndex: 2,
+		},
+		readingThinking: "reading reasoning",
+	};
+	const problem = {
+		...assistantMsg("practice-pose", ""),
+		content: [{ type: "toolCall", id: "problem1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show that…", mode: "recall", modelSolution: "Show that…" } }],
+	} as LhMessage;
+	const problemAck = {
+		id: "practice-ack",
+		role: "toolResult",
+		toolCallId: "problem1",
+		toolName: PRACTICE_PROBLEM_TOOL,
+		content: [{ type: "text", text: "Problem posed — the turn ends here." }],
+		details: null,
+		isError: false,
+		timestamp: 2,
+	} as LhMessage;
+	const failures = [
+		{ label: "HTTP 500", reply: (): Response => new Response("refused", { status: 500 }), message: "The dismissal failed (500).", offline: false },
+		{ label: "a thrown network error", reply: (): Response => { throw new TypeError("offline"); }, message: "offline", offline: true },
+	] as const;
+
+	for (const failure of failures) {
+		it(`keeps the pending question, draft, and error after ${failure.label}`, async () => {
+			const posts: unknown[] = [];
+			const m = model({ initialMessages: [question], fetch: async (url, init) => {
+				if (String(url).endsWith("/dismiss")) {
+					posts.push(JSON.parse(String(init?.body)));
+					return failure.reply();
+				}
+				if (String(url) === "/api/chats/chat_x") {
+					if (failure.offline) throw new TypeError("offline");
+					return Response.json({ messages: [question], turnInFlight: false });
+				}
+				throw new Error(`unexpected fetch: ${String(url)}`);
+			} });
+			const key = pendingQuestionOf([question])!.key;
+			m.saveQuestionDraft(key, draft);
+			await m.dismissQuestion("q1", answer, key);
+			const state = m.getState();
+			assert.equal(posts.length, 1);
+			assert.equal(pendingQuestionOf(state.nativeMessages)?.toolCallId, "q1");
+			assert.deepEqual(m.questionDraft(key), draft);
+			assert.equal(state.error?.message, failure.message);
+			assert.equal(state.nativeMessages.some(message => message.role === "toolResult" && message.toolCallId === "q1"), false);
+		});
+
+		it(`keeps the active problem and error after ${failure.label}`, async () => {
+			const posts: unknown[] = [];
+			const m = model({ initialMessages: [problem, problemAck], fetch: async (url, init) => {
+				if (String(url).endsWith("/dismiss")) {
+					posts.push(JSON.parse(String(init?.body)));
+					return failure.reply();
+				}
+				if (String(url) === "/api/chats/chat_x") {
+					if (failure.offline) throw new TypeError("offline");
+					return Response.json({ messages: [problem, problemAck], turnInFlight: false });
+				}
+				throw new Error(`unexpected fetch: ${String(url)}`);
+			} });
+			await m.dismissProblem("problem1");
+			const state = m.getState();
+			assert.equal(posts.length, 1);
+			assert.equal(activeProblemOf(state.nativeMessages)?.toolCallId, "problem1");
+			assert.equal(state.nativeMessages.some(message => (message as { customType?: string }).customType === "problem-dismissed"), false);
+			assert.equal(state.error?.message, failure.message);
+		});
+	}
+
+	it("adopts a canonical dismissal when the write response was lost", async () => {
+		const resolved = [question, { ...newAnswerResult("q1", "quiz", dismissedAnswer("quiz", "Q?")), id: "server-answer" }];
+		let posts = 0;
+		const m = model({ initialMessages: [question], fetch: async (url) => {
+			if (String(url).endsWith("/dismiss")) { posts++; throw new TypeError("response lost"); }
+			if (String(url) === "/api/chats/chat_x") return Response.json({ messages: resolved, turnInFlight: false });
+			throw new Error(`unexpected fetch: ${String(url)}`);
+		} });
+		await m.dismissQuestion("q1", dismissedAnswer("quiz", "Q?"));
+		assert.equal(posts, 1);
+		assert.equal(pendingQuestionOf(m.getState().nativeMessages), null);
+		assert.equal(m.getState().error?.message, "response lost");
+	});
+
+	it("keeps acknowledged question and problem dismissals without reconciling", async () => {
+		const requests: string[] = [];
+		const dismiss: typeof globalThis.fetch = async (input) => {
+			const url = String(input);
+			requests.push(url);
+			if (url.endsWith("/dismiss")) return Response.json({ ok: true });
+			throw new Error(`unexpected fetch: ${url}`);
+		};
+		const q = model({ initialMessages: [question], fetch: dismiss });
+		await q.dismissQuestion("q1", answer);
+		assert.equal(pendingQuestionOf(q.getState().nativeMessages), null);
+		assert.equal(q.getState().error, null);
+		const p = model({ initialMessages: [problem, problemAck], fetch: dismiss });
+		await p.dismissProblem("problem1");
+		assert.equal(activeProblemOf(p.getState().nativeMessages), null);
+		assert.equal(p.getState().error, null);
+		assert.deepEqual(requests, ["/api/chats/chat_x/dismiss", "/api/chats/chat_x/dismiss"]);
 	});
 });
 
