@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import * as fs from "node:fs";
+import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
@@ -464,4 +464,68 @@ test("document conversion preserves ordinary conversion errors and host disposal
 	const rejected = assert.rejects(f.host.convertDocument("example", documentRequest()), status(503));
 	await f.host.dispose(); assert.equal(captured.aborted, true);
 	pending.resolve(documentResult); await rejected;
+});
+
+test("S3: snapshot caches verified directories per pass while preserving revision accuracy and symlink security", async t => {
+	const f = fixture(t);
+	const dir = f.plugin("nested-assets", { backend: undefined, main: "main.js" });
+	fs.writeFileSync(path.join(dir, "main.js"), "export const v = 1;");
+	const deepDir = path.join(dir, "assets", "sub1", "sub2");
+	fs.mkdirSync(deepDir, { recursive: true });
+	for (let i = 0; i < 10; i++) {
+		fs.writeFileSync(path.join(deepDir, `file-${i}.txt`), `payload-${i}`);
+	}
+
+	let realpathCalls = 0;
+	const origRealpath = fs.realpathSync;
+	t.mock.method(fs, "realpathSync", ((p: fs.PathLike, options?: unknown) => {
+		realpathCalls++;
+		return (origRealpath as (arg: fs.PathLike, opts?: unknown) => string | Buffer)(p, options);
+	}) as typeof fs.realpathSync);
+
+	await f.host.initialize();
+	const pkgInfo = f.host.list().find((p) => p.id === "nested-assets");
+	assert.ok(pkgInfo);
+	assert.equal(pkgInfo.status, "disabled");
+	assert.match(pkgInfo.revision, /^[0-9a-f]{64}$/, "disabled package still computes accurate SHA-256 revision");
+	// Without per-pass directory caching: 13 root realpaths + 10*4 nested segment realpaths >= 50.
+	// With caching: 1 root + 3 dirs (assets, sub1, sub2) + 13 leaf checks = 17.
+	assert.ok(realpathCalls > 0, "fs.realpathSync spy must observe snapshot syscalls");
+	assert.ok(realpathCalls < 25, `expected cached directory validation (<25 realpathSync calls), saw ${realpathCalls}`);
+	t.mock.restoreAll();
+
+	// Mutating an asset is detected on refresh (Restart required) and produces a new revision on a fresh host.
+	const prevRev = pkgInfo.revision;
+	fs.writeFileSync(path.join(deepDir, "file-0.txt"), "payload-0-edited");
+	await f.host.refresh();
+	const updated = f.host.list().find((p) => p.id === "nested-assets")!;
+	assert.equal(updated.revision, prevRev, "running host pins the booted revision");
+	assert.match(updated.error!, /Restart required/, "refresh detects edited asset even while disabled");
+
+	const freshHost = createPluginHost(f.deps);
+	t.after(() => freshHost.dispose());
+	await freshHost.initialize();
+	const freshInfo = freshHost.list().find((p) => p.id === "nested-assets")!;
+	assert.notEqual(freshInfo.revision, prevRev, "fresh host computes updated SHA-256 revision for disabled package");
+
+	// Symlinked file inside a cached subdirectory is still rejected during snapshot
+	// (simulated via lstatSync so this invariant is also verified on Windows without symlink privileges).
+	const targetLeaf = path.join(deepDir, "file-9.txt");
+	const origLstat = fs.lstatSync;
+	t.mock.method(fs, "lstatSync", ((p: fs.PathLike, options?: unknown) => {
+		const realStat = (origLstat as (arg: fs.PathLike, opts?: unknown) => fs.Stats)(p, options);
+		if (String(p) === targetLeaf) {
+			return Object.assign(Object.create(Object.getPrototypeOf(realStat)), realStat, {
+				isSymbolicLink: () => true,
+			});
+		}
+		return realStat;
+	}) as typeof fs.lstatSync);
+	const symlinkHost = createPluginHost(f.deps);
+	t.after(() => symlinkHost.dispose());
+	await symlinkHost.initialize();
+	t.mock.restoreAll();
+	const errored = symlinkHost.list().find((p) => p.id === "nested-assets")!;
+	assert.equal(errored.status, "error");
+	assert.match(errored.error!, /Symlinks/);
 });

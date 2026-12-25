@@ -728,6 +728,7 @@ async function main() {
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	let startupOrigin = null;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
@@ -752,12 +753,26 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
-		log(`starting server: ${serverEntry()}`);
-		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
-		await startServer(new URL(url).port);
-		await waitUntilUp(url);
-		log(`server up: ${url}`);
+		startupOrigin = Date.now();
+		const startup = new AbortController();
+		const cancelStartup = () => startup.abort(new Error("Packaged startup cancelled by application quit"));
+		app.once("before-quit", cancelStartup);
+		try {
+			await subscriptions.ready;
+			if (!startup.signal.aborted) log(`startup: subscriptions ready (+${Date.now() - startupOrigin}ms)`);
+			if (startup.signal.aborted) return;
+			log(`starting server: ${serverEntry()}`);
+			log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
+			await startServer(new URL(url).port);
+			if (!startup.signal.aborted) log(`startup: server spawned (+${Date.now() - startupOrigin}ms)`);
+			await waitUntilUp(url);
+			if (!startup.signal.aborted) log(`startup: first HTTP ready (+${Date.now() - startupOrigin}ms)`);
+			if (startup.signal.aborted) return;
+			log(`startup: server ready (+${Date.now() - startupOrigin}ms)`);
+			log(`server up: ${url}`);
+		} finally {
+			app.removeListener("before-quit", cancelStartup);
+		}
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
@@ -866,6 +881,10 @@ async function main() {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
 	createWindow(url, firstWindow => {
+		if (startupOrigin !== null) {
+			const origin = startupOrigin;
+			firstWindow.webContents.once("did-finish-load", () => log(`startup: renderer loaded (+${Date.now() - origin}ms)`));
+		}
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
 		let messages;
