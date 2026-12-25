@@ -6,7 +6,7 @@ import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type PluginSettingsSchema, type UserSettings } from "../src/core/index.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, PROSE_FONT_MAX, PROSE_FONT_MIN, type AgentSettings, type AppearanceSettings, type CompactionSettings, type GraphSettings, type PluginSettingsSchema, type UserSettings } from "../src/core/index.ts";
 
 let CommitInput: typeof import("../components/settings/controls.tsx").CommitInput;
 let AppearanceSection: typeof import("../components/settings/appearance-section.tsx").AppearanceSection;
@@ -211,6 +211,15 @@ it("badInput is not an empty/unset write and rerenders do not overwrite the nati
 	await f.render(<CommitInput value="9" ariaLabel="Number" type="number" min={1} step={1} onCommit={callback} />);
 	assert.equal(writes, 0); assert.equal(assignments, 0);
 	assert.equal(input.type, "number"); assert.equal(input.getAttribute("min"), "1"); assert.equal(input.getAttribute("step"), "1");
+}));
+
+it("reading font size shows its bounds so the clamp is never silent (#977)", async () => fixture(async f => {
+	await f.render(<AppearanceSection appearance={{ proseFontSize: PROSE_FONT_MAX }} onSectionChange={() => true} />);
+	const input = f.input('[data-testid="input-prose-size"]');
+	assert.equal(input.getAttribute("min"), String(PROSE_FONT_MIN));
+	assert.equal(input.getAttribute("max"), String(PROSE_FONT_MAX));
+	assert.equal(input.getAttribute("step"), "1");
+	assert.ok(document.querySelector('[data-testid="row-prose-size"]')?.textContent?.includes(`px · ${PROSE_FONT_MIN}–${PROSE_FONT_MAX}`)); // size comes from the live appearance context
 }));
 
 it("all built-in number adapters preserve normalization and empty/unset acknowledgements", async () => fixture(async f => {
