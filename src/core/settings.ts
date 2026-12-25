@@ -382,12 +382,14 @@ export interface AgentSettings {
 	/** Tool toggles keyed by tool id (absent key = enabled). User-level
 	 *  only — no per-chat override (owner decision 2026-09-19). */
 	tools?: Record<string, boolean>;
-	/** Search-engine preference (search wave, 2026-09-20). OPTIONAL by
-	 *  owner decision: setting a key auto-activates its engine — the user
-	 *  never chooses an engine to make search work. An explicit choice only
-	 *  pins the preference (e.g. when BOTH keys are present); the chosen
-	 *  engine must still have its key, else search is honestly unavailable.
-	 *  Absent + no key = unavailable (no silent fallback, no default). */
+	/** Search-engine preference (search wave, 2026-09-20; updated 2026-12-20:
+	 *  keyless Tavily). OPTIONAL by owner decision: setting a key
+	 *  auto-activates its engine — the user never chooses an engine to make
+	 *  search work. Absent = Automatic uses the first keyed engine in
+	 *  preference order, or keyless Tavily when none is keyed. An explicit
+	 *  choice pins the preference; pinned Tavily works keylessly, while other
+	 *  pins must still have their own key, else search is honestly
+	 *  unavailable. */
 	search?: { engine?: SearchEngineId };
 	/** Prober graph tools (wave 7, owner ruling 2026-09-23): read-only
 	 *  knowledge-graph views for the prober agent — a session list +

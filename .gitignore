@@ -29,3 +29,11 @@ xai-credentials.json*
 
 # dev-fresh launcher scratch (fresh-user sim): disposable per launch
 .fresh-data/
+
+# Local research notes (user directive 2026-12-20: never commit)
+/research/
+.codegraph/
+
+# Understand-Anything generated artifacts (knowledge graph, dashboard data)
+/.ua/
+/.understand-anything/

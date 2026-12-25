@@ -4,16 +4,19 @@
  * (core/search.ts) + the live-engine resolution the settings UI and the
  * agent-layer tool both read.
  *
- * Owner decisions (2026-09-20) baked in:
- *  - NO default engine: an engine is live iff its key is present (auth
- *    store or env — env wins, keyed via server/keys.ts keyValue).
- *  - Setting a key is ALL the user does — auto-detection: explicit
- *    agent.search.engine pins the preference (when several keys are
- *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama → DeepSeek Search);
- *    without a pin, the first keyed engine wins.
- *  - An explicit choice does NOT silently fall back to another engine:
- *    engine pinned but its key missing = honestly unavailable (reason
- *    says so) — no guessing what the user meant.
+ * Owner decisions (2026-09-20, updated 2026-12-20 for keyless Tavily):
+ *  - Keys live in the auth store or env (env wins, keyed via
+ *    server/keys.ts keyValue). Setting a key is ALL the user does —
+ *    auto-detection: explicit agent.search.engine pins the preference
+ *    (when several keys are present the order is Tavily → Brave → Exa →
+ *    Firecrawl → Ollama → DeepSeek Search); without a pin, the first keyed
+ *    engine wins.
+ *  - With no keyed engine at all, Automatic uses Tavily keyless
+ *    (X-Tavily-Access-Mode: keyless); an explicit Tavily pin also works
+ *    keyless.
+ *  - Explicit pins to other engines do NOT silently fall back to another
+ *    engine (keyed or keyless): pinned with its key missing = honestly
+ *    unavailable (reason says so).
  *
  * The adapters are injected dependencies (fetch-shaped) so the agent-layer
  * tool depends on the PORT only and tests never touch the network.
@@ -26,33 +29,48 @@ import { effectiveSettings } from "./stores.ts";
 /** The wire-callable shape the adapters close over (tests inject a stub). */
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-/** Tavily: POST https://api.tavily.com/search — Bearer auth in the
- *  Authorization header (the current documented scheme; the legacy
- *  api_key-in-body form is retired), query + max_results (0–20) in the
- *  JSON body. VERIFIED against docs.tavily.com's OpenAPI, 2026-09-20:
- *  response {results: [{title, url, content, score, …}]}, errors
- *  {detail: {error}}. */
-export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
+/** Tavily: POST https://api.tavily.com/search — with a key, Bearer auth in
+ *  the Authorization header (the current documented scheme; the legacy
+ *  api_key-in-body form is retired); without a key, Tavily's keyless mode
+ *  via X-Tavily-Access-Mode: keyless (same request/response shape).
+ *  Query + max_results (0–20) in the JSON body. VERIFIED against
+ *  docs.tavily.com's OpenAPI, 2026-09-20: response
+ *  {results: [{title, url, content, score, …}]}, errors {detail: {error}};
+ *  keyless limits return {error: {code, message, retry_after_seconds}}. */
+export function tavilyProvider(
+	apiKey: string | null | undefined,
+	fetchFn: FetchLike = fetch,
+): SearchProvider {
 	return {
 		id: "tavily",
 		async search(query: string, count: number): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://api.tavily.com/search", {
 				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					authorization: `Bearer ${apiKey}`,
-				},
+				headers: apiKey
+					? {
+						"content-type": "application/json",
+						authorization: `Bearer ${apiKey}`,
+					}
+					: {
+						"content-type": "application/json",
+						"x-tavily-access-mode": "keyless",
+					},
 				body: JSON.stringify({ query, max_results: Math.min(count, 20) }),
 				signal: AbortSignal.timeout(30_000),
 			});
 			if (!resp.ok) {
 				const body = await resp.text();
-				// Their error body is {detail: {error: "…"}} — surface the
-				// message when present, else the raw slice.
+				// Their error body is {detail: {error: "…"}} for keyed calls and
+				// {error: {code, message, retry_after_seconds}} for keyless limits —
+				// surface the message when present, else the raw slice.
 				let detail = body.slice(0, 200);
 				try {
-					const parsed = JSON.parse(body) as { detail?: { error?: string } };
+					const parsed = JSON.parse(body) as {
+						detail?: { error?: string };
+						error?: { message?: string };
+					};
 					if (parsed.detail?.error) detail = parsed.detail.error.slice(0, 200);
+					else if (parsed.error?.message) detail = parsed.error.message.slice(0, 200);
 				} catch {
 					/* keep the raw slice */
 				}
@@ -342,7 +360,7 @@ function searchHit(title: unknown, url: unknown, snippet: unknown): SearchHit[] 
 }
 
 /** The engine's key (env-or-file; env wins) — null when the engine is
- *  not keyed, which by owner decision means NOT LIVE. */
+ *  not keyed. Only Tavily is live without one (keyless mode). */
 function engineKey(id: SearchEngineId): string | null {
 	const envVar = SEARCH_ENGINES.find((e) => e.id === id)?.envVar;
 	const value = envVar ? keyValue(envVar) : undefined;
@@ -360,8 +378,9 @@ function engineKeys(): Partial<Record<SearchEngineId, string>> {
 }
 
 /** Resolve the search state PURELY from the given pins (testable): the
- *  explicit engine (if pinned) wins but must be keyed; absent pin → first
- *  keyed engine in preference order. Never throws. */
+ *  explicit engine (if pinned) wins — keyed, or keyless for Tavily; without a
+ *  pin → first keyed engine in preference order, or keyless Tavily when none
+ *  exists. Never throws. */
 export function resolveSearchEngineFor(
 	pinned: SearchEngineId | undefined,
 	/** Per-engine live keys (absent engine = absent property is fine). */
@@ -370,6 +389,14 @@ export function resolveSearchEngineFor(
 	const pinnedKey = pinned ? keys[pinned] ?? null : null;
 	if (pinned) {
 		if (!pinnedKey) {
+			if (pinned === "tavily") {
+				return {
+					available: true,
+					engine: pinned,
+					reason: `search engine: ${pinned} (chosen, keyless)`,
+					key: null,
+				};
+			}
 			return {
 				available: false,
 				engine: null,
@@ -384,9 +411,9 @@ export function resolveSearchEngineFor(
 		if (key) return { available: true, engine: id, reason: `search engine: ${id} (auto)`, key };
 	}
 	return {
-		available: false,
-		engine: null,
-		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
+		available: true,
+		engine: "tavily",
+		reason: "search engine: tavily (auto, keyless)",
 		key: null,
 	};
 }
@@ -409,13 +436,14 @@ export function searchAvailable(): boolean {
 
 /** The LIVE adapter, or null when unavailable. Composed fresh each call —
  *  the tool layer (Teacher stream) calls this once per search, so key
- *  rotations take effect immediately. */
+ *  rotations take effect immediately. Tavily uses its keyless mode when
+ *  resolved without a key. */
 export function searchProvider(): SearchProvider | null {
 	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
-	if (!resolved.available || !resolved.key) return null;
+	if (!resolved.available || resolved.engine === null) return null;
+	if (resolved.engine === "tavily") return tavilyProvider(resolved.key);
+	if (!resolved.key) return null;
 	switch (resolved.engine) {
-		case "tavily":
-			return tavilyProvider(resolved.key);
 		case "brave":
 			return braveProvider(resolved.key);
 		case "exa":

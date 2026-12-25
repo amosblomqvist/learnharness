@@ -122,10 +122,13 @@ const PDF_ACK =
 	"The document brief arrives as a new message when ready; weave it into the lesson and cite its pages.";
 
 const RESEARCH_DESCRIPTION =
-	"Dispatch a background web-research agent: fact verification, current data, or niche specifics you are not certain about. " +
+	"Dispatch a background web-research agent with web search, page fetching, and Context7 official documentation search: " +
+	"use it for fact verification, current data, source-grounded teaching, or niche specifics you are not certain about. " +
+	"For official library, framework, API, or tool documentation, include the library/tool name and the topic in the question — " +
+	"the researcher can look it up through Context7. " +
 	"The call is ASYNC and fire-and-forget — it resolves immediately and your turn continues; the research brief arrives later " +
 	"as a new message and the lesson resumes from it. Cite the brief's sources when you use them. " +
-	"NEVER use it for things you know cold, internal reasoning, or math.";
+	"NEVER use it for internal reasoning or math.";
 const DEMO_DESCRIPTION =
 	"Dispatch a background sub-agent that BUILDS and headlessly TESTS an interactive teaching instrument — a single-file HTML " +
 	"demo (parameter sweep, simulation, animation, sampling) rendered live in the lesson. Use it when the concept is DYNAMIC: " +

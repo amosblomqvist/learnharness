@@ -9,13 +9,14 @@ import type { AgentSettings } from "../src/core/index.ts";
 import { SEARCH_ENGINES } from "../src/core/search.ts";
 import { installModalDom } from "./modal-dom.ts";
 
-it("keyless settings keep Research interactive while search-engine setup retains its own disabled state", async () => {
+it("keyless settings keep Research interactive and open the search-engine menu with keyless Tavily available", async () => {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	Object.assign(dom.window, { innerWidth: 1280, innerHeight: 800 });
 	const globals = globalThis as Record<string, unknown>;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
-	const reason = "No search engine is configured.";
+	const reason = "search engine: tavily (auto, keyless)";
 	const bodies: Record<string, unknown> = {
-		"/api/search": { available: false, engine: null, reason },
+		"/api/search": { available: true, engine: "tavily", reason },
 		"/api/keys": { keys: SEARCH_ENGINES.map(({ envVar }) => ({ id: envVar, present: false })) },
 		"/api/models": { models: [], slots: { strong: null, cheap: null, vision: null } },
 		"/api/settings/prompts": { prober: [], teacher: [], practice: [] },
@@ -35,6 +36,7 @@ it("keyless settings keep Research interactive while search-engine setup retains
 		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 	}
 	const { createRoot } = await import("react-dom/client");
+	const restoreModalDom = installModalDom(dom);
 	const root = createRoot(document.getElementById("root")!);
 	let written: AgentSettings | undefined;
 	try {
@@ -59,12 +61,18 @@ it("keyless settings keep Research interactive while search-engine setup retains
 		act(() => { toggle.click(); });
 		assert.equal(written?.tools?.research, false, "the keyless toggle emits the same stored boolean");
 		const engine = document.querySelector<HTMLButtonElement>('[data-testid="search-engine-trigger"]')!;
-		assert.ok(engine.className.includes("cursor-not-allowed"), "search engine preference retains its own key gate");
-		act(() => { engine.click(); });
-		assert.equal(document.querySelector('[data-testid="search-engine-menu"]'), null, "keyless engine preference does not open");
+		assert.equal(engine.hasAttribute("disabled"), false, "keyless Tavily keeps the engine menu interactive");
+		assert.ok(!engine.className.includes("cursor-not-allowed"));
+		await act(async () => { engine.click(); });
+		const menu = document.querySelector('[data-testid="search-engine-menu"]');
+		assert.ok(menu, "keyless engine preference opens the menu");
+		const tavily = document.querySelector<HTMLButtonElement>('[data-testid="engine-option-tavily"]');
+		assert.ok(tavily?.textContent?.includes("keyless"), "Tavily shows its keyless availability");
+		assert.equal(document.querySelector('[data-testid="engine-option-context7"]'), null, "Context7 is not a search engine option");
 		assert.ok(document.querySelector('[data-testid="search-engine-row"]')?.textContent?.includes(reason));
 	} finally {
 		act(() => { root.unmount(); });
+		restoreModalDom();
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 			else delete globals[key];
