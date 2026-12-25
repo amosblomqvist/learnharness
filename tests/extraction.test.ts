@@ -3050,3 +3050,212 @@ describe("formatExtractionError, lastError lifecycle, and 200-entry LRU (#934)",
 		clearExtractionError(lastChat);
 	});
 });
+
+describe("extraction run-level lifecycle, source-deletion guard, and abort cleanup regressions (BG-2, BG-7)", () => {
+	it("BG-2: importNotes propagates run-level AbortSignal to prepareStages and keeps one continuous controller & registry entry across chunks", async () => {
+		const ledgers = memoryLedgers();
+		let prepareSignal: AbortSignal | undefined;
+		const seenControllers = new Set<AbortController>();
+		let emptyRegistryObservations = 0;
+		let inRun = false;
+
+		const off = subscribe((e) => {
+			if (e.type !== "activity-changed" || !inRun) return;
+			const rows = extractionStatuses().filter((r) => r.kind === "notes" && r.label === "continuous.md");
+			if (rows.length === 0) emptyRegistryObservations++;
+			for (const row of rows) seenControllers.add(row.controller);
+		});
+
+		try {
+			// 1. Propagate signal into prepareStages and abort immediately on abortExtraction.
+			let releasePrep!: () => void;
+			const prepGate = new Promise<void>((r) => { releasePrep = r; });
+			const abortPrepPipe = createExtractionPipeline({
+				chatStore,
+				...ledgers,
+				prepareStages: (signal) => {
+					prepareSignal = signal;
+					return prepGate;
+				},
+				extractor: submitModel("submit_findings", NOTES_FINDINGS),
+				auditor: submitModel("submit_review", NOTES_VERDICT),
+			});
+			const abortedPrep = abortPrepPipe.importNotes({ filePath: "prep-abort.md", text: NOTES_TEXT });
+			const prepRow = extractionStatuses().find((r) => r.label === "prep-abort.md");
+			assert.ok(prepRow);
+			assert.ok(prepareSignal, "prepareStages receives the run-level AbortSignal");
+			assert.equal(prepareSignal, prepRow.controller.signal);
+			assert.equal(prepareSignal.aborted, false);
+			assert.equal(abortExtraction(prepRow.chatId), true);
+			assert.equal(prepareSignal.aborted, true, "abortExtraction aborts the signal passed to prepareStages");
+			releasePrep();
+			await assert.rejects(abortedPrep, (err) => err instanceof NotesImportError && err.outcome === "aborted");
+
+			// 2. Multi-chunk run keeps ONE continuous controller and NEVER drops out of runningExtractions between chunks.
+			let chunkCalls = 0;
+			const multiPipe = createExtractionPipeline({
+				chatStore,
+				...ledgers,
+				getChunkTokens: () => 1,
+				prepareStages: () => Promise.resolve(),
+				engineFor: (role) => role === "auditor"
+					? submitModel("submit_review", NOTES_VERDICT)
+					: submitModel("submit_findings", NOTES_FINDINGS, () => {
+						chunkCalls++;
+						const rows = extractionStatuses().filter((r) => r.label === "continuous.md");
+						assert.equal(rows.length, 1);
+						seenControllers.add(rows[0]!.controller);
+					}),
+			});
+			inRun = true;
+			const promise = multiPipe.importNotes({ filePath: "continuous.md", text: "chunk 1\nchunk 2\nchunk 3" });
+			const stats = await promise;
+			// Only the final exit removes the row (1 observation at finish); zero gaps between chunks!
+			inRun = false;
+			assert.equal(chunkCalls, 3);
+			assert.deepEqual(stats, { nodes: 3, chains: 0 });
+			assert.equal(seenControllers.size, 1, "one run-level AbortController shared across prepareStages and every chunk");
+			assert.equal(emptyRegistryObservations, 1, "runningExtractions only becomes empty once, at final exit — never between chunks");
+		} finally {
+			inRun = false;
+			off();
+		}
+	});
+
+	it("BG-2: aborting on the chunk-handoff activity event stops later chunks instead of minting a fresh controller", async () => {
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		let abortedOnHandoff = false;
+		const off = subscribe((e) => {
+			if (e.type !== "activity-changed" || abortedOnHandoff) return;
+			const row = extractionStatuses().find((r) => r.label === "handoff-abort.md" && r.part?.i === 2 && r.phase === "queued");
+			if (row) {
+				abortedOnHandoff = true;
+				assert.equal(abortExtraction(row.chatId), true);
+			}
+		});
+		try {
+			const pipeline = createExtractionPipeline({
+				chatStore,
+				...ledgers,
+				getChunkTokens: () => 1,
+				engineFor: (role) => role === "auditor"
+					? submitModel("submit_review", NOTES_VERDICT)
+					: submitModel("submit_findings", NOTES_FINDINGS, () => { calls++; }),
+			});
+			await assert.rejects(
+				pipeline.importNotes({ filePath: "handoff-abort.md", text: "chunk 1\nchunk 2\nchunk 3" }),
+				(err) => err instanceof NotesImportError && err.outcome === "aborted" && err.partialStats.nodes === 1,
+			);
+			assert.equal(abortedOnHandoff, true, "handoff row #2 was visible immediately with zero gap");
+			assert.equal(calls, 1, "chunk 2 never invoked the extractor after handoff abort");
+			assert.equal(ledgers.graphStore.readNodes().length, 1);
+			assert.equal(extractionStatuses().some((r) => r.label === "handoff-abort.md"), false);
+		} finally {
+			off();
+		}
+	});
+
+	it("BG-2: deleting a notes source mid-run prevents mergeFindings from resurrecting ghost nodes/chains", async () => {
+		const ledgers = memoryLedgers();
+		let extractorCalls = 0;
+		const pipeline = createExtractionPipeline({
+			chatStore,
+			...ledgers,
+			getChunkTokens: () => 1,
+			engineFor: (role) => role === "extractor"
+				? submitModel("submit_findings", NOTES_FINDINGS, () => { extractorCalls++; })
+				: submitModel("submit_review", NOTES_VERDICT, () => {
+					const src = ledgers.graphStore.readSources()[0];
+					assert.ok(src);
+					ledgers.graphStore.deleteSources(new Set([src.id]));
+				}),
+		});
+		await assert.rejects(
+			pipeline.importNotes({ filePath: "deleted-mid-run.md", text: "chunk 1\nchunk 2" }),
+			(err) => err instanceof NotesImportError && err.outcome === "aborted" && err.partialStats.nodes === 0,
+		);
+		assert.equal(extractorCalls, 1, "subsequent chunks do not run after source deletion");
+		assert.deepEqual(ledgers.graphStore.readNodes(), [], "deleted notes source must not resurrect ghost nodes");
+		assert.deepEqual(ledgers.graphStore.readChains(), [], "deleted notes source must not resurrect ghost chains");
+		assert.deepEqual(ledgers.graphStore.readSources(), []);
+		assert.equal(extractionStatuses().length, 0);
+	});
+
+	it("BG-7: executeChatBatches stops after abort even when persistRunUsage throws a secondary error", async () => {
+		const { chatId } = chunkyChat();
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		let cancelled = false;
+		let usageFailures = 0;
+		const failingChatStore = {
+			...chatStore,
+			appendExtractionUsage: (id: string, entry: ExtractionRunUsage) => {
+				if (cancelled) {
+					usageFailures++;
+					throw new Error("synthetic chat usage write failure during abort");
+				}
+				chatStore.appendExtractionUsage(id, entry);
+			},
+		};
+		const pipeline = createExtractionPipeline({
+			chatStore: failingChatStore,
+			...ledgers,
+			getChunkTokens: () => 4096,
+			engineFor: (role) => role === "auditor"
+				? submitModel("submit_review", { links: [] })
+				: submitModel("submit_findings", { propositions: [{ id: "p1", name: "B1", statement: "B1.", aliases: [], messageId: "a1" }], chains: [] }, () => {
+					calls++;
+					if (calls === 1) {
+						cancelled = true;
+						assert.equal(abortExtraction(chatId), true);
+					}
+				}),
+		});
+		const stats = await pipeline.runExtraction(chatId);
+		assert.deepEqual(stats, { nodes: 0, chains: 0 });
+		assert.equal(calls, 1, "abort must stop batch 2 even when persistRunUsage throws");
+		assert.equal(usageFailures, 1, "usage cleanup was attempted and threw");
+		assert.equal(ledgers.graphStore.readNodes().length, 0);
+		assert.equal(ledgers.coverage.read().length, 0);
+		assert.equal(isChatExtractionRunning(chatId), false);
+		assert.equal(extractionStatuses().some((r) => r.chatId === chatId), false);
+		assert.equal(extractionError(chatId), null, "aborted batch with secondary usage error must not record a non-abort lastError");
+	});
+
+	it("BG-7: an un-aborted persistRunUsage failure in chat extraction remains isolated so later batches still run", async () => {
+		const { chatId } = chunkyChat();
+		const ledgers = memoryLedgers();
+		let calls = 0;
+		const failingChatStore = {
+			...chatStore,
+			appendExtractionUsage: (id: string, entry: ExtractionRunUsage) => {
+				if (calls === 1) throw new Error("synthetic isolated chat usage failure");
+				chatStore.appendExtractionUsage(id, entry);
+			},
+		};
+		const pipeline = createExtractionPipeline({
+			chatStore: failingChatStore,
+			...ledgers,
+			getChunkTokens: () => 4096,
+			engineFor: (role) => role === "auditor"
+				? submitModel("submit_review", { links: [] })
+				: fauxEngine([
+					() => {
+						calls++;
+						const msgId = calls === 1 ? "a1" : "a4";
+						return fauxAssistantMessage(
+							[fauxToolCall("submit_findings", { propositions: [{ id: `p${calls}`, name: `B${calls}`, statement: `B${calls}.`, aliases: [], messageId: msgId }], chains: [] })],
+							{ stopReason: "toolUse" },
+						);
+					},
+				]),
+		});
+		const stats = await pipeline.runExtraction(chatId);
+		assert.equal(calls, 2, "isolated usage write failure without abort still allows batch 2 to run");
+		assert.equal(stats.nodes, 1, "batch 2 fulfilled and reported its merge");
+		assert.equal(ledgers.graphStore.readNodes().length, 2, "both batches merged before batch 1 usage write failed");
+		assert.ok(extractionError(chatId), "non-abort failure records lastError");
+		clearExtractionError(chatId);
+	});
+});

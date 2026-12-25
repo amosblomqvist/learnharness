@@ -71,7 +71,9 @@ import { beginTurn, endTurn, isTurnRunning } from "../src/server/turn-liveness.t
 import { persistTurn } from "../src/server/turn-service.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
-import { createJobRunner, pdfModelOverride, researchModelOverride } from "../src/agent/subagents/runner.ts";
+import { createJobRunner, demoModelOverride, pdfModelOverride, researchModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
+import { headlessOverride } from "../src/agent/subagents/headless.ts";
+import { tinyPdf } from "./helpers/tiny-pdf.ts";
 import { providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import type { PiEngine } from "../src/agent/models.ts";
 import type { SearchProvider } from "../src/core/search.ts";
@@ -1762,6 +1764,169 @@ describe("abort (src/server/jobs.ts abortJob)", () => {
 		trackJob(job.id);
 		jobStore.updateJob(job.id, { status: "done", activity: "delivered" });
 		assert.deepEqual(abortJob(job.id), { ok: false, reason: "not_running" });
+	});
+
+	it("BG-6: late progress activity callbacks never overwrite terminal activity: \"aborted\" across demo, visual, research, and pdf jobs", async () => {
+		setTurnRunner(async () => 200);
+		const runner = createJobRunner({ chatStore, jobStore, deliver: async () => {}, searchProvider: () => stubSearch() });
+
+		// 1. Demo job: abort while headless.runDemo is in flight, then let runDemo resolve and fire onActivity("run_demo: clean").
+		{
+			const chat = chatStore.createChat("Test: BG-6 demo abort activity");
+			trackChat(chat.id);
+			const job = jobStore.createJob({ kind: "demo", chatId: chat.id, toolCallId: "call-bg6-demo" });
+			trackJob(job.id);
+			let entered!: () => void;
+			const inRunDemo = new Promise<void>((r) => { entered = r; });
+			let release!: () => void;
+			const holdRunDemo = new Promise<void>((r) => { release = r; });
+			headlessOverride.current = {
+				available: () => true,
+				unavailableReason: () => null,
+				runDemo: async () => {
+					entered();
+					await holdRunDemo;
+					return { consoleErrors: [], pageErrors: [], failedRequests: [], ok: true };
+				},
+				renderSvg: async () => Buffer.alloc(0),
+				renderPdfPages: async () => [],
+			};
+			demoModelOverride.current = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("write_demo", { html: "<!doctype html><html><body>hi</body></html>" }, { id: "d1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall("run_demo", {}, { id: "d2" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("Notes.")]),
+			]);
+			try {
+				const running = runner.runJob(job.id, { title: "Demo", brief: "Brief" });
+				await inRunDemo;
+				assert.ok(abortJob(job.id).ok);
+				assert.equal(jobStore.getJob(job.id)!.activity, "aborted");
+				release();
+				await running;
+				const settled = jobStore.getJob(job.id)!;
+				assert.equal(settled.status, "error");
+				assert.equal(settled.activity, "aborted", "demo onActivity must not overwrite terminal aborted activity");
+			} finally {
+				demoModelOverride.current = undefined;
+				headlessOverride.current = undefined;
+			}
+		}
+
+		// 2. Visual job: abort while headless.renderSvg is in flight, then let renderSvg resolve and fire onActivity("render_svg: inspecting render").
+		{
+			const chat = chatStore.createChat("Test: BG-6 visual abort activity");
+			trackChat(chat.id);
+			const job = jobStore.createJob({ kind: "visual", chatId: chat.id, toolCallId: "call-bg6-visual" });
+			trackJob(job.id);
+			let entered!: () => void;
+			const inRenderSvg = new Promise<void>((r) => { entered = r; });
+			let release!: () => void;
+			const holdRenderSvg = new Promise<void>((r) => { release = r; });
+			headlessOverride.current = {
+				available: () => true,
+				unavailableReason: () => null,
+				runDemo: async () => ({ consoleErrors: [], pageErrors: [], failedRequests: [], ok: true }),
+				renderSvg: async () => {
+					entered();
+					await holdRenderSvg;
+					// Minimal valid 1x1 PNG header bytes (processImage/renderSvg unwinds).
+					return Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082", "hex");
+				},
+				renderPdfPages: async () => [],
+			};
+			visualModelOverride.current = fauxEngine([
+				fauxAssistantMessage([fauxToolCall("write_svg", { svg: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>' }, { id: "v1" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxToolCall("render_svg", {}, { id: "v2" })], { stopReason: "toolUse" }),
+				fauxAssistantMessage([fauxText("Notes.")]),
+			]);
+			try {
+				const running = runner.runJob(job.id, { brief: "Draw a square." });
+				await inRenderSvg;
+				assert.ok(abortJob(job.id).ok);
+				assert.equal(jobStore.getJob(job.id)!.activity, "aborted");
+				release();
+				await running;
+				const settled = jobStore.getJob(job.id)!;
+				assert.equal(settled.status, "error");
+				assert.equal(settled.activity, "aborted", "visual onActivity must not overwrite terminal aborted activity");
+			} finally {
+				visualModelOverride.current = undefined;
+				headlessOverride.current = undefined;
+			}
+		}
+
+		// 3. Research job: abort on first tool's activity update while a sibling tool in the same batch triggers onToolStart.
+		{
+			const { jobId } = newChatWithResearchJob("BG-6 research abort activity", "call-bg6-research");
+			let aborted = false;
+			const off = subscribe((e) => {
+				if (e.type !== "jobs-changed" || aborted) return;
+				if (jobStore.getJob(jobId)?.activity === 'web_search: "first"') {
+					aborted = true;
+					abortJob(jobId);
+				}
+			});
+			researchModelOverride.current = fauxEngine([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("web_search", { query: "first" }, { id: "r_s1" }),
+						fauxToolCall("web_search", { query: "second" }, { id: "r_s2" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxText(BRIEF)]),
+			]);
+			try {
+				await runner.runJob(jobId, RESEARCH_INPUT);
+				assert.equal(aborted, true);
+				const settled = jobStore.getJob(jobId)!;
+				assert.equal(settled.status, "error");
+				assert.equal(settled.activity, "aborted", "research onToolStart must not overwrite terminal aborted activity");
+			} finally {
+				off();
+				researchModelOverride.current = undefined;
+			}
+		}
+
+		// 4. PDF job: abort on first tool's activity update while a sibling PDF tool in the same batch fires onActivity.
+		{
+			const pdfDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-bg6-pdf-"));
+			const pdfPath = path.join(pdfDir, "sample.pdf");
+			fs.writeFileSync(pdfPath, tinyPdf([{ runs: [{ text: "Sample page text.", x: 72, y: 700 }] }]));
+			const chat = chatStore.createChat("Test: BG-6 pdf abort activity");
+			trackChat(chat.id);
+			const job = jobStore.createJob({ kind: "pdf", chatId: chat.id, toolCallId: "call-bg6-pdf" });
+			trackJob(job.id);
+			let aborted = false;
+			const off = subscribe((e) => {
+				if (e.type !== "jobs-changed" || aborted) return;
+				if (jobStore.getJob(job.id)?.activity === "pdf_info: triaging") {
+					aborted = true;
+					abortJob(job.id);
+				}
+			});
+			pdfModelOverride.current = fauxEngine([
+				fauxAssistantMessage(
+					[
+						fauxToolCall("pdf_info", {}, { id: "p1" }),
+						fauxToolCall("pdf_search", { query: "Sample" }, { id: "p2" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxText("Brief.")]),
+			]);
+			try {
+				await runner.runJob(job.id, { path: pdfPath, question: "What is on page 1?" });
+				assert.equal(aborted, true);
+				const settled = jobStore.getJob(job.id)!;
+				assert.equal(settled.status, "error");
+				assert.equal(settled.activity, "aborted", "pdf onActivity must not overwrite terminal aborted activity");
+			} finally {
+				off();
+				pdfModelOverride.current = undefined;
+				fs.rmSync(pdfDir, { recursive: true, force: true });
+			}
+		}
 	});
 });
 
