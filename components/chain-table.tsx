@@ -65,7 +65,7 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryChecks, indexSourceFolders, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -187,11 +187,12 @@ export function ChainTableBody({
 	};
 	const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 	const directory = useMemo(() => fullDirectory && chainSourceDirectory(fullDirectory), [fullDirectory]);
+	const folderIndex = useMemo(() => directory && indexSourceFolders(directory), [directory]);
 	const hiddenSourceIds = useMemo(() => new Set(fullDirectory?.sources.filter((s) => s.chatKind === "practice").map((s) => s.id)), [fullDirectory]);
 	const sourceRecords = useMemo(() => new Map(directory?.sources.map((s) => [s.id, s])), [directory]);
-	const matchesSource = useCallback((birth: string) => sourceNameMatches(directory, birth,
+	const matchesSource = useCallback((birth: string) => sourceNameMatches(folderIndex, birth,
 		sourceRecords.get(birth)?.label ?? sessions[birth] ?? (fileSources[birth] === undefined ? null : sourceFileLabel(fileSources[birth])), query),
-	[directory, sourceRecords, sessions, fileSources, query]);
+	[folderIndex, sourceRecords, sessions, fileSources, query]);
 	const chains = useMemo(() => chainsForSelection(nodes, storedChains), [nodes, storedChains]);
 	// Filter source groups, not global nodes: shared premises remain visible
 	// in teaching/notes groups. Keep the graph-wide header and pick set intact.
@@ -304,7 +305,8 @@ export function ChainTableBody({
 		return chainsForSelection(selectedNodes, storedChains);
 	}, [selection, byId, storedChains]);
 
-	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
+	const folderChecks = !selectMode && folderIndex ? folderEntryChecks(folderIndex, { sources: selectedSources, folders: selectedFolders }) : undefined;
+	const fullySelectedFolders = folderChecks ? new Set([...selectedFolders].filter(id => folderChecks.get(id)?.checked)) : selectedFolders;
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
 	const dateOf = (id: string) => byId.get(id)?.createdAt.slice(0, 10) ?? "";
 	const dirIcon = (col: ChainSortCol) =>
@@ -393,15 +395,13 @@ export function ChainTableBody({
 					</div>
 				)}
 
-				<SourceFolderTree groups={groups} directory={directory} query={query} sort={sort} onAction={onOrganizationChange}
+				<SourceFolderTree groups={groups} index={folderIndex} query={query} sort={sort} onAction={onOrganizationChange}
 					onFolderCreated={(id, parentId) => {
 						onQuery("");
-						for (let parent: string | null = parentId; parent !== null; parent = directory?.organization.folders.find(folder => folder.id === parent)?.parentId ?? null) {
-							onToggleCluster(parent, true);
-						}
+						if (folderIndex) for (const { id: parent } of folderIndex.ancestors(parentId)) onToggleCluster(parent, true);
 						if (id) navigation.focusRow(["folder", id]);
 					}}
-					sourceSelection={selectMode ? undefined : { sources: selectedSources, folders: selectedFolders }}
+					folderChecks={folderChecks}
 					expanded={expandedClusters} collapsedForSearch={foldedClusters} onToggleExpanded={toggleCluster} selection={selection} selectedFolders={selectedFolders}
 					onToggleNodes={onToggleNodes} onToggleFolder={onToggleFolder} allowEmptySelection={!selectMode} allSourceNodes={allSourceNodes}
 					renderSource={(group, depth) => {
@@ -776,7 +776,6 @@ export function ChainTableOverlay({
 	};
 	const selectedSources = new Set([...entrySelection.sources].filter((id) => visibleDirectory?.sources.some((s) => s.id === id)));
 	const selectedFolders = new Set([...entrySelection.folders].filter((id) => directory?.organization.folders.some((f) => f.id === id)));
-	const fullySelectedFolders = new Set([...selectedFolders].filter((id) => visibleDirectory && folderEntryCheck(visibleDirectory, id, { sources: selectedSources, folders: selectedFolders }).checked));
 	const toggleEntries = (kind: "source" | "folder", id: string, checked: boolean) => {
 		if (visibleDirectory) setEntrySelection((previous) => toggleSourceEntries(visibleDirectory, previous, kind, id, checked));
 	};
@@ -850,10 +849,13 @@ export function ChainTableOverlay({
 					onToggleChain={(id) => setExpandedChains((prev) => toggleIn(prev, id))}
 					onToggleNodes={toggleNodes}
 					onClear={() => { if (selectMode) applySelection(new Set()); else setEntrySelection({ sources: new Set(), folders: new Set() }); }}
-					onDelete={() => setDeletion({
-						sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
-						folders: directory?.organization.folders.filter((f) => fullySelectedFolders.has(f.id)) ?? [],
-					})}
+					onDelete={() => {
+						const checks = visibleDirectory && folderEntryChecks(indexSourceFolders(visibleDirectory), { sources: selectedSources, folders: selectedFolders });
+						setDeletion({
+							sources: directory?.sources.filter((s) => selectedSources.has(s.id)) ?? [],
+							folders: directory?.organization.folders.filter((f) => selectedFolders.has(f.id) && checks?.get(f.id)?.checked) ?? [],
+						});
+					}}
 					onClose={onClose}
 					selectMode={selectMode}
 					onSelect={onClose}

@@ -7,7 +7,7 @@ import { parseHTML } from "linkedom";
 import { ChainTableBody } from "../components/chain-table.tsx";
 import { DeleteSourceBody } from "../components/delete-source-dialog.tsx";
 import { sourceNameMatches } from "../components/source-folder-tree.tsx";
-import type { GraphNode, SourceDirectory } from "../src/core/index.ts";
+import { indexSourceFolders, type GraphNode, type SourceDirectory } from "../src/core/index.ts";
 const directory: SourceDirectory = {
 	organization: { version: 1, folders: [
 		{ id: "f1", name: "Course", parentId: null, createdAt: "2026-10-30" },
@@ -121,9 +121,9 @@ it("ordinary browsing offers source/folder checks, including empty ones, but onl
 	assert.match(practice, /data-testid="chain-checkbox-a"/); assert.match(practice, /data-testid="prop-checkbox-a"/);
 });
 it("source and folder names are searchable without needing any extracted nodes", () => {
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "Course"), true);
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "Named"), true);
-	assert.equal(sourceNameMatches(directory, "notes", "Named book", "xyzxyz"), false);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "Course"), true);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "Named"), true);
+	assert.equal(sourceNameMatches(indexSourceFolders(directory), "notes", "Named book", "xyzxyz"), false);
 	assert.match(render({ query: "Not yet" }), /Not yet extracted/);
 });
 it("both trees hide empty and graph-backed practice sources without suppressing their shared premises in visible sources", () => {
@@ -183,4 +183,41 @@ it("folder rows offer child creation only when organization writes are available
 	assert.match(editable, /data-testid="folder-new-subfolder-f1"[^>]*aria-label="New subfolder in Course"/);
 	assert.match(editable, /data-testid="folder-new-subfolder-f2"[^>]*aria-label="New subfolder in Week"/);
 	assert.doesNotMatch(render({ onOrganizationChange: undefined }), /folder-new-subfolder-/);
+});
+
+it("counts a shared premise once per folder, even when search hides a sibling source", () => {
+	const tree: SourceDirectory = {
+		...directory,
+		organization: { ...directory.organization, placements: {
+			notes: { folderId: "f2" }, chat: { folderId: "f1" },
+		} },
+	};
+	const other = { ...nodes[1]!, id: "c", name: "Away", provenance: [{ chatId: "chat", messageId: "m" }] };
+	const chains = [nodes[1]!, other].map((node) => ({
+		id: "e-" + node.id, premises: ["a"], conclusion: node.id, provenance: node.provenance, createdAt: node.createdAt,
+	}));
+	const { document } = parseHTML(render({
+		directory: tree, nodes: [...nodes, other], chains, query: "Named book",
+		selectMode: true, selection: new Set(["a", "b"]), sort: { col: "props", dir: -1 },
+	}));
+	assert.ok(document.querySelector('[data-testid="cluster-group-notes"]'));
+	assert.equal(document.querySelector('[data-testid="cluster-group-chat"]'), null);
+	const folder = (id: string) => document.querySelector(`[data-testid="folder-row-${id}"]`)!;
+	assert.equal(folder("f2").querySelector(".w-14")?.textContent, "2");
+	assert.equal(folder("f1").querySelector(".w-14")?.textContent, "3");
+	assert.ok(folder("f2").querySelector("input")!.hasAttribute("checked"));
+	assert.ok(!folder("f1").querySelector("input")!.hasAttribute("checked"));
+});
+it("a matching empty subfolder reveals only its own ancestor path", () => {
+	const tree = {
+		...directory,
+		organization: { ...directory.organization, folders: [
+			...directory.organization.folders,
+			{ id: "deep", name: "Spectroscopy", parentId: "f2", createdAt: "now" },
+		] },
+	};
+	const { document } = parseHTML(render({ directory: tree, query: "Spectroscopy" }));
+	assert.deepEqual([...document.querySelectorAll('[data-testid^="folder-row-"]')].map((row) => row.getAttribute("data-testid")),
+		["folder-row-f1", "folder-row-f2", "folder-row-deep"]);
+	assert.equal(document.querySelector('[data-testid^="cluster-group-"]'), null);
 });
