@@ -53,6 +53,49 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
 	return { ...record, version: CURRENT_CHAT_VERSION }; // the in-memory twin of what landed on disk
 }
 
+interface CachedChatSummary {
+	mtimeMs: number;
+	size: number;
+	summary: ChatSummary;
+}
+
+const summaryCache = new Map<string, CachedChatSummary>();
+
+function projectChatSummary(
+	id: string,
+	record: StoredChatRecord,
+	projectMessages?: (record: StoredChatRecord) => readonly LhMessage[],
+): ChatSummary | null {
+	if (typeof record.updatedAt !== "string") {
+		console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
+		return null;
+	}
+	const { messages, tree: _tree, turns: _turns, extractions: _extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
+	const projected = projectMessages?.(record) ?? messages;
+	return {
+		// turns and extractions stay out of the list payload (list =
+		// summaries; usage aggregates ride the full record, the picker
+		// never needs them).
+		...summary,
+		// Normalized kind: absent record field reads as teach.
+		kind: summary.kind ?? "teach",
+		messageCount: messages.length,
+		// Record-derived status for the session picker: phase from the
+		// transcript's explicit events (probe_done concluded / verdict
+		// accepted — docs/archive/probe-teach-split.md §4), pending question
+		// from the native dangling-call scan. Wave D: both folds read
+		// the NATIVE record (core/phases.ts phaseAt3Lh +
+		// native-messages.ts danglingQuestionOf). Liveness (busy) is
+		// NOT record-derived — the API route merges it (ChatListItem).
+		phase: phaseAt3Lh(messages),
+		pendingQuestion: danglingQuestionOf(projected) !== null,
+		// Practice: a posed problem with no conclude (the sidebar's
+		// "Problem waiting"); false on teaching sessions, which
+		// have no problem tool.
+		pendingProblem: activeProblemOf(projected) !== null,
+	};
+}
+
 /** THE WRITE CHOKE POINT (schema-versioning wave, owner 2026-10-10): every
  *  record persist goes through here and carries the CURRENT version stamp —
  *  lazy migration means existing files only get stamped on their next write.
@@ -65,7 +108,9 @@ function publicChat(record: StoredChatWithSideResume): StoredChatRecord {
 // Ordinary saves keep the Windows in-place fallback even if they carry a
 // resume reference forward. Native input, settlement and reference barriers do not.
 function writeChat(record: StoredChatWithSideResume, requireAtomic = false): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	const file = chatFile(record.id);
+	writeFileAtomicSync(file, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: !requireAtomic });
+	summaryCache.delete(file);
 }
 
 function isJsonObject(value: unknown): value is object {
@@ -183,51 +228,53 @@ async function readEvidenceFile(id: string, maxFileBytes: number, signal: AbortS
 function listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[] {
 	try {
 		fs.mkdirSync(PATHS.chats, { recursive: true });
-		return fs
-			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
-			.filter((f) => f.endsWith(".json"))
-			.map((f) => {
-				const id = f.slice(0, -5);
-				// Neither reading one record nor projecting its messages may
-				// blank the whole sidebar.
-				try {
-					const record = getChat(id);
-					if (!record) return null;
-					if (typeof record.updatedAt !== "string") {
-						console.error(`[chat ${id}] expected updatedAt to be a string — skipping summary`);
-						return null;
+		const entries = fs.readdirSync(/* turbopackIgnore: true */ PATHS.chats).filter((f) => f.endsWith(".json"));
+		const useCache = projectMessages === undefined;
+		const seen = useCache ? new Set<string>() : null;
+		const summaries: ChatSummary[] = [];
+		for (const f of entries) {
+			const id = f.slice(0, -5);
+			// Neither reading one record nor projecting its messages may
+			// blank the whole sidebar.
+			try {
+				let file: string | null = null;
+				let stat: fs.Stats | null = null;
+				if (useCache) {
+					file = chatFile(id);
+					seen!.add(file);
+					stat = fs.statSync(/* turbopackIgnore: true */ file);
+					const cached = summaryCache.get(file);
+					if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+						summaries.push(structuredClone(cached.summary));
+						continue;
 					}
-					const { messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, antigravityResume: _antigravityResume, ...summary } = record;
-					const projected = projectMessages?.(record) ?? messages;
-					return {
-						// turns and extractions stay out of the list payload (list =
-						// summaries; usage aggregates ride the full record, the picker
-						// never needs them).
-						...summary,
-						// Normalized kind: absent record field reads as teach.
-						kind: summary.kind ?? "teach",
-						messageCount: messages.length,
-						// Record-derived status for the session picker: phase from the
-						// transcript's explicit events (probe_done concluded / verdict
-						// accepted — docs/archive/probe-teach-split.md §4), pending question
-						// from the native dangling-call scan. Wave D: both folds read
-						// the NATIVE record (core/phases.ts phaseAt3Lh +
-						// native-messages.ts danglingQuestionOf). Liveness (busy) is
-						// NOT record-derived — the API route merges it (ChatListItem).
-						phase: phaseAt3Lh(messages),
-						pendingQuestion: danglingQuestionOf(projected) !== null,
-						// Practice: a posed problem with no conclude (the sidebar's
-						// "Problem waiting"); false on teaching sessions, which
-						// have no problem tool.
-						pendingProblem: activeProblemOf(projected) !== null,
-					};
-				} catch (err) {
-					console.error(`[chat ${id}] summary read or projection failed:`, err);
-					return null;
 				}
-			})
-			.filter((s) => s !== null)
-			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+				const record = getChat(id);
+				if (!record) {
+					if (file) summaryCache.delete(file);
+					continue;
+				}
+				const summary = projectChatSummary(id, record, projectMessages);
+				if (!summary) {
+					if (file) summaryCache.delete(file);
+					continue;
+				}
+				if (file && stat) {
+					summaryCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, summary });
+					summaries.push(structuredClone(summary));
+				} else {
+					summaries.push(summary);
+				}
+			} catch (err) {
+				console.error(`[chat ${id}] summary read or projection failed:`, err);
+			}
+		}
+		if (seen) {
+			for (const key of summaryCache.keys()) {
+				if (!seen.has(key)) summaryCache.delete(key);
+			}
+		}
+		return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
 		return [];
 	}
@@ -349,8 +396,10 @@ function renameChat(id: string, title: string): ChatRecord {
  *  choreography (core/graph-deletion.ts), not the store's. */
 function deleteChat(id: string): boolean {
 	try {
-		fs.unlinkSync(chatFile(id));
-		removeLeftoverTemps(chatFile(id));
+		const file = chatFile(id);
+		fs.unlinkSync(file);
+		summaryCache.delete(file);
+		removeLeftoverTemps(file);
 		emit("chats-changed", {}); // only a real removal — the present-entry law
 		return true;
 	} catch {
