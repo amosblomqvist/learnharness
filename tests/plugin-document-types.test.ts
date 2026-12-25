@@ -13,15 +13,19 @@ it("generated public document API accepts only Files and optional caller cancell
 		const output = path.join(home, "api");
 		const build = spawnSync(process.execPath, [path.join(root, "scripts", "build-plugin-types.mjs"), output], { cwd: root, encoding: "utf8", timeout: 120_000 });
 		assert.equal(build.status, 0, String(build.stdout) + String(build.stderr));
-		fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), "dir");
+		fs.symlinkSync(path.join(root, "node_modules"), path.join(home, "node_modules"), process.platform === "win32" ? "junction" : "dir");
 		const consumer = path.join(home, "consumer.mts");
 		fs.writeFileSync(consumer, `
-import type { PluginBackendContext, PluginFrontendContext } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginPdfInfo, PluginPdfRenderOptions, PluginPdfRenderResult } from "./api/index.d.ts";
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 type Assert<T extends true> = T;
-type ExactHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown">>;
+type ExactHelper = Assert<Equal<keyof PluginFrontendContext["documents"], "toMarkdown" | "pdfInfo" | "renderPdfPage">>;
 type ExactAsyncShape = Assert<Equal<PluginFrontendContext["documents"]["toMarkdown"],
   (file: File, options?: { signal?: AbortSignal }) => Promise<{ name: string; markdown: string; notices: string[] }>>>;
+type ExactPdfInfoShape = Assert<Equal<PluginFrontendContext["documents"]["pdfInfo"],
+  (file: File | Blob, options?: { signal?: AbortSignal }) => Promise<PluginPdfInfo>>>;
+type ExactRenderPdfPageShape = Assert<Equal<PluginFrontendContext["documents"]["renderPdfPage"],
+  (file: File | Blob, options: PluginPdfRenderOptions) => Promise<PluginPdfRenderResult>>>;
 type FrontendOnly = Assert<Equal<"documents" extends keyof PluginBackendContext ? true : false, false>>;
 declare const frontend: PluginFrontendContext;
 declare const backend: PluginBackendContext;

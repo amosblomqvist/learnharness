@@ -17,7 +17,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-	// Keep /api itself covered; exempt only the exact streamed endpoint, not
+	// Keep /api itself covered; exempt only the exact streamed endpoints, not
 	// the documents subtree or other plugin routes. Must remain static literals.
-	matcher: ["/api", "/api/((?!plugins/[^/]+/documents/markdown/?$).*)"],
+	matcher: ["/api", "/api/((?!plugins/[^/]+/documents/(?:markdown|pdf-info|pdf-page)/?$).*)"],
 };
