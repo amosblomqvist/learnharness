@@ -148,7 +148,7 @@ export function createWebTools(search: () => SearchProvider | null, job?: Search
 				if (!provider) {
 					return (
 						"web_search is not available: no search engine is configured. " +
-						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings, or choose OpenAI web search there when the researcher's model uses an OpenAI API key or a ChatGPT connection. " +
+						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings, or choose OpenAI Search there when the researcher's model uses an OpenAI API key or a ChatGPT connection. " +
 						"Report in your brief that web search is unavailable."
 					);
 				}

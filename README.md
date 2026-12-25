@@ -55,7 +55,7 @@ Choose your models, then start a session with what you want to understand. You c
 
 For optional web search, add a key under Settings → Providers → Search for Tavily, Brave, Exa, Firecrawl, hosted Ollama, or DeepSeek Search. DeepSeek Search sends queries to DeepSeek and uses your account balance. Adding a DeepSeek model key alone does not activate search.
 
-When the researcher's model uses an OpenAI API key or a ChatGPT connection, you can instead choose OpenAI's own web search in Settings → Agent → Search engine, with no search key.
+If the researcher's model uses an OpenAI API key or a ChatGPT connection, you can instead choose OpenAI Search under Settings → Agent → Search engine, with no search key. It runs only when you choose it.
 
 See [Getting started](docs/getting-started.md) for model setup, dictation, files, and notes imports, and [context, caching, and costs](docs/compaction-accounting.md) for advanced cache preferences.
 

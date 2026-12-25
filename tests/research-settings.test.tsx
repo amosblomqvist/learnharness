@@ -69,7 +69,7 @@ const engineOptions = () => [...document.querySelectorAll<HTMLButtonElement>('[d
 it("keyless settings keep Research interactive while search-engine setup retains its own disabled state", () => {
 	const reason = "No search engine is configured.";
 	return withAgentSection(
-		{ search: { available: false, engine: null, reason, keyless: { openai: "unsupported" } }, keys: KEYED_ENGINES.map(({ envVar }) => ({ id: envVar, present: false })) },
+		{ search: { available: false, engine: null, reason, keyless: { "openai-search": "unsupported" } }, keys: KEYED_ENGINES.map(({ envVar }) => ({ id: envVar, present: false })) },
 		{ tools: { research: true } },
 		async (written) => {
 			const row = document.querySelector<HTMLElement>('[data-testid="tool-row-research"]')!;
@@ -91,7 +91,7 @@ it("keyless settings keep Research interactive while search-engine setup retains
 
 for (const { id, label, envVar } of KEYED_ENGINES) {
 it(`a ${label}-only key enables the engine menu and selecting ${label} saves the pin`, () => withAgentSection(
-	{ search: { available: true, engine: id, reason: `search engine: ${id} (auto)`, keyless: { openai: "unsupported" } }, keys: [{ id: envVar, present: true }] },
+	{ search: { available: true, engine: id, reason: `search engine: ${id} (auto)`, keyless: { "openai-search": "unsupported" } }, keys: [{ id: envVar, present: true }] },
 	undefined,
 	async (written) => {
 		assert.ok(!engineTrigger().hasAttribute("disabled"));
@@ -112,29 +112,29 @@ it(`a ${label}-only key enables the engine menu and selecting ${label} saves the
 ));
 }
 
-for (const { openai, mark } of [{ openai: "ready", mark: "✓ available" }, { openai: "blocked", mark: "· unavailable" }] as const) {
-it(`a researcher model that can run it offers OpenAI last, marked "${mark}", with no key anywhere`, () => withAgentSection(
-	{ search: { available: false, engine: null, reason: "No search engine is configured.", keyless: { openai } }, keys: [] },
+for (const { readiness, mark } of [{ readiness: "ready", mark: "✓ available" }, { readiness: "blocked", mark: "· unavailable" }] as const) {
+it(`a researcher model that can run it offers OpenAI Search last, marked "${mark}", with no key anywhere`, () => withAgentSection(
+	{ search: { available: false, engine: null, reason: "No search engine is configured.", keyless: { "openai-search": readiness } }, keys: [] },
 	undefined,
 	async (written) => {
 		assert.ok(!engineTrigger().hasAttribute("disabled"));
 		await act(async () => engineTrigger().click());
 		const option = engineOptions().at(-1)!;
-		assert.equal(option.getAttribute("data-testid"), "engine-option-openai");
-		assert.equal(option.textContent, `OpenAI${mark}`);
+		assert.equal(option.getAttribute("data-testid"), "engine-option-openai-search");
+		assert.equal(option.textContent, `OpenAI Search${mark}`);
 		act(() => option.click());
-		assert.deepEqual(written()?.search, { engine: "openai" });
+		assert.deepEqual(written()?.search, { engine: "openai-search" });
 	},
 ));
 }
 
-it("OpenAI stays listed while it is the saved choice, so a researcher that can no longer run it can be switched away from", () => withAgentSection(
-	{ search: { available: false, engine: null, reason: "not an OpenAI model", keyless: { openai: "unsupported" } }, keys: [] },
-	{ search: { engine: "openai" } },
+it("OpenAI Search stays listed while it is the saved choice, so a researcher that can no longer run it can be switched away from", () => withAgentSection(
+	{ search: { available: false, engine: null, reason: "not an OpenAI model", keyless: { "openai-search": "unsupported" } }, keys: [] },
+	{ search: { engine: "openai-search" } },
 	async (written) => {
 		assert.ok(!engineTrigger().hasAttribute("disabled"));
 		await act(async () => engineTrigger().click());
-		assert.equal(engineOptions().at(-1)!.textContent, "OpenAI· unavailable");
+		assert.equal(engineOptions().at(-1)!.textContent, "OpenAI Search· unavailable");
 		act(() => document.querySelector<HTMLButtonElement>('[data-testid="engine-option-auto"]')!.click());
 		assert.equal(written()?.search, undefined);
 	},

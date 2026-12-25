@@ -21,7 +21,7 @@ For optional web search, add a key in **Settings → Providers → Search**. Und
 
 To use DeepSeek Search, enter a [DeepSeek API key](https://platform.deepseek.com/api_keys) in its Search row, even if you already configured a DeepSeek model. Queries go to DeepSeek, which [charges your account for each successful search with results](https://api-docs.deepseek.com/guides/search/#billing). The app's model usage totals do not include these search fees.
 
-If the researcher's model uses an OpenAI API key or a ChatGPT connection (not OpenAI models reached through another provider), you can choose OpenAI web search in **Settings → Agent → Search engine** instead: it needs no search key, runs each search as an extra call on that model, and is never selected automatically. Dictation has its own engine selection below.
+OpenAI Search needs no search key. If the researcher's model uses an OpenAI API key or a ChatGPT connection (not OpenAI models reached through another provider), choose it under **Settings → Agent → Search engine**; Automatic never selects it. Each search is an extra call on that model, paid for by the same API key or ChatGPT plan. With an API key, OpenAI also [charges a fee per search](https://developers.openai.com/api/docs/pricing), which the app's model usage totals do not include. Dictation has its own engine selection below.
 
 ## Start a session
 

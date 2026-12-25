@@ -97,9 +97,9 @@ describe("parseAgentSettingsBody", () => {
 		const deepseek = parseAgentSettingsBody({ search: { engine: "deepseek-search" } });
 		assert.ok(deepseek.ok);
 		assert.deepEqual(deepseek.settings.search, { engine: "deepseek-search" });
-		const openai = parseAgentSettingsBody({ search: { engine: "openai" } });
+		const openai = parseAgentSettingsBody({ search: { engine: "openai-search" } });
 		assert.ok(openai.ok);
-		assert.deepEqual(openai.settings.search, { engine: "openai" });
+		assert.deepEqual(openai.settings.search, { engine: "openai-search" });
 		assert.equal(parseAgentSettingsBody({ search: { engine: "deepseek" } }).ok, false);
 		assert.equal(parseAgentSettingsBody({ search: { engine: "chatgpt" } }).ok, false);
 		const clear = parseAgentSettingsBody({ search: {} });

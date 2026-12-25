@@ -30,7 +30,7 @@ describe("web_search on the injected port (web.ts)", () => {
 		assert.ok(web_search, "web_search is still exposed without a provider");
 		const out = await web_search!.execute!("c1", { query: "anything" });
 		const missing = "web_search is not available: no search engine is configured. " +
-			"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings, or choose OpenAI web search there when the researcher's model uses an OpenAI API key or a ChatGPT connection. " +
+			"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings, or choose OpenAI Search there when the researcher's model uses an OpenAI API key or a ChatGPT connection. " +
 			"Report in your brief that web search is unavailable.";
 		assert.equal(out.details, missing);
 		assert.deepEqual(out.content, [{ type: "text", text: missing }]);
@@ -57,7 +57,7 @@ describe("web_search on the injected port (web.ts)", () => {
 		const run = new AbortController();
 		const seen: unknown[] = [];
 		const provider: SearchProvider = {
-			id: "openai",
+			id: "openai-search",
 			async search(_query, _count, signal, job) {
 				seen.push(job?.model, job?.onUsage, signal?.aborted);
 				run.abort();
@@ -71,7 +71,7 @@ describe("web_search on the injected port (web.ts)", () => {
 
 	it("an engine that asks for longer outlives the shared tool limit; others are still cut off", async () => {
 		const slow = (timeoutMs?: number): SearchProvider => ({
-			id: "openai",
+			id: "openai-search",
 			timeoutMs,
 			search: () => new Promise((resolve) => setTimeout(() => resolve([{ title: "t", url: "https://example.invalid/", snippet: "" }]), 400)), // past the limit and its 250ms grace
 		});
@@ -153,7 +153,7 @@ describe("researcher loop on a search engine that runs through its model", () =>
 		const spent = { ...fauxAssistantMessage([]).usage, input: 4242 };
 		const models: unknown[] = [];
 		const provider: SearchProvider = {
-			id: "openai",
+			id: "openai-search",
 			async search(_query, _count, _signal, job) {
 				models.push(job?.model);
 				job?.onUsage?.(spent);

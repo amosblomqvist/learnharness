@@ -116,7 +116,7 @@ it("DeepSeek model credentials never activate search or reach the search service
 	assert.ok(saveKey(search, "fake-search-credential").ok);
 	writeSettings({ version: 1, agent: { search: { engine: "deepseek-search" } } });
 	assert.deepEqual(await (await GET()).json(), {
-		available: true, engine: "deepseek-search", reason: "search engine: deepseek-search (chosen)", keyless: { openai: "unsupported" },
+		available: true, engine: "deepseek-search", reason: "search engine: deepseek-search (chosen)", keyless: { "openai-search": "unsupported" },
 	});
 	const hit = { title: "Example", url: "https://example.org/", snippet: "Result" };
 	let calls = 0;
@@ -201,35 +201,50 @@ for (const guard of ["Stop", "tool deadline"] as const) {
 	});
 }
 
-it("OpenAI search follows the researcher's model and runs only when chosen", () => {
+it("an OpenAI model key, saved or in the environment, never activates search", async () => {
+	const { GET } = await import("../app/api/search/route.ts");
+	const idle = { available: false, engine: null, reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search, or choose OpenAI Search", keyless: { "openai-search": "ready" } };
+	writeSettings({ version: 1, agent: { models: { researcher: { model: { provider: "openai", id: "scratch-model" } } } } });
+	assert.ok(saveKey("OPENAI_API_KEY", "fake-model-credential").ok);
+	assert.deepEqual(await (await GET()).json(), idle);
+	assert.equal(searchProvider(), null);
+	deleteKey("OPENAI_API_KEY");
+	process.env.OPENAI_API_KEY = "fake-env-model-key";
+	try {
+		assert.deepEqual(searchStatus(), idle);
+		assert.equal(searchProvider(), null);
+	} finally { delete process.env.OPENAI_API_KEY; }
+});
+
+it("OpenAI Search follows the researcher's model and runs only when chosen", () => {
 	const researcher = (provider: string, engine?: SearchEngineId) =>
 		writeSettings({ version: 1, agent: { ...(engine ? { search: { engine } } : {}), models: { researcher: { model: { provider, id: "scratch-model" } } } } });
 
-	researcher("anthropic", "openai");
-	assert.deepEqual(searchStatus(), { available: false, engine: null, reason: 'search engine is set to "openai" but the researcher model does not use an OpenAI API key or a ChatGPT connection', keyless: { openai: "unsupported" } });
+	researcher("anthropic", "openai-search");
+	assert.deepEqual(searchStatus(), { available: false, engine: null, reason: 'search engine is set to "openai-search" but the researcher model does not use an OpenAI API key or a ChatGPT connection', keyless: { "openai-search": "unsupported" } });
 
-	researcher("openrouter", "openai");
-	assert.equal(searchStatus().keyless.openai, "unsupported", "an OpenAI model reached through another provider cannot run it");
+	researcher("openrouter", "openai-search");
+	assert.equal(searchStatus().keyless["openai-search"], "unsupported", "an OpenAI model reached through another provider cannot run it");
 
-	researcher("openai", "openai");
-	assert.equal(searchStatus().reason, 'search engine is set to "openai" but the OpenAI API key is missing');
-	assert.equal(searchStatus().keyless.openai, "blocked");
+	researcher("openai", "openai-search");
+	assert.equal(searchStatus().reason, 'search engine is set to "openai-search" but the OpenAI API key is missing');
+	assert.equal(searchStatus().keyless["openai-search"], "blocked");
 	assert.equal(searchProvider(), null);
 
 	assert.equal(saveKey("OPENAI_API_KEY", "sk-fake-key-1234567890").ok, true);
-	assert.deepEqual(searchStatus(), { available: true, engine: "openai", reason: "search engine: openai (chosen)", keyless: { openai: "ready" } });
-	assert.equal(searchProvider()?.id, "openai");
+	assert.deepEqual(searchStatus(), { available: true, engine: "openai-search", reason: "search engine: openai-search (chosen)", keyless: { "openai-search": "ready" } });
+	assert.equal(searchProvider()?.id, "openai-search");
 
 	researcher("openai");
 	assert.equal(searchStatus().available, false, "ready is not chosen: Automatic never picks it");
-	assert.equal(searchStatus().keyless.openai, "ready");
+	assert.equal(searchStatus().keyless["openai-search"], "ready");
 	assert.equal(searchProvider(), null);
 
 	assert.equal(saveKey("EXA_API_KEY", "exa-fake-key-1234567890").ok, true);
-	researcher("openai", "openai");
-	assert.equal(searchProvider()?.id, "openai", "the choice wins over a keyed engine");
+	researcher("openai", "openai-search");
+	assert.equal(searchProvider()?.id, "openai-search", "the choice wins over a keyed engine");
 
-	researcher("chatgpt", "openai");
-	assert.equal(searchStatus().reason, 'search engine is set to "openai" but no ChatGPT account is connected');
+	researcher("chatgpt", "openai-search");
+	assert.equal(searchStatus().reason, 'search engine is set to "openai-search" but no ChatGPT account is connected');
 	assert.equal(searchProvider(), null, "a ChatGPT researcher never borrows the API key, and never falls back to Exa");
 });

@@ -2,7 +2,7 @@
  * The search engines (search port + model slots wave, 2026-09-20):
  * engine resolution (the owner's auto-detect decision — a key is enough,
  * no engine choice needed; explicit pin requires the key; no silent
- * fallback; OpenAI web search is keyless and only ever an explicit
+ * fallback; OpenAI Search is keyless and only ever an explicit
  * choice) + the search adapters against a STUB fetch (never the
  * network — the wire shapes are verified against the published docs, and
  * the tests pin those shapes).
@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider, openAIProvider, type KeylessState } from "../src/server/search.ts";
+import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider, openAISearchProvider, type KeylessState } from "../src/server/search.ts";
 import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
@@ -291,7 +291,7 @@ const KEYED_ENGINES = SEARCH_ENGINES.flatMap((engine) => engine.envVar ? [engine
 describe("engine catalog and keyed resolution", () => {
 	it("pins the approved Automatic order independently of table-driven tests", () => {
 		assert.deepEqual(KEYED_ENGINES.map(({ id }) => id), ["tavily", "brave", "exa", "firecrawl", "ollama", "deepseek-search"]);
-		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id).slice(KEYED_ENGINES.length), ["openai"]);
+		assert.deepEqual(SEARCH_ENGINES.map(({ id }) => id).slice(KEYED_ENGINES.length), ["openai-search"]);
 		assert.equal(isSearchEngineId("chatgpt"), false);
 		assert.equal(isSearchEngineId("deepseek"), false);
 		for (const value of [null, {}, 1, "", "toString"]) assert.equal(isSearchEngineId(value), false);
@@ -479,43 +479,43 @@ describe("DeepSeek standalone search", () => {
 	}
 });
 
-describe("OpenAI web search: resolution", () => {
-	const ready: { openai: KeylessState } = { openai: { readiness: "ready" } };
-	const blocked: { openai: KeylessState } = { openai: { readiness: "blocked", reason: "ChatGPT background use is off" } };
+describe("OpenAI Search: resolution", () => {
+	const ready: { "openai-search": KeylessState } = { "openai-search": { readiness: "ready" } };
+	const blocked: { "openai-search": KeylessState } = { "openai-search": { readiness: "blocked", reason: "ChatGPT background use is off" } };
 
 	it("is never chosen automatically, with or without keys", () => {
 		const keyless = resolveSearchEngineFor(undefined, {}, ready);
 		assert.equal(keyless.available, false);
 		assert.equal(keyless.engine, null);
-		assert.match(keyless.reason, /or choose OpenAI$/);
-		assert.equal(resolveSearchEngineFor(undefined, { ollama: "fake-ollama", openai: "not-a-key" }, ready).engine, "ollama");
-		assert.equal(resolveSearchEngineFor(undefined, { openai: "not-a-key" }, ready).available, false);
-		assert.doesNotMatch(resolveSearchEngineFor(undefined, {}, blocked).reason, /OpenAI$/);
+		assert.match(keyless.reason, /or choose OpenAI Search$/);
+		assert.equal(resolveSearchEngineFor(undefined, { ollama: "fake-ollama", "openai-search": "not-a-key" }, ready).engine, "ollama");
+		assert.equal(resolveSearchEngineFor(undefined, { "openai-search": "not-a-key" }, ready).available, false);
+		assert.doesNotMatch(resolveSearchEngineFor(undefined, {}, blocked).reason, /OpenAI Search$/);
 	});
 
 	it("runs when chosen and ready, even beside keyed engines", () => {
-		const chosen = resolveSearchEngineFor("openai", { tavily: "fake-tavily" }, ready);
-		assert.deepEqual(chosen, { available: true, engine: "openai", reason: "search engine: openai (chosen)", key: null, keyless: { openai: "ready" } });
+		const chosen = resolveSearchEngineFor("openai-search", { tavily: "fake-tavily" }, ready);
+		assert.deepEqual(chosen, { available: true, engine: "openai-search", reason: "search engine: openai-search (chosen)", key: null, keyless: { "openai-search": "ready" } });
 	});
 
 	it("chosen but not ready is unavailable with the cause and never falls back to a keyed engine", () => {
 		for (const state of [blocked, undefined]) {
-			const result = resolveSearchEngineFor("openai", { tavily: "fake-tavily" }, state);
+			const result = resolveSearchEngineFor("openai-search", { tavily: "fake-tavily" }, state);
 			assert.equal(result.available, false);
 			assert.equal(result.engine, null);
 		}
-		assert.equal(resolveSearchEngineFor("openai", {}, blocked).reason, 'search engine is set to "openai" but ChatGPT background use is off');
-		assert.equal(resolveSearchEngineFor("openai", {}).reason, 'search engine is set to "openai" but it cannot run with the current settings');
+		assert.equal(resolveSearchEngineFor("openai-search", {}, blocked).reason, 'search engine is set to "openai-search" but ChatGPT background use is off');
+		assert.equal(resolveSearchEngineFor("openai-search", {}).reason, 'search engine is set to "openai-search" but it cannot run with the current settings');
 	});
 
 	it("reports readiness whichever engine is active", () => {
-		assert.equal(resolveSearchEngineFor(undefined, { tavily: "fake-tavily" }, ready).keyless.openai, "ready");
-		assert.equal(resolveSearchEngineFor("brave", {}, blocked).keyless.openai, "blocked");
-		assert.equal(resolveSearchEngineFor(undefined, {}).keyless.openai, "unsupported");
+		assert.equal(resolveSearchEngineFor(undefined, { tavily: "fake-tavily" }, ready).keyless["openai-search"], "ready");
+		assert.equal(resolveSearchEngineFor("brave", {}, blocked).keyless["openai-search"], "blocked");
+		assert.equal(resolveSearchEngineFor(undefined, {}).keyless["openai-search"], "unsupported");
 	});
 });
 
-describe("OpenAI web search: adapter", () => {
+describe("OpenAI Search: adapter", () => {
 	/** Build an answer from sentences and the pages cited after each. */
 	const answered = (parts: [string, ...string[]][], separator = "\n") => {
 		let text = "";
@@ -531,7 +531,7 @@ describe("OpenAI web search: adapter", () => {
 		return { type: "message", content: [{ type: "output_text", text, annotations: [...annotations, { type: "file_citation" }, null] }] };
 	};
 	const searched = (...urls: unknown[]) => ({ type: "web_search_call", status: "completed", action: { type: "search", sources: urls.map((url) => ({ type: "url", url })) } });
-	const search = (output: unknown[], count = 5) => openAIProvider(async () => output).search("q", count);
+	const search = (output: unknown[], count = 5) => openAISearchProvider(async () => output).search("q", count);
 
 	it("lists cited pages with the passage each supports, then the uncited sources", async () => {
 		const output = [
@@ -562,8 +562,14 @@ describe("OpenAI web search: adapter", () => {
 		assert.deepEqual(await search([{ type: "reasoning" }, { type: "message", content: [{ type: "output_text", text: "nothing" }] }]), []);
 	});
 
+	it("drops overlong URLs and bounds titles", async () => {
+		const long = `https://example.org/${"page".repeat(600)}`, url = "https://example.org/";
+		const cited = { type: "message", content: [{ type: "output_text", text: "", annotations: [{ type: "url_citation", title: "overlong URL", url: long }, { type: "url_citation", title: "T".repeat(600), url }] }] };
+		assert.deepEqual(await search([cited, searched(long)]), [{ title: "T".repeat(500), url, snippet: "" }]);
+	});
+
 	it("asks for two minutes per search, which no keyed engine does", () => {
-		assert.equal(openAIProvider().timeoutMs, 120_000);
+		assert.equal(openAISearchProvider().timeoutMs, 120_000);
 		for (const provider of [tavilyProvider("k"), braveProvider("k"), exaProvider("k"), firecrawlProvider("k"), ollamaProvider("k"), deepseekSearchProvider("k")]) assert.equal(provider.timeoutMs, undefined);
 	});
 
@@ -571,7 +577,7 @@ describe("OpenAI web search: adapter", () => {
 		const { signal } = new AbortController();
 		const job = { model: { provider: "openai", id: "scratch-model" }, onUsage: () => {} };
 		const calls: unknown[][] = [];
-		await openAIProvider(async (...args) => { calls.push(args); return []; }).search("solar storms", 3, signal, job);
+		await openAISearchProvider(async (...args) => { calls.push(args); return []; }).search("solar storms", 3, signal, job);
 		assert.deepEqual(calls, [["solar storms", 3, signal, job]]);
 	});
 });

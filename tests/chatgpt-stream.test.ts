@@ -10,7 +10,9 @@ import { piModels, piEngineForSpec } from "../src/agent/models.ts";
 import { chatGPTAbortController, chatGPTModels, refreshChatGPTModels } from "../src/agent/chatgpt-bridge.ts";
 import { CHATGPT_IMAGE_BYTE_BUDGET, chatGPTHistory, chatGPTPayload, chatGPTStreamError, trimChatGPTImagesToBudget } from "../src/agent/chatgpt-stream.ts";
 import { openAIWebSearch } from "../src/agent/openai-web-search.ts";
+import { createWebTools } from "../src/agent/tools/web.ts";
 import { refreshConnectionCatalog } from "../src/server/model-catalog.ts";
+import { openAISearchProvider } from "../src/server/search.ts";
 
 const originalSend = Object.getOwnPropertyDescriptor(process, "send");
 const originalConnected = Object.getOwnPropertyDescriptor(process, "connected");
@@ -261,7 +263,7 @@ test("a hosted tool passes only when the stream's creator allows its type, besid
 });
 
 for (const { provider, authorization } of [{ provider: "chatgpt", authorization: "Bearer scratch-oauth-only" }, { provider: "openai", authorization: "Bearer sk-scratch-must-never-be-used" }] as const) {
-	test(`OpenAI web search on the ${provider} route sends one hosted-search request with that route's credential only`, async () => {
+	test(`OpenAI Search on the ${provider} route sends one hosted-search request with that route's credential only`, async () => {
 		requests = [];
 		const output = [{ type: "web_search_call", id: "ws_scratch", status: "completed", action: { type: "search", sources: [{ type: "url", url: "https://example.invalid/" }] } }];
 		responseEvents = [{ type: "response.created", response: { id: "resp_scratch" } }, complete(output)];
@@ -279,7 +281,7 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 		assert.match(JSON.stringify(body.input), /Search the web for: scratch query.*List the 3 most relevant results/);
 	});
 
-	test(`OpenAI web search on the ${provider} route fails without results or a quoted provider body, and still records a billed call`, async () => {
+	test(`OpenAI Search on the ${provider} route fails without results or a quoted provider body, and still records a billed call`, async () => {
 		const job = { provider, id: model.id };
 		const secret = "secret scratch provider diagnostic";
 		const used: number[] = [];
@@ -292,11 +294,47 @@ for (const { provider, authorization } of [{ provider: "chatgpt", authorization:
 		const stopped = new AbortController();
 		stopped.abort();
 		await assert.rejects(openAIWebSearch("q", 3, stopped.signal, { model: job, onUsage: () => assert.fail("a cancelled call bills nothing") }));
+		await assert.rejects(openAIWebSearch(" \n", 3, undefined, { model: job }), { message: "OpenAI search query cannot be blank" });
 		for (const other of [{ provider, id: "not-in-any-catalog" }, { provider: "openrouter", id: "openai/gpt-5" }, undefined]) {
 			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: other }), /needs a researcher model on an OpenAI API key or ChatGPT connection/);
 		}
 		assert.equal(requests.length, 0);
 	});
+
+	for (const guard of ["Stop", "tool deadline"] as const) {
+		test(`web_search on the ${provider} route cancels a stalled OpenAI search on ${guard}`, { timeout: 5_000 }, async () => {
+			const secret = "fake-cancellation-reason";
+			const expected = "web_search failed: OpenAI search request cancelled or timed out";
+			const engine = openAISearchProvider();
+			const { web_search } = createWebTools(
+				() => guard === "tool deadline" ? { ...engine, timeoutMs: 200 } : engine,
+				{ model: { provider, id: model.id }, onUsage: () => assert.fail("a cancelled search bills nothing") },
+			);
+			const reading = Promise.withResolvers<void>();
+			const transport: (AbortSignal | null | undefined)[] = [];
+			const previousFetch = globalThis.fetch;
+			globalThis.fetch = async (_input, init) => {
+				const signal = init?.signal;
+				transport.push(signal);
+				return new Response(new ReadableStream({
+					// Real fetch errors the body when its signal aborts.
+					start(controller) { signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true }); },
+					pull() { reading.resolve(); },
+				}, { highWaterMark: 0 }), { headers: { "content-type": "text/event-stream" } });
+			};
+			try {
+				assert.equal((await web_search!.execute!("stopped", { query: "example" }, AbortSignal.abort(new Error(secret)))).details, expected);
+				assert.equal(transport.length, 0, "an already-stopped search never dispatches");
+				const stop = new AbortController();
+				const result = web_search!.execute!("pending", { query: "example" }, stop.signal);
+				await reading.promise;
+				if (guard === "Stop") stop.abort(new Error(secret));
+				assert.equal((await result).details, expected);
+				assert.equal(transport.length, 1);
+				assert.equal(transport[0]?.aborted, true, "the request itself is cancelled");
+			} finally { globalThis.fetch = previousFetch; }
+		});
+	}
 }
 
 test("an OpenAI API-key search cut short at the output limit still returns the pages it had", async () => {
@@ -310,7 +348,7 @@ test("an OpenAI API-key search failure is explained from the HTTP status alone",
 	try {
 		for (const [status, cause] of [[400, "OpenAI rejected the request; the researcher's model may not support web search"], [401, "OpenAI rejected the API key"]] as const) {
 			responseStatus = status;
-			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: job }), { message: `OpenAI web search request failed (${status}): ${cause}` });
+			await assert.rejects(openAIWebSearch("q", 3, undefined, { model: job }), { message: `OpenAI search request failed (${status}): ${cause}` });
 		}
 	} finally { responseStatus = 200; }
 });

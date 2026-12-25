@@ -10,7 +10,7 @@
  *    key is present. With a key, the engine auto-activates (the user never
  *    chooses an engine to make search work — setting the key is enough);
  *    agent.search.engine is only an explicit preference.
- *  - OpenAI web search has no key of its own: it runs on the researcher's
+ *  - OpenAI Search has no key of its own: it runs on the researcher's
  *    OpenAI model and is used only when explicitly chosen.
  *  - Nothing silently falls back: no engine live = search is honestly
  *    unavailable (the tool says so). Research remains available keylessly
@@ -41,7 +41,7 @@ export const SEARCH_ENGINES = [
 	{ id: "firecrawl", label: "Firecrawl", envVar: "FIRECRAWL_API_KEY" },
 	{ id: "ollama", label: "Ollama", envVar: "OLLAMA_API_KEY" },
 	{ id: "deepseek-search", label: "DeepSeek Search", envVar: "DEEPSEEK_SEARCH_API_KEY" },
-	{ id: "openai", label: "OpenAI", envVar: null },
+	{ id: "openai-search", label: "OpenAI Search", envVar: null },
 ] as const;
 
 export type SearchEngineId = (typeof SEARCH_ENGINES)[number]["id"];

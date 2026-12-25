@@ -14,7 +14,7 @@
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
  *    says so) — no guessing what the user meant.
- *  - OpenAI web search has no key of its own: it runs on the researcher's
+ *  - OpenAI Search has no key of its own: it runs on the researcher's
  *    OpenAI model (API key or ChatGPT plan) and only when explicitly chosen.
  *
  * The adapters are injected dependencies (fetch-shaped) so the agent-layer
@@ -334,9 +334,9 @@ export function deepseekSearchProvider(
 /** OpenAI's hosted web search, run as one call on the calling job's model.
  *  Cited pages come first, each with the passage of the answer it supports;
  *  pages the search read but the answer left uncited follow, bare. */
-export function openAIProvider(run: typeof openAIWebSearch = openAIWebSearch): SearchProvider {
+export function openAISearchProvider(run: typeof openAIWebSearch = openAIWebSearch): SearchProvider {
 	return {
-		id: "openai",
+		id: "openai-search",
 		timeoutMs: OPENAI_SEARCH_TIMEOUT_MS,
 		async search(query, count, signal, job): Promise<SearchHit[]> {
 			const items = (await run(query, count, signal, job)) as (OpenAIOutputItem | null)[];
@@ -348,10 +348,10 @@ export function openAIProvider(run: typeof openAIWebSearch = openAIWebSearch): S
 					// it is left out. Citations that follow one another share it.
 					passage = text.slice(cited, start_index).trim().split("\n").at(-1)!.trim() || passage;
 					cited = end_index;
-					pages.push(...searchHit(title, pageUrl(url), passage));
+					pages.push(...openAIHit(title, url, passage));
 				}
 			}
-			for (const source of items.flatMap((item) => item?.action?.sources ?? [])) pages.push(...searchHit(undefined, pageUrl(source?.url), ""));
+			for (const source of items.flatMap((item) => item?.action?.sources ?? [])) pages.push(...openAIHit(undefined, source?.url, ""));
 			return pages.filter((page, index) => pages.findIndex(({ url }) => url === page.url) === index).slice(0, count);
 		},
 	};
@@ -360,12 +360,21 @@ export function openAIProvider(run: typeof openAIWebSearch = openAIWebSearch): S
 /** One search is a whole model call: queueing, the model and the hosted
  *  search together outlast the shared 30-second tool limit. */
 const OPENAI_SEARCH_TIMEOUT_MS = 120_000;
+const OPENAI_MAX_URL_CHARS = 2048;
+const OPENAI_MAX_TITLE_CHARS = 500;
 
 /** The parts of a Responses output item the adapter reads: a web search
  *  call's sources, or a message's text with its URL citations in order. */
 interface OpenAIOutputItem {
 	action?: { sources?: { url?: unknown }[] };
 	content?: { text?: string; annotations?: { type?: unknown; title?: unknown; url?: unknown; start_index?: number; end_index?: number }[] }[];
+}
+
+/** One result row. An overlong URL is dropped, not cut into another link. */
+function openAIHit(title: unknown, rawUrl: unknown, passage: string): SearchHit[] {
+	const url = pageUrl(rawUrl);
+	if (typeof url !== "string" || url.length > OPENAI_MAX_URL_CHARS) return [];
+	return searchHit(title, url, passage).map((hit) => ({ ...hit, title: hit.title.slice(0, OPENAI_MAX_TITLE_CHARS) }));
 }
 
 /** OpenAI appends its own referral tag to the pages it returns. */
@@ -430,7 +439,7 @@ function openAISearchState(): KeylessState {
 /** The keyless engines: how each reads its state and builds its adapter.
  *  A new one is registered here and nowhere else. */
 const KEYLESS: Partial<Record<SearchEngineId, { state(): KeylessState; provider(): SearchProvider }>> = {
-	openai: { state: openAISearchState, provider: openAIProvider },
+	"openai-search": { state: openAISearchState, provider: openAISearchProvider },
 };
 
 /** Every keyless engine's state, read fresh (the resolver's input). */

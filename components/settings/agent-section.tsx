@@ -29,7 +29,7 @@
  * in the Tools group, with the same shared-menu look and
  * the live reason line from /api/search. No engine key at all → the row
  * grays whole-row (a choice without a key would only BLOCK another
- * engine's auto-activation). A keyless engine (OpenAI web search) is the
+ * engine's auto-activation). A keyless engine (OpenAI Search) is the
  * exception: it is offered while the current settings can run it, and
  * never auto-activates.
  *
