@@ -1339,6 +1339,135 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
+test('Settings customInstructions supports save, trim, clear, length cap, failed-save draft retention, mid-typing SSE safety, non-string resilience, and clean unmount', async () => {
+  const h = await setup();
+  try {
+    h.mountSettings(); await flush();
+    const area = h.settings.querySelector('.fc-instructions-settings');
+    assert.ok(area, 'renders sibling custom instructions section');
+    assert.equal(h.settings.querySelector('.fc-model-settings').contains(area), false, 'stays outside .fc-model-settings');
+    assert.equal(h.settings.querySelector('.fc-model-settings button'), null, 'zero buttons inside .fc-model-settings');
+
+    const label = area.querySelector('.fc-label');
+    const textarea = area.querySelector('textarea.fc-instructions-input');
+    const hint = area.querySelector('.fc-instructions-hint');
+    const counter = area.querySelector('.fc-instructions-count');
+    const saveBtn = buttonNamed(area, 'Save instructions');
+    assert.equal(label.textContent, 'Card generation instructions (optional)');
+    assert.ok(textarea);
+    assert.ok(hint?.id);
+    assert.equal(textarea.getAttribute('aria-describedby'), hint.id);
+    assert.equal(textarea.value, '');
+    assert.equal(counter.textContent, '0 / 1,000');
+    assert.ok(saveBtn);
+    assert.equal(saveBtn.disabled, true);
+
+    // Typing updates counter & enables Save; clicking saves trimmed value, snaps textarea, and disables Save.
+    change(textarea, '  Focus on mechanisms.\r\nKeep answers brief.  ');
+    assert.equal(counter.textContent, '40 / 1,000');
+    assert.equal(saveBtn.disabled, false);
+    click(h, 'Save instructions', area); await flush();
+    assert.deepEqual(savedSettings(h).at(-1)[1], { customInstructions: 'Focus on mechanisms.\nKeep answers brief.' });
+    assert.equal(textarea.value, 'Focus on mechanisms.\nKeep answers brief.');
+    assert.equal(saveBtn.disabled, true);
+
+    // Clearing text sends { customInstructions: null } and removes setting.
+    change(textarea, '   \n\t  ');
+    assert.equal(counter.textContent, '0 / 1,000');
+    assert.equal(saveBtn.disabled, false);
+    click(h, 'Save instructions', area); await flush();
+    assert.deepEqual(savedSettings(h).at(-1)[1], { customInstructions: null });
+    assert.equal(Object.hasOwn(h.state.settings, 'customInstructions'), false);
+    assert.equal(textarea.value, '');
+    assert.equal(saveBtn.disabled, true);
+
+    // Exceeding 1,000 chars displays inline error without calling save-settings and retains draft.
+    const savesBeforeCap = savedSettings(h).length;
+    const tooLong = 'x'.repeat(1001);
+    change(textarea, tooLong);
+    assert.equal(counter.textContent, '1,001 / 1,000');
+    click(h, 'Save instructions', area); await flush();
+    assert.equal(savedSettings(h).length, savesBeforeCap);
+    assert.ok(h.settings.querySelector('.fc-error').textContent.includes('1000'));
+    assert.equal(textarea.value, tooLong);
+
+    // Failed save-settings retains draft, keeps Save enabled, and displays error.
+    change(textarea, 'Draft that fails');
+    h.overrides['save-settings'] = async () => { throw new Error('Storage offline'); };
+    click(h, 'Save instructions', area); await flush();
+    assert.ok(h.settings.querySelector('.fc-error').textContent.includes('Storage offline'));
+    assert.equal(textarea.value, 'Draft that fails');
+    assert.equal(saveBtn.disabled, false);
+    delete h.overrides['save-settings'];
+
+    // Save 'Focus', then test mid-typing trailing whitespace/newline survival across h.notify() and untouched external sync.
+    change(textarea, 'Focus');
+    click(h, 'Save instructions', area); await flush();
+    assert.equal(textarea.value, 'Focus');
+
+    change(textarea, 'Focus ');
+    h.state.revision++; h.notify(); await flush();
+    assert.equal(textarea.value, 'Focus ', 'trailing space mid-typing must not be overwritten by SSE refresh');
+
+    change(textarea, 'Focus\n');
+    h.state.revision++; h.notify(); await flush();
+    assert.equal(textarea.value, 'Focus\n', 'trailing newline mid-typing must not be overwritten by SSE refresh');
+
+    // Revert to exact saved string -> untouched -> external SSE update syncs cleanly.
+    change(textarea, 'Focus');
+    h.state.settings.customInstructions = 'Synced from another window';
+    h.state.revision++; h.notify(); await flush();
+    assert.equal(textarea.value, 'Synced from another window');
+    assert.equal(counter.textContent, '26 / 1,000');
+    assert.equal(saveBtn.disabled, true);
+
+    // Unmount cleanly disposes Save instructions button handle and empties settings container.
+    const saveHandle = h.handles.findLast(handle => handle.kind === 'button' && area.contains(handle.container));
+    assert.ok(saveHandle);
+    h.unmountSettings();
+    assert.equal(saveHandle.disposed, true);
+    assert.equal(h.settings.children.length, 0);
+
+    // Non-string persisted customInstructions mounts safely as empty string.
+    h.state.settings.customInstructions = 42;
+    h.mountSettings(); await flush();
+    const reopenedArea = h.settings.querySelector('.fc-instructions-settings');
+    assert.equal(reopenedArea.querySelector('textarea.fc-instructions-input').value, '');
+    assert.equal(reopenedArea.querySelector('.fc-instructions-count').textContent, '0 / 1,000');
+  } finally { h.dispose(); }
+});
+
+test('flashcards styles left-align multi-line/list answers with explicit markers and spacing while keeping single-paragraph answers centered', () => {
+  const srcPath = path.join(__dirname, '../src/styles.css');
+  const distPath = path.join(__dirname, '../dist/styles.css');
+  const srcCss = fs.readFileSync(srcPath, 'utf8');
+
+  const requiredPatterns = [
+    /\.fc-root \.fc-review-stage\s*\{[^}]*text-align:\s*center;/,
+    /\.fc-root \.fc-preview-card\s*\{\s*text-align:\s*center;\s*\}/,
+    /\.fc-root \.fc-answer:has\(ul, ol, br, p ~ p\),\s*\.fc-root \.fc-answer:has\(\.lh-prose > :nth-child\(2\)\)\s*\{[^}]*max-width:\s*38rem;[^}]*margin-inline:\s*auto;[^}]*text-align:\s*left;[^}]*line-height:\s*1\.55;/,
+    /\.fc-root \.fc-answer \.lh-prose :is\(ul, ol\),\s*\.fc-root \.fc-answer ul,\s*\.fc-root \.fc-answer ol\s*\{[^}]*text-align:\s*left;[^}]*list-style-position:\s*outside;[^}]*padding-inline-start:\s*1\.45rem;[^}]*margin:\s*0\.35rem 0;/,
+    /\.fc-root \.fc-answer ul\s*\{\s*list-style-type:\s*disc;\s*\}/,
+    /\.fc-root \.fc-answer ol\s*\{\s*list-style-type:\s*decimal;\s*\}/,
+    /\.fc-root \.fc-answer li\s*\{\s*text-align:\s*left;\s*margin:\s*0;\s*\}/,
+    /\.fc-root \.fc-answer li \+ li\s*\{\s*margin-top:\s*0\.4rem;\s*\}/,
+    /\.fc-root \.fc-answer li > ul, \.fc-root \.fc-answer li > ol\s*\{\s*margin-top:\s*0\.25rem;\s*\}/,
+    /\.fc-root \.fc-answer p \+ p,\s*\.fc-root \.fc-answer p \+ ul,\s*\.fc-root \.fc-answer p \+ ol,\s*\.fc-root \.fc-answer ul \+ p,\s*\.fc-root \.fc-answer ol \+ p,\s*\.fc-root \.fc-answer \.lh-prose > \* \+ \*\s*\{\s*margin-top:\s*0\.65rem;\s*\}/,
+  ];
+
+  for (const pattern of requiredPatterns) {
+    assert.match(srcCss, pattern, `src/styles.css matches ${pattern}`);
+  }
+
+  if (fs.existsSync(distPath)) {
+    const distCss = fs.readFileSync(distPath, 'utf8');
+    assert.equal(distCss, srcCss, 'compiled dist/styles.css stays synced with src/styles.css');
+    for (const pattern of requiredPatterns) {
+      assert.match(distCss, pattern, `dist/styles.css matches ${pattern}`);
+    }
+  }
+});
+
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
