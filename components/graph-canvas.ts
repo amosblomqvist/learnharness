@@ -620,6 +620,8 @@ export class GraphCanvasRenderer {
 	private simActive = false;
 	private dragId: string | null = null;
 	private dragOrigin: Pt | null = null;
+	/** This press traveled past CLICK_SLOP. A running sim is not a drag. */
+	private dragMoved = false;
 	private simMoved = false; // any real movement since the last commit
 	private commitTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -799,6 +801,7 @@ export class GraphCanvasRenderer {
 		}
 		this.simActive = false;
 		this.dragId = null;
+		this.dragMoved = false;
 		this.simMoved = false;
 		this.simCenter = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
 		this.buildSim();
@@ -964,19 +967,22 @@ export class GraphCanvasRenderer {
 				const moved =
 					this.dragOrigin !== null &&
 					Math.hypot(pos.x - this.dragOrigin.x, pos.y - this.dragOrigin.y) > CLICK_SLOP;
-				if (moved) {
-					// First real movement: reheat and glue the node to the cursor.
+				if (moved) this.dragMoved = true;
+				// Stay pinned at the node's own position until the pointer
+				// crosses CLICK_SLOP. Gluing earlier lets a hot sim nudge
+				// the node during what is still a click.
+				if (this.dragMoved) {
 					if (this.commitTimer) {
 						clearTimeout(this.commitTimer);
 						this.commitTimer = null;
 					}
 					this.sim?.alphaTarget(DRAG_ALPHA_TARGET);
 					this.simActive = true;
+					const { x: tx, y: ty, k } = this.transform;
+					n.fx = (pos.x - tx) / k;
+					n.fy = (pos.y - ty) / k;
 					this.markDirty();
 				}
-				const { x: tx, y: ty, k } = this.transform;
-				n.fx = (pos.x - tx) / k;
-				n.fy = (pos.y - ty) / k;
 			}
 			return;
 		}
@@ -1007,6 +1013,7 @@ export class GraphCanvasRenderer {
 			}
 			this.dragId = node.id;
 			this.dragOrigin = pos;
+			this.dragMoved = false;
 			const n = this.simById.get(node.id);
 			if (n) {
 				n.fx = n.x;
@@ -1025,8 +1032,10 @@ export class GraphCanvasRenderer {
 		// Node press ending: click (no slop) → select; drag → release-and-relax.
 		if (this.dragId) {
 			const id = this.dragId;
+			const dragged = this.dragMoved;
 			this.dragId = null;
 			this.dragOrigin = null;
+			this.dragMoved = false;
 			try {
 				this.canvas.releasePointerCapture(e.pointerId);
 			} catch {
@@ -1038,13 +1047,13 @@ export class GraphCanvasRenderer {
 				n.fx = null;
 				n.fy = null;
 			}
-			if (this.simActive) {
+			if (dragged) {
 				// Real drag: the sim anneals to the new rest state; advanceSim
-				// detects the settle and schedules the commit.
+				// detects the settle and schedules the commit. A running sim
+				// by itself is not a drag — a click still selects.
 				this.sim?.alphaTarget(0);
 				this.markDirty();
 			} else {
-				// Never heated: a plain click on the node.
 				this.callbacks.onSelect(id, this.eventPos(e));
 			}
 			return;
