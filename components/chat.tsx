@@ -44,6 +44,7 @@ import { toolPayloadOwnsEnter, transcriptSummaryKeepsNativeEnter, useEnterSubmit
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { useI18n } from "@/components/i18n-provider";
 import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
@@ -309,6 +310,7 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	const { t } = useI18n();
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -2117,7 +2119,7 @@ export function Chat({
 
 	const transcriptTail: TranscriptEntry[] = [];
 	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
-		title="New session" description="The teacher will open by probing what you already know." /> });
+		title={t("home.newSession")} description={t("home.teacherOpening")} /> });
 	// These cues use the spacing of reasoning but may disappear without
 	// leaving a row, so neither can commit a rule.
 	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });

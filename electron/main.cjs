@@ -647,16 +647,33 @@ function applyZoom(win, factor) {
 	win.webContents.send("lh:zoom", factor);
 }
 
+function desktopLocale() {
+	try {
+		const settings = JSON.parse(fs.readFileSync(path.join(DATA_DIR(), "settings.json"), "utf8"));
+		return settings?.general?.locale === "ru" ? "ru" : "en";
+	} catch { return "en"; }
+}
+
 /** macOS needs an application menu with the Edit roles — without one,
  *  Cmd+C/V/A do nothing in the renderer. Everything else stays minimal. */
 function installMenu() {
+	const ru = desktopLocale() === "ru";
+	const text = ru ? {
+		check: "Проверить обновления…", edit: "Правка", view: "Вид", actual: "Исходный размер",
+		zoomIn: "Увеличить", zoomOut: "Уменьшить", reload: "Перезагрузить", devTools: "Инструменты разработчика",
+		fullscreen: "Полный экран",
+	} : {
+		check: "Check for Updates…", edit: "Edit", view: "View", actual: "Actual Size",
+		zoomIn: "Zoom In", zoomOut: "Zoom Out", reload: "Reload", devTools: "Toggle Developer Tools",
+		fullscreen: "Toggle Full Screen",
+	};
 	const template = [
 		{
 			label: app.name,
 			submenu: [
 				{ role: "about" },
 				// Manual checks report their result in Settings → General.
-				{ label: "Check for Updates…", click: () => checkForUpdatesFromMenu() },
+				{ label: text.check, click: () => checkForUpdatesFromMenu() },
 				{ type: "separator" },
 				{ role: "hide" },
 				{ role: "hideOthers" },
@@ -664,34 +681,34 @@ function installMenu() {
 				{ role: "quit" },
 			],
 		},
-		{ label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+		{ label: text.edit, submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
 		{
-			label: "View",
+			label: text.view,
 			submenu: [
-				{ role: "reload" },
-				{ role: "toggleDevTools" },
+				{ role: "reload", label: text.reload },
+				{ role: "toggleDevTools", label: text.devTools },
 				{ type: "separator" },
 				// OWNED zoom (see applyZoom): the roles change zoomLevel
 				// silently; these broadcast the factor and re-seat the
 				// traffic lights. The renderer's --lh-zoom depends on
 				// hearing every change.
 				{
-					label: "Actual Size",
+					label: text.actual,
 					accelerator: "CommandOrControl+0",
 					click: () => applyZoom(BrowserWindow.getAllWindows()[0], 1),
 				},
 				{
-					label: "Zoom In",
+					label: text.zoomIn,
 					accelerator: "CommandOrControl+Plus",
 					click: () => zoomStep(BrowserWindow.getAllWindows()[0], +1),
 				},
 				{
-					label: "Zoom Out",
+					label: text.zoomOut,
 					accelerator: "CommandOrControl+-",
 					click: () => zoomStep(BrowserWindow.getAllWindows()[0], -1),
 				},
 				{ type: "separator" },
-				{ role: "togglefullscreen" },
+				{ role: "togglefullscreen", label: text.fullscreen },
 			],
 		},
 		{ role: "windowMenu" },

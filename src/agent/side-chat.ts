@@ -32,6 +32,8 @@ import type { SideChatMessage, SideChatThread } from "../core/contracts/chat.ts"
 import type { LhMessage } from "../core/native-messages.ts";
 import { providerEventObserver } from "./provider-events.ts";
 import { PATHS } from "../../config.ts";
+import type { LearningLanguage } from "../core/settings.ts";
+import { withLearningLanguage } from "./learning-language.ts";
 import { sideAnchorContext, sideChatLessonHandoff, sideQuestionText, type SideModelTurn } from "../core/side-chat.ts";
 import type { PiEngine } from "./models.ts";
 import { readPromptOverride } from "./prompt-segments.ts";
@@ -52,17 +54,17 @@ function readSource(file: string): string {
 
 /** The side model's system prompt, composed fresh per call (an override
  *  switched on between questions lands on the next one). */
-export function composeSideChatInstructions(switches: Record<string, boolean> = {}): string {
+export function composeSideChatInstructions(switches: Record<string, boolean> = {}, learningLanguage: LearningLanguage = "en"): string {
 	const segments = [readSource(SIDE_BASE)];
 	for (const key of SIDE_SHARED_FRAGMENTS) {
 		const override = switches[key] === true ? readPromptOverride(key) : null;
 		segments.push(override ?? readSource(path.join(PROMPTS_DIR, ...key.split("/"))));
 	}
 	segments.push(readSource(SIDE_STYLE));
-	return segments
+	return withLearningLanguage(segments
 		.map((s) => s.trim())
 		.filter(Boolean)
-		.join("\n\n---\n\n");
+		.join("\n\n---\n\n"), learningLanguage);
 }
 
 export interface SideAnswerResult {

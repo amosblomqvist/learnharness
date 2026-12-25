@@ -33,6 +33,8 @@ import { batchRuns, coverageOf, messageViewLines } from "../../core/coverage.ts"
 import { failedOutputCallIds, type LhMessage } from "../../core/native-messages.ts";
 import { prepareAuditorReview } from "../tools/graph.ts";
 import { runSubmitAgent, healStringifiedArrays } from "./submit-agent.ts";
+import { withLearningLanguage } from "../learning-language.ts";
+import type { LearningLanguage } from "../../core/settings.ts";
 
 /**
  * The extraction pipeline (vision §1 construction, 2026-09-02 redesign;
@@ -499,6 +501,7 @@ function runExtractor(
 	existingIds: ReadonlySet<string>,
 	batchIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
+	learningLanguage: LearningLanguage,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 ): Promise<SessionFindings> {
 	// Chains in (the wire), chains out (the store) — no translation seam
@@ -515,7 +518,7 @@ function runExtractor(
 		parameters: sessionFindingsSchema,
 		fill: fillFindings,
 		validate: (value) => validateSessionAnchors(value, batchIds) ?? validateFindingsChains(value, existingIds),
-		systemPrompt: EXTRACTOR_INSTRUCTIONS,
+		systemPrompt: withLearningLanguage(EXTRACTOR_INSTRUCTIONS, learningLanguage),
 		prompt,
 		engine,
 		signal,
@@ -535,6 +538,7 @@ function runNotesExtractor(
 	prompt: string,
 	existingIds: ReadonlySet<string>,
 	signal: AbortSignal | undefined,
+	learningLanguage: LearningLanguage,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 ): Promise<NotesFindings> {
 	return runSubmitAgent<FindingsSubmit>({
@@ -546,7 +550,7 @@ function runNotesExtractor(
 		parameters: findingsSchema,
 		fill: fillNotesFindings,
 		validate: (value) => validateFindingsChains(value, existingIds),
-		systemPrompt: NOTES_EXTRACTOR_INSTRUCTIONS,
+		systemPrompt: withLearningLanguage(NOTES_EXTRACTOR_INSTRUCTIONS, learningLanguage),
 		prompt,
 		engine,
 		signal,
@@ -592,6 +596,7 @@ function runAuditor(
 	sourceId: string,
 	prompt: string,
 	signal: AbortSignal | undefined,
+	learningLanguage: LearningLanguage,
 	onStep: (usage: Usage, model: string, step: number, finishReason: string, tools: string) => void,
 	tools: Record<string, AgentTool<any>>,
 ): Promise<AuditVerdicts> {
@@ -603,7 +608,7 @@ function runAuditor(
 		toolDescription: "Submit the identity verdicts ONLY (links) — never the propositions themselves.",
 		parameters: auditSchema,
 		fill: fillAudit,
-		systemPrompt: AUDITOR_INSTRUCTIONS,
+		systemPrompt: withLearningLanguage(AUDITOR_INSTRUCTIONS, learningLanguage),
 		prompt,
 		engine,
 		signal,
@@ -833,6 +838,7 @@ export interface ExtractionModels {
 }
 
 export interface ExtractionPipelineDeps extends GraphDeps, ExtractionModels {
+	learningLanguage?: () => LearningLanguage;
 	/** The chunk budget — the transcript-token share of the extractor's
 	 *  context; batches fill to it (the trigger fires on the same number,
 	 *  read fresh per turn by the composition root). OPTIONAL with the
@@ -1120,6 +1126,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			new Set(graph.nodes.map((n) => n.id)),
 			batchIds,
 			signal,
+			deps.learningLanguage?.() ?? "en",
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);
@@ -1164,6 +1171,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 					2,
 				)}`,
 			signal,
+			deps.learningLanguage?.() ?? "en",
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "auditor", callUsage(usage), model);
 				console.info(`[extraction] auditor step ${step}: ${finishReason}, tools: ${tools}`);
@@ -1505,6 +1513,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			prompt,
 			new Set(graph.nodes.map((n) => n.id)),
 			signal,
+			deps.learningLanguage?.() ?? "en",
 			(usage, model, step, finishReason, tools) => {
 				recordStep(jobKey, "extractor", callUsage(usage), model);
 				console.info(`[extraction] extractor step ${step}: ${finishReason}, tools: ${tools}`);

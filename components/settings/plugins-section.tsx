@@ -10,6 +10,7 @@ import { SettingsRow, SettingsSection } from "./controls";
 import { PluginEnableControls } from "./plugin-enable-controls";
 import { CatalogOperationStatus, CommunityPluginBrowser } from "./community-plugin-browser";
 import { communitySource, pluginVersionLabel } from "@/src/core";
+import { useI18n } from "@/components/i18n-provider";
 
 export const PLUGIN_TRUST_WARNING = "Community plugins run unreviewed third-party code. They are not sandboxed and can read or change local files, including your chats and credentials, and make network requests.";
 
@@ -112,9 +113,10 @@ function BrowseControl({ onOpenSettings }: { onOpenSettings?: (pluginId: string)
 }
 
 function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings: () => void }) {
+	const { t } = useI18n();
 	const { info } = plugin;
 	const { manager, snapshot } = usePlugins();
-	const name = info.manifest?.name ?? info.id;
+	const name = ({ flashcards: t("plugin.flashcards"), "session-notes": t("plugin.sessionNotes"), "coding-questions": t("plugin.codingQuestions"), "drawing-pad": t("plugin.drawingPad"), "rich-code-blocks": t("plugin.richCodeBlocks") } as Record<string, string>)[info.id] ?? info.manifest?.name ?? info.id;
 	const nameWithIcon = <span className="inline-flex min-w-0 items-center gap-2"><PluginIdentityIcon info={info} className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{name}</span></span>;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;

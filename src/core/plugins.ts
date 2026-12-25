@@ -44,6 +44,15 @@ export interface PluginManifest {
 	backend?: string;
 	styles?: string;
 }
+/** Host-provided localization services. Plugin keys are intentionally strings:
+ * plugins own their dictionaries and can fall back to their English text. */
+export interface PluginI18n {
+	readonly locale: "en" | "ru";
+	t(key: string, values?: Record<string, string | number>): string;
+	formatDate(value: Date | number | string, options?: Intl.DateTimeFormatOptions): string;
+	formatNumber(value: number, options?: Intl.NumberFormatOptions): string;
+	plural(count: number, forms: { one: string; few?: string; many?: string; other: string }): string;
+}
 export interface PluginInfo {
 	id: string;
 	/** Host-owned package provenance; never read from a plugin manifest. */
@@ -449,6 +458,9 @@ export interface PluginToolRenderer {
  * subscriptions and UI expire with this activation; backend work is server-owned. */
 export interface PluginFrontendContext {
 	readonly manifest: PluginManifest;
+	/** Locale-aware formatting and host translations. Use plugin-owned keys such
+	 * as `plugin.<id>.<name>` and keep an English fallback in the plugin. */
+	readonly i18n: PluginI18n;
 	/** Aborted when this window's activation ends. Use shorter per-mount signals
 	 * for view widgets and cooperative async work. */
 	readonly signal: AbortSignal;

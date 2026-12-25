@@ -12,11 +12,13 @@ import { providerEventObserver, type ProviderEventObserver } from "../provider-e
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import type { VisualResult } from "../../core/contracts.ts";
+import type { LearningLanguage } from "../../core/settings.ts";
 import type { LearnerImage } from "../tools/learner-image.ts";
 import type { PdfFigureImage, PdfFigureSource } from "../tools/pdf-figure.ts";
 import { embedLearnerImage, LEARNER_IMAGE_HREF } from "../../core/learner-image-svg.ts";
 import { annotationPlacementProblem } from "./annotation-svg.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { withLearningLanguage } from "../learning-language.ts";
 
 /**
  * The visual-maker sub-agent (vision §2.5): authors ONE precise SVG from a
@@ -63,6 +65,7 @@ export interface VisualMakerInput {
 export { LEARNER_IMAGE_HREF };
 
 export interface VisualMakerOptions {
+	learningLanguage?: LearningLanguage;
 	/** Test seam: scripted engine; production uses the visualMaker role. */
 	engine?: PiEngine;
 	headless?: HeadlessApi;
@@ -234,6 +237,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 		: learnerImage
 			? `${INSTRUCTIONS}\n\n${IMAGE_INSTRUCTIONS}`
 			: INSTRUCTIONS;
+	const localizedSystemPrompt = withLearningLanguage(systemPrompt, opts.learningLanguage);
 	const prompt = [
 		pdf
 			? "Brief for ONE annotated figure from the learner's PDF (from the teacher, verbatim — it is everything you know):"
@@ -387,7 +391,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 				identity: APP_IDENTITY,
 				sessionId,
 				initialState: {
-					systemPrompt,
+					systemPrompt: localizedSystemPrompt,
 					model: engine.model,
 					thinkingLevel: reasoning,
 					tools: agentTools,
@@ -488,7 +492,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			// loop owns tool execution and the image-in-the-loop injection).
 			const result = await streamOnce(
 				streamEngine,
-				systemPrompt,
+				localizedSystemPrompt,
 				messages,
 				toolDeclarations,
 				sessionId,
