@@ -1,3 +1,4 @@
+import { noteKnowledgeCapture } from './universal-knowledge.ts';
 /**
  * ChatStore — the fs JSON adapter (one file per chat in data/chats/).
  *
@@ -257,6 +258,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 	record.messages = messages;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, options?.nativeSettlement === true);
+	noteKnowledgeCapture(record);
 }
 
 /** Persist only a verified native reference, never a transcript or prompt.

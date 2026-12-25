@@ -129,6 +129,8 @@ Core extractor/auditor/research/demo/visual/PDF requests and all detached `ctx.w
 
 ## Knowledge graph and imports
 
+Production graph persistence now uses the shared SQLite adapter described in [Universal knowledge store](universal-knowledge.md). The extractor/auditor semantics below remain unchanged; graph merges and coverage now commit transactionally, with cross-process revision checks. Learner evidence and assessments live in separate shared records and do not change graph membership into a mastery claim.
+
 The graph records objective propositions and jointly-entailing reasoning chains, not learner understanding levels. Construction is post-hoc and independent of the lesson plan:
 
 ```mermaid
