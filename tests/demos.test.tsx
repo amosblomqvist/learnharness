@@ -1158,3 +1158,41 @@ describe("tool + renderer registry wiring", () => {
 		assert.match(lsHtml, /~/);
 	});
 });
+
+// ─── 7. visual annotation slots: blank placeholders mean absent ─────────────
+
+describe("visual annotation-slot healing", () => {
+	/** The tool with a no-op spawn: these tests read the created JOB RECORD,
+	 *  they never run the maker. */
+	const visualTool = (chatId: string) => {
+		const visual = jobTools({ chatId, jobStore, spawn: () => {} }).visual;
+		assert.ok(visual?.execute, "visual is a registered server-executed tool");
+		return { execute: visual.execute.bind(visual) };
+	};
+
+	it("blank image/pdf placeholders are absent, not annotation intent", async () => {
+		const chatId = "chat_visual_heal_blank";
+		const toolCallId = "call-visual-heal-blank";
+		const brief = "Two panels: y = x^2 and y = -x^2, tangents at x = -1, 0, 1.";
+
+		// What a decoder that cannot emit "absent" sends: the cheapest values
+		// the schema accepts for the two optional annotation slots.
+		await visualTool(chatId).execute(toolCallId, { brief, image: "", pdf: { path: " /", page: 1 } });
+
+		const job = jobStore.findJobByToolCallId(chatId, toolCallId);
+		assert.ok(job, "the call dispatches the figure instead of looping on either/or");
+		createdJobs.push(job.id);
+		assert.deepEqual(job.input, { brief }, "the placeholder paths never reach the job record or the maker");
+	});
+
+	it("two real annotation paths still fail as either/or", async () => {
+		await assert.rejects(
+			visualTool("chat_visual_heal_conflict").execute("call-visual-heal-conflict", {
+				brief: "Annotate one source.",
+				image: "/tmp/figure.png",
+				pdf: { path: "/tmp/lecture.pdf", page: 1 },
+			}),
+			/Pass either image or pdf, not both\./,
+		);
+	});
+});

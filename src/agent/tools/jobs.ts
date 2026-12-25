@@ -82,6 +82,15 @@ export const visualInputSchema = Type.Object({
 	),
 });
 
+/** A path with no content — empty/whitespace, or separators/dots only
+ *  ("/", " /", ".", "./"). These are placeholder fills for an omitted
+ *  optional annotation slot, never a real figure source: a bare root or
+ *  dot is a directory, which the checks would reject anyway. */
+function isBlankAnnotationPath(value: string | undefined): boolean {
+	const trimmed = (value ?? "").trim();
+	return trimmed === "" || /^[./\\]+$/.test(trimmed);
+}
+
 export const pdfInputSchema = Type.Object({
 	path: Type.String({ description: "Path to the learner's PDF (relative or absolute), exactly as they gave it." }),
 	question: Type.String({
@@ -192,15 +201,28 @@ export function jobTools(ctx: JobToolContext): Record<string, AgentTool<any>> {
 			parameters: visualInputSchema,
 			// An unusable image path, PDF or page fails the CALL (no job is
 			// created), so the teacher corrects it in the same turn. A blank
-			// image path means no image: models fill optional fields with "".
-			execute: serverExecute("visual", visualInputSchema, async ({ image, ...rest }, { toolCallId, signal }) => {
-				const input: VisualInput = image?.trim() ? { ...rest, image } : rest;
+			// image or PDF path means no annotation source: models fill
+			// optional fields with "" or a bare " /" to omit them.
+			execute: serverExecute("visual", visualInputSchema, async ({ image, pdf, ...rest }, { toolCallId, signal }) => {
+				// A path with no content is an omission, not annotation intent
+				// (the placeholder retry loop: five identical calls, all
+				// rejected as "Pass either image or pdf, not both"). Only these
+				// two path slots are touched; free text is never trimmed.
+				const healedImage = isBlankAnnotationPath(image) ? undefined : image;
+				const healedPdf = isBlankAnnotationPath(pdf?.path) ? undefined : pdf;
+				const input: VisualInput = {
+					...rest,
+					...(healedImage !== undefined ? { image: healedImage } : {}),
+					...(healedPdf !== undefined ? { pdf: healedPdf } : {}),
+				};
 				if (!ctx.jobStore.findJobByToolCallId(ctx.chatId, toolCallId)) {
 					if (input.image !== undefined && input.pdf !== undefined) throw new Error("Pass either image or pdf, not both.");
 					if (input.image !== undefined) await checkLearnerImage(input.image);
 					if (input.pdf !== undefined) await checkPdfPage(input.pdf.path, input.pdf.page, signal);
 				}
 				signal?.throwIfAborted();
+				// Dispatch the healed input: the job record and the visual maker
+				// must never see the placeholder paths as annotation sources.
 				return dispatch(ctx, "visual", toolCallId, VISUAL_ACK, input);
 			}),
 		},
