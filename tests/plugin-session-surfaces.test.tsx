@@ -28,7 +28,7 @@ const { PlanPopup } = await import("../components/plan-block.tsx");
 for (const [key, descriptor] of bootstrapGlobals) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }
 
 type Handle = PluginWidgetHandle<PluginSurfaceProps>;
-interface ViewOptions { active?: boolean; viewKey?: string; nativeView?: boolean; nativePlan?: boolean; settings?: boolean; retainedHidden?: boolean; helper?: boolean; dockedHelper?: boolean; tooltipContainer?: HTMLElement; dictation?: SideThreadHandlers["dictation"] }
+interface ViewOptions { active?: boolean; viewKey?: string; nativeView?: boolean; nativePlan?: boolean; settings?: boolean; retainedHidden?: boolean; helper?: string; dockedHelper?: boolean; tooltipContainer?: HTMLElement; dictation?: SideThreadHandlers["dictation"] }
 interface Fixture {
 	ui: PluginUi;
 	store: ReturnType<typeof createPluginUiStore>;
@@ -65,7 +65,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 	let token: PluginSurfaceTarget | undefined;
 	let controller!: InteractionLayersController;
 	let helperCloses = 0;
-	let state: Required<Omit<ViewOptions, "tooltipContainer" | "dictation">> & Pick<ViewOptions, "tooltipContainer" | "dictation"> = { active: true, viewKey: "session-a", nativeView: false, nativePlan: false, settings: false, retainedHidden: false, helper: false, dockedHelper: false };
+	let state: Required<Omit<ViewOptions, "tooltipContainer" | "dictation">> & Pick<ViewOptions, "tooltipContainer" | "dictation"> = { active: true, viewKey: "session-a", nativeView: false, nativePlan: false, settings: false, retainedHidden: false, helper: "", dockedHelper: false };
 	function Boundary() {
 		controller = useInteractionLayers();
 		const body = useRef<HTMLDivElement>(null);
@@ -78,8 +78,8 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 			<main ref={frame} data-page-frame="" data-host-main="" style={{ isolation: "isolate" }}><div><RightPanelRevealButton target={token} /><div ref={body} data-page-main-body="" data-session-body="" className="relative flex min-h-0 flex-1">
 				<div data-native-body=""><h2 tabIndex={-1}>Session</h2><input data-native-input="" /><button>Native Submit</button></div>
 				{onMount && <DirectViewMount ui={ui} mount={onMount} />}
-				{state.helper && <SideThreadPopover state={{ threadId: "helper", segmentId: "segment", messages: [], answering: false, streamText: "", mode: "popover", anchor: { kind: "element", element: document.body } }} chatId="fixture"
-					composer={() => document.querySelector("[data-native-input]")} draft="Retained helper draft"
+				{state.helper && <SideThreadPopover state={{ threadId: state.helper, segmentId: "segment", messages: [], answering: false, streamText: "", mode: "popover", anchor: { kind: "element", element: document.body } }} chatId="fixture"
+					draft="Retained helper draft"
 					onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => { helperCloses++; }} />}
 				<SurfaceRegion target={token}>{state.nativeView && <NativeFocus />}{state.nativePlan && !planClosed && <PlanPopup messages={[]} onClose={() => setPlanClosed(true)} />}</SurfaceRegion>
 			</div><div data-floating-chrome="" style={chromeStyle}>Floating page chrome</div></div>
@@ -125,8 +125,44 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>, onMount?: (
 		}
 	}
 }
+it("the floating helper follows the session body below the controls and beside the right panel", async () => withFixture(async f => {
+	const body = document.querySelector<HTMLElement>("[data-page-main-body]")!;
+	body.getBoundingClientRect = () => ({ top: 60, right: 928, width: 640 }) as DOMRect;
+	await f.render({ helper: "helper" });
+	const helper = body.querySelector<HTMLElement>("[data-testid='side-thread-popover']")!;
+	assert.equal(helper.style.top, "68px");
+	assert.equal(helper.style.left, "504px", "clears a 352px split panel in a 1280px window");
+	body.getBoundingClientRect = () => ({ top: 100, right: 1280, width: 992 }) as DOMRect;
+	await act(async () => {
+		window.dispatchEvent(new window.Event("resize"));
+		await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+	});
+	assert.equal(helper.style.top, "108px", "clears the Find row");
+	assert.equal(helper.style.left, "856px");
+}));
+
+it("retains a manually resized window when switching side conversations", async () => withFixture(async f => {
+	await f.render({ helper: "first" });
+	const helper = document.querySelector<HTMLElement>("[data-testid='side-thread-popover']")!;
+	helper.getBoundingClientRect = () => ({ top: 68, left: 856, width: 416, height: 180 }) as DOMRect;
+	const handle = helper.querySelector<HTMLElement>("[data-testid='side-thread-resize-sw']")!;
+	handle.setPointerCapture = () => {};
+	const pointer = (type: string, clientX: number, clientY: number) => handle.dispatchEvent(
+		Object.assign(new window.Event(type, { bubbles: true }), { button: 0, pointerId: 1, clientX, clientY }));
+	await act(async () => { pointer("pointerdown", 856, 248); pointer("pointermove", 800, 308); pointer("pointerup", 800, 308); });
+	await f.render({ helper: "second" });
+	await act(async () => {
+		window.dispatchEvent(new window.Event("resize"));
+		await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+	});
+	assert.equal(helper.isConnected, true);
+	assert.equal(helper.style.left, "800px");
+	assert.equal(helper.style.width, "472px");
+	assert.equal(helper.style.height, "240px");
+}));
+
 it("an already-open floating helper is native session content: covered and inactive, then restored without losing its draft", async () => withFixture(async f => {
-	await f.render({ helper: true });
+	await f.render({ helper: "helper" });
 	const boundary = findSurfaceBoundary(f.target())!;
 	const helper = document.querySelector<HTMLElement>("[data-testid='side-thread-popover']")!;
 	const input = helper.querySelector<HTMLTextAreaElement>("textarea")!;

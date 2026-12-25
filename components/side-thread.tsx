@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, focusKeepsKey, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type DictationPhase } from "./dictation";
@@ -12,7 +12,7 @@ import { FloatingPinButton, FloatingWindow, FloatingWindowHeader } from "./float
 import type { FloatingFrame, FloatingViewport } from "./floating-window-geometry";
 import { placeSideThread } from "./side-thread-float";
 import { nativeSelectionAction, type SelectionAction } from "./selection-action-registry";
-import type { SideThreadAnchor, SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
+import type { SideThreadOpenArgs, SideThreadState } from "./use-side-thread";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useRightPanelChrome } from "./right-panel";
@@ -181,44 +181,27 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 	);
 }
 
-function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement | null, dockAnchor?: () => HTMLElement | null): Pick<Parameters<typeof placeSideThread>[0], "kind" | "rect"> {
-	if (anchor.kind === "range") {
-		const lines = Array.from(anchor.range.getClientRects()).filter((rect) => rect.width || rect.height);
-		if (lines.length) return { kind: "rect", rect: lines.at(-1)! };
-	}
-	const input = anchor.kind === "element" ? null : composer();
-	const element = anchor.kind === "element" ? anchor.element : input?.closest('[data-testid="composer"]')?.parentElement ?? input;
-	const kind = anchor.kind === "composer" ? "composer" : "rect";
-	if (element?.isConnected) return { kind, rect: element.getBoundingClientRect() };
-	const dock = kind === "composer" ? dockAnchor?.() : null;
-	if (dock?.isConnected) return { kind: "dock", rect: dock.getBoundingClientRect() };
-	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
+function sessionPlacementBounds(box: HTMLElement) {
+	const area = box.closest("[data-page-main-body]");
+	return { area, dock: area?.querySelector("[data-dock-viewport]") };
 }
 
-/** Retains #451's anchored placement and draggable header; all eight
- * borders/corners resize the floating window without changing the dock.
- * Render as native session content, not a body portal: whole-session surfaces
- * must cover/inactivate this companion without closing it or losing its draft. */
-export function SideThreadPopover({ state, chatId, composer, dockAnchor, onInitialFrame, onFrameCommit, ...handlers }: {
-	state: SideThreadState; chatId: string; composer: () => HTMLElement | null; dockAnchor?: () => HTMLElement | null;
+function placeInSession(box: HTMLElement, viewport: FloatingViewport) {
+	const { area, dock } = sessionPlacementBounds(box);
+	return placeSideThread(viewport, area?.getBoundingClientRect(), dock?.getBoundingClientRect());
+}
+
+/** Fresh windows open below the session controls; shared floating chrome
+ * keeps a moved/resized or restored frame. Render under the session surface
+ * so whole-session views can cover the companion without losing its draft. */
+export function SideThreadPopover({ state, chatId, onInitialFrame, onFrameCommit, ...handlers }: {
+	state: SideThreadState; chatId: string;
 	onInitialFrame?: (frame: FloatingFrame) => void; onFrameCommit?: (frame: FloatingFrame) => void;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const boxRef = useRef<HTMLDivElement>(null);
-	const anchor = state.anchor;
-	const observeAnchor = useCallback((box: HTMLElement) => ({
-		// The main column moves when a right tab opens/resizes; the dock can reflow on its own.
-		area: box.parentElement?.firstElementChild,
-		dock: anchor.kind === "composer" ? dockAnchor?.() : null,
-	}), [anchor.kind, dockAnchor]);
-	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
-		const content = box.firstElementChild as HTMLElement | null;
-		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
-	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
-		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
+		zIndex={60} place={placeInSession} observeAnchor={sessionPlacementBounds} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
 		onPlaced={() => {
 			const box = boxRef.current;
 			if (!box || state.restored) return;
