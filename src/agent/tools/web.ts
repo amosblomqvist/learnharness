@@ -2,6 +2,7 @@ import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { safeFetch } from "./safe-fetch.ts";
+import { sliceSafe } from "../../core/text.ts";
 // The search-hit shape lives in the core port since the search wave
 // (2026-09-20); this alias keeps callers churn-free.
 import type { SearchHit as WebSearchResult, SearchProvider } from "../../core/search.ts";
@@ -48,7 +49,7 @@ const turndown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fen
 
 function truncate(text: string): string {
 	if (text.length <= MAX_CONTENT_CHARS) return text;
-	return `${text.slice(0, MAX_CONTENT_CHARS)}\n\n[Truncated at ${MAX_CONTENT_CHARS} characters]`;
+	return `${sliceSafe(text, MAX_CONTENT_CHARS)}\n\n[Truncated at ${MAX_CONTENT_CHARS} characters]`;
 }
 
 /** Jina Reader fallback for JS-rendered pages (no deps — plain fetch). */

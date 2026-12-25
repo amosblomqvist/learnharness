@@ -474,3 +474,69 @@ describe("DeepSeek standalone search", () => {
 		});
 	}
 });
+
+describe("truncation never splits surrogate pairs", () => {
+	const emojiAt = (n: number) => "a".repeat(n - 1) + "😀tail";
+	const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+	const assertClean = (text: string, cap: number, expected: string) => {
+		assert.ok(!loneSurrogate.test(text), "no lone surrogates");
+		assert.ok(text.length <= cap, `length ${text.length} within cap ${cap}`);
+		assert.equal(text, expected, "cuts before the emoji instead of emitting half of it");
+	};
+
+	it("Tavily snippet at the 500-code-unit boundary", async () => {
+		const provider = tavilyProvider("key", stubFetch({ results: [
+			{ title: "T", url: "https://example.com", content: emojiAt(500) },
+		] }, () => {}));
+		const [hit] = await provider.search("q", 1);
+		assertClean(hit!.snippet, 500, "a".repeat(499));
+	});
+
+	it("Brave snippet at the 500-code-unit boundary", async () => {
+		const provider = braveProvider("key", stubFetch({ web: { results: [
+			{ title: "T", url: "https://example.com", description: emojiAt(500) },
+		] } }, () => {}));
+		const [hit] = await provider.search("q", 1);
+		assertClean(hit!.snippet, 500, "a".repeat(499));
+	});
+
+	it("Exa snippet at the 500-code-unit boundary", async () => {
+		const provider = exaProvider("key", stubFetch({ results: [
+			{ title: "T", url: "https://example.com", text: emojiAt(500) },
+		] }, () => {}));
+		const [hit] = await provider.search("q", 1);
+		assertClean(hit!.snippet, 500, "a".repeat(499));
+	});
+
+	it("Firecrawl/Ollama/DeepSeek shared snippet at the 500-code-unit boundary", async () => {
+		const fc = firecrawlProvider("key", stubFetch({ success: true, data: { web: [
+			{ title: "T", url: "https://example.com", description: emojiAt(500) },
+		] } }, () => {}));
+		const [fcHit] = await fc.search("q", 1);
+		assertClean(fcHit!.snippet, 500, "a".repeat(499));
+
+		const ol = ollamaProvider("key", stubFetch({ results: [
+			{ title: "T", url: "https://example.com", content: emojiAt(500) },
+		] }, () => {}));
+		const [olHit] = await ol.search("q", 1);
+		assertClean(olHit!.snippet, 500, "a".repeat(499));
+
+		const ds = deepseekSearchProvider("key", stubFetch({ results: [
+			{ title: emojiAt(500), url: "https://example.com", snippet: emojiAt(500) },
+		] }, () => {}));
+		const [dsHit] = await ds.search("q", 1);
+		assertClean(dsHit!.title, 500, "a".repeat(499));
+		assertClean(dsHit!.snippet, 500, "a".repeat(499));
+	});
+
+	it("provider error body detail at the 200-code-unit boundary", async () => {
+		const provider = tavilyProvider("key", async () =>
+			new Response(JSON.stringify({ detail: { error: "e".repeat(199) + "😀tail" } }), { status: 401 }),
+		);
+		await assert.rejects(provider.search("q", 1), (error: Error) => {
+			assert.ok(!loneSurrogate.test(error.message), "no lone surrogates");
+			assert.equal(error.message, `Tavily search API 401: ${"e".repeat(199)}`);
+			return true;
+		});
+	});
+});
