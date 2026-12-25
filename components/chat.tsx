@@ -627,12 +627,13 @@ export function Chat({
 				if (selectedProblem) {
 					if (!occurrence || problem.pluginProblem?.protocolVersion !== 2 || problem.pluginProblem.problemId !== selectedProblem.problemId ||
 						!samePluginQuestionOccurrence(occurrence, selectedProblem.occurrence)) return;
+					if (busyRef.current) abortInFlightTurn();
 					void dismissProblem(problem.toolCallId, selectedProblem);
 				} else {
 					if (problem.pluginProblem?.protocolVersion === 2) return;
+					if (busyRef.current) abortInFlightTurn();
 					void dismissProblem(problem.toolCallId);
 				}
-				if (busyRef.current) abortInFlightTurn();
 				return;
 			}
 			// From a pending question the dismiss is silent (A2, 2026-10-03):
@@ -647,13 +648,13 @@ export function Chat({
 				const reading = readingThinkingRef.current.trim() || undefined;
 				clearReadingThinking();
 				void closeSideThreadRef.current(); // its note lands after the skip
+				if (busyRef.current) abortInFlightTurn();
 				const answer = dismissedAnswer(toolQuestionKind(p.tool), question);
 				void dismissQuestion(
 					p.toolCallId,
 					reading ? { ...answer, readingThinking: reading } : answer,
 					p.key,
 				);
-				if (busyRef.current) abortInFlightTurn();
 			}
 		},
 		[abortInFlightTurn, dismissQuestion, dismissProblem, closeAbortAsk, canStartModelWork],
@@ -1024,7 +1025,7 @@ export function Chat({
 			};
 			attempt.deliver();
 			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, settled, preview);
-			return send(input, accepted, undefined, settled, preview);
+			return send(input, accepted, undefined, settled, preview, { opening: openingAccepted !== undefined });
 		});
 	};
 
@@ -1397,9 +1398,12 @@ export function Chat({
 	}, [nextReady, send, submissionRunner, pendingTextInput, composerClipboard]);
 
 
+	const turnSettledSeqRef = useRef(0);
 	const syncFromServer = useCallback(async () => {
+		const settledSeq = turnSettledSeqRef.current;
 		const record = await readRecord().catch(() => undefined);
 		if (!record) return;
+		setTurnInFlight(record.turnInFlight === true && turnSettledSeqRef.current === settledSeq);
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		// The continuation seam (contracts.ts protocol §4): a job result
@@ -1445,6 +1449,7 @@ export function Chat({
 	// continuation check fires the owed next turn, exactly as the poll's
 	// settle branch always did).
 	reattachSettledRef.current = () => {
+		turnSettledSeqRef.current++;
 		setTurnInFlight(false);
 		void syncFromServer();
 	};
@@ -1712,12 +1717,17 @@ export function Chat({
 		prevErrorStatusRef.current = status;
 		if (was === "error" || status !== "error") return;
 		let cancelled = false;
+		const settledSeq = turnSettledSeqRef.current;
 		void (async () => {
 			try {
 				const record = await readRecord({ adoption: "none", isCurrent: () => !cancelled });
-				if (!record) return;
-				if (record.turnInFlight === true) setTurnInFlight(true);
-				else void syncFromServer();
+				if (!record || cancelled) return;
+				if (record.turnInFlight === true) {
+					if (turnSettledSeqRef.current === settledSeq) setTurnInFlight(true);
+				} else {
+					setTurnInFlight(false);
+					void syncFromServer();
+				}
 			} catch {
 				/* transient — the banner stands; the next send's merge-retry heals */
 			}
@@ -1763,11 +1773,18 @@ export function Chat({
 	// old chatId).
 	const fetchDebounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const fetchJobsRef = useRef<() => void>(() => {});
+	const fetchJobsSeqRef = useRef(0);
+	const fetchJobsAbortRef = useRef<AbortController | null>(null);
 	const fetchJobs = useCallback(async () => {
+		const seq = ++fetchJobsSeqRef.current;
+		fetchJobsAbortRef.current?.abort();
+		const controller = new AbortController();
+		fetchJobsAbortRef.current = controller;
 		try {
-			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`);
+			const res = await fetch(`/api/jobs?chatId=${encodeURIComponent(chatId)}`, { signal: controller.signal });
 			if (!res.ok) return;
 			const data = (await res.json()) as { jobs?: DispatchJobStatus[]; turnInFlight?: boolean };
+			if (seq !== fetchJobsSeqRef.current || controller.signal.aborted) return;
 			const list = data.jobs ?? [];
 			for (const j of list) {
 				const prev = jobStatusRef.current.get(j.id);
@@ -1805,6 +1822,8 @@ export function Chat({
 			// logic's idle check needs it.)
 		} catch {
 			/* transient fetch failure — the next jobs-changed announcement re-fetches */
+		} finally {
+			if (fetchJobsAbortRef.current === controller) fetchJobsAbortRef.current = null;
 		}
 	}, [chatId, syncFromServer, adoptAppendOnly]);
 	fetchJobsRef.current = () => void fetchJobs();
@@ -1815,6 +1834,11 @@ export function Chat({
 	useEffect(() => {
 		firstFetchRef.current = jobStatusRef.current.size === 0;
 		void fetchJobs();
+		return () => {
+			fetchJobsSeqRef.current++;
+			fetchJobsAbortRef.current?.abort();
+			fetchJobsAbortRef.current = null;
+		};
 	}, [fetchJobs]); // identity changes exactly on chatId
 	useServerEvent("jobs-changed", (p) => {
 		if (p.chatId != null && p.chatId !== chatId) return; // ours or unattributed
@@ -1859,6 +1883,7 @@ export function Chat({
 	});
 	useServerEvent("turn-settled", (p) => {
 		if (p.chatId !== chatId) return;
+		turnSettledSeqRef.current++;
 		if (localStreamRef.current) {
 			// Our own [DONE] path owns the BUSY settle — but not a no-op (fix B,
 			// 2026-10-02): the event is the record-durable guarantee (endTurn
