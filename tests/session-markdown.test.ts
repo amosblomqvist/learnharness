@@ -163,6 +163,21 @@ describe("messageMarkdown", () => {
 		assert.doesNotMatch(md, /object Object/);
 	});
 
+	it("renders a bound plugin exercise in a direct learner-record call without export indexes", () => {
+		const pose = callMsg("pose", "call", "code_problem", {});
+		const ack = (id: string, statement: string) => result(id, "call", "code_problem", { pluginProblem: {
+			protocolVersion: 1, problemId: "exercise", pluginId: "coding", typeId: "code", label: "Coding practice", contractVersion: 1,
+			input: { statement, mode: "composition", modelSolution: "Example solution", payload: "example" },
+			problemSchema: { type: "string" }, submissionSchema: { type: "string" },
+			requiresSubmissionRefinement: false, requiresProcessing: false,
+		} });
+		const first = ack("one", "First exercise.");
+		const duplicate = ack("two", "Second exercise.");
+		const ctx = { messages: [pose, first, duplicate], calls: new Map(), learnerRecord: true };
+		assert.match(messageMarkdown(first, "one", false, ctx)!, /^### Problem · [^\n]+\n\nFirst exercise\.$/);
+		assert.match(messageMarkdown(duplicate, "two", false, ctx)!, /^### Tool · /, "a repeated ID does not bind a second result");
+	});
+
 	it("other clean tool results: one line; failed calls and markers: nothing", () => {
 		assert.equal(messageMarkdown(result("r1", "j1", "research", { brief: "long" }), "r1"), "### Tool · r1\n\n*research result delivered*");
 		assert.equal(messageMarkdown(result("r2", "j2", "research", {}, true), "r2"), null, "a failed call is retry context");
