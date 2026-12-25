@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute } from "../tool-execute.ts";
 import { getGraph, graphSessionIndex, graphSessionPropositions } from "../../core/graph.ts";
-import type { ChatStore, GraphStore } from "../../core/ports.ts";
+import type { ChatStore, GraphStore, SourceOrganizationStore } from "../../core/ports.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch, type CandidateBatch, type CandidateProposition, type CandidateRequest } from "../../core/proposition-candidates.ts";
 
 /**
@@ -29,6 +29,7 @@ import { createPropositionCandidateSearch, propositionCandidateBatch, type Candi
 export interface GraphToolContext {
 	chatStore: ChatStore;
 	graphStore: GraphStore;
+	sourceOrganizationStore?: SourceOrganizationStore;
 }
 
 const listSessionsInput = Type.Object({});
@@ -41,14 +42,18 @@ const listPropositionsInput = Type.Object({
 });
 
 export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentTool<any>> {
-	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
+	const deps = {
+		chatStore: ctx.chatStore,
+		graphStore: ctx.graphStore,
+		...(ctx.sourceOrganizationStore ? { sourceOrganizationStore: ctx.sourceOrganizationStore } : {}),
+	};
 	return {
 		list_sessions: {
 			name: "list_sessions",
 			label: "list_sessions",
 			description:
 				"List the sessions of the learner's persistent knowledge graph — every chat or imported-notes file that ever contributed a proposition, most recent first. Birth-session clusters group propositions by where each first entered the graph, and session names are those clusters' labels. " +
-				"Each line: the session's name, kind (chat/file), how many propositions were born in it, its dates, and its id — use that id with list_propositions. " +
+				"Each line: the session's name, kind (chat/file), how many propositions were born in it, its dates, its id (use with list_propositions), and its folder path and folder_id when filed. " +
 				"This index gives a compact overview of coverage, not learner understanding.",
 			parameters: listSessionsInput,
 			execute: serverExecute("list_sessions", listSessionsInput, async (): Promise<string> => {
@@ -56,7 +61,8 @@ export function proberGraphTools(ctx: GraphToolContext): Record<string, AgentToo
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
 				const lines = sessions.map((s, i) =>
 					`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}, ` +
-					`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}`,
+					`born ${s.createdAt ?? "unknown date"}${s.updatedAt ? `, last active ${s.updatedAt}` : ""}) — id: ${s.id}` +
+					(s.folderPath ? ` — folder: ${s.folderPath} (folder_id: ${s.folderId})` : ""),
 				);
 				return `${sessions.length} session(s) in the knowledge graph, most recent first:\n${lines.join("\n")}`;
 			}),
@@ -119,7 +125,11 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 	initialCandidates: AuditorCandidateBatch;
 	tools: Record<string, AgentTool<any>>;
 } {
-	const deps = { chatStore: ctx.chatStore, graphStore: ctx.graphStore };
+	const deps = {
+		chatStore: ctx.chatStore,
+		graphStore: ctx.graphStore,
+		...(ctx.sourceOrganizationStore ? { sourceOrganizationStore: ctx.sourceOrganizationStore } : {}),
+	};
 	const findInput = Type.Object({
 		propositions: Type.Array(Type.Object({
 			id: Type.String({ minLength: 1, description: "An id from the proposed findings. Its name, statement and aliases are searched automatically." }),
@@ -182,7 +192,10 @@ export function prepareAuditorReview(ctx: GraphToolContext, propositions: readon
 			execute: serverExecute("list_sessions", Type.Object({}), async (): Promise<string> => {
 				const sessions = graphSessionIndex(deps);
 				if (sessions.length === 0) return "The knowledge graph is empty — no session has contributed propositions yet.";
-				const lines = sessions.map((s, i) => `${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}`);
+				const lines = sessions.map((s, i) =>
+					`${i + 1}. ${s.name} (${s.kind}, ${s.propositions} proposition${s.propositions === 1 ? "" : "s"}) — id: ${s.id}` +
+					(s.folderPath ? ` — folder: ${s.folderPath} (folder_id: ${s.folderId})` : ""),
+				);
 				return `${sessions.length} session(s):\n${lines.join("\n")}`;
 			}),
 		},

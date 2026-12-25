@@ -117,9 +117,18 @@ function getChat(id: string): StoredChatRecord | null {
 export async function* readSavedChatsForEvidence(
 	maxFileBytes: number,
 	signal: AbortSignal,
-	options?: { sessionId?: string; ordered?: boolean },
+	options?: {
+		sessionId?: string;
+		includeIds?: ReadonlySet<string>;
+		prioritizeIds?: ReadonlySet<string>;
+		ordered?: boolean;
+	},
 ): AsyncGenerator<ChatRecord | null> {
 	signal.throwIfAborted();
+	if (options?.includeIds) {
+		if (options.includeIds.size === 0) return;
+		if (options.sessionId !== undefined && !options.includeIds.has(options.sessionId)) return;
+	}
 	let directory: fs.Dir;
 	try {
 		const info = await fs.promises.lstat(/* turbopackIgnore: true */ PATHS.chats);
@@ -134,13 +143,24 @@ export async function* readSavedChatsForEvidence(
 			signal.throwIfAborted();
 			if (!entry.name.endsWith(".json")) continue;
 			const id = entry.name.slice(0, -5);
-			if (options?.sessionId === undefined || id === options.sessionId) yield { id, isFile: entry.isFile() };
+			if (options?.sessionId !== undefined && id !== options.sessionId) continue;
+			if (options?.includeIds !== undefined && !options.includeIds.has(id)) continue;
+			yield { id, isFile: entry.isFile() };
 		}
 	}
 	// Grep exposes source order and can stop at its hit cap. Sort IDs before
 	// reading bodies, so first matches don't depend on directory enumeration.
-	const entries = options?.ordered
-		? (await Array.fromAsync(candidates())).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+	const prioritize = options?.prioritizeIds;
+	const compareCandidates = (a: { id: string }, b: { id: string }): number => {
+		if (prioritize) {
+			const ap = prioritize.has(a.id) ? 0 : 1;
+			const bp = prioritize.has(b.id) ? 0 : 1;
+			if (ap !== bp) return ap - bp;
+		}
+		return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+	};
+	const entries = options?.ordered || prioritize
+		? (await Array.fromAsync(candidates())).sort(compareCandidates)
 		: candidates();
 	for await (const { id, isFile } of entries) {
 		signal.throwIfAborted();

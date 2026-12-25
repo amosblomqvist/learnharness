@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { applyOrganizationAction, canMoveFolder, chainSourceDirectory, emptySourceOrganization, folderIsEmpty, parseOrganizationAction, parseSourceOrganization, placeImportedSource } from "../src/core/source-organization.ts";
+import {
+	applyOrganizationAction,
+	canMoveFolder,
+	chainSourceDirectory,
+	emptySourceOrganization,
+	folderIsEmpty,
+	folderPathOf,
+	matchesFolderFilter,
+	parseOrganizationAction,
+	parseSourceOrganization,
+	placeImportedSource,
+	readSourceOrganizationSafe,
+	rootFolderIdOf,
+	sourceFolderOf,
+	type SourceOrganization,
+} from "../src/core/source-organization.ts";
 import { sourceFileLabel } from "../src/core/source-label.ts";
 
 let sequence = 0;
@@ -94,4 +109,106 @@ it("action validation rejects invalid shapes, but trims nonempty names like sess
 
 it("corrupt/newer organization refuses instead of silently resetting or allowing cycles", () => {
 	for (const raw of [{ version: 2, folders: [], placements: {} }, { version: 1, folders: [{ id: "a", name: "A", parentId: "a", createdAt: "x" }], placements: {} }, { version: 1, folders: [], placements: { s: { folderId: "gone" } } }]) assert.throws(() => parseSourceOrganization(raw), /invalid or newer/);
+});
+it("rootFolderIdOf and folderPathOf resolve ancestor chains and guard against cycles and missing parents", () => {
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "root", name: "Biology", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "sub", name: "Week 1", parentId: "root", createdAt: "2026-10-02T00:00:00Z" },
+			{ id: "cycA", name: "CycA", parentId: "cycB", createdAt: "2026-10-03T00:00:00Z" },
+			{ id: "cycB", name: "CycB", parentId: "cycA", createdAt: "2026-10-04T00:00:00Z" },
+			{ id: "dangling", name: "Dangling", parentId: "missing", createdAt: "2026-10-05T00:00:00Z" },
+		],
+		placements: {
+			inRoot: { folderId: "root" },
+			inSub: { folderId: "sub" },
+			unfiled: { folderId: null },
+			inCycle: { folderId: "cycA" },
+			inDangling: { folderId: "dangling" },
+		},
+	};
+	assert.equal(rootFolderIdOf(org, "inRoot"), "root");
+	assert.equal(rootFolderIdOf(org, "inSub"), "root");
+	assert.equal(rootFolderIdOf(org, "unfiled"), null);
+	assert.equal(rootFolderIdOf(org, "absent"), null);
+	assert.equal(rootFolderIdOf(org, "inCycle"), null);
+	assert.equal(rootFolderIdOf(org, "inDangling"), null);
+
+	assert.equal(folderPathOf(org, "inRoot"), "Biology");
+	assert.equal(folderPathOf(org, "inSub"), "Biology/Week 1");
+	assert.equal(folderPathOf(org, "unfiled"), null);
+	assert.equal(folderPathOf(org, "absent"), null);
+	assert.equal(folderPathOf(org, "inCycle"), null);
+	assert.equal(folderPathOf(org, "inDangling"), null);
+});
+
+it("readSourceOrganizationSafe warns and falls back to empty organization on read error", () => {
+	const okState = placeImportedSource(emptySourceOrganization(), "s1", "Bio/a.md", fresh);
+	assert.deepEqual(readSourceOrganizationSafe({ read: () => okState }), okState);
+	const warns: unknown[][] = [];
+	const origWarn = console.warn;
+	console.warn = (...args: unknown[]) => { warns.push(args); };
+	try {
+		const fallback = readSourceOrganizationSafe({ read: () => { throw new Error("corrupt"); } });
+		assert.deepEqual(fallback, emptySourceOrganization());
+		assert.equal(warns.length, 1);
+	} finally {
+		console.warn = origWarn;
+	}
+});
+
+it("sourceFolderOf and matchesFolderFilter enforce exact folder_id and NFC case-insensitive segment-boundary path prefixes", () => {
+	const org: SourceOrganization = {
+		version: 1,
+		folders: [
+			{ id: "f_bio", name: "Biophysics", parentId: null, createdAt: "2026-10-01T00:00:00Z" },
+			{ id: "f_aco", name: "Acoustics", parentId: "f_bio", createdAt: "2026-10-02T00:00:00Z" },
+			{ id: "f_bio2", name: "Biophysics II", parentId: null, createdAt: "2026-10-03T00:00:00Z" },
+			{ id: "f_biol", name: "Biology", parentId: null, createdAt: "2026-10-04T00:00:00Z" },
+			{ id: "f_cafe", name: "Caf\u00e9", parentId: null, createdAt: "2026-10-05T00:00:00Z" },
+			{ id: "f_notes", name: "Notes", parentId: "f_cafe", createdAt: "2026-10-06T00:00:00Z" },
+			{ id: "f_cyc", name: "Loop", parentId: "f_cyc", createdAt: "2026-10-07T00:00:00Z" },
+		],
+		placements: {
+			sBio: { folderId: "f_bio" },
+			sAco: { folderId: "f_aco" },
+			sBio2: { folderId: "f_bio2" },
+			sBiol: { folderId: "f_biol" },
+			sCafe: { folderId: "f_notes" },
+			sUnfiled: { folderId: null },
+			sDangling: { folderId: "f_missing" },
+			sCycle: { folderId: "f_cyc" },
+		},
+	};
+	assert.deepEqual(sourceFolderOf(org, "sBio"), { folderId: "f_bio", folderPath: "Biophysics" });
+	assert.deepEqual(sourceFolderOf(org, "sAco"), { folderId: "f_aco", folderPath: "Biophysics/Acoustics" });
+	assert.deepEqual(sourceFolderOf(org, "sUnfiled"), { folderId: null, folderPath: null });
+	assert.deepEqual(sourceFolderOf(org, "sDangling"), { folderId: null, folderPath: null });
+	assert.deepEqual(sourceFolderOf(org, "sCycle"), { folderId: null, folderPath: null });
+
+	const match = (id: string, filter: string) => {
+		const { folderId, folderPath } = sourceFolderOf(org, id);
+		return matchesFolderFilter(folderId, folderPath, filter);
+	};
+	// Exact folder_id match
+	assert.equal(match("sAco", "f_aco"), true);
+	assert.equal(match("sBio", "f_aco"), false);
+	assert.equal(match("sBio", "f_bio"), true);
+	assert.equal(match("sAco", "f_bio"), false);
+	// Prefix match with segment boundaries
+	assert.equal(match("sBio", "Biophysics"), true);
+	assert.equal(match("sAco", "Biophysics"), true);
+	assert.equal(match("sAco", "BIOPHYSICS/"), true);
+	assert.equal(match("sAco", "biophysics/acoustics"), true);
+	assert.equal(match("sBio2", "Biophysics"), false);
+	assert.equal(match("sBiol", "Bio"), false);
+	assert.equal(match("sBio", "Bio"), false);
+	// NFC + case-insensitive
+	assert.equal(match("sCafe", "cafe\u0301"), true);
+	assert.equal(match("sCafe", "CAFE\u0301/notes"), true);
+	// Unfiled / blank / slash-only filters never match
+	assert.equal(match("sUnfiled", "Biophysics"), false);
+	assert.equal(match("sBio", "   "), false);
+	assert.equal(match("sBio", "///"), false);
 });
