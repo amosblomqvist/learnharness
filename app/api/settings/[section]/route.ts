@@ -34,6 +34,7 @@ import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type Cha
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
+	appleSpeechSupports,
 	clampChatLevel,
 	clampModelsLevels,
 	clearCustomSttKey,
@@ -100,6 +101,14 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 				return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
 			}
 			appearance.theme = "default";
+		}
+	}
+	// Apple Speech's languages are per Mac: a newly chosen one must be one
+	// this Mac's recognizer offers. An unchanged one is left alone.
+	if (section === "dictation") {
+		const appleLocale = (parsed.settings as DictationSettings).appleLocale;
+		if (appleLocale && appleLocale !== record.dictation?.appleLocale && !(await appleSpeechSupports(appleLocale))) {
+			return Response.json({ error: "Apple Speech doesn't support that language on this Mac" }, { status: 400 });
 		}
 	}
 	if (section === "agent") {

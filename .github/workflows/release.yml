@@ -134,6 +134,9 @@ jobs:
       # Check the fresh trace before any static copying/curation.
       - run: node scripts/smoke-provider-runtime.mjs
       - run: node scripts/build-server.mjs
+        env:
+          # The mac app must ship Apple's speech helper (needs the Xcode 26+ selected above).
+          LH_REQUIRE_APPLE_SPEECH: "1"
       - run: node scripts/smoke-server.mjs --electron
       - name: Validate macOS release secrets
         if: github.event_name == 'push' && runner.os == 'macOS'

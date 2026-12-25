@@ -135,6 +135,10 @@ mac:
   # reads this string; macOS asks regardless of Electron's own handlers.
   extendInfo:
     NSMicrophoneUsageDescription: "LearnHarness uses the microphone only for speech-to-text input into your sessions."
+    # The Apple Speech dictation engine (bin/apple-speech) ran without a
+    # speech prompt in testing; the string is here in case macOS asks,
+    # since a missing one aborts the process.
+    NSSpeechRecognitionUsageDescription: "LearnHarness converts your dictation to text on this computer with Apple Speech."
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   # Signing + notarization (flipped 2026-10-08): identity auto-detects the

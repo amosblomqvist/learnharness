@@ -1,5 +1,5 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
+	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isAppleLocaleId, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -8,6 +8,7 @@ import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
+import { transcribeApple } from "./local-stt/apple-http.ts";
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
@@ -22,18 +23,20 @@ function recordingConfig(request: Request): Config | undefined {
 	if (!header || header.length > HEADER_LIMIT) return;
 	try {
 		const raw = JSON.parse(decodeURIComponent(header)) as Record<string, unknown>;
-		const { engine, language, customBaseUrl, customModel, groqModel } = raw;
+		const { engine, language, customBaseUrl, customModel, groqModel, appleLocale } = raw;
 		if (!isDictationEngineId(engine) || !isDictationLanguage(language) || !isGroqDictationModel(groqModel)) return;
 		if (typeof customBaseUrl !== "string" || customBaseUrl.length > 2048 || normalizeBaseUrl(customBaseUrl) !== customBaseUrl) return;
 		if (typeof customModel !== "string" || customModel.length > 256 || customModel.trim() !== customModel) return;
-		return { engine, language, customBaseUrl, customModel, groqModel };
+		if (appleLocale !== "" && !isAppleLocaleId(appleLocale)) return;
+		return { engine, language, customBaseUrl, customModel, groqModel, appleLocale };
 	} catch { return; }
 }
 
 function stillCurrent(config: Config): boolean {
 	const current = resolveSettings(readSettings()).dictation;
 	return config.engine === current.engine
-		&& (config.engine === "parakeet" || config.language === current.language)
+		&& (config.engine === "parakeet" || config.engine === "apple" || config.language === current.language)
+		&& (config.engine !== "apple" || config.appleLocale === current.appleLocale)
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
 		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
 }
@@ -129,7 +132,11 @@ function wav(pcm: Uint8Array<ArrayBuffer>): Blob {
 
 /** POST handler shared by the dynamic batch routes. Dependency injection is
  * limited to the transport and on-device inference for offline tests. */
-export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
+export async function batchTranscriptionPost(request: Request, engine: string, deps: {
+	fetchFn: typeof fetch;
+	local: typeof transcribeParakeet;
+	apple: typeof transcribeApple;
+} = { fetchFn: fetch, local: transcribeParakeet, apple: transcribeApple }): Promise<Response> {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
@@ -154,8 +161,8 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
-		if (engine === "parakeet") {
-			const text = await deps.local(pcm, signal);
+		if (engine === "parakeet" || engine === "apple") {
+			const text = engine === "parakeet" ? await deps.local(pcm, signal) : await deps.apple(pcm, config.appleLocale, signal);
 			signal.throwIfAborted();
 			return response({ text });
 		}

@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
 import { setDictationActive } from "../components/dictation-state.ts";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
-import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
+import { AUTH_KEYS, DICTATION_LANGUAGES, selectedDictationEngine, type AppleSpeechStatus, type DictationEngineId, type AuthKeyStatus, type ModelCatalogEntry, type UserSettings } from "../src/core/index.ts";
 import { ModelMenuList } from "../components/settings/model-menu.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 let interactionController: InteractionLayersController | undefined;
@@ -50,6 +50,8 @@ async function fixture(failRead = false) {
 		keys: [] as AuthKeyStatus[],
 		selectedOverride: undefined as DictationEngineId | null | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
+		apple: { available: false } as AppleSpeechStatus,
+		appleModelCalls: [] as string[],
 	};
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [name, value] of Object.entries({
@@ -61,6 +63,12 @@ async function fixture(failRead = false) {
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
+			if (url === "/api/stt/apple") return Response.json(state.apple);
+			if (url === "/api/stt/apple/model") {
+				state.appleModelCalls.push(init?.method ?? "GET");
+				if (state.apple.available && state.apple.state === "missing" && init?.method === "POST") state.apple = { ...state.apple, state: "downloading", fraction: 0.25 };
+				return Response.json(state.apple);
+			}
 			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
 			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
@@ -318,6 +326,63 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	assert.equal(select.disabled, true);
 	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
 	assert.equal(download.disabled, true);
+});
+
+const APPLE_LOCALES = [
+	{ id: "de_DE", label: "German (Germany)", installed: false },
+	{ id: "en_US", label: "English (United States)", installed: true },
+];
+
+test("Apple Speech is offered after Parakeet only where the server can run it", async () => {
+	const f = await fixture();
+	f.state.apple = { available: true, state: "ready", locale: "en_US", label: "English (United States)", locales: APPLE_LOCALES };
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	assert.deepEqual([...byTest("dictation-engine-menu").querySelectorAll("button")].map(option => option.dataset.testid),
+		["deepgram", "parakeet", "apple", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+	assert.match(byTest("dictation-engine-apple").textContent!, /Apple Speech \(on-device\)/);
+});
+
+test("choosing Apple Speech shows its model and language; a new language saves appleLocale and asks macOS for its model", async () => {
+	const f = await fixture();
+	f.state.apple = { available: true, state: "ready", locale: "en_US", label: "English (United States)", locales: APPLE_LOCALES };
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-apple"));
+	assert.equal(f.state.record.dictation?.engine, "apple");
+	assert.match(byTest("row-apple-speech").textContent!, /Ready · English \(United States\)/);
+	assert.match(trigger().textContent!, /English \(United States\)/);
+	assert.equal(byTest("key-deepgram_api_key"), null);
+	await click(trigger());
+	assert.match(byTest("dictation-language-de_DE").textContent!, /German \(Germany\)\s*Download/);
+	f.state.apple = { ...f.state.apple, state: "missing", locale: "de_DE", label: "German (Germany)" };
+	await click(byTest("dictation-language-de_DE"));
+	assert.equal(menu(), null);
+	assert.equal(f.state.record.dictation?.appleLocale, "de_DE");
+	assert.equal(f.state.record.dictation?.language, "en", "the Deepgram language is untouched");
+	assert.deepEqual(f.state.appleModelCalls, ["POST"]);
+	const row = byTest("row-apple-speech");
+	assert.match(row.textContent!, /Downloading German \(Germany\) · 25%/);
+	const cancel = [...row.querySelectorAll("button")].find(button => button.textContent === "Cancel")!;
+	await act(async () => { setDictationActive(true); });
+	assert.equal(cancel.disabled, true);
+	assert.equal(trigger().disabled, true);
+	await act(async () => { setDictationActive(false); });
+	await click(cancel);
+	assert.deepEqual(f.state.appleModelCalls, ["POST", "DELETE"]);
+});
+
+test("a saved Apple Speech choice on a server that can't run it stays selected and says so", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "apple", language: "en" };
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	assert.match(byTest("dictation-engine").textContent!, /Apple Speech/);
+	assert.match(byTest("row-apple-speech").textContent!, /Not available on this computer/);
+	assert.equal(byTest("row-dictation-language"), null);
 });
 
 test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {
