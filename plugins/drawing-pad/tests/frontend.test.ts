@@ -102,7 +102,8 @@ it("Draw declares the approved session shortcut and keyboard invocation toggles 
     const hand = f.actions.get("hand")!;
     assert.deepEqual(hand.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" });
     for (const [id, defaultBinding] of [["zoom-out", "-"], ["zoom-in", "="], ["zoom-reset", "0"]])
-      assert.deepEqual(f.actions.get(id!)!.shortcut, { scope: { views: ["drawing-pad"] }, defaultBinding }, "one-key shortcuts stay inside the pad");
+      assert.deepEqual(f.actions.get(id!)!.shortcut, { scope: { views: ["drawing-pad"] }, defaultBinding, repeat: id !== "zoom-reset" },
+        "one-key shortcuts stay inside the pad; the step keys repeat while held");
     const context = { placement: "keyboard", surface: "session", sessionId: "a", kind: "teaching", surfaceTarget: {},
       view: { messages: [], input: { type: "unavailable" } } } as unknown as PluginActionContext;
     const disabled = undo.disabled as (context: PluginActionContext) => boolean;

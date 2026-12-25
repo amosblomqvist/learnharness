@@ -16,13 +16,10 @@ export interface MountedSheet {
   undo(): void;
   togglePenEraser(): void;
   selectHand(): void;
-  /** `byKey` keeps stepping for as long as the pressed key stays down. */
-  zoomOut(byKey?: boolean): void;
-  zoomIn(byKey?: boolean): void;
+  zoomOut(): void;
+  zoomIn(): void;
   resetZoom(): void;
 }
-/** A held zoom key steps again after the first delay, then this often. */
-const HOLD_DELAY_MS = 400, HOLD_STEP_MS = 100;
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
   input: PluginSessionViewInput, signal: AbortSignal, toggleQuestion: () => Promise<void>): MountedSheet {
   const root = document.createElement("div"); root.className = "drawing-pad-root";
@@ -125,25 +122,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
   const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
   const resetZoom = zoomFromMiddle(() => 1);
-  // A shortcut runs once per press, as the app drops key repeats, so a held key
-  // is repeated here. No repeat for Cmd chords: macOS may never report their release.
-  let pressed: string | undefined, holdTimer: ReturnType<typeof setTimeout> | undefined;
-  const stopHold = () => { clearTimeout(holdTimer); holdTimer = undefined; };
-  const releaseHold = () => { pressed = undefined; stopHold(); };
-  const hold = (step: () => void, delay = HOLD_DELAY_MS) => {
-    stopHold();
-    if (pressed) holdTimer = setTimeout(() => {
-      if (!canUseEditingShortcuts()) return;
-      step(); hold(step, HOLD_STEP_MS);
-    }, delay);
-  };
-  const stepByShortcut = (step: () => void) => (byKey?: boolean) => { step(); if (byKey) hold(step); };
-  root.addEventListener("keydown", event => {
-    if (!event.repeat) { stopHold(); pressed = event.metaKey ? undefined : event.code; }
-  }, { signal });
-  const keyUp = (event: KeyboardEvent) => { if (event.code === pressed) releaseHold(); };
-  window.addEventListener("keyup", keyUp, { signal, capture: true });
-  window.addEventListener("blur", releaseHold, { signal });
   const outButton = toolButton("Zoom out", zoomOut, MINUS, zoomControls);
   const levelButton = toolButton("100%", resetZoom, undefined, zoomControls, "Reset zoom to 100%");
   const inButton = toolButton("Zoom in", zoomIn, PLUS, zoomControls);
@@ -436,8 +414,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const dispose = () => {
     if (disposed) return;
     disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
-    unsubscribe(); resize.disconnect(); visibility.disconnect(); releaseHold();
-    window.removeEventListener("keyup", keyUp, { capture: true }); window.removeEventListener("blur", releaseHold);
+    unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     question.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
@@ -445,5 +422,5 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   signal.addEventListener("abort", dispose, { once: true });
   render(); prepare();
   return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
-    zoomOut: stepByShortcut(zoomOut), zoomIn: stepByShortcut(zoomIn), resetZoom };
+    zoomOut, zoomIn, resetZoom };
 }

@@ -67,9 +67,9 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   scrolling is needed to leave.
 - **− 100% +** at the bottom right steps through 50, 67, 75, 80, 90, 100, 110, 125,
   150, 175 and 200% around the middle of the view. The percentage resets to 100%.
-- **-** and **=** step out and in and keep stepping while held, and **0** returns to
-  100%, while you are working in the pad. A rebound Cmd combination steps once per
-  press. Cmd/Ctrl+0, + and - remain the app's own zoom.
+- **-** and **=** step out and in and keep stepping while held, at the keyboard's
+  repeat rate, and **0** returns to 100%, while you are working in the pad. A rebound
+  key repeats too. Cmd/Ctrl+0, + and - remain the app's own zoom.
 - Zooming is ignored during a stroke or pan. Strokes keep their width in drawing
   coordinates, so they look thicker zoomed in, and export ignores zoom. The 200% cap
   keeps ink written while zoomed in large enough to stay readable in the exported image.
@@ -152,8 +152,9 @@ The Hand shortcut selects Hand just like its toolbar button; pressing it again
 keeps Hand selected. Cmd/Ctrl+Shift+E returns from Hand to Pen. Native Cmd+H (Hide)
 and Cmd+E are not overridden.
 The host blocks shortcuts behind dialogs, menus, or foreign-plugin surfaces and
-ignores held-key repeats/IME input, so the pad repeats a held zoom key itself. There
-is no separate hard-coded Undo listener.
+ignores IME input. A held key runs its action once, except zoom out and zoom in, which
+repeat; an app without repeating plugin shortcuts runs them once per press. There is
+no separate hard-coded Undo listener.
 
 ## Settings
 

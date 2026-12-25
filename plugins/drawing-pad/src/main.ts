@@ -184,9 +184,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
   ] as const).map(([id, name, defaultBinding, method]) => ({
     id, name,
-    shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding },
+    // Holding a step key keeps stepping.
+    shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding, repeat: method !== "resetZoom" },
     disabled: context => !editingPad(context),
-    run(context) { editingPad(context)?.[method](context.placement === "keyboard"); },
+    run(context) { editingPad(context)?.[method](); },
   }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
     { key: "darkInkColor", label: "Dark mode ink color" },

@@ -1414,25 +1414,27 @@ try {
   await run(() => document.activeElement?.blur()); await zoomKeys([["=", "100%"]]);
   group("-, = and 0 zoom a floating or pinned pad that has focus, and never while typing or from the page");
 
-  const untilZoom = level => page.waitForFunction(level => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent === level, {}, level);
-  const pause = () => new Promise(resolve => setTimeout(resolve, 800));
-  const stays = async (level, message) => { await pause(); assert.equal(await zoomLevel(), level, message); };
+  // A second keyboard.down of a pressed key is a repeat, as a held key sends.
+  const press = async (key, level, message) => {
+    await page.keyboard.down(key); await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await zoomLevel(), level, message ?? `a press of ${key}`);
+  };
   await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
-  await page.keyboard.press("="); await stays("110%", "a tap steps once");
-  await page.keyboard.press("0");
-  await page.keyboard.down("="); assert.equal(await zoomLevel(), "110%", "a held key steps at once");
-  await page.keyboard.down("="); assert.equal(await zoomLevel(), "110%", "the system's own repeats add nothing");
-  await untilZoom("200%"); await page.keyboard.up("=");
-  await page.keyboard.down("-"); await untilZoom("150%"); await page.keyboard.up("-");
-  await stays(await zoomLevel(), "releasing the key stops the zoom");
-  for (const [name, interrupt] of [["another key", () => page.keyboard.press("Shift")], ["leaving the window", () => run(() => window.dispatchEvent(new Event("blur")))]]) {
-    await page.keyboard.press("0"); await page.keyboard.down("="); await interrupt();
-    await stays("110%", `${name} stops the zoom`); await page.keyboard.up("=");
+  await press("=", "110%"); await press("=", "125%", "a repeat steps again"); await press("=", "150%");
+  await page.keyboard.up("="); await press("-", "125%"); await press("-", "110%", "zoom out repeats too");
+  await page.keyboard.up("-");
+  for (const [name, interrupt] of [["a modifier", () => page.keyboard.press("Shift")], ["leaving the window", () => run(() => window.dispatchEvent(new Event("blur")))]]) {
+    await page.keyboard.press("0"); await press("=", "110%"); await interrupt();
+    await press("=", "110%", `${name} stops the repeats`); await page.keyboard.up("=");
   }
   await call("rebind", "zoom-in", "]"); await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
-  await page.keyboard.down("]"); await untilZoom("150%"); await page.keyboard.up("]");
+  await press("]", "110%"); await press("]", "125%", "a rebound key repeats"); await page.keyboard.up("]");
+  await call("rebind", "zoom-in", "mod+shift+k"); await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
+  await page.keyboard.down("Meta"); await page.keyboard.down("Shift");
+  await press("k", "110%"); await press("k", "125%", "a Cmd combination repeats");
+  await page.keyboard.up("k"); await page.keyboard.up("Shift"); await page.keyboard.up("Meta");
   await call("resetBindings");
-  group("holding a zoom key, rebound or not, keeps stepping until it is released or interrupted");
+  group("holding a zoom step key, rebound or not, keeps stepping until it is released or interrupted");
 
   await run(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
