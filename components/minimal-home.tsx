@@ -22,7 +22,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
-import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
+import { NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { Hint } from "@/components/ui/hint";
 import type { ChatSummary, GraphCostSummary, GraphSnapshot } from "@/src/core";
 
@@ -155,7 +155,7 @@ export function MinimalHome({
 			    canvas things and stay gone; Import ALWAYS renders (the
 			    entry law). */}
 			<div data-graph-right-chrome="" className="lh-no-drag lh-wco-floating absolute top-2 z-10 flex flex-col items-end gap-2">
-				<div className="flex min-w-0 items-start gap-2">
+				<div className="relative z-20 flex min-w-0 items-start gap-2">
 					<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 						<Hint label="Every reasoning chain" side="bottom">
 							<button
@@ -171,6 +171,7 @@ export function MinimalHome({
 					</div>
 					<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
 				</div>
+				<NotesImportFiles files={notesImport.files} importing={importing} onCancel={notesImport.onCancelFile} onDismiss={notesImport.onDismissFiles} />
 				<NotesImportErrors errors={notesImport.errors} />
 				<NotesImportNotices notices={notesImport.notices} />
 				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}

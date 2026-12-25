@@ -8,7 +8,7 @@ import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { IMPORT_EXTENSIONS } from "../lib/notes-import-limits.ts";
-import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
+import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true });
@@ -74,7 +74,7 @@ for (const outcome of ["completed", "failed", "partial", "aborted", "busy"] as c
 	globalThis.fetch = async () => Response.json({ results: [result] });
 	await mount(); await submit([file]);
 	assert.equal(current.importing, false); assert.equal(starts, 1); assert.equal(finishes, 1);
-	assert.deepEqual(Object.keys(current).sort(), ["errors", "importing", "notices", "onImportFiles"]);
+	assert.deepEqual(Object.keys(current).sort(), ["errors", "files", "importing", "notices", "onCancelFile", "onDismissFiles", "onImportFiles"]);
 	const html = host!.innerHTML;
 	assert.doesNotMatch(html, /<button|<section|<ul|border|bg-card|rounded|shadow|Retry|Dismiss|Import complete/);
 	if (outcome === "completed") { assert.equal(html, ""); assert.deepEqual(current.errors, []); }
@@ -190,4 +190,35 @@ it("alerts/notices stay plain and escaped", () => {
 	assert.equal((html.match(/role="alert"/g) ?? []).length, 2); assert.doesNotMatch(html, /<section|<button|border|bg-/);
 	const notices = renderToStaticMarkup(<NotesImportNotices notices={["a.pdf: Scanned pages may have errors."]} />);
 	assert.match(notices, /role="status"/); assert.match(notices, /text-muted-foreground/); assert.doesNotMatch(notices, /text-red/);
+});
+
+it("file rows show ordered states, cancel waiting files, and close when idle", async () => {
+	const files = [
+		{ id: 2, path: "Folder/<script>.md", state: "waiting" },
+		{ id: 3, path: "running.md", state: "running" },
+		{ id: 4, path: "done.md", state: "done" },
+		{ id: 5, path: "failed.md", state: "failed" },
+		{ id: 6, path: "cancelled.md", state: "cancelled" },
+	] as const;
+	const cancelled: number[] = [];
+	let dismissed = 0;
+	const props = { files, onCancel: (id: number) => cancelled.push(id), onDismiss: () => { dismissed++; } };
+	assert.equal(renderToStaticMarkup(<NotesImportFiles {...props} files={[]} importing={false} />), "");
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	await act(async () => { root!.render(<NotesImportFiles {...props} importing />); });
+	assert.match(host.textContent ?? "", /2 of 4 finished/);
+	assert.match(host.innerHTML, /&lt;script&gt;\.md/);
+	assert.equal(host.querySelector("script"), null);
+	assert.deepEqual(Array.from(host.querySelectorAll("li")).map((row) => row.textContent), [
+		"Folder/<script>.mdWaiting", "running.mdRunning", "done.mdDone", "failed.mdFailed", "cancelled.mdCancelled",
+	]);
+	const buttons = host.querySelectorAll<HTMLButtonElement>("button");
+	assert.deepEqual(Array.from(buttons).map((button) => button.getAttribute("aria-label")), ["Cancel Folder/<script>.md"]);
+	await act(async () => { buttons[0]!.click(); });
+	assert.deepEqual(cancelled, [2]);
+	await act(async () => { root!.render(<NotesImportFiles {...props} files={files.slice(2)} importing={false} />); });
+	const close = host.querySelector<HTMLButtonElement>("button")!;
+	assert.equal(close.getAttribute("aria-label"), "Close import list");
+	await act(async () => { close.click(); });
+	assert.equal(dismissed, 1);
 });
