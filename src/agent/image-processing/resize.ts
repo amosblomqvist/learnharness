@@ -60,6 +60,10 @@ export async function resizeImage(inputBytes: Uint8Array, mimeType: string, opti
 
 export function formatDimensionNote(result: ResizedImage): string | undefined {
 	if (!result.wasResized) return undefined;
-	const scale = result.originalWidth / result.width;
-	return `[Image: original ${result.originalWidth}x${result.originalHeight}, displayed at ${result.width}x${result.height}. Multiply coordinates by ${scale.toFixed(2)} to map to original image.]`;
+	const scaleX = result.originalWidth / result.width;
+	const scaleY = result.originalHeight / result.height;
+	const mapping = scaleX === scaleY
+		? `Multiply coordinates by ${scaleX.toFixed(2)}`
+		: `Multiply x coordinates by ${scaleX.toFixed(2)} and y coordinates by ${scaleY.toFixed(2)}`;
+	return `[Image: original ${result.originalWidth}x${result.originalHeight}, displayed at ${result.width}x${result.height}. ${mapping} to map to original image.]`;
 }
