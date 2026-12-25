@@ -221,7 +221,8 @@ function firstPositive(row: Record<string, unknown>, keys: readonly string[]): n
 }
 
 // Field names seen in the wild for each limit (first present wins).
-const CONTEXT_KEYS = ["max_input_tokens", "context_length", "context_window", "max_context", "n_ctx", "max_seq_len", "max_position_embeddings"] as const;
+// `max_model_len` is what vLLM and oMLX publish on /v1/models.
+const CONTEXT_KEYS = ["max_input_tokens", "max_model_len", "context_length", "context_window", "max_context", "n_ctx", "max_seq_len", "max_position_embeddings"] as const;
 const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 // llama.cpp's llama-server nests the runtime context (per slot) under `meta`.
 // Its sibling `n_ctx_train` is the model's training maximum, not what the

@@ -337,6 +337,7 @@ describe("discoverModels", () => {
 				data: [
 					{ id: "big", max_input_tokens: 196608, max_output_tokens: 393216 },
 					{ id: "ctx", context_length: 32768 },
+					{ id: "omlx", object: "model", owned_by: "omlx", max_model_len: 1048576 },
 					{ id: "plain" },
 				],
 			},
@@ -348,6 +349,7 @@ describe("discoverModels", () => {
 		assert.equal(byId["big"]!.maxTokens, 393216);
 		assert.equal(byId["ctx"]!.context, 32768);
 		assert.equal(byId["ctx"]!.maxTokens, undefined);
+		assert.equal(byId["omlx"]!.context, 1048576, "vLLM/oMLX publish max_model_len");
 		assert.equal(byId["plain"]!.context, undefined);
 	});
 	it("reads nested token limits as independent fallbacks", async () => {
