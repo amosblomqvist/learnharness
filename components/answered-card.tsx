@@ -31,7 +31,12 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 	return null;
 }
 
-type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
+type AnsweredCardProps = {
+	stateKey?: string;
+	answer: QuestionAnswerData; input?: unknown;
+	toolCallId?: string;
+	toolName?: string;
+};
 
 export function AnsweredCard(props: AnsweredCardProps) {
 	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
@@ -47,7 +52,7 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * client — the card keeps the learner's answer visible and tucks the
  * committed answer (including its reasoning) behind Answer, with no verdict.
  */
-function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
+function AnsweredQuestion({ answer: savedAnswer, input, stateKey, toolCallId }: AnsweredCardProps) {
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -246,9 +251,9 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
+			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} stateKey={stateKey} />}
 			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
-				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
+				&& <QuestionDisclosure label="Answer" text={answer.committed} stateKey={stateKey} />}
 		</div>
 	);
 }

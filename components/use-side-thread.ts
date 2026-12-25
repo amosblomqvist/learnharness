@@ -106,6 +106,7 @@ async function readThreads(chatId: string, signal?: AbortSignal): Promise<SideTh
 export function useSideThread(chatId: string, messages: readonly LhMessage[], getWorking?: () => string, restoreHistory?: SideThreadRestoreHistory) {
 	const [state, setState] = useState<SideThreadState | null>(null);
 	const [threads, setThreads] = useState<SideChatThread[]>([]);
+	const [threadsLoaded, setThreadsLoaded] = useState(false);
 	const stateRef = useRef(state);
 	// Logical view changes are synchronous: page departure or a user action
 	// may follow restoration before React has committed the new dock.
@@ -162,6 +163,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			const payload = await readThreads(chatId);
 			if (chatRef.current !== chatId || request !== refreshSerial.current || before !== revision.current) return;
 			replaceThreads(payload.threads);
+			setThreadsLoaded(true);
 			const current = stateRef.current;
 			// A list requested before the first explicit open may supply its
 			// durable history. A previous attachment of the SAME thread may not.
@@ -258,6 +260,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 			}
 			refreshSerial.current++;
 			replaceThreads(payload.threads);
+			setThreadsLoaded(true);
 			dispatch({ type: "restore", identity, mode, frame, thread,
 				streamText: thread && Object.hasOwn(payload.answering, threadId) ? payload.answering[threadId] : undefined });
 			if (thread) attach(thread); else detach();
@@ -346,7 +349,7 @@ export function useSideThread(chatId: string, messages: readonly LhMessage[], ge
 	}, [chatId]);
 	const expand = useCallback(() => changeMode("panel"), [changeMode]);
 	const float = useCallback(() => changeMode("popover"), [changeMode]);
-	return { state, getState, threads, open, close, restorePanel, restoreFloating, leave, ask, stop, draftFor, saveDraft, currentSegmentId: sideSegmentId(messages),
+	return { state, getState, threads, threadsLoaded, open, close, restorePanel, restoreFloating, leave, ask, stop, draftFor, saveDraft, currentSegmentId: sideSegmentId(messages),
 		expand, float,
 		hasHistory: (sourceMessageId: string) => {
 			const segmentId = sideSegmentId(messages, sourceMessageId);

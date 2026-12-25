@@ -43,6 +43,7 @@ export type ReasoningProps = Omit<ComponentProps<typeof Collapsible>, "defaultOp
   isStreaming?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  stateKey?: string;
 };
 
 export const Reasoning = memo(
@@ -51,12 +52,13 @@ export const Reasoning = memo(
     isStreaming = false,
     open,
     onOpenChange,
+    stateKey = "agent-reasoning",
     children,
     ...props
   }: ReasoningProps) => {
     // Start at the Agent thinking setting. Streaming never overrides a
     // manual toggle, the setting, or the session-wide keyboard toggle.
-    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking");
+    const [ownOpen, setOwnOpen] = useDisclosure("agentThinking", stateKey);
     const isOpen = open ?? ownOpen;
     const setIsOpen = useCallback(
       (next: boolean) => {

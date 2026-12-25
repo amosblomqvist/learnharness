@@ -7,6 +7,8 @@ export function transcriptTeachingCut(message: LhViewMessage, index: number, pha
 		? teachStepIndex(message.parts) : null;
 }
 
+export { transcriptRows, estimateTranscriptRow, type TranscriptRow } from "@/src/core";
+
 export function isSubagentSteer(message: LhViewMessage): boolean {
 	return (message.metadata as { subagentResult?: unknown } | undefined)?.subagentResult != null;
 }
