@@ -122,13 +122,26 @@ export function problemTool(
 }
 
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
-export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
+export function admitPracticeProblem(
+	gate: PracticeGate,
+	input: { statement?: string; modelSolution?: string; target?: string[] },
+	graphNodes?: PracticeToolContext["graphNodes"],
+	toolName = "problem",
+) {
 	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
+	const problems: string[] = [];
+	if (typeof input.statement === "string" && input.statement.trim().length === 0) {
+		problems.push("statement must not be blank — provide a self-contained problem for the learner");
+	}
+	if (typeof input.modelSolution === "string" && input.modelSolution.trim().length === 0) {
+		problems.push("modelSolution must not be blank — commit the full solution before posing the problem");
+	}
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
 		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
-		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
+		if (unknown.length) problems.push(`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`);
 	}
+	if (problems.length) return invalidInputResult(toolName, problems);
 	gate.problemActive = true;
 	return undefined;
 }
@@ -144,14 +157,21 @@ export const concludeInputObject = Type.Object({
 			Type.Literal("surrendered"),
 			Type.Literal("dismissed"),
 		],
-		{ description: "REQUIRED — the outcome: solved, solvedWithHints, movedOn, or surrendered — bare words, no quotes (dismissed is synthesized, never yours)." },
+		{
+			description:
+				"REQUIRED — the outcome: solved (completed unaided, rung null or R0), solvedWithHints (completed after R1–R5 hints or repair), movedOn (learner explicitly asked to skip or switch without solving), or surrendered (learner explicitly gave up or asked for the solution without finishing) — bare words, no quotes (dismissed is synthesized by the UI, never yours).",
+		},
 	),
 	verdict: Type.String({
-		description: "REQUIRED — the plain-language verdict: what was credited, where it broke. On a wrong answer: localize the break, do NOT give the correction.",
+		description:
+			"REQUIRED — the plain-language closing verdict: what was credited, where it broke, and the key takeaway (the committed modelSolution is revealed alongside this verdict).",
 	}),
 	rung: Type.Union(
 		[Type.Literal("R0"), Type.Literal("R1"), Type.Literal("R2"), Type.Literal("R3"), Type.Literal("R4"), Type.Literal("R5"), Type.Null()],
-		{ description: "REQUIRED — the hint-ladder rung the problem needed: R0 through R5, or null = no hint was given (bare, no quotes)." },
+		{
+			description:
+				"REQUIRED — the highest hint-ladder rung the problem needed: R0 through R5 (R3–R5 = retrieval or execution surrendered), or null = no hint was given (bare, no quotes).",
+		},
 	),
 	missClass: Type.Union(
 		[
@@ -164,10 +184,43 @@ export const concludeInputObject = Type.Object({
 		],
 		{ description: "REQUIRED — the miss classification: cue, discrimination, execution, careless, or structural — or null = no miss (bare, no quotes)." },
 	),
-	retest: Type.Boolean({ description: "REQUIRED — true marks the problem for a fresh-surface retest before the session ends." }),
+	retest: Type.Boolean({
+		description:
+			"REQUIRED — true marks the problem for a fresh-surface retest before the session ends (always true for R3–R5, structural misses, or surrendered).",
+	}),
 });
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
+
+const HINT_RUNGS = new Set<ConcludeInput["rung"]>(["R1", "R2", "R3", "R4", "R5"]);
+const RETEST_RUNGS = new Set<ConcludeInput["rung"]>(["R3", "R4", "R5"]);
+
+/** Runtime invariants enforcing honest conclude recording before freeing the gate. */
+export function concludeInputProblems(input: ConcludeInput): string[] {
+	const problems: string[] = [];
+	if (input.outcome === "dismissed") {
+		problems.push(
+			"dismissed is synthesized by the UI when the learner discards a problem — use solved, solvedWithHints, movedOn, or surrendered",
+		);
+	}
+	if (input.verdict.trim().length === 0) {
+		problems.push("verdict must not be blank — state what was credited or where reasoning broke");
+	}
+	if (input.outcome === "solved" && HINT_RUNGS.has(input.rung)) {
+		problems.push(
+			"outcome 'solved' is for unaided completion (rung null or R0) — use 'solvedWithHints' when R1–R5 hints were given",
+		);
+	}
+	if (input.outcome === "solved" && input.missClass === "structural") {
+		problems.push(
+			"outcome 'solved' cannot carry missClass 'structural' — use 'solvedWithHints' or 'surrendered' with retest: true",
+		);
+	}
+	if (!input.retest && (RETEST_RUNGS.has(input.rung) || input.missClass === "structural" || input.outcome === "surrendered")) {
+		problems.push("retest must be true whenever rung is R3–R5, missClass is 'structural', or outcome is 'surrendered'");
+	}
+	return problems;
+}
 
 export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInputObject> {
 	return {
@@ -182,9 +235,13 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 		parameters: concludeInputObject,
 		prepareArguments: (args: unknown) => healEncodedArguments(args, concludeInputObject) as never,
 		executionMode: "sequential",
-		execute: async (_toolCallId, _input) => {
+		execute: async (_toolCallId, input) => {
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
+			}
+			const problems = concludeInputProblems(input);
+			if (problems.length) {
+				return invalidInputResult("conclude", problems);
 			}
 			gate.problemActive = false;
 			return concludeResult();

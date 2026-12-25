@@ -73,3 +73,23 @@ test("bad plugin authoring or graph targets never claim the shared problem gate"
   const prepared = tool.prepareArguments!({ ...input, target: ["Node"] });
   assert.deepEqual((prepared as { target: string[] }).target, ["n"]);
 });
+
+test("blank statement or modelSolution on plugin poses reject without claiming the shared gate", async t => {
+  const { host, ctx } = await fixture(t); ctx.registerProblemType(definition());
+  const gate = { problemActive: false }, contributions = host.agentContributions({ chatId: "chat", agent: "practice" }, []);
+  const tool = pluginProblemTools(contributions.problemTypes!, "chat", gate)[0]!;
+  const blankStatement = await tool.execute("blank-statement", { ...input, statement: "" });
+  assert.equal(blankStatement.isError, true); assert.equal(gate.problemActive, false);
+  assert.match((blankStatement.details as { problems: string[] }).problems[0]!, /statement/i);
+  const blankSolution = await tool.execute("blank-solution", { ...input, modelSolution: "   " });
+  assert.equal(blankSolution.isError, true); assert.equal(gate.problemActive, false);
+  assert.match((blankSolution.details as { problems: string[] }).problems[0]!, /modelSolution/i);
+  const bothBlank = await tool.execute("both-blank", { ...input, statement: " \t\n ", modelSolution: "   " });
+  assert.equal(bothBlank.isError, true); assert.equal(gate.problemActive, false);
+  const problems = (bothBlank.details as { problems: string[] }).problems;
+  assert.equal(problems.length, 2);
+  assert.ok(problems.some(p => /statement/i.test(p)));
+  assert.ok(problems.some(p => /modelSolution/i.test(p)));
+  const valid = await tool.execute("valid-after-blank", input);
+  assert.equal(valid.isError, undefined); assert.equal(gate.problemActive, true);
+});
