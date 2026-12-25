@@ -89,7 +89,7 @@ import { PluginQuestionDockContent } from "./plugin-question-dock";
 import { PluginQuestionPart, pluginQuestionTranscript } from "./plugin-question-part";
 import { pluginQuestionKeySuppressed, composingQuestionKey } from "./plugin-question-keys";
 import { capturePluginQuestionDismissal, confirmPluginQuestionDismissal, type PluginQuestionDismissalTarget } from "./plugin-question-dismissal";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
+import { nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf } from "@/src/core";
 import { pluginQuestionOccurrenceKey, type PluginQuestionSnapshot } from "@/src/core";
 import type { PluginQuestionDraft } from "./session-core";
 import { SessionFind } from "@/components/session-find";
@@ -1270,7 +1270,13 @@ export function Chat({
 	// flips it; the send paths, canSend, and the docks gate on it (the
 	// server's registry mutex is the structural gate; this is the
 	// affordance).
-	const [compacting, setCompacting] = useState(initiallyCompacting);
+	const [serverCompacting, setCompacting] = useState(initiallyCompacting);
+	const [manualCompacting, setManualCompacting] = useState(false);
+	const manualCompactionPending = useRef(false);
+	const [compactionNotice, setCompactionNotice] = useState<{ text: string; error?: boolean }>();
+	const compacting = serverCompacting || manualCompacting;
+	const nativeCompactionBlockReason = useMemo(() => nativePoseSources(canonicalMessages).length > 0
+		? "Answer or dismiss the pending Antigravity question or exercise before compacting." : undefined, [canonicalMessages]);
 	submissionLive.current.ready = !compacting && reconciliation === "ready";
 	// A failed model response (issue #110): Retry keeps the saved input
 	// and completed work, without another learner message. Offered from
@@ -1799,8 +1805,60 @@ export function Chat({
 		void syncFromServer();
 	});
 
+	// The exact typed command and any menu entry must use the same guarded route.
+	const runManualCompaction = () => {
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || manualCompactionPending.current) return;
+		const commandDraft = textRef.current;
+		const token = commandDraft.trim().toLowerCase();
+		if (!token.startsWith("/") || !"/compact".startsWith(token)) return;
+		if (nativeCompactionBlockReason) {
+			setCompactionNotice({ text: nativeCompactionBlockReason, error: true });
+			return;
+		}
+		if (composerClipboard.images.length) {
+			setCompactionNotice({ text: "Remove the attached images before running /compact.", error: true });
+			return;
+		}
+		if (busyRef.current || compacting) {
+			setCompactionNotice({ text: "Wait for the current turn or compaction to finish.", error: true });
+			return;
+		}
+		const revision = composerEditRevision.current;
+		manualCompactionPending.current = true;
+		setManualCompacting(true);
+		setCompactionNotice(undefined);
+		void (async () => {
+			try {
+				const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: "POST" });
+				const result = await response.json() as { status?: string; error?: string };
+				if (!response.ok || (result.status !== "compacted" && result.status !== "insufficient-history")) {
+					throw new Error(result.error ?? "Context compaction failed. Try again.");
+				}
+				if (!submissionMounted.current) return;
+				if (composerEditRevision.current === revision && textRef.current === commandDraft) applyText("");
+				if (result.status === "insufficient-history") setCompactionNotice({ text: "There is no older context to compact yet." });
+				else {
+					// The SSE event also refreshes this record. This read covers
+					// a disconnected event stream without starting a lesson turn.
+					const record = await readRecord({ isCurrent: () => submissionMounted.current }).catch(() => undefined);
+					if (record && submissionMounted.current) {
+						if (Array.isArray(record.turns)) setTurns(record.turns);
+						setPricing(record.pricing);
+					}
+				}
+			} catch (error) {
+				if (submissionMounted.current) setCompactionNotice({ text: error instanceof Error ? error.message : "Context compaction failed. Try again.", error: true });
+			} finally {
+				manualCompactionPending.current = false;
+				if (submissionMounted.current) setManualCompacting(false);
+			}
+		})();
+	};
+
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || manualCompactionPending.current) return;
+		if (textRef.current.trim() === "/compact") { runManualCompaction(); return; }
+		setCompactionNotice(undefined);
 		if (openingDraftRef.current !== null) {
 			deliverOpeningPrompt(textRef.current.trim(), { captureNative: true, imageDraft: composerImageDraft, captureImages: composerClipboard.capture });
 			return;
@@ -2327,6 +2385,7 @@ export function Chat({
 					preparing={submissionRunner.occupied}
 					preparationStatus={<>
 						{preparationError && <p role="alert" className="px-4 py-2 text-sm text-destructive">{preparationError}</p>}
+						{compactionNotice && <p role={compactionNotice.error ? "alert" : "status"} className={`px-4 py-2 text-sm ${compactionNotice.error ? "text-destructive" : "text-muted-foreground"}`}>{compactionNotice.text}</p>}
 					</>}
 					pluginQuestion={pendingPlugin}
 					pluginDraft={pendingPlugin ? pluginQuestionDraft(pendingPlugin) : undefined}
@@ -2350,6 +2409,7 @@ export function Chat({
 						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
 					} : undefined}
 					compactionRunning={compacting}
+					compactionUnavailableReason={nativeCompactionBlockReason}
 					onSubmitThinking={submitThinking}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
@@ -2679,6 +2739,7 @@ export function DockOverlay({
 	workingRef,
 	practice, pluginPractice,
 	compactionRunning,
+	compactionUnavailableReason,
 	onSubmitThinking,
 	requiresReveal,
 	readingThinking,
@@ -2716,6 +2777,7 @@ export function DockOverlay({
 	onPreparePluginQuestion: PreparePluginQuestionSubmission;
 	preparing: boolean;
 	preparationStatus: React.ReactNode;
+	compactionUnavailableReason?: string;
 	pluginQuestion?: PluginQuestionSnapshot;
 	pluginDraft?: PluginQuestionDraft;
 	pluginAvailable: boolean;
@@ -3351,6 +3413,7 @@ export function DockOverlay({
 						pricing={pricing}
 						dictationSlot={dictationSlot}
 						chatId={chatId}
+						compactionUnavailableReason={compactionUnavailableReason}
 						onModelChange={onModelChange}
 					/>
 					{/* The scroll-down disc (moved here from the Conversation,

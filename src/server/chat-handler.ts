@@ -10,7 +10,7 @@ import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
 import { chatGPTStreamError } from "../agent/chatgpt-stream.ts";
-import { SubscriptionRequestCycle, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
+import { SubscriptionRequestCycle, type AdmissionScope, type SubscriptionDispatchLifecycle } from "../agent/subscription-request-cycle.ts";
 import { reconstructRequestCause } from "../core/native-messages.ts";
 import { createJobRunner } from "../agent/subagents/runner.ts";
 import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
@@ -49,6 +49,7 @@ import {
 	graphToolsEnabled,
 	resolveConversationSpec,
 	resolveRoleSpec,
+	resolveSideQuestionSpec,
 } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
@@ -63,11 +64,11 @@ import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-ser
 import { hasProbeDone, hasUnresolvedQuestion, isNeutralTailMarker, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
-import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
+import { compactManually, ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
 import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
-import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
+import { asAgentMessages, nativePoseSources, type LhMessage } from "../core/native-messages.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
@@ -255,6 +256,86 @@ setJobRespawn((jobId) => void jobRunner.runJob(jobId));
 // built in this composition root, so the seam is installed here — the
 // tools read it fresh per call (allowed folders + the app's private paths).
 setFileAccessPolicy(fileAccessPolicy);
+
+/** Explicit foreground request to compact a locally managed transcript. */
+export async function handleManualCompaction(chatId: string): Promise<Response> {
+	const notFound = () => Response.json({ error: "Unknown chat" }, { status: 404 });
+	const nativeBlocked = (pending: boolean) => Response.json({ error: pending
+		? "Answer or dismiss the pending Antigravity question or exercise before compacting."
+		: "Switch back to the Antigravity conversation model before compacting native context." }, { status: 409 });
+	const sideBusy = () => Object.keys(sideChats.list(chatId)?.answering ?? {}).length > 0;
+	const busy = () => isTurnRunning(chatId) || compactionInFlight(chatId) || sideBusy();
+	const busyResponse = () => Response.json({ error: "This session already has a turn, side answer, or compaction in progress." }, { status: 409 });
+	const changed = () => Response.json({ error: "The session or selected model changed. Try compacting again." }, { status: 409 });
+	const nativeOwned = (record: NonNullable<ReturnType<typeof stores.chatStore.getChat>>) =>
+		!!record.antigravityResume ||
+		record.messages.findLast((message) => message.role === "assistant")?.provider === ANTIGRAVITY_PROVIDER ||
+		record.sideChats?.some((thread) => !!stores.chatStore.getSideAntigravityResume(chatId, thread.id)) === true ||
+		resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings())?.provider === ANTIGRAVITY_PROVIDER;
+	// Never retire the native session an outstanding learner input is bound to.
+	// Idle native conversations use a separate tool-free ACP summarizer and
+	// the normal post-marker handoff, never a command sent to the tutor.
+	const nativeBlock = (record: NonNullable<ReturnType<typeof stores.chatStore.getChat>>, provider?: string) =>
+		nativePoseSources(record.messages).length > 0 ? nativeBlocked(true) :
+			provider !== ANTIGRAVITY_PROVIDER && nativeOwned(record) ? nativeBlocked(false) : undefined;
+	const initial = stores.chatStore.getChat(chatId);
+	if (!initial) return notFound();
+	const requested = resolveConversationSpec(initial.settings, effectiveSettings().models.strong);
+	const initialBlock = nativeBlock(initial, requested?.provider);
+	if (initialBlock) return initialBlock;
+	if (busy()) return busyResponse();
+	if (!requested) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
+	if (isSubscriptionProvider(requested.provider) || requested.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(requested.provider);
+	if (busy()) return busyResponse();
+	const record = stores.chatStore.getChat(chatId);
+	if (!record) return notFound();
+	const effective = effectiveSettings();
+	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
+	const captured = JSON.stringify(requested);
+	const block = nativeBlock(record, conversation?.provider);
+	if (block) return block;
+	if (record.createdAt !== initial.createdAt || record.kind !== initial.kind || !conversation || JSON.stringify(conversation) !== captured) return changed();
+	if (!providerKeyPresent(conversation.provider)) return Response.json(providerKeyMissingEnvelope(conversation.provider, ["strong"]), { status: 503 });
+
+	let scope: AdmissionScope | undefined;
+	const lifecycle: SubscriptionDispatchLifecycle | undefined = isSubscriptionProvider(conversation.provider)
+		? { captured() {}, beforeDispatch(current) { scope = current; }, noDispatch() {} } : undefined;
+	let engine: PiEngine;
+	try { engine = piEngineForSpec(conversation, false, lifecycle, retentionForSlot("strong")); }
+	catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
+	const modelId = `${engine.model.provider}:${engine.model.id}`;
+	const reportedModelWindow = engine.model.contextWindow;
+	const modelWindow = catalogContextLimits().get(modelId) ??
+		(Number.isSafeInteger(reportedModelWindow) && reportedModelWindow > 0 ? reportedModelWindow : undefined);
+	const contextWindow = sideContextWindow(record.messages, engine.model, modelWindow, false);
+	const thresholdTokens = effectiveThresholdTokens(effective.compaction.thresholdTokens, contextWindow);
+	const inputBudget = contextWindow === undefined ? undefined : Math.max(0, contextWindow - Math.min(COMPACTION_RESERVE_TOKENS, engine.model.maxTokens));
+	const capturedPolicy = JSON.stringify(effective.compaction);
+	const kind = record.kind === "practice" ? "practice" : hasProbeDone(record.messages) ? "teach" : "probe";
+	const result = await compactManually({
+		chatStore: stores.chatStore,
+		engine,
+		modelId,
+		kind,
+		includeReasoning: effective.compaction.includeReasoning,
+		thresholdTokens,
+		systemPromptTokens: Math.ceil(composeInstructions(kind === "practice" ? "practice" : kind === "probe" ? "prober" : "teacher",
+			undefined, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false).length / 4),
+		canStart: () => {
+			const current = stores.chatStore.getChat(chatId);
+			const settings = effectiveSettings();
+			return !!current && current.createdAt === record.createdAt && current.kind === record.kind && !nativeBlock(current, conversation.provider) && !sideBusy() &&
+				JSON.stringify(resolveConversationSpec(current.settings, settings.models.strong)) === captured &&
+				JSON.stringify(settings.compaction) === capturedPolicy && providerKeyPresent(conversation.provider) &&
+				(!scope || connectionScopeCurrent(conversation.provider, scope));
+		},
+	}, chatId, inputBudget);
+	if (result === "not-found") return notFound();
+	if (result === "busy") return busy() ? busyResponse() : changed();
+	if (result === "insufficient-context") return Response.json({ error: "The selected model cannot fit a shorter context without dropping recent or unfinished work. The session was not changed." }, { status: 422 });
+	if (result === "failed") return Response.json({ error: "Context compaction failed. Try again." }, { status: 502 });
+	return Response.json({ ok: true, status: result });
+}
 
 /** The route-facing entry: parse {chatId, input} and run one turn. */
 export async function handleChatRequest(
