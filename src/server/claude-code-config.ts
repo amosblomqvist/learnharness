@@ -1,5 +1,8 @@
-import { getClaudeBinary } from "../agent/claude-code/binary.ts";
+import { configureClaudeBinaryPath, getClaudeBinary } from "../agent/claude-code/binary.ts";
 import { settingsStore } from "../store/settings.ts";
+
+// Every lookup (availability, Settings status, model launch) reads it fresh.
+configureClaudeBinaryPath(() => settingsStore.readSettings()?.claudeCode?.path);
 
 /** Fresh admission state, not a process-wide cache. Existing runs retain
  * their engines; only new chat/job/extraction/compaction admissions consult it. */

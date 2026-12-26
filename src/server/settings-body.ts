@@ -13,6 +13,7 @@
 
 import path from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import { isAbsoluteClaudePath } from "../agent/claude-code/binary.ts";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
@@ -101,8 +102,8 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 	return { ok: true, settings };
 }
 
-/** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
-export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+/** An external CLI's explicit app-wide opt-in. Empty section resets to off. */
+function parseOptInSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	if (raw.enabled === undefined) return { ok: true, settings: {} };
@@ -110,9 +111,24 @@ export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{
 	return { ok: true, settings: { enabled: raw.enabled } };
 }
 
+/** claudeCode: the opt-in plus an optional executable path ("" = discover). */
+export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; path?: string }> {
+	const parsed = parseOptInSettingsBody(body);
+	if (!parsed.ok) return parsed;
+	const raw = body as Record<string, unknown>;
+	if (raw.path === undefined) return parsed;
+	if (typeof raw.path !== "string") return { ok: false, error: "path must be a string" };
+	const value = raw.path.trim();
+	if (!value) return parsed;
+	if (!isAbsoluteClaudePath(value, process.platform)) {
+		return { ok: false, error: "path must be an absolute path on the server filesystem" };
+	}
+	return { ok: true, settings: { ...parsed.settings, path: value } };
+}
+
 /** antigravity: explicit app-wide opt-in. Empty section resets to off. */
 export function parseAntigravitySettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
-	return parseClaudeCodeSettingsBody(body);
+	return parseOptInSettingsBody(body);
 }
 
 /** agent.models: only the six known background roles; each override's

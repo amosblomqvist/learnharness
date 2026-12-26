@@ -7,6 +7,8 @@ type BinaryLookup = {
 	platform: NodeJS.Platform;
 	homeDir: string;
 	cwd?: string;
+	/** Settings → Claude Code path. When set it is the only candidate. */
+	configuredPath?: string;
 	isExecutable: (path: string) => boolean;
 };
 
@@ -72,7 +74,23 @@ function getPosixSearchSpec(env: BinaryLookup["env"], homeDir: string): SearchSp
 	};
 }
 
-function* iterateClaudeBinaries({ env, platform, homeDir, cwd = process.cwd(), isExecutable }: BinaryLookup): IterableIterator<string> {
+/** Fully qualified only: the probe and the model launch run in different cwds. */
+export function isAbsoluteClaudePath(value: string, platform: NodeJS.Platform): boolean {
+	return platform === "win32"
+		? path.win32.isAbsolute(value) && path.win32.parse(value).root.length > 1
+		: path.posix.isAbsolute(value);
+}
+
+function* iterateClaudeBinaries({ env, platform, homeDir, cwd = process.cwd(), configuredPath, isExecutable }: BinaryLookup): IterableIterator<string> {
+	if (configuredPath) {
+		// An explicit path wins over discovery, with no silent fallback.
+		const paths = platform === "win32" ? path.win32 : path.posix;
+		if (isAbsoluteClaudePath(configuredPath, platform)) {
+			const candidate = paths.normalize(configuredPath);
+			if (isExecutable(candidate)) yield candidate;
+		}
+		return;
+	}
 	const { paths, names, knownDirs } = platform === "win32"
 		? getWindowsSearchSpec(env, homeDir)
 		: getPosixSearchSpec(env, homeDir);
@@ -112,11 +130,20 @@ function isExecutableFile(filePath: string): boolean {
 	}
 }
 
+const PATH_KEY = Symbol.for("lh.claude-code.configured-path");
+const shared = globalThis as typeof globalThis & { [PATH_KEY]?: () => string | undefined };
+
+/** Server-composed settings read; the agent layer never imports stores. */
+export function configureClaudeBinaryPath(getPath: () => string | undefined): void {
+	shared[PATH_KEY] = getPath;
+}
+
 function getClaudeLookup(): BinaryLookup {
 	return {
 		env: process.env,
 		platform: process.platform,
 		homeDir: os.homedir(),
+		configuredPath: shared[PATH_KEY]?.(),
 		isExecutable: isExecutableFile,
 	};
 }

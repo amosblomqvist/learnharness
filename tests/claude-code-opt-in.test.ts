@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test, { after, type TestContext } from "node:test";
@@ -10,9 +10,9 @@ after(() => rmSync(testData, { recursive: true, force: true }));
 const { SETTINGS_FILE } = await import("../config.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const { sanitizeUserSettings, providerKeyMissing } = await import("../src/core/settings.ts");
-const { parseClaudeCodeSettingsBody } = await import("../src/server/settings-body.ts");
+const { parseAntigravitySettingsBody, parseClaudeCodeSettingsBody } = await import("../src/server/settings-body.ts");
 const { claudeCodeAvailable, claudeCodeEnabled } = await import("../src/server/claude-code-config.ts");
-const { claudeCodeInstallationResponse } = await import("../src/server/claude-code.ts");
+const { claudeCodeInstallationResponse, claudeCodeInstallationStatus } = await import("../src/server/claude-code.ts");
 const { modelCatalog, validateModelsSettings } = await import("../src/server/model-catalog.ts");
 const { providerKeyPresent } = await import("../src/server/keys.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
@@ -49,6 +49,54 @@ test("opt-in parses strictly and malformed stored values never enable the CLI", 
 		assert.notEqual(sanitizeUserSettings({ version: 1, claudeCode: raw })?.claudeCode?.enabled, true);
 	}
 	assert.equal(sanitizeUserSettings({ version: 1 })?.claudeCode, undefined);
+});
+
+test("a Claude Code path parses strictly: trimmed, empty unsets, absolute only", () => {
+	const absolute = process.platform === "win32" ? "C:\\Tools\\claude.exe" : "/opt/claude/bin/claude";
+	assert.deepEqual(parseClaudeCodeSettingsBody({ enabled: true, path: `  ${absolute}  ` }), { ok: true, settings: { enabled: true, path: absolute } });
+	assert.deepEqual(parseClaudeCodeSettingsBody({ enabled: true, path: "  " }), { ok: true, settings: { enabled: true } });
+	assert.deepEqual(parseClaudeCodeSettingsBody({ path: absolute }), { ok: true, settings: { path: absolute } });
+	for (const path of [1, null, [], "claude", "bin/claude", "~/.local/bin/claude"]) {
+		assert.equal(parseClaudeCodeSettingsBody({ enabled: true, path }).ok, false, String(path));
+	}
+	assert.deepEqual(parseAntigravitySettingsBody({ enabled: true, path: absolute }), { ok: true, settings: { enabled: true } });
+	assert.deepEqual(sanitizeUserSettings({ version: 1, claudeCode: { enabled: true, path: "  /x/claude  " } })?.claudeCode, { enabled: true, path: "/x/claude" });
+	assert.deepEqual(sanitizeUserSettings({ version: 1, claudeCode: { enabled: "true", path: "/x/claude" } })?.claudeCode, { path: "/x/claude" });
+	for (const path of ["", "   ", 7, null]) {
+		assert.deepEqual(sanitizeUserSettings({ version: 1, claudeCode: { enabled: true, path } })?.claudeCode, { enabled: true });
+	}
+	assert.deepEqual(sanitizeUserSettings({ version: 1, antigravity: { enabled: true, path: "/x/agy" } })?.antigravity, { enabled: true });
+});
+
+test("a saved Claude Code path replaces discovery for availability and status, without falling back to PATH", async (t) => {
+	setup(t);
+	const dir = mkdtempSync(join(tmpdir(), "claude-path-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const configured = join(dir, process.platform === "win32" ? "claude.exe" : "claude-standalone");
+	writeFileSync(configured, "", { mode: 0o755 });
+	assert.equal((await save({ enabled: true, path: configured })).status, 200);
+	assert.deepEqual(readSettings()?.claudeCode, { enabled: true, path: configured });
+	assert.equal(claudeCodeAvailable(), true);
+	const missing = join(dir, "missing");
+	assert.equal((await save({ enabled: true, path: missing })).status, 200);
+	assert.equal(claudeCodeAvailable(), false, "the PATH install is not a silent fallback");
+	assert.deepEqual(await claudeCodeInstallationStatus(), { state: "not-found", version: null, minimumVersion: "2.1.259" });
+	if (process.platform !== "win32") {
+		const notExecutable = join(dir, "claude-plain");
+		writeFileSync(notExecutable, "", { mode: 0o644 });
+		assert.equal((await save({ enabled: true, path: notExecutable })).status, 200);
+		assert.equal(claudeCodeAvailable(), false);
+		mkdirSync(join(dir, "claude-dir"));
+		assert.equal((await save({ enabled: true, path: join(dir, "claude-dir") })).status, 200);
+		assert.equal(claudeCodeAvailable(), false);
+	}
+	const relative = await save({ enabled: true, path: "bin/claude" });
+	assert.equal(relative.status, 400);
+	assert.match(((await relative.json()) as { error: string }).error, /absolute/);
+	assert.equal(readSettings()?.claudeCode?.path, process.platform === "win32" ? missing : join(dir, "claude-dir"), "a rejected write keeps the saved path");
+	assert.equal((await save({ enabled: true, path: "" })).status, 200);
+	assert.deepEqual(readSettings()?.claudeCode, { enabled: true });
+	assert.equal(claudeCodeAvailable(), true, "empty path returns to discovery");
 });
 
 test("default off even with an installed binary; section writes toggle availability but preserve saved model pins and unrelated settings", async (t) => {
