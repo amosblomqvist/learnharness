@@ -231,8 +231,8 @@ callbacks, registration replacements, and cleanup cannot mutate a successor gene
 Keyboard behavior shares the existing plugin-editor ownership/IME/layer guards: handled
 keys stay with the editor; unhandled Enter submits, Shift+Enter is native editing,
 Tab cycles host fields, and unhandled Escape moves directly from editor to thinking.
-The reserved Ctrl/Cmd+Enter chord submits from anywhere inside the problem card, including
-the editor; elsewhere it belongs to whatever has focus. Escape outside the editor retains native
+The reserved Ctrl/Cmd+Enter chord submits a ready answer from anywhere inside the expanded
+problem card, including the editor; elsewhere it belongs to whatever has focus. Escape outside the editor retains native
 practice discard-confirmation precedence. The host still owns thinking dictation.
 Use the [controlled `ctx.ui` widgets](plugin-authoring.md#controlled-host-ui) with the
 editor mount signal and `active` state. Option lists, confidence and controls provide

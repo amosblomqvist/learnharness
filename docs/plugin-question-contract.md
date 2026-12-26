@@ -270,8 +270,8 @@ lives, not necessarily model destruction/reload/restart. No persistent draft for
 ## 8. Keyboard, dictation and native UI
 
 Host Enter submits; Shift+Enter edits a newline; reserved Cmd/Ctrl+Enter submits subject
-to readiness/IME. That chord submits from anywhere inside the question card, including the
-editor; elsewhere it belongs to whatever has focus. Offer plain Tab, Enter, Shift+Enter and Escape to the active eligible
+to readiness/IME. That chord submits from anywhere inside the expanded question card, including
+the editor; elsewhere it belongs to whatever has focus. Offer plain Tab, Enter, Shift+Enter and Escape to the active eligible
 editor first. `handled` claims once; omission/`pass` uses host defaults. Tab uses the
 private host field chain, not browser traversal. Unhandled Escape moves to the next host
 field (or blurs an editor-only chain), claiming that event without also discarding or
