@@ -15,10 +15,13 @@ export type Entry = { id?: number; form?: string; new?: boolean };
  * isn't saved.
  *
  * `chatId` reads a question that was already asked in that chat: among several fits, the ones its questions used or
- * brought count, so a word saved later from another chat does not take the question over. */
-export function itemOf(store: Store, language: string, entry: Entry, chatId?: string): number | null {
+ * brought count, so a word saved later from another chat does not take the question over. With `question`, its tool
+ * call, the one fit that question used or brought is the word, whatever the chat asked since. */
+export function itemOf(store: Store, language: string, entry: Entry, chatId?: string, question?: string): number | null {
   if (entry.id !== undefined) return store.item(entry.id) ? entry.id : null;
   const fits = fitsOf(store, language, entry.form ?? "");
+  const asked = chatId === undefined || question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
+  if (asked.length === 1) return asked[0]!.id;
   const used = chatId === undefined ? [] : fits.filter(fit => store.usedBy(chatId, fit.id));
   if (entry.new === true) return fits.length >= 2 ? (used.at(-1) ?? fits.at(-1)!).id : null;
   if (fits.length === 1) return fits[0]!.id;

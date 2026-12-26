@@ -329,10 +329,25 @@ for (const order of [["asked", "owner"], ["owner", "asked"]]) {
   });
 }
 
-it("a session whose removal failed still keeps a word it used", async t => {
+it("a session whose removal failed no longer keeps a word it used", async t => {
   const h = await sharedWord(t);
   const record = h.recordKinds.get("repository");
   await assert.rejects(record.purge("asked", AbortSignal.abort()));
   await record.purge("owner", new AbortController().signal);
-  assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
+  assert.deepEqual(h.db().itemsIn("es"), []);
+});
+
+it("finishes a removal at the next start without being asked again, and never records that session again", async t => {
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "c1");
+  await assert.rejects(h.recordKinds.get("repository").purge("c1", AbortSignal.abort()));
+  assert.equal(h.db().itemsIn("es").length, 1);
+  await h.restart();
+  assert.deepEqual(h.db().itemsIn("es"), []);
+  assert.equal(h.purged.at(-1), "c1", "the speech part is told too");
+  assert.deepEqual(await h.db().saveBroughtWords("es", [{ form: "perro", meaning: "dog" }], "c1"), []);
+  await h.recordKinds.get("repository").extract({ recordKindId: "language-learning:repository", chatId: "c1", sessionKindId: LESSON, batchId: "b1",
+    messages: closedChat, context: { messages: closedChat }, signal: new AbortController().signal });
+  assert.equal(h.starts.length, 0, "no model reads it");
+  assert.equal(h.db().batchState("c1", "b1"), undefined);
 });

@@ -17,6 +17,8 @@ const evidence = { modality: "wrote", task: "free_recall", help: "none", outcome
 
 const read = (dir: string, name: string) => fs.readFileSync(path.join(dir, "repository", name), "utf8");
 const files = (dir: string) => fs.readdirSync(path.join(dir, "repository")).sort();
+/** Every file's text but the list of sessions asked to be removed, which names them on purpose. */
+const records = (dir: string) => files(dir).map(name => (name === "retry.json" ? JSON.stringify({ ...JSON.parse(read(dir, name)), removing: undefined }) : read(dir, name))).join("\n");
 
 async function withItem(store: Store): Promise<number> {
   const { itemIds } = await store.saveBatch("c1", "m1", [{ ref: "a", language: "es", kind: "word", form: "Casa", form_key: "casa", meaning: "house" }],
@@ -893,8 +895,8 @@ it("purge leaves none of the removed chat's text in any file", async t => {
   await store.replacePronunciations(kept, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "secret-sense" }], "2026-11-28T10:00:00.000Z");
   await store.recordBatchFailure("gone", "g3", "g3", "rejected", 3);
   await store.purgeChat("gone");
-  const left = files(dir).map(name => read(dir, name)).join("\n");
-  assert.doesNotMatch(left, /secret|gone/);
+  assert.doesNotMatch(records(dir), /secret|gone/);
+  assert.deepEqual([...store.removing()], ["gone"]);
   assert.equal(store.item(kept)!.meaning, "house");
 });
 
@@ -979,7 +981,7 @@ it("a removal stopped between any two files can be run again and leaves nothing 
     const stopped = await store.purgeChat("gone").then(() => false, () => true);
     const reopened = await Store.open(storageIn(dir));
     await reopened.purgeChat("gone");
-    assert.doesNotMatch(files(dir).map(name => read(dir, name)).join("\n"), /secret|gone/, `stopped before file ${stopAt}`);
+    assert.doesNotMatch(records(dir), /secret|gone/, `stopped before file ${stopAt}`);
     assert.deepEqual(reopened.itemsIn("es").map(i => i.id), [kept]);
     if (!stopped) break;
   }
@@ -1036,7 +1038,7 @@ it("drops the removed chat's unfinished write instead of finishing it", async t 
     await store.purgeChat("gone");
     assert.deepEqual(store.itemsIn("es"), [], file);
     assert.equal(read(dir, "pending.json"), "null\n");
-    assert.doesNotMatch(files(dir).map(name => read(dir, name)).join("\n"), /casa|perro|gone/, file);
+    assert.doesNotMatch(records(dir), /casa|perro|gone/, file);
     assert.deepEqual((await Store.open(storageIn(dir))).itemsIn("es"), []);
   }
 });
@@ -1061,4 +1063,27 @@ it("refuses to finish a write when the file as written on disk has no room, and 
   // The rows fit as this plugin writes them; the file holds them longer.
   await assert.rejects(Store.open(storageIn(dir), { bytesOnDisk: () => LIMITS.bytes }), /does not fit/);
   assert.deepEqual(files(dir).map(name => read(dir, name)), before);
+});
+
+it("keeps the sessions asked to be removed when it finishes a write that was saved before", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(failingAppend(dir, "finalized.jsonl"));
+  await assert.rejects(store.recordBatchFailure("c1", "b1", "m1", "rejected", 1), /disk trouble/);
+  await store.markRemoving("gone");
+  const reopened = await Store.open(storageIn(dir));
+  assert.deepEqual([...reopened.removing()], ["gone"]);
+  assert.equal(reopened.batchState("c1", "b1")?.outcome, "skipped");
+});
+
+it("keeps each question on the word it brought when one chat saves two words with the same letters", async t => {
+  const { store, dir, dispose } = await tempStore(); t.after(dispose);
+  const ask = (question: string, meaning: string) => store.saveQuestions("es", [{ form: "banco", meaning, new: true, messageId: question, question }], "c1", () => []);
+  const [bank] = await ask("q1", "bank");
+  const [bench] = await ask("q2", "bench");
+  const reopened = await Store.open(storageIn(dir));
+  for (const entry of [{ form: "banco", new: true }, { form: "banco" }]) {
+    assert.equal(itemOf(reopened, "es", entry, "c1", "q1"), bank);
+    assert.equal(itemOf(reopened, "es", entry, "c1", "q2"), bench);
+  }
+  assert.deepEqual([...declaredIds(reopened, "es", [{ form: "banco" }], "c1", "q1").ids], [bank]);
 });

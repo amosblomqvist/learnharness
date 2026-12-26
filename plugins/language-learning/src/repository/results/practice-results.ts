@@ -63,12 +63,12 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
     const rebuild = (envelope.submission as { rebuild?: unknown } | null)?.rebuild;
     const passageSpans: TextSpan[][] = [], rebuildSpans: TextSpan[][] = [];
     const words = entries.map(entry => {
-      const declared = declaredIds(store, language, [entry], chatId);
+      const declared = declaredIds(store, language, [entry], chatId, posed.question);
       const row: ObservationRow | undefined = rows.find(r => declared.ids.has(r.item_id) && resultOf(r) !== null);
       const result: WordOutcome = dontKnow ? "didntKnow" : state !== "checked" ? state
         // A judged word of a checked rebuild with no row was said another way; on any other type it is not checked.
         : row ? resultOf(row)! : posed.type.rebuild ? "saidAnotherWay" : "not_checked";
-      const word = describe(store, language, entry, row?.item_id ?? itemOf(store, language, entry, chatId) ?? undefined, result);
+      const word = describe(store, language, entry, row?.item_id ?? itemOf(store, language, entry, chatId, posed.question) ?? undefined, result);
       // The named form where the tutor gave one, else the word's keys.
       const form = namedForm(entry);
       if (typeof passage === "string") {

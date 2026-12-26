@@ -88,11 +88,12 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
     events: { emit() {}, on(listener: Listener) { listeners.push(listener); return () => {}; } },
   } as unknown as PluginBackendContext;
   let running!: Store;
-  const start = () => activate(ctx, { opened: store => { running = store; } });
+  const purged: string[] = [];
+  const start = () => activate(ctx, { opened: store => { running = store; }, purged: chatId => { purged.push(chatId); } });
   let dispose = await start();
   t.after(() => { dispose(); controller.abort(); });
   return {
-    records, starts, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
+    records, starts, purged, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
     /** What the host would give one turn: the matching notes and tool names (the host applies sessionKinds). */
     turn(sessionKindId: string, agent: string) {
       const applies = (c: { agents: string[]; sessionKinds?: string[] }) => c.agents.includes(agent) && (!c.sessionKinds || c.sessionKinds.includes(sessionKindId));

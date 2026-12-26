@@ -136,9 +136,7 @@ function inconsistency(rows: LedgerRows): { ledger: Ledger; why: string } | null
 /** Read every file, then finish an interrupted write. A new folder gets format.json with the time `now`, from which
  * answers count toward reliable. A newer, unreadable or inconsistent file is refused before anything is changed.
  * `bytesOnDisk` gives the size of a file's complete rows where it is known. */
-export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined,
-  /** A session whose traces are being removed: an unfinished write from it is dropped, not finished. */
-  dropChat?: string): Records {
+export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined): Records {
   let format = scope.readText(FORMAT);
   if (format === undefined) {
     const orphan = [...LEDGERS.map(path), PENDING, RETRY].find(file => scope.readText(file) !== undefined);
@@ -152,9 +150,7 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
   if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) throw unreadable(FORMAT, "has no creation date");
 
   const pending = readPending(scope);
-  const savedRetry = scope.readText(RETRY);
-  let retry = savedRetry === undefined ? emptyRetry() : parse(RETRY, savedRetry);
-  if (!isRetry(retry)) throw unreadable(RETRY, "is not in the expected shape");
+  let retry = readRetry(scope);
   const durable = pending !== null;
   const rows: LedgerRows = {
     words: readLedger(scope, "words", durable), observations: readLedger(scope, "observations", durable),
@@ -162,7 +158,9 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
     finalized: readLedger(scope, "finalized", durable),
   };
   let left = pending && unfinished(rows, pending);
-  const dropped = !!pending && !!left && !left.done && dropChat !== undefined && writtenFor(pending, dropChat);
+  // A write from a session whose traces are to be removed is dropped, not finished.
+  const removing = retry.removing;
+  const dropped = !!pending && !!left && !left.done && !!removing?.some(chatId => writtenFor(pending, chatId));
   // What the files will hold: the write without its rows, or finished.
   const remove: Ledger[] = [];
   if (pending && dropped) {
@@ -193,14 +191,15 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
   if (pending && left) {
     if (finish) {
       for (const ledger of APPENDED) { const list = left.rows[ledger]; if (list) scope.appendJsonl(path(ledger), json(list)); }
-      if (pending.retry) { scope.replaceText(RETRY, `${JSON.stringify(pending.retry)}\n`); retry = pending.retry; }
+      // The write's retry.json may be older than a removal asked for since.
+      if (pending.retry) writeRetry(scope, (retry = { ...pending.retry, ...(removing ? { removing } : {}) }));
       scope.appendJsonl(path("finalized"), json([pending.finalized]));
     }
     clearPending(scope);
   }
   const size = Object.fromEntries(LEDGERS.map(ledger => [ledger,
     { rows: rows[ledger].length, bytes: bytesOnDisk?.(path(ledger)) ?? sizeOf(rows[ledger]).bytes }])) as Records["size"];
-  return { createdAt, retry: retry as Retry, settings: readSettings(scope).value, size, ...rows };
+  return { createdAt, retry, settings: readSettings(scope).value, size, ...rows };
 }
 
 /** Whether `rows` fit in one .jsonl file. */
@@ -259,9 +258,24 @@ export function rewrite<K extends Ledger>(scope: PluginWriteScope, records: Reco
   records.size[ledger] = sizeOf(rows);
 }
 
-export function writeRetry(scope: PluginWriteScope, records: Records, retry: Retry): void {
+function readRetry(scope: PluginWriteScope): Retry {
+  const saved = scope.readText(RETRY);
+  const retry = saved === undefined ? emptyRetry() : parse(RETRY, saved);
+  if (!isRetry(retry)) throw unreadable(RETRY, "is not in the expected shape");
+  return retry as Retry;
+}
+
+export function writeRetry(scope: PluginWriteScope, retry: Retry): void {
   scope.replaceText(RETRY, `${JSON.stringify(retry)}\n`);
-  records.retry = retry;
+}
+
+/** Saves that a session's traces are to be removed. It reads retry.json alone, so it can be saved while another write
+ * is unfinished. */
+export function markRemoving(scope: PluginWriteScope, records: Records, chatId: string): void {
+  const retry = readRetry(scope);
+  const removing = retry.removing ?? [];
+  if (!removing.includes(chatId)) writeRetry(scope, { ...retry, removing: [...removing, chatId] });
+  records.retry = { ...records.retry, removing: removing.includes(chatId) ? removing : [...removing, chatId] };
 }
 
 /** settings.json as it is now: `broken` when there is a file that is not a JSON object. */

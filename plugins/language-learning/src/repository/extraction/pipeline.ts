@@ -113,6 +113,8 @@ export class Pipeline {
       // is finished first, so what is saved already is not asked about again.
       await this.deps.store.recover();
       if (this.deps.store.batchState(batch.chatId, batch.batchId) || this.deps.madeBefore?.(batch.chatId)) return;
+      // The learner asked to remove this session's traces: it is not read again.
+      if (this.deps.store.removing().has(batch.chatId)) return;
       const own = this.grouped === 0;
       if (own) this.begin();
       try { await this.foldBatch(batch); }
@@ -325,7 +327,7 @@ function extractInput(store: Store, language: string, chatId: string, batch: Bat
   const rebuilds: NonNullable<ExtractInput["rebuilds"]> = {};
   for (const m of batch.messages) {
     if (!m.rebuild || !m.test || evidence[m.id] === undefined) continue;
-    const { ids, keys } = declaredIds(store, language, m.test.target, chatId);
+    const { ids, keys } = declaredIds(store, language, m.test.target, chatId, m.question);
     const items = [...ids].flatMap(id => { const item = store.item(id); return item ? [item] : []; });
     // The judged words' named forms too, after their keys.
     const named = (Array.isArray(m.test.target) ? m.test.target : []).flatMap(entry => { const form = namedForm(entry); return form === null ? [] : [formKey(form, language)]; });
@@ -384,7 +386,9 @@ const isDeclared = (declared: Declared, target: Target, proposedKey: string | nu
 
 /** What the batch's rendered messages tell the code about the answers in them, read once per batch. */
 function messageMarks(store: Store, language: string, chatId: string, batch: Batch, evidence: Readonly<Record<string, string>>) {
-  const declaredOf = (target: unknown): Declared => declaredIds(store, language, target, chatId);
+  const questions = new Map(batch.messages.flatMap(m => (m.question === undefined ? [] : [[m.id, m.question] as const])));
+  /** A target as the question behind this message declared it. */
+  const declaredOf = (target: unknown, messageId: string): Declared => declaredIds(store, language, target, chatId, questions.get(messageId));
   const timestamps = new Map(batch.messages.map(m => [m.id, m.timestamp]));
   // Inside an open drill only the first answer counts; the code saves every later one as helped.
   const later = new Set(batch.messages.filter(m => m.afterFirstAnswer).map(m => m.id));
@@ -398,15 +402,15 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   const tests = new Map<string, { modality: string | null; task: string; form: string; type: QuestionType } & Declared>();
   for (const m of batch.messages) {
     if (!m.test) continue;
-    tests.set(m.id, { modality: m.test.modality, task: m.test.task, form: m.test.form, type: m.test.type, ...declaredOf(m.test.target) });
+    tests.set(m.id, { modality: m.test.modality, task: m.test.task, form: m.test.form, type: m.test.type, ...declaredOf(m.test.target, m.id) });
   }
   // A chat message before the open drill's first submission is no answer: never an unaided pass on its items,
   // which are decided as declared words are.
   const beforeFirst = new Map<string, Declared>();
-  for (const m of batch.messages) if (m.beforeFirstSubmission) beforeFirst.set(m.id, declaredOf(m.beforeFirstSubmission.target));
+  for (const m of batch.messages) if (m.beforeFirstSubmission) beforeFirst.set(m.id, declaredOf(m.beforeFirstSubmission.target, m.id));
   // A chat message after the first answer of some keys of an open practice problem is helped on those keys' words.
   const afterFirst = new Map<string, Declared>();
-  for (const m of batch.messages) if (m.afterFirstFor) afterFirst.set(m.id, declaredOf(m.afterFirstFor.target));
+  for (const m of batch.messages) if (m.afterFirstFor) afterFirst.set(m.id, declaredOf(m.afterFirstFor.target, m.id));
   const rebuild = new Set(batch.messages.filter(m => m.rebuild).map(m => m.id));
   // The answer the code decided on a submission's judged word (a hinge answer).
   const codeAnswers = new Map(batch.messages.flatMap(m => (m.codeAnswer ? [[m.id, m.codeAnswer] as const] : [])));
@@ -417,7 +421,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
     namedForms.set(m.id, m.test.target.flatMap(entry => { const form = namedForm(entry); return form === null ? [] : [{ entry, form }]; }));
   }
   return {
-    chatId, evidence, declaredOf, rebuild, codeAnswers, namedForms,
+    chatId, evidence, declaredOf, questions, rebuild, codeAnswers, namedForms,
     occurredAt: (messageId: string) => new Date(timestamps.get(messageId) ?? Date.now()).toISOString(),
     /** `laterWord`: the word's key in an open practice problem already had its first answer before this message. */
     helpOf: (messageId: string, help: string | undefined, laterWord: boolean) =>
@@ -454,7 +458,7 @@ function entryFacts(store: Store, language: string, extracted: ExtractResult, { 
     for (const o of item.observations) if (o.spelling === true && o.outcome === "right" && o.used_form) marked.set(at, [...(marked.get(at) ?? []), formKey(o.used_form, language)]);
   });
   // The judged words the extractor says a rebuild says another way; the code writes no miss on them.
-  const saidAnotherWay = (extracted.said_another_way ?? []).map(entry => ({ messageId: entry.message_id, declared: declaredOf([entry.id !== undefined ? { id: entry.id } : { form: entry.form }]) }));
+  const saidAnotherWay = (extracted.said_another_way ?? []).map(entry => ({ messageId: entry.message_id, declared: declaredOf([entry.id !== undefined ? { id: entry.id } : { form: entry.form }], entry.message_id) }));
   // A phrase is recorded as the phrase. Per message, the keys of the expressions (an item
   // of kind expression, or a key with a space or "…") with a row from that message; a row from the same message on
   // another word whose key stands inside one of them (whole words, or anywhere in a script written without spaces) is
@@ -556,7 +560,7 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
         const rebuilt = evidence[o.message_id] ?? "";
         const typed = base.used_form ?? "";
         const keys = [...facts.writtenKeys(target, proposedKey), ...facts.markedSpellings(target)];
-        const named = namedForms.get(o.message_id)?.filter(form => isDeclared(declaredOf([form.entry]), target, proposedKey)).map(form => form.form) ?? [];
+        const named = namedForms.get(o.message_id)?.filter(form => isDeclared(declaredOf([form.entry], o.message_id), target, proposedKey)).map(form => form.form) ?? [];
         if (romanized(typed, language) && holdsWord(rebuilt, [formKey(typed, language)], language)) base.modality = "heard";
         else if (!holdsWord(rebuilt, keys, language) && !named.some(form => holdsForm(rebuilt, form, language))
           && !(spacedScript(language) && typed !== "" && holdsWord(rebuilt, [formKey(typed, language)], language))) base.outcome = "wrong";
@@ -578,9 +582,9 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
  * that message (matched by the declared-word rule). A form that is not saved is saved with its meaning, or skipped when
  * it has none. */
 function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match: { targets, proposedKeys, newRefOf, addNewItem }, marks, facts }: BatchRead): void {
-  const { chatId, declaredOf } = marks;
+  const { chatId, declaredOf, questions } = marks;
   for (const m of batch.messages) for (const code of m.codeObservations ?? []) {
-    const declared = declaredOf([code.entry]);
+    const declared = declaredOf([code.entry], m.id);
     const filled = extracted.items.some((item, index) => {
       const target = targets[index];
       return !!target && item.observations.some(o => o.message_id === m.id) && isDeclared(declared, target, proposedKeys[index] ?? null);
@@ -595,10 +599,8 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
       // Among several fits, the ones this chat's questions used or brought count (as itemOf).
       const key = formKey(code.entry.form, language);
       const fits = store.markVariants(language, key);
-      const used = fits.filter(fit => store.usedBy(chatId, fit.id));
       const isNew = code.entry.new === true;
-      const saved = isNew ? (fits.length >= 2 ? used.at(-1) ?? fits.at(-1) : undefined)
-        : (fits.length === 1 ? fits[0] : used.length === 1 ? used[0] : undefined);
+      const saved = store.item(itemOf(store, language, code.entry, chatId, questions.get(m.id)) ?? 0);
       if (saved) target = { itemId: saved.id };
       else if (isNew || fits.length > 0) target = null;
       else if (newRefOf(key) !== undefined) {
@@ -622,7 +624,7 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
     }
     if (!target) continue;
     const proposedKey = "form" in code.entry ? formKey(code.entry.form, language) : null;
-    if (code.unless !== undefined && isDeclared(declaredOf(code.unless), target, proposedKey)) continue;
+    if (code.unless !== undefined && isDeclared(declaredOf(code.unless, m.id), target, proposedKey)) continue;
     if (facts.saidAnotherWay.some(said => said.messageId === m.id && isDeclared(said.declared, target!, proposedKey))) continue;
     if (!rows.first(target, m.id)) continue;
     rows.use(target);
@@ -638,6 +640,16 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
   }
 }
 
+/** The fits a form stands for in a question already asked: those the question used or brought, else those the chat
+ * did, else all of them. */
+function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: string | undefined): T[] {
+  if (chatId === undefined) return fits;
+  const asked = question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
+  if (asked.length) return asked;
+  const used = fits.filter(fit => store.usedBy(chatId, fit.id));
+  return used.length ? used : fits;
+}
+
 /** A declared target as the declared-word rule reads it: the saved items it names and the keys of its forms. */
 export type Declared = { ids: Set<number>; keys: Set<string> };
 
@@ -646,7 +658,7 @@ export type Declared = { ids: Set<number>; keys: Set<string> };
  * or the resolver linked to that item is the question's answer, not unprompted use. A form declares
  * every word it fits, and a form marked "new" only the word it stands for (itemOf), with no key. The batch save and the practice
  * cards' results read declared words by this one rule. */
-export function declaredIds(store: Store, language: string, target: unknown, chatId?: string): Declared {
+export function declaredIds(store: Store, language: string, target: unknown, chatId?: string, question?: string): Declared {
   const { ids, forms, newForms } = parseDeclared(target);
   // Per entry: `newForms` holds one form for each entry marked "new", in order, so each is matched once and a bare
   // entry with the same form stays bare. A form marked "new" declares no key, so a word another entry of the batch was
@@ -657,13 +669,12 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
     const at = pending.indexOf(form);
     if (at >= 0) {
       pending.splice(at, 1);
-      const saved = itemOf(store, language, { form, new: true }, chatId);
+      const saved = itemOf(store, language, { form, new: true }, chatId, question);
       if (saved !== null) ids.push(saved);
     } else {
       keys.add(formKey(form, language));
       const fits = store.markVariants(language, formKey(form, language));
-      const used = chatId === undefined ? [] : fits.filter(fit => store.usedBy(chatId, fit.id));
-      for (const fit of used.length ? used : fits) ids.push(fit.id);
+      for (const fit of among(store, fits, chatId, question)) ids.push(fit.id);
     }
   }
   return { ids: new Set(ids), keys };

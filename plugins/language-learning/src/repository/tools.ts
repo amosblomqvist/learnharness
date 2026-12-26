@@ -262,9 +262,10 @@ export function sessionProgress(store: Store, language: string, { chatId, messag
     o.chat_id === chatId && o.message_id === messageId && o.claim === null && o.help === "none" && o.outcome === "right");
   /** A declared target's entries; a saved form links to its item by the declared-word rule (its key, a known spelling or
    * an accent variant), so it counts as that item's id here; a form saved by extraction later is found by its form once saved. */
-  const entriesOf = (target: unknown) => {
+  const problems = posedProblems(messages);
+  const entriesOf = (target: unknown, question: string | undefined) => {
     const { ids, forms } = parseDeclared(target);
-    return [...ids.map(id => ({ id })), ...forms.map(form => { const saved = itemOf(store, language, { form }); return saved !== null ? { id: saved } : { form }; })];
+    return [...ids.map(id => ({ id })), ...forms.map(form => { const saved = itemOf(store, language, { form }, chatId, question); return saved !== null ? { id: saved } : { form }; })];
   };
   for (const m of messages) {
     if (m.role === "toolResult" && m.toolName === "due_items" && !m.isError) {
@@ -278,7 +279,7 @@ export function sessionProgress(store: Store, language: string, { chatId, messag
     // An "I don't know" first answer owes a retest whether or not it is read yet.
     if (keys) for (const first of keys.values()) {
       const read = !first.dontKnow && store.processedMessage(chatId, first.messageId);
-      for (const entry of entriesOf(first.target)) {
+      for (const entry of entriesOf(first.target, problems.get(close.problemId)?.question)) {
         const key = keyOf(entry);
         state.delete(key);
         state.set(key, { entry, done: read && entry.id !== undefined && rightFirst(entry.id, first.messageId) });

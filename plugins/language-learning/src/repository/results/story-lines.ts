@@ -46,10 +46,10 @@ export function storyLines(store: Store, input: { problemId: string; language: s
   const { problemId, language, messages, chatId } = input;
   /** The form the background check quoted from a turn's answer on the turn's word, read by the
    * answer's message id; null before the check, or with no chat to read. */
-  const quotedForm = (turnId: string, entry: object): string | null => {
+  const quotedForm = (turnId: string, question: string, entry: object): string | null => {
     const messageId = chatId === undefined ? null : answerMessage(messages, turnId);
     if (messageId === null) return null;
-    const ids = declaredIds(store, language, [entry], chatId).ids;
+    const ids = declaredIds(store, language, [entry], chatId, question).ids;
     const row = store.observationsFor(chatId!, messageId).find(r => ids.has(r.item_id) && r.outcome !== null && typeof r.used_form === "string" && r.used_form.trim() !== "");
     return row ? row.used_form!.trim() : null;
   };
@@ -58,10 +58,10 @@ export function storyLines(store: Store, input: { problemId: string; language: s
   if (at < 0) return { lines: [] };
   const story = (posed[at]![1].payload as StoryPayload).story;
   // The earlier turns of this story, latest first, back to the turn that began it.
-  const earlier: { problemId: string; payload: StoryPayload }[] = [];
+  const earlier: { problemId: string; question: string; payload: StoryPayload }[] = [];
   for (let j = at - 1; j >= 0; j--) {
     const payload = posed[j]![1].payload as StoryPayload;
-    earlier.push({ problemId: posed[j]![0], payload });
+    earlier.push({ problemId: posed[j]![0], question: posed[j]![1].question, payload });
     if (payload.story.length === 0) break;
   }
   const lines = story.map((line, i): StoryLineMark => {
@@ -72,9 +72,9 @@ export function storyLines(store: Store, input: { problemId: string; language: s
     if (!turn || !answer) return { by: line.by, bold: [] };
     if (!("text" in answer)) return { by: "tutor", bold: [] };
     const entry = turn.payload.target[0] ?? {};
-    const keys = wordKeys(store, language, entry, itemOf(store, language, entry, chatId));
+    const keys = wordKeys(store, language, entry, itemOf(store, language, entry, chatId, turn.question));
     const form = namedForm(entry);
-    const quoted = quotedForm(turn.problemId, entry);
+    const quoted = quotedForm(turn.problemId, turn.question, entry);
     if (sameSentence(text, answer.text, language)) return { by: "learner", bold: bolded(text, keys, form, language, quoted, line.words) };
     return { by: "tutor", struck: answer.text, bold: bolded(answer.text, keys, form, language, quoted) };
   });

@@ -40,7 +40,7 @@ interface RepositoryBackendOptions {
   languagesChanged?(languages: string[]): void;
   /** Receives what the repository offers the plugin's other part. */
   connect?(repository: RepositoryConnection): void;
-  /** Called once a deleted session's traces are removed from the repository. */
+  /** Called after a removal of a session's traces from the repository, and at start for each one asked for before. */
   purged?(chatId: string): void;
   /** The speech part's checks of a hear drill's audio, and whether hear drills can be posed now. Without them, hear
    * drills are refused and due_items never suggests a heard step. */
@@ -102,10 +102,12 @@ export async function activate(ctx: PluginBackendContext, options: RepositoryBac
   const repo = repositoryOf(ctx, options, store, () => disposed);
   options.connect?.(connectionOf(repo));
   const pipeline = pipelineOf(repo);
+  const purged = (chatId: string) => { removeLeftoverWrites(ctx.dataDirectory); options.purged?.(chatId); };
+  await finishRemovals(repo, pipeline, purged);
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
-  offs.push(registerRecordKind(repo, pipeline, chatId => { removeLeftoverWrites(ctx.dataDirectory); options.purged?.(chatId); }));
+  offs.push(registerRecordKind(repo, pipeline, purged));
   const memory = practiceMemory();
   offs.push(registerPracticeTypes(repo, options, memory));
   offs.push(choiceQuizType(repo), typedTaskType(repo), correctionSceneType(repo, options));
@@ -188,23 +190,35 @@ type Extraction = ReturnType<typeof quietExtraction>;
 /** The record kind: its batches go to the pipeline. "Also remove their traces" removes the chat's observations and
  * the items left with none; a plain delete keeps everything. */
 function registerRecordKind(repo: Repository, pipeline: Pipeline, purged: (chatId: string) => void): () => void {
-  // The host runs every removal before it deletes any session, so one whose traces are gone can still be read.
-  const removed = new Set<string>();
   return repo.ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
     purge: async (chatId, signal) => {
-      await pipeline.purge(chatId, signal, savedUses(repo, new Set([...removed, chatId])));
-      removed.add(chatId);
-      purged(chatId);
+      // Saved before anything that waits: a batch may still be at a model.
+      await repo.store.markRemoving(chatId);
+      try { await pipeline.purge(chatId, signal, savedUses(repo, chatId)); }
+      finally { purged(chatId); }
     } });
+}
+
+/** Finishes the removals that stopped before their records were gone, whether or not the deletion is asked for again. */
+async function finishRemovals(repo: Repository, pipeline: Pipeline, purged: (chatId: string) => void): Promise<void> {
+  const { ctx, store } = repo;
+  for (const chatId of store.removing()) {
+    try {
+      if (store.holdsTraces(chatId)) await pipeline.purge(chatId, ctx.signal, savedUses(repo, chatId));
+      purged(chatId);
+    } catch (error) { console.warn(`[${ctx.manifest.id}] could not finish removing session ${chatId}'s records: ${errorText(error)}`); }
+  }
 }
 
 /** A crash before a turn settled loses which words its questions used. A removal keeps a word another session used,
  * so the saved questions of sessions not being removed are read again. The sessions are read now; their words are looked
  * up when the returned function runs, inside the removal. */
-function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removed: ReadonlySet<string>): () => ChatUse[] {
+function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removedChat: string): () => ChatUse[] {
+  const removing = store.removing();
   const asked = ctx.learning.listSessions().flatMap(chat => {
-    const kind = removed.has(chat.id) || madeBefore(chat.id) ? null : kindOf(chat.kind);
+    // The host runs every removal before it deletes any session, so one already removed can still be read.
+    const kind = chat.id === removedChat || removing.has(chat.id) || madeBefore(chat.id) ? null : kindOf(chat.kind);
     if (!kind) return [];
     try {
       const messages = ctx.learning.getSession(chat.id)?.messages ?? [];
@@ -216,7 +230,7 @@ function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removed: Read
     }
   });
   return () => asked.flatMap(({ chatId, language, questions }) => questions.flatMap(q =>
-    [...declaredIds(store, language, q.declared, chatId).ids].map(itemId => ({ itemId, chatId, messageId: q.messageId }))));
+    [...declaredIds(store, language, q.declared, chatId, q.question).ids].map(itemId => ({ itemId, chatId, messageId: q.messageId, question: q.question }))));
 }
 
 /** The size of a .jsonl file up to its last complete row. The host drops what follows before it appends. */
@@ -546,15 +560,15 @@ function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extracti
 async function saveQuestionWords({ store, changed, madeBefore }: Repository, kind: LanguageKind, chatId: string, turn: readonly LhMessage[] | null): Promise<void> {
   if (madeBefore(chatId)) return;
   const questions = kind.shape === "practice" ? practiceQuestions(turn ?? []) : lessonQuestions(turn ?? []);
-  const words = questions.flatMap(q => q.brought.map(word => ({ ...word, messageId: q.messageId })));
+  const words = questions.flatMap(q => q.brought.map(word => ({ ...word, messageId: q.messageId, question: q.question })));
   if (!questions.length) return;
   // One write, so no word is left without the question that used it.
   const added = await store.saveQuestions(kind.language, words, chatId,
-    () => questions.flatMap(q => [...declaredIds(store, kind.language, q.declared).ids].map(itemId => ({ itemId, messageId: q.messageId }))));
+    () => questions.flatMap(q => [...declaredIds(store, kind.language, q.declared).ids].map(itemId => ({ itemId, messageId: q.messageId, question: q.question }))));
   if (added.length) changed();
 }
 
-interface PosedQuestion { messageId: string; declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }
+interface PosedQuestion { messageId: string; question: string; declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }
 
 function practiceQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
   return turn.flatMap(m => {
@@ -564,13 +578,13 @@ function practiceQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
     if (!type) return [];
     const payload = snapshot?.input?.payload;
     const declared = type.declared(payload);
-    return [{ messageId: m.id, declared: Array.isArray(declared) ? declared : [],
+    return [{ messageId: m.id, question: m.toolCallId, declared: Array.isArray(declared) ? declared : [],
       brought: [...broughtWords(declared), ...(type.typeId === HINGE_TYPE_ID ? broughtTokens(payload) : [])] }];
   });
 }
 
 function lessonQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
-  return renderAll(turn).flatMap(m => m.declared.map(d => ({ messageId: m.id, declared: Array.isArray(d.entries) ? d.entries : [],
+  return renderAll(turn).flatMap(m => m.declared.map(d => ({ messageId: m.id, question: d.callId, declared: Array.isArray(d.entries) ? d.entries : [],
     brought: broughtWords(d.entries).filter(w => w.new) })));
 }
 

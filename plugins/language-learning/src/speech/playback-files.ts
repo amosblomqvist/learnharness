@@ -1,6 +1,6 @@
-/** The saved playback of questions and problems with audio, one file each: `playback/<questionId>.json` in the
- * plugin's data folder. A file belongs to the session that first saved it. A save only adds to what was heard, a file
- * that can't be read is left as it is, and a deleted session's files are not written again. */
+/** The saved playback of questions and problems with audio, one file each: `playback/<chatId>.<questionId>.json` in the
+ * plugin's data folder, so a save for one session never stands in another's way. A save only adds to what was heard, a
+ * file that can't be read is left as it is, and a deleted session's files are not written again. */
 import fs from "node:fs";
 import path from "node:path";
 import { PLAYBACK_RATES, type PlaybackRate } from "./engine/limits.ts";
@@ -63,7 +63,8 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
     }
     if (!stat.isDirectory()) throw new Error("The saved playback folder is not a folder.");
   };
-  const fileOf = (questionId: string) => path.join(directory, `${questionId}.json`);
+  // An ID holds no dot, so the name says which session and question a file is for.
+  const fileOf = (chatId: string, questionId: string) => path.join(directory, `${chatId}.${questionId}.json`);
   /** The file's contents, or null when there is no file. */
   const stored = (file: string): { version?: unknown; chatId?: unknown } | null => {
     let text: string;
@@ -82,7 +83,7 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
     heardSlow(chatId: string, questionId: string): boolean {
       try {
         checkDirectory();
-        const value = stored(fileOf(identifier(questionId)));
+        const value = stored(fileOf(identifier(chatId), identifier(questionId)));
         if (!value || value.chatId !== chatId || value.version !== VERSION) return false;
         const { rates, lineReplays } = readSaved(value);
         return rates.includes(SLOW) || lineReplays.some(replay => replay.rates.includes(SLOW));
@@ -91,15 +92,15 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
     read(input: unknown): SavedPlayback | null {
       const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
       checkDirectory();
-      const value = stored(fileOf(identifier(questionId)));
-      if (!value || value.chatId !== identifier(chatId)) return null;
-      if (value.version !== VERSION) throw new Error("Unrecognised saved playback.");
+      const value = stored(fileOf(identifier(chatId), identifier(questionId)));
+      if (!value) return null;
+      if (value.version !== VERSION || value.chatId !== chatId) throw new Error("Unrecognised saved playback.");
       return readSaved(value);
     },
     save(input: unknown): void {
       const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
-      const file = fileOf(identifier(questionId));
       const session = identifier(chatId);
+      const file = fileOf(session, identifier(questionId));
       // A save without a speed keeps the one already chosen.
       const given = (input as { speed?: unknown }).speed;
       let saved = readSaved({ ...(input as object), speed: given ?? 1 });
@@ -124,18 +125,8 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
         throw error;
       }
       for (const name of names) {
-        const file = path.join(directory, name);
         // A crash in the middle of a save can leave its temporary file; it holds only speeds.
-        if (/^\..*\.tmp$/.test(name)) { fs.rmSync(file, { force: true }); continue; }
-        if (!name.endsWith(".json")) continue;
-        let owner: unknown;
-        try { owner = stored(file)?.chatId; }
-        catch {
-          // A file that can't be read is left, unless it names this session.
-          if (fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8").includes(JSON.stringify(chatId))) fs.rmSync(file, { force: true });
-          continue;
-        }
-        if (owner === chatId) fs.rmSync(file, { force: true });
+        if (name.startsWith(`${chatId}.`) || /^\..*\.tmp$/.test(name)) fs.rmSync(path.join(directory, name), { force: true });
       }
     },
   };

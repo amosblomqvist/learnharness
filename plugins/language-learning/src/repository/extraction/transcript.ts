@@ -38,6 +38,8 @@ export interface RenderedMessage {
   problemFrom?: number;
   /** This message ends the open practice question. */
   problemEnds?: true;
+  /** The tool call of the question this message answers or belongs to. */
+  question?: string;
   /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
   declared: { callId: string; entries: unknown }[];
   /** The item ids a successful due_items call handed out. */
@@ -78,7 +80,7 @@ export interface RenderedMessage {
 }
 
 /** A posed practice problem, by problem id: its type's descriptor and its payload as the descriptor read it. */
-type PosedProblem = { type: PracticeType; payload: unknown };
+type PosedProblem = { type: PracticeType; payload: unknown; question: string };
 
 /** The ids and forms in a declared `target`. Tolerates bad shapes from edited records. */
 export function parseDeclared(entries: unknown): { ids: number[]; forms: string[]; newForms: string[] } {
@@ -243,6 +245,7 @@ class Rendering {
   readonly declared: RenderedMessage["declared"] = [];
   readonly handedOut: number[] = [];
   test: RenderedMessage["test"];
+  question: string | undefined;
   sceneHelp: RenderedMessage["sceneHelp"];
   codeObservations: RenderedMessage["codeObservations"];
   codeAnswer: RenderedMessage["codeAnswer"];
@@ -275,7 +278,7 @@ class Rendering {
     const { m, lines, evidence, verdict } = this;
     const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
     return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
-      ...(this.test ? { test: this.test } : {}), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
+      ...(this.test ? { test: this.test } : {}), ...(this.question === undefined ? {} : { question: this.question }), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
       ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
@@ -380,7 +383,10 @@ function renderToolResult(m: ToolResultMessage, out: Rendering, { pluginQuestion
   }
   const question = pluginQuestions.get(m.toolCallId);
   const answer = m.details as PluginAnswer | null;
-  if (question && answer?.kind === "plugin-question" && answer.questionId === question.questionId) renderPluginAnswer(m, answer, question, out);
+  if (question && answer?.kind === "plugin-question" && answer.questionId === question.questionId) {
+    out.question = m.toolCallId;
+    renderPluginAnswer(m, answer, question, out);
+  }
 }
 
 /** The learner's answer to a host question. The saved content is the host's compact JSON, which escapes the learner's
@@ -556,7 +562,7 @@ export function posedProblems(messages: readonly LhMessage[]): Map<string, Posed
     const snapshot = problemSnapshot(m);
     const type = practiceType(snapshot?.typeId);
     const payload = type?.read(snapshot?.input?.payload) ?? null;
-    if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload });
+    if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload, question: m.toolCallId });
   }
   return problems;
 }
@@ -629,11 +635,11 @@ function openEntries(declared: unknown, answered: readonly unknown[]): unknown[]
  * them; one after it is helped on that key's words. */
 function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[],
   problems: ReadonlyMap<string, PosedProblem>): void {
-  let open: { problemId: unknown; declared: unknown; answered: Map<string, unknown>; all: boolean; from: number } | null = null;
+  let open: { problemId: unknown; question: string; declared: unknown; answered: Map<string, unknown>; all: boolean; from: number } | null = null;
   let tutor = 0;
   messages.forEach((m, i) => {
     if (m.role === "assistant") tutor = i;
-    if (open) rendered[i]!.problemFrom = open.from;
+    if (open) { rendered[i]!.problemFrom = open.from; rendered[i]!.question = open.question; }
     const close = practiceClose(m);
     if (close) {
       if (open && close.problemId === open.problemId) { rendered[i]!.problemEnds = true; open = null; }
@@ -644,7 +650,7 @@ function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMess
     if (m.role === "toolResult") {
       const snapshot = m.isError ? undefined : problemSnapshot(m);
       const type = practiceType(snapshot?.typeId);
-      if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false, from: tutor };
+      if (type) open = { problemId: snapshot!.problemId, question: m.toolCallId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false, from: tutor };
       return;
     }
     if (m.role === "assistant") return;

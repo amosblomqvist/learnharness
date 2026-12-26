@@ -11,7 +11,7 @@ export type Outcome = typeof OUTCOMES[number];
 const RUNGS = ["R0", "R1", "R2", "R3", "R4", "R5"] as const;
 const MISS_CLASSES = ["cue", "discrimination", "execution", "careless", "structural"] as const;
 
-export type ConcludePayload = { outcome: Outcome; rung: typeof RUNGS[number] | null; missClass: typeof MISS_CLASSES[number] | null; retest: boolean };
+export type ConcludePayload = { outcome: Outcome; rung: typeof RUNGS[number] | null; missClass: typeof MISS_CLASSES[number] | null };
 
 export const concludeDefinition = {
   id: CONCLUDE_TYPE_ID,
@@ -31,9 +31,8 @@ export const concludeDefinition = {
       outcome: { enum: [...OUTCOMES], description: "REQUIRED: solved, solvedWithHints, movedOn or surrendered, bare words, no quotes." },
       rung: { anyOf: [{ enum: [...RUNGS] }, { type: "null" }], description: "REQUIRED: the hint-ladder rung the question needed, R0 through R5, or null when no hint was given." },
       missClass: { anyOf: [{ enum: [...MISS_CLASSES] }, { type: "null" }], description: "REQUIRED: the miss classification, cue, discrimination, execution, careless or structural, or null when there was no miss." },
-      retest: { type: "boolean", description: "REQUIRED: true marks the question for a fresh-surface retest before the session ends." },
     },
-    required: ["outcome", "rung", "missClass", "retest"],
+    required: ["outcome", "rung", "missClass"],
     additionalProperties: false,
   },
 } as unknown as Parameters<PluginBackendContext["registerConcludeType"]>[0];

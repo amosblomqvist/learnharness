@@ -41,7 +41,8 @@ export interface Pronunciation { pronunciation: string; notation: string; meanin
  * that saved the row. */
 export type WordRecord = { op: string } & (
   | { type: "word"; id: number; language: string; kind: Kind; form: string; form_key: string; meaning: string; chat_id: string; message_id: string | null }
-  | { type: "use"; item_id: number; chat_id: string; message_id: string }
+  /** `question` is the tool call that asked it, so words with the same letters stay apart. */
+  | { type: "use"; item_id: number; chat_id: string; message_id: string; question?: string }
   | { type: "meaning"; item_id: number; addition: string; chat_ids: string[] }
 );
 /** observations.jsonl. `spelling`: a right answer in it may teach the word a spelling. */
@@ -55,11 +56,13 @@ export interface Ids { item: number; observation: number; assessment: number }
 /** finalized.jsonl: a completed write. A batch's row holds its outcome and the messages it read; a batch with nothing
  * found has a row and no records. */
 export type FinalizedRecord = { op: string; chat_id?: string; batch_id?: string; message_ids?: string[]; outcome?: "saved" | "skipped"; ids?: Ids };
-/** retry.json: failure counts, and the words waiting to be judged again. */
+/** retry.json: failure counts, the words waiting to be judged again, and the sessions whose traces the learner asked
+ * to remove. Those are never recorded again. */
 export interface Retry {
   batches: { chat_id: string; first_message_id: string; failures: number; crashes: number }[];
   assessments: { item_id: number; last_observation_id: number; attempts: number }[];
   review: number[];
+  removing?: string[];
 }
 export const emptyRetry = (): Retry => ({ batches: [], assessments: [], review: [] });
 
@@ -87,7 +90,7 @@ const observationFields: Record<keyof ObservationRow, Check> = {
 };
 const word = shape({ op: name, type: oneOf("word"), id: count, language: name, kind: oneOf("word", "expression"), form: text, form_key: text, meaning: text,
   chat_id: name, message_id: nullable(text) });
-const use = shape({ op: name, type: oneOf("use"), item_id: count, chat_id: name, message_id: name });
+const use = shape({ op: name, type: oneOf("use"), item_id: count, chat_id: name, message_id: name, question: optional(name) });
 const meaning = shape({ op: name, type: oneOf("meaning"), item_id: count, addition: text, chat_ids: list(name) });
 
 export const isWordRecord: Check = v => word(v) || use(v) || meaning(v);
@@ -114,4 +117,5 @@ export const isRetry = shape({
   batches: list(shape({ chat_id: name, first_message_id: name, failures: count, crashes: count })),
   assessments: list(shape({ item_id: count, last_observation_id: count, attempts: count })),
   review: list(count),
+  removing: optional(list(name)),
 });

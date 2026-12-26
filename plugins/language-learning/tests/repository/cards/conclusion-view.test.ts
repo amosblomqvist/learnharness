@@ -9,7 +9,7 @@ const markdownUi = { mountMarkdown: (root: HTMLElement, props: { text: string })
 
 it("names each outcome like the host's practice conclusion and shows the committed solution until cleanup", () => {
   const renderer = concludeRenderer({ ui: markdownUi });
-  assert.deepEqual(OUTCOMES.map(outcome => renderer.formatConclusionBadge!({ statement: "v", payload: { outcome, rung: null, missClass: null, retest: false } } as never)?.text),
+  assert.deepEqual(OUTCOMES.map(outcome => renderer.formatConclusionBadge!({ statement: "v", payload: { outcome, rung: null, missClass: null } } as never)?.text),
     ["Solved", "Solved with hints", "Moved on", "Surrendered"]);
   const document = newDocument(), container = document.createElement("div");
   const mount = (payload: object) => renderer.mountConcluded!(container, { problem: { input: { statement: "?", payload } }, signal: new AbortController().signal } as never);

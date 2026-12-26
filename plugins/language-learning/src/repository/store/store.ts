@@ -9,7 +9,7 @@ import type { Level } from "../ladder/weights.ts";
 import { applyRatings } from "../ladder/rating.ts";
 import type { Schedule, ScheduleState } from "../ladder/scheduler.ts";
 import { assessmentRow, derive, grown, observationRow, pair, type Alias, type Index, type ItemRow, type PronunciationRow } from "./derive.ts";
-import { RepositoryFull, commit, fitsLedger, fullLedger, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
+import { RepositoryFull, commit, fitsLedger, fullLedger, load, markRemoving, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
 import {
   HINGE_TAP_QUOTE, QUESTION_TYPES, observationError,
   type AssessmentRow, type Ids, type Kind, type ObservationRow, type Pronunciation, type Retry, type WordRecord,
@@ -29,8 +29,8 @@ export type NewObservation = Omit<ObservationRow, "id" | "item_id" | "usage" | "
      * another way. The batch pipeline, the one production caller, always gives it; a caller that leaves it out lets the
      * answer teach the spelling, under the code's refusals. */
     spelling?: boolean } & ({ item_id: number } | { item_ref: string });
-/** A word a question brought, with the message that posed it. */
-export interface BroughtWord { form: string; meaning: string; new?: boolean; messageId?: string }
+/** A word a question brought, with the message that posed it and the question's tool call. */
+export interface BroughtWord { form: string; meaning: string; new?: boolean; messageId?: string; question?: string }
 export interface ScheduleRow {
   item_id: number; due: string; due_day: string | null; stability: number; difficulty: number; elapsed_days: number;
   scheduled_days: number; reps: number; lapses: number; learning_steps: number; state: ScheduleState; last_review: string | null;
@@ -65,21 +65,21 @@ function highestIds(records: Records): Ids {
   };
 }
 
-type Use = { itemId: number; messageId: string };
+type Use = { itemId: number; messageId: string; question?: string };
 export type ChatUse = Use & { chatId: string };
 
 /** `words` with a use row for each use read from a saved question, where the file has room for them. */
 function withUses(words: WordRecord[], read: readonly ChatUse[]): WordRecord[] {
-  const at = (itemId: number, chatId: string, messageId: string) => pair(pair(itemId, chatId), messageId);
-  const known = new Set(words.flatMap(row => (row.type === "use" ? [at(row.item_id, row.chat_id, row.message_id)] : [])));
+  const at = (itemId: number, chatId: string, messageId: string, question = "") => pair(pair(pair(itemId, chatId), messageId), question);
+  const known = new Set(words.flatMap(row => (row.type === "use" ? [at(row.item_id, row.chat_id, row.message_id, row.question)] : [])));
   const saved = new Set(words.flatMap(row => (row.type === "word" ? [row.id] : [])));
   const op = randomUUID();
   const all = [...words];
-  for (const { itemId, chatId, messageId } of read) {
-    const key = at(itemId, chatId, messageId);
+  for (const { itemId, chatId, messageId, question } of read) {
+    const key = at(itemId, chatId, messageId, question);
     if (known.has(key) || !saved.has(itemId)) continue;
     known.add(key);
-    all.push({ op, type: "use", item_id: itemId, chat_id: chatId, message_id: messageId });
+    all.push({ op, type: "use", item_id: itemId, chat_id: chatId, message_id: messageId, ...(question === undefined ? {} : { question }) });
   }
   return fitsLedger(all) ? all : words;
 }
@@ -102,13 +102,13 @@ export class Store {
   private removed = 0;
 
   private constructor(private readonly storage: PluginStorage, private records: Records,
-    private readonly reload: (scope: PluginWriteScope, dropChat?: string) => Records) {
+    private readonly reload: (scope: PluginWriteScope) => Records) {
     this.refresh();
   }
 
   /** Reads the repository, finishing an interrupted write first. */
   static async open(storage: PluginStorage, { now = Date.now, bytesOnDisk, signal }: StoreOptions & { signal?: AbortSignal } = {}): Promise<Store> {
-    const reload = (scope: PluginWriteScope, dropChat?: string) => load(scope, now, bytesOnDisk, dropChat);
+    const reload = (scope: PluginWriteScope) => load(scope, now, bytesOnDisk);
     const records = await storage.withWriteScope(reload, signal ? { signal } : undefined);
     return new Store(storage, records, reload);
   }
@@ -127,6 +127,15 @@ export class Store {
   full(): RepositoryFull | null { return this.fullError ?? fullLedger(this.records); }
   /** How many times records have been removed since the repository was read. */
   removals(): number { return this.removed; }
+  /** The sessions whose traces the learner asked to remove. Nothing is saved from them. */
+  removing(): ReadonlySet<string> { return new Set(this.records.retry.removing); }
+  private isRemoving(chatId: string): boolean { return !!this.records.retry.removing?.includes(chatId); }
+  /** Whether any record still comes from this session. */
+  holdsTraces(chatId: string): boolean {
+    const { words, observations, finalized, retry } = this.records;
+    return observations.some(o => o.chat_id === chatId) || finalized.some(row => row.chat_id === chatId) || retry.batches.some(b => b.chat_id === chatId)
+      || words.some(row => (row.type === "meaning" ? row.chat_ids.includes(chatId) : row.chat_id === chatId));
+  }
 
   private refresh(): void {
     this.index = derive(this.records);
@@ -136,9 +145,10 @@ export class Store {
 
   /** Run one write in the storage scope. The call enters the storage queue at once, so it keeps the authority of the
    * hook or handler that made it. */
-  private write<T>(step: (scope: PluginWriteScope) => T, signal?: AbortSignal, dropChat?: string): Promise<T> {
+  private write<T>(step: (scope: PluginWriteScope) => T, signal?: AbortSignal, first?: (scope: PluginWriteScope) => void): Promise<T> {
     const run = this.storage.withWriteScope(scope => {
-      if (this.stale) { this.records = this.reload(scope, dropChat); this.stale = false; this.refresh(); }
+      first?.(scope);
+      if (this.stale) { this.records = this.reload(scope); this.stale = false; this.refresh(); }
       try { return step(scope); }
       catch (error) {
         // A write that does not fit is refused before anything is written.
@@ -205,6 +215,7 @@ export class Store {
   recordBatchFailure(chatId: string, batchId: string, firstMessageId: string, strike: "rejected" | "crash", limit: number,
     messageIds: readonly string[] = []): Promise<"retry" | "skipped"> {
     return this.write(scope => {
+      if (this.isRemoving(chatId)) return "skipped";
       const { failures, crashes } = this.batchStrikes(chatId, firstMessageId);
       const next = { chat_id: chatId, first_message_id: firstMessageId, failures: strike === "rejected" ? failures + 1 : failures, crashes: strike === "rejected" ? 0 : crashes + 1 };
       const retry: Retry = { ...this.records.retry, batches: [...this.records.retry.batches.filter(b => b.chat_id !== chatId || b.first_message_id !== firstMessageId), next] };
@@ -245,6 +256,8 @@ export class Store {
    * (exact letters, optional reading aids dropped), first by id, each once. Kind doesn't matter. */
   /** Whether a question of this chat used or brought the word. */
   usedBy(chatId: string, itemId: number): boolean { return this.index.used.get(chatId)?.has(itemId) ?? false; }
+  /** Whether this question of the chat used or brought the word. */
+  askedBy(chatId: string, question: string, itemId: number): boolean { return this.index.asked.get(pair(chatId, question))?.has(itemId) ?? false; }
   markVariants(language: string, formKey: string): ItemRow[] {
     // Punctuation at the ends is ignored on both sides ("¿cuánto es?" for "cuánto es").
     const folded = markFold(trimEnds(formKey));
@@ -330,7 +343,7 @@ export class Store {
   saveBatch(chatId: string, batchId: string, items: NewItem[], observations: NewObservation[],
     meaningAdditions: { item_id: number; addition: string }[] = [], messageIds: readonly string[] = [], signal?: AbortSignal): Promise<{ itemIds: number[]; already: boolean }> {
     return this.write(scope => {
-      if (this.batchState(chatId, batchId)) return { itemIds: [], already: true };
+      if (this.isRemoving(chatId) || this.batchState(chatId, batchId)) return { itemIds: [], already: true };
       const ids = highestIds(this.records);
       const refs = new Map<string, number>();
       for (const item of items) refs.set(item.ref, ++ids.item);
@@ -378,39 +391,42 @@ export class Store {
     return this.saveQuestions(language, words, chatId, () => []);
   }
 
-  /** Records which saved words each question of a chat used, so a word stays while a chat that used it does. */
-  async recordUses(chatId: string, uses: readonly Use[]): Promise<void> {
-    await this.saveQuestions("", [], chatId, () => uses);
-  }
-
   /** Saves what a turn's questions bring in one write: the new words (saveBroughtWords) and the saved words each
    * question used. `uses` is asked once the new words are in the records it reads. */
   saveQuestions(language: string, words: readonly BroughtWord[], chatId: string, uses: () => readonly Use[]): Promise<number[]> {
     return this.write(scope => {
+      if (this.isRemoving(chatId)) return [];
       let id = highestIds(this.records).item;
-      const inserted = new Set<string>();
+      const inserted = new Map<string, number>();
       const rows: NonNullable<Change["words"]> = [];
-      for (const { form, meaning, new: isNew, messageId } of words) {
+      /** The new words, each with the questions that brought it. */
+      const brought: Use[] = [];
+      for (const { form, meaning, new: isNew, messageId, question } of words) {
         const key = formKey(form, language);
         // The same letters, optional marks and punctuation at the ends aside, as the identity lookup (sameLetters).
         const letters = markFold(trimEnds(key));
-        if (inserted.has(letters) || (isNew !== true && this.markVariants(language, key).length)) continue;
-        const shown = displayForm(form);
-        rows.push({ type: "word", id: ++id, language, kind: /\s|…/.test(shown) ? "expression" : "word", form: shown, form_key: key, meaning: meaning.trim(),
-          chat_id: chatId, message_id: messageId ?? null });
-        inserted.add(letters);
+        let made = inserted.get(letters);
+        if (made === undefined) {
+          if (isNew !== true && this.markVariants(language, key).length) continue;
+          const shown = displayForm(form);
+          made = ++id;
+          rows.push({ type: "word", id: made, language, kind: /\s|…/.test(shown) ? "expression" : "word", form: shown, form_key: key, meaning: meaning.trim(),
+            chat_id: chatId, message_id: messageId ?? null });
+          inserted.set(letters, made);
+        }
+        if (messageId !== undefined && question !== undefined) brought.push({ itemId: made, messageId, question });
       }
-      const added = rows.flatMap(row => (row.type === "word" ? [row.id] : []));
       this.index = derive({ ...this.records, words: [...this.records.words, ...rows.map(row => ({ op: "", ...row }))] });
-      const known = new Set(this.records.words.flatMap(row => (row.type === "use" && row.chat_id === chatId ? [pair(row.item_id, row.message_id)] : [])));
-      for (const { itemId, messageId } of uses()) {
-        const at = pair(itemId, messageId);
-        if (known.has(at) || !this.index.items.has(itemId)) continue;
-        known.add(at);
-        rows.push({ type: "use", item_id: itemId, chat_id: chatId, message_id: messageId });
+      const at = (itemId: number, messageId: string, question = "") => pair(pair(itemId, messageId), question);
+      const known = new Set(this.records.words.flatMap(row => (row.type === "use" && row.chat_id === chatId ? [at(row.item_id, row.message_id, row.question)] : [])));
+      for (const { itemId, messageId, question } of [...brought, ...uses()]) {
+        const key = at(itemId, messageId, question);
+        if (known.has(key) || !this.index.items.has(itemId)) continue;
+        known.add(key);
+        rows.push({ type: "use", item_id: itemId, chat_id: chatId, message_id: messageId, ...(question === undefined ? {} : { question }) });
       }
       this.save(scope, { words: rows });
-      return added;
+      return [...inserted.values()];
     });
   }
 
@@ -421,6 +437,14 @@ export class Store {
   }
 
   // ─── purge ──────────────────────────────────────────────────────────────
+  /** Saves that the learner asked to remove this session's traces. From then on it is never recorded again, and the
+   * removal is finished at the next start if it stops. */
+  markRemoving(chatId: string): Promise<void> {
+    const run = this.storage.withWriteScope(scope => markRemoving(scope, this.records, chatId));
+    this.writes = Promise.allSettled([this.writes, run]);
+    return run;
+  }
+
   /** Remove one chat's records from the files: its observations (and so the spellings only they taught), its question
    * uses and meaning additions (with the pronunciations of a word that loses one, which may describe it), then every
    * word the chat saved that no other chat answered or used. The words that keep observations from other chats lose
@@ -434,7 +458,7 @@ export class Store {
       const records = this.records;
       // Uses read from other sessions' saved questions, which may not be recorded yet. They keep a word by
       // themselves, whether or not there is room to record them.
-      const read = otherUses().filter(use => use.chatId !== chatId);
+      const read = otherUses().filter(use => !this.isRemoving(use.chatId));
       this.removed++;
       // Ids already given out are kept first: removing records must not free them. Only the last such row is needed.
       const ids = { op: randomUUID(), ids: highestIds(records) };
@@ -463,17 +487,18 @@ export class Store {
 
       rewrite(scope, records, "assessments", records.assessments.filter(a => !reassess(a.item_id) && !a.cited.some(id => gone.has(id))));
       rewrite(scope, records, "pronunciations", records.pronunciations.filter(p => !removed.has(p.item_id) && !shrunk.has(p.item_id)));
-      writeRetry(scope, records, {
+      writeRetry(scope, records.retry = {
         batches: records.retry.batches.filter(b => b.chat_id !== chatId),
         assessments: records.retry.assessments.filter(a => !reassess(a.item_id)),
         review: records.retry.review.filter(itemId => !removed.has(itemId)),
+        removing: records.retry.removing,
       });
       rewrite(scope, records, "observations", observations);
       rewrite(scope, records, "words", withUses(words, read));
       rewrite(scope, records, "finalized", records.finalized.filter(row => row.chat_id !== chatId));
       this.fullError = null;
       return [...removed];
-    }, undefined, chatId);
+    }, undefined, scope => markRemoving(scope, this.records, chatId));
   }
 
   // ─── schedules ──────────────────────────────────────────────────────────
