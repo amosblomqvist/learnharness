@@ -51,7 +51,7 @@ function run(callback: () => void | Promise<void>, report: (error: unknown) => v
 /** The exact core composer, with its learning/file defaults explicitly disabled. */
 export function PluginComposer({ value, onChange, onSend, busy = false, onStop, canSend, placeholder, autoFocus, onError = reportDefault }: PluginComposerProps & Extra) {
 	const { t } = useI18n();
-	return <Composer value={value} onChange={(next) => run(() => onChange(next), onError)} onSend={() => run(onSend, onError)}
+	return <Composer mainAction={false} value={value} onChange={(next) => run(() => onChange(next), onError)} onSend={() => run(onSend, onError)}
 		onStop={() => run(() => onStop?.(), onError)} busy={busy} canSend={canSend ?? value.trim().length > 0}
 		placeholder={placeholder ?? t("chat.messagePlaceholder")} autoFocus={autoFocus} defaultDropTarget={false} fileInsertion={false} clipboard={false} />;
 }

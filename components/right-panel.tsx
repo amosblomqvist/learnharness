@@ -147,7 +147,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 		{/* Keep the overlay probe in the frame rather than the hidden aside:
 		    its CSS length must remain measurable during auto-suppression. */}
 		<div ref={overlayProbe} data-right-panel-wco-probe="" aria-hidden="true" className="pointer-events-none invisible absolute top-0 left-0 h-0" style={{ width: "var(--lh-wco-right, 0px)" }} />
-		<aside ref={region} id={id} data-right-panel="" aria-label={t("panel.rightPanel")} hidden={!open} inert={!open} aria-hidden={!open || undefined}
+		<aside ref={region} id={id} data-right-panel="" data-lh-panel="side" aria-label={t("panel.rightPanel")} hidden={!open} inert={!open} aria-hidden={!open || undefined}
 		className="lh-right-panel lh-no-drag relative flex min-h-0 min-w-0 shrink-0 flex-col items-end bg-background"
 		style={{ "--lh-panel-width": geometry.total ? `${geometry.width}px` : "22rem", maxWidth: "100%" } as React.CSSProperties}>
 		<div data-right-panel-inner="" className="flex h-full min-h-0 shrink-0 flex-col" style={{ width: "calc(var(--lh-panel-width) - 1px)" }}>
@@ -172,7 +172,7 @@ export function RightPanelRegion({ regionRef: region, native, nativeThread, nati
 			onPointerMove={event => { const start = drag.current; if (start?.pointer === event.pointerId && start.lifetime === state?.getPageLifetime() && !start.lifetime?.aborted) resize(start.width + start.x - event.clientX, false); }}
 			onLostPointerCapture={event => finishDrag(event.pointerId)} onPointerCancel={event => finishDrag(event.pointerId)} onPointerUp={event => finishDrag(event.pointerId)}
 			onKeyDown={event => {
-				if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+				if (event.altKey || event.ctrlKey || event.metaKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
 				event.preventDefault(); event.stopPropagation(); resize(geometry.width + (event.key === "ArrowLeft" ? 16 : -16));
 			}} />
 	</aside></>;

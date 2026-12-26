@@ -11,6 +11,7 @@ import { QUESTION_TRANSCRIPT_CARD } from "./question-transcript-presentation";
 import { findSurfaceBoundary } from "./plugin-surface-targets";
 import { ARROW_HEAD } from "./plan-block";
 import type { PanelIntent } from "./right-panel-layout";
+import { DEFAULT_STRUCTURE_FILTERS, rememberStructureFilters, structureFiltersFor } from "./session-structure-filters";
 import { overviewPlanVisitTarget, sessionOverview, type OverviewChild, type OverviewDestination, type OverviewEntry, type OverviewPhase, type OverviewQuestionStatus } from "./session-overview-model";
 import { overviewPlanRuns } from "./session-overview-plan";
 import { useI18n } from "@/components/i18n-provider";
@@ -219,6 +220,18 @@ function PlanRunArrow() {
 			<path d={ARROW_HEAD} transform="translate(104 0) rotate(90)" />
 		</svg>
 	</div>;
+}
+
+/** Remembered per session. Only the client-side Structure tab renders these,
+ * so reading storage in the first client render can't mismatch server markup. */
+export function useSessionStructureFilters(sessionId: string) {
+	const [filters, setFilters] = useState<StructureOptions>(() => typeof document === "undefined"
+		? { ...DEFAULT_STRUCTURE_FILTERS } : structureFiltersFor(document, sessionId));
+	const choose = useCallback((next: StructureOptions) => {
+		setFilters(next);
+		rememberStructureFilters(document, sessionId, next);
+	}, [sessionId]);
+	return [filters, choose] as const;
 }
 
 interface StructureControls {

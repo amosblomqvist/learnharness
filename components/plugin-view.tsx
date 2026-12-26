@@ -7,6 +7,7 @@ import { SurfaceRegion, usePageSurfaceBoundary } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SettingsIcon } from "lucide-react";
+import { TopBarRecordingSign } from "@/components/recording-sign";
 import { TopBar } from "@/components/top-bar";
 import { PluginTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
@@ -33,10 +34,11 @@ export function PluginViewScreen({ pluginId, viewId }: { pluginId: string; viewI
 		? { surface: "plugin-view", pluginId, viewId } : undefined);
 	const unavailable = !plugin ? t("pluginHost.notInstalled") : !plugin.info.enabled ? t("pluginHost.disabled") : t("pluginHost.viewUnavailable");
 	return <div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-		<div className="flex min-w-0 flex-1 flex-col">
+		<div data-lh-panel="main" className="relative flex min-w-0 flex-1 flex-col">
 		<TopBar companionReveal={<RightPanelRevealButton target={surfaceTarget} />}>
 			<h1 data-plugin-chrome-title className="min-w-0 truncate font-title text-3xl tracking-tight">{view?.name ?? plugin?.info.manifest?.name ?? t("pluginHost.plugin")}</h1>
 			<div className="min-w-4 flex-1" aria-hidden="true" />
+			<TopBarRecordingSign />
 			<PluginTopBarActions context={{ placement: "top-bar", surface: "plugin-view", pluginId, viewId }}
 				surfaceTarget={!loading && view && plugin?.info.enabled ? surfaceTarget : undefined} />
 			<Hint label={t("pluginHost.settings")} side="bottom">

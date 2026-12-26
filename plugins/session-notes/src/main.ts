@@ -212,6 +212,7 @@ export function activate(ctx: PluginFrontendContext): void {
     id: "add-to-notes",
     get name() { return t(locale, "action.addToNotes"); },
     icon,
+    otherPluginSessions: true,
     run: selection => notes(selection.sessionId).append(selection.markdown ?? selection.text),
   });
 }

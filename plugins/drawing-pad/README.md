@@ -1,6 +1,6 @@
 # Drawing Pad
 
-A trusted-local Core LearnHarness plugin for drawing over read-only question references.
+A trusted-local Core LearnHarness plugin for drawing, optionally over a read-only question reference.
 Requires the public [session-view context](../../docs/plugin-view-context.md),
 [scoped action shortcuts](../../docs/plugin-authoring.md#action-shortcuts), surfaces
 and learner-submission interception APIs. A version number alone does not establish
@@ -25,33 +25,59 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
   you return. Closing the pad forgets the pin, not the session's unsent work.
-- A revealed, available built-in question shows question/context/options in the host's
+- The pad is blank unless the question is on (off by default). Switch it with
+  **Show question** in Settings → Drawing Pad; the pad has no control for it, and an
+  open pad follows the setting at once.
+  Off, the question is neither shown nor included in the image you send, and a blank
+  sheet exports only your ink. Switching never moves or erases ink. Turning it on
+  shows the question captured when the sheet was opened, if it is still unanswered.
+  The pad never waits for the question: it opens at once and the question appears when
+  rendered. If rendering fails, drawing and sending still work without it; turn the
+  setting off and on to retry.
+  The bullets about the reference below apply while it is on.
+- With **Show question** on, a revealed, available built-in question shows question/context/options in the host's
   actual order. A native practice problem shows its statement. Public `mountMarkdown`
   preserves the host's Markdown/math rendering. Unrevealed questions, custom question
   or problem tools, unavailable input, and ordinary input start blank. No answer keys,
   learner drafts/selections/confidence, custom payloads, or transcript are captured.
 - The window is a viewport onto unrestricted drawing coordinates, not a fitted sheet.
-  The reference uses the native composer's normal question-content width:
-  `calc(42rem - 2px)` (670 CSS pixels at a 16px root), derived from the current 46rem
-  dock column minus outer padding, shell borders, and question padding. It does not
-  use the window width, even when first opened in a narrow window. Height includes
-  the complete content. The reference center defines the world origin; the camera
-  places it bottom-center with a 24px gap. Resizing retains that bottom-center anchor
-  and the saved Hand-pan offset without scaling or rewrapping the reference or ink.
+  The reference wraps to the pad it is captured in, with a 12px margin each side, up to
+  the native composer's normal question-content width: `calc(42rem - 2px)` (670 CSS
+  pixels at a 16px root), derived from the current 46rem dock column minus outer
+  padding, shell borders, and question padding. Formulas, code, tables and pictures
+  that cannot wrap are shrunk to fit. Height includes the complete content.
+  While a sheet has no ink, a pad whose width changes wraps the question again; once
+  there is ink, the width is kept, so ink never moves relative to the question.
+  The reference's bottom center defines the world origin; the camera places it 56px
+  above the bottom edge, clear of the zoom buttons. Resizing retains that
+  bottom-center anchor and the saved pan and zoom.
   Pen and Eraser work over the whole surface, including beyond the reference.
   Blank sheets retain their centered origin.
-- **Hand** drags the view at fixed scale, moving reference and ink together. Camera
-  position is retained with each held session sheet across closing/navigation/remounts.
+- **Hand** drags the view, moving reference and ink together. Camera position and
+  zoom are retained with each held session sheet across closing/navigation/remounts,
+  and reset with a new sheet or problem.
   Off-screen ink remains eligible for export; camera movement is not a content edit
   or an Undo entry. Holding the **right mouse button** and dragging temporarily
   pans with any selected tool; release or cancellation ends that gesture without
   switching tools, drawing/erasing, or adding an Undo entry. Pointer capture keeps
   panning/release working outside the canvas. Stylus-eraser behavior is unchanged.
-  No zoom or Redo.
+  No Redo.
+- **Scrolling** over the sheet, or a trackpad pinch, zooms continuously around the
+  cursor, from 50% to 200%. A mouse-wheel click is about 10%. Zoom catches gently
+  on 100%: it stops there on the way past, and a little more pinch or trackpad
+  scrolling is needed to leave.
+- **− 100% +** at the bottom right steps through 50, 67, 75, 80, 90, 100, 110, 125,
+  150, 175 and 200% around the middle of the view. The percentage resets to 100%.
+- **-** and **=** step out and in and keep stepping while held, at the keyboard's
+  repeat rate, and **0** returns to 100%, while you are working in the pad. A rebound
+  key repeats too. Cmd/Ctrl+0, + and - remain the app's own zoom.
+- Zooming is ignored during a stroke or pan. Strokes keep their width in drawing
+  coordinates, so they look thicker zoomed in, and export ignores zoom. The 200% cap
+  keeps ink written while zoomed in large enough to stay readable in the exported image.
 - Pen, whole-stroke Eraser, Undo, and Clear reuse the
   handwriting contribution's pressure-sensitive pen/mouse mechanics. Touch is ignored.
-  Pen, Eraser, Hand, and Undo are icon-only controls with accessible names and tooltips;
-  Clear remains text. Controls form a compact top-left floating cluster, not a reserved
+  Pen, Eraser, Hand, Undo, and the zoom buttons are icon-only controls with
+  accessible names and tooltips; Clear and the percentage remain text. Controls form a compact top-left floating cluster, not a reserved
   toolbar row: the canvas fills the surface, and transparent gaps/padding pass pointer
   input through. Actual controls remain clickable above the ink. A held stylus eraser
   button temporarily selects Eraser while using Pen/Eraser; Hand gestures pan rather
@@ -61,13 +87,13 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
   an untouched or explicitly cleared sheet captures a fresh reference and drops its
   history. An erased sheet with undo history retains its original background until
   cleared/reset.
-- Existing work retains its original reference content and geometry when reopened/resized.
+- Existing work retains its original reference content, wrapping and geometry when reopened/resized.
   Live app theme/palette changes re-rasterize that same saved learner-visible reference,
   never substitute later question/input content, and recolor ink for the active app mode.
   Original strokes, dimensions, and Hand-pan position are preserved. The selected app
   theme (`html.light`/`html.dark`), not the OS color preference, controls the palette.
   Already submitted images remain unchanged.
-  Export tightly crops the union of the complete reference and all visible (not erased)
+  Export tightly crops the union of the complete reference (when shown) and all visible (not erased)
   ink, including off-screen work, with 24 CSS pixels of padding. A blank reference
   contributes no artificial canvas rectangle. No toolbar or camera/viewport extent is
   included. Apply Image scale, then reduce further if needed to stay within the fixed
@@ -81,6 +107,15 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - Teaching: acknowledged acceptance clears only the captured unchanged revision.
   Newer edits survive. Failed/refused/cancelled attempts and lost acknowledgment retain
   work. Later model failure does not restore an already consumed drawing.
+- Teaching: once a submission that sent a drawing or answered a question is accepted,
+  the question leaves the sheet. An open pad carries on blank where you are; it does
+  not load the next question. Closing an empty sheet and reopening it captures the
+  current one.
+- A question picture is never attached to an answer to a different question, for
+  example after the pad's question was answered without it. A teaching message that
+  answers nothing never carries one, even if the pad still shows it because the
+  question was dismissed elsewhere. In practice, such messages keep including the
+  problem until a new problem is accepted.
 - Practice: retain the board/undo history across submissions, conclusion, dismissal,
   and generation abort. Send an image only when the current visible drawing differs
   from the last acknowledged image. Undo back to that image does not resend it. Color
@@ -95,7 +130,7 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 
 ## Keyboard shortcuts
 
-Settings → Keyboard → Drawing Pad lists all four actions, including when the pad
+Settings → Keyboard → Drawing Pad lists all seven actions, including when the pad
 is closed. They use the host's shared action/shortcut registry, so Rebind, Clear,
 and Reset work without reloading.
 
@@ -105,20 +140,28 @@ and Reset work without reloading.
 | Undo drawing | Cmd/Ctrl+Z |
 | Toggle pen/eraser | Cmd/Ctrl+Shift+E |
 | Hand (select, not toggle) | Cmd/Ctrl+Shift+H |
+| Zoom drawing out | - |
+| Zoom drawing in | = |
+| Reset drawing zoom | 0 |
 
-These shortcuts are scoped to teaching/practice pages. Undo and tool switching
-additionally require a ready, open pad with drawing focus and no active gesture.
+The first four are scoped to teaching/practice pages; the zoom keys are scoped to
+the pad and never fire while typing. All but Draw require a ready, open pad with
+drawing focus and no active gesture.
 They do not steal Undo from inputs, textareas, contenteditable areas, or other
 focused editors. Switching from Hand selects Pen; switching tools never edits ink.
 The Hand shortcut selects Hand just like its toolbar button; pressing it again
 keeps Hand selected. Cmd/Ctrl+Shift+E returns from Hand to Pen. Native Cmd+H (Hide)
 and Cmd+E are not overridden.
 The host blocks shortcuts behind dialogs, menus, or foreign-plugin surfaces and
-ignores held-key repeats/IME input. There is no separate hard-coded Undo listener.
+ignores IME input. A held key runs its action once, except zoom out and zoom in, which
+repeat; an app without repeating plugin shortcuts runs them once per press. There is
+no separate hard-coded Undo listener.
 
 ## Settings
 
 Settings → Drawing Pad:
+
+- **Show question**: default **off**. See Behavior.
 
 - **Dark mode ink color**: default **white** (`#ffffff`).
 - **Light mode ink color**: default **black** (`#000000`).
@@ -134,8 +177,9 @@ Settings → Drawing Pad:
   resends. Each submission attempt freezes its scale. Very small scales that produce
   no visible ink refuse export and retain the drawing rather than sending a blank PNG.
 
-The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}` in its
-own `data/settings.json`. `set-ink-color` accepts exactly one `{darkInkColor}` or
+The backend stores only `{revision, darkInkColor, lightInkColor, imageScale}`, plus
+`showQuestion` only while it is on, in its own `data/settings.json`. Drawing Pad
+versions without that setting cannot load a file that contains it. `set-ink-color` accepts exactly one `{darkInkColor}` or
 `{lightInkColor}` field per call; there is no legacy `inkColor` alias. Invalid/write-failed
 values are not published as saved settings.
 
@@ -145,7 +189,10 @@ Reference content comes solely from the public session view's `input` at mount
 (or at the Draw action on older hosts). Full history, solutions, custom payloads
 and unsent learner drafts are not used to build references.
 The backend's read-only `get-session-poses` operation returns **only accepted pose
-occurrence identifiers** from public native acknowledgment records. Existing
+occurrence identifiers** from public native acknowledgment records: native `problem`
+results and accepted plugin problems, including selected-processing ones. A rejected
+attempt is not a pose. It answers for any saved session, including plugin session kinds,
+and returns an empty list for a missing one. Existing
 `turn-settled`/`record-changed` notifications and resync reads detect new poses, including
 while the pad is closed. It does not reconstruct active-question state, interpret
 conclusion/dismissal, or duplicate host option projection/shuffling. Submission context
@@ -227,7 +274,7 @@ The fixture uses actual host Markdown/math/Mermaid and action/shortcut/Keyboard
 components. Surface shells, preference fields, submission acceptance and event
 transport remain adapters, not an installed app. It inspects canvas pixels and
 composite PNGs, export limits, camera-independent geometry, practice image suppression,
-remount/cancellation cleanup, fonts, shortcuts and right-drag/pen gestures. `--built`
+remount/cancellation cleanup, fonts, shortcuts, zoom, held zoom keys and right-drag/pen gestures. `--built`
 loads `dist/main.js`; source-mode tests do not regenerate the bundle.
 
 Use disposable data and loopback fixtures, not real learning profiles or paid providers.

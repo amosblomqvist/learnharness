@@ -85,7 +85,7 @@ const { danglingQuestionOf, activeProblemOf, newUserMessage, newAnswerResult, ne
 const { newSideThread, newSideQuestion, sideChatLessonDocument, sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { projectView } = await import("../src/core/view.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { stores: { coverage, graphStore } } = await import("../src/server/stores.ts");
 const { closeLiveAcpSession } = await import("../src/agent/antigravity/acp-agent.ts");
 const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
 const { refreshAntigravityCatalog } = await import("../src/server/antigravity-config.ts");
@@ -761,7 +761,7 @@ test("warm, cold, and missing reference reads preserve the same canonical pendin
 
 test("a lost native reference does not change plugin availability or a canonical practice pose", async () => {
  const chat = newSession();
- const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
+ const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, coverage, isBusy: () => false, isCompacting: () => false, readMetadata: () => null });
  const get = () => getChat(new Request(`http://localhost/api/chats/${chat.id}`), {params:Promise.resolve({id:chat.id})}).then(r=>r.json());
  const list = async () => (await (await listChats()).json()).chats.find((c: {id:string}) => c.id === chat.id);
  const occurrence = { messageId: "plugin-pose", contentIndex: 0, toolCallId: "call", toolName: "custom_code" };

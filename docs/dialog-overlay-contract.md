@@ -54,6 +54,16 @@ traversal. Accepted actions dismiss only that selection, never a selection made 
 while a plugin operation settles. Plugin result surfaces and panel entries use the
 existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
+### Recording sign over a dialog
+
+While the mic is on and the recording's own Stop button is out of sight, an open
+dialog holds a Stop button at the top centre, in the dialog's popup host, so it is
+within the modal's focus and accessibility boundary. A view the dialog holds with
+its own top bar, such as the chain picker, takes the button in that bar instead. Clicking it neither closes
+the dialog nor moves focus. Escape still only closes the dialog, and recording
+goes on. Tab cannot reach the button: the **Toggle dictation** shortcut is its
+keyboard route, and only stops while the button shows.
+
 ### Passive tooltips
 
 Tooltips do not own interaction layers or intercept Escape. They remain associated with

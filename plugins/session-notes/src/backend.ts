@@ -49,7 +49,7 @@ export function activate(ctx: Context): () => Promise<void> {
   function requireSession(id: string) {
     requireActive();
     const saved = ctx.learning.getSession(id);
-    if (!saved || saved.id !== id || (saved.kind !== undefined && saved.kind !== "teach" && saved.kind !== "practice")) {
+    if (!saved || saved.id !== id) {
       throw new Error(t("en", "error.savedSessionsOnly"));
     }
   }

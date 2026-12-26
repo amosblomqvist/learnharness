@@ -5,12 +5,18 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
+import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
+import { resolveOverviewTarget } from "../components/session-navigation.tsx";
+import { kbdEventForAction } from "../src/core/index.ts";
+import { planBlocksFor } from "../src/core/plan-blocks.ts";
+import { buildProbeHandoffSteer } from "../src/core/contracts/jobs.ts";
+import type { PluginSelectedQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { rightPanelLayouts, type PanelLayout } from "../components/right-panel-layout.ts";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY } from "../components/right-panel-state.ts";
 import { NATIVE_PLAN_IDENTITY } from "../components/session-plan-opening.ts";
-import type { LhMessage, PlanTree, SideChatThread, PluginSidePanelRegistration } from "../src/core/index.ts";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import type { ChatKind, LhMessage, PlanTree, SideChatThread, PluginInfo, PluginSessionShape, PluginSidePanelRegistration } from "../src/core/index.ts";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 
 const KEY = "lh:right-panel-layout";
 const sessionKey = ["session", "one"] as const;
@@ -37,25 +43,32 @@ const listed = (threads = [thread], answering: Record<string, string> = {}) => R
 
 /** Real Chat, page boundary, right split, storage and plugin registration;
  * only the browser APIs and same-origin record reads are synthetic. */
-async function fixture(storage = new Map<string, string>(), { list = () => listed(), recordMessages = messages }: {
-	list?: () => Response | Promise<Response>; recordMessages?: LhMessage[];
+async function fixture(storage = new Map<string, string>(), { list = () => listed(), recordMessages = messages, kind, initialShape, initialKindAppearance, catalogFetch }: {
+	list?: () => Response | Promise<Response>; recordMessages?: LhMessage[]; kind?: ChatKind; initialShape?: PluginSessionShape;
+	initialKindAppearance?: React.ComponentProps<typeof Chat>["initialKindAppearance"]; catalogFetch?: typeof fetch;
 } = {}) {
 	let listRead = list, attachRead = settled as () => Response | Promise<Response>;
 	let registration!: PluginSidePanelRegistration;
 	const pluginMounts: AbortSignal[] = [], pluginCleanups: AbortSignal[] = [];
+	const pluginSessions: { kind: PluginSessionShape; sessionKindId: ChatKind }[] = [];
 	const requests: { url: string; init?: RequestInit }[] = [];
-	const chat = <Chat chatId="one" title="Native restoration fixture" initialMessages={recordMessages} initialConfigured={false} />;
+	let status: { available: boolean; shape: PluginSessionShape; reason?: string } | undefined;
+	let signalKind = (_data: string) => {};
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent(name, fn) { if (name === "plugins-changed") signalKind = fn; } });
+	const chat = <Chat chatId="one" title="Native restoration fixture" initialMessages={recordMessages} initialConfigured={false}
+		kind={kind} initialShape={initialShape} initialKindAppearance={initialKindAppearance} />;
 	const view = (hidden = false) => <PathnameContext.Provider value={hidden ? "/" : "/chat/one"}>
-		<React.Activity mode={hidden ? "hidden" : "visible"}>{chat}</React.Activity>
+		<ServerEventsProvider connect={connect}><React.Activity mode={hidden ? "hidden" : "visible"}>{chat}</React.Activity></ServerEventsProvider>
 	</PathnameContext.Provider>;
 	const f = await mountPluginChrome({ activate(ctx) {
 		registration = ctx.registerSidePanel({ id: "notes", title: "Notes", mount(root, context) {
 			pluginMounts.push(context.signal);
+			if (context.surface === "session") pluginSessions.push({ kind: context.kind, sessionKindId: context.sessionKindId });
 			const input = root.ownerDocument.createElement("input"); input.dataset.notesInput = ""; root.append(input);
 			return () => { pluginCleanups.push(context.signal); };
 		} });
 	} }, view(), {
-		pathname: "/chat/one",
+		pathname: "/chat/one", catalogFetch,
 		prepareDom(dom) {
 			const previous: { object: object; key: string; descriptor?: PropertyDescriptor }[] = [];
 			const define = (object: object, key: string, descriptor: PropertyDescriptor) => {
@@ -79,7 +92,7 @@ async function fixture(storage = new Map<string, string>(), { list = () => liste
 			if (init?.method && init.method !== "GET") throw new Error(`Unexpected record mutation: ${init.method} ${url}`);
 			if (url === "/api/chats/one/side-chats") return listRead();
 			if (url === `/api/chats/one/side-chats/${thread.id}`) return attachRead();
-			if (url === "/api/chats/one") return Response.json({ id: "one", messages: recordMessages });
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages: recordMessages, sessionKind: status });
 			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 			if (url === "/api/settings") return Response.json({});
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
@@ -89,13 +102,14 @@ async function fixture(storage = new Map<string, string>(), { list = () => liste
 			throw new Error(`Unexpected fixture request: ${url}`);
 		},
 	});
-	return { ...f, requests, pluginMounts, pluginCleanups,
+	return { ...f, requests, pluginMounts, pluginCleanups, pluginSessions,
 		panel() { const panel = findCurrentSurfaceBoundary(document)?.rightPanel; assert.ok(panel); return panel; },
 		layout: () => rightPanelLayouts(document).get(sessionKey),
 		async enter(hidden = false) { await f.render(view(hidden)); },
 		async openPlugin() { await act(async () => { registration.open(); }); },
 		setList(read: typeof listRead) { listRead = read; },
 		setAttach(read: typeof attachRead) { attachRead = read; },
+		async kindStatus(next: NonNullable<typeof status>) { status = next; await act(async () => { signalKind("{}"); }); },
 		async clickSelector(selector: string) { const node = document.querySelector<HTMLElement>(selector); assert.ok(node, selector); await f.click(node); },
 		assertReadOnly() { assert.deepEqual(requests.filter(({ init }) => init?.method && init.method !== "GET").map(({ url, init }) => `${init!.method} ${url}`), []); },
 	};
@@ -103,6 +117,122 @@ async function fixture(storage = new Map<string, string>(), { list = () => liste
 const sideInput = () => document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
 const nativeRoot = () => findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.find(entry => entry.id === NATIVE_SIDE_PANEL)?.root;
 const mainInput = () => document.querySelector<HTMLElement>('[data-file-path-input]')!;
+
+test("a panel in a practice-shaped plugin session receives its exact kind, not the native practice ID", async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "practice" });
+	try {
+		await f.openPlugin();
+		assert.deepEqual(f.pluginSessions, [{ kind: "practice", sessionKindId: "fixture:review" }]);
+	} finally { await f.close(); }
+});
+
+const kindTag = () => document.querySelector('[data-testid="session-kind-tag"]');
+const catalogListing = (...plugins: PluginInfo[]) => Response.json({ plugins, directory: "/in-memory-plugins" });
+const kindIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" /></svg>';
+const reviewPlugin = (shape: PluginSessionShape, icon?: string): PluginInfo => ({ ...pluginInfo(),
+	sessionKinds: [{ id: "fixture:review", label: "Notebook review", shape, icon }] });
+
+for (const kind of ["teach", "practice"] as const) test(`native ${kind} uses the right session-kind and Structure spots`, async () => {
+	const f = await fixture(undefined, { kind });
+	try {
+		assert.equal(kindTag()?.textContent, kind === "practice" ? "Practice" : undefined);
+		assert.equal(!!kindTag()?.querySelector("svg.lucide-dumbbell"), kind === "practice");
+		assert.equal(!!document.querySelector('[data-testid="session-structure-chip"]'), kind === "teach");
+	} finally { await f.close(); }
+});
+
+for (const initialShape of ["practice", "teaching", "free"] as const) test(`plugin ${initialShape} shows the declared kind, while only teaching gets Structure`, async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape, catalogFetch: async () => catalogListing(reviewPlugin(initialShape, kindIcon)) });
+	try {
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg circle"), "the plugin's own icon");
+		assert.equal(!!document.querySelector('[data-testid="session-structure-chip"]'), initialShape === "teaching");
+	} finally { await f.close(); }
+});
+
+for (const available of [true, false]) test(`the loaded kind spot shows ${available ? "the active kind then follows live changes" : "only the unavailable icon"}`, async () => {
+	const initial = deferred<Response>();
+	const active = reviewPlugin("free");
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free", catalogFetch: () => initial.promise });
+	const unavailable = () => {
+		assert.equal(kindTag()?.textContent, "");
+		assert.ok(kindTag()?.querySelector('svg.lucide-puzzle[aria-label="Plugin session (plugin unavailable)"]'));
+	};
+	try {
+		assert.equal(kindTag(), null, "loading is not unavailable");
+		await act(async () => initial.resolve(available ? catalogListing(active) : catalogListing()));
+		if (!available) { unavailable(); return; }
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg.lucide-puzzle[aria-hidden=true]"), "an active iconless kind keeps its name and gets the puzzle");
+		await act(async () => { f.owner.manager.reconcile([{ ...active, enabled: false, status: "disabled" }]); });
+		unavailable();
+		await act(async () => { f.owner.manager.reconcile([reviewPlugin("free", kindIcon)]); });
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg circle"));
+	} finally { await f.close(); }
+});
+
+test("the server's first-paint kind appearance yields to a ready catalog", async () => {
+	const initial = deferred<Response>();
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free", catalogFetch: () => initial.promise,
+		initialKindAppearance: { label: "Initial notebook", icon: kindIcon } });
+	try {
+		assert.equal(kindTag()?.textContent, "Initial notebook");
+		assert.ok(kindTag()?.querySelector("svg circle"));
+		await act(async () => initial.resolve(catalogListing(reviewPlugin("free"))));
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg.lucide-puzzle"));
+		await act(async () => { f.owner.manager.reconcile([]); });
+		assert.equal(kindTag()?.textContent, "", "stale first-paint metadata does not return");
+		assert.ok(kindTag()?.querySelector('[aria-label="Plugin session (plugin unavailable)"]'));
+	} finally { await f.close(); }
+});
+
+for (const shape of ["practice", "free"] as const) test(`a live ${shape} shape releases Structure but remembers it for teaching`, async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "teaching" });
+	try {
+		const structure = () => f.panel().getSnapshot().entries.find(entry => entry.identity?.[0] === "native-structure");
+		await f.openPlugin();
+		await f.clickSelector('[data-testid="session-structure-chip"]');
+		const before = structure();
+		assert.ok(before?.root.isConnected);
+		assert.equal(f.panel().getSnapshot().active, before.id);
+		await f.kindStatus({ available: true, shape });
+		assert.equal(document.querySelector('[data-testid="session-structure-chip"]'), null);
+		const shortcut = new window.Event(kbdEventForAction("open-session-structure"), { cancelable: true });
+		await act(async () => { window.dispatchEvent(shortcut); });
+		assert.equal(shortcut.defaultPrevented, false, "the shape-ineligible command does not open a tab");
+		assert.equal(structure(), undefined);
+		assert.equal(before.root.isConnected, false);
+		assert.deepEqual(f.panel().getSnapshot().entries.map(entry => entry.title), ["Notes"]);
+		assert.ok(f.layout().entries.some(entry => entry.id[0] === "native-structure"));
+		assert.match(document.querySelector('[data-page-main-body]')?.textContent ?? "", /Current synthetic explanation/);
+		await f.kindStatus({ available: true, shape: "teaching" });
+		assert.ok(document.querySelector('[data-testid="session-structure-chip"]'));
+		const restored = structure();
+		assert.ok(restored?.root.isConnected);
+		assert.notEqual(restored.root, before.root, "teaching restores a fresh Structure mount");
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
+test("a free session exposes its exact shape in panels and action reads and still has Side Question", async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free" });
+	try {
+		await f.openPlugin();
+		assert.deepEqual(f.pluginSessions, [{ kind: "free", sessionKindId: "fixture:review" }]);
+		const context = f.owner.manager.shortcutPageContext();
+		assert.ok(context?.surface === "session");
+		assert.equal(context.kind, "free");
+		assert.equal(context.view.phase, "free");
+		assert.equal(context.view.input.type, "text");
+		assert.equal(document.querySelector('[data-testid="session-structure-chip"]'), null);
+		await f.clickSelector('[data-side-segment-id="earlier"]');
+		assert.ok(sideInput());
+		assert.match(document.querySelector('[data-testid="side-thread"]')?.textContent ?? "", /Saved earlier answer/);
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
 
 test("actual Chat restores a hidden older native dock beside a registered tab across retained Activity", async () => {
 	const storage = new Map<string, string>();
@@ -231,6 +361,42 @@ const planMessages: LhMessage[] = [
 		content: [{ type: "text", text: "Plan saved" }], details: { ok: true, tree: planTree } },
 	...messages,
 ];
+for (const presentation of ["open", "reveal"] as const) for (const status of ["pending", "answered", "dismissed"] as const) test(`Structure links the ${presentation} ${status} selected quiz to the exact pose and node`, async () => {
+	const occurrence = { messageId: "selected-pose", contentIndex: 1, toolCallId: "quiz-call", toolName: "selected_teach" };
+	const input = { nodeId: "intro", question: "Public quiz stem", payload: { reference: "PRIVATE QUIZ PAYLOAD" } };
+	const snapshot: PluginSelectedQuestionSnapshot = { protocolVersion: 3, occurrence, input,
+		questionId: "selected-q", pluginId: "fixture", typeId: "selected", label: "Selected quiz", variant: "teach", teachPresentation: presentation,
+		contractVersion: 1, questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: false, requiresAnswerRefinement: false };
+	const plan = planMessages.slice(0, 2);
+	const history: LhMessage[] = [
+		{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "finish-probe" })], { stopReason: "toolUse" }), id: "probe" },
+		{ id: "probe-result", role: "toolResult", toolName: "probe_done", toolCallId: "finish-probe", content: [], details: { ok: true }, isError: false, timestamp: 0 },
+		buildProbeHandoffSteer("one"), ...plan, ...planBlocksFor([], plan, planTree, plan),
+		{ ...fauxAssistantMessage([{ type: "text", text: "## Teaching passage" }, fauxToolCall(occurrence.toolName, input, { id: occurrence.toolCallId })], { stopReason: "toolUse" }),
+			id: occurrence.messageId, lhQuestions: { [occurrence.contentIndex]: snapshot } },
+	];
+	if (status !== "pending") history.push({ role: "toolResult", id: "settlement", toolCallId: occurrence.toolCallId, toolName: occurrence.toolName,
+		timestamp: 6, content: [], isError: false, lhQuestionOccurrence: occurrence, details: status === "answered"
+			? { kind: "plugin-question", questionId: snapshot.questionId, pluginId: snapshot.pluginId, typeId: snapshot.typeId, contractVersion: 1, answer: "Learner answer", answeredAt: "2026-01-01T00:00:00Z" }
+			: { kind: "plugin-question-cancelled", questionId: snapshot.questionId, reason: "dismissed", occurrence } });
+	const f = await fixture(undefined, { kind: "fixture:lesson", initialShape: "teaching", recordMessages: history });
+	try {
+		await f.clickSelector('[data-testid="session-structure-chip"]');
+		const outline = document.querySelector('[data-session-structure]');
+		assert.ok(outline);
+		const row = outline.querySelector(`[data-overview-question="${status}"]`);
+		assert.ok(row, outline.textContent);
+		assert.match(row.getAttribute("aria-label")!, /Public quiz stem/);
+		assert.equal(row.closest('[data-overview-plan-node]')?.getAttribute("data-overview-plan-node"), "intro");
+		assert.doesNotMatch(outline.textContent!, /PRIVATE QUIZ PAYLOAD/);
+		const id = JSON.stringify(["entry", occurrence.messageId, occurrence.contentIndex, "overview"]);
+		const transcript = document.querySelector<HTMLElement>('[data-page-main-body]')!;
+		const target = resolveOverviewTarget(transcript, { id });
+		assert.ok(target);
+		assert.equal(target.hasAttribute("data-transcript-anchor"), status === "pending");
+	} finally { await f.close(); }
+});
+
 const planLayout: PanelLayout = { entries: [{ id: NATIVE_PLAN_IDENTITY }, { id: pluginIdentity }],
 	recent: [NATIVE_PLAN_IDENTITY, pluginIdentity], active: pluginIdentity, visible: true };
 const planPopup = () => document.querySelector<HTMLElement>('[data-testid="plan-popup"]');

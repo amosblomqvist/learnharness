@@ -9,6 +9,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { captureSelection, sameSelection, type CapturedSelection } from "./selection-text";
+import { ownToolbarTab } from "./plugin-editor-tab";
 import type { SelectionAction } from "./selection-action-registry";
 import {
 	isSelectionRectVisible, observeSelectionActions, resolveSelectionActionPosition,
@@ -178,24 +179,27 @@ export function SelectionToolbar({ viewport, pageTarget, actions }: { viewport: 
 				if (!owns || controller?.getEventOwner(event)) return;
 				controller?.claimEscape(event);
 				event.preventDefault(); event.stopPropagation();
-				return;
 			}
+		};
+		const tab = (event: KeyboardEvent) => {
+			const toolbar = toolbarRef.current;
 			// Provider capture always prevents native Tab. This is an explicit
 			// local binding, not native tab traversal.
 			if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey || !toolbar || !eligible() ||
-				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return;
+				toolbar.contains(event.target as Node) || !selectionKeyOrigin(event, viewport, toolbar)) return false;
 			const fresh = visibleCapture(viewport);
-			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return; }
+			if (!fresh || !stateRef.current || !sameSelection(stateRef.current.capture, fresh)) { invalidate(); return false; }
 			const first = toolbar.querySelector<HTMLButtonElement>("button:not([disabled])");
-			if (!first) return;
-			event.preventDefault(); event.stopPropagation();
+			if (!first) return false;
 			openerRef.current = doc.activeElement instanceof view.HTMLElement ? doc.activeElement : null;
 			first.focus({ preventScroll: true });
+			return true;
 		};
+		const releaseTab = ownToolbarTab(tab);
 		doc.addEventListener("keydown", keys, true);
 		doc.addEventListener("selectionchange", observer.selectionChanged);
 		return () => {
-			unsubscribe?.(); boundary.signal.removeEventListener("abort", invalidate);
+			releaseTab(); unsubscribe?.(); boundary.signal.removeEventListener("abort", invalidate);
 			doc.removeEventListener("keydown", keys, true); doc.removeEventListener("selectionchange", observer.selectionChanged);
 			observer.dispose(); observerRef.current = null; stateRef.current = null; openerRef.current = null;
 		};

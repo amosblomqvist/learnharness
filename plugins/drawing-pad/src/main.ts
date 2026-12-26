@@ -1,10 +1,11 @@
 import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginPageWindowRegistration, PluginSettingsSchema, PluginSidePanelContext, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetHandle } from "learnharness-plugin-api";
 import { abortable } from "./abort.ts";
 import { exportSheet } from "./capture.ts";
-import { acceptedPoseKeys, occurrenceKey, parsePoseResponse } from "./poses.ts";
+import { acceptedPoseKeys, observedPose, parsePoseResponse } from "./poses.ts";
+import { questionOccurrence } from "./reference.ts";
 import { colorError, imageScaleError, parseSettings, type Settings } from "./settings.ts";
 import { mountSheet, type MountedSheet } from "./sheet.ts";
-import { Sheets, type SessionSheet } from "./state.ts";
+import { Sheets, type Draft, type SessionSheet } from "./state.ts";
 import { appendDrawing } from "./submission.ts";
 import { PEN } from "./icons.ts";
 import { formatNumber, onLocaleChange, resolveLocale, t, type HasI18n, type Locale } from "./i18n.ts";
@@ -64,6 +65,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     if (context.surface !== "session") throw new Error(t(locale, "error.requiresSessionView"));
     const { sessionId, kind, surfaceTarget: target, signal, view } = context;
     pendingOpens.delete(target);
+    if (kind !== "teaching" && kind !== "practice") return;
     const hadState = sheets.sessions.has(sessionId);
     const state = sheets.session(sessionId, kind, locale);
     const path = ctx.app.pathname();
@@ -97,6 +99,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     sheets.dropUntouched(pad.session);
   }
   function toggle(context: SessionAction): void {
+    if (context.kind !== "teaching" && context.kind !== "practice") return;
     if (!context.view) throw new Error(t(locale, "error.missingSessionView"));
     if (pageWindow) {
       const target = context.surfaceTarget;
@@ -182,6 +185,18 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectHand(); },
   };
+  // One-key shortcuts, so they are limited to the pad itself.
+  const zoomActions: PluginAction[] = ([
+    ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
+    ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
+    ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
+  ] as const).map(([id, name, defaultBinding, method]) => ({
+    id, name,
+    // Holding a step key keeps stepping.
+    shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding, repeat: method !== "resetZoom" },
+    disabled: context => !editingPad(context),
+    run(context) { editingPad(context)?.[method](); },
+  }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
     { key: "darkInkColor", label: t(locale, "settings.darkInkColor.label") },
     { key: "lightInkColor", label: t(locale, "settings.lightInkColor.label") },
@@ -194,12 +209,19 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     description: t(locale, "settings.imageScale.description").replace("2000 × 2000", `${formatNumber(i18nHost, 2000)} × ${formatNumber(i18nHost, 2000)}`).replace("50%", `${formatNumber(i18nHost, 50)}%`),
     validate: (input: number) => imageScaleError(input, locale),
     async onChange(imageScale) { applySettings(await ctx.call("set-image-scale", { imageScale })); },
+  }, {
+    key: "showQuestion", type: "toggle", label: "Show question", value: value.showQuestion,
+    description: "Show the question on the drawing pad and include it in the image you send. Off by default.",
+    onChange: setShowQuestion,
   }];
+  async function setShowQuestion(showQuestion: boolean): Promise<void> {
+    applySettings(await ctx.call("set-show-question", { showQuestion }));
+  }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value, locale);
     if (current && next.revision <= current.revision) return;
-    current = next; sheets.setImageScale(next.imageScale);
+    current = next; sheets.setImageScale(next.imageScale); sheets.setShowQuestion(next.showQuestion);
     const palette = appPalette();
     sheets.setInkForPalette(activeInk(), palette.key);
     if (palette.key !== appliedPalette || [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== palette.key))
@@ -216,8 +238,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         const backgrounds = new Map<SessionSheet, { id: number; background: string; backgroundColor: string }>();
         for (const state of sheets.sessions.values()) {
           const draft = state.draft;
-          if (draft && draft.palette !== palette.key) backgrounds.set(state,
-            { id: draft.id, ...await recolorReference(draft, ctx, paletteController.signal) });
+          if (draft && draft.palette !== palette.key) backgrounds.set(state, { id: draft.id, ...await repaint(draft) });
         }
         if (disposed || ctx.signal.aborted) return;
         if (palette.key !== appPalette().key) continue;
@@ -227,6 +248,17 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
       }
     })().finally(() => { paletteTask = undefined; });
     return paletteTask;
+  }
+  /** Only a question on screen is rendered again. A hidden or failed one is dropped,
+   * for the pad to render when shown, so it can never hold up sending ink. */
+  async function repaint(draft: Draft): Promise<Pick<Draft, "background" | "backgroundColor">> {
+    const signal = paletteController.signal;
+    if (sheets.showQuestion && draft.background) {
+      try { return await recolorReference(draft, ctx, signal); }
+      catch { signal.throwIfAborted(); }
+    }
+    // Without a reference this only reads the new paper color.
+    return recolorReference({ ...draft, reference: undefined }, ctx, signal);
   }
   let settingsRead: Promise<void> = Promise.resolve();
   function refreshSettings(): Promise<void> {
@@ -291,6 +323,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
+    for (const zoomAction of zoomActions) cleanups.push(ctx.registerAction(zoomAction));
     cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"], iconOnly: true }));
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,
@@ -298,7 +331,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         const state = sheets.sessions.get(target.sessionId);
         if (!state || !sheets.pending(state)) return false;
         if (state.kind === "practice" && (target.type === "thinking" || target.type === "plugin-problem-submission") &&
-          !state.seenPoses.has(occurrenceKey(target.problem.occurrence))) return false;
+          !observedPose(state.seenPoses, target.problem.occurrence)) return false;
         return target.type === "text" || target.type === "thinking" || (target.type === "answer" && target.question.mode === "text");
       },
       async intercept(input, context) {
@@ -318,12 +351,13 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
           paletteController.signal.throwIfAborted();
         } while (appPalette().key !== appliedPalette || (state.draft && state.draft.palette !== appliedPalette));
         context.signal.throwIfAborted();
-        const captured = sheets.capture(state);
+        const answering = questionOccurrence(context);
+        const captured = sheets.capture(state, answering, context.messages);
         if (!captured) return;
         const result = captured.sendImage ? appendDrawing(input, await exportSheet(captured, context.signal, locale)) : input;
         context.signal.throwIfAborted();
         if (state.draft?.id !== captured.draft.id) throw new Error(t(locale, "error.sheetReset"));
-        context.onAccepted(() => { if (!disposed && !ctx.signal.aborted) sheets.accepted(captured); });
+        context.onAccepted(() => { if (!disposed && !ctx.signal.aborted) sheets.accepted(captured, answering); });
         return result;
       },
     }));

@@ -4,9 +4,10 @@ import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useI18n } from "@/components/i18n-provider";
 import { plural as pluralize, type AppLocale, type ChatDeleteMode, type ChatListItem, type FolderDeletionScope } from "@/src/core";
+import type { ChatRecordView } from "@/components/session-kind-catalog";
 
 /** The graph-traces checkbox copy (owner, 2026-09-24 flow rework — was
- *  the delete-nodes option's body in the two-button design): the
+ *  the purge option's body in the two-button design): the
  *  graph-touching consequence says so, shared-topic survival included.
  *  Exported pure for render pins: the copy is design, not implementation. */
 export const TRACES_COPY = {
@@ -21,7 +22,7 @@ export interface DeleteDialogCopy {
 	testid: string;
 	heading: string;
 	body: string;
-	traces: { title: string; body: string };
+	traces: { title: string; body: string } | null;
 }
 
 export const SESSION_DELETE_COPY: DeleteDialogCopy = {
@@ -37,9 +38,10 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 /** The folder Delete's wording (owner, 2026-11-18): the session dialog's
  *  shape, plural, saying what goes and where notes move. */
 export function folderDeleteCopy(
-	input: { sessions: number; subfolders: number; notes: number; parentName: string | null },
+	input: { sessions: number; noRecord?: number; subfolders: number; notes: number; parentName: string | null },
 	locale: AppLocale = "en",
 ): DeleteDialogCopy {
+	const allWithoutRecord = input.noRecord === input.sessions;
 	if (locale === "ru") {
 		const sessions = `${input.sessions} ${pluralize("ru", input.sessions, { one: "занятие", few: "занятия", many: "занятий", other: "занятия" })}`;
 		const subfolders = `${input.subfolders} ${pluralize("ru", input.subfolders, { one: "подпапка", few: "подпапки", many: "подпапок", other: "подпапки" })}`;
@@ -47,12 +49,14 @@ export function folderDeleteCopy(
 		const notes = input.notes
 			? ` ${input.notes} ${pluralize("ru", input.notes, { one: "файл импортированных заметок", few: "файла импортированных заметок", many: "файлов импортированных заметок", other: "файла импортированных заметок" })} внутри ${pluralize("ru", input.notes, { one: "переместится", few: "переместятся", many: "переместятся", other: "переместятся" })} ${input.parentName === null ? "на верхний уровень" : `в «${input.parentName}»`}.`
 			: "";
+		const records = allWithoutRecord ? "сообщения занятий и фоновые задачи" : "сообщения занятий, фоновые задачи и записи извлечения";
+		const graphNote = allWithoutRecord ? "" : " Всё, что они добавили в граф, останется, если не отметить флажок ниже.";
 		return {
 			label: "Удалить папку",
 			testid: "delete-folder-dialog",
 			heading: "Удалить папку?",
-			body: `Папка и содержимое (${what}) будут удалены безвозвратно — сообщения занятий, фоновые задачи и записи извлечения. Всё, что они добавили в граф, останется, если не отметить флажок ниже.${notes} Это действие нельзя отменить.`,
-			traces: {
+			body: `Папка и содержимое (${what}) будут удалены безвозвратно — ${records}.${graphNote}${notes} Это действие нельзя отменить.`,
+			traces: allWithoutRecord ? null : {
 				title: "Также удалить их следы в графе",
 				body: "Темы, связи и события этих занятий тоже будут удалены из графа. Темы, которые также охватывают другие занятия или импортированные заметки, сохранятся; темы, созданные только этими занятиями, будут удалены полностью.",
 			},
@@ -62,16 +66,45 @@ export function folderDeleteCopy(
 	const notes = input.notes
 		? ` ${count(input.notes, "imported notes file", "imported notes files")} inside ${input.notes === 1 ? "moves" : "move"} to ${input.parentName === null ? "the top level" : `“${input.parentName}”`}.`
 		: "";
+	const records = allWithoutRecord ? "messages and background jobs" : "messages, background jobs, and extraction records";
+	const graphNote = allWithoutRecord ? "" : " Everything they added to the graph stays unless you check below.";
 	return {
 		label: "Delete folder",
 		testid: "delete-folder-dialog",
 		heading: "Delete folder?",
-		body: `This permanently removes the folder and the ${what} inside — the sessions’ messages, background jobs, and extraction records. Everything they added to the graph stays unless you check below.${notes} This cannot be undone.`,
-		traces: {
+		body: `This permanently removes the folder and the ${what} inside — the sessions’ ${records}.${graphNote}${notes} This cannot be undone.`,
+		traces: allWithoutRecord ? null : {
 			title: "Also remove their graph traces",
 			body: "These sessions’ topics, links, and events leave the graph too. Topics other sessions or imported notes also cover survive; topics only these sessions created are removed entirely.",
 		},
 	};
+}
+
+/** What the dialog offers for a session's record (stage C, owner C4/q52):
+ *  the graph keeps its exact copy; a plugin record that declares purge gets
+ *  the same checkbox in its own words; an unavailable record shows it
+ *  disabled with the reason; a record without purge (or no record —
+ *  practice) offers nothing. Pure, for render pins. */
+export interface DeletionChoice {
+	intro: string;
+	traces: { title: string; body: string; disabled: boolean } | null;
+}
+export function deletionChoice(record: ChatRecordView): DeletionChoice {
+	const removes = "This permanently removes the session — its messages, background jobs, and extraction records.";
+	switch (record.status) {
+		case "graph":
+			return { intro: `${removes} Everything it added to the graph stays unless you check below. This cannot be undone.`, traces: { title: TRACES_COPY.title, body: TRACES_COPY.body, disabled: false } };
+		case "none":
+			return { intro: "This permanently removes the session — its messages and background jobs. This cannot be undone.", traces: null };
+		case "plugin":
+			return record.record.purge
+				? { intro: `${removes} Everything it added to ${record.record.label} stays unless you check below. This cannot be undone.`,
+					traces: { title: `Also remove its ${record.record.label} traces`, body: `${record.record.pluginName} removes what this session added to ${record.record.label}.`, disabled: false } }
+				: { intro: `${removes} Everything it added to ${record.record.label} stays. This cannot be undone.`, traces: null };
+		case "unavailable":
+			return { intro: `${removes} Its record stays as it is. This cannot be undone.`,
+				traces: { title: "Also remove its traces", body: "Unavailable while the plugin that owns this session's record is disabled or not installed.", disabled: true } };
+	}
 }
 
 /**
@@ -85,9 +118,9 @@ export function folderDeleteCopy(
  *     JetBrains Mono at normal text-sm size (was sized-up text-lg), no
  *     code-block chrome;
  *   - ONE unchecked-by-default checkbox "Also remove its graph traces"
- *     (unchecked = preserve-graph: the session record, its jobs, and its
+ *     (unchecked = preserve: the session record, its jobs, and its
  *     extraction bookkeeping die; the graph keeps every contribution.
- *     checked = delete-nodes: the session's ledger traces go too);
+ *     checked = purge: the session's ledger traces go too);
  *   - a bottom row Cancel + destructive-red Delete, exactly the node
  *     dialog's pair.
  *
@@ -99,11 +132,14 @@ export function folderDeleteCopy(
  */
 export function DeleteSessionDialog({
 	chat,
+	record = { status: "graph" },
 	onClose,
 	onDeleted,
 }: {
 	/** The session up for deletion; null = closed. */
 	chat: Pick<ChatListItem, "id" | "title"> | null;
+	/** What the session extracts into, from the client kind catalog. */
+	record?: ChatRecordView;
 	onClose: () => void;
 	/** Success path — the sidebar owns navigation + list patching. */
 	onDeleted: (id: string, mode: ChatDeleteMode, graphRevision: number) => void;
@@ -126,9 +162,10 @@ export function DeleteSessionDialog({
 		}
 	}, [chat]);
 
+	const choice = deletionChoice(record);
 	const run = async () => {
 		if (!chat || busy) return;
-		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
+		const mode: ChatDeleteMode = traces && choice.traces && !choice.traces.disabled ? "purge" : "preserve";
 		setBusy(true);
 		setFailure(null);
 		try {
@@ -157,6 +194,7 @@ export function DeleteSessionDialog({
 
 	return <DeleteSessionBody
 				chat={chat}
+				choice={choice}
 				traces={traces}
 				busy={busy}
 				failure={failure}
@@ -182,9 +220,11 @@ export function DeleteSessionBody({
 	onRun,
 	renderFrame,
 	copy = SESSION_DELETE_COPY,
+	choice = { intro: copy.body, traces: copy.traces ? { ...copy.traces, disabled: false } : null },
 }: {
 	chat: Pick<ChatListItem, "id" | "title">;
-	/** The graph-traces checkbox — unchecked by default (preserve-graph). */
+	choice?: DeletionChoice;
+	/** The traces checkbox — unchecked by default (preserve). */
 	traces: boolean;
 	busy: boolean;
 	failure: { code: string; error: string } | null;
@@ -228,24 +268,26 @@ export function DeleteSessionBody({
 					{chat.title}
 				</code>
 			</div>
-			<p className="mt-2 text-sm text-muted-foreground">{resolvedCopy.body}</p>
-			<label
-				data-testid={TRACES_COPY.testid}
-				className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 px-4 py-3"
-			>
-				<input
-					type="checkbox"
-					data-testid={TRACES_COPY.checkbox}
-					checked={traces}
-					onChange={(e) => onTraces(e.target.checked)}
-					disabled={busy}
-					className="mt-0.5 size-4 shrink-0 accent-primary"
-				/>
-				<span className="min-w-0">
-					<span className="block text-sm text-foreground">{resolvedCopy.traces.title}</span>
-					<span className="mt-1 block text-xs text-muted-foreground">{resolvedCopy.traces.body}</span>
-				</span>
-			</label>
+			<p className="mt-2 text-sm text-muted-foreground">{copy === SESSION_DELETE_COPY && choice.intro === copy.body ? resolvedCopy.body : choice.intro}</p>
+			{choice.traces && (
+				<label
+					data-testid={TRACES_COPY.testid}
+					className={"mt-4 flex items-start gap-2.5 rounded-lg border border-border/60 px-4 py-3 " + (choice.traces.disabled ? "opacity-60" : "cursor-pointer")}
+				>
+					<input
+						type="checkbox"
+						data-testid={TRACES_COPY.checkbox}
+						checked={traces && !choice.traces.disabled}
+						onChange={(e) => onTraces(e.target.checked)}
+						disabled={busy || choice.traces.disabled}
+						className="mt-0.5 size-4 shrink-0 accent-primary"
+					/>
+					<span className="min-w-0">
+						<span className="block text-sm text-foreground">{copy === SESSION_DELETE_COPY && choice.traces.title === TRACES_COPY.title && resolvedCopy.traces ? resolvedCopy.traces.title : choice.traces.title}</span>
+						<span className="mt-1 block text-xs text-muted-foreground">{copy === SESSION_DELETE_COPY && choice.traces.body === TRACES_COPY.body && resolvedCopy.traces ? resolvedCopy.traces.body : choice.traces.body}</span>
+					</span>
+				</label>
+			)}
 			{failure && (
 				<div
 					role="alert"
@@ -318,7 +360,7 @@ export function DeleteFolderDialog({
 
 	const run = async () => {
 		if (!folder || busy) return;
-		const mode: ChatDeleteMode = traces ? "delete-nodes" : "preserve-graph";
+		const mode: ChatDeleteMode = traces && folder.copy.traces ? "purge" : "preserve";
 		setBusy(true);
 		setFailure(null);
 		try {

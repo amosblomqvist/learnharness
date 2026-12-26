@@ -60,6 +60,8 @@ describe("plugin view host shell", () => {
 		try {
 			assert.equal(f.document.querySelector("h1")?.textContent, "Fixture overview");
 			assert.ok(f.document.body.textContent?.includes("View content"));
+			// The focus rule knows a view's controls by this mark (components/focus-origin.ts).
+			assert.ok([...f.document.querySelectorAll("[data-plugin-mount]")].some(mount => mount.textContent === "View content"));
 			assert.ok(f.document.querySelector('[data-plugin-action="fixture/own-top"]'));
 			assert.equal(f.document.querySelector('[data-plugin-action="fixture/other-top"]'), null);
 			assert.equal(settingsMounts, 0);

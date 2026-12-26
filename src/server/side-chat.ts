@@ -26,13 +26,18 @@ import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
+import { resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "./session-kinds.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
 	| { type: "text"; text: string }
 	| { type: "done"; thread: SideChatThread }
 	| { type: "error"; error: string };
-type SideEngine = PiEngine & { sideUsageAdmitted?: () => boolean };
+type SideEngine = PiEngine & {
+	sideUsageAdmitted?: () => boolean;
+	refuseSession?: (current: ChatRecord) => Response | undefined;
+};
 type CachedSideEngine = SideEngine | "metadata-unavailable" | null;
 
 export interface SideChatDeps {
@@ -187,14 +192,19 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		await deps.beforeAsk?.(chatId);
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		const initial = read(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		const engine = await deps.engineFor(initial);
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		if (engine instanceof Response) return engine;
 		// No awaits between reading, deduplicating, saving and registration.
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		const refusal = engine.refuseSession?.(record);
+		if (refusal) return refusal;
 		const threads = record.sideChats ?? [];
 		const publicThreads = projectThreads(record);
 		let target = input.threadId ? threads.find((thread) => thread.id === input.threadId) : undefined;
@@ -414,15 +424,24 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
+	// Read-only sessions (stage B, owner P5): an unavailable plugin session
+	// kind refuses side questions too — they are model work in the session.
+	const sessionKind = await resolveChatSessionKind(record);
+	if (sessionKind.status === "unavailable") return sessionKindUnavailableResponse(sessionKind);
+	const available = (current: ChatRecord | null) => sessionKindStillCurrent(sessionKind, record, current);
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
 	if (isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {
 		let denied = false;
-		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {}, noDispatch() { denied = true; } },
-			() => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention);
-		return { ...engine, sideUsageAdmitted: () => !denied };
+		const pluginKind = sessionKind.status === "plugin" ? sessionKind : null;
+		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {
+			if (pluginKind && !available(stores.chatStore.getChat(record.id))) throw new Error("The saved session binding is no longer available.");
+		}, noDispatch() { denied = true; } }, () => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention);
+		return { ...engine, sideUsageAdmitted: () => !denied,
+			...(pluginKind ? { refuseSession: (current: ChatRecord) => available(current) ? undefined : sessionKindUnavailableResponse(pluginKind) } : {}),
+		};
 	} catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
 }
 interface SideChatGlobal { __lhSideChatService?: SideChatService }

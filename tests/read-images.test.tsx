@@ -1,4 +1,5 @@
 import React, { act, useRef, useState } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoot } from "react-dom/client";
@@ -68,7 +69,7 @@ test("legacy native READ bytes survive JSON reload and transcript compaction wit
 test("binding thumbnails adds nothing to the projected transcript or a plugin's session snapshot", () => {
 	const messages = [call, result];
 	const transcript = projectView(messages);
-	const source = { sessionId: "read-fixture", kind: "teaching", title: "Synthetic record", messages, transcript,
+	const source = { sessionId: "read-fixture", kind: "teaching", sessionKindId: "teach", title: "Synthetic record", messages, transcript,
 		status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach", contextTokens: null,
 		queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 	} as const;
@@ -225,6 +226,7 @@ test("only the opened READ trace mounts previews and launches the shared viewer"
 		const waitingCheck = () => { leakedActivation++; };
 		document.addEventListener("keydown", waitingCheck);
 		try {
+			keyboardFocus(summary, dom.window);
 			assert.equal((await key(summary, "Enter")).defaultPrevented, false);
 			assert.equal((await key(thumbnail, " ")).defaultPrevented, false);
 			assert.equal(leakedActivation, 0, "native activation stays in the READ trace, not the waiting check");
