@@ -72,6 +72,22 @@ export function bindStoredReadContents(view: readonly LhViewMessage[], canonical
 
 const RASTER_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"]);
 
+function isNativeBase64(value: string): boolean {
+	if (!value.length || value.length % 4 !== 0) return false;
+	let padding = 0;
+	for (let index = 0; index < value.length; index++) {
+		const code = value.charCodeAt(index);
+		if (code === 61) {
+			padding++;
+			if (padding > 2) return false;
+			continue;
+		}
+		if (padding > 0) return false;
+		if (!((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57) || code === 43 || code === 47)) return false;
+	}
+	return true;
+}
+
 /** Only native raster blocks with standard base64 data can become image sources. */
 export function toolResultImages(content: unknown): ImageContent[] {
 	if (!Array.isArray(content)) return [];
@@ -79,6 +95,6 @@ export function toolResultImages(content: unknown): ImageContent[] {
 		if (block === null || typeof block !== "object") return false;
 		const { type, data, mimeType } = block as Partial<ImageContent>;
 		return type === "image" && typeof mimeType === "string" && RASTER_MIME_TYPES.has(mimeType)
-			&& typeof data === "string" && data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}(?![\s\S])/.test(data);
+			&& typeof data === "string" && isNativeBase64(data);
 	});
 }
