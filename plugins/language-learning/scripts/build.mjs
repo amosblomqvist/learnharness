@@ -22,7 +22,6 @@ const inlinePrompts = { name: "inline-prompts", setup(builder) {
 } };
 const common = { bundle: true, target: "es2022", minify: true, legalComments: "eof", logLevel: "warning", absWorkingDir: root, plugins: [inlinePrompts] };
 const frontend = await build({ ...common, entryPoints: { main: "src/main.ts" }, outdir: output, format: "esm", platform: "browser", splitting: true, chunkNames: "assets/[name]-[hash]", metafile: true });
-// node:sqlite stays a runtime require (platform node keeps builtins external).
 await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(output, "backend.cjs"), format: "cjs", platform: "node", target: "node22" });
 for (const [from, to] of [["manifest.json", "manifest.json"], ["README.md", "README.md"], ["LICENSE", "LICENSE"], ["FSRS-LICENSE.txt", "FSRS-LICENSE.txt"]]) {
   fs.copyFileSync(path.join(root, from), path.join(output, to));
