@@ -427,6 +427,40 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 
 // ─── derivation (reads only — everything below is recomputable) ─────────────
 
+type ProvenanceIndex = Map<string, Set<string>>;
+const LINEAR_PROVENANCE_LIMIT = 16;
+
+function indexProvenancePoint(index: ProvenanceIndex, point: ProvenancePoint): boolean {
+	const seen = index.get(point.chatId);
+	if (!seen) {
+		index.set(point.chatId, new Set([point.messageId]));
+		return true;
+	}
+	if (seen.has(point.messageId)) return false;
+	seen.add(point.messageId);
+	return true;
+}
+
+/** One ledger fold owns its indexes. Keep the first line's order and
+ *  existing duplicates; create an index only for large provenance lists. */
+function createProvenanceJoiner() {
+	let indexedPoints: Map<ProvenancePoint[], ProvenanceIndex> | undefined;
+	return (target: ProvenancePoint[], incoming: readonly ProvenancePoint[]): void => {
+		if (incoming.length === 0) return;
+		let index = indexedPoints?.get(target);
+		if (!index && target.length + incoming.length <= LINEAR_PROVENANCE_LIMIT) {
+			for (const point of incoming) if (!target.some((q) => samePoint(q, point))) target.push(point);
+			return;
+		}
+		if (!index) {
+			index = new Map();
+			for (const point of target) indexProvenancePoint(index, point);
+			(indexedPoints ??= new Map()).set(target, index);
+		}
+		for (const point of incoming) if (indexProvenancePoint(index, point)) target.push(point);
+	};
+}
+
 /** The merged STORED truth: propositions + chains (chains-primary, owner
  *  2026-09-30). `nodes` are PROPOSITIONS ONLY — no derived implication
  *  nodes; the auditor's and prober's views see the world, not the
@@ -449,6 +483,7 @@ export interface DerivedGraph {
 export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
 	// Merge node lines by id (first line defines; later lines add phrasings).
 	const byId = new Map<string, GraphNode>();
+	const joinNodePoints = createProvenanceJoiner();
 	for (const line of graphStore.readNodes()) {
 		const existing = byId.get(line.id);
 		if (!existing) {
@@ -459,22 +494,19 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		for (const phrasing of [line.statement, ...line.aliases]) {
 			if (phrasing.length > 0 && !existing.aliases.includes(phrasing)) existing.aliases.push(phrasing);
 		}
-		for (const pt of line.provenance) {
-			if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-		}
+		joinNodePoints(existing.provenance, line.provenance);
 	}
 
 	// Merge chain assertion lines by (premises, conclusion): the first
 	// line's id/premises/createdAt stand, provenance unions.
 	const chains: GraphChain[] = [];
 	const byKey = new Map<string, GraphChain>();
+	const joinChainPoints = createProvenanceJoiner();
 	for (const line of graphStore.readChains()) {
 		const key = chainKey(line.premises, line.conclusion);
 		const existing = byKey.get(key);
 		if (existing) {
-			for (const pt of line.provenance) {
-				if (!existing.provenance.some((q) => samePoint(q, pt))) existing.provenance.push(pt);
-			}
+			joinChainPoints(existing.provenance, line.provenance);
 		} else {
 			const chain: GraphChain = { ...line, premises: [...line.premises], provenance: [...line.provenance] };
 			byKey.set(key, chain);
