@@ -9,7 +9,7 @@ import { PRACTICE, harness, user, teacher, freeRecall, bounds } from "./pipeline
 import { posed, concluded, dismissed } from "../practice-messages.ts";
 
 it("takes modality and task of a drill's items from the drill's form, not from the extractor", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       // The extractor guesses "read" and "free_recall" for a hear_type drill; the declared item takes the form's values.
       { id: given.candidateIds[0], basis: "tested", observations: [{ message_id: "s1", modality: "read", task: "free_recall", help: "none", outcome: "right", used_form: "米饭", quote: "一碗米饭" }] },
@@ -21,7 +21,7 @@ it("takes modality and task of a drill's items from the drill's form, not from t
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [rice] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
+  const { itemIds: [rice] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: rice }, { form: "碗" }], audio: { text: "我要一碗米饭", language: "zh" }, modelSolution: "我要一碗米饭" } };
@@ -49,7 +49,7 @@ it("takes modality and task of a drill's items from the drill's form, not from t
 });
 
 it("takes a hear_type drill's modality from the extractor: written in the language is wrote and teaches the spelling the extractor marks, a typed meaning is heard and teaches none", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
       { message_id: "s1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "我要一碗麵", quote: "我要一碗麵", spelling: true },
       { message_id: "s2", modality: "heard", task: "cued_recall", help: "none", outcome: "right", used_form: "I want a bowl of noodles", quote: "I want a bowl of noodles" },
@@ -57,7 +57,7 @@ it("takes a hear_type drill's modality from the extractor: written in the langua
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [mian] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "expression", form: "我要一碗面", form_key: "我要一碗面", meaning: "I want a bowl of noodles" }], [
+  const { itemIds: [mian] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "expression", form: "我要一碗面", form_key: "我要一碗面", meaning: "I want a bowl of noodles" }], [
     { ...freeRecall("x1", "我要一碗面"), modality: "read", task: "options", claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, text: string) => {
@@ -86,7 +86,7 @@ it("takes a hear_type drill's modality from the extractor: written in the langua
 });
 
 it("saves an answer given after slow playback as hinted where the extractor says none; the extractor cannot overrule it", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
       { message_id: "s1", modality: "heard", task: "cued_recall", help: "none", outcome: "right", used_form: "米饭", quote: "米饭" },
       { message_id: "s2", modality: "heard", task: "cued_recall", help: "none", outcome: "right", used_form: "米饭", quote: "米饭" },
@@ -94,7 +94,7 @@ it("saves an answer given after slow playback as hinted where the extractor says
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [rice] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
+  const { itemIds: [rice] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, rates: number[]) => {
@@ -120,12 +120,12 @@ it("saves an answer given after slow playback as hinted where the extractor says
 });
 
 it("records nothing from a drill whose audio was unavailable, even when the learner wrote thinking", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [{ message_id: "s1", modality: "heard", task: "cued_recall", help: "none", outcome: "right", used_form: "米饭", quote: "米饭" }] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [rice] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
+  const { itemIds: [rice] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: rice }], audio: { text: "我要一碗米饭", language: "zh" }, modelSolution: "我要一碗米饭" } };
@@ -149,7 +149,7 @@ it("records nothing from a drill whose audio was unavailable, even when the lear
 const assessOk = (given: any) => ({ level: "recognizes", reason: "ok", cited_observation_ids: given.shownIds });
 
 it("never remembers the English label a learner picked as a spelling of a Chinese word", async t => {
-  const h = harness([teacher("a1", "What does 你好 mean? A) Hello B) Thank you"), user("u1", "Hello"), teacher("a2", "Right!")], (def, given) => {
+  const h = await harness([teacher("a1", "What does 你好 mean? A) Hello B) Thank you"), user("u1", "Hello"), teacher("a2", "Right!")], (def, given) => {
     if (def === "assess-v1") return assessOk(given);
     return { items: [{ kind: "word", form: "你好", meaning: "hello", basis: "tested",
       observations: [{ message_id: "u1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "Hello", quote: "Hello" }] }] };
@@ -166,12 +166,12 @@ it("never remembers the English label a learner picked as a spelling of a Chines
 
 it("saves I don't know on a typed listening answer as the dont_know claim of the declared word", async t => {
   const marker = '(pressed "I don\'t know")';
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "self_report", observations: [{ message_id: "r1", claim: "dont_know", quote: marker }] }] };
     return { level: "unknown", reason: "Said they don't know it.", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [cafe] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
+  const { itemIds: [cafe] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
     { ...freeRecall("x1", "café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const payload = { target: [{ id: cafe }], audio: { text: "Quiero un café.", language: "es" }, format: "recall", correctAnswer: "I want a coffee." };
@@ -191,12 +191,12 @@ it("saves I don't know on a typed listening answer as the dont_know claim of the
 
 it("saves a drill's \"I don't know\" on one word as that word's dont_know claim with no question type, and on several words saves nothing", async t => {
   const marker = '(pressed "I don\'t know")';
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: given.evidence.s1 ? [{ id: given.candidateIds[0], basis: "self_report", observations: [{ message_id: "s1", claim: "dont_know", quote: marker }] }] : [] };
     return { level: "unknown", reason: "Said they don't know it.", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds } = h.store.saveBatch("old", "x1", ["当地", "碗", "杯", "米饭"].map((form, i) => ({ ref: `i${i}`, language: "es", kind: "word", form, form_key: form, meaning: form })),
+  const { itemIds } = await h.store.saveBatch("old", "x1", ["当地", "碗", "杯", "米饭"].map((form, i) => ({ ref: `i${i}`, language: "es", kind: "word", form, form_key: form, meaning: form })),
     ["当地", "碗", "杯", "米饭"].map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: `i${i}` }) as never));
   const [dangdi, ...three] = itemIds;
   const drill = (n: number, target: object[], ts: number) => {
@@ -227,7 +227,7 @@ it("saves a drill's \"I don't know\" on one word as that word's dont_know claim 
 
 it("saves a Listening or drill answer with the form and question type the code set; a claim saves no type; slow playback is still hinted", async t => {
   const marker = '(pressed "I don\'t know")';
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { id: given.candidateIds[0], basis: "tested", observations: [
         // The extractor reads a meaning typed in English as a reading; the code's label makes it heard and puts it on the heard ladder.
@@ -240,7 +240,7 @@ it("saves a Listening or drill answer with the form and question type the code s
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [cafe, te] } = h.store.saveBatch("old", "x1", [
+  const { itemIds: [cafe, te] } = await h.store.saveBatch("old", "x1", [
     { ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }, { ref: "b", language: "es", kind: "word", form: "té", form_key: "té", meaning: "tea" }], [
     { ...freeRecall("x1", "café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     { ...freeRecall("x2", "té"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never,
@@ -283,7 +283,7 @@ it("saves a Listening or drill answer with the form and question type the code s
 });
 
 it("saves a word that a code-labelled answer did not declare as unprompted use with no form or type, never a pass; a claim on it stays a claim and a message with no test is unchanged", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "碗", meaning: "bowl", basis: "tested", observations: [{ message_id: "s1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "碗", quote: "一碗" }] },
       // The extractor also returns 菜单 from the drill's answer, as a free recall; the drill did not declare it.
@@ -327,7 +327,7 @@ it("saves a word that a code-labelled answer did not declare as unprompted use w
 it("a word the learner only names in a request is no unprompted use: the extractor is told so and sees the line, and a mention it leaves out saves nothing", async t => {
   // The fix rests on the extractor following this rule; the code cannot tell a mention from a use for certain.
   assert.ok(EXTRACT_INSTRUCTIONS.includes("Using it in a sentence of the language being learned counts. Naming, quoting, listing or asking about it does not (\"Please include 碗 too.\")."));
-  const h = harness([user("u1", "Please include 碗 and 杯 too."), teacher("a1", "好的。")], () => ({ items: [] }), { languages: ["zh"] });
+  const h = await harness([user("u1", "Please include 碗 and 杯 too."), teacher("a1", "好的。")], () => ({ items: [] }), { languages: ["zh"] });
   t.after(h.dispose);
   h.record.kind = "language-learning:zh-practice" as never;
   await h.deliver();
@@ -343,7 +343,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
     // A mark variant is café with a soft hyphen, which markFold drops; an accent variant is another word.
     const declared = path.endsWith("known spelling") ? "caffe" : path.endsWith("mark variant") ? "ca\u00ADfé" : "cafe";
     const typed = declared === "caffe" ? "caffe" : "café";
-    const h = harness([], (def, given) => {
+    const h = await harness([], (def, given) => {
       if (def === "extract-v1") {
         const observations = [{ message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: typed, quote: typed }];
         return { items: [path.startsWith("the resolver") ? { kind: "word", form: "cafe", meaning: "coffee", basis: "tested", observations } : { id: given.candidateIds[0], basis: "tested", observations }] };
@@ -353,7 +353,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
     });
     t.after(h.dispose);
     // The saved item is café; an earlier right answer written "caffe" taught it that spelling.
-    const { itemIds: [cafe] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
+    const { itemIds: [cafe] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
       { ...freeRecall("x1", "caffe"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     ]);
     h.record.messages = [
@@ -373,7 +373,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
 }
 
 it("a chat message before the drill's first submission is never an unaided pass on the drill's items; the submission still counts", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { id: given.candidateIds[0], basis: "tested", observations: [
         { message_id: "u1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "taza", quote: "taza" },
@@ -389,7 +389,7 @@ it("a chat message before the drill's first submission is never an unaided pass 
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [cup] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
+  const { itemIds: [cup] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
     { ...freeRecall("x1", "taza"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const input = { statement: "Write: cup", payload: { form: "write_free", target: [{ id: cup }, { form: "vaso" }], modelSolution: "taza" } };
@@ -421,7 +421,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
     // A mark variant is café with a soft hyphen, which markFold drops; an accent variant is another word.
     const declared = path.endsWith("known spelling") ? "caffe" : path.endsWith("mark variant") ? "ca\u00ADfé" : "cafe";
     const typed = declared === "caffe" ? "caffe" : "café";
-    const h = harness([], (def, given) => {
+    const h = await harness([], (def, given) => {
       if (def === "extract-v1") {
         const observations = [{ message_id: "u1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: typed, quote: typed }];
         return { items: [path.startsWith("the resolver") ? { kind: "word", form: "cafe", meaning: "coffee", basis: "tested", observations } : { id: given.candidateIds[0], basis: "tested", observations }] };
@@ -431,7 +431,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
     });
     t.after(h.dispose);
     // The saved item is café; an earlier right answer written "caffe" taught it that spelling.
-    const { itemIds: [cafe] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
+    const { itemIds: [cafe] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
       { ...freeRecall("x1", "caffe"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     ]);
     const input = { statement: "Write: coffee", payload: { form: "write_free", target: [{ form: declared }], modelSolution: "café" } };
@@ -454,7 +454,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
 }
 
 it("inside an open drill only the first answer counts: the code saves every later one as helped, whatever the extractor says", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
       { message_id: "s1", modality: "wrote", task: "free_recall", help: "none", outcome: "wrong", used_form: "vaso", quote: "vaso", fix: "taza" },
       { message_id: "u1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "taza", quote: "taza" },
@@ -464,7 +464,7 @@ it("inside an open drill only the first answer counts: the code saves every late
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [cup] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
+  const { itemIds: [cup] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
     { ...freeRecall("x1", "taza"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const pose = (n: number) => {
@@ -500,9 +500,9 @@ it("inside an open drill only the first answer counts: the code saves every late
 
 it("a read drill answer decides the word's retest: an extracted right answer is done, a batch the extractor found nothing in still counts as read, and an audio-failed batch with no evidence changes nothing", async t => {
   let extracted: unknown[] = [];
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: extracted.map(item => ({ ...(item as object), id: given.candidateIds[0] })) } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }));
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: extracted.map(item => ({ ...(item as object), id: given.candidateIds[0] })) } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }));
   t.after(h.dispose);
-  const { itemIds: [cafe] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
+  const { itemIds: [cafe] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
     { ...freeRecall("x1", "café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, submission: object) => {
@@ -545,7 +545,7 @@ it("on a card of questions, a chat line after the first question's answer and be
   const picked = (message_id: string, quote: string) => ({ message_id, modality: "read", task: "options", help: "none", outcome: "right", used_form: quote, quote });
   const wrote = (message_id: string, quote: string) => ({ message_id, modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: quote, quote });
   let ids: number[] = [];
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { id: ids[0], basis: "tested", observations: [picked("s1", "A museum"), wrote("u1", "博物馆")] },
       { id: ids[1], basis: "tested", observations: [wrote("u1", "菜单"), picked("s2", "The menu")] },
@@ -554,10 +554,10 @@ it("on a card of questions, a chat line after the first question's answer and be
   });
   t.after(h.dispose);
   const item = (ref: string, form: string, meaning: string) => ({ ref, language: "zh", kind: "word" as const, form, form_key: form, meaning });
-  ids = h.store.saveBatch("old", "x1", [item("a", "博物馆", "museum"), item("b", "菜单", "menu")], [
+  ids = (await h.store.saveBatch("old", "x1", [item("a", "博物馆", "museum"), item("b", "菜单", "menu")], [
     { ...wrote("x1", "博物馆"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     { ...wrote("x2", "菜单"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never,
-  ]).itemIds;
+  ])).itemIds;
   h.record.kind = "language-learning:zh-practice" as never;
   h.record.messages = [
     ...fakePose(1, { target: [{ id: ids[0]! }, { id: ids[1]! }], questions: ["Where?", "What?"] }),

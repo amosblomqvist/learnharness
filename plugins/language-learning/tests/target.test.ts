@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
-import path from "node:path";
 import { test } from "node:test";
 import { Compile } from "typebox/compile";
-import { DB_FILE } from "../src/repository/backend.ts";
-import { Store } from "../src/repository/db/store.ts";
 import { TARGET_SCHEMA } from "../src/repository/questions/declare.ts";
 import { questionSchema } from "../src/speech/contract.ts";
 import { dialogueQuestionSchema } from "../src/speech/dialogue-contract.ts";
 import { harness, ID, speechReady } from "./harness.ts";
+import { addWord } from "./repository/helpers.ts";
 
 const listening = { audio: { text: "hola", language: "es" }, format: "recall", correctAnswer: "hi" };
 const dialogue = {
@@ -31,10 +29,8 @@ test("both Listening payloads require a target in the repository's shape", () =>
 });
 
 test("a Listening pose is checked with the repository's validateDeclared", async t => {
-  const h = harness(t, undefined, { languages: ["es"], sessions: { lesson: `${ID}:es-lesson` } });
-  const store = new Store(path.join(h.directory, DB_FILE));
-  const casa = Number(store.db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
-  store.close();
+  let casa = 0;
+  const h = await harness(t, undefined, { languages: ["es"], sessions: { lesson: `${ID}:es-lesson` }, seed: async store => { casa = await addWord(store, "es", "casa", "house"); } });
   await speechReady(h);
   await h.call("save-speech-settings", { dialogueModelId: "eleven_v3" });
   await h.call("list-voices");

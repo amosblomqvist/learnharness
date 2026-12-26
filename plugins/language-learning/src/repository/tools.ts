@@ -1,7 +1,7 @@
 /** Agent tools. Read-only. */
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import type { KindShape } from "./sessions/kinds.ts";
-import type { ItemRow, Store } from "./db/store.ts";
+import type { ItemRow, Store } from "./store/store.ts";
 import { formKey } from "./words/normalize.ts";
 import { compact } from "./extraction/pipeline.ts";
 import { DUE_DESCRIPTION, LOOKUP_DESCRIPTION } from "./sessions/instructions.ts";
@@ -192,7 +192,7 @@ function trackView(track: readonly Step[], attempts: readonly AbilityAnswer[], r
 
 /** The repository page's view of a word's two ladders, on the same rules as nextTest, nextHeard and abilityStates: no
  * rule of its own. `attempts` are the word's answers (no claims), oldest first; `reliableSince` is the time the
- * database was created, before which no answer counts toward reliable; `twoTypesSince` is when the two-types rule turned on. */
+ * repository was created, before which no answer counts toward reliable; `twoTypesSince` is when the two-types rule turned on. */
 export function ladderView(attempts: readonly AbilityAnswer[], reliableSince?: string, twoTypesSince?: string): LadderView {
   return {
     written: trackView(WRITTEN, attempts, reliableSince, twoTypesSince), heard: trackView(HEARD, attempts, reliableSince, twoTypesSince),
@@ -345,7 +345,7 @@ type ToolAgent = "prober" | "teacher" | "practice";
 
 /** Outside the language kinds → no tools. due_items for the practice agent and, read-only, the prober;
  * lookup_items for every agent. `speechReady` is asked with the session's language on each due_items call: while it is false, items carry no next_heard.
- * create() must stay synchronous (node:sqlite is). */
+ * create() must stay synchronous. */
 export function createTools(store: Store, kind: { language: string; shape: KindShape } | null, agent: ToolAgent, session?: () => PracticeSession, speechReady: (language: string) => boolean = () => true): ToolList {
   if (!kind) return [];
   const { language } = kind;

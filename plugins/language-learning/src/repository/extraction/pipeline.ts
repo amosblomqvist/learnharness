@@ -1,8 +1,8 @@
 /** Batch processing: host batch → select → extract → match → resolve → save → assess. */
 import { randomUUID } from "node:crypto";
 import type { ModelCatalogResponse, PluginModelSpec, PluginRecordBatch, PluginTaskOutcome, PluginWorkerService } from "learnharness-plugin-api";
-import type { Kind, NewItem, NewObservation, ObservationRow, Store } from "../db/store.ts";
-import type { QuestionType } from "../db/schema.ts";
+import type { Kind, NewItem, NewObservation, ObservationRow, Store } from "../store/store.ts";
+import type { QuestionType } from "../store/records.ts";
 import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } from "./candidates.ts";
 import { languageName } from "../sessions/languages.ts";
 import { GAP, displayForm, formKey, markFold, romanized, spacedScript, trimEnds } from "../words/normalize.ts";
@@ -52,8 +52,6 @@ interface PipelineDeps {
   signal: AbortSignal;
   /** Called after anything the view shows has changed. */
   changed(): void;
-  /** Called with every message a batch read, its own and an open tail carried into it, when the batch is skipped after three failures. */
-  skipped?(chatId: string, messageIds: readonly string[]): void;
   now?: () => Date;
   newId?: () => string;
 }
@@ -112,7 +110,9 @@ export class Pipeline {
   extractBatch(batch: DeliveredBatch & { recordKindId?: string }): Promise<void> {
     return this.serial(async () => {
       batch.signal.throwIfAborted();
-      if (this.deps.store.batchState(batch.batchId)?.outcome) return;
+      // Words the turn's questions brought may still be on their way to the files.
+      await this.deps.store.settled();
+      if (this.deps.store.batchState(batch.batchId)) return;
       const own = this.grouped === 0;
       if (own) this.begin();
       try { await this.foldBatch(batch); }
@@ -124,7 +124,7 @@ export class Pipeline {
   purge(chatId: string, signal: AbortSignal): Promise<void> {
     return this.serial(async () => {
       signal.throwIfAborted();
-      this.deps.store.purgeChat(chatId);
+      await this.deps.store.purgeChat(chatId);
       this.deps.changed();
     });
   }
@@ -159,7 +159,7 @@ export class Pipeline {
       const selected = selectBatch(all, new Set(batch.messages.map(m => m.id)));
       for (const m of selected?.messages ?? []) read.add(m.id);
       if (!selected || !selected.messages.some(m => m.evidenceText)) {
-        store.saveBatch(chatId, batchId, [], []);
+        await store.saveBatch(chatId, batchId, [], [], [], [], batch.signal);
         return;
       }
       const models = await this.models().catch(error => { throw new NotReady(errorText(error)); });
@@ -183,12 +183,17 @@ export class Pipeline {
         this.deps.changed();
         throw error;
       }
-      const outcome = store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES);
-      if (outcome === "skipped") this.deps.skipped?.(chatId, [...read]);
+      const outcome = await store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES, [...read]);
       this.fail(`${outcome === "skipped" ? "Skipped a batch after 3 failures" : "A batch failed and will be retried"}: ${errorText(error)}`);
       this.deps.changed();
       if (outcome === "retry") throw error;
     }
+  }
+
+  /** A failure outside a run, for the view's status. */
+  report(error: unknown): void {
+    this.fail(errorText(error));
+    this.deps.changed();
   }
 
   /** Keep the first error of the run; a later success never clears it. */
@@ -219,7 +224,7 @@ export class Pipeline {
 
   /** One batch: the extractor reads the batch, the code matches each of its entries to a word (asking the resolver about
    * saved words with the same letters and look-alikes), turns the extractor's observations and the code's own into rows,
-   * and saves them in one transaction. */
+   * and saves them in one write. */
   private async processBatch(chatId: string, language: string, batch: Batch, drill: Drill | null, models: Models, batchId: string, lease: AbortSignal): Promise<void> {
     const { store } = this.deps;
     const candidates = findCandidates(store, language, batch, drill);
@@ -242,9 +247,9 @@ export class Pipeline {
     // New items take the extractor's meaning; a saved item's meaning only grows.
     const additions = extracted.items.flatMap(item => item.id !== undefined && item.meaning_addition?.trim() ? [{ item_id: item.id, addition: item.meaning_addition }] : []);
     lease.throwIfAborted();
-    const { itemIds } = store.saveBatch(chatId, batchId, [...match.newItems.values()].filter(i => rows.usedRefs.has(i.ref)), rows.observations, additions, batch.messages.map(m => m.id));
+    const { itemIds } = await store.saveBatch(chatId, batchId, [...match.newItems.values()].filter(i => rows.usedRefs.has(i.ref)), rows.observations, additions, batch.messages.map(m => m.id), lease);
     // New answers can put a stored level outside its bounds; correctLevels moves it into range.
-    correctLevels(store, this.now().toISOString(), itemIds);
+    await correctLevels(store, this.now().toISOString(), itemIds);
   }
 
   /** Recompute what's due from the data each run. An item whose assessment was rejected three times waits for a new observation.
@@ -280,7 +285,7 @@ export class Pipeline {
       };
       try {
         const result = await this.worker<AssessResult>(ASSESS_ID, `assess:${itemId}:${shown.at(-1)!.id}`, input, assessPrompt(input), models.auditor, 3);
-        store.saveAssessment({
+        await store.saveAssessment({
           item_id: itemId, level: clampLevel(result.level, bounds), reason: result.reason.trim(), weak_points: result.weak_points?.trim() || null,
           trigger: due.trigger, model: `${models.auditor.provider}/${models.auditor.id}`,
           last_observation_id: Math.max(...input.shownIds), created_at: this.now().toISOString(),
@@ -288,7 +293,7 @@ export class Pipeline {
         this.deps.changed();
       } catch (error) {
         if (this.deps.signal.aborted) return;
-        const waits = !isOutage(error) && store.recordAssessmentFailure(itemId, newest) >= MAX_ASSESSMENT_FAILURES;
+        const waits = !isOutage(error) && await store.recordAssessmentFailure(itemId, newest) >= MAX_ASSESSMENT_FAILURES;
         this.fail(`Assessing "${item.form}" failed ${waits ? "3 times and waits for new evidence" : "and will be retried"}: ${errorText(error)}`);
       }
     }

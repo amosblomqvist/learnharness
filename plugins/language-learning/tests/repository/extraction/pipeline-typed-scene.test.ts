@@ -6,7 +6,7 @@ import { nextTest } from "../../../src/repository/tools.ts";
 import { harness, teacher, freeRecall, bounds } from "./pipeline-harness.ts";
 
 it("sets a typed task's modality and task from its kind and saves the kind as the question form, for the declared items", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       // The extractor guesses "options" (and "read" on the construction); the declared item takes the kind's task, and
       // "wrote" on the construction. On the recall the extractor's "wrote" stands: the learner typed the language.
@@ -19,7 +19,7 @@ it("sets a typed task's modality and task from its kind and saves the kind as th
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [rice, bowl] } = h.store.saveBatch("old", "x1", [
+  const { itemIds: [rice, bowl] } = await h.store.saveBatch("old", "x1", [
     { ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }, { ref: "b", language: "es", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     { ...freeRecall("x2", "碗"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never,
@@ -44,14 +44,14 @@ it("sets a typed task's modality and task from its kind and saves the kind as th
 });
 
 it("takes a typed recall task's modality from the extractor: a meaning typed in English is read, so it neither lifts the level cap nor passes write_cued", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ kind: "word", form: "面", meaning: "noodles", basis: "tested", observations: [
       { message_id: "r1", modality: "read", task: "free_recall", help: "none", outcome: "right", used_form: "I want a bowl of noodles", quote: "I want a bowl of noodles" },
     ] }] };
     return { level: "produces", reason: "Understands the sentence.", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  h.store.saveSettings({ ...h.store.settings(), threshold: 1 }); // one answer is enough to assess
+  await h.store.saveSettings({ ...h.store.settings(), threshold: 1 }); // one answer is enough to assess
   h.record.messages = [
     { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "typed_question", arguments: {} }], stopReason: "toolUse", timestamp: 1,
       lhQuestions: { "0": { questionId: "q-c1", pluginId: "language-learning", typeId: "typed", label: "Typed task", variant: "teach",
@@ -83,7 +83,7 @@ const sceneReply = (id: string, call: string, answer: unknown) => ({ id, role: "
   details: { kind: "plugin-question", questionId: `q-${call}`, pluginId: "language-learning", typeId: "correction-scene", contractVersion: 1, answer } });
 
 it("saves the reply in a correction scene as a helped typed sentence, never a pass, and leaves the unnatural answer's pass standing", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
       // The unnatural answer is right and unaided; the extractor puts both wordings in usage.
       { message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "café", quote: "Quiero un café", usage: "unnatural: Quiero un café; natural: ¿Me pone un café?" },
@@ -93,7 +93,7 @@ it("saves the reply in a correction scene as a helped typed sentence, never a pa
     return { level: "produces", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], []);
+  await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], []);
   const cafe = h.store.itemByKey("es", "café")?.id;
   const typedPose = { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "typed_question", arguments: {} }], stopReason: "toolUse", timestamp: 1,
     lhQuestions: { "0": { questionId: "q-c1", pluginId: "language-learning", typeId: "typed", label: "Typed task", variant: "teach", input: { question: "Pide un café.", type: "check", nodeId: "n1", payload: { kind: "construction", target: [{ id: cafe }], correctAnswer: "¿Me pone un café?", explanation: "." } } } } };
@@ -115,7 +115,7 @@ it("saves the reply in a correction scene as a helped typed sentence, never a pa
 });
 
 it("saves the reply in an unknown-word scene as primed, and I don't know in a scene as the dont_know claim", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
       { message_id: "r2", modality: "wrote", task: "free_recall", help: "hinted", outcome: "right", used_form: "cortado", quote: "un cortado" },
       { message_id: "r3", claim: "dont_know", quote: '(pressed "I don\'t know")' },
@@ -123,7 +123,7 @@ it("saves the reply in an unknown-word scene as primed, and I don't know in a sc
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "cortado", form_key: "cortado", meaning: "coffee with a little milk" }], []);
+  await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "cortado", form_key: "cortado", meaning: "coffee with a little milk" }], []);
   const cortado = h.store.itemByKey("es", "cortado")?.id;
   h.record.messages = [
     scenePose("c2", "unknown_word", [{ id: cortado }]), sceneReply("r2", "c2", { text: "Para mí un cortado." }), teacher("t2", "Bien."),

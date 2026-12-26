@@ -8,7 +8,7 @@ import { APPEARS_AS_ASK, APPEARS_AS_DESCRIPTION, PRACTICE_TARGET_DESCRIPTION, TA
 import { typedDefinition, typedQuestionSchema } from "../src/repository/questions/typed-task.ts";
 import * as story from "../src/repository/questions/story-relay.ts";
 import * as hinge from "../src/repository/questions/hinge-reading.ts";
-import * as schema from "../src/repository/db/schema.ts";
+import * as schema from "../src/repository/store/records.ts";
 import * as dictogloss from "../src/repository/questions/dictogloss.ts";
 import { SECOND_CARD, SUMMARY_DESCRIPTION, unreachedRefusal } from "../src/repository/questions/lesson-summary.ts";
 import { EXTRACT_INSTRUCTIONS, idOrFormRefusal, notJudgedRefusal, notRebuildRefusal, saidAndObservedRefusal, saidQuoteRefusal, spellingOnlyRightRefusal } from "../src/repository/extraction/workers/extract.ts";

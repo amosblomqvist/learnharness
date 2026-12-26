@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { PRONUNCIATION_INSTRUCTIONS } from "../../src/repository/words/pronunciation.ts";
 import { LESSON, closedChat, ev, flush, harness } from "./backend-harness.ts";
+import { addMeaning } from "./helpers.ts";
 
 // ─── The get-pronunciations handler ─────
 const reply = (text: string, stopReason = "stop") => ({ role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text }], stopReason, timestamp: 1 });
@@ -10,13 +11,13 @@ const reply = (text: string, stopReason = "stop") => ({ role: "assistant", conte
 async function pronunciationSetup(t: TestContext, opts: { pin?: unknown; complete?: (request: any) => Promise<unknown> } = {}) {
   const requests: any[] = [];
   const pin = "pin" in opts ? opts.pin : { model: { provider: "fake", id: "extractor" }, thinkingLevel: "low" };
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es", "zh"],
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es", "zh"],
     catalog: async () => ({ rolePins: { extractor: pin, auditor: { model: { provider: "fake", id: "auditor" } } } }),
     complete: async request => { requests.push(request); return opts.complete ? opts.complete(request) : reply("{}"); } });
   await flush();
   const db = h.db();
   const word = (ref: string, form: string, language = "zh", meaning = `${form} meaning`) => ({ ref, language, kind: "word" as const, form, form_key: form, meaning });
-  db.saveBatch("c1", "b1", [word("xing", "行"), word("hao", "好"), word("chi", "吃"), word("haus", "haus", "es", "house")], [
+  await db.saveBatch("c1", "b1", [word("xing", "行"), word("hao", "好"), word("chi", "吃"), word("haus", "haus", "es", "house")], [
     { ...ev("u1", { quote: "这个不行", used_form: "行" }), item_ref: "xing" },
     { ...ev("u2", { quote: "我们行了", used_form: "行", occurred_at: "2026-11-18T11:00:00.000Z" }), item_ref: "xing" },
     { ...ev("u3", { quote: "行不行", used_form: "行", outcome: "wrong", fix: "行", occurred_at: "2026-11-18T12:00:00.000Z" }), item_ref: "xing" },
@@ -35,8 +36,8 @@ const answer = (words: { id: number; rows: [string, string][] }[]) =>
 it("get-pronunciations makes one user call with the extractor's model, a timeout and a token cap, sends the notation in use and the right-answer sentences, and replaces each good word's rows", async t => {
   let s!: Awaited<ReturnType<typeof pronunciationSetup>>;
   s = await pronunciationSetup(t, { complete: async () => reply(`\`\`\`json\n${answer([{ id: s.ids["行"]!, rows: [["xíng", "to walk"], ["háng", "a row"]] }, { id: s.ids["好"]!, rows: [["hǎo", "good"]] }])}\n\`\`\``) });
-  s.db.replacePronunciations(s.ids["吃"]!, [{ pronunciation: "chī", notation: "pinyin", meaning: "eat" }], "2026-11-01T00:00:00.000Z");
-  s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "old", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
+  await s.db.replacePronunciations(s.ids["吃"]!, [{ pronunciation: "chī", notation: "pinyin", meaning: "eat" }], "2026-11-01T00:00:00.000Z");
+  await s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "old", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
   const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]] });
   assert.equal(s.requests.length, 1, "one call for the batch");
   const request = s.requests[0];
@@ -80,7 +81,7 @@ it("get-pronunciations never throws: no pinned model, a failed call, an error st
   ];
   for (const [name, opts, error, calls] of cases) {
     const s = await pronunciationSetup(t, opts);
-    s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "xíng", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
+    await s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "xíng", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
     const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]] });
     assert.equal(result.error, error, name);
     assert.ok(result.message, name);
@@ -103,7 +104,7 @@ it("with no model pinned, get-pronunciations points to the extractor model, the 
 it("get-pronunciations refuses no words, more than 50 and words of two languages, with no call", async t => {
   const s = await pronunciationSetup(t);
   const many = Array.from({ length: 51 }, (_, i) => `w${i}`);
-  s.db.saveBatch("c1", "many", many.map(form => ({ ref: form, language: "zh", kind: "word" as const, form, form_key: form, meaning: form })),
+  await s.db.saveBatch("c1", "many", many.map(form => ({ ref: form, language: "zh", kind: "word" as const, form, form_key: form, meaning: form })),
     many.map((form, i) => ({ ...ev(`m${i}`), item_ref: form })));
   const fifty = s.db.itemSummaries("zh").filter(i => i.form.startsWith("w")).map(i => i.id);
   for (const [name, input] of [["none", { itemIds: [] }], ["51 words", { itemIds: fifty }], ["no list", {}], ["not numbers", { itemIds: ["行"] }], [ "null", null],
@@ -145,7 +146,7 @@ it("get-pronunciations fails a word that is no longer in the repository on its o
 
 it("get-pronunciations saves rows fetched for a meaning that grew during the call and leaves the word out of date", async t => {
   let s!: Awaited<ReturnType<typeof pronunciationSetup>>;
-  s = await pronunciationSetup(t, { complete: async () => { s.db.appendMeaning(s.ids["行"]!, "a trade"); return reply(answer([{ id: s.ids["行"]!, rows: [["xíng", "to walk"]] }])); } });
+  s = await pronunciationSetup(t, { complete: async () => { await addMeaning(s.db, s.ids["行"]!, "a trade"); return reply(answer([{ id: s.ids["行"]!, rows: [["xíng", "to walk"]] }])); } });
   const result = await s.call({ itemIds: [s.ids["行"]] });
   assert.deepEqual(result.results.map((r: any) => [r.ok, r.stale]), [[true, true]]);
   assert.deepEqual(s.db.pronunciations(s.ids["行"]!).map(r => r.pronunciation), ["xíng"]);

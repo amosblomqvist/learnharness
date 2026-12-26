@@ -1,7 +1,7 @@
 /** Hinge reading, its own practice problem type. One card with a short text that stays on screen
  * and three to five questions below it, each about a different word whose answer turns on that word. The learner
  * answers one question per submission. */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { APPEARS_AS_ASK, PRACTICE_TARGET_DESCRIPTION, PRACTICE_TARGET_WITH_FORM_SCHEMA } from "./practice-target.ts";
 import { GAP, formKey, markFold, spacedScript } from "../words/normalize.ts";
 import { WRITTEN, abilityStates } from "../ladder/abilities.ts";

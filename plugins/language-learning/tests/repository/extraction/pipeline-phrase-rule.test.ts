@@ -6,14 +6,14 @@ import { FAKE_MISS_QUOTE, fakeConclude, fakePose, fakeSubmit, withFakeType } fro
 import { formKey } from "../../../src/repository/words/normalize.ts";
 import { harness, teacher, phraseChat, phraseRow } from "./pipeline-harness.ts";
 
-const savedRows = (h: ReturnType<typeof harness>, language: string, form: string) => {
+const savedRows = (h: Awaited<ReturnType<typeof harness>>, language: string, form: string) => {
   const item = h.store.itemByKey(language, formKey(form, language));
   return item ? h.store.allObservations(item.id).filter(o => o.message_id === "r1").map(o => o.outcome) : [];
 };
 
 it("in one answer with rows on 두, 명 and the expression 두 명, which the question targeted, only 두 명 keeps its row", async t => {
   const rows = [phraseRow("word", "두", "two", "두", "두명"), phraseRow("word", "명", "people (counter)", "명", "두명", "partial"), phraseRow("expression", "두 명", "two people", "두명", "두명", "partial")];
-  const h = phraseChat("ko", [{ form: "두 명", meaning: "two people" }], "두명이에요.", rows);
+  const h = await phraseChat("ko", [{ form: "두 명", meaning: "two people" }], "두명이에요.", rows);
   t.after(h.dispose);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -22,7 +22,7 @@ it("in one answer with rows on 두, 명 and the expression 두 명, which the qu
 
 it("when the question targeted 두 and 명, all three rows stay", async t => {
   const rows = [phraseRow("word", "두", "two", "두", "두명"), phraseRow("word", "명", "people (counter)", "명", "두명", "partial"), phraseRow("expression", "두 명", "two people", "두명", "두명", "partial")];
-  const h = phraseChat("ko", [{ form: "두", meaning: "two" }, { form: "명", meaning: "people (counter)" }], "두명이에요.", rows);
+  const h = await phraseChat("ko", [{ form: "두", meaning: "two" }, { form: "명", meaning: "people (counter)" }], "두명이에요.", rows);
   t.after(h.dispose);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -31,7 +31,7 @@ it("when the question targeted 두 and 명, all three rows stay", async t => {
 
 it("in a script written without spaces, a row on 多少 inside the expression 多少钱 from the same answer is dropped when not targeted", async t => {
   const rows = [phraseRow("expression", "多少钱", "how much", "多少钱", "多少钱"), phraseRow("word", "多少", "how many", "多少", "多少钱"), phraseRow("word", "这个", "this", "这个", "这个")];
-  const h = phraseChat("zh", [{ form: "多少钱", meaning: "how much" }], "这个多少钱？", rows);
+  const h = await phraseChat("zh", [{ form: "多少钱", meaning: "how much" }], "这个多少钱？", rows);
   t.after(h.dispose);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -40,7 +40,7 @@ it("in a script written without spaces, a row on 多少 inside the expression �
 
 it("a row on ganas inside tener ganas de from the same answer is dropped", async t => {
   const rows = [phraseRow("expression", "tener ganas de", "to feel like", "Tengo ganas de", "Tengo ganas de"), phraseRow("word", "ganas", "desire", "ganas", "ganas")];
-  const h = phraseChat("es", [{ form: "tener ganas de", meaning: "to feel like" }], "Tengo ganas de comer.", rows);
+  const h = await phraseChat("es", [{ form: "tener ganas de", meaning: "to feel like" }], "Tengo ganas de comer.", rows);
   t.after(h.dispose);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -49,7 +49,7 @@ it("a row on ganas inside tener ganas de from the same answer is dropped", async
 
 it("the rows a practice type's code writes are left alone by the phrase rule", async t => {
   withFakeType(t);
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { kind: "expression", form: "두 명", meaning: "two people", basis: "tested", observations: [{ message_id: "s1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "Two people", quote: "Two people" }] },
     ] };
@@ -72,7 +72,7 @@ it("the rows a practice type's code writes are left alone by the phrase rule", a
 it("the phrase rule looks within one answer: an expression in one answer and its inner word, not targeted, in another answer of the same batch both keep their rows", async t => {
   const expression = { kind: "expression", form: "tener ganas de", meaning: "to feel like", basis: "tested", observations: [{ message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "Tengo ganas de", quote: "Tengo ganas de" }] };
   const word = { kind: "word", form: "ganas", meaning: "desire", basis: "tested", observations: [{ message_id: "r2", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "ganas", quote: "ganas" }] };
-  const h = phraseChat("es", [{ form: "tener ganas de", meaning: "to feel like" }], "Tengo ganas de comer.", [expression, word]);
+  const h = await phraseChat("es", [{ form: "tener ganas de", meaning: "to feel like" }], "Tengo ganas de comer.", [expression, word]);
   t.after(h.dispose);
   h.record.messages = [...h.record.messages,
     { id: "a-c2", role: "assistant", content: [{ type: "toolCall", id: "c2", name: "typed_question", arguments: {} }], stopReason: "toolUse", timestamp: 2,

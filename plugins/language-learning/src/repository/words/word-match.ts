@@ -1,7 +1,7 @@
 /** Where a text holds a word, shared by every practice type that reads text: which saved item a target entry stands
  * for (the declared-word rule), the keys the word may be written as, and the places a word or a named form stands in a
  * text, in scripts written with spaces and in texts that carry their own word lists. */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { GAP, formKey, hasContent, markFold, passageSentences, spacedScript } from "./normalize.ts";
 import { fitIds, fitsOf } from "./word-identity.ts";
 

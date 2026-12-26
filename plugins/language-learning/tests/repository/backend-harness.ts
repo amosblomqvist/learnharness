@@ -1,9 +1,9 @@
 import path from "node:path";
 import { type TestContext } from "node:test";
 import type { ChatRecord, PluginBackendContext, PluginTaskOutcome } from "learnharness-plugin-api";
-import { activate, DB_FILE } from "../../src/repository/backend.ts";
-import { Store } from "../../src/repository/db/store.ts";
-import { tempDir } from "./helpers.ts";
+import { activate } from "../../src/repository/backend.ts";
+import { Store } from "../../src/repository/store/store.ts";
+import { storageIn, tempDir } from "./helpers.ts";
 
 type Listener = (event: { type: string; chatId: string }) => void;
 export const user = (id: string, text: string) => ({ id, role: "user", content: text, timestamp: 1_763_200_000_000 });
@@ -11,14 +11,13 @@ export const teacher = (id: string, text: string) => ({ id, role: "assistant", c
 export const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 /** A hand-built backend context with fake workers that record extract calls. */
-export function harness(t: TestContext, chats: { id: string; updatedAt: string; messages: unknown[]; kind?: string }[], opts: { languages?: string[]; extractNow?: (chatId: string) => unknown;
-  catalog?: () => Promise<unknown>; complete?: (request: any) => Promise<unknown>; seed?: (store: Store) => void; worker?: (definitionId: string) => PluginTaskOutcome["status"] } = {}) {
+export async function harness(t: TestContext, chats: { id: string; updatedAt: string; messages: unknown[]; kind?: string }[], opts: { languages?: string[]; extractNow?: (chatId: string) => unknown;
+  catalog?: () => Promise<unknown>; complete?: (request: any) => Promise<unknown>; seed?: (store: Store) => void | Promise<void>; worker?: (definitionId: string) => PluginTaskOutcome["status"] } = {}) {
   const temp = tempDir();
   t.after(temp.dispose);
-  const pre = new Store(path.join(temp.dir, DB_FILE));
-  if (opts.languages) pre.saveSettings({ ...pre.settings(), languages: opts.languages });
-  opts.seed?.(pre);
-  pre.close();
+  const pre = await Store.open(storageIn(temp.dir));
+  if (opts.languages) await pre.saveSettings({ ...pre.settings(), languages: opts.languages });
+  await opts.seed?.(pre);
   const records = new Map(chats.map(c => [c.id, { id: c.id, title: c.id, createdAt: "2026-11-15T00:00:00Z", updatedAt: c.updatedAt, messages: c.messages, kind: c.kind } as unknown as ChatRecord]));
   const listeners: Listener[] = [];
   const starts: { definitionId: string; input: any }[] = [];
@@ -37,6 +36,7 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
   const ctx = {
     manifest: { id: "language-learning" },
     dataDirectory: temp.dir,
+    storage: storageIn(temp.dir, controller.signal),
     signal: controller.signal,
     cleanup() {},
     learning: { getSession: (id: string) => records.get(id) ?? null, listSessions: () => [...records.values()] },
@@ -87,9 +87,10 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
     records: { async extractNow(chatId: string) { extractNow.push(chatId); return opts.extractNow?.(chatId) ?? { status: "nothing" }; } },
     events: { emit() {}, on(listener: Listener) { listeners.push(listener); return () => {}; } },
   } as unknown as PluginBackendContext;
-  let dispose = activate(ctx);
-  let side: Store | undefined;
-  t.after(() => { side?.close(); dispose(); controller.abort(); });
+  let running!: Store;
+  const start = () => activate(ctx, { opened: store => { running = store; } });
+  let dispose = await start();
+  t.after(() => { dispose(); controller.abort(); });
   return {
     records, starts, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
     /** What the host would give one turn: the matching notes and tool names (the host applies sessionKinds). */
@@ -100,11 +101,11 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
         tools: [...toolRegistrations].filter(applies).flatMap(c => c.create({ chatId: "c1", agent, sessionKindId } as never).map(tool => tool.name)),
       };
     },
-    /** A second connection to the plugin's database, for arranging data. */
-    db: () => (side ??= new Store(path.join(temp.dir, DB_FILE))),
+    /** The running plugin's repository, for arranging and reading data. */
+    db: () => running,
     emit: (type: string, chatId: string) => { for (const l of listeners) l({ type, chatId }); },
-    /** The app restarts the plugin: its backend's memory starts empty, its database stays. */
-    restart() { dispose(); dispose = activate(ctx); },
+    /** The app restarts the plugin: its backend's memory starts empty, its files stay. */
+    async restart() { dispose(); dispose = await start(); },
   };
 }
 type PluginToolFactory = (c: { chatId: string; agent: string; sessionKindId?: string }) => { name: string }[];

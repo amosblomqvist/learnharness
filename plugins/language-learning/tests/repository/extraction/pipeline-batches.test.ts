@@ -8,7 +8,7 @@ import { tempStore } from "../helpers.ts";
 import { harness, resolveSame, user, teacher, freeRecall } from "./pipeline-harness.ts";
 
 it("extracts, saves and assesses on contradiction", async t => {
-  const h = harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), user("u2", "Y voy al mercado"), teacher("a2", "¡Bien!")], (def, input) => {
+  const h = await harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), user("u2", "Y voy al mercado"), teacher("a2", "¡Bien!")], (def, input) => {
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "Casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa", "Es casa")] },
       { kind: "word", form: "mercado", meaning: "market", basis: "incidental", observations: [freeRecall("u2", "mercado", "al mercado")] },
@@ -42,7 +42,7 @@ it("returns validation errors to the model", () => {
 });
 
 it("extracts a batch of any size and makes no call for an evidence-free batch", async t => {
-  const h = harness([teacher("a1", "Hola, ¿qué tal?"), user("u1", "bien"), teacher("a2", "¡Qué bien!")], () => ({ items: [] }));
+  const h = await harness([teacher("a1", "Hola, ¿qué tal?"), user("u1", "bien"), teacher("a2", "¡Qué bien!")], () => ({ items: [] }));
   t.after(h.dispose);
   await h.deliver(["a1"]);
   assert.equal(h.calls.length, 0);
@@ -52,17 +52,17 @@ it("extracts a batch of any size and makes no call for an evidence-free batch", 
 });
 
 it("tools: none outside the language kinds; lookup shows newer observations", async t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
+  const { store, dispose } = await tempStore(); t.after(dispose);
   assert.deepEqual(createTools(store, null, "teacher"), []);
   assert.deepEqual(createTools(store, { language: "es", shape: "lesson" }, "teacher").map(tool => tool.name), ["lookup_items"]);
   const ev = (message_id: string, outcome: string, used: string) => ({ modality: "wrote", task: "cued_recall", help: "none", outcome, claim: null, used_form: used, quote: used,
     fix: outcome === "right" ? null : "x", chat_id: "c1", message_id, occurred_at: `2026-11-1${message_id.slice(1)}T00:00:00.000Z` });
   const mk = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  store.saveBatch("c1", "m1", [mk("a", "casa"), mk("b", "perro"), mk("c", "gato")],
+  await store.saveBatch("c1", "m1", [mk("a", "casa"), mk("b", "perro"), mk("c", "gato")],
     [{ ...ev("m1", "right", "casa"), item_ref: "a" }, { ...ev("m2", "right", "perro"), item_ref: "b" }, { ...ev("m3", "right", "gato"), item_ref: "c" }]);
   const casa = store.itemByKey("es", "casa");
-  store.saveAssessment({ item_id: casa!.id, level: "produces", reason: "ok", weak_points: null, trigger: "threshold", model: "m", last_observation_id: 1, created_at: "2026-11-15T00:00:00.000Z" }, [1], undefined);
-  store.saveBatch("c1", "m4", [], [{ ...ev("m4", "wrong", "caza"), item_id: casa!.id }]);
+  await store.saveAssessment({ item_id: casa!.id, level: "produces", reason: "ok", weak_points: null, trigger: "threshold", model: "m", last_observation_id: 1, created_at: "2026-11-15T00:00:00.000Z" }, [1], undefined);
+  await store.saveBatch("c1", "m4", [], [{ ...ev("m4", "wrong", "caza"), item_id: casa!.id }]);
   const looked = lookup(store, "es", ["Casa", "mesa"]);
   assert.equal(looked.items[0]!.level, "produces");
   assert.equal((looked.items[0] as any).observations_since_assessment.length, 1);
@@ -70,7 +70,7 @@ it("tools: none outside the language kinds; lookup shows newer observations", as
 });
 
 it("carries a batch's open tail into the next batch", async t => {
-  const h = harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa")], (def, input) => {
+  const h = await harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa")], (def, input) => {
     if (def === "extract-v1") return { items: [] };
     throw new Error(def);
   });
@@ -87,7 +87,7 @@ it("carries a batch's open tail into the next batch", async t => {
 });
 
 it("renders a batch against the whole session: a question posed in an earlier batch reaches its answer", async t => {
-  const h = harness([
+  const h = await harness([
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "q1", name: "quiz", arguments: { question: "¿Cómo se dice house?", target: [{ form: "casa" }] } }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "q1", toolName: "quiz", content: [], details: { kind: "quiz", text: "casa" }, isError: false, timestamp: 2 },
     teacher("a2", "¡Bien!"),
@@ -106,7 +106,7 @@ it("renders a batch against the whole session: a question posed in an earlier ba
 });
 
 it("reads the language from the session kind", async t => {
-  const h = harness([user("u1", "我的碗"), teacher("a1", "很好！")], def => {
+  const h = await harness([user("u1", "我的碗"), teacher("a1", "很好！")], def => {
     if (def === "extract-v1") return { items: [{ kind: "word", form: "碗", meaning: "bowl", basis: "tested", observations: [freeRecall("u1", "碗", "我的碗")] }] };
     return { level: "produces", reason: "ok", cited_observation_ids: [1] };
   });
@@ -118,7 +118,7 @@ it("reads the language from the session kind", async t => {
 });
 
 it("adds no second observation or rating when an edited message comes back under a new batchId", async t => {
-  const h = harness([user("u1", "Es casa"), teacher("a1", "¡Bien!")], (def, given) => {
+  const h = await harness([user("u1", "Es casa"), teacher("a1", "¡Bien!")], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [{ kind: "word", form: "casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa", "Es casa")] }] };
     return { level: "produces", reason: "ok", cited_observation_ids: [1] };
@@ -144,7 +144,7 @@ it("rejects two observations of one item from the same message", () => {
 });
 
 it("keeps one observation per item and message when two entries land on the same item", async t => {
-  const h = harness([user("u1", "Es casa, la casa"), teacher("a1", "¡Bien!")], def => {
+  const h = await harness([user("u1", "Es casa, la casa"), teacher("a1", "¡Bien!")], def => {
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa", "Es casa")] },
       { kind: "word", form: "Casa", meaning: "home", basis: "tested", observations: [freeRecall("u1", "casa", "la casa")] },
@@ -160,7 +160,7 @@ it("keeps one observation per item and message when two entries land on the same
 
 // A local fault is not the extractor's rejection, so it is retried and never counted.
 it("retries a batch from a session kind that is not a language kind without counting it", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "Hola.")], () => ({ items: [] }));
+  const h = await harness([user("u1", "hola"), teacher("a1", "Hola.")], () => ({ items: [] }));
   t.after(h.dispose);
   for (const kind of ["teach", "language-learning:notes", "other-plugin:es-lesson", "teach", "teach"])
     await assert.rejects(h.deliver(undefined, { sessionKindId: kind }), /not a language session kind/, kind);
@@ -170,13 +170,13 @@ it("retries a batch from a session kind that is not a language kind without coun
 });
 
 it("extracts nothing for a language that is not on the languages list, and counts nothing", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { languages: ["fr"] });
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { languages: ["fr"] });
   t.after(h.dispose);
   await assert.rejects(h.deliver(), /es is not on the languages list/);
   assert.equal(h.calls.length, 0);
   assert.equal(h.pipeline.status.lastError, null, "a paused language is not an error");
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 0, crashes: 0 });
-  h.store.saveSettings({ ...h.store.settings(), languages: ["fr", "es"] });
+  await h.store.saveSettings({ ...h.store.settings(), languages: ["fr", "es"] });
   await h.deliver();
   assert.equal(h.store.batchState("u1,a1")?.outcome, "saved", "putting the language back resumes");
 });
@@ -184,7 +184,7 @@ it("extracts nothing for a language that is not on the languages list, and count
 it("treats a dismissed question as no evidence and makes no extract call for it", async t => {
   // Host shape: dismissedAnswer (src/core/question-core.ts:773) saved by newAnswerResult (src/core/native-messages.ts:251):
   // content is the compact JSON, details the full answer.
-  const h = harness([
+  const h = await harness([
     { id: "a1", role: "assistant", content: [{ type: "text", text: "Una pregunta." }, { type: "toolCall", id: "q1", name: "quiz", arguments: { question: "house?" } }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "q1", toolName: "quiz", content: [{ type: "text", text: JSON.stringify({ kind: "quiz", dismissed: true }) }],
       details: { kind: "quiz", questionText: "house?", dontKnow: false, answers: [], dismissed: true, answeredAt: "2026-11-18T00:00:00Z" }, isError: false, timestamp: 2 },
@@ -207,7 +207,7 @@ it("does not count text made only of invisible characters as content", async t =
   assert.match(error, /form is empty/);
   assert.match(error, /meaning is empty/);
   // A learner message with nothing to read is not evidence, so the batch costs no extract call.
-  const h = harness([teacher("a1", "Hola."), user("u1", invisible), teacher("a2", "¿Sigues ahí?")], () => ({ items: [] }));
+  const h = await harness([teacher("a1", "Hola."), user("u1", invisible), teacher("a2", "¿Sigues ahí?")], () => ({ items: [] }));
   t.after(h.dispose);
   await h.deliver();
   console.log("worker calls:", h.calls.length);
@@ -215,7 +215,7 @@ it("does not count text made only of invisible characters as content", async t =
 });
 
 it("records every message of a saved batch as processed", async t => {
-  const h = harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), teacher("a2", "¡Bien!")], (def, input) => {
+  const h = await harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), teacher("a2", "¡Bien!")], (def, input) => {
     if (def === "extract-v1") return { items: [{ kind: "word", form: "casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa", "Es casa")] }] };
     return { level: "produces", reason: "ok", cited_observation_ids: input.shownIds };
   });

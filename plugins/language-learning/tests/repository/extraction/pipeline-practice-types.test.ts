@@ -13,7 +13,7 @@ import { PRACTICE, harness, resolveSame, user, teacher, freeRecall } from "./pip
 it("saves an observation a practice type's code asks for, with its fixed quote, form and type, rated Again, only where the extractor recorded nothing on that word from that message, and saves a word it brings with its meaning", async t => {
   withFakeType(t);
   let ids: number[] = [];
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [
       { id: ids[1], basis: "tested", observations: [{ message_id: "s1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "The menu", quote: "The menu" }] },
     ] };
@@ -21,10 +21,10 @@ it("saves an observation a practice type's code asks for, with its fixed quote, 
   });
   t.after(h.dispose);
   const item = (ref: string, form: string, meaning: string) => ({ ref, language: "zh", kind: "word" as const, form, form_key: form, meaning });
-  ids = h.store.saveBatch("old", "x1", [item("a", "博物馆", "museum"), item("b", "菜单", "menu")], [
+  ids = (await h.store.saveBatch("old", "x1", [item("a", "博物馆", "museum"), item("b", "菜单", "menu")], [
     { ...freeRecall("x1", "博物馆"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     { ...freeRecall("x2", "菜单"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never,
-  ]).itemIds;
+  ])).itemIds;
   h.record.kind = "language-learning:zh-practice" as never;
   h.record.messages = [
     ...fakePose(1, { target: [{ id: ids[0]! }, { id: ids[1]! }], questions: ["Where?", "What?"] }),
@@ -50,7 +50,7 @@ it("saves a story turn's answer with its form and the type story_relay: unaided 
   const marker = '(pressed "I don\'t know")';
   const right = (message_id: string, used_form: string, quote: string, task = "free_recall", usage?: string) =>
     ({ message_id, modality: "wrote", task, help: "none", outcome: "right", used_form, quote, ...(usage ? { usage } : {}) });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "逛", meaning: "to stroll", basis: "tested", observations: [right("s1", "逛", "下午他去逛了公园"), right("s4", "逛", "他逛了超市", "free_recall", "does not follow the story")] },
@@ -63,7 +63,7 @@ it("saves a story turn's answer with its form and the type story_relay: unaided 
   });
   t.after(h.dispose);
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  const { itemIds: [guang, tuijian, , dangdi] } = h.store.saveBatch("old", "x1", ["逛", "推荐", "面条", "当地"].map(saved),
+  const { itemIds: [guang, tuijian, , dangdi] } = await h.store.saveBatch("old", "x1", ["逛", "推荐", "面条", "当地"].map(saved),
     ["逛", "推荐", "面条", "当地"].map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   h.record.kind = PRACTICE as never;
   h.record.messages = [
@@ -89,7 +89,7 @@ it("saves a story turn's answer with its form and the type story_relay: unaided 
 it("saves each hinge answer on its question's word at read_pick with the type hinge_reading: unaided when the word was not looked up, hinted when it was whatever the extractor says, \"I don't know\" as the word's dont_know claim, and a chat line between questions never an unaided pass on an open word and helped on an answered one", async t => {
   const marker = '(pressed "I don\'t know")';
   const pick = (message_id: string, quote: string, outcome = "right") => ({ message_id, modality: "read", task: "options", help: "none", outcome, used_form: quote, quote });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "博物馆", meaning: "museum", basis: "tested", observations: [pick("q1", "A museum"), freeRecall("u1", "博物馆", "博物馆 is a museum")] },
@@ -102,7 +102,7 @@ it("saves each hinge answer on its question's word at read_pick with the type hi
   t.after(h.dispose);
   const forms = ["博物馆", "菜单", "卖完", "羊肉面", "香菜"];
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
+  await h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const [museum, menu, , lamb, cilantro] = forms.map(form => h.store.itemByKey("es", form)!.id);
   const result = (question: number, extra: object) => ({ question, word: forms[question - 1], ...extra });
   h.record.kind = PRACTICE as never;
@@ -128,7 +128,7 @@ it("saves each hinge answer on its question's word at read_pick with the type hi
 });
 
 it("saves a tap on a supporting word of a hinge reading as an asked_meaning claim on that word with its fixed quote, saving a word that isn't saved with the tutor's meaning, once per tap, and none on a word a question is about; no question changes", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "博物馆", meaning: "museum", basis: "tested", observations: [{ message_id: "q1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "A museum", quote: "A museum" }] },
@@ -139,7 +139,7 @@ it("saves a tap on a supporting word of a hinge reading as an asked_meaning clai
   t.after(h.dispose);
   const forms = ["博物馆", "菜单", "卖完", "羊肉面", "香菜", "朋友"];
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
+  await h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const id = (form: string) => h.store.itemByKey("es", form)!.id;
   h.record.kind = PRACTICE as never;
   h.record.messages = [
@@ -166,7 +166,7 @@ it("saves a tap on a supporting word of a hinge reading as an asked_meaning clai
 
 it("a tap on Straße of the question's word die Straße, sent as the whole word, saves no new word Straße and no asked_meaning claim, and question 1's row is right with help; so for Bahnhof of a later question's der Bahnhof; a supporting word and a word of one token are as before", async t => {
   const pick = (message_id: string, quote: string) => ({ message_id, modality: "read", task: "options", help: "none", outcome: "right", used_form: quote, quote });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "die Straße", meaning: "the street", basis: "tested", observations: [pick("q1", "Along the street")] },
@@ -177,7 +177,7 @@ it("a tap on Straße of the question's word die Straße, sent as the whole word,
   }, { languages: ["de"] });
   t.after(h.dispose);
   const forms = ["die Straße", "Hund", "der Bahnhof"];
-  h.store.saveBatch("old", "x1", forms.map(form => ({ ref: form, language: "de", kind: "word" as const, form, form_key: formKey(form, "de"), meaning: form })),
+  await h.store.saveBatch("old", "x1", forms.map(form => ({ ref: form, language: "de", kind: "word" as const, form, form_key: formKey(form, "de"), meaning: form })),
     forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const id = (form: string) => h.store.itemByKey("de", formKey(form, "de"))!.id;
   const token = (w: string) => ({ w, ...(/\p{L}/u.test(w) ? { meaning: w === "Katze" ? "cat" : w } : {}) });
@@ -215,13 +215,13 @@ it("a tap on Straße of the question's word die Straße, sent as the whole word,
 it("a hinge tap on a question's word where its named form stands saves no new word and no asked_meaning claim and makes the row helped: in Arabic بِالكِتَابِ for the saved كتاب, in German \"Haus\" for das Haus; a supporting word and a word of one token are as before", async t => {
   const run = async (language: string, forms: string[], namedAs: string, lines: string[], tapped: string[]) => {
     const pick = (message_id: string, quote: string) => ({ message_id, modality: "read", task: "options", help: "none", outcome: "right", used_form: quote, quote });
-    const h = harness([], (def, given) => {
+    const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
       if (def === "extract-v1") return { items: forms.map((form, i) => ({ kind: "word", form, meaning: form, basis: "tested", observations: [pick(`q${i + 1}`, "A")] })) };
       return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
     }, { languages: [language] });
     t.after(h.dispose);
-    h.store.saveBatch("old", "x1", forms.map(form => ({ ref: form, language, kind: "word" as const, form, form_key: formKey(form, language), meaning: form })),
+    await h.store.saveBatch("old", "x1", forms.map(form => ({ ref: form, language, kind: "word" as const, form, form_key: formKey(form, language), meaning: form })),
       forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
     const id = (form: string) => h.store.itemByKey(language, formKey(form, language))!.id;
     const ask = (sentence: number) => ({ sentence, question: "?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A" });
@@ -254,14 +254,14 @@ it("a hinge tap on a question's word where its named form stands saves no new wo
 });
 
 it("saves a story turn as helped when the backend saw \"Give me a start\", though a reload lost the flag from the submission", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [{ kind: "word", form: "推荐", meaning: "to recommend", basis: "tested",
       observations: [{ message_id: "s1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "推荐", quote: "朋友给他推荐了一家饭馆" }] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const { itemIds: [tuijian] } = h.store.saveBatch("old", "x1", [{ ref: "t", language: "es", kind: "word", form: "推荐", form_key: "推荐", meaning: "to recommend" }],
+  const { itemIds: [tuijian] } = await h.store.saveBatch("old", "x1", [{ ref: "t", language: "es", kind: "word", form: "推荐", form_key: "推荐", meaning: "to recommend" }],
     [{ ...freeRecall("x1", "推荐"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "t" }] as never);
   const submitted = storySubmit("s1", 1, { status: "answered", text: "朋友给他推荐了一家饭馆。", startShown: false });
   // The backend's processing of the submission says the start was shown.
@@ -277,7 +277,7 @@ it("saves a story turn as helped when the backend saw \"Give me a start\", thoug
 it("saves each hinge answer's right or wrong and help from the code's check at Submit, whatever the extractor says, and writes the row when the extractor gives none, so the card and the Words page agree; a processing error leaves the extractor's row", async t => {
   const marker = '(pressed "I don\'t know")';
   const pick = (message_id: string, quote: string, outcome = "right", help = "none") => ({ message_id, modality: "read", task: "options", help, outcome, used_form: quote, quote });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       // The extractor says right; the pick is not the committed answer.
@@ -294,7 +294,7 @@ it("saves each hinge answer's right or wrong and help from the code's check at S
   t.after(h.dispose);
   const forms = ["博物馆", "菜单", "卖完", "羊肉面", "香菜"];
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
+  await h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const [museum, menu, soldOut, lamb, cilantro] = forms.map(form => h.store.itemByKey("es", form)!.id);
   const result = (question: number, extra: object) => ({ question, word: forms[question - 1], ...extra });
   const errored = { ...hingeSubmit("q6", 2, { status: "answered", question: 1, choice: "A shop", tapped: [] }) };
@@ -325,7 +325,7 @@ it("saves each hinge answer's right or wrong and help from the code's check at S
 });
 
 it("turns the extractor's row on a hinge answer into the code's answer: a claim on a pick is saved as the pick's answer, and an answer on \"I don't know\" as the dont_know claim", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "博物馆", meaning: "museum", basis: "self_report", observations: [{ message_id: "q1", claim: "knows", quote: "A museum" }] },
@@ -336,7 +336,7 @@ it("turns the extractor's row on a hinge answer into the code's answer: a claim 
   t.after(h.dispose);
   const forms = ["博物馆", "菜单", "卖完", "羊肉面", "香菜"];
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
+  await h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const [museum, menu] = forms.map(form => h.store.itemByKey("es", form)!.id);
   h.record.kind = PRACTICE as never;
   h.record.messages = [
@@ -355,11 +355,11 @@ it("turns the extractor's row on a hinge answer into the code's answer: a claim 
 });
 
 it("a hinge tap on a Mandarin word with one fit is saved on it as before", async t => {
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }));
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }));
   t.after(h.dispose);
   const forms = ["博物馆", "菜单", "卖完", "羊肉面", "香菜", "碗"];
   const saved = (form: string) => ({ ref: form, language: "zh", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
+  await h.store.saveBatch("old", "x1", forms.map(saved), forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const id = (form: string) => h.store.itemsIn("zh").find(i => i.form === form)!.id;
   h.record.kind = "language-learning:zh-practice" as never;
   h.record.messages = [
@@ -373,12 +373,12 @@ it("a hinge tap on a Mandarin word with one fit is saved on it as before", async
 });
 
 it("after the settle save, a tap on a hinge token marked new writes its claim on the newest fit, once per card", async t => {
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
   t.after(h.dispose);
   const item = (ref: string, meaning: string, form = "ذهب") => ({ ref, language: "ar", kind: "word" as const, form, form_key: form, meaning });
   // ذهب "went" saved earlier, then ذهب "gold" saved by the settle save of the turn that posed the text.
-  h.store.saveBatch("old", "x1", [item("went", "went"), item("ring", "ring", "خاتم"), item("bought", "bought", "اشترى")], []);
-  h.store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }]);
+  await h.store.saveBatch("old", "x1", [item("went", "went"), item("ring", "ring", "خاتم"), item("bought", "bought", "اشترى")], []);
+  await h.store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }], "c1");
   const ids = (form: string) => h.store.itemsIn("ar").filter(i => i.form === form).map(i => i.id);
   const [went, gold] = ids("ذهب");
   const text = [[{ w: "اشترى", meaning: "bought" }, { w: "خاتم", meaning: "ring" }, { w: "ذهب", meaning: "gold", new: true }, { w: "." }]];

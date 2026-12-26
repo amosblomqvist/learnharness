@@ -2,7 +2,7 @@
  * together, one sentence each, and each of the learner's sentences carries one word. One problem is one turn: it
  * carries the whole story so far, the tutor's new line, the cue the learner writes from and a hidden start. */
 import { problemSnapshot } from "./practice-records.ts";
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { PRACTICE_TARGET_DESCRIPTION, PRACTICE_TARGET_WITH_PRONUNCIATION_SCHEMA, TARGET_PRONUNCIATION_ASK } from "./practice-target.ts";
 import { spacedScript, squash } from "../words/normalize.ts";
 import { FORM_TESTS } from "./drill.ts";

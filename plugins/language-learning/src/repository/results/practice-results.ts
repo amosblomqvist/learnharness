@@ -1,6 +1,6 @@
 /** The saved result of each answer to one practice problem, for its cards. An answer is one
  * submission that judges words. Read-only: it reads the chat and the saved rows, and saves nothing. */
-import type { ObservationRow, Store } from "../db/store.ts";
+import type { ObservationRow, Store } from "../store/store.ts";
 import { declaredIds } from "../extraction/pipeline.ts";
 import { posedProblems, type LhMessage } from "../extraction/transcript.ts";
 import { practiceClose } from "../questions/practice-records.ts";

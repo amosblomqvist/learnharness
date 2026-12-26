@@ -4,11 +4,11 @@ import path from "node:path";
 import type { TestContext } from "node:test";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate } from "../src/backend.ts";
-import { DB_FILE } from "../src/repository/backend.ts";
-import { Store } from "../src/repository/db/store.ts";
+import { Store } from "../src/repository/store/store.ts";
 import type { SpeechCache } from "../src/speech/engine/cache.ts";
 import { createElevenLabsProvider } from "../src/speech/engine/elevenlabs.ts";
 import type { TtsProvider } from "../src/speech/engine/provider.ts";
+import { storageIn } from "./repository/helpers.ts";
 
 export const ID = "language-learning";
 /** A well-formed ElevenLabs key for the fake provider. */
@@ -20,13 +20,15 @@ export function memoryCache(): SpeechCache {
 }
 
 /** A fake host context that refuses duplicates like the real host and counts what is still registered. */
-export function harness(t: TestContext, dataDirectory?: string, options: { languages?: string[]; sessions?: Record<string, string | { kind: string; messages: unknown[] }> } = {}) {
+export async function harness(t: TestContext, dataDirectory?: string, options: { languages?: string[]; sessions?: Record<string, string | { kind: string; messages: unknown[] }>;
+  /** Arranges saved data before the plugin reads it. */
+  seed?: (store: Store) => Promise<unknown> } = {}) {
   const directory = dataDirectory ?? fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-learning-backend-"));
   if (!dataDirectory) t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  if (options.languages) {
-    const store = new Store(path.join(directory, DB_FILE));
-    store.saveSettings({ ...store.settings(), languages: options.languages });
-    store.close();
+  if (options.languages || options.seed) {
+    const store = await Store.open(storageIn(directory));
+    if (options.languages) await store.saveSettings({ ...store.settings(), languages: options.languages });
+    await options.seed?.(store);
   }
   const live = new Map<string, Set<unknown>>();
   const counts = new Map<string, number>();
@@ -51,6 +53,7 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
   const ctx = {
     manifest: { id: ID },
     dataDirectory: directory,
+    storage: storageIn(directory, controller.signal),
     signal: controller.signal,
     cleanup() {},
     learning: { getSession: (id: string) => {
@@ -87,7 +90,7 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
     registerRecordKind: (definition: { id: string }) => add("record kind", definition.id),
     events: { emit() {}, on: (listener: unknown) => add("listener", listener) },
   } as unknown as PluginBackendContext;
-  const cleanup = activate(ctx, { providers: [provider], cache: memoryCache() });
+  const cleanup = await activate(ctx, { providers: [provider], cache: memoryCache() });
   t.after(() => { cleanup(); controller.abort(); });
   const call = async <T>(name: string, input?: unknown) => {
     const handler = handlers.get(name);
@@ -112,7 +115,7 @@ type Filtered = { sessionKinds?: string[]; availability?: "selected" };
 type Kind = { id: string; quizTypes?: readonly string[]; practiceLifecycle?: { problems: readonly { problemTypeId: string }[] } };
 
 /** Text-to-speech set up: a key, the model list and the main voice, so speech counts as ready. */
-export async function speechReady(h: ReturnType<typeof harness>): Promise<void> {
+export async function speechReady(h: Awaited<ReturnType<typeof harness>>): Promise<void> {
   await h.call("save-key", { apiKey: KEY });
   await h.call("list-models");
   await h.call("save-speech-settings", { voiceId: "voice-1" });

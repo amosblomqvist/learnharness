@@ -10,7 +10,7 @@ import { CHOICE_TYPE_ID } from "../questions/lesson-choice.ts";
 import { baseTypeId, isPredictTypeId } from "../questions/variants.ts";
 import { SUMMARY_TOOL } from "../questions/lesson-summary.ts";
 import { SCENE_TYPE_ID, type LastAnswer } from "../questions/correction-scene.ts";
-import type { QuestionType } from "../db/schema.ts";
+import type { QuestionType } from "../store/records.ts";
 import { practiceClose, problemSnapshot, type PracticeClose, type ProblemSnapshot } from "../questions/practice-records.ts";
 import { DONT_KNOW_MARKER, practiceType, slowPlaybackUsed, type CodeAnswer, type CodeObservation, type JudgedEntry, type PracticeType } from "../questions/practice-types.ts";
 

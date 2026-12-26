@@ -2,7 +2,7 @@
  * text, then writes it down from memory. The tutor names the words it judges in payload.target; the other words of the
  * passage carry it and are never judged. */
 import type { JsonValue } from "learnharness-plugin-api";
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { APPEARS_AS_ASK, PRACTICE_TARGET_DESCRIPTION, PRACTICE_TARGET_WITH_PRONUNCIATION_SCHEMA, TARGET_PRONUNCIATION_ASK } from "./practice-target.ts";
 import { codePointLength, LANGUAGE_TAG_PATTERN, MAX_DIALOGUE_CHARACTERS, spokenTextProblem } from "../../speech/engine/limits.ts";
 import { formRunSpans, holdsForm, holdsWord, itemOf, namedForm, wordKeys, wordRunSpans, wordsProblem } from "../words/word-match.ts";

@@ -1,6 +1,6 @@
 /** Who wrote each line of a story turn, read from the chat, and what the card marks in it.
  * Read-only: it reads the chat and the repository's keys for each turn's word, and saves nothing. */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { posedProblems, type LhMessage } from "../extraction/transcript.ts";
 import { STORY_TYPE_ID, sameSentence, storyAnswer, type StoryPayload } from "../questions/story-relay.ts";
 import { formRunSpans, formSpans, itemOf, namedForm, wordKeys, wordRunSpans, wordSpans, wordsProblem, type TextSpan } from "../words/word-match.ts";

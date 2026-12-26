@@ -1,4 +1,4 @@
-/** User-adjustable weights and limits, and the languages list. Stored in plugin_meta.settings. */
+/** User-adjustable weights and limits, and the languages list. Stored in repository/settings.json. */
 import { languageError } from "./languages.ts";
 import { profileOf } from "./language-profiles.ts";
 

@@ -8,12 +8,12 @@ import { lessonTargetProblems } from "../../../src/repository/questions/declare.
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
 import { harness, freeRecall, dhahab } from "./pipeline-harness.ts";
 
-it("finds a declared word's saved items by the declared-word rule, as the batch save does: by id, by key, by a mark variant and by a known spelling, and not by an accent variant", t => {
-  const temp = tempStore();
+it("finds a declared word's saved items by the declared-word rule, as the batch save does: by id, by key, by a mark variant and by a known spelling, and not by an accent variant", async t => {
+  const temp = await tempStore();
   t.after(temp.dispose);
   const { store } = temp;
   const saved = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  store.saveBatch("old", "x1", ["café", "vecino", "mesa"].map(saved), [
+  await store.saveBatch("old", "x1", ["café", "vecino", "mesa"].map(saved), [
     { ...freeRecall("x1", "café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "café" },
     { ...freeRecall("x2", "vezino"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "vecino" },
   ] as never);
@@ -28,18 +28,18 @@ it("finds a declared word's saved items by the declared-word rule, as the batch 
   assert.deepEqual([...declaredIds(store, "es", [{ form: "Café" }, { form: "perro" }]).keys], ["café", "perro"], "the declared forms' keys");
 });
 
-it("a declared form also declares the saved word it is a mark variant of (a stress mark dropped), and never one it differs from by a letter mark", t => {
-  const temp = tempStore();
+it("a declared form also declares the saved word it is a mark variant of (a stress mark dropped), and never one it differs from by a letter mark", async t => {
+  const temp = await tempStore();
   t.after(temp.dispose);
   const { store } = temp;
-  store.saveBatch("old", "x1", [{ ref: "z", language: "ru", kind: "word", form: "замок", form_key: "замок", meaning: "castle" }, { ref: "m", language: "ru", kind: "word", form: "мой", form_key: "мой", meaning: "my" }], []);
+  await store.saveBatch("old", "x1", [{ ref: "z", language: "ru", kind: "word", form: "замок", form_key: "замок", meaning: "castle" }, { ref: "m", language: "ru", kind: "word", form: "мой", form_key: "мой", meaning: "my" }], []);
   const ids = (form: string) => [...declaredIds(store, "ru", [{ form }]).ids];
   assert.deepEqual(ids("за́мок"), [store.itemByKey("ru", "замок")!.id]);
   assert.deepEqual(ids("мои"), []);
 });
 
 it("the extractor's rebuild keys hold each judged word's named form, after its keys, so said_another_way may name the word as it stood", async t => {
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["de"] });
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["de"] });
   t.after(h.dispose);
   h.record.kind = "language-learning:de-practice" as never;
   const target = [{ form: "essen", meaning: "to eat", appears_as: "Esse" }, { form: "einkaufen", meaning: "to shop", appears_as: "kaufe … ein" }];
@@ -52,20 +52,20 @@ it("the extractor's rebuild keys hold each judged word's named form, after its k
   assert.deepEqual(h.calls[0]!.input.rebuilds.g1, { ids: [], keys: ["essen", "einkaufen", "esse", "kaufe…ein"] });
 });
 
-it("a bare form declares every word it fits; a form marked new declares only its newest fit", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  assert.deepEqual(dhahab(store), [1, 2]);
+it("a bare form declares every word it fits; a form marked new declares only its newest fit", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  assert.deepEqual(await dhahab(store), [1, 2]);
   assert.deepEqual([...declaredIds(store, "ar", [{ form: "ذهب" }]).ids], [1, 2]);
   assert.deepEqual([...declaredIds(store, "ar", [{ form: "ذهب", meaning: "gold", new: true }]).ids], [2]);
   assert.deepEqual([...declaredIds(store, "ar", [{ form: "ذهب", meaning: "gold", new: true }]).keys], [], "it declares no key");
 });
 
-it("a lesson target with a bare form and the same form marked new declares every fit for the bare entry and only its own word for the new one", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  const [went] = dhahab(store, true);
+it("a lesson target with a bare form and the same form marked new declares every fit for the bare entry and only its own word for the new one", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const [went] = await dhahab(store, true);
   const target = [{ form: "ذهب" }, { form: "ذهب", meaning: "gold", new: true }];
   assert.deepEqual(lessonTargetProblems(store, "ar", target), [], "the quiz is accepted");
-  const [gold] = store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }]); // the settle save
+  const [gold] = await store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }], "c1"); // the settle save
   assert.deepEqual([...declaredIds(store, "ar", target).ids].sort(), [went, gold].sort());
   assert.deepEqual([...declaredIds(store, "ar", target).keys], ["ذهب"], "the bare entry keeps its key");
 });

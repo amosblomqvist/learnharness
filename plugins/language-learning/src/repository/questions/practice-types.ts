@@ -1,7 +1,7 @@
 /** Every practice question type is described once, here, by a descriptor. The readers
  * of saved chats (first answer, retest, declared words, labels, the first-answer rule) look a problem's type up by its
  * type id and read the descriptor; none of them tests for one type id. */
-import { HINGE_TAP_QUOTE, type QuestionType } from "../db/schema.ts";
+import { HINGE_TAP_QUOTE, type QuestionType } from "../store/records.ts";
 import type { Claim } from "../sessions/settings.ts";
 import { DRILL_FORMS, DRILL_TYPE_ID, type DrillForm, type DrillPayload, type DrillSubmission } from "./drill.ts";
 import { STORY_FORMS, STORY_TYPE_ID, type StoryForm, type StoryPayload, type StorySubmission } from "./story-relay.ts";

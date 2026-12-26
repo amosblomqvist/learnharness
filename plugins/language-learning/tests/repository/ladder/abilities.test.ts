@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { RELIABLE_ANSWERS, RELIABLE_DAYS, RELIABLE_TYPES, abilityStates, startTwoTypesOnce, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
+import { RELIABLE_ANSWERS, RELIABLE_DAYS, RELIABLE_TYPES, abilityStates, type AbilityAnswer } from "../../../src/repository/ladder/abilities.ts";
 import { HEARD, WRITTEN } from "../../../src/repository/ladder/abilities.ts";
 import { nextHeard, nextTest } from "../../../src/repository/tools.ts";
 
@@ -271,12 +271,4 @@ it("question types count across harder-counts-for-easier on one ladder, never ac
   assert.equal(kept(HEARD, twoLadders, S), "P / P", "a story turn on the written ladder is no second type by ear");
   assert.deepEqual(keptBy(twoLadders, "hear_type", S, HEARD).counted.types, ["drill"]);
   assert.equal(kept(WRITTEN, twoLadders, S), "P / P / – / –");
-});
-
-it("the two-types start time is saved on the first start only; a later start keeps it", () => {
-  const meta = new Map<string, string>();
-  const store = { twoTypesSince: () => meta.get("two_types_since"), setMeta: (key: string, value: string) => { meta.set(key, value); } };
-  startTwoTypesOnce(store, "2026-12-01T09:00:00.000Z");
-  startTwoTypesOnce(store, "2026-12-02T09:00:00.000Z");
-  assert.equal(store.twoTypesSince(), "2026-12-01T09:00:00.000Z");
 });

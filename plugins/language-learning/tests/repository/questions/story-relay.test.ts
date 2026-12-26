@@ -8,7 +8,7 @@ import { isWord, wordKeys } from "../../../src/repository/words/word-match.ts";
 import { wordMatcher } from "../../../src/repository/questions/hinge-reading.ts";
 import { nextTest } from "../../../src/repository/tools.ts";
 import { TARGET_PRONUNCIATION_DESCRIPTION, practiceTargetProblems } from "../../../src/repository/questions/practice-target.ts";
-import type { Store } from "../../../src/repository/db/store.ts";
+import type { Store } from "../../../src/repository/store/store.ts";
 import { tempStore } from "../helpers.ts";
 import { formKey, spacedScript } from "../../../src/repository/words/normalize.ts";
 import { posed as stamped } from "../practice-messages.ts";
@@ -26,10 +26,10 @@ const answer = { help: "none", claim: null, usage: null, fix: null, chat_id: "ol
 
 /** 逛 next test own_sentence, 推荐 write_cued, 要 read_pick (an open miss), 喝 write_free; in Spanish ir (known spelling
  * fui) and café, both own_sentence. */
-function setup(t: { after(fn: () => void): void }) {
-  const temp = tempStore(); t.after(temp.dispose);
+async function setup(t: { after(fn: () => void): void }) {
+  const temp = await tempStore(); t.after(temp.dispose);
   const item = (ref: string, language: string, form: string, meaning: string) => ({ ref, language, kind: "word" as const, form, form_key: form, meaning });
-  const { itemIds } = temp.store.saveBatch("old", "b1", [
+  const { itemIds } = await temp.store.saveBatch("old", "b1", [
     item("guang", "zh", "逛", "to stroll"), item("tuijian", "zh", "推荐", "to recommend"), item("yao", "zh", "要", "to want"), item("he", "zh", "喝", "to drink"),
     item("ir", "es", "ir", "to go"), item("cafe", "es", "café", "coffee"), item("hund", "de", "Hund", "dog"), item("gehen", "de", "gehen", "to go"),
   ], [
@@ -87,8 +87,8 @@ it("problem schema: target, form own_sentence or write_cued, cue, the story so f
   assert.equal(problem.Check({ ...first(1), hint: "x" }), false);
 });
 
-it("accepts a first turn with an empty story and a later turn that keeps the last turn's story and line and adds one learner line", t => {
-  const { store, guang, tuijian } = setup(t);
+it("accepts a first turn with an empty story and a later turn that keeps the last turn's story and line and adds one learner line", async t => {
+  const { store, guang, tuijian } = await setup(t);
   assert.deepEqual(posedTurn(first(guang), context(store, "zh")), []);
   const second: StoryPayload = { target: [{ id: tuijian }], form: "write_cued", cue: "to recommend", story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: "下午他去逛了公园。" }],
     line: "晚上他饿了。", start: "朋友给他" };
@@ -99,8 +99,8 @@ it("accepts a first turn with an empty story and a later turn that keeps the las
   assert.deepEqual(posedTurn({ ...first(guang), line: "另一个故事。" }, context(store, "zh", posed(1, first(guang)))), [], "an empty story starts a new one");
 });
 
-it("refuses each broken story turn with its own message", t => {
-  const { store, guang, tuijian, yao, he } = setup(t);
+it("refuses each broken story turn with its own message", async t => {
+  const { store, guang, tuijian, yao, he } = await setup(t);
   const zh = (messages: unknown[] = []) => context(store, "zh", messages);
   const cued: StoryPayload = { target: [{ id: tuijian }], form: "write_cued", cue: "to recommend", story: [], line: "小明到了北京。", start: "朋友给他" };
   assert.deepEqual(posedTurn({ ...first(guang), target: [{ id: guang }, { id: tuijian }] }, zh()), ["A story turn tests exactly one word."]);
@@ -129,8 +129,8 @@ it("refuses each broken story turn with its own message", t => {
     "a pose the host refused is not the last turn");
 });
 
-it("the added line is the learner's only when it is their submitted sentence, spaces ignored, and the tutor's otherwise, also after \"I don't know\"; the check refuses the other mark", t => {
-  const { store, guang, tuijian } = setup(t);
+it("the added line is the learner's only when it is their submitted sentence, spaces ignored, and the tutor's otherwise, also after \"I don't know\"; the check refuses the other mark", async t => {
+  const { store, guang, tuijian } = await setup(t);
   const zh = (messages: unknown[]) => context(store, "zh", messages);
   const one = first(guang);
   const next = (added: { by: "tutor" | "learner"; text: string }[]): StoryPayload => ({ target: [{ id: tuijian }], form: "write_cued", cue: "to recommend",
@@ -148,8 +148,8 @@ it("the added line is the learner's only when it is their submitted sentence, sp
   assert.equal(storyByRefusal("learner", "tutor"), "The line you added is marked learner, but it must be marked tutor: learner only for the learner's sentence as they wrote it, tutor for a fix or for your sentence after \"I don't know\".");
 });
 
-it("in a language written with spaces, a fix that only splits two run-together words is the tutor's line and story-lines shows the learner's sentence struck before it; runs of spaces still count as one, and in a language written without spaces every space is ignored, as the word check ignores it", t => {
-  const { store, cafe, ir, guang, tuijian } = setup(t);
+it("in a language written with spaces, a fix that only splits two run-together words is the tutor's line and story-lines shows the learner's sentence struck before it; runs of spaces still count as one, and in a language written without spaces every space is ignored, as the word check ignores it", async t => {
+  const { store, cafe, ir, guang, tuijian } = await setup(t);
   const one: StoryPayload = { target: [{ id: cafe }], form: "own_sentence", cue: "café", story: [], line: "Ana llegó a Madrid.", start: "Pidió" };
   const next = (added: { by: "tutor" | "learner"; text: string }): StoryPayload => ({ target: [{ id: ir }], form: "own_sentence", cue: "ir", story: [{ by: "tutor", text: "Ana llegó a Madrid." }, added], line: "Fueron a cenar.", start: "Después" });
   const learner = "Pidióun café.", fix = "Pidió un café.";
@@ -168,8 +168,8 @@ it("in a language written with spaces, a fix that only splits two run-together w
   assert.deepEqual(storyLines(store, { problemId: "p2", language: "zh", messages: [...zhChat, ...posed(2, zhNext)] as never }).lines[1]!.by, "learner");
 });
 
-it("the added line is compared with the learner's sentence ignoring punctuation in any script and the case of the sentence's first letter only, so a right sentence the tutor only re-punctuates or starts with a capital is the learner's and is not struck; a changed letter, umlaut or capital inside the sentence is still the tutor's fix", t => {
-  const { store, guang, tuijian, ir, cafe, hund, gehen } = setup(t);
+it("the added line is compared with the learner's sentence ignoring punctuation in any script and the case of the sentence's first letter only, so a right sentence the tutor only re-punctuates or starts with a capital is the learner's and is not struck; a changed letter, umlaut or capital inside the sentence is still the tutor's fix", async t => {
+  const { store, guang, tuijian, ir, cafe, hund, gehen } = await setup(t);
   const lineOf = (language: string, messages: unknown[]) => storyLines(store, { problemId: "p2", language, messages: messages as never }).lines[1]!;
   /** The learner wrote `learner` to turn 1; turn 2 adds `added` marked `by`: the check's problems, and story-lines' mark of the line. */
   const check = (language: string, one: StoryPayload, second: (added: { by: "tutor" | "learner"; text: string }) => StoryPayload, learner: string, added: string) => {
@@ -221,16 +221,16 @@ it("the added line is compared with the learner's sentence ignoring punctuation 
   fixed(check("es", esOne, esNext, "¿Quieres una café?", "¿Quieres un café?"), "¿Quieres una café?", "Spanish, one letter removed");
 });
 
-it("in an old story the tutor's sentence after \"I don't know\" stored as the learner's shows as the tutor's, with no bold", t => {
-  const { store, guang, tuijian } = setup(t);
+it("in an old story the tutor's sentence after \"I don't know\" stored as the learner's shows as the tutor's, with no bold", async t => {
+  const { store, guang, tuijian } = await setup(t);
   const own = "下午他去公园逛了逛。";
   const old: StoryPayload = { target: [{ id: tuijian }], form: "write_cued", cue: "to recommend", story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: own }], line: "晚上他饿了。", start: "朋友给他" };
   const messages = [...posed(1, first(guang)), answered(1, "dontKnow"), ...posed(2, old)];
   assert.deepEqual(storyLines(store, { problemId: "p2", language: "zh", messages: messages as never }).lines, [{ by: "tutor", bold: [] }, { by: "tutor", bold: [] }]);
 });
 
-it("after a turn with no answer the next turn keeps the story and the tutor's last line and adds no line", t => {
-  const { store, guang, tuijian } = setup(t);
+it("after a turn with no answer the next turn keeps the story and the tutor's last line and adds no line", async t => {
+  const { store, guang, tuijian } = await setup(t);
   const dismissed = context(store, "zh", posed(1, first(guang)));
   const kept: StoryPayload = { target: [{ id: tuijian }], form: "write_cued", cue: "to recommend", story: [{ by: "tutor", text: "周六早上，小明去了北京。" }], line: "晚上他饿了。", start: "朋友给他" };
   assert.deepEqual(posedTurn(kept, dismissed), []);
@@ -238,8 +238,8 @@ it("after a turn with no answer the next turn keeps the story and the tutor's la
   assert.deepEqual(posedTurn({ ...kept, story: [...kept.story, { by: "learner", text: "下午他去逛了公园。" }] }, dismissed), [STORY_BROKEN]);
 });
 
-it("checks the word by the declared-word rule: a cue written as a known spelling or a mark variant is the word itself, and a line holding either holds the word, while an accent variant is another word", t => {
-  const { store, ir, cafe } = setup(t);
+it("checks the word by the declared-word rule: a cue written as a known spelling or a mark variant is the word itself, and a line holding either holds the word, while an accent variant is another word", async t => {
+  const { store, ir, cafe } = await setup(t);
   const es = context(store, "es");
   const pose = (id: number, cue: string, line = "El sábado Ana llegó a Madrid.", start = "Por la tarde"): StoryPayload => ({ target: [{ id }], form: "own_sentence", cue, story: [], line, start });
   assert.deepEqual(posedTurn(pose(ir, "fui"), es), [], "a known spelling of ir");
@@ -263,8 +263,8 @@ it("finds a word in a language written without spaces when a space is typed insi
   assert.equal(holdsWord("Pidió un ca fé.", ["café"], "es"), false);
 });
 
-it("gives a word that isn't saved the next test write_cued and needs its meaning", t => {
-  const { store } = setup(t);
+it("gives a word that isn't saved the next test write_cued and needs its meaning", async t => {
+  const { store } = await setup(t);
   const zh = context(store, "zh");
   const brought: StoryPayload = { target: [{ form: "当地", meaning: "local" }], form: "write_cued", cue: "local", story: [], line: "小明到了北京。", start: "他想吃" };
   assert.deepEqual(posedTurn(brought, zh), []);
@@ -273,8 +273,8 @@ it("gives a word that isn't saved the next test write_cued and needs its meaning
   assert.deepEqual(posedTurn({ ...brought, line: "他喜欢当地的菜。" }, zh), ["line must not contain the word or the form in appears_as."]);
 });
 
-it("reads the last story turn posed in the chat, skipping refused poses and other problems", t => {
-  const { guang } = setup(t);
+it("reads the last story turn posed in the chat, skipping refused poses and other problems", async t => {
+  const { guang } = await setup(t);
   assert.equal(lastStoryTurn([]), null);
   const one = first(guang), two = { ...first(guang), line: "two" };
   assert.deepEqual(lastStoryTurn([...posed(1, one), ...posed(2, two), ...posed(3, { ...one, line: "refused" }, true)]), { ...two, modelSolution: "x" });
@@ -295,8 +295,8 @@ it("submission: the learner's sentence or \"I don't know\", each saying whether 
   assert.deepEqual(processStory(own, { status: "answered", dontKnow: true, startShown: false }), { form: "own_sentence", modality: "wrote", task: "free_recall", startShown: false, dontKnow: true });
 });
 
-it("lets the turn's word carry its pronunciation for the card and refuses an empty one", t => {
-  const { store, guang } = setup(t);
+it("lets the turn's word carry its pronunciation for the card and refuses an empty one", async t => {
+  const { store, guang } = await setup(t);
   const turn = { ...first(guang), target: [{ id: guang, pronunciation: "guàng" }] };
   assert.ok(problem.Check({ ...turn }));
   const items = storyDefinition.problemSchema.properties.target.items;
@@ -324,56 +324,50 @@ it("Mandarin: a Han text with a zero-width space inside a word now holds it, the
   assert.equal(holdsWord("他就一到家", ["一…就"], "zh"), false, "order kept for a saved key");
 });
 
-it("itemOf ties a form to the one saved word it fits by its key, a spelling or markVariants, so an accent, a hamza, a dakuten or a vowel sign makes another word, and a form that fits two words ties to none", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  const save = (language: string, form: string, used = form) => store.saveBatch("c1", `${language}${form}`, [{ ref: "x", language, kind: "word", form, form_key: form.normalize("NFC").toLocaleLowerCase(language), meaning: "m" }],
-    [{ ...answer, modality: "wrote", task: "free_recall", outcome: "right", used_form: form, quote: form, message_id: `${language}${form}`, item_ref: "x" }]).itemIds[0]!;
-  const spelling = (id: number, alias: string, language: string) => {
-    const { id: observation } = store.db.prepare("SELECT id FROM observation WHERE item_id = ?").get(id) as { id: number };
-    store.db.prepare("INSERT INTO item_alias (language, alias_key, item_id, alias, observation_id) VALUES (?, ?, ?, ?, ?)").run(language, alias, id, alias, observation);
-  };
-  save("pt", "a avó"); save("ja", "かぎ"); save("hi", "काम"); save("ar", "أكل");
-  const kataba = save("ar", "كَتَبَ");
+it("itemOf ties a form to the one saved word it fits by its key, a spelling or markVariants, so an accent, a hamza, a dakuten or a vowel sign makes another word, and a form that fits two words ties to none", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const save = async (language: string, form: string, used = form) => (await store.saveBatch("c1", `${language}${form}`, [{ ref: "x", language, kind: "word", form, form_key: form.normalize("NFC").toLocaleLowerCase(language), meaning: "m" }],
+    [{ ...answer, modality: "wrote", task: "free_recall", outcome: "right", used_form: form, quote: form, message_id: `${language}${form}`, item_ref: "x" }])).itemIds[0]!;
+  await save("pt", "a avó"); await save("ja", "かぎ"); await save("hi", "काम"); await save("ar", "أكل");
+  const kataba = await save("ar", "كَتَبَ");
   assert.equal(itemOf(store, "ar", { form: "كتب" }), kataba, "kataba alone: the one fit");
-  const kutub = save("ar", "كُتُب");
+  const kutub = await save("ar", "كُتُب");
   assert.equal(itemOf(store, "pt", { form: "a avô" }), null);
   assert.equal(itemOf(store, "ja", { form: "かき" }), null);
   assert.equal(itemOf(store, "hi", { form: "कमी" }), null);
   assert.equal(itemOf(store, "ar", { form: "إكل" }), null, "hamza kept");
   assert.equal(itemOf(store, "ar", { form: "أَكَلَ" }), store.itemByKey("ar", "أكل")!.id, "Arabic vowel marks dropped");
   assert.equal(itemOf(store, "ar", { form: "كتب" }), null, "kataba and kutub both fit, so the form ties to neither");
-  spelling(kutub, "كتب", "ar");
-  assert.equal(itemOf(store, "ar", { form: "كتب" }), null, "a spelling of kutub does not make it the one fit");
   assert.equal(itemOf(store, "ar", { form: "كَتَبَ" }), null, "the marked form fits both too, after markFold");
 });
 
 // ─── One rule for a form's words ────────────
 /** ar: ذهب "went" [1] and ذهب "gold" [2], each with one answer. */
-function twoDhahab(t: { after(fn: () => void): void }) {
-  const temp = tempStore(); t.after(temp.dispose);
+async function twoDhahab(t: { after(fn: () => void): void }) {
+  const temp = await tempStore(); t.after(temp.dispose);
   const word = (ref: string, meaning: string) => ({ ref, language: "ar", kind: "word" as const, form: "ذهب", form_key: "ذهب", meaning });
-  const { itemIds } = temp.store.saveBatch("old", "b1", [word("went", "went"), word("gold", "gold")], [
+  const { itemIds } = await temp.store.saveBatch("old", "b1", [word("went", "went"), word("gold", "gold")], [
     { ...answer, message_id: "m1", modality: "wrote", task: "free_recall", outcome: "right", used_form: "ذهب", quote: "ذهب إلى البيت", item_ref: "went" },
     { ...answer, message_id: "m2", modality: "wrote", task: "free_recall", outcome: "right", used_form: "ذهب", quote: "خاتم ذهب", item_ref: "gold" },
   ]);
   return { store: temp.store, went: itemIds[0]!, gold: itemIds[1]! };
 }
 
-it("a bare form that fits two words ties to none, an id to its word, and a form marked new to the newest fit only once a second word is saved", t => {
-  const { store, went, gold } = twoDhahab(t);
+it("a bare form that fits two words ties to none, an id to its word, and a form marked new to the newest fit only once a second word is saved", async t => {
+  const { store, went, gold } = await twoDhahab(t);
   assert.deepEqual([went, gold], [1, 2]);
   assert.equal(itemOf(store, "ar", { form: "ذهب" }), null);
   assert.equal(itemOf(store, "ar", { id: 2 }), 2);
   assert.equal(itemOf(store, "ar", { form: "ذهب", new: true }), 2, "the newest fit");
-  const one = tempStore(); t.after(one.dispose);
-  one.store.saveBatch("old", "b1", [{ ref: "w", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }], []);
+  const one = await tempStore(); t.after(one.dispose);
+  await one.store.saveBatch("old", "b1", [{ ref: "w", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }], []);
   assert.equal(itemOf(one.store, "ar", { form: "ذهب", new: true }), null, "one fit means its word is not saved yet");
   assert.equal(itemOf(one.store, "ar", { form: "ذهب" }), 1, "one fit, no new: that word");
 });
 
-it("Mandarin with one fit is as before; a spelling of two Spanish verbs ties to neither", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  store.saveBatch("old", "b1", [
+it("Mandarin with one fit is as before; a spelling of two Spanish verbs ties to neither", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  await store.saveBatch("old", "b1", [
     { ref: "wan", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" },
     { ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" },
     { ref: "ser", language: "es", kind: "word", form: "ser", form_key: "ser", meaning: "to be" },
@@ -386,8 +380,8 @@ it("Mandarin with one fit is as before; a spelling of two Spanish verbs ties to 
   assert.equal(itemOf(store, "es", { form: "fue" }), null);
 });
 
-it("a text fits a word named by id when its letters fit any saved word, that one included", t => {
-  const { store } = twoDhahab(t);
+it("a text fits a word named by id when its letters fit any saved word, that one included", async t => {
+  const { store } = await twoDhahab(t);
   const matcher = wordMatcher(store, "ar", { id: 2 });
   assert.equal(matcher.matches("ذهب"), true, "lit on ذهب in اشترى خاتم ذهب");
   assert.equal(matcher.matches("ذَهَب"), true, "a marked form fits [1, 2], which includes 2");
@@ -398,9 +392,9 @@ it("a text fits a word named by id when its letters fit any saved word, that one
   assert.deepEqual(wordKeys(store, "ar", { form: "ذهب" }, null), ["ذهب"], "a form with no single word unions the fits' keys");
 });
 
-it("a form with no single word unions the keys and spellings of every word it fits, also when they differ: ذهب gives ذَهَبَ and ذهب, fue gives ir and ser; a form marked new adds none", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  store.saveBatch("old", "b1", [
+it("a form with no single word unions the keys and spellings of every word it fits, also when they differ: ذهب gives ذَهَبَ and ذهب, fue gives ir and ser; a form marked new adds none", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  await store.saveBatch("old", "b1", [
     { ref: "went", language: "ar", kind: "word", form: "ذَهَبَ", form_key: "ذَهَبَ", meaning: "went" },
     { ref: "gold", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "gold" },
     { ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" },
@@ -414,8 +408,8 @@ it("a form with no single word unions the keys and spellings of every word it fi
   assert.deepEqual(wordKeys(store, "ar", { form: "ذهب", new: true }, null), ["ذهب"], "a form marked new adds none");
 });
 
-it("a write_cued cue, the line and the start hold neither the word nor the form its appears_as names", t => {
-  const { store } = setup(t);
+it("a write_cued cue, the line and the start hold neither the word nor the form its appears_as names", async t => {
+  const { store } = await setup(t);
   const fr = context(store, "fr");
   const pose = (fields: Partial<StoryPayload>, entry: object = { form: "le livre", meaning: "the book", appears_as: "livre" }): StoryPayload =>
     ({ target: [entry], form: "write_cued", cue: "the book", story: [], line: "Paul arrive à la maison.", start: "Il prend", ...fields }) as StoryPayload;
@@ -429,8 +423,8 @@ it("a write_cued cue, the line and the start hold neither the word nor the form 
   assert.deepEqual(posedTurn(pose({ line: "Ich kaufe heute ein." }, split), context(store, "de")), ["line must not contain the word or the form in appears_as."], "a split form, in either order");
 });
 
-it("an own_sentence cue is still the word itself, not its named form, and the line must not hold that form", t => {
-  const { store, gehen } = setup(t);
+it("an own_sentence cue is still the word itself, not its named form, and the line must not hold that form", async t => {
+  const { store, gehen } = await setup(t);
   const de = context(store, "de");
   const pose = (fields: Partial<StoryPayload>): StoryPayload => ({ target: [{ id: gehen, appears_as: "ging" }], form: "own_sentence", cue: "gehen", story: [], line: "Anna wohnt in Berlin.", start: "Gestern", ...fields });
   assert.deepEqual(posedTurn(pose({}), de), []);
@@ -438,8 +432,8 @@ it("an own_sentence cue is still the word itself, not its named form, and the li
   assert.deepEqual(posedTurn(pose({ line: "Anna ging nach Hause." }), de), ["line must not contain the word or the form in appears_as."]);
 });
 
-it("story-lines bolds the turn's word in the learner's line by its keys and by the form the turn names in appears_as", t => {
-  const { store, gehen, hund } = setup(t);
+it("story-lines bolds the turn's word in the learner's line by its keys and by the form the turn names in appears_as", async t => {
+  const { store, gehen, hund } = await setup(t);
   const one: StoryPayload = { target: [{ id: gehen, appears_as: "ging" }], form: "own_sentence", cue: "gehen", story: [], line: "Anna wohnt in Berlin.", start: "Gestern" };
   const own = "Gestern ging ich nach Hause.";
   const next: StoryPayload = { target: [{ id: hund }], form: "own_sentence", cue: "Hund", story: [{ by: "tutor", text: "Anna wohnt in Berlin." }, { by: "learner", text: own }], line: "Es regnet.", start: "Dann" };
@@ -447,8 +441,8 @@ it("story-lines bolds the turn's word in the learner's line by its keys and by t
   assert.deepEqual(lines[1], { by: "learner", bold: [{ start: 8, end: 12 }] });
 });
 
-it("a story turn saved before appears_as, in today's shape, still validates, takes its answer and marks its lines as before", t => {
-  const { store, guang, tuijian } = setup(t);
+it("a story turn saved before appears_as, in today's shape, still validates, takes its answer and marks its lines as before", async t => {
+  const { store, guang, tuijian } = await setup(t);
   assert.ok(problem.Check(first(guang)));
   assert.deepEqual(posedTurn(first(guang), context(store, "zh")), []);
   assert.deepEqual(storySubmissionProblems({ status: "answered", text: "下午他去逛了公园。", startShown: false }), []);
@@ -461,8 +455,8 @@ it("a story turn saved before appears_as, in today's shape, still validates, tak
 
 // In a script written without spaces a new turn gives its words, and the line
 // and the start are checked by whole words.
-it("a Japanese line or start that holds a longer word holding the turn's word is accepted", t => {
-  const { store } = setup(t);
+it("a Japanese line or start that holds a longer word holding the turn's word is accepted", async t => {
+  const { store } = await setup(t);
   const ja = context(store, "ja");
   const turn = (target: object, line: string, lineWords: string[], start: string, startWords: string[]): StoryPayload =>
     ({ target: [target], form: "write_cued", cue: "Japan", story: [], line, start, lineWords, startWords } as StoryPayload);
@@ -474,8 +468,8 @@ it("a Japanese line or start that holds a longer word holding the turn's word is
     ["line must not contain the word or the form in appears_as."], "the named form as a whole word");
 });
 
-it("a new Mandarin turn without lineWords, startWords or the words of a line it adds is refused, and words that do not give their text too", t => {
-  const { store, guang, tuijian } = setup(t);
+it("a new Mandarin turn without lineWords, startWords or the words of a line it adds is refused, and words that do not give their text too", async t => {
+  const { store, guang, tuijian } = await setup(t);
   const zh = (messages: unknown[] = []) => context(store, "zh", messages);
   const bare = first(guang);
   assert.deepEqual(storyProblems(bare, zh()), [
@@ -500,8 +494,8 @@ it("a new Mandarin turn without lineWords, startWords or the words of a line it 
     ["story[1].words must give story[1] in order, with nothing left out or added."]);
 });
 
-it("a turn after an old turn without word lists needs words only on the lines it adds, and STORY_BROKEN still compares the text alone", t => {
-  const { store, guang, tuijian } = setup(t);
+it("a turn after an old turn without word lists needs words only on the lines it adds, and STORY_BROKEN still compares the text alone", async t => {
+  const { store, guang, tuijian } = await setup(t);
   const lists = { lineWords: ["饭馆", "很", "远", "。"], startWords: ["他"] };
   const old: StoryPayload = { target: [{ id: tuijian }], form: "write_cued", cue: "to recommend", line: "晚上他饿了。", start: "朋友给他",
     story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: "下午他去逛了公园。" }] };
@@ -533,9 +527,9 @@ const row = (message_id: string, item_ref: string, used_form: string, outcome = 
   ({ ...answer, chat_id: "c1", message_id, modality: "wrote", task: "free_recall", outcome, used_form, quote: used_form, item_ref, spelling: false });
 const boldOf = (text: string, spans: { start: number; end: number }[]) => spans.map(span => text.slice(span.start, span.end));
 
-it("a struck Japanese sentence is bolded by the form the background check quoted, 日本人, not by 日本 inside it", t => {
-  const { store } = setup(t);
-  store.saveBatch("c1", "b2", [{ ref: "nihon", language: "ja", kind: "word", form: "日本", form_key: "日本", meaning: "Japan" }], [row("m1", "nihon", "日本人", "partial")]);
+it("a struck Japanese sentence is bolded by the form the background check quoted, 日本人, not by 日本 inside it", async t => {
+  const { store } = await setup(t);
+  await store.saveBatch("c1", "b2", [{ ref: "nihon", language: "ja", kind: "word", form: "日本", form_key: "日本", meaning: "Japan" }], [row("m1", "nihon", "日本人", "partial")]);
   const turn1: StoryPayload = { target: [{ form: "日本" }], form: "write_cued", cue: "Japan", story: [], line: "田中さんは学生です。", start: "来年" };
   const learner = "来年、日本人に会いたい。", fix = "来年、日本人に会いたいです。";
   const turn2: StoryPayload = { target: [{ form: "月", meaning: "moon" }], form: "write_cued", cue: "moon", line: "x。", start: "y",
@@ -548,9 +542,9 @@ it("a struck Japanese sentence is bolded by the form the background check quoted
   assert.deepEqual(boldOf(learner, storyLines(store, { chatId: "other", problemId: "p2", language: "ja", messages }).lines[1]!.bold), ["日本"], "no saved row: by characters, as before");
 });
 
-it("a German learner line is bolded on ging, the form the background check quoted, also with no appears_as", t => {
-  const { store, gehen } = setup(t);
-  store.saveBatch("c1", "b2", [], [{ ...row("m1", "", "ging"), item_ref: undefined, item_id: gehen } as never]);
+it("a German learner line is bolded on ging, the form the background check quoted, also with no appears_as", async t => {
+  const { store, gehen } = await setup(t);
+  await store.saveBatch("c1", "b2", [], [{ ...row("m1", "", "ging"), item_ref: undefined, item_id: gehen } as never]);
   const sentence = "Also ging ich schnell zum Bäcker.";
   const turn1: StoryPayload = { target: [{ id: gehen }], form: "own_sentence", cue: "gehen", story: [], line: "Es war früh.", start: "Also" };
   const turn2: StoryPayload = { ...turn1, story: [{ by: "tutor", text: "Es war früh." }, { by: "learner", text: sentence }], line: "Er war zu.", start: "Ich" };
@@ -560,9 +554,9 @@ it("a German learner line is bolded on ging, the form the background check quote
   assert.deepEqual([line.by, boldOf(sentence, line.bold)], ["learner", ["ging"]]);
 });
 
-it("a German learner line is bolded on kaufe and ein, the split form the background check quoted for einkaufen", t => {
-  const { store } = setup(t);
-  store.saveBatch("c1", "b3", [{ ref: "ek", language: "de", kind: "word", form: "einkaufen", form_key: "einkaufen", meaning: "to shop" }], [row("m1", "ek", "kaufe … ein")]);
+it("a German learner line is bolded on kaufe and ein, the split form the background check quoted for einkaufen", async t => {
+  const { store } = await setup(t);
+  await store.saveBatch("c1", "b3", [{ ref: "ek", language: "de", kind: "word", form: "einkaufen", form_key: "einkaufen", meaning: "to shop" }], [row("m1", "ek", "kaufe … ein")]);
   const shop = store.itemByKey("de", "einkaufen")!.id;
   const sentence = "Also kaufe ich heute im Supermarkt ein.";
   const turn1: StoryPayload = { target: [{ id: shop }], form: "own_sentence", cue: "einkaufen", story: [], line: "Es war früh.", start: "Also" };
@@ -572,8 +566,8 @@ it("a German learner line is bolded on kaufe and ein, the split form the backgro
   assert.deepEqual([line.by, boldOf(sentence, line.bold)], ["learner", ["kaufe", "ein"]]);
 });
 
-it("a learner line that carries its words is bolded on whole words, by the keys, the named form and the quoted form", t => {
-  const { store } = setup(t);
+it("a learner line that carries its words is bolded on whole words, by the keys, the named form and the quoted form", async t => {
+  const { store } = await setup(t);
   const china = { form: "中国", meaning: "China" };
   const turn1: StoryPayload = { target: [china], form: "write_cued", cue: "China", story: [], line: "他是学生。", start: "他" };
   const sentence = "他是中国人，也去过中国。";
@@ -586,12 +580,12 @@ it("a learner line that carries its words is bolded on whole words, by the keys,
   assert.deepEqual(boldOf(sentence, before.bold), ["中国", "中国"], "a line without words: by characters, as before");
 });
 
-it("itemOf and markVariants ignore punctuation at the ends of a form, so cuánto es finds ¿Cuánto es?, and the saved key stays as it was", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
-  const save = (language: string, form: string) => store.saveBatch("c1", `${language}${form}`, [{ ref: "x", language, kind: "expression", form, form_key: formKey(form, language), meaning: "m" }],
-    [{ ...answer, modality: "wrote", task: "free_recall", outcome: "right", used_form: form, quote: form, message_id: `${language}${form}`, item_ref: "x" }]).itemIds[0]!;
-  const cuanto = save("es", "¿Cuánto es?");
-  const perche = save("it", "perche'");
+it("itemOf and markVariants ignore punctuation at the ends of a form, so cuánto es finds ¿Cuánto es?, and the saved key stays as it was", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const save = async (language: string, form: string) => (await store.saveBatch("c1", `${language}${form}`, [{ ref: "x", language, kind: "expression", form, form_key: formKey(form, language), meaning: "m" }],
+    [{ ...answer, modality: "wrote", task: "free_recall", outcome: "right", used_form: form, quote: form, message_id: `${language}${form}`, item_ref: "x" }])).itemIds[0]!;
+  const cuanto = await save("es", "¿Cuánto es?");
+  const perche = await save("it", "perche'");
   assert.equal(itemOf(store, "es", { form: "cuánto es" }), cuanto);
   assert.equal(itemOf(store, "es", { form: "Cuánto es" }), cuanto);
   assert.equal(itemOf(store, "es", { form: "¡cuánto es!" }), cuanto);

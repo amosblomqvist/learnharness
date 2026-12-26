@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { Compile } from "typebox/compile";
-import { Store } from "../../src/repository/db/store.ts";
+import { Store } from "../../src/repository/store/store.ts";
 import { HEARD, WRITTEN } from "../../src/repository/ladder/abilities.ts";
 import { HEARD_DONE, createTools, dueItems, dueState, fixedSince, hardestPassed, ladderView, lookup, nextHeard, nextTest } from "../../src/repository/tools.ts";
 import { DUE_DESCRIPTION, PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "../../src/repository/sessions/instructions.ts";
 import { dayBounds, studyDay } from "../../src/repository/ladder/scheduler.ts";
 import { TARGET_DESCRIPTION, validateDeclared } from "../../src/repository/questions/declare.ts";
 import { abilityStates, wordStates } from "../../src/repository/ladder/abilities.ts";
-import { tempDir, tempStore } from "./helpers.ts";
+import { tempDir, tempStore, datedFrom, twoTypesFrom } from "./helpers.ts";
 import { formKey } from "../../src/repository/words/normalize.ts";
 import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "./questions/fake-practice-type.ts";
 import { storyConclude, storyPayload, storyPose, storySubmit } from "./questions/story-fixtures.ts";
@@ -20,28 +20,40 @@ import { concluded, posed } from "./practice-messages.ts";
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 let message = 0;
 
-/** Adds an item with one observation, then sets its schedule directly. */
-function addItem(store: Store, form: string, schedule: { due: string; state?: number; due_day?: string | null } | null, opts: { language?: string; level?: string } = {}) {
+/** Schedules are worked out from the answers, so a test that needs an exact one says what the store shows. */
+function setSchedule(store: Store, itemId: number, schedule: { due: string; state?: number; due_day?: string | null } | null) {
+  const read = store.schedule.bind(store);
+  store.schedule = id => (id !== itemId ? read(id) : schedule === null ? undefined
+    : { ...read(id)!, due: schedule.due, due_day: schedule.due_day ?? null, state: (schedule.state ?? 1) as 1, last_review: null });
+}
+
+/** Adds an item with one observation, then sets its schedule. */
+async function addItem(store: Store, form: string, schedule: { due: string; state?: number; due_day?: string | null } | null, opts: { language?: string; level?: string } = {}) {
   const language = opts.language ?? "es";
   const id = `m${++message}`;
-  const { itemIds } = store.saveBatch("c1", id, [{ ref: "x", language, kind: "word", form, form_key: form, meaning: `${form} meaning` }],
+  const { itemIds } = await store.saveBatch("c1", id, [{ ref: "x", language, kind: "word", form, form_key: form, meaning: `${form} meaning` }],
     [{ modality: "read", task: "options", help: "hinted", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: id, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" }]);
   const itemId = itemIds[0]!;
-  if (schedule) store.db.prepare(`INSERT OR REPLACE INTO item_schedule (item_id, due, due_day, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, learning_steps, state, last_review)
-    VALUES (?, ?, ?, 1, 5, 0, 0, 1, 0, 0, ?, NULL)`).run(itemId, schedule.due, schedule.due_day ?? null, schedule.state ?? 1);
-  else store.db.prepare("DELETE FROM item_schedule WHERE item_id = ?").run(itemId);
-  if (opts.level) store.saveAssessment({ item_id: itemId, level: opts.level as never, reason: "r", weak_points: "gender", trigger: "threshold", model: "m",
+  setSchedule(store, itemId, schedule);
+  if (opts.level) await store.saveAssessment({ item_id: itemId, level: opts.level as never, reason: "r", weak_points: "gender", trigger: "threshold", model: "m",
     last_observation_id: 1_000_000, created_at: "2026-11-02T00:00:00.000Z" }, [], undefined);
   return itemId;
 }
 
-function setup(t: { after(fn: () => void): void }) {
-  const temp = tempStore(); t.after(temp.dispose);
+/** One after another, so ids follow the list. */
+async function inTurn<T, R>(list: readonly T[], run: (value: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (const value of list) out.push(await run(value));
+  return out;
+}
+
+async function setup(t: { after(fn: () => void): void }) {
+  const temp = await tempStore(); t.after(temp.dispose);
   return temp.store;
 }
 
-it("gives due_items to the practice agent and the prober, lookup_items to every agent, no known_items, and nothing outside the language kinds", t => {
-  const store = setup(t);
+it("gives due_items to the practice agent and the prober, lookup_items to every agent, no known_items, and nothing outside the language kinds", async t => {
+  const store = await setup(t);
   const names = (kind: Parameters<typeof createTools>[1], agent: Parameters<typeof createTools>[2]) => createTools(store, kind, agent).map(tool => tool.name);
   assert.deepEqual(names({ language: "es", shape: "practice" }, "practice"), ["lookup_items", "due_items"]);
   assert.deepEqual(names({ language: "es", shape: "lesson" }, "prober"), ["lookup_items", "due_items"]);
@@ -51,17 +63,17 @@ it("gives due_items to the practice agent and the prober, lookup_items to every 
   assert.equal(due.parameters.properties.limit.maximum, 50);
 });
 
-it("lists due items most overdue first, then lowest level, then id", t => {
-  const store = setup(t);
-  addItem(store, "later", { due: "2026-11-18T11:59:00.000Z" });
-  const produces = addItem(store, "tie-produces", { due: "2026-11-10T00:00:00.000Z" }, { level: "produces" });
-  addItem(store, "tie-unknown", { due: "2026-11-10T00:00:00.000Z" }, { level: "unknown" });
-  addItem(store, "tie-unassessed", { due: "2026-11-10T00:00:00.000Z" });
-  addItem(store, "oldest", { due: "2026-11-01T00:00:00.000Z" });
-  addItem(store, "future", { due: "2026-11-19T00:00:00.000Z" });
-  addItem(store, "review-today", { due: "2026-11-25T09:00:00.000Z", state: 2, due_day: "2026-11-18" });
-  addItem(store, "unscheduled", null);
-  addItem(store, "french", { due: "2026-11-01T00:00:00.000Z" }, { language: "fr" });
+it("lists due items most overdue first, then lowest level, then id", async t => {
+  const store = await setup(t);
+  await addItem(store, "later", { due: "2026-11-18T11:59:00.000Z" });
+  const produces = await addItem(store, "tie-produces", { due: "2026-11-10T00:00:00.000Z" }, { level: "produces" });
+  await addItem(store, "tie-unknown", { due: "2026-11-10T00:00:00.000Z" }, { level: "unknown" });
+  await addItem(store, "tie-unassessed", { due: "2026-11-10T00:00:00.000Z" });
+  await addItem(store, "oldest", { due: "2026-11-01T00:00:00.000Z" });
+  await addItem(store, "future", { due: "2026-11-19T00:00:00.000Z" });
+  await addItem(store, "review-today", { due: "2026-11-25T09:00:00.000Z", state: 2, due_day: "2026-11-18" });
+  await addItem(store, "unscheduled", null);
+  await addItem(store, "french", { due: "2026-11-01T00:00:00.000Z" }, { language: "fr" });
   const result = dueItems(store, "es", {}, NOW);
   assert.deepEqual(result.items.map(i => i.form), ["oldest", "tie-unknown", "tie-unassessed", "tie-produces", "later", "review-today"]);
   assert.equal(result.due_total, 6);
@@ -73,27 +85,27 @@ it("lists due items most overdue first, then lowest level, then id", t => {
   assert.ok(produces > 0);
 });
 
-it("clamps limit to the ceiling and uses the default limit", t => {
-  const store = setup(t);
-  for (let i = 0; i < 14; i++) addItem(store, `w${i}`, { due: `2026-11-0${(i % 9) + 1}T00:00:00.000Z` });
+it("clamps limit to the ceiling and uses the default limit", async t => {
+  const store = await setup(t);
+  for (let i = 0; i < 14; i++) await addItem(store, `w${i}`, { due: `2026-11-0${(i % 9) + 1}T00:00:00.000Z` });
   assert.equal(dueItems(store, "es", {}, NOW).items.length, 10);
   assert.equal(dueItems(store, "es", { limit: 3 }, NOW).items.length, 3);
-  store.saveSettings({ ...store.settings(), dueCeiling: 12, dueLimit: 2 });
+  await store.saveSettings({ ...store.settings(), dueCeiling: 12, dueLimit: 2 });
   assert.equal(dueItems(store, "es", { limit: 100 }, NOW).items.length, 12);
   assert.equal(dueItems(store, "es", {}, NOW).items.length, 2);
   assert.equal(dueItems(store, "es", { limit: 0 }, NOW).items.length, 1);
   assert.equal(dueItems(store, "es", {}, NOW).due_total, 14);
 });
 
-it("says when nothing is due and offers the soonest items only when asked", t => {
-  const store = setup(t);
-  addItem(store, "far", { due: "2026-12-30T00:00:00.000Z" });
-  addItem(store, "soon", { due: "2026-11-20T00:00:00.000Z" });
+it("says when nothing is due and offers the soonest items only when asked", async t => {
+  const store = await setup(t);
+  await addItem(store, "far", { due: "2026-12-30T00:00:00.000Z" });
+  await addItem(store, "soon", { due: "2026-11-20T00:00:00.000Z" });
   assert.deepEqual(dueItems(store, "es", {}, NOW), { items: [], due_total: 0, nothing_due: true });
   const early = dueItems(store, "es", { early: true }, NOW);
   assert.equal(early.early, true);
   assert.deepEqual(early.items.map(i => i.form), ["soon", "far"]);
-  addItem(store, "now", { due: "2026-11-18T00:00:00.000Z" });
+  await addItem(store, "now", { due: "2026-11-18T00:00:00.000Z" });
   const due = dueItems(store, "es", { early: true }, NOW);
   assert.equal(due.early, undefined);
   assert.deepEqual(due.items.map(i => i.form), ["now"]);
@@ -163,35 +175,35 @@ it("the heard next test stays at hear_type until every heard ability is reliable
 });
 
 it("gives each due item next_test and, only while speech is ready for the session's language, next_heard", async t => {
-  const store = setup(t);
-  store.db.prepare("UPDATE plugin_meta SET value = ? WHERE key = 'reliable_since'").run("2026-11-01T00:00:00.000Z");
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+  const store = await setup(t);
+  datedFrom(store, "2026-11-01T00:00:00.000Z");
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   const observe = (id: string, modality: string, task: string, question_form: string | null = null, occurred_at = "2026-11-02T00:00:00.000Z") => store.saveBatch("c1", id, [], [{ modality, task, help: "none", outcome: "right", claim: null, used_form: "casa", quote: "casa", fix: null,
     chat_id: "c1", message_id: id, occurred_at, item_id: casa, question_form }]);
   const first = (heard: boolean) => dueItems(store, "es", {}, NOW, undefined, heard).items[0]!;
   assert.deepEqual(first(true).next_test, CUED, "the seed observation is helped: no written pass");
   assert.deepEqual(first(true).next_heard, TYPE);
   assert.ok(!("next_heard" in first(false)), "speech not ready: no next_heard");
-  observe("o1", "wrote", "cued_recall");
-  observe("o2", "heard", "options");
+  await observe("o1", "wrote", "cued_recall");
+  await observe("o2", "heard", "options");
   assert.deepEqual(first(true).next_test, FREE);
   assert.deepEqual(first(true).next_heard, TYPE);
-  observe("o3", "heard", "cued_recall");
+  await observe("o3", "heard", "cued_recall");
   // Changed with the ladder rework: a hear_type pass keeps next_heard at hear_type until hear_type is
   // reliable; only then does next_heard say so instead of being missing.
   assert.deepEqual(first(true).next_heard, TYPE, "hear_type passed, labelled by the model: not reliable");
-  for (const [i, at] of ["2026-11-03T12:00:00.000Z", "2026-11-04T12:00:00.000Z", "2026-11-05T12:00:00.000Z"].entries()) observe(`h${i}`, "heard", "cued_recall", "hear_type", at);
-  assert.deepEqual(first(true).next_heard, TYPE, "no question type, and no time the two-types rule turned on: not reliable");
-  store.setMeta("two_types_since", "2026-11-06T00:00:00.000Z");
+  for (const [i, at] of ["2026-11-03T12:00:00.000Z", "2026-11-04T12:00:00.000Z", "2026-11-05T12:00:00.000Z"].entries()) await observe(`h${i}`, "heard", "cued_recall", "hear_type", at);
+  assert.deepEqual(first(true).next_heard, TYPE, "no question type: not reliable");
+  twoTypesFrom(store, "2026-11-06T00:00:00.000Z");
   assert.equal(first(true).next_heard, "heard forms reliable", "hear_type reliable when the two-types rule turned on");
   assert.ok(!("next_heard" in first(false)), "still missing while speech is not ready");
-  observe("o4", "wrote", "free_recall");
+  await observe("o4", "wrote", "free_recall");
   assert.deepEqual(first(true).next_test, OWN, "every written form passed: the note");
 
   let ready = (_language: string) => false;
   const due = (agent: "practice" | "prober", shape: "practice" | "lesson") => createTools(store, { language: "es", shape }, agent, () => ({ chatId: "c1", messages: [] }), language => ready(language)).find(tool => tool.name === "due_items") as unknown as
     { execute(id: string, params: object): Promise<{ details: { items: { next_test: object; next_heard?: object }[] } }> };
-  const fresh = addItem(store, "perro", { due: "2026-11-01T00:00:00.000Z" });
+  const fresh = await addItem(store, "perro", { due: "2026-11-01T00:00:00.000Z" });
   assert.ok(fresh > 0);
   const item = async (agent: "practice" | "prober", shape: "practice" | "lesson") => (await due(agent, shape).execute("call", {})).details.items[0]!;
   for (const [agent, shape] of [["practice", "practice"], ["prober", "lesson"]] as const) {
@@ -205,19 +217,19 @@ it("gives each due item next_test and, only while speech is ready for the sessio
   }
 });
 
-it("gives each due item the state of each ability, written always and heard only while speech is ready, with the question types of its counted answers for a passed or reliable one", t => {
-  const store = setup(t);
-  store.db.prepare("UPDATE plugin_meta SET value = ? WHERE key = 'reliable_since'").run("2026-11-01T00:00:00.000Z");
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("gives each due item the state of each ability, written always and heard only while speech is ready, with the question types of its counted answers for a passed or reliable one", async t => {
+  const store = await setup(t);
+  datedFrom(store, "2026-11-01T00:00:00.000Z");
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   let n = 0;
   const save = (shape: { modality: string; task: string; question_form: string | null; question_type: string | null }, occurred_at: string, outcome = "right") =>
     store.saveBatch("c1", `g${++n}`, [], [{ ...shape, help: "none", outcome, claim: null, used_form: "casa", quote: "casa", fix: null, chat_id: "c1", message_id: `g${n}`, occurred_at, item_id: casa }]);
   const listenPick = { modality: "heard", task: "options", question_form: "hear_pick", question_type: "lesson" };
-  save(listenPick, "2026-11-05T12:00:00.000Z");
-  save(listenPick, "2026-11-06T12:00:00.000Z");
-  save({ ...listenPick, question_type: "drill" }, "2026-11-07T12:00:00.000Z");
-  save({ modality: "read", task: "options", question_form: null, question_type: null }, "2026-11-07T13:00:00.000Z");
-  save({ modality: "wrote", task: "cued_recall", question_form: "write_cued", question_type: "drill" }, "2026-11-08T12:00:00.000Z", "wrong");
+  await save(listenPick, "2026-11-05T12:00:00.000Z");
+  await save(listenPick, "2026-11-06T12:00:00.000Z");
+  await save({ ...listenPick, question_type: "drill" }, "2026-11-07T12:00:00.000Z");
+  await save({ modality: "read", task: "options", question_form: null, question_type: null }, "2026-11-07T13:00:00.000Z");
+  await save({ modality: "wrote", task: "cued_recall", question_form: "write_cued", question_type: "drill" }, "2026-11-08T12:00:00.000Z", "wrong");
   const first = (heard: boolean) => dueItems(store, "es", {}, NOW, undefined, heard).items[0]!;
   assert.deepEqual(first(true).abilities, {
     read_pick: { state: "passed", types: [] },
@@ -244,9 +256,9 @@ it("labels due dates as overdue, today or later", () => {
   assert.equal(dueState({ due: iso(end + 5 * 86_400_000), due_day: today, state: 2 }, NOW_), "today");
 });
 
-it("looks up an item by a spelling the learner got right", t => {
-  const store = setup(t);
-  const { itemIds: [ir] } = store.saveBatch("c1", "x1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }],
+it("looks up an item by a spelling the learner got right", async t => {
+  const store = await setup(t);
+  const { itemIds: [ir] } = await store.saveBatch("c1", "x1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }],
     [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: "fui", quote: "fui", fix: null, chat_id: "c1", message_id: "x1", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "ir" }]);
   const byForm = lookup(store, "es", ["IR"]);
   assert.deepEqual(byForm.items.map(i => [i.form, "matched_spelling" in i]), [["ir", false]]);
@@ -257,14 +269,14 @@ it("looks up an item by a spelling the learner got right", t => {
   assert.ok(ir);
 });
 
-it("lookup_items gives a form it does not find the saved words that hold it as a whole word, in shares_a_word", t => {
-  const store = setup(t);
-  const saved = (language: string, form: string, meaning: string) => store.saveBatch("c1", `x-${form}`, [{ ref: "x", language, kind: "word", form, form_key: formKey(form, language), meaning }],
-    [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: `x-${form}`, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" }]).itemIds[0]!;
-  const eau = saved("fr", "l'eau", "water");
-  const casa = saved("pt", "a casa", "the house");
-  saved("pt", "chamar-se", "to be called");
-  saved("zh", "猫咪", "kitty");
+it("lookup_items gives a form it does not find the saved words that hold it as a whole word, in shares_a_word", async t => {
+  const store = await setup(t);
+  const saved = async (language: string, form: string, meaning: string) => (await store.saveBatch("c1", `x-${form}`, [{ ref: "x", language, kind: "word", form, form_key: formKey(form, language), meaning }],
+    [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: `x-${form}`, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" }])).itemIds[0]!;
+  const eau = await saved("fr", "l'eau", "water");
+  const casa = await saved("pt", "a casa", "the house");
+  await saved("pt", "chamar-se", "to be called");
+  await saved("zh", "猫咪", "kitty");
   const water = lookup(store, "fr", ["eau"]);
   assert.deepEqual(water.not_found, ["eau"]);
   assert.deepEqual(water.shares_a_word, { eau: [{ id: eau, form: "l'eau", kind: "word", meaning: "water" }] });
@@ -274,17 +286,17 @@ it("lookup_items gives a form it does not find the saved words that hold it as a
   assert.equal("shares_a_word" in lookup(store, "pt", ["a casa"]), false, "a found form has none");
 });
 
-it("returns each item's id from lookup_items and due_items", t => {
-  const store = setup(t);
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("returns each item's id from lookup_items and due_items", async t => {
+  const store = await setup(t);
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   assert.deepEqual(lookup(store, "es", ["casa"]).items.map(i => [i.id, i.form]), [[casa, "casa"]]);
   assert.deepEqual(dueItems(store, "es", {}, NOW).items.map(i => [i.id, i.form]), [[casa, "casa"]]);
 });
 
-it("checks the declared items when a question is posed", t => {
-  const store = setup(t);
-  const casa = addItem(store, "casa", null);
-  const fr = addItem(store, "maison", null, { language: "fr" });
+it("checks the declared items when a question is posed", async t => {
+  const store = await setup(t);
+  const casa = await addItem(store, "casa", null);
+  const fr = await addItem(store, "maison", null, { language: "fr" });
   const rows: [unknown, string[]][] = [
     [[], []],
     [[{ id: casa }, { form: "ir" }, { form: "casa" }, { form: "一…就" }], []],
@@ -320,29 +332,28 @@ const progressSubmit = (n: number, submission: object = { status: "answered", te
   details: { kind: "plugin-problem-submission", problemId: `p${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission, thinking: "" } });
 const CHAT = "chat1";
 /** A read batch of the chat: these messages are processed, with these answers saved from them. */
-function readAnswers(store: Store, messageIds: string[], answers: { item: number; message: string; outcome?: string; help?: string; claim?: string }[] = []) {
-  store.saveBatch(CHAT, `batch:${messageIds.join(",")}`, [], answers.map(a => (a.claim
+async function readAnswers(store: Store, messageIds: string[], answers: { item: number; message: string; outcome?: string; help?: string; claim?: string }[] = []) {
+  await store.saveBatch(CHAT, `batch:${messageIds.join(",")}`, [], answers.map(a => (a.claim
     ? { modality: null, task: null, help: null, outcome: null, claim: a.claim, used_form: null, quote: "?", fix: null, chat_id: CHAT, message_id: a.message, occurred_at: "2026-11-18T10:00:00.000Z", item_id: a.item }
     : { modality: "wrote", task: "free_recall", help: a.help ?? "none", outcome: a.outcome ?? "right", claim: null, used_form: "x", quote: "x", fix: a.outcome && a.outcome !== "right" ? "y" : null,
       chat_id: CHAT, message_id: a.message, occurred_at: "2026-11-18T10:00:00.000Z", question_form: "write_free", question_type: "drill", item_id: a.item })), [], messageIds);
 }
 const session = (messages: unknown[]) => ({ chatId: CHAT, messages: messages as never });
 
-it("reliability never makes a word due: a word with every ability reliable and one with none reliable, given the same answers, are due on the same date", t => {
-  const { dir, dispose } = tempDir(); t.after(dispose);
-  const store = new Store(`${dir}/db.sqlite`, () => Date.parse("2026-11-01T00:00:00.000Z")); t.after(() => store.close());
+it("reliability never makes a word due: a word with every ability reliable and one with none reliable, given the same answers, are due on the same date", async t => {
+  const { store, dispose } = await tempStore(() => Date.parse("2026-11-01T00:00:00.000Z")); t.after(dispose);
   // The same answers on three study days; only the first word's carry the form the code set, so only they count toward reliable.
   const answers = (ref: string, labelled: boolean) => [2, 3, 4].flatMap(day => [
     { modality: "wrote", task: "free_recall", question_form: labelled ? "own_sentence" : null, at: 10 },
     { modality: "heard", task: "cued_recall", question_form: labelled ? "hear_type" : null, at: 11 },
   ].map(a => ({ modality: a.modality, task: a.task, help: "none", outcome: "right", claim: null, used_form: "x", quote: "x", fix: null, chat_id: "c1",
     message_id: `${ref}-${day}-${a.at}`, occurred_at: `2026-11-0${day}T${a.at}:00:00.000Z`, question_form: a.question_form, question_type: a.question_form ? "drill" : null, item_ref: ref })));
-  const { itemIds: [labelled, unlabelled] } = store.saveBatch("c1", "b1", [
+  const { itemIds: [labelled, unlabelled] } = await store.saveBatch("c1", "b1", [
     { ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" },
     { ref: "b", language: "es", kind: "word", form: "perro", form_key: "perro", meaning: "dog" },
   ], [...answers("a", true), ...answers("b", false)] as never);
   // The two-types rule turned on after these answers, so the labelled word keeps the reliable it had.
-  store.setMeta("two_types_since", "2026-11-05T00:00:00.000Z");
+  twoTypesFrom(store, "2026-11-05T00:00:00.000Z");
   const states = (id: number) => { const s = wordStates(store.datedAttempts(id), store.reliableSince(), store.twoTypesSince()); return [...s.written, ...s.heard].map(a => a.state); };
   assert.deepEqual(states(labelled!), ["reliable", "reliable", "reliable", "reliable", "reliable", "reliable"]);
   assert.deepEqual(states(unlabelled!), ["passed", "passed", "passed", "passed", "passed", "passed"]);
@@ -354,8 +365,8 @@ it("reliability never makes a word due: a word with every ability reliable and o
 });
 
 it("due_items reports this practice session's progress: done, missed and owed a retest, and still to do", async t => {
-  const store = setup(t);
-  const [casa, perro, gato, mesa] = ["casa", "perro", "gato", "mesa"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+  const store = await setup(t);
+  const [casa, perro, gato, mesa] = await inTurn(["casa", "perro", "gato", "mesa"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const [call, result, drill, conclude, submit] = [progressCall, progressResult, progressDrill, progressConclude, progressSubmit];
   const messages = [
     call("a0", "due", "due_items", {}), result("r0", "due", "due_items", { items: [casa, perro, gato, mesa].map(id => ({ id })) }),
@@ -366,7 +377,7 @@ it("due_items reports this practice session's progress: done, missed and owed a 
     ...drill(5, [{ id: casa }]), submit(5), ...conclude(5, "surrendered", true), // a refused conclude closes nothing
     ...drill(6, [{ id: mesa }]), // still open
   ];
-  readAnswers(store, ["s1", "s2", "s3", "s4", "s5"], [
+  await readAnswers(store, ["s1", "s2", "s3", "s4", "s5"], [
     { item: casa!, message: "s1" }, { item: perro!, message: "s2", outcome: "wrong" }, { item: gato!, message: "s3", outcome: "partial" }, { item: gato!, message: "s4" },
   ]);
   const progress = dueItems(store, "es", {}, NOW, session(messages)).session;
@@ -383,15 +394,15 @@ it("due_items reports this practice session's progress: done, missed and owed a 
   assert.match(DUE_DESCRIPTION, /it also returns session: .*done.*retest.*to_do/);
 });
 
-it("lists the new question types in an ability's types: a dialogue and a story turn count as types of their own", t => {
-  const store = setup(t);
-  store.db.prepare("UPDATE plugin_meta SET value = ? WHERE key = 'reliable_since'").run("2026-11-01T00:00:00.000Z");
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("lists the new question types in an ability's types: a dialogue and a story turn count as types of their own", async t => {
+  const store = await setup(t);
+  datedFrom(store, "2026-11-01T00:00:00.000Z");
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   let n = 0;
   const save = (shape: { modality: string; task: string; question_form: string; question_type: string }, occurred_at: string) =>
     store.saveBatch("c1", `t${++n}`, [], [{ ...shape, help: "none", outcome: "right", claim: null, used_form: "casa", quote: "casa", fix: null, chat_id: "c1", message_id: `t${n}`, occurred_at, item_id: casa }]);
-  save({ modality: "heard", task: "options", question_form: "hear_pick", question_type: "dialogue" }, "2026-11-05T12:00:00.000Z");
-  save({ modality: "wrote", task: "free_recall", question_form: "own_sentence", question_type: "story_relay" }, "2026-11-06T12:00:00.000Z");
+  await save({ modality: "heard", task: "options", question_form: "hear_pick", question_type: "dialogue" }, "2026-11-05T12:00:00.000Z");
+  await save({ modality: "wrote", task: "free_recall", question_form: "own_sentence", question_type: "story_relay" }, "2026-11-06T12:00:00.000Z");
   const abilities = dueItems(store, "es", {}, NOW).items[0]!.abilities;
   assert.deepEqual(abilities.hear_pick, { state: "passed", types: ["dialogue"] });
   assert.deepEqual(abilities.own_sentence, { state: "passed", types: ["story_relay"] });
@@ -408,12 +419,12 @@ it("the practice note sends every question through its tool, the words a questio
 
 // Changed: the tutor's outcome no longer decides. Each word is done when its first answer in
 // the drill is saved unaided and right, else it owes a retest; a dismissed drill still changes nothing.
-it("the tutor's outcome no longer decides: a word is done when its first answer in the drill is saved unaided and right, whatever the outcome; a dismissed drill changes nothing", t => {
-  const store = setup(t);
+it("the tutor's outcome no longer decides: a word is done when its first answer in the drill is saved unaided and right, whatever the outcome; a dismissed drill changes nothing", async t => {
+  const store = await setup(t);
   const outcomes = ["solved", "solvedWithHints", "surrendered", "dismissed", "movedOn"];
-  const ids = outcomes.map(outcome => addItem(store, outcome, { due: "2026-11-10T00:00:00.000Z" }));
+  const ids = await inTurn(outcomes, outcome => addItem(store, outcome, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut(ids), ...outcomes.flatMap((outcome, i) => [...progressDrill(i + 1, [{ id: ids[i]! }]), progressSubmit(i + 1), ...progressConclude(i + 1, outcome)])];
-  readAnswers(store, outcomes.map((_, i) => `s${i + 1}`), ids.map((item, i) => ({ item, message: `s${i + 1}` })));
+  await readAnswers(store, outcomes.map((_, i) => `s${i + 1}`), ids.map((item, i) => ({ item, message: `s${i + 1}` })));
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: ["solved", "solvedWithHints", "surrendered", "movedOn"].map(form => ({ id: ids[outcomes.indexOf(form)]!, form })),
     retest: [],
@@ -421,21 +432,21 @@ it("the tutor's outcome no longer decides: a word is done when its first answer 
   });
 });
 
-it("a dismissed drill leaves an item's earlier retest in place", t => {
-  const store = setup(t);
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("a dismissed drill leaves an item's earlier retest in place", async t => {
+  const store = await setup(t);
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   const messages = [...handedOut([casa]), ...progressDrill(1, [{ id: casa }]), progressSubmit(1), ...progressConclude(1, "movedOn"), ...progressDrill(2, [{ id: casa }]), progressSubmit(2), ...progressConclude(2, "dismissed")];
-  readAnswers(store, ["s1", "s2"], [{ item: casa, message: "s1", outcome: "wrong" }, { item: casa, message: "s2" }]);
+  await readAnswers(store, ["s1", "s2"], [{ item: casa, message: "s1", outcome: "wrong" }, { item: casa, message: "s2" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, { done: [], retest: [{ id: casa, form: "casa" }], to_do: [] });
 });
 
-it("an item handed out by id and drilled by its saved form is one entry in the session progress", t => {
-  const store = setup(t);
-  const [casa, perro] = ["casa", "perro"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
-  const arbol = addItem(store, "árbol", null); // declared by a form not saved when posed; extraction saved it later
+it("an item handed out by id and drilled by its saved form is one entry in the session progress", async t => {
+  const store = await setup(t);
+  const [casa, perro] = await inTurn(["casa", "perro"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+  const arbol = await addItem(store, "árbol", null); // declared by a form not saved when posed; extraction saved it later
   const messages = [...handedOut([casa!, perro!]), ...progressDrill(1, [{ form: "Casa" }, { form: "árbol" }]), progressSubmit(1), ...progressConclude(1, "solved"),
     ...progressDrill(2, [{ id: perro! }]), progressSubmit(2), ...progressConclude(2, "movedOn"), ...progressDrill(3, [{ form: "perro" }]), progressSubmit(3), ...progressConclude(3, "solved")];
-  readAnswers(store, ["s1", "s2", "s3"], [{ item: casa!, message: "s1" }, { item: arbol, message: "s1" }, { item: perro!, message: "s2", outcome: "wrong" }, { item: perro!, message: "s3" }]);
+  await readAnswers(store, ["s1", "s2", "s3"], [{ item: casa!, message: "s1" }, { item: arbol, message: "s1" }, { item: perro!, message: "s2", outcome: "wrong" }, { item: perro!, message: "s3" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [{ id: casa!, form: "casa" }, { id: arbol, form: "árbol" }, { id: perro!, form: "perro" }],
     retest: [],
@@ -443,73 +454,73 @@ it("an item handed out by id and drilled by its saved form is one entry in the s
   });
 });
 
-it("an item drilled by a known spelling or a mark variant of its saved form is that item in the session progress (the declared-word rule)", t => {
-  const store = setup(t);
-  const museum = addItem(store, "博物馆", { due: "2026-11-10T00:00:00.000Z" }, { language: "zh" });
+it("an item drilled by a known spelling or a mark variant of its saved form is that item in the session progress (the declared-word rule)", async t => {
+  const store = await setup(t);
+  const museum = await addItem(store, "博物馆", { due: "2026-11-10T00:00:00.000Z" }, { language: "zh" });
   // A right written answer in another chat taught 博物館 as a known spelling of 博物馆.
-  store.saveBatch("old", "x9", [], [{ modality: "wrote", task: "free_recall", help: "hinted", outcome: "right", claim: null, used_form: "博物館", quote: "博物館", fix: null,
+  await store.saveBatch("old", "x9", [], [{ modality: "wrote", task: "free_recall", help: "hinted", outcome: "right", claim: null, used_form: "博物館", quote: "博物館", fix: null,
     chat_id: "old", message_id: "x9", occurred_at: "2026-11-01T00:00:00.000Z", item_id: museum }] as never);
   assert.deepEqual(store.aliases(museum), ["博物館"]);
-  const cafe = addItem(store, "café", { due: "2026-11-10T00:00:00.000Z" });
+  const cafe = await addItem(store, "café", { due: "2026-11-10T00:00:00.000Z" });
   const zh = [...handedOut([museum]), ...progressDrill(1, [{ form: "博物館" }]), progressSubmit(1), ...progressConclude(1, "solved")];
   const es = [...handedOut([cafe]), ...progressDrill(2, [{ form: "ca\u00ADfé" }]), progressSubmit(2), ...progressConclude(2, "solved")];
-  readAnswers(store, ["s1", "s2"], [{ item: museum, message: "s1" }, { item: cafe, message: "s2" }]);
+  await readAnswers(store, ["s1", "s2"], [{ item: museum, message: "s1" }, { item: cafe, message: "s2" }]);
   assert.deepEqual(dueItems(store, "zh", {}, NOW, session(zh)).session, { done: [{ id: museum, form: "博物馆" }], retest: [], to_do: [] }, "a known spelling");
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(es)).session, { done: [{ id: cafe, form: "café" }], retest: [], to_do: [] }, "a mark variant (a soft hyphen)");
 });
 
-it("retests come from each word's saved first answer in the drill: right / wrong / right gives done for two and a retest for one", t => {
-  const store = setup(t);
-  const [a, b, c] = ["a", "b", "c"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("retests come from each word's saved first answer in the drill: right / wrong / right gives done for two and a retest for one", async t => {
+  const store = await setup(t);
+  const [a, b, c] = await inTurn(["a", "b", "c"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut([a!, b!, c!]), ...progressDrill(1, [{ id: a! }, { id: b! }, { id: c! }]), progressSubmit(1),
     progressSubmit(1, { status: "answered", text: "y" }, "s1b"), ...progressConclude(1, "movedOn")];
   // The later answer in the drill (s1b) is right for b, but only the first answer counts.
-  readAnswers(store, ["s1", "s1b"], [{ item: a!, message: "s1" }, { item: b!, message: "s1", outcome: "wrong" }, { item: c!, message: "s1" }, { item: b!, message: "s1b", help: "hinted" }]);
+  await readAnswers(store, ["s1", "s1b"], [{ item: a!, message: "s1" }, { item: b!, message: "s1", outcome: "wrong" }, { item: c!, message: "s1" }, { item: b!, message: "s1b", help: "hinted" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, { done: [{ id: a!, form: "a" }, { id: c!, form: "c" }], retest: [{ id: b!, form: "b" }], to_do: [] });
 });
 
-it("a word owes a retest when its first answer was wrong in a drill the tutor called solved, was helped, was a claim, or was not saved", t => {
-  const store = setup(t);
-  const [wrong, hinted, claimed, missing] = ["wrong", "hinted", "claimed", "missing"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("a word owes a retest when its first answer was wrong in a drill the tutor called solved, was helped, was a claim, or was not saved", async t => {
+  const store = await setup(t);
+  const [wrong, hinted, claimed, missing] = await inTurn(["wrong", "hinted", "claimed", "missing"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut([wrong!, hinted!, claimed!, missing!]),
     ...progressDrill(1, [{ id: wrong! }]), progressSubmit(1), ...progressConclude(1, "solved"),
     ...progressDrill(2, [{ id: hinted! }, { id: claimed! }, { id: missing! }]), progressSubmit(2), ...progressConclude(2, "solved")];
-  readAnswers(store, ["s1", "s2"], [{ item: wrong!, message: "s1", outcome: "wrong" }, { item: hinted!, message: "s2", help: "hinted" }, { item: claimed!, message: "s2", claim: "dont_know" }]);
+  await readAnswers(store, ["s1", "s2"], [{ item: wrong!, message: "s1", outcome: "wrong" }, { item: hinted!, message: "s2", help: "hinted" }, { item: claimed!, message: "s2", claim: "dont_know" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.retest.map(e => e.form), ["wrong", "hinted", "claimed", "missing"]);
 });
 
-it("a drill whose first answer is not read yet owes a retest for all its words; one whose first submission had no audio changes nothing", t => {
-  const store = setup(t);
-  const [casa, perro, gato] = ["casa", "perro", "gato"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("a drill whose first answer is not read yet owes a retest for all its words; one whose first submission had no audio changes nothing", async t => {
+  const store = await setup(t);
+  const [casa, perro, gato] = await inTurn(["casa", "perro", "gato"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut([casa!, perro!, gato!]),
     ...progressDrill(1, [{ id: casa! }, { id: perro! }]), progressSubmit(1), ...progressConclude(1, "solved"),
     ...progressDrill(2, [{ id: gato! }]), progressSubmit(2, { status: "audio_unavailable" }), ...progressConclude(2, "movedOn")];
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [], retest: [{ id: casa!, form: "casa" }, { id: perro!, form: "perro" }], to_do: [{ id: gato!, form: "gato" }],
   }, "not read yet: owed, whatever the tutor said");
-  readAnswers(store, ["s1"], [{ item: casa!, message: "s1" }, { item: perro!, message: "s1" }]);
+  await readAnswers(store, ["s1"], [{ item: casa!, message: "s1" }, { item: perro!, message: "s1" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.done.map(e => e.form), ["casa", "perro"], "once read, the saved answers decide");
   assert.deepEqual(dueItems(store, "es", {}, NOW, { chatId: "other", messages: messages as never }).session!.retest.map(e => e.form), ["casa", "perro"], "a message read in another chat is not this chat's");
 });
 
-it("the drill's first answered submission decides its retest, the one the pipeline counts as the first answer: a submission with no audio before it is skipped, and a drill with no answered submission changes nothing", t => {
-  const store = setup(t);
-  const [casa, perro, gato, mesa] = ["casa", "perro", "gato", "mesa"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("the drill's first answered submission decides its retest, the one the pipeline counts as the first answer: a submission with no audio before it is skipped, and a drill with no answered submission changes nothing", async t => {
+  const store = await setup(t);
+  const [casa, perro, gato, mesa] = await inTurn(["casa", "perro", "gato", "mesa"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const unavailable = { status: "audio_unavailable" };
   const messages = [...handedOut([casa!, perro!, gato!, mesa!]),
     ...progressDrill(1, [{ id: casa! }]), progressSubmit(1, unavailable), progressSubmit(1, { status: "answered", text: "x" }, "s1b"), ...progressConclude(1, "solved"),
     ...progressDrill(2, [{ id: perro! }]), progressSubmit(2, unavailable), progressSubmit(2, { status: "answered", text: "x" }, "s2b"), ...progressConclude(2, "movedOn"),
     ...progressDrill(3, [{ id: gato! }]), progressSubmit(3, unavailable), progressSubmit(3, unavailable, "s3b"), ...progressConclude(3, "movedOn"),
     ...progressDrill(4, [{ id: mesa! }]), ...progressConclude(4, "movedOn")];
-  readAnswers(store, ["s1", "s1b", "s2", "s2b", "s3", "s3b"], [{ item: casa!, message: "s1b", outcome: "wrong" }, { item: perro!, message: "s2b" }]);
+  await readAnswers(store, ["s1", "s1b", "s2", "s2b", "s3", "s3b"], [{ item: casa!, message: "s1b", outcome: "wrong" }, { item: perro!, message: "s2b" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [{ id: perro!, form: "perro" }], retest: [{ id: casa!, form: "casa" }], to_do: [{ id: gato!, form: "gato" }, { id: mesa!, form: "mesa" }],
   });
 });
 
-it("a drill's \"I don't know\" first answer owes a retest for every word it tests, read or not, and one after a submission with no audio decides like an answer", t => {
-  const store = setup(t);
-  const [wan, bei, mifan, dangdi] = ["碗", "杯", "米饭", "当地"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("a drill's \"I don't know\" first answer owes a retest for every word it tests, read or not, and one after a submission with no audio decides like an answer", async t => {
+  const store = await setup(t);
+  const [wan, bei, mifan, dangdi] = await inTurn(["碗", "杯", "米饭", "当地"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const press = { status: "answered", dontKnow: true, playbackRates: [1] };
   const heard = (n: number, target: object[]) => {
     const input = { statement: "?", payload: { form: "hear_type", target, audio: { text: "当地", language: "zh" }, modelSolution: "当地" } };
@@ -522,7 +533,7 @@ it("a drill's \"I don't know\" first answer owes a retest for every word it test
     done: [], retest: [wan, bei, mifan, dangdi].map((id, i) => ({ id: id!, form: ["碗", "杯", "米饭", "当地"][i]! })), to_do: [],
   }, "not read yet, and still owed");
   // Even a right unaided row saved from the press (an extractor's mistake) does not make it a pass.
-  readAnswers(store, ["s1", "s2", "s2b"], [{ item: wan!, message: "s1" }, { item: dangdi!, message: "s2b", claim: "dont_know" }]);
+  await readAnswers(store, ["s1", "s2", "s2b"], [{ item: wan!, message: "s1" }, { item: dangdi!, message: "s2b", claim: "dont_know" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.retest.map(e => e.form), ["碗", "杯", "米饭", "当地"], "read: still owed, without the read check");
 });
 
@@ -591,23 +602,23 @@ it("a typed recall task answered with a meaning is a reading recall: it passes r
   assert.deepEqual(nextHeard([meaning]), TYPE, "it is on no heard step");
 });
 
-it("due_items reads the answers in the order they happened, not the order they were saved: the March pass and the October miss", t => {
-  const store = setup(t);
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("due_items reads the answers in the order they happened, not the order they were saved: the March pass and the October miss", async t => {
+  const store = await setup(t);
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   const save = (id: string, outcome: string, question_form: string, occurred_at: string) => store.saveBatch("c1", id, [], [{ modality: "wrote", task: question_form === "write_cued" ? "cued_recall" : "free_recall",
     help: "none", outcome, claim: null, used_form: "casa", quote: "casa", fix: outcome === "right" ? null : "casa", chat_id: "c1", message_id: id, occurred_at, question_form, item_id: casa }]);
   // The October miss is saved first (an older chat extracted late), then the March pass.
-  save("oct", "wrong", "write_cued", "2026-10-15T00:00:00.000Z");
-  save("mar", "right", "own_sentence", "2026-03-15T00:00:00.000Z");
+  await save("oct", "wrong", "write_cued", "2026-10-15T00:00:00.000Z");
+  await save("mar", "right", "own_sentence", "2026-03-15T00:00:00.000Z");
   // Changed with the ladder rework: the pass stands, and the next test stays at the missed ability.
   assert.deepEqual(dueItems(store, "es", {}, NOW).items[0]!.next_test, CUED, "stays at the missed ability");
   assert.deepEqual(dueItems(store, "es", {}, NOW).items[0]!.next_test, nextTest(store.datedAttempts(casa)), "due_items reads the dated answers");
 });
 
 it("lookup_items takes any number of forms in one call: 100 forms", async t => {
-  const store = setup(t);
+  const store = await setup(t);
   const forms = Array.from({ length: 100 }, (_, i) => `palabra${i}`);
-  for (const form of forms.slice(0, 60)) addItem(store, form, null);
+  for (const form of forms.slice(0, 60)) await addItem(store, form, null);
   const tool = createTools(store, { language: "es", shape: "lesson" }, "teacher").find(x => x.name === "lookup_items") as unknown as
     { parameters: { properties: { forms: Record<string, unknown> } }; execute(id: string, params: object): Promise<{ details: { items: { form: string }[]; not_found: string[] } }> };
   assert.equal("maxItems" in tool.parameters.properties.forms, false, "no cap in the schema");
@@ -617,23 +628,23 @@ it("lookup_items takes any number of forms in one call: 100 forms", async t => {
   assert.deepEqual(details.not_found, forms.slice(60));
 });
 
-it("leaves an item whose record holds only a 'does not know' claim out of due_items, also with early, keeps one with only a 'knows' claim due, and shows a 'does not know' claim in lookup_items", t => {
-  const store = setup(t);
-  const claim = (form: string, kind: string, id: string) => store.saveBatch("c1", id, [{ ref: "x", language: "es", kind: "word", form, form_key: form, meaning: `${form} meaning` }],
-    [{ modality: null, task: null, help: null, outcome: null, claim: kind, used_form: null, quote: "no sé", fix: null, chat_id: "c1", message_id: id, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" } as never]).itemIds[0]!;
-  const bill = claim("cuenta", "dont_know", "k1");
-  const knows = claim("hola", "knows", "k2");
-  const asked = claim("mesa", "asked_meaning", "k3");
+it("leaves an item whose record holds only a 'does not know' claim out of due_items, also with early, keeps one with only a 'knows' claim due, and shows a 'does not know' claim in lookup_items", async t => {
+  const store = await setup(t);
+  const claim = async (form: string, kind: string, id: string) => (await store.saveBatch("c1", id, [{ ref: "x", language: "es", kind: "word", form, form_key: form, meaning: `${form} meaning` }],
+    [{ modality: null, task: null, help: null, outcome: null, claim: kind, used_form: null, quote: "no sé", fix: null, chat_id: "c1", message_id: id, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" } as never])).itemIds[0]!;
+  const bill = await claim("cuenta", "dont_know", "k1");
+  const knows = await claim("hola", "knows", "k2");
+  const asked = await claim("mesa", "asked_meaning", "k3");
   assert.ok(store.schedule(bill), "the claim still rates: the item has a schedule");
   const ids = (r: { items: { id: number }[] }) => r.items.map(i => i.id);
   const due = dueItems(store, "es", {}, Date.parse("2027-06-01T12:00:00Z"));
   assert.deepEqual(ids(due), [knows], "a 'does not know' or 'asked meaning' claim alone is never due; a 'knows' claim is");
   assert.equal(due.due_total, 1);
   assert.deepEqual(ids(dueItems(store, "es", { early: true }, NOW)), [knows], "nor offered early");
-  const seen = addItem(store, "casa", { due: "2026-11-17T00:00:00.000Z" });
+  const seen = await addItem(store, "casa", { due: "2026-11-17T00:00:00.000Z" });
   assert.ok(ids(dueItems(store, "es", {}, NOW)).includes(seen), "an item with evidence stays due");
   // Once the claimed word is tested, it is due like any other.
-  store.saveBatch("c1", "k4", [], [{ modality: "read", task: "options", help: "none", outcome: "right", claim: null, used_form: "cuenta", quote: "cuenta", fix: null, chat_id: "c1", message_id: "k4", occurred_at: "2026-11-02T00:00:00.000Z", item_id: bill } as never]);
+  await store.saveBatch("c1", "k4", [], [{ modality: "read", task: "options", help: "none", outcome: "right", claim: null, used_form: "cuenta", quote: "cuenta", fix: null, chat_id: "c1", message_id: "k4", occurred_at: "2026-11-02T00:00:00.000Z", item_id: bill } as never]);
   assert.ok(ids(dueItems(store, "es", {}, Date.parse("2027-06-01T12:00:00Z"))).includes(bill));
   const found = new Map(lookup(store, "es", ["cuenta", "hola", "mesa", "casa"]).items.map(i => [i.form, i as Record<string, unknown>]));
   assert.equal(found.get("mesa")!.said_unknown, true, "asked what it means, nothing else: does not know it");
@@ -814,26 +825,25 @@ it("unprompted use sits on no step and is counted apart; old answers with no for
   assert.equal(ladderView(seq(unprompted)).written.tested, false, "an unprompted use is no test");
 });
 
-it("reads every word's answers of a language in one query, with the word, date and id, claims left out", t => {
-  const store = setup(t);
-  const casa = addItem(store, "casa", null);
-  const perro = addItem(store, "perro", null);
-  const chat = addItem(store, "chat", null, { language: "fr" });
-  store.saveBatch("c1", "claim", [], [{ modality: null, task: null, help: null, outcome: null, claim: "dont_know", used_form: null, quote: "?", fix: null, chat_id: "c1", message_id: "claim", occurred_at: "2026-11-02T00:00:00.000Z", item_id: casa }]);
-  store.saveBatch("c1", "later", [], [{ modality: "wrote", task: "cued_recall", help: "none", outcome: "wrong", claim: null, used_form: "kasa", quote: "kasa", fix: "casa", chat_id: "c1", message_id: "later", occurred_at: "2026-10-01T00:00:00.000Z", item_id: casa }]);
+it("reads every word's answers of a language, oldest first, claims left out", async t => {
+  const store = await setup(t);
+  const casa = await addItem(store, "casa", null);
+  const perro = await addItem(store, "perro", null);
+  const chat = await addItem(store, "chat", null, { language: "fr" });
+  await store.saveBatch("c1", "claim", [], [{ modality: null, task: null, help: null, outcome: null, claim: "dont_know", used_form: null, quote: "?", fix: null, chat_id: "c1", message_id: "claim", occurred_at: "2026-11-02T00:00:00.000Z", item_id: casa }]);
+  await store.saveBatch("c1", "later", [], [{ modality: "wrote", task: "cued_recall", help: "none", outcome: "wrong", claim: null, used_form: "kasa", quote: "kasa", fix: "casa", chat_id: "c1", message_id: "later", occurred_at: "2026-10-01T00:00:00.000Z", item_id: casa }]);
   const es = store.attemptsByItem("es");
   assert.deepEqual([...es.keys()].sort(), [casa, perro].sort());
   assert.deepEqual(es.get(casa)!.map(a => a.occurred_at), ["2026-10-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z"], "oldest first, by when it happened");
-  assert.deepEqual(Object.keys(es.get(casa)![0]!).sort(), ["help", "id", "item_id", "modality", "occurred_at", "outcome", "question_form", "question_type", "task"]);
-  assert.deepEqual(es.get(casa)!.map(a => ({ ...a, id: 0 })), store.datedAttempts(casa).map((a, i) => ({ ...a, id: 0, item_id: casa, occurred_at: es.get(casa)![i]!.occurred_at })), "the same answers as datedAttempts()");
+  assert.deepEqual(es.get(casa), store.datedAttempts(casa), "the same answers as datedAttempts()");
   assert.deepEqual([...store.attemptsByItem(null).keys()].sort(), [casa, perro, chat].sort());
 });
 
 // ─── The retest per judged word ─────────────────────────────────────
-it("decides each word of a practice problem by its own key's first answer: a card concluded after one of its two questions decides that word only, and the other changes nothing", t => {
+it("decides each word of a practice problem by its own key's first answer: a card concluded after one of its two questions decides that word only, and the other changes nothing", async t => {
   withFakeType(t);
-  const store = setup(t);
-  const [museo, menu, pan, sal] = ["museo", "menú", "pan", "sal"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+  const store = await setup(t);
+  const [museo, menu, pan, sal] = await inTurn(["museo", "menú", "pan", "sal"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut([museo!, menu!, pan!, sal!]),
     ...fakePose(1, { target: [{ id: museo! }, { id: menu! }], questions: ["?", "?"] }),
     fakeSubmit("s1", "fp1", { status: "answered", question: 0, choice: "A museum" }), fakeSubmit("s1b", "fp1", { status: "answered", question: 0, choice: "A shop" }),
@@ -841,23 +851,23 @@ it("decides each word of a practice problem by its own key's first answer: a car
     ...fakePose(2, { target: [{ id: pan! }, { form: "sal" }], questions: ["?", "?"] }),
     fakeSubmit("s2", "fp2", { status: "answered", question: 1, choice: "Salt" }),
     ...fakeConclude(2)];
-  readAnswers(store, ["s1", "s1b", "s2"], [{ item: museo!, message: "s1" }, { item: museo!, message: "s1b", outcome: "wrong" }, { item: sal!, message: "s2", outcome: "wrong" }]);
+  await readAnswers(store, ["s1", "s1b", "s2"], [{ item: museo!, message: "s1" }, { item: museo!, message: "s1b", outcome: "wrong" }, { item: sal!, message: "s2", outcome: "wrong" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [{ id: museo!, form: "museo" }], retest: [{ id: sal!, form: "sal" }], to_do: [{ id: menu!, form: "menú" }, { id: pan!, form: "pan" }],
   }, "only the first answer of each key decides; an unanswered question's word stays to do");
 });
 
-it("a key's first submission with no audio is skipped and its first answered one decides; a first submission with the text shown changes nothing; an \"I don't know\" first answer owes a retest", t => {
+it("a key's first submission with no audio is skipped and its first answered one decides; a first submission with the text shown changes nothing; an \"I don't know\" first answer owes a retest", async t => {
   withFakeType(t);
-  const store = setup(t);
-  const [museo, menu, pan] = ["museo", "menú", "pan"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+  const store = await setup(t);
+  const [museo, menu, pan] = await inTurn(["museo", "menú", "pan"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut([museo!, menu!, pan!]),
     ...fakePose(1, { target: [{ id: museo! }, { id: menu! }, { id: pan! }], questions: ["?", "?", "?"] }),
     fakeSubmit("s1", "fp1", { status: "audio_unavailable" }), fakeSubmit("s1b", "fp1", { status: "answered", question: 0, choice: "A museum" }),
     fakeSubmit("s2", "fp1", { status: "text_shown" }),
     fakeSubmit("s3", "fp1", { status: "answered", question: 2, dontKnow: true }),
     ...fakeConclude(1)];
-  readAnswers(store, ["s1", "s1b", "s2", "s3"], [{ item: museo!, message: "s1b" }]);
+  await readAnswers(store, ["s1", "s1b", "s2", "s3"], [{ item: museo!, message: "s1b" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [{ id: museo!, form: "museo" }], retest: [{ id: pan!, form: "pan" }], to_do: [{ id: menu!, form: "menú" }],
   });
@@ -865,9 +875,9 @@ it("a key's first submission with no audio is skipped and its first answered one
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(unread)).session!.retest, [{ id: pan!, form: "pan" }], "owed whether or not it is read yet");
 });
 
-it("decides each story turn's word by the turn's first answer: right and unaided is done; after a start, wrong, or \"I don't know\" (read or not) it owes a retest; a dismissed turn changes nothing", t => {
-  const store = setup(t);
-  const [guang, tuijian, started, missed, unknown, dismissed] = ["逛", "推荐", "面条", "当地", "参观", "博物馆"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("decides each story turn's word by the turn's first answer: right and unaided is done; after a start, wrong, or \"I don't know\" (read or not) it owes a retest; a dismissed turn changes nothing", async t => {
+  const store = await setup(t);
+  const [guang, tuijian, started, missed, unknown, dismissed] = await inTurn(["逛", "推荐", "面条", "当地", "参观", "博物馆"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const sentence = (text: string, startShown = false) => ({ status: "answered", text, startShown });
   const turn = (n: number, id: number, submission: object, outcome = "solved") => [...storyPose(n, storyPayload([{ id }], "own_sentence", "x")), storySubmit(`s${n}`, n, submission), ...storyConclude(n, outcome)];
   const messages = [...handedOut([guang!, tuijian!, started!, missed!, unknown!, dismissed!]),
@@ -878,7 +888,7 @@ it("decides each story turn's word by the turn's first answer: right and unaided
     ...turn(5, unknown!, { status: "answered", dontKnow: true, startShown: false }, "movedOn"),
     ...turn(6, dismissed!, sentence("他去了博物馆。"), "dismissed")];
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.retest.map(e => e.form), ["逛", "推荐", "面条", "当地", "参观"], "not read yet: every answered turn owes");
-  readAnswers(store, ["s1", "s2", "s3", "s4", "s5", "s6"], [{ item: guang!, message: "s1" }, { item: tuijian!, message: "s2" }, { item: started!, message: "s3", help: "hinted" },
+  await readAnswers(store, ["s1", "s2", "s3", "s4", "s5", "s6"], [{ item: guang!, message: "s1" }, { item: tuijian!, message: "s2" }, { item: started!, message: "s3", help: "hinted" },
     { item: missed!, message: "s4", outcome: "wrong" }, { item: unknown!, message: "s5", claim: "dont_know" }, { item: dismissed!, message: "s6" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
     done: [{ id: guang!, form: "逛" }, { id: tuijian!, form: "推荐" }],
@@ -887,15 +897,15 @@ it("decides each story turn's word by the turn's first answer: right and unaided
   });
 });
 
-it("decides each hinge question's word by that question's first answer: right and unaided is done; wrong, looked up or \"I don't know\" owes a retest; a card concluded early leaves the words of unanswered questions unchanged", t => {
-  const store = setup(t);
-  const [museum, menu, soldOut, lamb, cilantro] = ["博物馆", "菜单", "卖完", "羊肉面", "香菜"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("decides each hinge question's word by that question's first answer: right and unaided is done; wrong, looked up or \"I don't know\" owes a retest; a card concluded early leaves the words of unanswered questions unchanged", async t => {
+  const store = await setup(t);
+  const [museum, menu, soldOut, lamb, cilantro] = await inTurn(["博物馆", "菜单", "卖完", "羊肉面", "香菜"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const target = [museum!, menu!, soldOut!, lamb!, cilantro!].map(id => ({ id }));
   const early = [...handedOut([museum!, menu!, soldOut!, lamb!, cilantro!]), ...hingePose(1, hingePayload(target)),
     hingeSubmit("q1", 1, { status: "answered", question: 1, choice: "A museum", tapped: [] }),
     hingeSubmit("q2", 1, { status: "answered", question: 2, choice: "The bill", tapped: [] }),
     hingeSubmit("q3", 1, { status: "answered", question: 3, choice: "They were sold out", tapped: [] }), ...hingeConclude(1)];
-  readAnswers(store, ["q1", "q2", "q3"], [{ item: museum!, message: "q1" }, { item: menu!, message: "q2", outcome: "wrong" }, { item: soldOut!, message: "q3" }]);
+  await readAnswers(store, ["q1", "q2", "q3"], [{ item: museum!, message: "q1" }, { item: menu!, message: "q2", outcome: "wrong" }, { item: soldOut!, message: "q3" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(early)).session, {
     done: [{ id: museum!, form: "博物馆" }, { id: soldOut!, form: "卖完" }],
     retest: [{ id: menu!, form: "菜单" }],
@@ -904,7 +914,7 @@ it("decides each hinge question's word by that question's first answer: right an
   const all = [...early.slice(0, -2),
     hingeSubmit("q4", 1, { status: "answered", question: 4, choice: "Two bowls of lamb noodles", tapped: ["羊肉面"] }),
     hingeSubmit("q5", 1, { status: "answered", question: 5, dontKnow: true, tapped: ["羊肉面"] }), ...hingeConclude(1)];
-  readAnswers(store, ["q4", "q5"], [{ item: lamb!, message: "q4", help: "hinted" }, { item: cilantro!, message: "q5", claim: "dont_know" }]);
+  await readAnswers(store, ["q4", "q5"], [{ item: lamb!, message: "q4", help: "hinted" }, { item: cilantro!, message: "q5", claim: "dont_know" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(all)).session, {
     done: [{ id: museum!, form: "博物馆" }, { id: soldOut!, form: "卖完" }],
     retest: [{ id: menu!, form: "菜单" }, { id: lamb!, form: "羊肉面" }, { id: cilantro!, form: "香菜" }],
@@ -912,9 +922,9 @@ it("decides each hinge question's word by that question's first answer: right an
   }, "looked up, so helped; \"I don't know\"");
 });
 
-it("decides each judged word of a dictogloss by the rebuild, the first answered submission: right and unaided is done, anything else owes a retest; \"I don't know\" owes a retest on every word; the text shown or no audio changes nothing", t => {
-  const store = setup(t);
-  const [museum, visit, cilantro] = ["博物馆", "参观", "香菜"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
+it("decides each judged word of a dictogloss by the rebuild, the first answered submission: right and unaided is done, anything else owes a retest; \"I don't know\" owes a retest on every word; the text shown or no audio changes nothing", async t => {
+  const store = await setup(t);
+  const [museum, visit, cilantro] = await inTurn(["博物馆", "参观", "香菜"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const target = [museum!, visit!, cilantro!].map(id => ({ id }));
   const rebuild = { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 };
   const shown = [...handedOut([museum!, visit!, cilantro!]), ...dictoglossPose(1, dictoglossPayload(target)), dictoglossSubmit("g1", 1, { status: "text_shown", listens: 1 }), ...dictoglossConclude(1, "movedOn")];
@@ -923,7 +933,7 @@ it("decides each judged word of a dictogloss by the rebuild, the first answered 
   const silent = [...handedOut([museum!, visit!, cilantro!]), ...dictoglossPose(1, dictoglossPayload(target)), dictoglossSubmit("g1", 1, { status: "audio_unavailable" }), ...dictoglossConclude(1, "movedOn")];
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(silent)).session, untouched, "no audio, nothing changes");
   const late = [...silent.slice(0, -2), dictoglossSubmit("g2", 1, rebuild), ...dictoglossConclude(1)];
-  readAnswers(store, ["g2"], [{ item: museum!, message: "g2" }, { item: visit!, message: "g2" }, { item: cilantro!, message: "g2", outcome: "wrong" }]);
+  await readAnswers(store, ["g2"], [{ item: museum!, message: "g2" }, { item: visit!, message: "g2" }, { item: cilantro!, message: "g2", outcome: "wrong" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(late)).session, {
     done: [{ id: museum!, form: "博物馆" }, { id: visit!, form: "参观" }], retest: [{ id: cilantro!, form: "香菜" }], to_do: [],
   }, "a rebuild after a submission with no audio decides");
@@ -933,50 +943,51 @@ it("decides each judged word of a dictogloss by the rebuild, the first answered 
   }, "\"I don't know\" owes a retest on every judged word, read or not");
 });
 
-it("due_items keeps an ability reliable when it was reliable as the two-types rule turned on, and after its next miss there needs two question types", t => {
-  const store = setup(t);
-  store.db.prepare("UPDATE plugin_meta SET value = ? WHERE key = 'reliable_since'").run("2026-11-01T00:00:00.000Z");
-  const casa = addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
+it("due_items keeps an ability reliable when it was reliable as the two-types rule turned on, and after its next miss there needs two question types", async t => {
+  const store = await setup(t);
+  datedFrom(store, "2026-11-01T00:00:00.000Z");
+  const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
   let n = 0;
   const save = (form: "write_cued" | "hear_type", occurred_at: string, outcome = "right", question_type = "drill") =>
     store.saveBatch("c1", `k${++n}`, [], [{ modality: form === "write_cued" ? "wrote" : "heard", task: "cued_recall", question_form: form, question_type, help: "none", outcome,
       claim: null, used_form: "casa", quote: "casa", fix: null, chat_id: "c1", message_id: `k${n}`, occurred_at, item_id: casa }]);
-  for (const day of ["02", "03", "04"]) { save("write_cued", `2026-11-${day}T12:00:00.000Z`); save("hear_type", `2026-11-${day}T13:00:00.000Z`); }
+  for (const day of ["02", "03", "04"]) { await save("write_cued", `2026-11-${day}T12:00:00.000Z`); await save("hear_type", `2026-11-${day}T13:00:00.000Z`); }
   const first = () => dueItems(store, "es", {}, NOW).items[0]!;
-  assert.deepEqual(first().abilities.write_cued, { state: "passed", types: ["drill"] }, "no rule time: the full rule");
+  twoTypesFrom(store, "2026-11-01T00:00:00.000Z");
+  assert.deepEqual(first().abilities.write_cued, { state: "passed", types: ["drill"] }, "on from the start: the full rule");
   assert.deepEqual(first().next_heard, { modality: "heard", task: "cued_recall", form: "hear_type" });
-  store.setMeta("two_types_since", "2026-11-05T00:00:00.000Z");
+  twoTypesFrom(store, "2026-11-05T00:00:00.000Z");
   assert.deepEqual(first().abilities.write_cued, { state: "reliable", types: ["drill"] }, "reliable when the rule turned on");
   assert.deepEqual(first().abilities.read_pick, { state: "reliable", types: ["drill"] });
   assert.equal(first().next_heard, "heard forms reliable");
   assert.equal(ladderView(store.datedAttempts(casa), store.reliableSince(), store.twoTypesSince()).written.steps[1]!.state, "reliable");
-  save("write_cued", "2026-11-06T12:00:00.000Z", "wrong");
-  for (const day of ["07", "08", "09"]) save("write_cued", `2026-11-${day}T12:00:00.000Z`);
+  await save("write_cued", "2026-11-06T12:00:00.000Z", "wrong");
+  for (const day of ["07", "08", "09"]) await save("write_cued", `2026-11-${day}T12:00:00.000Z`);
   assert.deepEqual(first().abilities.write_cued, { state: "passed", types: ["drill"] }, "after its next miss: two question types");
   assert.deepEqual(first().abilities.read_pick, { state: "reliable", types: ["drill"] }, "no miss at read_pick: it keeps it");
-  save("write_cued", "2026-11-10T12:00:00.000Z", "right", "story_relay");
+  await save("write_cued", "2026-11-10T12:00:00.000Z", "right", "story_relay");
   assert.deepEqual(first().abilities.write_cued, { state: "reliable", types: ["drill", "story_relay"] });
 });
 
-it("after a drill on a bare form that fits two saved words (an old pose), the retest list keeps the form", t => {
-  const store = setup(t);
-  const went = addItem(store, "ذهب", { due: "2026-11-10T00:00:00.000Z" }, { language: "ar" });
-  addItem(store, "ذهب", { due: "2026-11-10T00:00:00.000Z" }, { language: "ar" });
+it("after a drill on a bare form that fits two saved words (an old pose), the retest list keeps the form", async t => {
+  const store = await setup(t);
+  const went = await addItem(store, "ذهب", { due: "2026-11-10T00:00:00.000Z" }, { language: "ar" });
+  await addItem(store, "ذهب", { due: "2026-11-10T00:00:00.000Z" }, { language: "ar" });
   const messages = [...handedOut([went]), ...progressDrill(1, [{ form: "ذهب" }]), progressSubmit(1), ...progressConclude(1, "solved")];
-  readAnswers(store, ["s1"]);
+  await readAnswers(store, ["s1"]);
   assert.deepEqual(dueItems(store, "ar", {}, NOW, session(messages)).session!.retest, [{ form: "ذهب" }]);
 });
 
-it("lookup_items finds a form's words by their letters with optional marks dropped, every word with those letters, and a Mandarin word as before", t => {
-  const store = setup(t);
-  const saved = (language: string, form: string, meaning: string) => store.saveBatch("c1", `x-${language}-${form}-${meaning}`, [{ ref: "x", language, kind: "word", form, form_key: formKey(form, language), meaning }],
-    [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: `x-${language}-${form}-${meaning}`, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" }]).itemIds[0]!;
-  const marked = saved("ar", "ذَهَبَ", "went");
+it("lookup_items finds a form's words by their letters with optional marks dropped, every word with those letters, and a Mandarin word as before", async t => {
+  const store = await setup(t);
+  const saved = async (language: string, form: string, meaning: string) => (await store.saveBatch("c1", `x-${language}-${form}-${meaning}`, [{ ref: "x", language, kind: "word", form, form_key: formKey(form, language), meaning }],
+    [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: `x-${language}-${form}-${meaning}`, occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "x" }])).itemIds[0]!;
+  const marked = await saved("ar", "ذَهَبَ", "went");
   const first = lookup(store, "ar", ["ذهب"]);
   assert.deepEqual([first.items.map(i => i.id), first.not_found], [[marked], []]);
-  const gold = saved("ar", "ذهب", "gold");
+  const gold = await saved("ar", "ذهب", "gold");
   assert.deepEqual(lookup(store, "ar", ["ذهب"]).items.map(i => [i.id, i.meaning]), [[marked, "went"], [gold, "gold"]]);
-  const walk = saved("zh", "行", "to walk");
-  saved("zh", "行人", "pedestrian");
+  const walk = await saved("zh", "行", "to walk");
+  await saved("zh", "行人", "pedestrian");
   assert.deepEqual(lookup(store, "zh", ["行"]).items.map(i => i.id), [walk]);
 });

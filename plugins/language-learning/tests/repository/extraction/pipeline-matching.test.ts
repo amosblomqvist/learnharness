@@ -9,7 +9,7 @@ import { PRACTICE, harness, resolveSame, user, teacher, freeRecall, phraseChat, 
 
 it("resolves only when near candidates exist", async t => {
   let round = 0;
-  const h = harness([user("u1", "cafe"), teacher("a1", "Café, con acento."), user("u2", "un cafe por favor"), teacher("a2", "Otra vez sin acento.")], (def, input) => {
+  const h = await harness([user("u1", "cafe"), teacher("a1", "Café, con acento."), user("u2", "un cafe por favor"), teacher("a2", "Otra vez sin acento.")], (def, input) => {
     if (def === "extract-v1") {
       round++;
       const id = round === 1 ? "u1" : "u2";
@@ -34,7 +34,7 @@ it("resolves only when near candidates exist", async t => {
 it("sends a new form with the letters of a saved word to the resolver as \"same letters\": \"new\" saves a second word, an id links to the saved one", async t => {
   for (const answer of ["new", "id"] as const) {
     let round = 0;
-    const h = harness([user("u1", "el banco"), teacher("a1", "Bien."), user("u2", "en el Banco"), teacher("a2", "Bien.")], (def, given) => {
+    const h = await harness([user("u1", "el banco"), teacher("a1", "Bien."), user("u2", "en el Banco"), teacher("a2", "Bien.")], (def, given) => {
       if (def === "assess-v1") return { level: "produces", reason: "ok", cited_observation_ids: given.shownIds };
       if (def === "resolve-v1") return answer === "id" ? resolveSame(given) : { decisions: given.items.map((i: any) => ({ index: i.index, match: "new" })) };
       if (def !== "extract-v1") throw new Error(def);
@@ -61,7 +61,7 @@ it("checks the usage note and saves it with the observation", async t => {
   validateExtract(item(` ${"x".repeat(120)} `), input); // exactly 120 characters once trimmed
   validateExtract(item("por for cause"), input);
   validateExtract({ items: [{ kind: "word", form: "por", meaning: "for", basis: "self_report", observations: [{ message_id: "u1", claim: "knows", usage: "por + person", quote: "por ti" }] }] }, input);
-  const h = harness([user("u1", "Lo hice por ti"), teacher("a1", "¡Bien!")], def => {
+  const h = await harness([user("u1", "Lo hice por ti"), teacher("a1", "¡Bien!")], def => {
     if (def === "extract-v1") return item(" por for cause ");
     return { level: "produces", reason: "ok", cited_observation_ids: [1] };
   });
@@ -79,12 +79,12 @@ it("links an answer given by id and sends an id from outside the list back", asy
   assert.throws(() => validateExtract(byId(12, { form: "ir", kind: "word", meaning: "to go" }), input), /either id or form/);
   assert.throws(() => validateExtract({ items: [{ basis: "tested", observations: [freeRecall("u1", "fui", "fui al cine")] }] }, input), /needs id or form/);
 
-  const h = harness([user("u1", "Ayer fui al cine"), teacher("a1", "¡Bien!")], (def, given) => {
+  const h = await harness([user("u1", "Ayer fui al cine"), teacher("a1", "¡Bien!")], (def, given) => {
     if (def === "extract-v1") return byId(given.candidateIds[0]);
     return { level: "produces", reason: "ok", cited_observation_ids: [2] };
   });
   t.after(h.dispose);
-  const { itemIds: [ir] } = h.store.saveBatch("old", "x1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }],
+  const { itemIds: [ir] } = await h.store.saveBatch("old", "x1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }],
     [{ ...freeRecall("x1", "fui"), claim: null, fix: null, chat_id: "old", message_id: "x1", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "ir" } as never]);
   await h.deliver();
   assert.deepEqual(h.calls[0]!.input.candidateIds, [ir]);
@@ -95,14 +95,14 @@ it("links an answer given by id and sends an id from outside the list back", asy
 });
 
 it("sends a phrase that shares its fixed words with a saved one to the auditor, and creates it on \"new\"", async t => {
-  const h = harness([user("u1", "No solo canta sino que baila"), teacher("a1", "¡Bien!")], def => {
+  const h = await harness([user("u1", "No solo canta sino que baila"), teacher("a1", "¡Bien!")], def => {
     if (def === "extract-v1") return { items: [{ form: "no solo … sino", kind: "expression", meaning: "not only … but", basis: "tested", observations: [freeRecall("u1", "No solo", "No solo canta")] }] };
     if (def === "resolve-v1") return { decisions: [{ index: 0, match: "new" }] };
     return { level: "produces", reason: "ok", cited_observation_ids: [2] };
   });
   t.after(h.dispose);
   const item = (ref: string, kind: "word" | "expression", form: string) => ({ ref, language: "es", kind, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", [item("a", "expression", "no solo…sino también"), item("b", "expression", "sino que…no"), item("c", "word", "solo")],
+  await h.store.saveBatch("old", "x1", [item("a", "expression", "no solo…sino también"), item("b", "expression", "sino que…no"), item("c", "word", "solo")],
     [{ ...freeRecall("x1", "solo"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "c" } as never]);
   await h.deliver();
   const resolve = h.calls.find(c => c.definitionId === "resolve-v1")!;
@@ -112,14 +112,14 @@ it("sends a phrase that shares its fixed words with a saved one to the auditor, 
 });
 
 it("sends a new form that is a known spelling of another item to the auditor", async t => {
-  const h = harness([user("u1", "Ella fue muy amable"), teacher("a1", "¡Bien!")], def => {
+  const h = await harness([user("u1", "Ella fue muy amable"), teacher("a1", "¡Bien!")], def => {
     if (def === "extract-v1") return { items: [{ form: "fue", kind: "word", meaning: "was", basis: "tested", observations: [freeRecall("u1", "fue", "fue muy")] }] };
     if (def === "resolve-v1") return { decisions: [{ index: 0, match: 2 }] };
     return { level: "produces", reason: "ok", cited_observation_ids: [3] };
   });
   t.after(h.dispose);
   const item = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x2", [item("ir", "ir"), item("ser", "ser")], [
+  await h.store.saveBatch("old", "x2", [item("ir", "ir"), item("ser", "ser")], [
     { ...freeRecall("x1", "fue"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "ir" } as never,
     { ...freeRecall("x2", "fue"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "ser" } as never,
   ]);
@@ -136,12 +136,12 @@ it("adds a meaning the extractor sees for a saved item, and only for a saved ite
   assert.throws(() => validateExtract(entry({ form: "banco", kind: "word", meaning: "bank", meaning_addition: "bench" }), input), /meaning_addition only goes with an id/);
   assert.throws(() => validateExtract(entry({ id: 1, meaning_addition: " " }), input), /meaning_addition is empty/);
   // An addition is a shade of the saved meaning; bench and bank are two words now.
-  const h = harness([user("u1", "Me siento en el banco con el café"), teacher("a1", "¡Bien!")], (def, given) => {
+  const h = await harness([user("u1", "Me siento en el banco con el café"), teacher("a1", "¡Bien!")], (def, given) => {
     if (def === "extract-v1") return entry({ id: given.candidateIds[0], meaning_addition: "café" });
     return { level: "produces", reason: "ok", cited_observation_ids: [2] };
   });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [{ ref: "b", language: "es", kind: "word", form: "el café", form_key: "el café", meaning: "coffee" }],
+  await h.store.saveBatch("old", "x1", [{ ref: "b", language: "es", kind: "word", form: "el café", form_key: "el café", meaning: "coffee" }],
     [{ ...freeRecall("x1", "el café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never]);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -150,13 +150,13 @@ it("adds a meaning the extractor sees for a saved item, and only for a saved ite
 });
 
 it("in a tracked practice session, shows the extractor the declared and handed-out items only", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [freeRecall("u1", "fui", "Yo fui")] }] };
     return { level: "produces", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
   const item = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  const { itemIds: [ir, casa, perro] } = h.store.saveBatch("old", "x1", [item("a", "ir"), item("b", "casa"), item("c", "perro")], [
+  const { itemIds: [ir, casa, perro] } = await h.store.saveBatch("old", "x1", [item("a", "ir"), item("b", "casa"), item("c", "perro")], [
     { ...freeRecall("x1", "ir"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     { ...freeRecall("x2", "casa"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "b" } as never,
     { ...freeRecall("x3", "perro"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "c" } as never,
@@ -179,13 +179,13 @@ it("in a tracked practice session, shows the extractor the declared and handed-o
   assert.ok(perro);
 });
 
-const extractCalls = (h: ReturnType<typeof harness>) => h.calls.filter(c => c.definitionId === "extract-v1");
+const extractCalls = (h: Awaited<ReturnType<typeof harness>>) => h.calls.filter(c => c.definitionId === "extract-v1");
 
 it("with the region Taiwan, the background check is told to save new Chinese words in traditional characters", async t => {
   const rows = [phraseRow("word", "這個", "this", "這個", "這個")];
-  const h = phraseChat("zh", [{ form: "這個", meaning: "this" }], "這個多少錢？", rows);
+  const h = await phraseChat("zh", [{ form: "這個", meaning: "this" }], "這個多少錢？", rows);
   t.after(h.dispose);
-  h.store.saveSettings({ ...h.store.settings(), regions: { zh: "TW" } });
+  await h.store.saveSettings({ ...h.store.settings(), regions: { zh: "TW" } });
   await h.deliver();
   const [call] = extractCalls(h);
   assert.equal(call!.input.region, "TW");
@@ -196,7 +196,7 @@ it("with the region Taiwan, the background check is told to save new Chinese wor
 
 it("with no region, the background check's input carries no region and its notes are the plain block", async t => {
   const rows = [phraseRow("word", "这个", "this", "这个", "这个")];
-  const h = phraseChat("zh", [{ form: "这个", meaning: "this" }], "这个多少钱？", rows);
+  const h = await phraseChat("zh", [{ form: "这个", meaning: "this" }], "这个多少钱？", rows);
   t.after(h.dispose);
   await h.deliver();
   const [call] = extractCalls(h);
@@ -207,13 +207,13 @@ it("with no region, the background check's input carries no region and its notes
 /** An Arabic lesson chat with ذهب "went" [1] and ذهب "gold" [2] (saved by the settle save of the posing turn): a typed
  * task on {form: "ذهب", meaning: "gold", new: true}, answered in r1 "اشتريت خاتم من ذهب". The extractor answers `item`. */
 async function lessonGold(t: { after(fn: () => void): void }, item: (given: ExtractInput) => object, resolve?: (input: ResolveInput) => unknown) {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [item(given)] };
     if (def === "resolve-v1") return resolve!(given);
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["ar"] });
   t.after(h.dispose);
-  const [went, gold] = dhahab(h.store);
+  const [went, gold] = await dhahab(h.store);
   h.record.kind = "language-learning:ar-lesson" as never;
   h.record.messages = [
     { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "typed_question", arguments: {} }], stopReason: "toolUse", timestamp: 1,
@@ -250,13 +250,13 @@ it("in a lesson, the form ذهب \"gold\" given by its form goes to the resolver
  * the learner writes "كتبا". The extractor gives `form` "books"; the resolver answers with `resolve`. */
 async function books(t: { after(fn: () => void): void }, resolve: (input: ResolveInput, book: number) => unknown, form = "كتب", saved: [string, string][] = [["كتب", "he wrote"], ["كتاب", "book"]]) {
   let book = 0;
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ kind: "word", form, meaning: "books", basis: "tested", observations: [freeRecall("u1", "كتبا")] }] };
     if (def === "resolve-v1") return resolve(given, book);
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["ar"] });
   t.after(h.dispose);
-  for (const [i, [f, meaning]] of saved.entries()) h.store.saveBatch("old", `x${i}`, [{ ref: "w", language: "ar", kind: "word", form: f, form_key: f, meaning }],
+  for (const [i, [f, meaning]] of saved.entries()) await h.store.saveBatch("old", `x${i}`, [{ ref: "w", language: "ar", kind: "word", form: f, form_key: f, meaning }],
     [{ ...freeRecall(`x${i}`, f), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never]);
   book = h.store.itemsIn("ar").find(i => i.form === "كتاب")!.id;
   h.record.kind = "language-learning:ar-lesson" as never;
@@ -326,13 +326,13 @@ it("Schloss \"lock\" is a second word on \"new\"; fue still goes with its two kn
   assert.deepEqual(bg5.words().map(w => w[2]), ["castle", "lock"]);
   const bg7 = await backgroundCheck(t, "es", [], [tested("fue", "went")], answerNew);
   assert.equal(bg7.resolveCalls.length, 0, "nothing saved: no call");
-  const fue = harness([user("u1", "fue"), teacher("a1", "Bien.")], (def, given) => {
+  const fue = await harness([user("u1", "fue"), teacher("a1", "Bien.")], (def, given) => {
     if (def === "extract-v1") return { items: [tested("fue", "went")] };
     if (def === "resolve-v1") return { decisions: [{ index: 0, match: 1 }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(fue.dispose);
-  for (const [i, form] of ["ir", "ser"].entries()) fue.store.saveBatch("old", `y${i}`, [{ ref: "w", language: "es", kind: "word", form, form_key: form, meaning: form }],
+  for (const [i, form] of ["ir", "ser"].entries()) await fue.store.saveBatch("old", `y${i}`, [{ ref: "w", language: "es", kind: "word", form, form_key: form, meaning: form }],
     [{ ...freeRecall(`y${i}`, "fue"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never]);
   await fue.deliver();
   assert.deepEqual(whys(fue.calls.find(c => c.definitionId === "resolve-v1")!), [[[1, "known spelling"], [2, "known spelling"]]], "no same letters");
@@ -342,14 +342,14 @@ it("Schloss \"lock\" is a second word on \"new\"; fue still goes with its two kn
 });
 
 it("Mandarin: an answer by id makes no call; a saved form now goes to the resolver and links on its id; one new form twice in a batch is one word", async t => {
-  const bg10 = harness([user("u1", "碗"), teacher("a1", "好。")], (def, given) => {
+  const bg10 = await harness([user("u1", "碗"), teacher("a1", "好。")], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: 1, basis: "tested", observations: [freeRecall("u1", "碗")] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["zh"] });
   t.after(bg10.dispose);
   bg10.record.kind = "language-learning:zh-lesson" as never;
   bg10.record.messages.unshift({ id: "q0", role: "assistant", content: [{ type: "toolCall", id: "c0", name: "quiz", arguments: { question: "?", target: [{ id: 1 }] } }], stopReason: "toolUse", timestamp: 1 } as never);
-  bg10.store.saveBatch("old", "x0", [{ ref: "w", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" }], []);
+  await bg10.store.saveBatch("old", "x0", [{ ref: "w", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" }], []);
   await bg10.deliver();
   assert.equal(bg10.pipeline.status.lastError, null);
   assert.ok(!bg10.calls.some(c => c.definitionId === "resolve-v1"));
@@ -372,15 +372,15 @@ it("a resolver candidate carries its fetched pronunciations as a hint, and one w
   const { resolveCalls } = await backgroundCheck(t, "zh", [["行", "to walk; row, trade"], ["行人", "pedestrian"]], [tested("行", "row")], input => ({ decisions: [{ index: input.items[0]!.index, match: 1 }] }));
   const candidates = resolveCalls[0]!.input.items[0].candidates;
   assert.deepEqual(candidates, [{ id: 1, form: "行", kind: "word", meaning: "to walk; row, trade", why: "same letters" }]);
-  const hinted = harness([user("u1", "行"), teacher("a1", "好。")], (def, given) => {
+  const hinted = await harness([user("u1", "行"), teacher("a1", "好。")], (def, given) => {
     if (def === "extract-v1") return { items: [tested("行", "row")] };
     if (def === "resolve-v1") return resolveSame(given);
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["zh"] });
   t.after(hinted.dispose);
   hinted.record.kind = "language-learning:zh-lesson" as never;
-  hinted.store.saveBatch("old", "x0", [{ ref: "w", language: "zh", kind: "word", form: "行", form_key: "行", meaning: "to walk; row, trade" }], []);
-  hinted.store.replacePronunciations(1, [{ pronunciation: "xíng", notation: "pinyin", meaning: "to walk" }, { pronunciation: "háng", notation: "pinyin", meaning: "row, trade" }], "2026-11-28T10:00:00.000Z");
+  await hinted.store.saveBatch("old", "x0", [{ ref: "w", language: "zh", kind: "word", form: "行", form_key: "行", meaning: "to walk; row, trade" }], []);
+  await hinted.store.replacePronunciations(1, [{ pronunciation: "xíng", notation: "pinyin", meaning: "to walk" }, { pronunciation: "háng", notation: "pinyin", meaning: "row, trade" }], "2026-11-28T10:00:00.000Z");
   await hinted.deliver();
   assert.deepEqual(hinted.calls.find(c => c.definitionId === "resolve-v1")!.input.items[0].candidates[0].pronunciations,
     [{ pronunciation: "xíng", meaning: "to walk" }, { pronunciation: "háng", meaning: "row, trade" }]);
@@ -389,13 +389,13 @@ it("a resolver candidate carries its fetched pronunciations as a hint, and one w
 it("the resolver runs on the strong slot when it is set, else on the auditor; the extractor and the assessor keep their models", async t => {
   const run = async (slots: unknown) => {
     const extractor = { model: { provider: "fake", id: "extractor" } }, auditor = { model: { provider: "fake", id: "auditor" }, thinkingLevel: "low" };
-    const h = harness([user("u1", "el banco"), teacher("a1", "Bien.")], (def, given) => {
+    const h = await harness([user("u1", "el banco"), teacher("a1", "Bien.")], (def, given) => {
       if (def === "extract-v1") return { items: [tested("banco", "bank")] };
       if (def === "resolve-v1") return resolveSame(given);
       return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
     }, { catalog: async () => ({ rolePins: { extractor, auditor }, ...(slots === undefined ? {} : { slots }) }) as unknown as ModelCatalogResponse });
     t.after(h.dispose);
-    h.store.saveBatch("old", "x0", [{ ref: "w", language: "es", kind: "word", form: "banco", form_key: "banco", meaning: "bench" }],
+    await h.store.saveBatch("old", "x0", [{ ref: "w", language: "es", kind: "word", form: "banco", form_key: "banco", meaning: "bench" }],
       [{ ...freeRecall("x0", "banco"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never]);
     await h.deliver();
     assert.equal(h.pipeline.status.lastError, null);

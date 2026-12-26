@@ -2,7 +2,7 @@
  * scene), the practice problem types (drill, story relay, hinge reading, dictogloss) with their conclusion, and the
  * handlers their cards call. Each kind lists the ones it offers (see sessions/kinds.ts). */
 import type { JsonValue, PluginBackendContext } from "learnharness-plugin-api";
-import type { Store } from "./db/store.ts";
+import type { Store } from "./store/store.ts";
 import { languageKind, type LanguageKind } from "./sessions/kinds.ts";
 import { concludeDefinition } from "./questions/conclude.ts";
 import { lessonTargetProblems, newEntryProblems } from "./questions/declare.ts";

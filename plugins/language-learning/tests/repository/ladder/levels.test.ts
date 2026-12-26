@@ -95,10 +95,10 @@ it("moves a level outside its bounds to the nearest bound, and keeps one inside"
   assert.ok(!ASSESS_INSTRUCTIONS.includes("The app allows \"produces\" only when"), "the cap line is gone");
 });
 
-it("a word used unprompted is recorded, is never a pass on the ladder and never raises the level above understands by itself", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
+it("a word used unprompted is recorded, is never a pass on the ladder and never raises the level above understands by itself", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
   const own = { modality: "wrote", task: "unprompted", help: "none", outcome: "right", claim: null, used_form: "casa", quote: "mi casa", fix: null, chat_id: "c1", message_id: "m1", occurred_at: "2026-11-01T00:00:00.000Z" };
-  const { itemIds: [casa] } = store.saveBatch("c1", "b1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [{ ...own, item_ref: "a" } as never]);
+  const { itemIds: [casa] } = await store.saveBatch("c1", "b1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [{ ...own, item_ref: "a" } as never]);
   assert.equal(store.allObservations(casa!)[0]!.task, "unprompted");
   const answers = store.datedAttempts(casa!);
   assert.equal(clampLevel("produces", levelBounds(wordStates(answers, store.reliableSince()), answers, [])), "understands");

@@ -9,7 +9,7 @@ import { TARGET_PRONUNCIATION_DESCRIPTION, practiceTargetProblems } from "../../
 import { drillDefinition } from "../../../src/repository/questions/drill.ts";
 import { hingeDefinition } from "../../../src/repository/questions/hinge-reading.ts";
 import { hingePayload } from "./hinge-fixtures.ts";
-import type { Store } from "../../../src/repository/db/store.ts";
+import type { Store } from "../../../src/repository/store/store.ts";
 import { tempStore } from "../helpers.ts";
 import { PASSAGE, PASSAGE_WORDS, dictoglossPayload } from "./dictogloss-fixtures.ts";
 
@@ -23,11 +23,11 @@ const submissionSchema = { Check: (value: unknown): boolean => compiledSubmissio
 const answer = { help: "none", claim: null, usage: null, fix: null, chat_id: "old" };
 
 /** 博物馆 (known spelling 博物館), 参观 and 香菜 in Chinese; café in Spanish. */
-function setup(t: { after(fn: () => void): void }) {
-  const temp = tempStore(); t.after(temp.dispose);
+async function setup(t: { after(fn: () => void): void }) {
+  const temp = await tempStore(); t.after(temp.dispose);
   const { store } = temp;
   const item = (ref: string, language: string, form: string, meaning: string) => ({ ref, language, kind: "word" as const, form, form_key: form, meaning });
-  store.saveBatch("old", "b1", [item("bwg", "zh", "博物馆", "museum"), item("cg", "zh", "参观", "to visit"), item("xc", "zh", "香菜", "cilantro"), item("cafe", "es", "café", "coffee")], [
+  await store.saveBatch("old", "b1", [item("bwg", "zh", "博物馆", "museum"), item("cg", "zh", "参观", "to visit"), item("xc", "zh", "香菜", "cilantro"), item("cafe", "es", "café", "coffee")], [
     { ...answer, message_id: "m0", modality: "wrote", task: "free_recall", outcome: "right", used_form: "博物館", quote: "博物館", item_ref: "bwg", occurred_at: "2026-11-02T10:00:00.000Z" },
     ...([["cg", "参观"], ["xc", "香菜"], ["cafe", "café"]] as const).map(([ref, form], i) =>
       ({ ...answer, message_id: `n${i}`, modality: "wrote", task: "free_recall", outcome: "wrong", used_form: form, quote: form, item_ref: ref, occurred_at: "2026-11-02T10:00:00.000Z" })),
@@ -69,8 +69,8 @@ it("problem schema: target with at least one word and a passage of one voice, it
   assert.equal(problemSchema.Check({ ...payload, audio: { text: PASSAGE, language: "zh" } }), false);
 });
 
-it("judges any number of words, particles and grammar words included, each in the passage by its key or a known spelling, and an accent variant is another word", t => {
-  const ids = setup(t);
+it("judges any number of words, particles and grammar words included, each in the passage by its key or a known spelling, and an accent variant is another word", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   assert.deepEqual(dictoglossProblems(input(zhPayload([{ id: ids.bwg }, { id: ids.cg }, { id: ids.xc }])), zh), []);
   assert.deepEqual(dictoglossProblems(input(zhPayload([{ id: ids.xc }])), zh), [], "one judged word");
@@ -89,8 +89,8 @@ it("judges any number of words, particles and grammar words included, each in th
     ["mesa is judged but is not in the passage. If it stands there in another form, name that form in appears_as."], "a whole word in a script written with spaces");
 });
 
-it("refuses a passage over 2,000 characters, a judged word that is not in it, a statement that holds one of its sentences and a modelSolution that does not quote it", t => {
-  const ids = setup(t);
+it("refuses a passage over 2,000 characters, a judged word that is not in it, a statement that holds one of its sentences and a modelSolution that does not quote it", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const target = [{ id: ids.bwg }, { id: ids.cg }, { id: ids.xc }];
   const long = PASSAGE + "我们去看了电影。".repeat(Math.ceil((2001 - [...PASSAGE].length) / 8));
@@ -107,8 +107,8 @@ it("refuses a passage over 2,000 characters, a judged word that is not in it, a 
     "the shared target checks come first");
 });
 
-it("is refused while speech isn't set up, with its own message, and carries the speech part's checks of the passage", t => {
-  const ids = setup(t);
+it("is refused while speech isn't set up, with its own message, and carries the speech part's checks of the passage", async t => {
+  const ids = await setup(t);
   const target = [{ id: ids.bwg }];
   const off = context(ids.store, "zh", () => [DICTOGLOSS_UNAVAILABLE]);
   assert.equal(DICTOGLOSS_UNAVAILABLE, "Text-to-speech isn't set up, so dictogloss is unavailable. Use a drill in writing.");
@@ -144,8 +144,8 @@ it("returns the rebuild and the listens used, or dontKnow, or textShown, or outc
   assert.deepEqual(processDictogloss({ status: "audio_unavailable" }), { outcome: "audio_unavailable" });
 });
 
-it("lets each judged word carry its pronunciation for the card, refuses an empty one, and leaves the drill's and the hinge reading's target as they were", t => {
-  const ids = setup(t);
+it("lets each judged word carry its pronunciation for the card, refuses an empty one, and leaves the drill's and the hinge reading's target as they were", async t => {
+  const ids = await setup(t);
   const target = [{ id: ids.bwg, pronunciation: "bówùguǎn" }, { form: "上海", meaning: "Shanghai", pronunciation: "Shànghǎi" }];
   assert.ok(problemSchema.Check(dictoglossPayload(target)), "an entry with a pronunciation");
   assert.equal(problemSchema.Check(dictoglossPayload([{ id: 1, pronunciation: 3 }])), false, "a pronunciation is text");
@@ -166,8 +166,8 @@ it("lets each judged word carry its pronunciation for the card, refuses an empty
   assert.equal(drill.Check({ form: "write_cued", target: [{ id: 1, pronunciation: "bówùguǎn" }] }), false, "the drill refuses the field");
 });
 
-it("a judged word's named form must stand in the passage, split parts in one sentence and either order; without one the word must stand there by its keys, with a hint at appears_as", t => {
-  const { store } = setup(t);
+it("a judged word's named form must stand in the passage, split parts in one sentence and either order; without one the word must stand there by its keys, with a hint at appears_as", async t => {
+  const { store } = await setup(t);
   const de = context(store, "de");
   const pose = (target: object[], text: string) => dictoglossProblems(input(dictoglossPayload(target, text, "de"), "Hör zweimal zu.", text), de);
   const essen = { form: "essen", meaning: "to eat" };
@@ -182,8 +182,8 @@ it("a judged word's named form must stand in the passage, split parts in one sen
   assert.deepEqual(dictoglossProblems(input(dictoglossPayload([{ form: "levantarse", meaning: "to get up", appears_as: "me … levanto" }], "Siempre levanto-me pronto.", "es"), "Escucha.", "Siempre levanto-me pronto."), es), [], "either order");
 });
 
-it("a dictogloss saved before appears_as, in today's shape, still validates, takes its answers and processes them as before", t => {
-  const ids = setup(t);
+it("a dictogloss saved before appears_as, in today's shape, still validates, takes its answers and processes them as before", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const target = [{ id: ids.bwg, pronunciation: "bówùguǎn" }, { id: ids.cg }, { form: "上海", meaning: "Shanghai" }];
   const payload = dictoglossPayload(target);
@@ -200,8 +200,8 @@ it("a dictogloss saved before appears_as, in today's shape, still validates, tak
 const zhPose = (words: string[] | undefined, target: object[], text = "他是中国人。") =>
   input(dictoglossPayload(target, text, "zh", words), "Listen twice.", text);
 
-it("a judged word that stands only inside a longer word is refused; split into its own word it is accepted", t => {
-  const zh = context(setup(t).store);
+it("a judged word that stands only inside a longer word is refused; split into its own word it is accepted", async t => {
+  const zh = context((await setup(t)).store);
   const china = { form: "中国", meaning: "China" };
   assert.deepEqual(dictoglossProblems(zhPose(["他", "是", "中国人", "。"], [china]), zh),
     ["中国 is judged but is not in the passage. If it stands there in another form, name that form in appears_as."]);
@@ -211,8 +211,8 @@ it("a judged word that stands only inside a longer word is refused; split into i
     ['中国 is judged as "中国", but "中国" is not in the passage. Split parts must stand in one sentence.'], "a named form is matched by whole words too");
 });
 
-it("a new Mandarin dictogloss without passage.words, or with words that do not give its text, is refused", t => {
-  const zh = context(setup(t).store);
+it("a new Mandarin dictogloss without passage.words, or with words that do not give its text, is refused", async t => {
+  const zh = context((await setup(t)).store);
   const china = { form: "中国", meaning: "China" };
   assert.deepEqual(dictoglossProblems(zhPose(undefined, [china]), zh),
     ["Chinese is written without spaces, so give passage.words: the passage split into its words and punctuation marks, in order."]);
@@ -222,8 +222,8 @@ it("a new Mandarin dictogloss without passage.words, or with words that do not g
     "the shared target checks still come first");
 });
 
-it("a German dictogloss may carry passage.words, and the list is ignored", t => {
-  const de = context(setup(t).store, "de");
+it("a German dictogloss may carry passage.words, and the list is ignored", async t => {
+  const de = context((await setup(t)).store, "de");
   const text = "Ich esse jetzt.";
   const pose = (words: string[]) => dictoglossProblems(input(dictoglossPayload([{ form: "essen", meaning: "to eat", appears_as: "esse" }], text, "de", words), "Hör zu.", text), de);
   assert.deepEqual(pose(["Ich", "esse", "jetzt", "."]), []);
@@ -231,8 +231,8 @@ it("a German dictogloss may carry passage.words, and the list is ignored", t => 
   assert.ok(problemSchema.Check(dictoglossPayload([{ id: 1 }], text, "de", ["Ich", "esse", "jetzt", "."])), "the schema takes it");
 });
 
-it("a paired phrase in a Mandarin passage with words holds when its parts stand in order", t => {
-  const zh = context(setup(t).store);
+it("a paired phrase in a Mandarin passage with words holds when its parts stand in order", async t => {
+  const zh = context((await setup(t)).store);
   const text = "他一到家就睡。", words = ["他", "一", "到", "家", "就", "睡", "。"];
   assert.deepEqual(dictoglossProblems(input(dictoglossPayload([{ form: "一…就", meaning: "as soon as" }], text, "zh", words), "Listen.", text), zh), []);
 });

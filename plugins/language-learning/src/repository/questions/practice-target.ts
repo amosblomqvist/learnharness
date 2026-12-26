@@ -2,7 +2,7 @@
  * word by its form; a word the learner brings that isn't saved also carries a short meaning, and the app saves it when
  * the turn that posed the question settles. A pattern is tested on its closest fixed word, so a target holds words and
  * fixed phrases only. */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { entryProblems, validateDeclared } from "./declare.ts";
 import { formKey, hasContent } from "../words/normalize.ts";
 import { NEW_DESCRIPTION, fitsOf } from "../words/word-identity.ts";

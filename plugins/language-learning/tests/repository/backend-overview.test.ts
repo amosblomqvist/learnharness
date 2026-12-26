@@ -1,29 +1,29 @@
 // Overview, item-detail, ladder and the two-types rule.
 import assert from "node:assert/strict";
-import { StatementSync } from "node:sqlite";
 import { it } from "node:test";
 import { ALL, filterCounts, initialState, visibleWords } from "../../src/repository/page/words-model.ts";
 import { tileTags } from "../../src/repository/page/words-view.ts";
 import { TAGS } from "../../src/repository/page/words-text.ts";
-import { HINGE_TAP_QUOTE } from "../../src/repository/db/schema.ts";
+import { HINGE_TAP_QUOTE } from "../../src/repository/store/records.ts";
 import { LESSON, closedChat, ev, flush, harness } from "./backend-harness.ts";
+import { addMeaning, setDue, datedFrom } from "./helpers.ts";
 
 it("shows each item's due date and a due-today count in the overview", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T17:00:00Z") });
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const empty = await call("overview", {});
   assert.equal(empty.dueToday, 0);
   assert.deepEqual(empty.items, []);
-  h.db().saveBatch("c1", "a1", [
+  await h.db().saveBatch("c1", "a1", [
     { ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" },
     { ref: "b", language: "es", kind: "word", form: "perro", form_key: "perro", meaning: "dog" },
   ], [
     { modality: "wrote", task: "free_recall", help: "none", outcome: "wrong", claim: null, used_form: "caza", quote: "caza", fix: "casa", chat_id: "c1", message_id: "u1", occurred_at: "2026-11-18T16:00:00.000Z", item_ref: "a" },
     { modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: "perro", quote: "perro", fix: null, chat_id: "c1", message_id: "u2", occurred_at: "2026-11-18T16:00:00.000Z", item_ref: "b" },
   ]);
-  h.db().db.prepare("UPDATE item_schedule SET due = '2026-11-20T09:00:00.000Z' WHERE item_id = (SELECT id FROM symbol_item WHERE form = 'perro')").run();
+  setDue(h.db(), "2026-11-20T09:00:00.000Z", h.db().itemSummaries(null).find(i => i.form === "perro")!.id);
   const data = await call("overview", {});
   const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
   assert.equal(byForm.casa.due, "2026-11-18T16:01:00.000Z");
@@ -40,14 +40,14 @@ it("shows each item's due date and a due-today count in the overview", async t =
 
 it("lists a word the learner only said they do not know with said_unknown, and leaves it out of the due-today count, as due_items does", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T17:00:00Z") });
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const claim = (form: string, kind: string, message: string) => h.db().saveBatch("c1", message, [{ ref: "x", language: "es", kind: "word", form, form_key: form, meaning: form }],
     [{ modality: null, task: null, help: null, outcome: null, claim: kind, used_form: null, quote: "no sé", fix: null, chat_id: "c1", message_id: message, occurred_at: "2026-11-18T16:00:00.000Z", item_ref: "x" }]);
-  claim("cuenta", "dont_know", "u1");
-  claim("hola", "knows", "u2");
-  h.db().db.prepare("UPDATE item_schedule SET due = '2026-11-18T16:01:00.000Z' WHERE item_id = (SELECT id FROM symbol_item WHERE form = 'hola')").run();
+  await claim("cuenta", "dont_know", "u1");
+  await claim("hola", "knows", "u2");
+  setDue(h.db(), "2026-11-18T16:01:00.000Z", h.db().itemSummaries(null).find(i => i.form === "hola")!.id);
   const data = await call("overview", {});
   const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
   assert.equal(byForm.cuenta.said_unknown, true);
@@ -59,14 +59,14 @@ it("lists a word the learner only said they do not know with said_unknown, and l
 
 it("a word saved only by a hinge tap is not 'said don't know': no tag, not due, not counted due today, and it waits for an answer; a lesson's 'asked the meaning' still is", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T17:00:00Z") });
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const claim = (form: string, quote: string, message: string) => h.db().saveBatch("c1", message, [{ ref: "x", language: "es", kind: "word", form, form_key: form, meaning: form }],
     [{ modality: null, task: null, help: null, outcome: null, claim: "asked_meaning", used_form: null, quote, fix: null, chat_id: "c1", message_id: message, occurred_at: "2026-11-18T16:00:00.000Z", item_ref: "x" }]);
-  claim("amigo", HINGE_TAP_QUOTE, "u1");
-  claim("perro", "qué es perro", "u2");
-  h.db().db.prepare("UPDATE item_schedule SET due = '2026-11-18T16:01:00.000Z'").run();
+  await claim("amigo", HINGE_TAP_QUOTE, "u1");
+  await claim("perro", "qué es perro", "u2");
+  setDue(h.db(), "2026-11-18T16:01:00.000Z");
   const data = await call("overview", {});
   const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
   assert.deepEqual([byForm.amigo.said_unknown, byForm.amigo.waits_for_answer, byForm.amigo.dueNow], [false, true, false], "a tap says nothing about knowing it, and it is not due");
@@ -84,7 +84,7 @@ it("a word saved only by a hinge tap is not 'said don't know': no tag, not due, 
 it("overview gives each word its two ladder bars with open-miss marks, spellings, pronunciations and their state, a due-now flag by the practice tutor's rule, and the page counts", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T17:00:00Z") });
   const zh = "language-learning:zh-lesson";
-  const h = harness(t, [
+  const h = await harness(t, [
     { id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON },
     { id: "c2", updatedAt: "2026-11-18T13:00:00Z", messages: closedChat, kind: zh },
     { id: "other", updatedAt: "2026-11-18T16:00:00Z", messages: closedChat, kind: "teach" },
@@ -93,7 +93,7 @@ it("overview gives each word its two ladder bars with open-miss marks, spellings
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const db = h.db();
   const word = (ref: string, form: string, language = "es") => ({ ref, language, kind: "word" as const, form, form_key: form, meaning: `${form} meaning` });
-  db.saveBatch("c1", "b1", [word("casa", "casa"), word("perro", "perro"), word("cuenta", "cuenta"), word("hola", "hola"), { ...word("xing", "行", "zh"), kind: "expression" as const }], [
+  await db.saveBatch("c1", "b1", [word("casa", "casa"), word("perro", "perro"), word("cuenta", "cuenta"), word("hola", "hola"), { ...word("xing", "行", "zh"), kind: "expression" as const }], [
     { ...ev("u1", { question_form: "read_pick", modality: "read", task: "options", used_form: "casa" }), item_ref: "casa" },
     { ...ev("u2", { used_form: "Casas", quote: "Casas" }), item_ref: "casa" },
     { ...ev("u1"), item_ref: "perro" },
@@ -103,11 +103,11 @@ it("overview gives each word its two ladder bars with open-miss marks, spellings
     { ...ev("u1", { question_form: null, chat_id: "c2" }), item_ref: "xing" },
   ]);
   const ids = Object.fromEntries(db.itemSummaries(null).map(i => [i.form, i.id]));
-  db.db.prepare("UPDATE item_schedule SET due = '2026-11-18T16:00:00.000Z'").run();
-  db.db.prepare("UPDATE item_schedule SET due = '2026-11-18T20:00:00.000Z' WHERE item_id = ?").run(ids.casa!);
-  db.replacePronunciations(ids["行"]!, [{ pronunciation: "xíng", notation: "pinyin", meaning: "行 meaning" }], "2026-11-18T11:00:00.000Z");
-  db.replacePronunciations(ids.perro!, [{ pronunciation: "ˈpero", notation: "IPA", meaning: "perro meaning" }], "2026-11-18T11:00:00.000Z");
-  db.appendMeaning(ids.perro!, "a hound");
+  setDue(db, "2026-11-18T16:00:00.000Z");
+  setDue(db, "2026-11-18T20:00:00.000Z", ids.casa!);
+  await db.replacePronunciations(ids["行"]!, [{ pronunciation: "xíng", notation: "pinyin", meaning: "行 meaning" }], "2026-11-18T11:00:00.000Z");
+  await db.replacePronunciations(ids.perro!, [{ pronunciation: "ˈpero", notation: "IPA", meaning: "perro meaning" }], "2026-11-18T11:00:00.000Z");
+  await addMeaning(db, ids.perro!, "a hound");
 
   const data = await call("overview", {});
   const byForm = Object.fromEntries(data.items.map((i: any) => [i.form, i]));
@@ -136,20 +136,20 @@ it("overview gives each word its two ladder bars with open-miss marks, spellings
 it("item-detail gives the ladder view, the unprompted count, dated claims, pronunciations, each quote's session title and date, and whether an extractor model is pinned", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T17:00:00Z") });
   let pinned = true;
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"],
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"],
     catalog: async () => ({ rolePins: { extractor: pinned ? { model: { provider: "fake", id: "m" } } : null, auditor: null } }) });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const db = h.db();
-  db.saveBatch("c1", "b1", [{ ref: "casa", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [
+  await db.saveBatch("c1", "b1", [{ ref: "casa", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [
     { ...ev("u1", { occurred_at: "2026-11-17T10:00:00.000Z" }), item_ref: "casa" },
     { ...ev("u2", { outcome: "wrong", fix: "casa", occurred_at: "2026-11-18T10:00:00.000Z" }), item_ref: "casa" },
     { ...ev("u3", { task: "unprompted", question_form: null, occurred_at: "2026-11-18T11:00:00.000Z" }), item_ref: "casa" },
     { ...ev("u4", { modality: null, task: null, help: null, outcome: null, claim: "knows", used_form: null, question_form: null, quote: "ya sé casa", chat_id: "gone", occurred_at: "2026-11-18T12:00:00.000Z" }), item_ref: "casa" },
   ]);
   const [casa] = db.itemSummaries("es");
-  db.replacePronunciations(casa!.id, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "house" }], "2026-11-18T13:00:00.000Z");
-  db.db.prepare("UPDATE item_schedule SET due = '2026-11-18T16:00:00.000Z', state = 1").run();
+  await db.replacePronunciations(casa!.id, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "house" }], "2026-11-18T13:00:00.000Z");
+  setDue(db, "2026-11-18T16:00:00.000Z");
   const detail = await call("item-detail", { itemId: casa!.id });
   assert.equal(detail.ladder.written.openMiss, true);
   assert.equal(detail.ladder.written.steps.find((s: any) => s.form === "write_cued").openMiss.at, "2026-11-18T10:00:00.000Z");
@@ -169,11 +169,11 @@ it("item-detail gives the ladder view, the unprompted count, dated claims, pronu
 });
 
 it("item-detail places each answer on its ladder step by the ladder's own rule, for the word page's mistakes and quotes", async t => {
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const db = h.db();
-  db.saveBatch("c1", "b1", [{ ref: "casa", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [
+  await db.saveBatch("c1", "b1", [{ ref: "casa", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [
     { ...ev("u1"), item_ref: "casa" },
     { ...ev("u2", { question_form: "hear_pick", modality: "heard", task: "options" }), item_ref: "casa" },
     { ...ev("u3", { question_form: "recall", modality: "read" }), item_ref: "casa" },
@@ -191,13 +191,13 @@ it("item-detail places each answer on its ladder step by the ladder's own rule, 
 });
 
 it("a later pass at a harder step clears the open miss: the tile loses its red mark, the word leaves Missed, not fixed, and the mistake reads fixed since", async t => {
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   const db = h.db();
   const word = (form: string) => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
   const day = (d: number) => `2026-11-${d}T10:00:00.000Z`;
-  db.saveBatch("c1", "b1", [word("casa"), word("perro"), word("gato")], [
+  await db.saveBatch("c1", "b1", [word("casa"), word("perro"), word("gato")], [
     // casa: missed "type it from a cue", later passed "type it in a sentence".
     { ...ev("u1", { occurred_at: day(10) }), item_ref: "casa" },
     { ...ev("u2", { outcome: "wrong", fix: "casa", occurred_at: day(11) }), item_ref: "casa" },
@@ -228,8 +228,8 @@ it("a later pass at a harder step clears the open miss: the tile loses its red m
   assert.equal(perro.observations.find((o: any) => o.message_id === "u2").fixed, false);
 });
 
-it("overview stays quick for 3,000 words of one language and reads them in a bounded number of queries, not one per word (risk table)", async t => {
-  const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
+it("overview stays quick for 3,000 words of one language", async t => {
+  const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await flush();
   const db = h.db();
   const WORDS = 3_000;
@@ -238,48 +238,41 @@ it("overview stays quick for 3,000 words of one language and reads them in a bou
     { question_form: "read_pick", modality: "read", task: "options" }, {}, { outcome: "wrong", fix: "x" },
     { question_form: "write_free", task: "free_recall" }, { question_form: "hear_pick", modality: "heard", task: "options" },
   ];
-  db.saveBatch("c1", "b1", forms.map(form => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: `${form} meaning` })),
+  await db.saveBatch("c1", "b1", forms.map(form => ({ ref: form, language: "es", kind: "word" as const, form, form_key: form, meaning: `${form} meaning` })),
     forms.flatMap((form, i) => answers.slice(0, 1 + (i % answers.length)).map((extra, n) =>
       ({ ...ev(`u${n}`, { used_form: form, quote: form, occurred_at: `2026-11-${10 + n}T10:00:00.000Z`, ...extra }), item_ref: form }))));
   const ids = db.itemSummaries("es").map(i => i.id);
-  for (const id of ids.filter((_, i) => i % 3 === 0)) db.replacePronunciations(id, [{ pronunciation: "paˈlaβɾa", notation: "IPA", meaning: "word" }], "2026-11-18T11:00:00.000Z");
+  for (const id of ids.filter((_, i) => i % 3 === 0)) await db.replacePronunciations(id, [{ pronunciation: "paˈlaβɾa", notation: "IPA", meaning: "word" }], "2026-11-18T11:00:00.000Z");
 
-  let queries = 0;
-  const proto = StatementSync.prototype as unknown as Record<"all" | "get" | "run" | "iterate", (...args: unknown[]) => unknown>;
-  const originals = (["all", "get", "run", "iterate"] as const).map(name => [name, proto[name]] as const);
-  for (const [name, original] of originals) proto[name] = function (this: unknown, ...args: unknown[]) { queries++; return original.apply(this, args); };
   const started = performance.now();
-  let data: any;
-  try { data = await h.handlers.get("overview")!({ language: "es" }); }
-  finally { for (const [name, original] of originals) proto[name] = original; }
+  const data = await h.handlers.get("overview")!({ language: "es" }) as any;
   const elapsed = performance.now() - started;
 
   assert.equal(data.items.length, WORDS);
   assert.equal(data.items.filter((i: any) => i.pronunciations.length).length, WORDS / 3);
   assert.ok(data.items.some((i: any) => i.bars.written.openMiss) && data.items.some((i: any) => i.bars.heard.steps[0].state === "passed"), "the answers are read");
-  assert.ok(queries <= 20, `a bounded number of queries, not one per word: ${queries}`);
   assert.ok(elapsed < 5_000, `overview took ${Math.round(elapsed)} ms for ${WORDS} words`);
 });
 
-it("the first start with the two-types rule on writes two_types_since once; a database that already has it keeps it", async t => {
+it("a new repository counts answers toward reliable from its first start, and a later start keeps that time", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: new Date(2026, 10, 30, 10).getTime() });
-  const fresh = harness(t, [], { languages: ["zh"] });
+  const h = await harness(t, [], { languages: ["zh"] });
   await flush();
-  assert.equal(fresh.db().twoTypesSince(), new Date(2026, 10, 30, 10).toISOString(), "a new database: the first start's time");
-  const reopened = harness(t, [], { languages: ["zh"], seed: store => store.setMeta("two_types_since", "2026-11-20T09:00:00.000Z") });
+  t.mock.timers.setTime(new Date(2026, 11, 3, 10).getTime());
+  await h.restart();
   await flush();
-  assert.equal(reopened.db().twoTypesSince(), "2026-11-20T09:00:00.000Z", "a database re-opened later keeps the time it was first written");
+  assert.equal(h.db().reliableSince(), new Date(2026, 10, 30, 10).toISOString());
 });
 
 it("on the Words page an ability reliable on one question type when the rule turned on stays reliable; after its next miss it needs another kind of question", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: new Date(2026, 10, 30, 10).getTime() });
   let wan = 0;
-  const h = harness(t, [], { languages: ["zh"], seed: store => {
-    store.setMeta("reliable_since", "2026-11-01T00:00:00.000Z");
+  const h = await harness(t, [], { languages: ["zh"], seed: async store => {
     const drill = (message_id: string, occurred_at: string, outcome = "right") => ({ ...ev(message_id, { occurred_at, outcome, question_type: "drill", used_form: "碗", quote: "碗" }), item_ref: "w" });
-    wan = store.saveBatch("c1", "b1", [{ ref: "w", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" }],
-      [drill("d1", "2026-11-10T10:00:00.000Z"), drill("d2", "2026-11-11T10:00:00.000Z"), drill("d3", "2026-11-12T10:00:00.000Z")] as never).itemIds[0]!;
+    wan = (await store.saveBatch("c1", "b1", [{ ref: "w", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" }],
+      [drill("d1", "2026-11-10T10:00:00.000Z"), drill("d2", "2026-11-11T10:00:00.000Z"), drill("d3", "2026-11-12T10:00:00.000Z")] as never)).itemIds[0]!;
   } });
+  datedFrom(h.db(), "2026-11-01T00:00:00.000Z", new Date(2026, 10, 30, 10).toISOString());
   await flush();
   const states = async () => (await h.handlers.get("item-detail")!({ itemId: wan }) as any).ladder.written.steps.map((s: any) => s.state);
   assert.deepEqual(await states(), ["reliable", "reliable", "not_tested", "not_tested"]);
@@ -288,7 +281,7 @@ it("on the Words page an ability reliable on one question type when the rule tur
   t.mock.timers.setTime(new Date(2026, 11, 3, 10).getTime());
   const db = h.db();
   const drill = (message_id: string, occurred_at: string, outcome = "right") => ({ ...ev(message_id, { occurred_at, outcome, question_type: "drill", used_form: "碗", quote: "碗" }), item_id: wan });
-  db.saveBatch("c1", "b2", [], [drill("d4", "2026-12-01T10:00:00.000Z", "wrong"), drill("d5", "2026-12-01T11:00:00.000Z"), drill("d6", "2026-12-02T10:00:00.000Z"), drill("d7", "2026-12-02T11:00:00.000Z")] as never);
+  await db.saveBatch("c1", "b2", [], [drill("d4", "2026-12-01T10:00:00.000Z", "wrong"), drill("d5", "2026-12-01T11:00:00.000Z"), drill("d6", "2026-12-02T10:00:00.000Z"), drill("d7", "2026-12-02T11:00:00.000Z")] as never);
   assert.deepEqual(await states(), ["reliable", "passed", "not_tested", "not_tested"]);
   const cued = (await h.handlers.get("item-detail")!({ itemId: wan }) as any).ladder.written.steps[1];
   assert.deepEqual([cued.wasReliable, cued.counted], [true, { answers: 3, days: 2, types: ["drill"] }]);

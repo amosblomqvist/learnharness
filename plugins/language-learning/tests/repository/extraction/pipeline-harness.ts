@@ -5,7 +5,7 @@ import { validateExtract, type ExtractInput } from "../../../src/repository/extr
 import { validateResolve, type ResolveInput } from "../../../src/repository/extraction/workers/resolve.ts";
 import { validateAssess, type AssessInput } from "../../../src/repository/extraction/workers/assess.ts";
 import { levelBounds, wordStates } from "../../../src/repository/ladder/abilities.ts";
-import type { Store } from "../../../src/repository/db/store.ts";
+import type { Store } from "../../../src/repository/store/store.ts";
 import { tempStore } from "../helpers.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
 
@@ -19,10 +19,10 @@ export type Script = (definitionId: string, input: any) => unknown;
 export const LESSON = "language-learning:es-lesson";
 export const PRACTICE = "language-learning:es-practice";
 
-export function harness(messages: unknown[], script: Script, opts: { catalog?: () => Promise<ModelCatalogResponse>; languages?: string[] } = {}) {
-  const temp = tempStore();
+export async function harness(messages: unknown[], script: Script, opts: { catalog?: () => Promise<ModelCatalogResponse>; languages?: string[] } = {}) {
+  const temp = await tempStore();
   // A language off the list is not extracted, so the test languages are listed.
-  temp.store.saveSettings({ ...temp.store.settings(), languages: opts.languages ?? ["es", "fr", "zh"] });
+  await temp.store.saveSettings({ ...temp.store.settings(), languages: opts.languages ?? ["es", "fr", "zh"] });
   const record = { id: "chat1", title: "Spanish", createdAt: "2026-11-15T00:00:00Z", updatedAt: "", kind: LESSON, messages } as unknown as ChatRecord;
   const calls: { definitionId: string; input: any; requestId: string; prompt: string; model?: unknown }[] = [];
   const outcomes = new Map<string, PluginTaskOutcome>();
@@ -82,8 +82,8 @@ export const dontKnow = (ids: string[]) => ({ items: [{ kind: "word", form: "把
   observations: ids.map(id => ({ message_id: id, claim: "dont_know", quote: "不知道" })) }] });
 
 /** A typed task posed on `target`, answered with `text` (message r1), in a chat of `language`. */
-export function phraseChat(language: string, target: unknown, text: string, rows: object[]) {
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: rows } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }),
+export async function phraseChat(language: string, target: unknown, text: string, rows: object[]) {
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: rows } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }),
     { languages: ["ko", "zh", "es"] });
   h.record.kind = `language-learning:${language}-lesson` as never;
   h.record.messages = [
@@ -100,17 +100,17 @@ export const phraseRow = (kind: string, form: string, meaning: string, used_form
   ({ kind, form, meaning, basis: "tested", observations: [{ message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome, used_form, quote, ...(outcome === "right" ? {} : { fix: form }) }] });
 
 /** ar: ذهب "went" [1] and, unless `one`, ذهب "gold" [2], each with an answer from another chat. */
-export function dhahab(store: Store, one = false): number[] {
+export async function dhahab(store: Store, one = false): Promise<number[]> {
   const word = (ref: string, meaning: string) => ({ ref, language: "ar", kind: "word" as const, form: "ذهب", form_key: "ذهب", meaning });
   const old = (ref: string, id: string) => ({ ...freeRecall(id, "ذهب"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: ref }) as never;
-  return store.saveBatch("old", "x1", one ? [word("went", "went")] : [word("went", "went"), word("gold", "gold")], one ? [old("went", "x1")] : [old("went", "x1"), old("gold", "x2")]).itemIds;
+  return (await store.saveBatch("old", "x1", one ? [word("went", "went")] : [word("went", "went"), word("gold", "gold")], one ? [old("went", "x1")] : [old("went", "x1"), old("gold", "x2")])).itemIds;
 }
 
 /** A lesson chat whose one user message u1 the extractor reads as `items`; the resolver answers with `resolve`, or by
  * resolveSame. `saved` is saved first, as `[form, meaning]` words of `language`. */
 export async function backgroundCheck(t: { after(fn: () => void): void }, language: string, saved: [string, string][], items: object[], resolve?: (input: ResolveInput) => unknown) {
   const text = (items as { observations: { quote: string }[] }[]).flatMap(item => item.observations.map(o => o.quote)).join(" ");
-  const h = harness([user("u1", text), teacher("a1", "Bien.")], (def, given) => {
+  const h = await harness([user("u1", text), teacher("a1", "Bien.")], (def, given) => {
     if (def === "extract-v1") return { items };
     if (def === "resolve-v1") return resolve ? resolve(given) : resolveSame(given);
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };

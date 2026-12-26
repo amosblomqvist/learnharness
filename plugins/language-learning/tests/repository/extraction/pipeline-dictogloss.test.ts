@@ -8,7 +8,7 @@ import { harness, resolveSame, freeRecall } from "./pipeline-harness.ts";
 
 it("saves a dictogloss rebuild word by word at hear_type with the type dictogloss: a judged word the extractor gives nothing for is a miss the code saves, one said another way saves nothing, a right on a word that is not in the rebuild is saved wrong unless it was typed in pinyin, and a word declared by a known spelling and written by its saved form stays right", async t => {
   const right = (message_id: string, used_form: string, quote = used_form, modality = "wrote") => ({ message_id, modality, task: "cued_recall", help: "none", outcome: "right", used_form, quote });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return {
       items: [
@@ -25,7 +25,7 @@ it("saves a dictogloss rebuild word by word at hear_type with the type dictoglos
   t.after(h.dispose);
   const forms = ["博物馆", "参观", "香菜"];
   const saved = (form: string) => ({ ref: form, language: "zh", kind: "word" as const, form, form_key: form, meaning: form });
-  h.store.saveBatch("old", "x1", forms.map(saved), [
+  await h.store.saveBatch("old", "x1", forms.map(saved), [
     ...forms.map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form })),
     { ...freeRecall("x9", "博物館"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "博物馆" },
   ] as never);
@@ -62,7 +62,7 @@ it("saves a dictogloss rebuild word by word at hear_type with the type dictoglos
 
 it("runs the dictogloss presence check whatever modality the extractor gives, and exempts only a word typed in Latin letters that the rebuild of a language not written in them holds, saved as heard; in a script written with spaces it trusts a quoted used form that stands in the rebuild as whole words, so \"Haus\" for Museum is saved right, and still catches one that is only part of a word, such as \"Hau\"", async t => {
   const right = (message_id: string, used_form: string, modality: string, quote = used_form) => ({ message_id, modality, task: "cued_recall", help: "none", outcome: "right", used_form, quote });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return given.language === "de"
       ? { items: [{ kind: "word", form: "Museum", meaning: "museum", basis: "tested", observations: [right("d1", "Haus", "heard", "Wir besuchten das Haus."), right("d2", "Hau", "heard", "Wir besuchten das Haus.")] }] }
@@ -71,7 +71,7 @@ it("runs the dictogloss presence check whatever modality the extractor gives, an
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["zh", "de"] });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [
+  await h.store.saveBatch("old", "x1", [
     { ref: "c", language: "zh", kind: "word", form: "香菜", form_key: "香菜", meaning: "cilantro" },
     { ref: "m", language: "de", kind: "word", form: "Museum", form_key: "museum", meaning: "museum" },
   ], [
@@ -111,7 +111,7 @@ it("runs the dictogloss presence check whatever modality the extractor gives, an
 });
 
 it("in German a right on einkaufen whose quoted used form is split, \"kaufe … ein\" in \"Ich kaufe im Markt ein.\", is saved right, its parts checked as whole words of the rebuild, while \"kaufe … ei\" is saved wrong", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [{ kind: "word", form: "einkaufen", meaning: "to shop", basis: "tested", observations: [
       { message_id: "d1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "kaufe … ein", quote: "Ich kaufe im Markt ein." },
@@ -119,7 +119,7 @@ it("in German a right on einkaufen whose quoted used form is split, \"kaufe … 
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["de"] });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [{ ref: "e", language: "de", kind: "word", form: "einkaufen", form_key: "einkaufen", meaning: "to shop" }],
+  await h.store.saveBatch("old", "x1", [{ ref: "e", language: "de", kind: "word", form: "einkaufen", form_key: "einkaufen", meaning: "to shop" }],
     [{ ...freeRecall("x1", "einkaufen"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "e" }] as never);
   const shop = h.store.itemByKey("de", "einkaufen")!.id;
   h.record.kind = "language-learning:de-practice" as never;
@@ -136,13 +136,13 @@ it("in German a right on einkaufen whose quoted used form is split, \"kaufe … 
 
 it("in a script written without spaces, another judged word's named form does not make a row right: the rebuild check reads only the row's own named form (猫 as ねこ, a right on 犬 from ねこ is saved wrong)", async t => {
   let dog = 0;
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ id: given.candidateIds.find((id: number) => id === dog), basis: "tested",
       observations: [{ message_id: "j1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "ねこ", quote: "ねこがいます。" }] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["ja"] });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", ["猫", "犬"].map(form => ({ ref: form, language: "ja", kind: "word" as const, form, form_key: form, meaning: form })),
+  await h.store.saveBatch("old", "x1", ["猫", "犬"].map(form => ({ ref: form, language: "ja", kind: "word" as const, form, form_key: form, meaning: form })),
     ["猫", "犬"].map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form }) as never));
   const cat = h.store.itemByKey("ja", "猫")!.id;
   dog = h.store.itemByKey("ja", "犬")!.id;
@@ -155,14 +155,14 @@ it("in a script written without spaces, another judged word's named form does no
 });
 
 it("keeps a right dictogloss answer whose judged word the rebuild holds with a space typed inside it, in a language written without spaces", async t => {
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") return { items: [{ kind: "word", form: "羊肉面", meaning: "lamb noodles", basis: "tested",
       observations: [{ message_id: "g1", modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form: "羊肉 面", quote: "羊肉 面" }] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["zh"] });
   t.after(h.dispose);
-  h.store.saveBatch("old", "x1", [{ ref: "y", language: "zh", kind: "word", form: "羊肉面", form_key: "羊肉面", meaning: "lamb noodles" }],
+  await h.store.saveBatch("old", "x1", [{ ref: "y", language: "zh", kind: "word", form: "羊肉面", form_key: "羊肉面", meaning: "lamb noodles" }],
     [{ ...freeRecall("x1", "羊肉面"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "y" }] as never);
   const lamb = h.store.itemByKey("zh", "羊肉面")!.id;
   h.record.kind = "language-learning:zh-practice" as never;
@@ -175,7 +175,7 @@ it("keeps a right dictogloss answer whose judged word the rebuild holds with a s
 
 it("keeps a right dictogloss answer when the rebuild holds the word, a spelling the extractor marks in the batch, the passage's named form, or, in a script written with spaces, the form the extractor quoted, and saves it wrong otherwise", async t => {
   const right = (message_id: string, used_form: string, quote: string, extra: object = {}) => ({ message_id, modality: "wrote", task: "cued_recall", help: "none", outcome: "right", used_form, quote, ...extra });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "resolve-v1") return resolveSame(given);
     if (def === "extract-v1") {
       const items: Record<string, object[]> = {
@@ -192,7 +192,7 @@ it("keeps a right dictogloss answer when the rebuild holds the word, a spelling 
   }, { languages: ["de", "it", "ko", "ja", "pt"] });
   t.after(h.dispose);
   const words = [["de", "essen"], ["it", "l'amico"], ["ko", "물"], ["ja", "猫"], ["pt", "a casa"], ["pt", "a mesa"]] as const;
-  h.store.saveBatch("old", "x1", words.map(([language, form]) => ({ ref: form, language, kind: "word" as const, form, form_key: formKey(form, language), meaning: form })),
+  await h.store.saveBatch("old", "x1", words.map(([language, form]) => ({ ref: form, language, kind: "word" as const, form, form_key: formKey(form, language), meaning: form })),
     words.map(([, form], i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: form })) as never);
   const id = (language: string, form: string) => h.store.itemByKey(language, formKey(form, language))!.id;
   const outcome = (itemId: number, message: string) => { const o = h.store.allObservations(itemId).find(x => x.message_id === message); return o ? [o.outcome, o.quote] : null; };

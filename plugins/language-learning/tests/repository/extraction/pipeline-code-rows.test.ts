@@ -8,9 +8,9 @@ import { PRACTICE, harness, freeRecall, dhahab, backgroundCheck, tested, answerN
 
 it("a code row on a bare form that fits two words writes nothing, one marked new goes on the newest fit, and one marked new beside a single saved word writes nothing and saves no word", async t => {
   withFakeType(t);
-  const h = harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
   t.after(h.dispose);
-  const [went, gold] = dhahab(h.store);
+  const [went, gold] = await dhahab(h.store);
   h.record.kind = "language-learning:ar-practice" as never;
   h.record.messages = [
     ...fakePose(1, { target: [{ id: went! }], questions: ["Where?"] }),
@@ -26,9 +26,9 @@ it("a code row on a bare form that fits two words writes nothing, one marked new
   assert.deepEqual(rows(gold!), [["s3", FAKE_MISS_QUOTE]], "the row marked new goes on the newest fit");
   assert.equal(h.store.itemsIn("ar").length, 2, "no word is created");
 
-  const one = harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
+  const one = await harness([], (def, given) => (def === "extract-v1" ? { items: [] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }), { languages: ["ar"] });
   t.after(one.dispose);
-  const [only] = dhahab(one.store, true);
+  const [only] = await dhahab(one.store, true);
   one.record.kind = "language-learning:ar-practice" as never;
   one.record.messages = [
     ...fakePose(1, { target: [{ id: only! }], questions: ["Where?"] }),
@@ -47,14 +47,14 @@ it("a code row on a bare form that fits two words writes nothing, one marked new
 async function wentFromAnswer(t: { after(fn: () => void): void }, target: object[], missed: object[] = [], byId = false) {
   withFakeType(t);
   const observations = [freeRecall("s1", "ذهب")];
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [byId ? { id: 1, basis: "tested", observations } : { kind: "word", form: "ذهب", meaning: "went", basis: "tested", observations }] };
     if (def === "resolve-v1") return { decisions: (given as ResolveInput).items.map(i => ({ index: i.index, match: 1 })) };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["ar"] });
   t.after(h.dispose);
-  const [went, gold] = dhahab(h.store);
-  const [book] = h.store.saveBatch("old", "x3", [{ ref: "w", language: "ar", kind: "word", form: "كتاب", form_key: "كتاب", meaning: "book" }], []).itemIds;
+  const [went, gold] = await dhahab(h.store);
+  const [book] = (await h.store.saveBatch("old", "x3", [{ ref: "w", language: "ar", kind: "word", form: "كتاب", form_key: "كتاب", meaning: "book" }], [])).itemIds;
   h.record.kind = "language-learning:ar-practice" as never;
   h.record.messages = [
     ...fakePose(1, { target: target.map(entry => ("book" in entry ? { id: book! } : entry)) as never, questions: ["Which?", "And?"] }),
@@ -84,13 +84,13 @@ it("a code row on ذهب \"gold\" marked new is written when the extractor recor
 
 it("a code row on a form that fits no saved word goes on the batch's new word with the same letters, optional marks aside, and saves no second word", async t => {
   withFakeType(t);
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: [{ kind: "word", form: "ذهب", meaning: "went", basis: "tested", observations: [freeRecall("s1", "ذهب")] }] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   }, { languages: ["ar"] });
   t.after(h.dispose);
-  const [book] = h.store.saveBatch("old", "x0", [{ ref: "w", language: "ar", kind: "word", form: "كتاب", form_key: "كتاب", meaning: "book" }],
-    [{ ...freeRecall("x0", "كتاب"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never]).itemIds;
+  const [book] = (await h.store.saveBatch("old", "x0", [{ ref: "w", language: "ar", kind: "word", form: "كتاب", form_key: "كتاب", meaning: "book" }],
+    [{ ...freeRecall("x0", "كتاب"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never])).itemIds;
   h.record.kind = "language-learning:ar-practice" as never;
   h.record.messages = [
     ...fakePose(1, { target: [{ id: book! }], questions: ["Which?", "And?"] }),
@@ -111,15 +111,15 @@ it("a code row on a form that fits no saved word goes on the batch's new word wi
 async function cafeCodeRow(t: { after(fn: () => void): void }, others: string[], matches: (number | "new")[], twice = false) {
   withFakeType(t);
   const entry = (id: string) => ({ kind: "word", form: "cafe", meaning: "coffee", basis: "tested", observations: [freeRecall(id, "cafe")] });
-  const h = harness([], (def, given) => {
+  const h = await harness([], (def, given) => {
     if (def === "extract-v1") return { items: twice ? [entry("s1"), entry("s3")] : [entry("s1")] };
     if (def === "resolve-v1") return { decisions: (given as ResolveInput).items.map((i, n) => ({ index: i.index, match: matches[n]! })) };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  for (const [i, form] of ["café", ...others].entries()) h.store.saveBatch("old", `x${i}`, [{ ref: "w", language: "es", kind: "word", form, form_key: form, meaning: "coffee" }],
+  for (const [i, form] of ["café", ...others].entries()) await h.store.saveBatch("old", `x${i}`, [{ ref: "w", language: "es", kind: "word", form, form_key: form, meaning: "coffee" }],
     [{ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "w" } as never]);
-  const [casa] = h.store.saveBatch("old", "xc", [{ ref: "w", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], []).itemIds;
+  const [casa] = (await h.store.saveBatch("old", "xc", [{ ref: "w", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }], [])).itemIds;
   h.record.kind = PRACTICE as never;
   h.record.messages = [
     ...fakePose(1, { target: [{ id: casa! }], questions: ["Which?", "And?"] }),

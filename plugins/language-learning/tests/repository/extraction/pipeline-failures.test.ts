@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ModelCatalogResponse } from "learnharness-plugin-api";
 import { type ErrorCode, pin, catalog, harness, resolveSame, user, teacher, freeRecall, dontKnow } from "./pipeline-harness.ts";
+import { markForReview } from "../helpers.ts";
 
 // The count is kept by the batch's first message, so it is read with batchStrikes.
 it("counts rejected answers by the batch's first message, rejects the batch twice and skips it on the third failure", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => { throw new Error("boom"); });
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => { throw new Error("boom"); });
   t.after(h.dispose);
   await assert.rejects(h.deliver(), /boom/);
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 1, crashes: 0 });
@@ -22,7 +23,7 @@ it("counts rejected answers by the batch's first message, rejects the batch twic
 });
 
 it("waits for models without counting a failure", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { catalog: catalog(null, pin) });
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { catalog: catalog(null, pin) });
   t.after(h.dispose);
   await assert.rejects(h.deliver(), /models/, "the batch stays uncovered");
   assert.equal(h.calls.length, 0);
@@ -32,7 +33,7 @@ it("waits for models without counting a failure", async t => {
 
 it("retries a failed assessment on the next run", async t => {
   let fail = true;
-  const h = harness([user("u1", "no sé qué es perro"), user("u2", "y qué es perro?"), teacher("a1", "Perro is dog.")], (def, input) => {
+  const h = await harness([user("u1", "no sé qué es perro"), user("u2", "y qué es perro?"), teacher("a1", "Perro is dog.")], (def, input) => {
     if (def === "extract-v1") return { items: [{ kind: "word", form: "perro", meaning: "dog", basis: "self_report", observations: [
       { message_id: "u1", claim: "dont_know", quote: "no sé qué es perro" }, { message_id: "u2", claim: "asked_meaning", quote: "qué es perro" }] }] };
     if (def === "assess-v1") { if (fail) throw new Error("nope"); return { level: "unknown", reason: "Said they don't know it.", cited_observation_ids: input.shownIds, meaning_addition: "pet" }; }
@@ -51,7 +52,7 @@ it("retries a failed assessment on the next run", async t => {
 });
 
 it("status keeps the first error of a run even when a later batch in the same run succeeds", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!"), user("u2", "adiós"), teacher("a2", "¡Adiós!")], (def, input) => {
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!"), user("u2", "adiós"), teacher("a2", "¡Adiós!")], (def, input) => {
     if (def === "extract-v1" && input.evidence.u1) throw new Error("boom");
     return { items: [] };
   });
@@ -68,7 +69,7 @@ it("status keeps the first error of a run even when a later batch in the same ru
 
 it("status clears an old error when the next run has none, including a catalog error", async t => {
   let catalogFails = true;
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), {
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), {
     catalog: async () => { if (catalogFails) throw new Error("catalog down"); return { rolePins: { extractor: pin, auditor: pin } } as unknown as ModelCatalogResponse; },
   });
   t.after(h.dispose);
@@ -86,7 +87,7 @@ it("status clears an old error when the next run has none, including a catalog e
 });
 
 it("status does not count a run as finished while waiting for models", async t => {
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { catalog: catalog(null, pin) });
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!")], () => ({ items: [] }), { catalog: catalog(null, pin) });
   t.after(h.dispose);
   await assert.rejects(h.deliver());
   assert.equal(h.pipeline.status.lastRunAt, null);
@@ -95,7 +96,7 @@ it("status does not count a run as finished while waiting for models", async t =
 
 it("keeps a growing batch's count and counts no local fault and no failed model call: a run_error is retried at every try and never skips the batch", async t => {
   let mode: "reject" | "crash" | "storage" = "reject";
-  const h = harness([user("u1", "hola"), teacher("a1", "¡Hola!"), user("u2", "adiós"), teacher("a2", "¡Adiós!")], () => {
+  const h = await harness([user("u1", "hola"), teacher("a1", "¡Hola!"), user("u2", "adiós"), teacher("a2", "¡Adiós!")], () => {
     if (mode === "reject") throw new Error("bad answer");
     throw Object.assign(new Error(mode === "crash" ? "worker crashed" : "disk full"), { code: mode === "crash" ? "run_error" : "storage_error" });
   });
@@ -122,7 +123,7 @@ const outage = (code: ErrorCode) => Object.assign(new Error(`provider ${code}`),
 
 it("does not count an outage, a timeout or a cancelled call toward the three failures", async t => {
   let down: ErrorCode | null = "run_error";
-  const h = harness([user("u1", "我把书放在桌子上"), teacher("a1", "很好！")], () => { if (down) throw outage(down); return { items: [] }; });
+  const h = await harness([user("u1", "我把书放在桌子上"), teacher("a1", "很好！")], () => { if (down) throw outage(down); return { items: [] }; });
   t.after(h.dispose);
   for (const code of ["run_error", "timeout", "storage_error", "interrupted", "cancelled"] as const) {
     down = code;
@@ -139,7 +140,7 @@ it("does not count an outage, a timeout or a cancelled call toward the three fai
 it("stops assessing an item after three rejected answers and tries again when it gets a new observation", async t => {
   let mode: "reject" | "outage" | "ok" = "reject";
   const messages: unknown[] = [user("u1", "我不知道“把”怎么用"), user("u1b", "真的不知道"), teacher("a1", "“把”把宾语放在动词前面。")];
-  const h = harness(messages, (def, input) => {
+  const h = await harness(messages, (def, input) => {
     if (def === "resolve-v1") return resolveSame(input);
     if (def === "extract-v1") return dontKnow(Object.keys(input.evidence));
     if (def === "assess-v1") {
@@ -177,7 +178,7 @@ it("stops assessing an item after three rejected answers and tries again when it
 
 it("assesses a word marked for a fresh assessment once with no new evidence, as a contradiction, clears its mark, and stops after three rejected answers", async t => {
   let reject = false;
-  const h = harness([teacher("a1", "¿Cómo se dice house? ¿Y dog?"), user("u1", "casa"), user("u2", "perro"), teacher("a2", "¡Bien!")], (def, input) => {
+  const h = await harness([teacher("a1", "¿Cómo se dice house? ¿Y dog?"), user("u1", "casa"), user("u2", "perro"), teacher("a2", "¡Bien!")], (def, input) => {
     if (def === "extract-v1") return { items: [
       { kind: "word", form: "casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa")] },
       { kind: "word", form: "perro", meaning: "dog", basis: "tested", observations: [freeRecall("u2", "perro")] },
@@ -186,13 +187,13 @@ it("assesses a word marked for a fresh assessment once with no new evidence, as 
     throw new Error(def);
   });
   t.after(h.dispose);
-  h.store.saveSettings({ ...h.store.settings(), threshold: 1 });
+  await h.store.saveSettings({ ...h.store.settings(), threshold: 1 });
   await h.deliver();
   const id = (form: string) => h.store.itemByKey("es", form)!.id;
   const assessed = (form: string) => h.calls.filter(c => c.definitionId === "assess-v1" && c.input.item.form === form).length;
   assert.deepEqual([assessed("casa"), assessed("perro"), h.store.assessments(id("casa")).length], [1, 1, 1]);
 
-  h.store.markForReview([id("casa")]);
+  markForReview(h.store, [id("casa")]);
   await h.pipeline.assessNow();
   assert.equal(assessed("casa"), 2, "the marked word is assessed with no new evidence");
   assert.equal(assessed("perro"), 1, "an unmarked word with no new evidence is not");
@@ -204,7 +205,7 @@ it("assesses a word marked for a fresh assessment once with no new evidence, as 
   assert.equal(assessed("casa"), 2, "once only");
 
   reject = true;
-  h.store.markForReview([id("perro")]);
+  markForReview(h.store, [id("perro")]);
   for (let i = 0; i < 5; i++) await h.pipeline.assessNow();
   assert.equal(assessed("perro"), 4, "three rejected tries, then it waits");
   assert.deepEqual(h.store.markedForReview(), [id("perro")], "a mark stays until an assessment is saved");
@@ -212,7 +213,7 @@ it("assesses a word marked for a fresh assessment once with no new evidence, as 
 
 it("commits nothing from a batch the host revoked while the extractor was at work", async t => {
   const revoke = new AbortController();
-  const h = harness([user("u1", "Bebo té."), teacher("a1", "Bien.")], () => {
+  const h = await harness([user("u1", "Bebo té."), teacher("a1", "Bien.")], () => {
     revoke.abort();
     return { items: [{ kind: "word", form: "beber", meaning: "to drink", basis: "tested", observations: [freeRecall("u1", "Bebo")] }] };
   });

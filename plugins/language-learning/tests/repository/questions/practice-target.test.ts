@@ -8,7 +8,7 @@ import { HINGE_TARGET_DESCRIPTION, hingeDefinition } from "../../../src/reposito
 import { STORY_APPEARS_AS_DESCRIPTION, STORY_TARGET_DESCRIPTION, storyDefinition } from "../../../src/repository/questions/story-relay.ts";
 import { hingePayload } from "./hinge-fixtures.ts";
 import { drillDefinition } from "../../../src/repository/questions/drill.ts";
-import type { Store } from "../../../src/repository/db/store.ts";
+import type { Store } from "../../../src/repository/store/store.ts";
 import { tempStore } from "../helpers.ts";
 import { TARGET_DESCRIPTION, TARGET_SCHEMA, lessonTargetProblems, newEntryProblems, validateDeclared } from "../../../src/repository/questions/declare.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
@@ -16,9 +16,9 @@ import { formKey } from "../../../src/repository/words/normalize.ts";
 const answer = { modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, usage: null, fix: null, chat_id: "c1", occurred_at: "2026-11-15T00:00:00.000Z" };
 
 /** A store with 碗, café and ir, which has the known spelling fui. */
-function setup(t: { after(fn: () => void): void }): { store: Store; wan: number } {
-  const temp = tempStore(); t.after(temp.dispose);
-  const { itemIds } = temp.store.saveBatch("c1", "b1", [
+async function setup(t: { after(fn: () => void): void }): Promise<{ store: Store; wan: number }> {
+  const temp = await tempStore(); t.after(temp.dispose);
+  const { itemIds } = await temp.store.saveBatch("c1", "b1", [
     { ref: "wan", language: "zh", kind: "word", form: "碗", form_key: "碗", meaning: "bowl" },
     { ref: "cafe", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" },
     { ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" },
@@ -42,8 +42,8 @@ it("takes {id}, {form} or {form, meaning}, and \"new\", in the schema of every p
     assert.equal((definition.problemSchema.properties.target.items.properties as Record<string, { description?: string }>).new!.description, PRACTICE_TARGET_SCHEMA.items.properties.new.description, "the derived schemas inherit it");
 });
 
-it("refuses a word that isn't saved without a meaning and a meaning on an id, and accepts a saved word by its form, known spelling or mark variant with or without a meaning", t => {
-  const { store, wan } = setup(t);
+it("refuses a word that isn't saved without a meaning and a meaning on an id, and accepts a saved word by its form, known spelling or mark variant with or without a meaning", async t => {
+  const { store, wan } = await setup(t);
   assert.deepEqual(practiceTargetProblems(store, "zh", [{ form: "当地" }]), ['target entry 1 is a word that isn\'t saved, so it needs a short meaning: {"form": "当地", "meaning": "…"}.']);
   assert.deepEqual(practiceTargetProblems(store, "zh", [{ id: wan }, { form: "当地", meaning: " " }]), ['target entry 2 is a word that isn\'t saved, so it needs a short meaning: {"form": "当地", "meaning": "…"}.'], "a blank meaning is none");
   assert.deepEqual(practiceTargetProblems(store, "zh", [{ form: "当地", meaning: "local" }]), []);
@@ -63,17 +63,17 @@ it("lists the {form, meaning} entries of a target, the words a pose brings", () 
   assert.deepEqual(broughtWords(undefined), []);
 });
 
-it("a declared form that is only a letter-mark variant of a saved word is a new word and needs its meaning, while one that differs by optional marks is the saved word", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
+it("a declared form that is only a letter-mark variant of a saved word is a new word and needs its meaning, while one that differs by optional marks is the saved word", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
   const answer = { modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, usage: null, fix: null, chat_id: "c1", occurred_at: "2026-11-15T00:00:00.000Z" };
   for (const [language, form] of [["tr", "su"], ["ar", "أكل"]] as const)
-    store.saveBatch("c1", form, [{ ref: "x", language, kind: "word", form, form_key: form, meaning: "m" }], [{ ...answer, used_form: form, quote: form, message_id: form, item_ref: "x" }]);
+    await store.saveBatch("c1", form, [{ ref: "x", language, kind: "word", form, form_key: form, meaning: "m" }], [{ ...answer, used_form: form, quote: form, message_id: form, item_ref: "x" }]);
   assert.deepEqual(practiceTargetProblems(store, "tr", [{ form: "şu" }]), ['target entry 1 is a word that isn\'t saved, so it needs a short meaning: {"form": "şu", "meaning": "…"}.']);
   assert.deepEqual(practiceTargetProblems(store, "ar", [{ form: "أَكَلَ" }]), [], "Arabic vowel marks dropped");
 });
 
-it("the dictogloss, hinge and story target entries take appears_as, the drill's do not, and an empty one is refused", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
+it("the dictogloss, hinge and story target entries take appears_as, the drill's do not, and an empty one is refused", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
   const checker = (schema: unknown) => { const compiled = Compile(schema as never); return { Check: (value: unknown): boolean => compiled.Check(value) }; };
   const dictogloss = checker(dictoglossDefinition.problemSchema), hinge = checker(hingeDefinition.problemSchema);
   const story = checker(storyDefinition.problemSchema), drill = checker(drillDefinition.problemSchema);
@@ -103,35 +103,35 @@ it("the dictogloss, hinge and story target entries take appears_as, the drill's 
 
 // ─── A form that fits several saved words ─────────────────────────────
 /** Saves these `[language, form, meaning]` words, each with one answer, in order. */
-function words(t: { after(fn: () => void): void }, list: [string, string, string][]): Store {
-  const temp = tempStore(); t.after(temp.dispose);
-  list.forEach(([language, form, meaning], i) => temp.store.saveBatch("c1", `w${i}`, [{ ref: "w", language, kind: "word", form, form_key: formKey(form, language), meaning }],
-    [{ ...answer, message_id: `w${i}`, used_form: form, quote: form, item_ref: "w" }]));
+async function words(t: { after(fn: () => void): void }, list: [string, string, string][]): Promise<Store> {
+  const temp = await tempStore(); t.after(temp.dispose);
+  for (const [i, [language, form, meaning]] of list.entries()) await temp.store.saveBatch("c1", `w${i}`, [{ ref: "w", language, kind: "word", form, form_key: formKey(form, language), meaning }],
+    [{ ...answer, message_id: `w${i}`, used_form: form, quote: form, item_ref: "w" }]);
   return temp.store;
 }
 
-it("a bare form that fits two saved words is refused with the list, in a lesson and in a practice question", t => {
-  const ar = words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
+it("a bare form that fits two saved words is refused with the list, in a lesson and in a practice question", async t => {
+  const ar = await words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
   assert.deepEqual(validateDeclared(ar, "ar", [{ form: "ذهب" }]),
     ['target entry 1: "ذهب" fits more than one saved item: [1] ذهب "went", [2] ذهب "gold". Use the id of the one this question tests, or add "meaning" and "new": true for another word.'], "one text everywhere");
   assert.deepEqual(practiceTargetProblems(ar, "ar", [{ form: "ذهب" }]),
     ['target entry 1: "ذهب" fits more than one saved item: [1] ذهب "went", [2] ذهب "gold". Use the id of the one this question tests, or add "meaning" and "new": true for another word.']);
   assert.deepEqual(validateDeclared(ar, "ar", [{ id: 2 }]), [], "an id is accepted");
-  const ru = words(t, [["ru", "за́мок", "castle"], ["ru", "замо́к", "lock"]]);
+  const ru = await words(t, [["ru", "за́мок", "castle"], ["ru", "замо́к", "lock"]]);
   assert.deepEqual(practiceTargetProblems(ru, "ru", [{ form: "замок" }]),
     ['target entry 1: "замок" fits more than one saved item: [1] за́мок "castle", [2] замо́к "lock". Use the id of the one this question tests, or add "meaning" and "new": true for another word.']);
 });
 
-it("a lesson entry marked new passes the several-fits check and the entry check takes it; a bare form that fits two saved words is refused with the text that offers new", t => {
-  const ar = words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
+it("a lesson entry marked new passes the several-fits check and the entry check takes it; a bare form that fits two saved words is refused with the text that offers new", async t => {
+  const ar = await words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
   assert.deepEqual(validateDeclared(ar, "ar", [{ form: "ذهب", new: true }]), [], "the several-fits check leaves new to the entry check");
   assert.deepEqual(newEntryProblems(ar, "ar", [{ form: "ذهب", new: true }]), ['target entry 1: "new" goes only with form and meaning.']);
   assert.deepEqual(newEntryProblems(ar, "ar", [{ form: "ذهب", meaning: "ring", new: true }]), []);
   assert.deepEqual(validateDeclared(ar, "ar", [{ form: "ذهب" }]), ['target entry 1: "ذهب" fits more than one saved item: [1] ذهب "went", [2] ذهب "gold". Use the id of the one this question tests, or add "meaning" and "new": true for another word.']);
 });
 
-it("a lesson target takes a meaning and new by the practice rules: a saved form with a meaning needs new, new needs saved letters, a meaning goes only with a form, and a form with one fit or an unsaved form with a meaning is accepted", t => {
-  const store = words(t, [["ar", "ذهب", "went"], ["zh", "碗", "bowl"]]);
+it("a lesson target takes a meaning and new by the practice rules: a saved form with a meaning needs new, new needs saved letters, a meaning goes only with a form, and a form with one fit or an unsaved form with a meaning is accepted", async t => {
+  const store = await words(t, [["ar", "ذهب", "went"], ["zh", "碗", "bowl"]]);
   const lesson = (value: unknown, language = "ar") => lessonTargetProblems(store, language, value);
   assert.deepEqual(lesson([{ form: "ذهب" }]), [], "one fit");
   assert.deepEqual(lesson([{ form: "ذهب", meaning: "gold" }]), ['target entry 1: "ذهب" is already saved: [1] ذهب "went". Use its id. For another word with the same letters, add "new": true.']);
@@ -147,8 +147,8 @@ it("a lesson target takes a meaning and new by the practice rules: a saved form 
   assert.equal(Compile(TARGET_SCHEMA as never).Check([{ form: "ذهب", meaning: "gold", new: true }]), true);
 });
 
-it("a bare form that fits one saved word is accepted as before, Mandarin included", t => {
-  const store = words(t, [["de", "Schloss", "castle"], ["zh", "碗", "bowl"]]);
+it("a bare form that fits one saved word is accepted as before, Mandarin included", async t => {
+  const store = await words(t, [["de", "Schloss", "castle"], ["zh", "碗", "bowl"]]);
   assert.deepEqual(practiceTargetProblems(store, "de", [{ form: "Schloss" }]), []);
   assert.deepEqual(practiceTargetProblems(store, "zh", [{ form: "碗" }]), []);
   assert.deepEqual(validateDeclared(store, "zh", [{ form: "碗" }]), []);
@@ -159,8 +159,8 @@ it("the lesson target description asks for the id when a form fits more than one
 });
 
 // ─── "new": true ────────────────────────────────────────────────────────
-it("a saved form with a meaning is refused with the list, \"new\" goes only with form and meaning beside saved letters, and a form marked new beside a saved word is accepted", t => {
-  const de = words(t, [["de", "Schloss", "castle"]]);
+it("a saved form with a meaning is refused with the list, \"new\" goes only with form and meaning beside saved letters, and a form marked new beside a saved word is accepted", async t => {
+  const de = await words(t, [["de", "Schloss", "castle"]]);
   assert.deepEqual(practiceTargetProblems(de, "de", [{ form: "Schloss", meaning: "lock" }]),
     ['target entry 1: "Schloss" is already saved: [1] Schloss "castle". Use its id. For another word with the same letters, add "new": true.']);
   assert.deepEqual(practiceTargetProblems(de, "de", [{ form: "Schloss", meaning: "lock", new: true }]), []);
@@ -168,9 +168,9 @@ it("a saved form with a meaning is refused with the list, \"new\" goes only with
   assert.deepEqual(practiceTargetProblems(de, "de", [{ form: "Schloss", new: true }]), ['target entry 1: "new" goes only with form and meaning.']);
   assert.deepEqual(practiceTargetProblems(de, "de", [{ form: "Burg", meaning: "castle", new: true }]), ['target entry 1: no saved item has the letters of "Burg". Send it without "new".']);
   assert.deepEqual(practiceTargetProblems(de, "de", [{ form: "Burg", meaning: "castle" }]), [], "sent again without new, a normal brought word");
-  const ru = words(t, [["ru", "за́мок", "castle"]]);
+  const ru = await words(t, [["ru", "за́мок", "castle"]]);
   assert.deepEqual(practiceTargetProblems(ru, "ru", [{ form: "замо́к", meaning: "lock", new: true }]), []);
-  const ar = words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
+  const ar = await words(t, [["ar", "ذهب", "went"], ["ar", "ذهب", "gold"]]);
   assert.deepEqual(practiceTargetProblems(ar, "ar", [{ form: "ذهب", meaning: "ring", new: true }]), [], "a form marked new passes the several-fits check");
   assert.deepEqual(validateDeclared(ar, "ar", [{ form: "ذهب", new: true }]), [], "validateDeclared leaves it to the entry check");
 });

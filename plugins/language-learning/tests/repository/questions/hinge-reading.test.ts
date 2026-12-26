@@ -6,8 +6,8 @@ import {
 } from "../../../src/repository/questions/hinge-reading.ts";
 import { practiceTargetProblems } from "../../../src/repository/questions/practice-target.ts";
 import { broughtTokens } from "../../../src/repository/questions/hinge-reading.ts";
-import type { Store } from "../../../src/repository/db/store.ts";
-import { tempStore } from "../helpers.ts";
+import type { Store } from "../../../src/repository/store/store.ts";
+import { tempStore, datedFrom, twoTypesFrom } from "../helpers.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
 import { HINGE_QUESTIONS, HINGE_TEXT, hingePayload, sentence } from "./hinge-fixtures.ts";
 
@@ -17,16 +17,16 @@ const answer = { help: "none", claim: null, usage: null, fix: null, chat_id: "ol
 
 /** 博物馆 (known spelling 博物館), 菜单, 卖完, 羊肉面, 香菜, and 要 whose read_pick is reliable: three unaided right read_pick
  * drill answers on two study days since the upgrade, before the two-types rule turned on. In Spanish café, ir (known spelling fui) and mesa. */
-function setup(t: { after(fn: () => void): void }) {
-  const temp = tempStore(); t.after(temp.dispose);
+async function setup(t: { after(fn: () => void): void }) {
+  const temp = await tempStore(); t.after(temp.dispose);
   const { store } = temp;
-  store.db.prepare("UPDATE plugin_meta SET value = ? WHERE key = 'reliable_since'").run("2026-11-01T00:00:00.000Z");
+  datedFrom(store, "2026-11-01T00:00:00.000Z");
   // The two-types rule turned on after 要's three drills, so its read_pick keeps the reliable it had.
-  store.setMeta("two_types_since", "2026-11-12T00:00:00.000Z");
+  twoTypesFrom(store, "2026-11-12T00:00:00.000Z");
   const item = (ref: string, language: string, form: string, meaning: string) => ({ ref, language, kind: "word" as const, form, form_key: form, meaning });
   const pick = (message_id: string, item_ref: string, used_form: string, occurred_at: string) =>
     ({ ...answer, message_id, modality: "read", task: "options", outcome: "right", used_form, quote: used_form, item_ref, question_form: "read_pick", question_type: "drill", occurred_at });
-  store.saveBatch("old", "b1", [
+  await store.saveBatch("old", "b1", [
     item("bwg", "zh", "博物馆", "museum"), item("cd", "zh", "菜单", "menu"), item("mw", "zh", "卖完", "sold out"), item("yrm", "zh", "羊肉面", "lamb noodles"),
     item("xc", "zh", "香菜", "cilantro"), item("yao", "zh", "要", "to want"),
     item("cafe", "es", "café", "coffee"), item("ir", "es", "ir", "to go"), item("mesa", "es", "mesa", "table"),
@@ -71,8 +71,8 @@ it("problem schema: target, language, the text as sentences of words with pronun
   assert.ok(problem.Check({ ...payload, questions: HINGE_QUESTIONS.slice(0, 2) }), "the number of questions is checked in code, with the wording's message");
 });
 
-it("accepts three to five questions, each on a different word, and refuses two or six, and a target that does not match the questions", t => {
-  const ids = setup(t);
+it("accepts three to five questions, each on a different word, and refuses two or six, and a target that does not match the questions", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const five = zhPayload(ids);
   assert.deepEqual(hingeProblems(five, zh), []);
@@ -85,8 +85,8 @@ it("accepts three to five questions, each on a different word, and refuses two o
   assert.deepEqual(hingeProblems({ ...five, target: [...five.target.slice(0, 4), { form: "香菜" }] }, zh), [], "a saved word by its form");
 });
 
-it("refuses each broken hinge reading with its own message", t => {
-  const ids = setup(t);
+it("refuses each broken hinge reading with its own message", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const five = zhPayload(ids);
   const swap = (index: number, change: object) => ({ ...five, questions: five.questions.map((q, i) => (i === index ? { ...q, ...change } : q)) });
@@ -113,8 +113,8 @@ it("refuses each broken hinge reading with its own message", t => {
     ['target entry 5 is a word that isn\'t saved, so it needs a short meaning: {"form": "当地", "meaning": "…"}.'], "the target checks come first");
 });
 
-it("finds the question's word by the declared-word rule: a known spelling or an accent variant in the text is the word, and so is a word written as several tokens", t => {
-  const ids = setup(t);
+it("finds the question's word by the declared-word rule: a known spelling or an accent variant in the text is the word, and so is a word written as several tokens", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const five = zhPayload(ids);
   const known = five.text.map((line, i) => (i === 1 ? sentence("我们 参观 了 博物館 。") : line));
@@ -144,8 +144,8 @@ it("finds the question's word by the declared-word rule: a known spelling or an 
   assert.deepEqual(hingeProblems(standsFor, spanish), ['Question 3: option "Coffee" stands for café, which is in the text. Take it out of the text, or change the option.'], "stands_for found by its key");
 });
 
-it("submission, one per question: the pick or \"I don't know\", with every word tapped so far; a question out of range and an option not of the question are refused with the learner's messages; processing names the word, correct or dontKnow, and whether the word was looked up", t => {
-  const ids = setup(t);
+it("submission, one per question: the pick or \"I don't know\", with every word tapped so far; a question out of range and an option not of the question are refused with the learner's messages; processing names the word, correct or dontKnow, and whether the word was looked up", async t => {
+  const ids = await setup(t);
   const submission = Compile(hingeDefinition.submissionSchema as never);
   for (const value of [{ status: "answered", question: 1, choice: "A museum", tapped: [] }, { status: "answered", question: 2, dontKnow: true, tapped: ["参观"] }])
     assert.ok(submission.Check(value), JSON.stringify(value));
@@ -168,11 +168,11 @@ it("submission, one per question: the pick or \"I don't know\", with every word 
   assert.equal(HINGE_TEXT.length, 7);
 });
 
-it("processing counts the question's word as the card sends it for a tap on any part of it (die Straße for a tap on Straße, the parts of a paired phrase), and a word of one token as before; a bare token is a tap outside the word", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("processing counts the question's word as the card sends it for a tap on any part of it (die Straße for a tap on Straße, the parts of a paired phrase), and a word of one token as before; a bare token is a tap outside the word", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const { store } = temp;
   const item = (ref: string, language: string, form: string, meaning: string) => ({ ref, language, kind: "word" as const, form, form_key: formKey(form, language), meaning });
-  store.saveBatch("old", "b1", [item("strasse", "de", "die Straße", "the street"), item("hund", "de", "Hund", "dog"), item("bahnhof", "de", "der Bahnhof", "the station"), item("yijiu", "zh", "一…就", "as soon as")], [
+  await store.saveBatch("old", "b1", [item("strasse", "de", "die Straße", "the street"), item("hund", "de", "Hund", "dog"), item("bahnhof", "de", "der Bahnhof", "the station"), item("yijiu", "zh", "一…就", "as soon as")], [
     ...(["strasse", "hund", "bahnhof", "yijiu"] as const).map((ref, i) => ({ ...answer, message_id: `w${i}`, modality: "read", task: "options", outcome: "wrong", used_form: "x", quote: "x", item_ref: ref, occurred_at: "2026-11-02T10:00:00.000Z" })),
   ]);
   const id = (language: string, form: string) => store.itemByKey(language, formKey(form, language))!.id;
@@ -194,18 +194,18 @@ it("processing counts the question's word as the card sends it for a tap on any 
   assert.equal(looked(zh, 1, ["一就"], { store, language: "zh" }), true, "the parts of a paired phrase, as the card joins them");
 });
 
-it("要's read_pick, reliable on drills alone when the two-types rule turned on, keeps it; with the rule on since before, a hinge answer is its second type", t => {
-  const { store, yao } = setup(t);
+it("要's read_pick, reliable on drills alone when the two-types rule turned on, keeps it; with the rule on since before, a hinge answer is its second type", async t => {
+  const { store, yao } = await setup(t);
   assert.equal(readPickReliable(store, yao), true, "reliable when the rule turned on");
-  store.setMeta("two_types_since", "2026-11-01T00:00:00.000Z");
+  twoTypesFrom(store, "2026-11-01T00:00:00.000Z");
   assert.equal(readPickReliable(store, yao), false, "drills alone since the rule turned on: one question type");
-  store.saveBatch("old", "b2", [], [{ ...answer, message_id: "h1", modality: "read", task: "options", outcome: "right", used_form: "要", quote: "要", item_id: yao,
+  await store.saveBatch("old", "b2", [], [{ ...answer, message_id: "h1", modality: "read", task: "options", outcome: "right", used_form: "要", quote: "要", item_id: yao,
     question_form: "read_pick", question_type: "hinge_reading", occurred_at: "2026-11-12T10:00:00.000Z" }]);
   assert.equal(readPickReliable(store, yao), true, "a drill and a hinge answer");
 });
 
-it("finds where each question's word sits in its sentence, by the same matching as the one-appearance check: one token, a run of two, a known spelling, and a paired phrase by its parts", t => {
-  const ids = setup(t);
+it("finds where each question's word sits in its sentence, by the same matching as the one-appearance check: one token, a run of two, a known spelling, and a paired phrase by its parts", async t => {
+  const ids = await setup(t);
   const five = zhPayload(ids);
   assert.deepEqual(hingeSpans(five, ids.store, "zh"), [
     { sentence: 2, tokens: [3] }, { sentence: 4, tokens: [4] }, { sentence: 5, tokens: [1] }, { sentence: 6, tokens: [5] }, { sentence: 6, tokens: [8] },
@@ -225,8 +225,8 @@ it("finds where each question's word sits in its sentence, by the same matching 
   assert.deepEqual(hingeSpans(missing, ids.store, "es")[2], { sentence: 9, tokens: [] }, "a sentence that does not exist lights nothing");
 });
 
-it("finds a question's word by the word its saved answer names when the saved item the question names is gone, and lights nothing without one", t => {
-  const ids = setup(t);
+it("finds a question's word by the word its saved answer names when the saved item the question names is gone, and lights nothing without one", async t => {
+  const ids = await setup(t);
   const gone: HingePayload = { ...zhPayload(ids), target: [{ id: 9_999 }, { id: 9_998 }, ...zhPayload(ids).target.slice(2)] };
   assert.deepEqual(hingeSpans(gone, ids.store, "zh").slice(0, 2), [{ sentence: 2, tokens: [] }, { sentence: 4, tokens: [] }], "no saved answer: nothing lit");
   const saved = (question: number) => (question === 1 ? "博物馆" : question === 2 ? "牛肉面" : undefined);
@@ -237,10 +237,10 @@ it("finds a question's word by the word its saved answer names when the saved it
 
 const es3 = [1, 2, 3].map(sentence => ({ sentence, question: "?", options: [{ label: "a" }, { label: "b" }], correctAnswer: "a" }));
 
-it("the hinge matcher compares exact letters after markFold: a letter mark tells two words apart, a stress mark does not", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("the hinge matcher compares exact letters after markFold: a letter mark tells two words apart, a stress mark does not", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const { store } = temp;
-  store.saveBatch("old", "b1", [{ ref: "zamok", language: "ru", kind: "word", form: "замок", form_key: "замок", meaning: "castle" }], []);
+  await store.saveBatch("old", "b1", [{ ref: "zamok", language: "ru", kind: "word", form: "замок", form_key: "замок", meaning: "castle" }], []);
   const count = (words: string, form: string, language: string) => appearances([sentence(words)], wordMatcher(store, language, { form }), language)[0];
   assert.equal(count("Dice él que el café está frío .", "él", "es"), 1, "el is not él");
   assert.equal(count("Мой друг и мои друзья .", "мой", "ru"), 1, "мои is not мой");
@@ -262,8 +262,8 @@ const deHinge = (target: object[], first = "Ich wohne in einem Haus ."): HingePa
   ],
 }) as HingePayload;
 
-it("a hinge question's word may stand in the form its appears_as names, which is found, lit and looked up; without it the word must stand by its keys", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("a hinge question's word may stand in the form its appears_as names, which is found, lit and looked up; without it the word must stand by its keys", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const de = context(temp.store, "de");
   assert.deepEqual(hingeProblems(deHinge(deTarget()), de), [], "das Haus as \"einem Haus\", wohnen as \"wohne\"");
   assert.deepEqual(hingeSpans(deHinge(deTarget()), temp.store, "de"), [{ sentence: 1, tokens: [3, 4] }, { sentence: 1, tokens: [1] }, { sentence: 2, tokens: [3] }]);
@@ -279,8 +279,8 @@ it("a hinge question's word may stand in the form its appears_as names, which is
     ["Question 1: das Haus must appear exactly once in the text, in sentence 1. It appears 2 times."], "the named form and the keys count together");
 });
 
-it("a named form is found as it stands in each script, a second occurrence counts, and a split form counts once per sentence that holds its parts in either order", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("a named form is found as it stands in each script, a second occurrence counts, and a split form counts once per sentence that holds its parts in either order", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const count = (words: string, entry: object, language: string) => appearances([sentence(words)], wordMatcher(temp.store, language, entry), language)[0];
   assert.equal(count("私 は 毎日 ご飯 を 食べます 。", { form: "食べる", appears_as: "食べます" }, "ja"), 1);
   assert.equal(count("오늘 은 정말 추워요 .", { form: "춥다", appears_as: "추워요" }, "ko"), 1);
@@ -296,8 +296,8 @@ it("a named form is found as it stands in each script, a second occurrence count
   assert.deepEqual(spans[0], { sentence: 1, tokens: [3, 5] }, "both parts are lit");
 });
 
-it("a wrong option's stands_for is not looked for inside the question word's own tokens; a word elsewhere in the text is still refused", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("a wrong option's stands_for is not looked for inside the question word's own tokens; a word elsewhere in the text is still refused", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const fr = context(temp.store, "fr");
   const withMeanings = (line: string) => line.split(" ").map(w => (/\p{L}/u.test(w) ? { w, meaning: `${w} (tutor)` } : { w }));
   const pose = (standsFor: string): HingePayload => ({
@@ -314,8 +314,8 @@ it("a wrong option's stands_for is not looked for inside the question word's own
   assert.deepEqual(hingeProblems(pose("table"), fr), ['Question 1: option "A pen" stands for table, which is in the text. Take it out of the text, or change the option.'], "elsewhere in the text");
 });
 
-it("a hinge reading saved before appears_as, in today's shape, still validates, lights its words and takes and processes its answers as before", t => {
-  const ids = setup(t);
+it("a hinge reading saved before appears_as, in today's shape, still validates, lights its words and takes and processes its answers as before", async t => {
+  const ids = await setup(t);
   const five = zhPayload(ids);
   assert.ok(problem.Check(five));
   assert.deepEqual(hingeProblems(five, context(ids.store)), []);
@@ -325,10 +325,10 @@ it("a hinge reading saved before appears_as, in today's shape, still validates, 
   assert.deepEqual(processHinge(five, submission, { store: ids.store, language: "zh" }), { question: 1, word: "博物馆", correct: true, lookedUp: true });
 });
 
-it("processing counts a tap as looking up the question's word only inside that word's place in the text: in Arabic بِالكِتَابِ for the saved كتاب, not كتاب standing in another sentence; in German \"einem Haus\" (and \"Haus\" named alone), not another \"einem\"; a word of one token unchanged", t => {
-  const temp = tempStore(); t.after(temp.dispose);
+it("processing counts a tap as looking up the question's word only inside that word's place in the text: in Arabic بِالكِتَابِ for the saved كتاب, not كتاب standing in another sentence; in German \"einem Haus\" (and \"Haus\" named alone), not another \"einem\"; a word of one token unchanged", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
   const { store } = temp;
-  store.saveBatch("old", "b1", [{ ref: "k", language: "ar", kind: "word", form: "كتاب", form_key: formKey("كتاب", "ar"), meaning: "book" }],
+  await store.saveBatch("old", "b1", [{ ref: "k", language: "ar", kind: "word", form: "كتاب", form_key: formKey("كتاب", "ar"), meaning: "book" }],
     [{ ...answer, message_id: "w1", modality: "read", task: "options", outcome: "wrong", used_form: "x", quote: "x", item_ref: "k", occurred_at: "2026-11-02T10:00:00.000Z" }]);
   const book = store.itemByKey("ar", formKey("كتاب", "ar"))!.id;
   const words = (line: string) => line.split(" ").map(w => (/\p{L}/u.test(w) ? { w, meaning: w } : { w }));
@@ -347,8 +347,8 @@ it("processing counts a tap as looking up the question's word only inside that w
   assert.equal(looked(de, 3, ["groß"], "de"), true, "a word of one token, unchanged");
 });
 
-it("a word token holds one word, a punctuation token only punctuation, so si tiene tiempo, casa. and .้ are refused while l'eau and Levanto-me are words", t => {
-  const ids = setup(t);
+it("a word token holds one word, a punctuation token only punctuation, so si tiene tiempo, casa. and .้ are refused while l'eau and Levanto-me are words", async t => {
+  const ids = await setup(t);
   const zh = context(ids.store);
   const five = zhPayload(ids);
   const withToken = (token: { w: string; meaning?: string }) => ({ ...five, text: five.text.map((line, i) => (i === 0 ? [...line.slice(0, -1), token, line.at(-1)!] : line)) });
@@ -362,8 +362,8 @@ it("a word token holds one word, a punctuation token only punctuation, so si tie
   for (const w of ["。", "，", "...", "«", "»", "¿", "!?", "—", "+"]) assert.deepEqual(hingeProblems(withToken({ w }), zh), [], w);
 });
 
-it("a text token may carry \"new\" only when its letters fit a saved word", t => {
-  const ids = setup(t);
+it("a text token may carry \"new\" only when its letters fit a saved word", async t => {
+  const ids = await setup(t);
   const marked = (w: string): HingePayload => ({ ...zhPayload(ids), text: HINGE_TEXT.map(line => line.map(token => (token.w === w ? { ...token, new: true } : token))) });
   assert.deepEqual(hingeProblems(marked("要"), context(ids.store)), [], "要 is saved, so a second word 要 may be brought");
   assert.deepEqual(hingeProblems(marked("电影"), context(ids.store)), ['Sentence 7: no saved item has the letters of "电影". Leave "new" out.']);

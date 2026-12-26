@@ -1,7 +1,7 @@
 /** The ability states of a word's ladders. Pure: no store, no model, apart from correctLevels, which reads
  * and writes through the store it is given. A track's steps are its abilities, hardest first; an answer is placed on
  * one ability by stepOf. */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
 import { studyDay } from "./scheduler.ts";
 import { LEVELS, type Level } from "./weights.ts";
@@ -10,8 +10,6 @@ import { LEVELS, type Level } from "./weights.ts";
 export const RELIABLE_ANSWERS = 3;
 export const RELIABLE_DAYS = 2;
 export const RELIABLE_TYPES = 2;
-/** The plugin_meta key that holds the time the two-types rule turned on. */
-const TWO_TYPES_SINCE = "two_types_since";
 
 /** The scheduler's default study-day start; the reliable rule's days use it too. */
 export const DAY_START = 4;
@@ -173,13 +171,13 @@ export function clampLevel(level: Level, bounds: LevelBounds): Level {
 /** The reason of a level the code moved. */
 export const MOVED_REASON = "Moved by the app into the range its ladders allow. A fresh assessment follows.";
 type LevelStore = Pick<Store, "assessedItems" | "currentAssessment" | "datedAttempts" | "allObservations" | "reliableSince" | "twoTypesSince" | "saveAssessment"
-  | "citations" | "markForReview">;
+  | "citations">;
 
 /** Move each word's stored level that falls outside its bounds to the nearest bound, and mark the
  * word for a fresh assessment. Nothing is deleted: the moved level is a new assessment row by the code (model `code`,
  * trigger `contradiction`, the old weak points, last observation and citations). `ids`: the words to check (the
  * touched words of a batch); without it, every word with a stored level. Returns the ids moved. */
-export function correctLevels(store: LevelStore, now: string, ids?: readonly number[]): number[] {
+export async function correctLevels(store: LevelStore, now: string, ids?: readonly number[]): Promise<number[]> {
   const moved: number[] = [];
   for (const itemId of ids ?? store.assessedItems()) {
     const current = store.currentAssessment(itemId);
@@ -187,16 +185,9 @@ export function correctLevels(store: LevelStore, now: string, ids?: readonly num
     const answers = store.datedAttempts(itemId);
     const level = clampLevel(current.level, levelBounds(wordStates(answers, store.reliableSince(), store.twoTypesSince()), answers, store.allObservations(itemId).map(o => o.claim)));
     if (level === current.level) continue;
-    store.saveAssessment({ item_id: itemId, level, reason: MOVED_REASON, weak_points: current.weak_points, trigger: "contradiction", model: "code",
-      last_observation_id: current.last_observation_id, created_at: now }, store.citations(current.id), undefined);
-    store.markForReview([itemId]);
+    await store.saveAssessment({ item_id: itemId, level, reason: MOVED_REASON, weak_points: current.weak_points, trigger: "contradiction", model: "code",
+      last_observation_id: current.last_observation_id, created_at: now }, store.citations(current.id), undefined, { review: true });
     moved.push(itemId);
   }
   return moved;
-}
-
-/** On the first start, save the time the two-types rule turned on, once. A database that already
- * has the time keeps it. */
-export function startTwoTypesOnce(store: Pick<Store, "twoTypesSince" | "setMeta">, now: string): void {
-  if (store.twoTypesSince() === undefined) store.setMeta(TWO_TYPES_SINCE, now);
 }

@@ -5,10 +5,10 @@ import { LESSON, PRACTICE, flush, harness } from "./backend-harness.ts";
 import { posed, dismissed } from "./practice-messages.ts";
 
 it("saves the words a practice question brings, with their meanings, when the turn that posed it settles, even if the learner then dismisses it; a word saved by known spelling or mark variant saves nothing", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON }], { languages: ["es"] });
   const store = h.db();
   const answer = { modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, usage: null, fix: null, chat_id: "old", occurred_at: "2026-11-15T00:00:00.000Z" };
-  store.saveBatch("old", "b1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }, { ref: "cafe", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }],
+  await store.saveBatch("old", "b1", [{ ref: "ir", language: "es", kind: "word", form: "ir", form_key: "ir", meaning: "to go" }, { ref: "cafe", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }],
     [{ ...answer, message_id: "m1", used_form: "fui", quote: "fui", item_ref: "ir" }, { ...answer, message_id: "m2", used_form: "café", quote: "café", item_ref: "cafe" }]);
   const before = store.itemsIn("es").length;
   const turn = (chatId: string, n: number, target: object[], isError = false) => {
@@ -44,9 +44,9 @@ it("saves the words a practice question brings, with their meanings, when the tu
 
 // ─── "new" at settle ────────────────
 it("when the posing turn settles, a target entry and a hinge token marked new are saved beside the saved word, one word per letters per turn, and a later turn's second new saves another", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ar-practice" }], { languages: ["ar"] });
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ar-practice" }], { languages: ["ar"] });
   const store = h.db();
-  store.saveBatch("old", "b1", [{ ref: "went", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }, { ref: "ring", language: "ar", kind: "word", form: "خاتم", form_key: "خاتم", meaning: "ring" }], []);
+  await store.saveBatch("old", "b1", [{ ref: "went", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }, { ref: "ring", language: "ar", kind: "word", form: "خاتم", form_key: "خاتم", meaning: "ring" }], []);
   let n = 0;
   const pose = (typeId: string, toolName: string, payload: object) => {
     const input = { statement: "?", payload: { ...payload, modelSolution: "x" } };
@@ -77,10 +77,10 @@ it("when the posing turn settles, a target entry and a hinge token marked new ar
 });
 
 it("when a lesson turn settles, a target entry marked new on a quiz, a typed task, a correction scene or a Listening question is saved beside the saved word, one word per letters per turn; a refused pose and an entry without new save nothing", async t => {
-  const h = harness(t, [{ id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ar-lesson" }], { languages: ["ar"] });
+  const h = await harness(t, [{ id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ar-lesson" }], { languages: ["ar"] });
   const store = h.db();
   const word = (ref: string, form: string, meaning: string) => ({ ref, language: "ar", kind: "word" as const, form, form_key: form, meaning });
-  store.saveBatch("old", "b1", [word("went", "ذهب", "went"), word("eye", "عين", "eye"), word("ring", "خاتم", "ring")], []);
+  await store.saveBatch("old", "b1", [word("went", "ذهب", "went"), word("eye", "عين", "eye"), word("ring", "خاتم", "ring")], []);
   let n = 0;
   const messages = () => (h.records.get("lesson") as unknown as { messages: unknown[] }).messages;
   /** A host tool (quiz) with `target` in its arguments, and its result. */
@@ -113,9 +113,9 @@ it("when a lesson turn settles, a target entry marked new on a quiz, a typed tas
 });
 
 it("a drill entry marked new saves Schloss \"lock\" beside Schloss \"castle\", and замо́к \"lock\" beside за́мок \"castle\" under its own key", async t => {
-  const h = harness(t, [{ id: "de", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:de-practice" }, { id: "ru", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ru-practice" }], { languages: ["de", "ru"] });
+  const h = await harness(t, [{ id: "de", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:de-practice" }, { id: "ru", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "language-learning:ru-practice" }], { languages: ["de", "ru"] });
   const store = h.db();
-  store.saveBatch("old", "b1", [{ ref: "s", language: "de", kind: "word", form: "Schloss", form_key: "schloss", meaning: "castle" }, { ref: "z", language: "ru", kind: "word", form: "за́мок", form_key: "за́мок", meaning: "castle" }], []);
+  await store.saveBatch("old", "b1", [{ ref: "s", language: "de", kind: "word", form: "Schloss", form_key: "schloss", meaning: "castle" }, { ref: "z", language: "ru", kind: "word", form: "за́мок", form_key: "за́мок", meaning: "castle" }], []);
   const turn = (chatId: string, target: object[]) => {
     const input = { statement: "?", payload: { form: "write_cued", target, modelSolution: "x" } };
     h.emit("turn-started", chatId);

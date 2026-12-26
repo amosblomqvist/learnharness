@@ -1,6 +1,6 @@
 /** The `target` a lesson question declares in its payload, and its check when the question is posed. It also holds the
  * entry checks that lesson and practice targets share (validateDeclared, newEntryProblems). */
-import type { Store } from "../db/store.ts";
+import type { Store } from "../store/store.ts";
 import { hasContent, slotProblem } from "../words/normalize.ts";
 import { NEW_DESCRIPTION, alreadySavedRefusal, fitsOf, manyFitsNewRefusal, newOnlyWithMeaningRefusal, notSavedNewRefusal, savedList } from "../words/word-identity.ts";
 

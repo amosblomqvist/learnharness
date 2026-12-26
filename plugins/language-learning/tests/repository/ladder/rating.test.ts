@@ -71,21 +71,20 @@ it("gives an item whose first observations don't rate a row due at the start of 
   assert.equal(applyRatings(existing, [claim(3, first, "knows")], { retention: 0.9 }), existing);
 });
 
-it("saves schedules in the batch transaction and rolls them back with it", t => {
-  const { store, dispose } = tempStore(); t.after(dispose);
+it("saves schedules with the batch, and nothing of a batch that is refused", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
   const obs = (message_id: string, occurred_at: string, outcome: string) => ({ modality: "wrote", task: "free_recall", help: "none", outcome, claim: null,
     used_form: "casa", quote: "casa", fix: outcome === "right" ? null : "casa", chat_id: "c1", message_id, occurred_at });
   const item = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
-  assert.throws(() => store.saveBatch("c1", "m2", [item("a", "casa"), item("b", "perro")],
+  await assert.rejects(store.saveBatch("c1", "m2", [item("a", "casa"), item("b", "perro")],
     [{ ...obs("m1", at("2026-11-18T14:02:00"), "wrong"), item_ref: "a" }, { ...obs("m2", "not a date", "right"), item_ref: "b" }]));
-  assert.equal((store.db.prepare("SELECT COUNT(*) AS n FROM item_schedule").get() as { n: number }).n, 0);
   assert.equal(store.itemSummaries(null).length, 0);
 
-  const { itemIds } = store.saveBatch("c1", "m1", [item("a", "casa")], [{ ...obs("m1", at("2026-11-18T14:02:00"), "wrong"), item_ref: "a" }]);
+  const { itemIds } = await store.saveBatch("c1", "m1", [item("a", "casa")], [{ ...obs("m1", at("2026-11-18T14:02:00"), "wrong"), item_ref: "a" }]);
   const saved = store.schedule(itemIds[0]!)!;
   assert.equal(saved.due, at("2026-11-18T14:03:00")); // new item: first learning step
   assert.equal(saved.last_review, at("2026-11-18T14:02:00"));
   assert.equal(saved.due_day, null);
-  store.saveBatch("c1", "m3", [], [{ ...obs("m3", at("2026-11-18T14:30:00"), "right"), item_id: itemIds[0]! }]);
+  await store.saveBatch("c1", "m3", [], [{ ...obs("m3", at("2026-11-18T14:30:00"), "right"), item_id: itemIds[0]! }]);
   assert.equal(store.schedule(itemIds[0]!)!.reps, 2);
 });

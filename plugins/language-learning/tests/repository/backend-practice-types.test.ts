@@ -4,22 +4,22 @@ import { it } from "node:test";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { createPracticeProblems } from "../../src/repository/questions-backend.ts";
 import { declaredOnce } from "../../src/repository/questions/practice-target.ts";
-import { tempStore } from "./helpers.ts";
+import { tempStore, addWord } from "./helpers.ts";
 import { LESSON, PRACTICE, harness, spanishHinge } from "./backend-harness.ts";
 import { posed } from "./practice-messages.ts";
 
 /** The session kinds that offer a practice problem type: those whose lifecycle pairs it with the conclude tool. */
-const offeredIn = (h: ReturnType<typeof harness>, typeId: string) => [...h.sessionKinds]
+const offeredIn = (h: Awaited<ReturnType<typeof harness>>, typeId: string) => [...h.sessionKinds]
   .filter(([, kind]) => kind.practiceLifecycle?.problems.some((pair: { problemTypeId: string; concludeTypeId: string }) => pair.problemTypeId === typeId && pair.concludeTypeId === "conclude"))
   .map(([id]) => id).sort();
 
 it("offers the drill in the language practice kinds only, checked like target, with hear forms checked by the speech part", async t => {
-  const h = harness(t, [
+  const h = await harness(t, [
     { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
     { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
     { id: "native", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: "practice" },
   ], { languages: ["es"] });
-  const casa = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
+  const casa = await addWord(h.db(), "es", "casa", "house");
   const drill = () => h.problemTypes.get("drill");
   assert.deepEqual(offeredIn(h, "drill"), ["es-practice"], "practice kinds only, never lessons or native practice");
   assert.equal(drill().availability, "selected", "no kind gets it without listing it");
@@ -48,11 +48,11 @@ it("offers the drill in the language practice kinds only, checked like target, w
 });
 
 it("offers story relay in the language practice kinds only, checks each turn against the word's next test and the chat's last story turn, and refuses a blank sentence", async t => {
-  const h = harness(t, [
+  const h = await harness(t, [
     { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
     { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
   ], { languages: ["es"] });
-  const vecino = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'vecino', 'vecino', 'neighbour')").run().lastInsertRowid);
+  const vecino = await addWord(h.db(), "es", "vecino", "neighbour");
   const story = () => h.problemTypes.get("story_relay");
   assert.deepEqual(offeredIn(h, "story_relay"), ["es-practice"], "practice kinds only");
   assert.equal(story().availability, "selected", "no kind gets it without listing it");
@@ -83,12 +83,12 @@ it("offers story relay in the language practice kinds only, checks each turn aga
 });
 
 it("offers hinge reading in the language practice kinds only, checks it against the repository, and processes each answer with its word and whether it was looked up", async t => {
-  const h = harness(t, [
+  const h = await harness(t, [
     { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
     { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
   ], { languages: ["es"] });
-  const insert = (form: string, meaning: string) => Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', ?, ?, ?)").run(form, form, meaning).lastInsertRowid);
-  const ids: [number, number, number] = [insert("café", "coffee"), insert("vecino", "neighbour"), insert("mesa", "table")];
+  const insert = (form: string, meaning: string) => addWord(h.db(), "es", form, meaning);
+  const ids: [number, number, number] = [await insert("café", "coffee"), await insert("vecino", "neighbour"), await insert("mesa", "table")];
   const hinge = () => h.problemTypes.get("hinge_reading");
   assert.deepEqual(offeredIn(h, "hinge_reading"), ["es-practice"], "practice kinds only");
   assert.equal(hinge().availability, "selected", "no kind gets it without listing it");
@@ -115,8 +115,8 @@ it("offers hinge reading in the language practice kinds only, checks it against 
 });
 
 it("remembers \"Give me a start\" on a story turn in the backend, per problem, so a submission that lost the flag in a reload is processed as helped", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
-  const vecino = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'vecino', 'vecino', 'neighbour')").run().lastInsertRowid);
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const vecino = await addWord(h.db(), "es", "vecino", "neighbour");
   const payload = { target: [{ id: vecino }], form: "write_cued", cue: "neighbour", story: [], line: "Ana llegó a Madrid.", start: "Su" };
   const input = { statement: "?", payload: { ...payload, modelSolution: "Su vecino la ayudó." } };
   const signal = new AbortController().signal;
@@ -133,7 +133,7 @@ it("remembers \"Give me a start\" on a story turn in the backend, per problem, s
 });
 
 it("offers dictogloss in the language practice kinds only, refuses it while speech isn't set up, and processes each submission with the listens used", async t => {
-  const h = harness(t, [
+  const h = await harness(t, [
     { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE },
     { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON },
   ], { languages: ["es"] });
@@ -161,7 +161,7 @@ it("offers dictogloss in the language practice kinds only, refuses it while spee
 });
 
 it("counts a dictogloss's two listens in the backend, per problem: listen 1, then 2, then refused, and reads the count without spending one", async t => {
-  const h = harness(t, [], { languages: ["es"] });
+  const h = await harness(t, [], { languages: ["es"] });
   const listen = (input: unknown) => h.handlers.get("dictogloss-listen")!(input);
   const listens = (input: unknown) => h.handlers.get("dictogloss-listens")!(input);
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 0 });
@@ -176,7 +176,7 @@ it("counts a dictogloss's two listens in the backend, per problem: listen 1, the
 });
 
 it("checks a dictogloss submission against the backend's own listen count and saves that count, so a submission cannot claim listens that were not played or fewer than were", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
   const input = { statement: "?", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" }, modelSolution: "Ana pidió un café." } };
   const dictogloss = () => h.problemTypes.get("dictogloss");
   const submit = (submission: object) => dictogloss().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
@@ -196,7 +196,7 @@ it("checks a dictogloss submission against the backend's own listen count and sa
 });
 
 it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
   // The backend counts the listens.
   for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ problemId });
   const input = { statement: "?", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" }, modelSolution: "Ana pidió un café." } };
@@ -220,7 +220,7 @@ it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it
 });
 
 it("remembers a dictogloss's Show text in the backend, per problem, so after a reload that loses the card's draft a rebuild or \"I don't know\" is still refused", async t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
   const input = { statement: "?", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" }, modelSolution: "Ana pidió un café." } };
   const submit = (problemId: string, submission: object) => h.problemTypes.get("dictogloss").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
   const show = (value: unknown) => h.handlers.get("dictogloss-show")!(value);
@@ -237,10 +237,10 @@ it("remembers a dictogloss's Show text in the backend, per problem, so after a r
   await assert.rejects(async () => show({}), /Expected problemId/);
 });
 
-it("refuses a second answer to a hinge question already answered in the chat, and takes the first answer to each other question", t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
-  const insert = (form: string) => Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', ?, ?, 'm')").run(form, form).lastInsertRowid);
-  const payload = spanishHinge([insert("café"), insert("vecino"), insert("mesa")]);
+it("refuses a second answer to a hinge question already answered in the chat, and takes the first answer to each other question", async t => {
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const insert = (form: string) => addWord(h.db(), "es", form, "m");
+  const payload = spanishHinge([await insert("café"), await insert("vecino"), await insert("mesa")]);
   const input = { statement: "?", payload: { ...payload, modelSolution: "x" } };
   const envelope = (submission: object) => ({ kind: "plugin-problem-submission", problemId: "p1", pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, submission, thinking: "" });
   (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
@@ -255,17 +255,17 @@ it("refuses a second answer to a hinge question already answered in the chat, an
   assert.deepEqual(submit({ status: "answered", question: 1, choice: "A coffee", tapped: [] }, "p2"), [], "another card's question 1 is its own");
 });
 
-it("refuses a drill on a word that isn't saved without a meaning", t => {
-  const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+it("refuses a drill on a word that isn't saved without a meaning", async t => {
+  const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
   const pose = (payload: object) => h.problemTypes.get("drill").validateProblem({ chatId: "practice", contractVersion: 1, input: { statement: "?", payload: { ...payload, modelSolution: "vecino" } } }) ?? [];
   assert.deepEqual(pose({ form: "write_cued", target: [{ form: "vecino" }] }), ['target entry 1 is a word that isn\'t saved, so it needs a short meaning: {"form": "vecino", "meaning": "…"}.']);
   assert.deepEqual(pose({ form: "write_cued", target: [{ form: "vecino", meaning: "neighbour" }] }), []);
 });
 
 // Every practice problem type goes through one registration helper (the drill above is one of them).
-it("registers a practice problem type through one helper: offered only where a session kind lists it, refused outside practice with its own message, its target checked like target, and released on dispose", t => {
-  const temp = tempStore(); t.after(temp.dispose);
-  const casa = Number(temp.store.db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
+it("registers a practice problem type through one helper: offered only where a session kind lists it, refused outside practice with its own message, its target checked like target, and released on dispose", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
+  const casa = await addWord(temp.store, "es", "casa", "house");
   const registered = new Map<string, any>();
   const ctx = { manifest: { id: "language-learning" }, registerProblemType(definition: { id: string }) {
     if (registered.has(definition.id)) throw new Error(`Duplicate problem type: ${definition.id}`);

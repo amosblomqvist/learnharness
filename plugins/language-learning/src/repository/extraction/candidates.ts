@@ -1,5 +1,5 @@
 /** The saved items shown to the extractor for one batch, each with the reason it was found. */
-import type { ItemRow, Store } from "../db/store.ts";
+import type { ItemRow, Store } from "../store/store.ts";
 import { GAP, accentFree, formKey, markFold, parts, spacedScript } from "../words/normalize.ts";
 import { parseDeclared, type Batch, type RenderedMessage } from "./transcript.ts";
 import type { ResolveCandidate } from "./workers/resolve.ts";

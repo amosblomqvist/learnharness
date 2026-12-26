@@ -170,7 +170,7 @@ In a hinge reading (`hinge_reading`) the learner reads a short text that stays o
 
 In a dictogloss (`dictogloss`) the learner hears a short passage twice, with no text, and writes it down from memory. The tutor names the words it judges; the other words are never judged. A passage speaks at most 2,000 characters. The plugin counts the two listens, so reloading the page gives no extra listen. The learner can take notes in "Your thinking" while it plays; the notes are never judged. Each judged word is saved as `hear_type`. A judged word left out of the rebuild is saved as a miss by the code. In a script written with spaces, the check trusts the form the background check quoted from the rebuild. A right answer then stands when that form is in the rebuild as whole words, even if it is another word. In a script written without spaces, the check does not trust that form. There, a judged word that is in the rebuild in no form the check knows is never saved as right. A word the rebuild holds in pinyin or other Latin letters counts for hearing and teaches no spelling. A word written another way saves nothing and owes a retest. "Show text" ends the passage: nothing is saved and nothing is owed. The audio is prepared when the card opens. After the rebuild, the card shows the passage beside it and says "Checking…" until the background check has saved the result; then it colours the judged words and lists each one's result. A word with no saved result in a checked rebuild is shown as said another way. A judged word may stand in another form; the tutor names it in appears_as, and the app checks that this form is in the passage.
 
-The three cards show results in the same words: Right, Right with help, Miss, Said another way, Didn't know. A card that waits for the background check asks the backend again when its page opens, when a turn of its chat ends, and when the plugin says a batch was saved. It says "Not checked." for a dismissed question, and for one whose batch was skipped after three failures, which the plugin remembers until it restarts.
+The three cards show results in the same words: Right, Right with help, Miss, Said another way, Didn't know. A card that waits for the background check asks the backend again when its page opens, when a turn of its chat ends, and when the plugin says a batch was saved. It says "Not checked." for a dismissed question, and for one whose batch was skipped after three failures.
 
 In language sessions, the host's question tools also get a required `target` field: `quiz` and `explain` for the teacher, and `probe` and `recall` for the prober. The agent lists the items the question tests, each by id or by dictionary form, or `[]`. The plugin checks the list when the question is posed. An id that is not a saved item of the session's language, or a form with a placeholder such as "把 + O + V", sends the call back to the agent to fix. The field is saved in the chat with the question.
 
@@ -186,18 +186,30 @@ Other sessions get no tools and no notes, and their question tools stay as the h
 
 The repository is saved on your device, in the plugin's data folder (`core-plugin-data/language-learning/` in the app's data folder):
 
-- `language-repository.sqlite` holds the items, remembered spellings, pronunciations, observations, assessments, schedules, the batches already read, and settings.
+- `repository/` holds the records, as plain files:
+  - `words.jsonl`: each word or expression with its meaning, what was added to the meaning later, and which sessions' questions used it.
+  - `observations.jsonl`: what the learner showed about a word, with the quoted answer and the session and message it came from.
+  - `assessments.jsonl`: each level judgment, with its reason and the observations it cites.
+  - `pronunciations.jsonl`: the fetched pronunciations.
+  - `finalized.jsonl`: which messages have been read, and which were skipped.
+  - `settings.json`: the repository's settings.
+  - `retry.json`: failed tries, and words waiting for a fresh level.
+  - `format.json`: the format version and the date the repository was created.
+  - `pending.json`: a write in progress. An interrupted one is finished at the next start, with no new model call.
+- `playback/` holds, per question with audio, the speed it was heard at.
 - `records/repository/coverage.jsonl` is the app's own note of which messages it has sent.
 - `tasks/` holds the app's record of each background model call. Each record includes the prompt, so it contains the chat lines that were sent to the extractor, auditor or strong model, and the model's reply.
 - `usage.jsonl` holds the token counts and cost of those calls.
 
-`language-repository.sqlite` is at database version 1. The plugin refuses to open a database with a newer version and leaves that file unchanged.
+Due dates and remembered spellings are not saved: they are worked out from the records.
+
+`repository/` is at format version 1. The plugin refuses to read a newer version, or a file it can't understand, and changes nothing. A `settings.json` it can't read is never overwritten: the defaults apply until you fix or remove it. Each `.jsonl` file holds at most 64 MiB or 100,000 lines. At that point nothing new is recorded, the Words page says so, and lessons keep working.
 
 The transcript lines also go to the model provider you set for the extractor and auditor slots, and for the strong slot when it is set, like any other model call.
 
 A pronunciation click sends the word, its kind, its language, its saved meaning, the notation the learner's other words in that language use, and up to two of the learner's sentences from answers saved as right, to the model pinned as extractor. Its token counts go to `usage.jsonl`.
 
-Deleting a session keeps its observations and task records by default; the view shows it as a deleted chat. The delete dialog also offers **Also remove its Language repository traces**. With it checked, the plugin removes the session's observations, the spellings that no other session taught, and every item left with no observation, with its pronunciations. Items that keep observations from other sessions lose their assessments, get their schedule rebuilt from what is left, and are assessed again on the next run.
+Deleting a session keeps its observations and task records by default; the view shows it as a deleted chat. The delete dialog also offers **Also remove its Language repository traces**. With it checked, the plugin removes from the files the session's observations, the meanings it added, and every word it saved that no other session answered or used, with its pronunciations. The spellings only that session taught go with its observations. A word that loses a meaning loses its pronunciations too. Words the session had answered that stay lose their assessments, and are assessed again from what is left.
 
 ## Where the code is
 
@@ -210,7 +222,7 @@ Paths are under `src/repository/`. The files at the top register what the part o
 
 The folders hold the rest:
 
-- `db/`: the SQLite schema and every database read and write.
+- `store/`: the record files under `repository/`, and every read and write of them.
 - `sessions/`: the language kinds, their prompt notes, the settings, language names and the language profiles.
 - `words/`: text normalising, which saved word a form fits, where a text holds a word, and the pronunciation call's text and checks.
 - `ladder/`: abilities and levels, the review schedule, ratings and the assessment weights.

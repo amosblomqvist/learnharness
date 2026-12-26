@@ -21,7 +21,7 @@ function languageScope(pluginId: string) {
   return { scope, set };
 }
 
-export function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "connect"> = {}): () => void {
+export async function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "connect"> = {}): Promise<() => void> {
   // Listening questions and their instructions apply in the language kinds only.
   const languages = languageScope(ctx.manifest.id);
   let connection: RepositoryConnection | undefined;
@@ -35,7 +35,7 @@ export function activate(ctx: PluginBackendContext, options: Omit<ListeningBacke
   };
   // A correction scene's voices are checked by the speech part too; without it the scene is checked as text only.
   const sceneAudio = { problems: (payload: Parameters<SpeechConnection["sceneProblems"]>[0]) => speechConnection?.sceneProblems(payload) ?? [] };
-  const repository = activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio,
+  const repository = await activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio,
     purged: createPlaybackFiles(ctx.dataDirectory).purge });
   let speech: () => void;
   // Listening poses declare their items in payload.target, checked like the host question tools' target.

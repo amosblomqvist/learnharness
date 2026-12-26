@@ -3,9 +3,10 @@ import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { Store } from "../src/repository/db/store.ts";
+import { Store } from "../src/repository/store/store.ts";
 import { listeningInstructions } from "../src/speech/contract.ts";
 import { harness, ID, KEY, speechReady } from "./harness.ts";
+import { storageIn } from "./repository/helpers.ts";
 
 // A lesson kind lists every lesson question type, so its tools are offered together.
 const LESSON_TOOLS = {
@@ -13,8 +14,8 @@ const LESSON_TOOLS = {
   teacher: ["choice_prediction", "choice_question", "correction_scene", "dialogue_prediction", "dialogue_question", "listening_prediction", "listening_question", "typed_prediction", "typed_question"],
 };
 
-test("one activation registers the speech and repository parts once each", t => {
-  const h = harness(t, undefined, { languages: ["es"] });
+test("one activation registers the speech and repository parts once each", async t => {
+  const h = await harness(t, undefined, { languages: ["es"] });
   assert.deepEqual(h.names("handler"), [
     "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "get-playback", "get-pronunciations", "get-settings", "get-status", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
     "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-playback", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
@@ -32,7 +33,7 @@ test("one activation registers the speech and repository parts once each", t => 
 });
 
 test("the renamed settings operations reach their own part", async t => {
-  const h = harness(t);
+  const h = await harness(t);
   const saved = await h.call<{ settings: { languages: string[] } }>("save-repository-settings", { languages: ["es"] });
   assert.deepEqual(saved.settings.languages, ["es"]);
   assert.deepEqual(h.names("session kind"), ["es-lesson", "es-practice"]);
@@ -45,7 +46,7 @@ test("the renamed settings operations reach their own part", async t => {
 });
 
 test("cleanup releases everything both parts registered", async t => {
-  const h = harness(t);
+  const h = await harness(t);
   await h.call("save-repository-settings", { languages: ["es", "zh"] });
   await speechReady(h);
   assert.ok(h.size("instructions") > 0);
@@ -56,7 +57,7 @@ test("cleanup releases everything both parts registered", async t => {
 
 
 test("Listening questions and instructions are offered in the language kinds only", async t => {
-  const h = harness(t, undefined, { languages: ["es"] });
+  const h = await harness(t, undefined, { languages: ["es"] });
   for (const agent of ["prober", "teacher"] as const) {
     assert.deepEqual(h.turn(`${ID}:es-lesson`, agent).questionTools, LESSON_TOOLS[agent], agent);
     assert.deepEqual(h.turn("teach", agent).questionTools, [], `${agent} in a native session`);
@@ -71,7 +72,7 @@ test("Listening questions and instructions are offered in the language kinds onl
 });
 
 test("Listening questions and instructions follow the languages list", async t => {
-  const h = harness(t, undefined, { languages: ["es"] });
+  const h = await harness(t, undefined, { languages: ["es"] });
   await speechReady(h);
   await h.call("save-repository-settings", { languages: ["es", "zh"] });
   assert.deepEqual(h.turn(`${ID}:zh-lesson`, "prober").questionTools, LESSON_TOOLS.prober, "a language added later gets them");
@@ -88,7 +89,7 @@ test("Listening questions and instructions follow the languages list", async t =
   for (const [kind, set] of h.live) assert.equal(set.size, 0, `${kind} released`);
 });
 
-const DIALOGUE_VOICES = async (h: ReturnType<typeof harness>, extra: string[] = []) => {
+const DIALOGUE_VOICES = async (h: Awaited<ReturnType<typeof harness>>, extra: string[] = []) => {
   await h.call("list-voices");
   await h.call("choose-voice", { target: "dialogue", voiceId: "voice-a" });
   await h.call("choose-voice", { target: "dialogue", voiceId: "voice-b" });
@@ -97,7 +98,7 @@ const DIALOGUE_VOICES = async (h: ReturnType<typeof harness>, extra: string[] = 
 };
 
 test("hear drills are refused until Text-to-speech is set up; read and write drills are always available", async t => {
-  const h = harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
+  const h = await harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
   const drill = h.problemTypes.get("drill") as unknown as { validateProblem(context: object): string[] | undefined };
   const pose = (payload: object, modelSolution: string) => drill.validateProblem({ chatId: "p1", contractVersion: 1, input: { statement: "?", payload: { ...payload, modelSolution } } }) ?? [];
   const write = { form: "write_cued", target: [{ form: "casa", meaning: "house" }] };
@@ -130,7 +131,7 @@ test("hear drills are refused until Text-to-speech is set up; read and write dri
 });
 
 test("a dictogloss is refused until speech is set up, then checked against the voice model's own limit and languages", async t => {
-  const h = harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
+  const h = await harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
   const dictogloss = h.problemTypes.get("dictogloss") as unknown as { validateProblem(context: object): string[] | undefined };
   const pose = (text: string, language = "es") => dictogloss.validateProblem({ chatId: "p1", contractVersion: 1,
     input: { statement: "?", payload: { target: [{ form: "casa", meaning: "house" }], passage: { text, language }, modelSolution: text } } }) ?? [];
@@ -144,7 +145,7 @@ test("a dictogloss is refused until speech is set up, then checked against the v
 });
 
 test("the practice agent hears about drill audio only while Text-to-speech is set up, and about dialogue voices only while they are", async t => {
-  const h = harness(t, undefined, { languages: ["es"] });
+  const h = await harness(t, undefined, { languages: ["es"] });
   const drillNote = () => h.turn(`${ID}:es-practice`, "practice").notes.filter(text => text.startsWith("Hear drills"));
   assert.deepEqual(drillNote(), []);
   await speechReady(h);
@@ -156,20 +157,17 @@ test("the practice agent hears about drill audio only while Text-to-speech is se
 });
 
 /** A data folder whose repository holds one word, answered right once and due since 2020. */
-function dueRepository(t: TestContext, language: string, form: string, meaning: string): string {
+async function dueRepository(t: TestContext, language: string, form: string, meaning: string): Promise<string> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "lh-language-learning-backend-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const store = new Store(path.join(directory, "language-repository.sqlite"));
-  const { itemIds: [item] } = store.saveBatch("c1", "o1", [{ ref: "a", language, kind: "word", form, form_key: form, meaning }], [{ modality: "read", task: "options",
-    help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: "o1", occurred_at: "2026-11-02T00:00:00.000Z", item_ref: "a" }]);
-  store.db.prepare(`INSERT OR REPLACE INTO item_schedule (item_id, due, due_day, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, learning_steps, state, last_review)
-    VALUES (?, '2020-01-01T00:00:00.000Z', NULL, 1, 5, 0, 0, 1, 0, 0, 1, NULL)`).run(item!);
-  store.close();
+  const store = await Store.open(storageIn(directory));
+  await store.saveBatch("c1", "o1", [{ ref: "a", language, kind: "word", form, form_key: form, meaning }], [{ modality: "read", task: "options",
+    help: "none", outcome: "right", claim: null, used_form: form, quote: form, fix: null, chat_id: "c1", message_id: "o1", occurred_at: "2020-01-01T00:00:00.000Z", item_ref: "a" }]);
   return directory;
 }
 
 /** The written and heard tests due_items offers next for one word, in one chat of one language kind. */
-async function dueLadder(h: ReturnType<typeof harness>, chatId: string, agent: string, kind: string, form: string) {
+async function dueLadder(h: Awaited<ReturnType<typeof harness>>, chatId: string, agent: string, kind: string, form: string) {
   const tools = [...h.live.get("tools")!].flatMap(value => (value as { create(context: object): { name: string; execute(id: string, params: object): Promise<{ details: { items: { form: string; next_test: { form: string }; next_heard?: { form: string } }[] } }> }[] })
     .create({ chatId, agent, sessionKindId: `${ID}:${kind}` }));
   const due = tools.find(tool => tool.name === "due_items")!;
@@ -178,8 +176,8 @@ async function dueLadder(h: ReturnType<typeof harness>, chatId: string, agent: s
 }
 
 test("due_items gives next_heard only while Text-to-speech is set up, and next_test stays written", async t => {
-  const directory = dueRepository(t, "es", "casa", "house");
-  const h = harness(t, directory, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
+  const directory = await dueRepository(t, "es", "casa", "house");
+  const h = await harness(t, directory, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
   const next = () => dueLadder(h, "p1", "practice", "es-practice", "casa");
   assert.deepEqual(await next(), ["write_cued", undefined], "no audio: no next_heard");
   await speechReady(h);
@@ -189,8 +187,8 @@ test("due_items gives next_heard only while Text-to-speech is set up, and next_t
 });
 
 test("due_items gives no next_heard when the chosen voice model does not speak the session's language", async t => {
-  const directory = dueRepository(t, "zh", "米饭", "rice");
-  const h = harness(t, directory, { languages: ["zh"], sessions: { p1: `${ID}:zh-practice`, l1: `${ID}:zh-lesson` } });
+  const directory = await dueRepository(t, "zh", "米饭", "rice");
+  const h = await harness(t, directory, { languages: ["zh"], sessions: { p1: `${ID}:zh-practice`, l1: `${ID}:zh-lesson` } });
   const next = (chatId: string, agent: string, kind: string) => dueLadder(h, chatId, agent, kind, "米饭");
   await speechReady(h);
   assert.deepEqual(await next("p1", "practice", "zh-practice"), ["write_cued", undefined], "the voice model speaks only es: no next_heard");
@@ -206,10 +204,10 @@ const typedAnswer = (text: string) => [
 ];
 
 const SCENE_NOTE = "Correction scenes (correction_scene)";
-const sceneNotes = (h: ReturnType<typeof harness>, kind: string, agent: "prober" | "teacher") => h.turn(kind, agent).notes.filter(text => text.startsWith(SCENE_NOTE));
+const sceneNotes = (h: Awaited<ReturnType<typeof harness>>, kind: string, agent: "prober" | "teacher") => h.turn(kind, agent).notes.filter(text => text.startsWith(SCENE_NOTE));
 
 test("the correction scene is a teach question of the lesson kinds only, with its voice note for the teacher while dialogue voices are set up", async t => {
-  const h = harness(t, undefined, { languages: ["es"] });
+  const h = await harness(t, undefined, { languages: ["es"] });
   assert.ok(h.turn(`${ID}:es-lesson`, "teacher").questionTools.includes("correction_scene"));
   assert.ok(!h.turn(`${ID}:es-lesson`, "prober").questionTools.includes("correction_scene"), "no probe tool");
   for (const kind of [`${ID}:es-practice`, "teach", "practice", `${ID}:fr-lesson`]) assert.ok(!h.turn(kind, "teacher").questionTools.includes("correction_scene"), kind);
@@ -235,7 +233,7 @@ test("the correction scene is a teach question of the lesson kinds only, with it
 test("a scene is refused outside a lesson, and checked against the chat's last answer, its target and the scene voices", async t => {
   const LAST = "Quiero un café, por favor. Gracias.";
   const answered = typedAnswer(LAST);
-  const h = harness(t, undefined, { languages: ["es"], sessions: { l1: { kind: `${ID}:es-lesson`, messages: answered }, p1: `${ID}:es-practice` } });
+  const h = await harness(t, undefined, { languages: ["es"], sessions: { l1: { kind: `${ID}:es-lesson`, messages: answered }, p1: `${ID}:es-practice` } });
   const scene = h.questionTypes.get("correction-scene") as unknown as { validateQuestion(context: object): string[] | undefined };
   const payload = {
     moment: "unnatural", target: [{ form: "café" }], language: "es", setting: "You are in a bar with a friend.",
@@ -272,7 +270,7 @@ test("a scene is refused outside a lesson, and checked against the chat's last a
 
 test("a scene whose speakers leave no voice for the learner's line is refused", async t => {
   const answered = typedAnswer("Quiero un café.");
-  const h = harness(t, undefined, { languages: ["es"], sessions: { l1: { kind: `${ID}:es-lesson`, messages: answered } } });
+  const h = await harness(t, undefined, { languages: ["es"], sessions: { l1: { kind: `${ID}:es-lesson`, messages: answered } } });
   const scene = h.questionTypes.get("correction-scene") as unknown as { validateQuestion(context: object): string[] | undefined };
   const cast = (...voices: string[]) => ({
     moment: "unnatural", target: [{ form: "café" }], language: "es", setting: "You are in a bar.",

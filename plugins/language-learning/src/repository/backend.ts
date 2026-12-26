@@ -1,15 +1,14 @@
 /** The Language repository's backend. `activate` lists what it registers, in the order it registers it; each step below
  * gets what it shares with the others as the Repository it is given. */
-import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
-import { Store, type PronunciationRow } from "./db/store.ts";
+import { Store, type PronunciationRow } from "./store/store.ts";
 import { languageName } from "./sessions/languages.ts";
-import { Pipeline, errorText, pinnedModel } from "./extraction/pipeline.ts";
+import { Pipeline, declaredIds, errorText, pinnedModel } from "./extraction/pipeline.ts";
 import { PRONUNCIATION_INSTRUCTIONS, checkAnswer, parseAnswer, pronunciationInput } from "./words/pronunciation.ts";
 import { QuietTimers } from "./extraction/quiet.ts";
 import { DEFAULT_SETTINGS, applyChange, cloneSettings, regionOf } from "./sessions/settings.ts";
 import { createTools, dueState, fixedSince, ladderPlace, ladderView, type LadderTrack } from "./tools.ts";
-import { DAY_START, startTwoTypesOnce, type AbilityState } from "./ladder/abilities.ts";
+import { DAY_START, type AbilityState } from "./ladder/abilities.ts";
 import type { DrillForm } from "./questions/drill.ts";
 import { isDue } from "./ladder/scheduler.ts";
 import { renderAll, type LhMessage } from "./extraction/transcript.ts";
@@ -26,8 +25,6 @@ import { resolveDefinition } from "./extraction/workers/resolve.ts";
 import { assessDefinition } from "./extraction/workers/assess.ts";
 import { choiceQuizType, correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
 
-export const DB_FILE = "language-repository.sqlite";
-
 /** What "Process now" says when it could not run everything. */
 const EXTRACTION_OFF = "Extraction is switched off.";
 const CHAT_BUSY = "A chat is busy. Try again in a moment.";
@@ -35,6 +32,8 @@ const CHAT_BUSY = "A chat is busy. Try again in a moment.";
 const PROCESS_ROUNDS = 10;
 
 interface RepositoryBackendOptions {
+  /** Given the repository once it is read: how a test arranges data in the running backend. */
+  opened?(store: Store): void;
   /** Called with the listed languages at activation and after each change to them. */
   languagesChanged?(languages: string[]): void;
   /** Receives what the repository offers the plugin's other part. */
@@ -88,16 +87,14 @@ interface Repository extends QuestionsContext {
   kindOf(sessionKindId: string | undefined): LanguageKind | null;
 }
 
-export function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): () => void {
-  const store = new Store(path.join(ctx.dataDirectory, DB_FILE));
-  // The first start with the two-types rule on saves when it turned on, before any level is checked against it.
-  startTwoTypesOnce(store, new Date().toISOString());
+export async function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): Promise<() => void> {
+  const store = await Store.open(ctx.storage, { signal: ctx.signal });
+  options.opened?.(store);
   let disposed = false;
   const offs: (() => void)[] = [];
   const repo = repositoryOf(ctx, options, store, () => disposed);
   options.connect?.(connectionOf(repo));
-  const skipped = skippedMessages();
-  const pipeline = pipelineOf(repo, skipped);
+  const pipeline = pipelineOf(repo);
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
@@ -109,15 +106,14 @@ export function activate(ctx: PluginBackendContext, options: RepositoryBackendOp
   kinds.sync();
   offs.push(() => kinds.dispose());
   offs.push(...registerPageHandlers(repo, pipeline));
-  offs.push(...registerCardHandlers(repo, memory, skipped.has));
+  offs.push(...registerCardHandlers(repo, memory, (chatId, messageId) => store.skippedMessage(chatId, messageId)));
   offs.push(...registerSettingsHandlers(repo, kinds.sync));
-  offs.push(watchTurns(repo, extraction));
+  offs.push(watchTurns(repo, extraction, error => pipeline.report(error)));
   offs.push(scheduleStartup(repo, extraction));
   return () => {
     if (disposed) return;
     disposed = true;
     for (const off of offs.reverse()) { try { off(); } catch { /* keep releasing */ } }
-    store.close();
   };
 }
 
@@ -144,21 +140,9 @@ function connectionOf({ store, languageChat }: Repository): RepositoryConnection
   };
 }
 
-/** The messages of the batches skipped after three failures, kept in memory: an app restart forgets
- * them (a stored list would need a new database version). */
-function skippedMessages() {
-  const keys = new Set<string>();
-  const key = (chatId: string, messageId: string) => `${chatId}\u0000${messageId}`;
-  return {
-    add: (chatId: string, messageIds: readonly string[]) => { for (const id of messageIds) keys.add(key(chatId, id)); },
-    has: (chatId: string, messageId: string) => keys.has(key(chatId, messageId)),
-  };
-}
-
-function pipelineOf({ ctx, store, changed }: Repository, skipped: ReturnType<typeof skippedMessages>): Pipeline {
+function pipelineOf({ ctx, store, changed }: Repository): Pipeline {
   return new Pipeline({
     store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed,
-    skipped: skipped.add,
     catalog: () => ctx.inference.catalog(),
   });
 }
@@ -384,7 +368,7 @@ async function getPronunciations({ ctx, store, changed }: Repository, input: unk
     const reasons = new Map(checked.failed.map(f => [f.id, f.reason]));
     for (const [id, rows] of checked.words) {
       // Saved for the meaning that was sent; a meaning that grew meanwhile leaves the word out of date.
-      try { store.replacePronunciations(id, rows, fetchedAt, meanings.get(id)); }
+      try { await store.replacePronunciations(id, rows, fetchedAt, meanings.get(id)); }
       catch (error) { reasons.set(id, errorText(error)); }
     }
     const results = ids.map((itemId): PronunciationResult => {
@@ -423,18 +407,18 @@ async function processNow({ ctx, kindOf }: Repository, pipeline: Pipeline) {
 function registerSettingsHandlers({ ctx, store, changed }: Repository, syncKinds: () => void): (() => void)[] {
   return [
     ctx.handle("get-settings", () => ({ settings: store.settings(), defaults: DEFAULT_SETTINGS })),
-    ctx.handle("save-repository-settings", input => {
+    ctx.handle("save-repository-settings", async input => {
       const next = applyChange(store.settings(), input);
-      store.saveSettings(next);
+      await store.saveSettings(next);
       syncKinds();
       changed();
       return { settings: next, defaults: DEFAULT_SETTINGS };
     }),
-    ctx.handle("reset-settings", () => {
+    ctx.handle("reset-settings", async () => {
       // The languages list is not a weight: resetting keeps it, so no language's sessions close. The regions are kept
       // with it.
       const { languages, regions } = store.settings();
-      store.saveSettings({ ...cloneSettings(DEFAULT_SETTINGS), languages, ...(regions ? { regions } : {}) });
+      await store.saveSettings({ ...cloneSettings(DEFAULT_SETTINGS), languages, ...(regions ? { regions } : {}) });
       syncKinds();
       changed();
       return { settings: store.settings(), defaults: DEFAULT_SETTINGS };
@@ -465,7 +449,7 @@ function turnTracker(ctx: PluginBackendContext) {
 /** What follows each turn of a language chat. A practice turn saves the words its questions brought, and one that
  * concluded a problem is extracted right away. A lesson turn saves its "new" words, and once the summary card's turn has
  * ended the rest of the lesson is extracted right away. Every settled turn restarts the chat's quiet wait. */
-function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extraction): () => void {
+function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extraction, report: (error: unknown) => void): () => void {
   const { ctx, languageChat } = repo;
   const turns = turnTracker(ctx);
   return ctx.events.on(event => {
@@ -473,12 +457,13 @@ function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extracti
       quiet.started(event.chatId);
       if (languageChat(event.chatId)) turns.started(event.chatId);
     } else if (event.type === "turn-settled") {
-      const kind = languageChat(event.chatId);
-      if (kind?.shape === "practice") saveBrought(repo, kind.language, turns.messages(event.chatId));
-      if (kind?.shape === "lesson") saveLessonNew(repo, kind.language, turns.messages(event.chatId));
-      if (kind?.shape === "practice" && concluded(turns.messages(event.chatId))) void extractNow(event.chatId);
-      if (kind?.shape === "lesson" && showedSummary(turns.messages(event.chatId))) void extractNow(event.chatId);
-      turns.settled(event.chatId);
+      const { chatId } = event;
+      const kind = languageChat(chatId);
+      const turn = turns.messages(chatId);
+      const saved = kind ? saveQuestionWords(repo, kind, chatId, turn).catch(report) : Promise.resolve();
+      // The questions' words are saved before the chat is read.
+      if ((kind?.shape === "practice" && concluded(turn)) || (kind?.shape === "lesson" && showedSummary(turn))) void saved.then(() => extractNow(chatId));
+      turns.settled(chatId);
       if (kind) quiet.settled(event.chatId);
     } else if (event.type === "record-changed") {
       // The learner dismissing a practice question ends it with no turn, so it is extracted as a conclusion is.
@@ -489,28 +474,37 @@ function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extracti
   });
 }
 
-/** The words the practice questions posed in a turn bring, saved with their meanings, unless a saved item matches by
- * key, known spelling or mark variant. A pose the host refused brings nothing. A word marked "new" is saved beside the
- * saved word with its letters, from a target entry or, after the target's words, a hinge text's token; this is the only
- * place a "new" word is created. */
-function saveBrought({ store, changed }: Repository, language: string, turn: readonly LhMessage[] | null): void {
-  const words = (turn ?? []).flatMap(m => {
+/** Saves what a turn's questions bring: the new words with their meanings, and which saved words each question used.
+ * A practice question brings every declared word a saved item doesn't match by key, known spelling or mark variant; a
+ * lesson question brings only the entries marked "new" (the background check creates its other words). A word marked
+ * "new" is saved beside the saved word with its letters, and this is the only place a "new" word is created. A pose the
+ * host refused brings nothing. */
+async function saveQuestionWords({ store, changed }: Repository, kind: LanguageKind, chatId: string, turn: readonly LhMessage[] | null): Promise<void> {
+  const questions = kind.shape === "practice" ? practiceQuestions(turn ?? []) : lessonQuestions(turn ?? []);
+  const words = questions.flatMap(q => q.brought.map(word => ({ ...word, messageId: q.messageId })));
+  if (words.length && (await store.saveBroughtWords(kind.language, words, chatId)).length) changed();
+  const uses = questions.flatMap(q => [...declaredIds(store, kind.language, q.declared).ids].map(itemId => ({ itemId, messageId: q.messageId })));
+  if (uses.length) await store.recordUses(chatId, uses);
+}
+
+interface PosedQuestion { messageId: string; declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }
+
+function practiceQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
+  return turn.flatMap(m => {
     if (m.role !== "toolResult" || m.isError) return [];
     const snapshot = problemSnapshot(m);
     const type = practiceType(snapshot?.typeId);
     if (!type) return [];
     const payload = snapshot?.input?.payload;
-    return [...broughtWords(type.declared(payload)), ...(type.typeId === HINGE_TYPE_ID ? broughtTokens(payload) : [])];
+    const declared = type.declared(payload);
+    return [{ messageId: m.id, declared: Array.isArray(declared) ? declared : [],
+      brought: [...broughtWords(declared), ...(type.typeId === HINGE_TYPE_ID ? broughtTokens(payload) : [])] }];
   });
-  if (words.length && store.saveBroughtWords(language, words).length) changed();
 }
 
-/** The lesson's counterpart of saveBrought: the target entries marked "new" of every lesson question posed in a turn,
- * saved beside the saved word with their letters. A pose the host refused brings nothing (renderAll skips it), and an
- * entry without "new" saves nothing here: the background check creates that word. */
-function saveLessonNew({ store, changed }: Repository, language: string, turn: readonly LhMessage[] | null): void {
-  const words = renderAll(turn ?? []).flatMap(m => m.declared.flatMap(d => broughtWords(d.entries))).filter(w => w.new);
-  if (words.length && store.saveBroughtWords(language, words).length) changed();
+function lessonQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
+  return renderAll(turn).flatMap(m => m.declared.map(d => ({ messageId: m.id, declared: Array.isArray(d.entries) ? d.entries : [],
+    brought: broughtWords(d.entries).filter(w => w.new) })));
 }
 
 /** Whether a practice problem was concluded in these messages. */

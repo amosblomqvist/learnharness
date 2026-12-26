@@ -1,7 +1,7 @@
 /** A word is its dictionary form plus its meaning, so a form may fit several saved words. Code
  * finds the words a form fits by letters and never picks one of several by letters alone. */
 import { formKey } from "./normalize.ts";
-import type { ItemRow, Store } from "../db/store.ts";
+import type { ItemRow, Store } from "../store/store.ts";
 
 /** The words a form fits by the declared-word rule: its key or a known spelling, after markFold, first by id. */
 export function fitsOf(store: Store, language: string, form: string): ItemRow[] {
