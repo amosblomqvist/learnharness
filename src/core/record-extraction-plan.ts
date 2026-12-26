@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { CoverageEntry } from "./contracts/graph.ts";
 import { copyImmutableData } from "./immutable-data.ts";
 import { selectedPracticeHistoryOf, type LhMessage } from "./native-messages.ts";
-import type { PluginRecordBatch, PluginRecordPracticeConclusion, PluginRecordPracticeProblem } from "./plugins.ts";
+import type { PluginRecordBatch, PluginRecordPracticeProblem } from "./plugins.ts";
 
 interface TranscriptSlot {
 	readonly message: LhMessage;
@@ -181,25 +181,16 @@ export function planRecordExtraction(transcript: RecordTranscript, coverage: rea
 	if (!Number.isFinite(chunkTokens) || chunkTokens <= 0) throw new Error("Expected a positive record extraction budget");
 	const { uncovered, pending, ...metrics } = recordExtractionCoverage(transcript, coverage, chatId);
 	const ends = callSpans(transcript.messages, uncovered);
-	const ownedCloses = new Map<number, PluginRecordPracticeConclusion>();
 	const practiceProblems = Object.freeze(transcript.practiceProblems.filter(({ problem }) => problem.pluginId === recordOwner));
-	for (const { problem, attempts, end } of practiceProblems) {
-		if (end?.kind === "concluded") ownedCloses.set(end.close.resultMessageIndex, Object.freeze({ problem, close: end.close, attempts }));
-	}
 	const batches: PlannedBatch[] = [];
 	let batch: number[] = [], batchTokens = 0;
 	const flush = () => {
 		if (!batch.length) return;
 		const fingerprints = Object.freeze(batch.map(index => transcript.slots[index]!.fingerprint));
-		const practiceConclusions = batch.flatMap(index => {
-			const relation = ownedCloses.get(index);
-			return relation ? [relation] : [];
-		});
 		batches.push(Object.freeze({
 			batchId: digest(JSON.stringify(fingerprints)),
 			messages: Object.freeze(batch.map(index => transcript.messages[index]!)),
 			context: Object.freeze({ messages: transcript.messages, batchMessageIndexes: Object.freeze(batch), batchMessageFingerprints: fingerprints,
-				...(practiceConclusions.length ? { practiceConclusions: Object.freeze(practiceConclusions) } : {}),
 				...(practiceProblems.length ? { practiceProblems } : {}),
 			}),
 		}));

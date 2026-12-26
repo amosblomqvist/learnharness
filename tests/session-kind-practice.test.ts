@@ -104,7 +104,7 @@ for (const ownRecord of [true, false]) test(`extraction ${ownRecord ? "links the
     const earlier = await send(id, reviewAttempt(active), [fauxAssistantMessage("Try once more.")]);
     const priorAttempt = selectedPracticeHistoryOf(earlier)!.attempts[0]!;
     assert.deepEqual(await recordCtx.records.extractNow(id), { status: "done", batches: 1 });
-    assert.equal(batches[0]?.context.practiceConclusions, undefined, "an open problem alone has no extraction relation");
+    assert.deepEqual(batches[0]?.context.practiceProblems?.map(({ end }) => end), ownRecord ? [undefined] : undefined, "an open problem has no end");
     const finished = await send(id, { ...reviewAttempt(active), submission: "Actual second attempt" }, [call("paired_close", close), fauxAssistantMessage("Done.")]);
     const canonical = selectedPracticeHistoryOf(finished)!.accepted[0]!;
     assert.deepEqual(await recordCtx.records.extractNow(id), { status: "done", batches: 1 });
@@ -114,23 +114,24 @@ for (const ownRecord of [true, false]) test(`extraction ${ownRecord ? "links the
     assert.ok(batch.context.batchMessageIndexes.every(index => index >= earlier.length), "prefix is not delivered twice");
     assert.deepEqual(batch.context.messages[canonical.resultMessageIndex]?.lhPracticeClose?.input, close);
     if (ownRecord) {
-      const relation = batch.context.practiceConclusions?.[0];
-      assert.equal(batch.context.practiceConclusions?.length, 1);
-      assert.ok(relation);
+      const relation = batch.context.practiceProblems?.[0];
+      assert.equal(batch.context.practiceProblems?.length, 1);
+      assert.ok(relation?.end?.kind === "concluded");
+      const { close: concluded } = relation.end;
       assert.deepEqual(relation.problem, { problemId: active.pluginProblem.problemId, pluginId: owner, typeId: "first", contractVersion: 1,
         occurrence: active.occurrence, resultMessageIndex: active.messageIndex + 1, input: pose });
-      assert.deepEqual(relation.close, { typeId: "close", contractVersion: 1, occurrence: canonical.close.occurrence,
+      assert.deepEqual(concluded, { typeId: "close", contractVersion: 1, occurrence: canonical.close.occurrence,
         resultMessageId: finished[canonical.resultMessageIndex]!.id, resultMessageIndex: canonical.resultMessageIndex, input: close });
       assert.deepEqual(relation.attempts, canonical.attempts.map(({ messageId, messageIndex }) => ({ messageId, messageIndex })));
-      for (const value of [batch.context.practiceConclusions, relation, relation.problem, relation.close.input.payload, relation.problem.input.payload, relation.attempts[0]]) assert.ok(Object.isFrozen(value));
+      for (const value of [batch.context.practiceProblems, relation, relation.problem, relation.end, concluded.input.payload, relation.problem.input.payload, relation.attempts[0]]) assert.ok(Object.isFrozen(value));
       assert.notEqual(relation.problem.input.payload, active.pluginProblem.input.payload);
-      assert.notEqual(relation.close.input, canonical.close.input);
+      assert.notEqual(concluded.input, canonical.close.input);
       const capture = captureRecordTranscript(finished);
       const index = canonical.resultMessageIndex;
       const { fingerprint: fp, tokens } = capture.slots[index]!;
       const coveredClose = planRecordExtraction(capture, [{ chatId: id, fp, tokens, foldedAt: "now" }], id, 1, owner);
       assert.ok(coveredClose.batches.length > 1);
-      assert.ok(coveredClose.batches.every(item => item.context.practiceConclusions === undefined), "the close call alone never owns the relation");
+      assert.ok(coveredClose.batches.every(item => !item.context.batchMessageIndexes.includes(index) && item.context.practiceProblems?.[0]?.end?.kind === "concluded"), "a covered close stays listed without being delivered again");
       const result = finished[index]!;
       const { lhPracticeClose, ...ordinary } = result;
       assert.ok(lhPracticeClose);
@@ -140,9 +141,9 @@ for (const ownRecord of [true, false]) test(`extraction ${ownRecord ? "links the
       for (const invalid of [ordinary, wrongAttempts]) {
         const malformed = captureRecordTranscript(finished.map(message => message === result ? invalid : message));
         const plan = planRecordExtraction(malformed, [], id, 1, owner);
-        assert.ok(plan.batches.every(item => item.context.practiceConclusions === undefined));
+        assert.ok(plan.batches.every(item => item.context.practiceProblems?.length === 1 && item.context.practiceProblems[0]!.end === undefined), "a refused close ends nothing");
       }
-    } else assert.equal(batch.context.practiceConclusions, undefined);
+    } else assert.equal(batch.context.practiceProblems, undefined);
     assert.deepEqual(await recordCtx.records.extractNow(id), { status: "nothing" });
   } finally { for (const off of disposers.reverse()) off(); unload(); }
 });
@@ -163,7 +164,7 @@ for (const change of ["saved close metadata", "ambiguous append", "ordinary appe
     const annotation = result.lhPracticeClose!;
     extraction = ctx.records.extractNow(id);
     const signal = await entered.promise;
-    assert.equal(batches[0]?.context.practiceConclusions?.length, 1);
+    assert.equal(batches[0]?.context.practiceProblems?.[0]?.end?.kind, "concluded");
     const validAppend = { ...duplicateOf(result), id: "fresh-suffix" };
     if (change === "saved close metadata") {
       stores.chatStore.saveMessages(id, finished.map(message => message === result
@@ -177,7 +178,6 @@ for (const change of ["saved close metadata", "ambiguous append", "ordinary appe
       assert.deepEqual(await extraction, { status: "done", batches: 1 });
       assert.deepEqual(await ctx.records.extractNow(id), { status: "done", batches: 1 });
       assert.deepEqual(batches[1]?.messages.map(message => message.id), ["fresh-suffix"], "the unseen suffix alone is delivered next");
-      assert.equal(batches[1]?.context.practiceConclusions, undefined);
     } else {
       assert.deepEqual(await extraction, { status: "aborted", batches: 0, error: "Record extraction cancelled" });
       stores.chatStore.saveMessages(id, finished);
@@ -213,18 +213,19 @@ test("extraction lists the owner's accepted problems across the session, with th
     const alone = await extract();
     assert.deepEqual(alone.messages, [marker], "the dismissal is the only new member");
     assert.deepEqual(alone.context.practiceProblems, [first]);
-    assert.equal(alone.context.practiceConclusions, undefined);
 
     await send(id, text, [call("first_pose", pose, "second-pose")]);
     const second = selectedPracticeHistoryOf(read(id).messages)!.active!;
     assert.ok(second.pluginProblem?.protocolVersion === 2);
     const finished = await send(id, reviewAttempt({ ...second, pluginProblem: second.pluginProblem }), [call("paired_close", close, "second-close"), fauxAssistantMessage("Done.")]);
     const batch = await extract(), list = batch.context.practiceProblems!;
-    const relation = batch.context.practiceConclusions![0]!;
+    const canonical = selectedPracticeHistoryOf(finished)!.accepted[0]!;
     assert.equal(list.length, 2);
     assert.deepEqual(list[0], first, "an earlier batch's dismissal stays listed");
-    assert.deepEqual(list[1], { problem: relation.problem, attempts: relation.attempts, end: { kind: "concluded", close: relation.close } });
-    assert.deepEqual(relation.close.input, close);
+    assert.deepEqual(list[1], { problem: { problemId: second.pluginProblem.problemId, pluginId: owner, typeId: "first", contractVersion: 1, occurrence: second.occurrence, resultMessageIndex: second.messageIndex + 1, input: pose },
+      attempts: canonical.attempts.map(({ messageId, messageIndex }) => ({ messageId, messageIndex })),
+      end: { kind: "concluded", close: { typeId: "close", contractVersion: 1, occurrence: canonical.close.occurrence, resultMessageId: finished[canonical.resultMessageIndex]!.id, resultMessageIndex: canonical.resultMessageIndex, input: close } } });
+    assert.equal(list[1]!.attempts.length, 1);
     const end = list[1]!.end!;
     assert.ok(end.kind === "concluded");
     for (const value of [list, list[0], list[0]!.end, list[0]!.attempts[0], end.close.input.payload, list[1]!.problem.input.payload]) assert.ok(Object.isFrozen(value));
