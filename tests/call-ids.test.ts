@@ -127,6 +127,21 @@ describe("ToolCallIdUniquifier", () => {
 		const u = new ToolCallIdUniquifier([]);
 		assert.deepEqual(u.event({ type: "agent_start" }), { type: "agent_start" });
 	});
+
+	it("resolve() returns the active assistant message's minted id for tool execution", () => {
+		const u = new ToolCallIdUniquifier(["call_0"]);
+		assert.equal(u.resolve("call_0"), "call_0", "before any message, passes raw id through");
+		const m1 = assistantMsg("m1", ["call_0", "call_fresh"]);
+		u.event(asEvent({ type: "message_start", message: m1 }));
+		u.event(asEvent({ type: "message_end", message: m1 }));
+		assert.equal(u.resolve("call_0"), "call_0~2");
+		assert.equal(u.resolve("call_fresh"), "call_fresh");
+		// Second assistant message in the same turn advances the epoch
+		const m2 = assistantMsg("m2", ["call_0"]);
+		u.event(asEvent({ type: "message_start", message: assistantMsg("m2", []) }));
+		u.event(asEvent({ type: "message_end", message: m2 }));
+		assert.equal(u.resolve("call_0"), "call_0~3");
+	});
 });
 
 describe("collectToolCallIds (the seen-set seed)", () => {

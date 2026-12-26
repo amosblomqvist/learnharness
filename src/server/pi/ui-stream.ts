@@ -158,6 +158,10 @@ export interface PiTurnSpec {
 	 *  routing, and the next turn's provider context all agree. Absent →
 	 *  verbatim passthrough (the protocol law below still holds). */
 	usedToolCallIds?: ReadonlySet<string>;
+	/** Pre-constructed ToolCallIdUniquifier shared with builtin job dispatch so
+	 *  resetting-ID providers resolve the exact canonical id minted here. Takes
+	 *  precedence over `usedToolCallIds` when supplied. */
+	uniquifier?: ToolCallIdUniquifier;
 	/** The coalescing window for update fan-out (COMPACTION LAW above).
 	 *  Defaults to 100ms; tests tighten it. */
 	updateFlushMs?: number;
@@ -187,7 +191,7 @@ export interface PiTurnHandle {
 
 export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	const { agent, onError, onFinish, onSettleError, onSettleFailure, usedToolCallIds, updateFlushMs = 100, requestCycle } = spec;
-	const uniquifier = usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined;
+	const uniquifier = spec.uniquifier ?? (usedToolCallIds ? new ToolCallIdUniquifier(usedToolCallIds) : undefined);
 	const questions = pluginQuestionLedgerFor(agent);
 	const practiceTargets = practiceTargetLedgerFor(agent);
 	const selectedPractice = selectedPracticeLedgerFor(agent);

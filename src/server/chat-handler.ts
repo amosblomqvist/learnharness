@@ -35,7 +35,7 @@ import { runPiTurn, type PiTurnHandle } from "./pi/ui-stream.ts";
 import { NativeConfirmedInputs } from "./pi/native-confirmed-inputs.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
-import { collectToolCallIds } from "./pi/call-ids.ts";
+import { ToolCallIdUniquifier, collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { boundPracticeTargetSource, resolveChatRecord } from "./record-kinds.ts";
@@ -799,6 +799,10 @@ export async function handleChatInput(
 	// request at its preparation boundary, and publish only if admitted.
 	const merged = [...record.messages, ...appends];
 	const usedToolCallIds = new Set(collectToolCallIds(merged));
+	// THE LACAN FIX (2026-10-04) + TURN-3: one uniquifier per turn owns the
+	// canonical tool-call id mapping for wire events, settlement, AND builtin
+	// job dispatch (via resolveToolCallId) without ever double-minting.
+	const uniquifier = new ToolCallIdUniquifier(usedToolCallIds);
 	// Retry preserves every persisted attempt. Pi needs a non-assistant
 	// tail to start continue(), so its temporary history omits the trailing
 	// failures only. Count that SAME temporary prefix at settlement, or the
@@ -932,7 +936,7 @@ export async function handleChatInput(
 		engine,
 		callPurpose,
 		requestCycle,
-		usedToolCallIds,
+		resolveToolCallId: (id) => uniquifier.resolve(id),
 		...(nativeAcp ? {
 			acpResume: {
 				resume: selectedPracticeSession ? undefined : stores.chatStore.getChat(chatId)?.antigravityResume,
@@ -1193,7 +1197,7 @@ export async function handleChatInput(
 			// ids per response (DeepSeek) then gets fresh unique ids for this
 			// turn's calls at the wire boundary, on the wire, in the record,
 			// and in the next turn's context alike.
-			usedToolCallIds,
+			uniquifier,
 			// Stream-level failures are provider/transport internals — masked,
 			// like the SDK defaults. Tool-input validation messages never
 			// route through here: they ride the error-result path and reach the

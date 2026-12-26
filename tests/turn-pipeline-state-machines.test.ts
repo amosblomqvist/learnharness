@@ -304,6 +304,71 @@ describe("TURN-3: pre-execution toolCall.id uniquification prevents resetting-ID
 		assert.match(JSON.stringify(demoResults[1]!.content), new RegExp(spawned[1]!.job.id));
 		assert.match(JSON.stringify(demoResults[2]!.content), new RegExp(spawned[2]!.job.id));
 	});
+
+	it("never double-mints (~2~2) when a real OpenRouter SSE parser mutates partial.content in place", async () => {
+		const chat = configuredChat("TURN-3: real OpenRouter SSE single-mint");
+		const pdCall: LhMessage = {
+			...fauxAssistantMessage([fauxToolCall("probe_done", { assessment: PROBE_ASSESSMENT }, { id: "pd-sse" })], { stopReason: "toolUse" }),
+			id: "m-pd-sse",
+		} as LhMessage;
+		const pdRes: LhMessage = {
+			id: "m-pd-sse-res",
+			role: "toolResult",
+			toolCallId: "pd-sse",
+			toolName: "probe_done",
+			content: [{ type: "text", text: "Concluded." }],
+			details: { ok: true },
+			isError: false,
+			timestamp: Date.now(),
+		};
+		chatStore.saveMessages(chat.id, [newUserMessage("Teach me optics"), pdCall, pdRes]);
+
+		const { piEngineForSpec } = await import("../src/agent/models.ts");
+		const realEngine = piEngineForSpec({ provider: "openrouter", id: "z-ai/glm-5.3-flash" });
+		const spawned: JobRecord[] = [];
+		const prevFetch = globalThis.fetch;
+		let step = 0;
+		globalThis.fetch = async () => {
+			const call = ++step === 1
+				? { name: "demo", args: { title: "Lens 1", brief: "Thin lens" } }
+				: step === 3
+					? { name: "demo", args: { title: "Lens 2", brief: "Double slit" } }
+					: null;
+			const delta = call
+				? { tool_calls: [{ index: 0, id: "call_0", type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
+				: { content: "Done." };
+			const chunk = { id: "offline", object: "chat.completion.chunk", created: 1, model: realEngine.model.id };
+			const events = [
+				{ ...chunk, choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }] },
+				{ ...chunk, choices: [{ index: 0, delta: {}, finish_reason: call ? "tool_calls" : "stop" }], usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 } },
+			];
+			return new Response(
+				`${events.map((v) => `data: ${JSON.stringify(v)}\n\n`).join("")}data: [DONE]\n\n`,
+				{ headers: { "content-type": "text/event-stream" } },
+			);
+		};
+		try {
+			for (const text of ["First lens demo", "Second lens demo"]) {
+				const res = await handleChatInput(chat.id, { type: "text", text }, (opts) =>
+					createTeacherAgent(
+						{ chatId: chat.id, chatStore, jobStore, spawn: (job) => spawned.push(job) },
+						{ ...opts, engine: realEngine },
+					),
+				);
+				assert.equal(res.status, 200);
+				const handle = runningTurn(chat.id);
+				const wire = handle ? await new Response(handle.subscribe()).text() : "";
+				assert.doesNotMatch(wire, /call_0~2~2/, "SSE partial mutation must never trigger double-uniquification");
+			}
+			assert.deepEqual(spawned.map((j) => j.toolCallId), ["call_0", "call_0~2"]);
+			const results = chatStore.getChat(chat.id)!.messages.filter(
+				(m): m is Extract<LhMessage, { role: "toolResult" }> => m.role === "toolResult" && m.toolName === "demo",
+			);
+			assert.deepEqual(results.map((r) => r.toolCallId), ["call_0", "call_0~2"]);
+		} finally {
+			globalThis.fetch = prevFetch;
+		}
+	});
 });
 
 // ─── TURN-4 ──────────────────────────────────────────────────────────────────
