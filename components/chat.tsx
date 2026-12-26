@@ -1403,7 +1403,7 @@ export function Chat({
 		const settledSeq = turnSettledSeqRef.current;
 		const record = await readRecord().catch(() => undefined);
 		if (!record) return;
-		setTurnInFlight(record.turnInFlight === true && turnSettledSeqRef.current === settledSeq);
+		setTurnInFlight(!localStreamRef.current && record.turnInFlight === true && turnSettledSeqRef.current === settledSeq);
 		if (Array.isArray(record.turns)) setTurns(record.turns);
 		setPricing(record.pricing);
 		// The continuation seam (contracts.ts protocol §4): a job result

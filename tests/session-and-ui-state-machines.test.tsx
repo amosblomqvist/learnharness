@@ -435,6 +435,88 @@ describe("FE-1: SessionModel stop() during reconcile() never strands syncing", (
 		oldRead.resolve(Response.json({ messages: pluginQuestionMessages() }));
 		assert.equal(await oldReconcile, false);
 	});
+
+	it("R1: stop({ reconcileOnSync: false }) aborts in-flight reconcile without opening a new GET", async () => {
+		const inFlightRead = deferred<Response>();
+		const readStarted = deferred<void>();
+		const signals: Array<AbortSignal | undefined> = [];
+		let reads = 0;
+
+		const model = new SessionModel({
+			chatId: "chat_r1_model",
+			initialMessages: pluginQuestionMessages(),
+			fetch: async (url, init) => {
+				assert.equal(String(url), "/api/chats/chat_r1_model");
+				signals.push(init?.signal ?? undefined);
+				reads++;
+				if (reads === 1) {
+					readStarted.resolve();
+					return inFlightRead.promise;
+				}
+				return Response.json({ messages: pluginQuestionMessages() });
+			},
+		});
+
+		const reconciling = model.reconcile();
+		await readStarted.promise;
+		assert.equal(model.getState().reconciliation, "syncing");
+
+		model.stop({ reconcileOnSync: false });
+		assert.equal(signals[0]?.aborted, true, "in-flight reconciliation GET must be aborted");
+		assert.equal(reads, 1, "unmount-style stop({ reconcileOnSync: false }) must NOT open a new GET /api/chats/:id");
+		assert.equal(model.status, "ready");
+
+		inFlightRead.resolve(Response.json({ messages: pluginQuestionMessages() }));
+		assert.equal(await reconciling, false);
+		assert.equal(reads, 1, "no follow-up GET after aborted read settles");
+	});
+
+	it("R1: unmounting Chat while syncing aborts in-flight reconcile GET and opens zero replacement GETs", async () => {
+		const inFlightRead = deferred<Response>();
+		const readStarted = deferred<void>();
+		const reconcileSignals: AbortSignal[] = [];
+		let reconcileReads = 0;
+		let totalChatReads = 0;
+
+		const h = await mountChatHarness(
+			<Chat chatId="r1_unmount" title="R1" initialMessages={pluginQuestionMessages()} />,
+			{
+				pathname: "/chat/r1_unmount",
+				fetch: async (input, init) => {
+					const url = String(input);
+					if (url === "/api/chats/r1_unmount") {
+						totalChatReads++;
+						if (init?.signal) {
+							reconcileReads++;
+							reconcileSignals.push(init.signal);
+							if (reconcileReads === 1) {
+								readStarted.resolve();
+								return inFlightRead.promise;
+							}
+						}
+						return Response.json({ messages: pluginQuestionMessages(), turnInFlight: false });
+					}
+					if (url === "/api/chats/r1_unmount?view=stats") return Response.json({ turns: [] });
+					if (url === "/api/chats/r1_unmount/side-chats") return Response.json({ threads: [], answering: {} });
+					if (url === "/api/jobs?chatId=r1_unmount") return Response.json({ jobs: [], turnInFlight: false });
+					if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+					if (url === "/api/settings") return Response.json({ settings: { version: 1 } });
+					return Response.json({});
+				},
+			},
+		);
+
+		await readStarted.promise;
+		assert.equal(reconcileReads, 1);
+		assert.equal(reconcileSignals[0]?.aborted, false);
+		const readsBeforeClose = totalChatReads;
+
+		await h.close();
+		assert.equal(reconcileSignals[0]?.aborted, true, "unmount must abort the in-flight GET /api/chats/:id");
+		assert.equal(reconcileReads, 1, "Connection Diet A: unmount cleanup must NOT open a replacement reconcile GET /api/chats/:id");
+		assert.equal(totalChatReads, readsBeforeClose, "unmount cleanup must NOT open any replacement GET /api/chats/:id");
+		inFlightRead.resolve(Response.json({ messages: pluginQuestionMessages(), turnInFlight: false }));
+	});
 });
 
 // ─── FE-2: postInputEvent 409 retry loop cancellation ───────────────────────
@@ -1008,6 +1090,91 @@ describe("FE-6: post-error readRecord({ adoption: 'none' }) vs turn-settled neve
 			assert.equal(h.document.body.textContent?.includes("Thinking"), false, "turnInFlight must not be stranded true after turn-settled");
 			assert.ok(h.document.body.textContent?.includes("Completed reply."), "settled reply adopted");
 		} finally {
+			await h.close();
+		}
+	});
+
+	it("R3: syncFromServer() resolving with turnInFlight=true while a local stream is active never strands turnInFlight=true", async () => {
+		const source = fakeNotifySource();
+		const wire = controlledStream();
+		const syncRecordGate = deferred<void>();
+		const syncRecordStarted = deferred<void>();
+		let recordCalls = 0;
+		const settledMessages: LhMessage[] = [
+			newUserMessage("hello"),
+			{
+				id: "a_r3_done",
+				role: "assistant",
+				api: "openai-completions",
+				provider: "fixture",
+				model: "fixture",
+				content: [{ type: "text", text: "Done." }],
+				stopReason: "stop",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				timestamp: 2,
+			} as unknown as LhMessage,
+		];
+
+		const h = await mountChatHarness(
+			<Chat chatId="r3" title="R3" initialMessages={[newUserMessage("hello")]} />,
+			{
+				pathname: "/chat/r3",
+				events: source,
+				fetch: async (input) => {
+					const url = String(input);
+					if (url === "/api/chats/r3/stream") return wire.response;
+					if (url === "/api/chats/r3") {
+						recordCalls++;
+						if (recordCalls === 1) {
+							syncRecordStarted.resolve();
+							await syncRecordGate.promise;
+							return Response.json({ messages: [newUserMessage("hello")], turnInFlight: true });
+						}
+						return Response.json({ messages: settledMessages, turnInFlight: false });
+					}
+					if (url === "/api/chats/r3?view=stats") return Response.json({ turns: [] });
+					if (url === "/api/chats/r3/side-chats") return Response.json({ threads: [], answering: {} });
+					if (url === "/api/jobs?chatId=r3") return Response.json({ jobs: [], turnInFlight: false });
+					if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
+					if (url === "/api/settings") return Response.json({ settings: { version: 1 } });
+					return Response.json({});
+				},
+			},
+		);
+
+		try {
+			// 1. Kick off syncFromServer() via SSE while idle (GET /api/chats/r3 stays pending).
+			await act(async () => {
+				source.push("turn-settled", { chatId: "r3" });
+			});
+			await syncRecordStarted.promise;
+
+			// 2. While syncFromServer() is in flight, a local stream attaches and streams chunks.
+			await act(async () => {
+				source.push("turn-started", { chatId: "r3" });
+			});
+			await act(async () => {
+				wire.emit({ type: "message_start", message: { role: "assistant", content: [{ type: "text", text: "Done." }] } });
+			});
+
+			// 3. Earlier syncFromServer() resolves with turnInFlight: true while localStreamRef.current === true.
+			await act(async () => {
+				syncRecordGate.resolve();
+			});
+
+			// 4. Local stream finishes cleanly; turnInFlight must NOT be stranded true.
+			await act(async () => {
+				wire.emit(
+					{ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Done." }], stopReason: "stop" } },
+					"[DONE]",
+				);
+				wire.close();
+			});
+
+			assert.equal(h.document.body.textContent?.includes("Thinking"), false, "R3: turnInFlight must not be stranded true after local stream settles");
+			assert.ok(h.document.body.textContent?.includes("Done."), "settled reply rendered");
+		} finally {
+			try { wire.close(); } catch { /* already closed */ }
 			await h.close();
 		}
 	});

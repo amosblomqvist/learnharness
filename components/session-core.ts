@@ -1364,8 +1364,10 @@ export class SessionModel {
 	}
 
 	/** Local detach: cancel the consume, keep the partial tail. The page's
-	 *  settle watch adopts the record when the server turn finishes. */
-	stop(): void {
+	 *  settle watch adopts the record when the server turn finishes. Pass
+	 *  `{ reconcileOnSync: false }` on unmount cleanup (Connection Diet A) so
+	 *  teardown aborts in-flight reads without opening a new GET connection. */
+	stop(options?: { reconcileOnSync?: boolean }): void {
 		const wasSyncing = this.reconciliationValue === "syncing";
 		this.connectionGeneration++;
 		this.reconciliationAbort?.abort();
@@ -1382,7 +1384,7 @@ export class SessionModel {
 		this.streamingMessageId = null;
 		this.executions = new Map();
 		this.setStatus("ready");
-		if (wasSyncing) void this.reconcile();
+		if (wasSyncing && options?.reconcileOnSync !== false) void this.reconcile();
 	}
 
 	/** Submission snapshots outlive the dock, not the session mount. */
