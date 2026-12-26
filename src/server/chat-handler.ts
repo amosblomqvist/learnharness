@@ -1306,15 +1306,10 @@ export async function handleChatInput(
 						triggerRecordExtraction({ chatStore: stores.chatStore }, chatId, target, bindingCurrent);
 					}
 				}, (err) => console.error(`[chat ${chatId}] extraction trigger failed:`, err));
-				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
-				// mid-turn was parked by the dismiss route (202); now that
-				// persistTurn has landed the turn's messages, apply it against
-				// real truth — BEFORE endTurn, so "turn-settled" guarantees a
-				// subsequent fetch reads the dismissal already in the record
-				// (the same ordering law as persistTurn itself).
-				settleDismissal();
 				// A warm ACP session is only a cache of the canonical transcript.
-				// Publish its verified identity after every durable settlement write
+				// Publish its verified identity against the turn's committed prefix
+				// BEFORE settleDismissal appends any mid-turn dismissal result
+				// (which saveMessages preserves on top of the committed prefix),
 				// and before relinquishing turn ownership.
 				let localFailure: LhMessage[] = [];
 				try {
@@ -1336,6 +1331,14 @@ export async function handleChatInput(
 					// never reached ACP, so Retry can use the normal delta.
 					localFailure = persistLearnerWriteFailure();
 				}
+				// PARKED DISMISSAL (owner, 2026-10-04): a dismissal that arrived
+				// mid-turn was parked by the dismiss route (202); now that
+				// persistTurn (and any native resume settlement) has landed the
+				// turn's messages, apply it against real truth — BEFORE endTurn,
+				// so "turn-settled" guarantees a subsequent fetch reads the
+				// dismissal already in the record (the same ordering law as
+				// persistTurn itself).
+				settleDismissal();
 				// Any helper activity after the last model call stays pending;
 				// settlement never injects it behind the agent's context.
 				// LAST: a poller that sees not-in-flight must read an already-persisted
