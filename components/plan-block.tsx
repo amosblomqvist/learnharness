@@ -1,5 +1,6 @@
 "use client";
 
+import { attachPinchZoom } from "@/components/pinch-zoom";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
@@ -739,7 +740,16 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 			userAdjustedRef.current = true;
 		};
 		frame.addEventListener("wheel", onWheel, { passive: false });
-		return () => frame.removeEventListener("wheel", onWheel);
+		const offPinch = attachPinchZoom(viewport, {
+			// The second finger takes over from the first one's pan.
+			start: () => { dragRef.current = null; setPanning(true); },
+			zoom: (factor, anchor) => {
+				setView((v) => zoomedGraphView(v, factor, fitZoom, anchor, box, size));
+				userAdjustedRef.current = true;
+			},
+			end: () => setPanning(false),
+		});
+		return () => { frame.removeEventListener("wheel", onWheel); offPinch(); };
 	}, [fitZoom, box, size]);
 
 	// Smooth zoom: the transform eases between states (CSS retargets from the
@@ -858,7 +868,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
 						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
-							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<span className="min-w-0 text-xs text-muted-foreground/60 pointer-coarse:hidden">Drag to pan · scroll to zoom</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
 								<Hint label="Zoom out" side="bottom">
 									<button
