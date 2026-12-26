@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import { test } from "node:test";
 import type { LhMessage } from "../src/core/native-messages.ts";
-import { pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, hasUnresolvedQuestion, toLlmMessages, needsContinuation, endsInDismissal, nativeInputCause, newUserMessage } from "../src/core/native-messages.ts";
+import { INTERRUPTED_TEXT, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, hasUnresolvedQuestion, toLlmMessages, needsContinuation, endsInDismissal, nativeInputCause, newUserMessage } from "../src/core/native-messages.ts";
 import { inputAppends, dismissAppends, parseChatInput, parseDismissInput, questionRecoveryAppends } from "../src/core/input-events.ts";
 import { projectView } from "../src/core/view.ts";
 import { phaseAt3, phaseAt3Lh, teachStepIndex } from "../src/core/phases.ts";
@@ -99,6 +99,22 @@ test("duplicate native call ids and copied answers cannot resolve another occurr
 	assert.equal(parts[1]?.state, "input-available");
 	const wire = toLlmMessages([old, oldAnswer, newer, legacy]);
 	assert(wire.some(m => m.role === "toolResult" && m.content.some(c => c.type === "text" && c.text.includes("interrupted"))), "old bare-id results must not suppress new-call repair");
+});
+
+test("wire projection checks exact later plugin question results, not just the first or last reused ID", () => {
+	const old = { ...assistant("old"), timestamp: 1 };
+	const newer = { ...assistant("newer"), timestamp: 3 };
+	const valid = answer(newer);
+	const errorOnly = { ...valid, isError: true };
+	const wrongName = { ...valid, toolName: "another_tool" };
+	const interrupted = (messages: LhMessage[]) => toLlmMessages(messages)
+		.filter(m => m.role === "toolResult" && m.content.some(block => block.type === "text" && block.text === INTERRUPTED_TEXT))
+		.map(m => m.timestamp);
+	assert.deepEqual(interrupted([old, answer(old), newer, answer(old), valid, wrongName, errorOnly]), []);
+	assert.deepEqual(interrupted([old, answer(old), newer, answer(old), wrongName, errorOnly]), [newer.timestamp]);
+	assert.deepEqual(interrupted([old, valid, newer, answer(old), wrongName, errorOnly]), [newer.timestamp], "an exact result before its call does not settle it");
+	const cancelled = cancellation(newer, snapshot(newer).questionId);
+	assert.deepEqual(interrupted([newer, cancelled, answer(old), errorOnly]), []);
 });
 
 test("genuine answers preserve false/zero/null/empty values and obey continuation/cause rules", () => {
