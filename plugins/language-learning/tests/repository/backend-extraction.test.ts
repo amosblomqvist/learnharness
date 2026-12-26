@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LESSON, PRACTICE, closedChat, flush, harness, teacher, user } from "./backend-harness.ts";
-import { concluded, posed } from "./practice-messages.ts";
+import { concluded, dismissed, posed } from "./practice-messages.ts";
 
 it("asks the host to extract language chats at startup that have been quiet longer than the quiet period", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
@@ -209,4 +209,17 @@ it("the repository record declares purge, and purging one chat leaves the others
   assert.deepEqual(db.allObservations(casa!).map(row => row.chat_id), ["kept"]);
   await record.purge("kept", new AbortController().signal);
   assert.equal(db.item(casa!), undefined, "an item left with no observation goes");
+});
+
+it("asks the host to extract a practice chat when the learner dismisses a question with no turn running", async t => {
+  const h = harness(t, [
+    { id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x1", "pp1")], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x2", "pp2")], kind: LESSON },
+    { id: "other", updatedAt: "2026-11-18T12:00:00Z", messages: [user("u1", "Hola")], kind: PRACTICE },
+  ], { languages: ["es"] });
+  await flush();
+  h.extractNow.length = 0; // the start's own run over old chats
+  for (const chatId of ["drill", "lesson", "other"]) h.emit("record-changed", chatId);
+  await flush();
+  assert.deepEqual(h.extractNow, ["drill"]);
 });

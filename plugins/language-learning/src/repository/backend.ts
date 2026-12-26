@@ -13,7 +13,7 @@ import { DAY_START, startTwoTypesOnce, type AbilityState } from "./ladder/abilit
 import type { DrillForm } from "./questions/drill.ts";
 import { isDue } from "./ladder/scheduler.ts";
 import { renderAll, type LhMessage } from "./extraction/transcript.ts";
-import { problemSnapshot } from "./questions/practice-records.ts";
+import { practiceClose, problemSnapshot } from "./questions/practice-records.ts";
 import { PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "./sessions/instructions.ts";
 import { lessonTargetProblems } from "./questions/declare.ts";
 import { CHUNK_TOKENS, RECORD_KIND, RECORD_LABEL, languageKind, languageKinds, type LanguageKind } from "./sessions/kinds.ts";
@@ -473,6 +473,10 @@ function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => 
       if (kind?.shape === "lesson" && showedSummary(turns.messages(event.chatId))) void extractNow(event.chatId);
       turns.settled(event.chatId);
       if (kind) quiet.settled(event.chatId);
+    } else if (event.type === "record-changed") {
+      // The learner dismissing a practice question ends it with no turn, so it is extracted as a conclusion is.
+      const last = ctx.learning.getSession(event.chatId)?.messages.at(-1);
+      if (languageChat(event.chatId)?.shape === "practice" && last && practiceClose(last)) void extractNow(event.chatId);
     }
   });
 }
