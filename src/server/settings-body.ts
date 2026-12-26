@@ -32,6 +32,7 @@ import type {
 } from "../core/settings.ts";
 import { parsePluginKindId } from "../core/session-kinds.ts";
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { sanitizeCustomModelCost } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -543,6 +544,11 @@ export function parseCustomModelOverridesBody(
 		if (entry.reasoning !== undefined) {
 			if (typeof entry.reasoning !== "boolean") return { ok: false, error: `reasoning for ${id} must be true or false` };
 			pin.reasoning = entry.reasoning;
+		}
+		if (entry.cost !== undefined) {
+			const cost = sanitizeCustomModelCost(entry.cost);
+			if (!cost) return { ok: false, error: `cost for ${id} must set input, output, cacheRead and cacheWrite as non-negative USD per million tokens` };
+			pin.cost = cost;
 		}
 		Object.defineProperty(out, id, { value: pin, enumerable: true, configurable: true, writable: true });
 	}
