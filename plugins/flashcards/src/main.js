@@ -3,6 +3,20 @@ import { createReviewController } from './review.js';
 import { mountDashboard } from './dashboard.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
+import { folderKey, normalizeFolder, MAX_FOLDER_LENGTH } from './folders.cjs';
+import {
+  MAX_IMPORT_PAYLOAD_BYTES,
+  SPLIT_SIZE_OPTIONS,
+  DEFAULT_SPLIT_SIZE,
+  NO_CARDS_ERROR_MESSAGE,
+  detectBinaryHeader,
+  validateImportFilesMeta,
+  parseImportFile,
+  defaultSplitMode,
+  hasMultipleTitleSections,
+  planImportDecks,
+  utf8ByteLength,
+} from './direct-import.cjs';
 import { flashcardsIcon } from './icon.js';
 
 const el = (tag, className, text) => {
@@ -11,11 +25,42 @@ const el = (tag, className, text) => {
   if (text !== undefined) node.textContent = text;
   return node;
 };
+function setSelectValue(select, value) {
+  for (const opt of select.querySelectorAll('option')) {
+    if (opt.value === value) {
+      opt.setAttribute('selected', '');
+      opt.selected = true;
+    } else {
+      opt.removeAttribute('selected');
+      opt.selected = false;
+    }
+  }
+  const matched = [...select.querySelectorAll('option')].find(opt => opt.value === value);
+  if (matched) { matched.setAttribute('selected', ''); matched.selected = true; }
+  try { select.value = value; } catch { /* linkedom exposes readonly HTMLSelectElement.value */ }
+}
+function getSelectValue(select) {
+  const selected = [...select.querySelectorAll('option')].find(opt => opt.selected);
+  if (selected) return selected.value;
+  return typeof select.value === 'string' ? select.value : '';
+}
 const message = error => error instanceof Error ? error.message : String(error);
 const generationSummary = (source, tokens) => `${source} (approximately ${tokens.toLocaleString()} input tokens)`;
 const trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
+const MAX_BATCH_FILES = 20;
+const BUSY_CONVERSION_PATTERN = /Document conversion is busy/i;
+const BUSY_RETRY_DELAYS_MS = [250, 750];
+const isFileBatch = batch => batch?.kind === 'file' || batch?.kind === 'files';
 const deletionBlocked = 'Wait for generation to finish or cancel it before deleting content.';
 const activeBatch = batch => batch && ['running', 'pending', 'queued', 'cancelling'].includes(batch.status);
+function waitAbortable(ms, signal) {
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return new Promise((resolve, reject) => {
+    const onAbort = () => { clearTimeout(timer); reject(new DOMException('Aborted', 'AbortError')); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
 function lifetime(...parents) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -90,6 +135,34 @@ export function activate(ctx) {
     if (type !== 'textarea') input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
+  function existingFolderNames() {
+    const names = [], seen = new Set();
+    for (const deck of snapshot?.decks ?? []) {
+      const k = folderKey(deck.folder);
+      if (k && !seen.has(k)) { seen.add(k); names.push(deck.folder); }
+    }
+    return names;
+  }
+  function folderField(parent, value = '', labelText = 'Folder (optional)') {
+    const wrapper = el('label', 'fc-field');
+    const input = el('input', 'fc-input fc-folder-input');
+    const listId = `fc-folders-${uuid()}`;
+    const datalist = el('datalist');
+    datalist.id = listId;
+    input.type = 'text';
+    input.maxLength = MAX_FOLDER_LENGTH;
+    input.placeholder = 'e.g. Biology';
+    input.setAttribute('list', listId);
+    input.value = String(value ?? '');
+    for (const name of existingFolderNames()) {
+      const opt = el('option');
+      opt.value = name;
+      datalist.append(opt);
+    }
+    wrapper.append(el('span', 'fc-label', labelText), input, datalist);
+    parent.append(wrapper);
+    return input;
+  }
   function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
     let handle;
     handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
@@ -98,7 +171,7 @@ export function activate(ctx) {
       root.append(el('h2', 'fc-dialog-heading', title)); container.append(root);
       const actions = el('div', 'fc-actions');
       const run = action => async () => { try { await action(); } catch (cause) { if (!scope.signal.aborted) error.textContent = message(cause); } };
-      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose() });
+      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose(), clearError: () => { error.textContent = ''; } });
       root.append(error, actions); button(actions, closeLabel, () => handle?.dispose(), scope.signal, { variant: 'ghost' });
       return () => { scope.abort(); root.remove(); };
     } }, { signal: parentSignal });
@@ -115,16 +188,143 @@ export function activate(ctx) {
       });
     } catch (error) { if (!signal.aborted) showError(message(error)); }
   }
-  function confirmFileGeneration(preflight, notices, signal, onStarted) {
+  function confirmFileGeneration(preflight, notices, signal, onStarted, { allowFolder = true } = {}) {
     const requestId = uuid();
     dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
       root.append(el('p', 'fc-muted fc-file-name', generationSummary(preflight.name, preflight.estimatedTokens)));
       for (const notice of notices) root.append(el('p', 'fc-muted', notice));
+      const folderInput = allowFolder ? folderField(root, '', 'Folder (optional)') : null;
       button(actions, 'Start', run(async () => {
-        const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId });
+        const folder = folderInput ? normalizeFolder(folderInput.value) : undefined;
+        const state = await ctx.call('start-generation', { preflightId: preflight.id, requestId, ...(folder ? { folder } : {}) });
         if (ds.aborted) return;
         publish(state); close(); onStarted(state);
       }), ds, { variant: 'default' });
+    });
+  }
+  function confirmMultiFileGeneration(preflight, { files = [], failedConversions = [], signal, onStarted, allowFolder = true, removable = false }) {
+    dialog('Generate flashcards', signal, ({ root, actions, signal: ds, run, close }) => {
+      let current = preflight;
+      let requestId = uuid();
+      let reloading = false;
+      let seq = 0;
+      let workingFiles = [...files];
+      const fileNoticesByName = new Map();
+      for (const item of workingFiles) {
+        if (item.notices?.length && !fileNoticesByName.has(item.name)) {
+          fileNoticesByName.set(item.name, item.notices);
+        }
+      }
+
+      const summaryFor = pf => {
+        const count = pf.files?.length ?? 0;
+        return generationSummary(`${count} ${count === 1 ? 'file' : 'files'}`, pf.estimatedTokens ?? 0);
+      };
+      const summary = el('p', 'fc-muted', summaryFor(current));
+      root.append(summary);
+
+      const fileList = el('div', 'fc-batch-file-list');
+      let listScope = lifetime(ds);
+      root.append(fileList);
+
+      const folderInput = allowFolder ? folderField(root, '', 'Folder (optional)') : null;
+      const rePreflightError = el('p', 'fc-error');
+      root.append(rePreflightError);
+
+      const startButton = button(actions, 'Start', run(async () => {
+        if (reloading || !current.id) return;
+        const folder = folderInput ? normalizeFolder(folderInput.value) : undefined;
+        const state = await ctx.call('start-generation', { preflightId: current.id, requestId, ...(folder ? { folder } : {}) });
+        if (ds.aborted) return;
+        publish(state); close(); onStarted?.(state);
+      }), ds, { variant: 'default' });
+
+      function renderFileList() {
+        listScope.abort();
+        listScope = lifetime(ds);
+        fileList.replaceChildren();
+        const ls = listScope.signal;
+        const readyFiles = current.files ?? [];
+        for (const file of readyFiles) {
+          const row = el('div', 'fc-batch-file-row');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(
+            el('span', 'fc-file-name', file.name),
+            el('span', 'fc-muted', `${file.chunkCount} ${file.chunkCount === 1 ? 'chunk' : 'chunks'} · ~${Number(file.estimatedTokens || 0).toLocaleString()} tokens`),
+          );
+          const fileNotices = fileNoticesByName.get(file.name) ?? [];
+          for (const notice of fileNotices) {
+            info.append(el('p', 'fc-muted fc-batch-file-notice', notice));
+          }
+          row.append(info);
+          if (removable) {
+            button(row, 'Remove', () => {
+              void removeFile(file);
+            }, ls, { variant: 'ghost', disabled: reloading || readyFiles.length <= 1, title: `Remove ${file.name}` });
+          }
+          fileList.append(row);
+        }
+        for (const item of current.existingFiles ?? []) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-skipped');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-muted', 'Already in library (skipped)'));
+          row.append(info);
+          fileList.append(row);
+        }
+        for (const item of current.skippedDuplicates ?? []) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-skipped');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-muted', 'Duplicate in selection (skipped)'));
+          row.append(info);
+          fileList.append(row);
+        }
+        for (const item of failedConversions) {
+          const row = el('div', 'fc-batch-file-row fc-batch-file-failed');
+          const info = el('div', 'fc-batch-file-info');
+          info.append(el('span', 'fc-file-name', item.name), el('span', 'fc-error', item.error));
+          row.append(info);
+          fileList.append(row);
+        }
+      }
+
+      function updateUI() {
+        summary.textContent = summaryFor(current);
+        renderFileList();
+        startButton.update({ disabled: reloading || !current.id });
+      }
+
+      async function removeFile(removedFile) {
+        const ticket = ++seq;
+        const isCurrent = () => !ds.aborted && ticket === seq;
+        reloading = true;
+        rePreflightError.textContent = '';
+        updateUI();
+        try {
+          const match = workingFiles.find(f => f.name === removedFile.name);
+          const nextFiles = match
+            ? workingFiles.filter(f => !(f.name === match.name && f.markdown === match.markdown))
+            : workingFiles.filter(f => f.name !== removedFile.name);
+          const next = await ctx.call('preflight-files', {
+            files: nextFiles.map(({ name, markdown }) => ({ name, markdown })),
+          });
+          if (!isCurrent()) return;
+          workingFiles = nextFiles;
+          current = next;
+          requestId = uuid();
+          if (current.kind === 'files' && !current.id) {
+            rePreflightError.textContent = 'All remaining files are already in your library.';
+          }
+        } catch (cause) {
+          if (isCurrent()) rePreflightError.textContent = message(cause);
+        } finally {
+          if (isCurrent()) {
+            reloading = false;
+            updateUI();
+          }
+        }
+      }
+
+      updateUI();
     });
   }
   function cueFields(root, cue = {}) {
@@ -134,18 +334,67 @@ export function activate(ctx) {
     };
   }
   function createCard(deck, proposition, signal, onCreated) {
-    const requestId = uuid();
-    dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
+    let requestId = uuid();
+    dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close, clearError }) => {
       const name = proposition ? null : field(root, 'Name', '');
       const { question, answer } = cueFields(root);
-      button(actions, 'Save', run(async () => {
-        const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
-          ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
-          question: question.value, answer: answer.value, requestId,
-        });
-        if (ds.aborted) return;
-        publish(created.state); close(); onCreated(created);
-      }), ds, { variant: 'default' });
+      const status = el('p', 'fc-muted fc-create-status');
+      status.setAttribute('role', 'status');
+      root.append(status);
+
+      let savedCount = 0;
+      let lastCreated = null;
+      let revealed = false;
+      let inFlight = false;
+      let saveButton, addAnotherButton;
+
+      const setBusy = busy => {
+        inFlight = busy;
+        saveButton?.update({ disabled: busy });
+        addAnotherButton?.update({ disabled: busy });
+      };
+
+      const submit = keepOpen => run(async () => {
+        if (inFlight || ds.aborted) return;
+        clearError();
+        setBusy(true);
+        try {
+          const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
+            ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
+            question: question.value, answer: answer.value, requestId,
+          });
+          if (ds.aborted) return;
+          publish(created.state);
+          lastCreated = created;
+          savedCount++;
+          requestId = uuid();
+          clearError();
+          if (keepOpen) {
+            if (name) name.value = '';
+            question.value = '';
+            answer.value = '';
+            status.textContent = `Saved (${savedCount})`;
+            (name ?? question).focus?.();
+          } else {
+            revealed = true;
+            close();
+            onCreated(created);
+          }
+        } finally {
+          if (!ds.aborted) setBusy(false);
+          else inFlight = false;
+        }
+      });
+
+      saveButton = button(actions, 'Save', submit(false), ds, { variant: 'default' });
+      addAnotherButton = button(actions, 'Save & Add another', submit(true), ds, { variant: 'outline' });
+
+      ds.addEventListener('abort', () => {
+        if (!signal.aborted && !revealed && lastCreated) {
+          revealed = true;
+          onCreated(lastCreated);
+        }
+      }, { once: true });
     });
   }
   function editCue(proposition, cue, signal) {
@@ -210,19 +459,293 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editDeck(deck, signal) {
+  function editDeck(deck, signal, initialFolder = '') {
     dialog(deck ? 'Deck settings' : 'Create deck', signal, ({ root, actions, signal: ds, run, close }) => {
-      const name = field(root, 'Deck name', deck?.name || ''), limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
+      const name = field(root, 'Deck name', deck?.name || '');
+      const folder = folderField(root, deck ? (deck.folder || '') : initialFolder);
+      const limit = deck ? field(root, 'New propositions per day', deck.newLimit, 'number') : null;
       if (limit) { limit.min = '0'; limit.step = '1'; }
       button(actions, deck ? 'Save' : 'Create', run(async () => {
         if (!name.value.trim()) throw new Error('Enter a deck name.');
-        const input = deck ? { id: deck.id, name: name.value, newLimit: Number(limit.value) } : { name: name.value };
+        const normalizedFolder = normalizeFolder(folder.value);
+        const input = deck
+          ? { id: deck.id, name: name.value, newLimit: Number(limit.value), folder: normalizedFolder ?? null }
+          : { name: name.value, ...(normalizedFolder ? { folder: normalizedFolder } : {}) };
         if (await mutate(deck ? 'save-deck' : 'create-deck', input, ds)) close();
       }), ds, { variant: 'default' });
       if (deck) {
         const deletion = button(actions, 'Delete deck…', () => { close(); deleteContents({ deckIds: [deck.id] }, signal); }, ds, { variant: 'destructive' });
         observe(current => { if (!current) return; const blocked = !!activeBatch(current.batch); deletion.update({ disabled: blocked, title: blocked ? deletionBlocked : undefined }); }, ds);
       }
+    });
+  }
+  function renameFolder(folderName, signal) {
+    dialog('Rename folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = folderField(root, folderName, 'Folder name');
+      button(actions, 'Save', run(async () => {
+        const next = normalizeFolder(name.value);
+        if (!next) throw new Error('Folder name must not be blank.');
+        if (await mutate('rename-folder', { from: folderName, to: next }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+  function ungroupFolder(folderName, signal) {
+    dialog('Ungroup folder?', signal, ({ root, actions, signal: ds, run, close }) => {
+      root.append(el('p', 'fc-muted', `Decks in '${folderName}' will move to the top level. No decks or cards will be deleted.`));
+      button(actions, 'Ungroup', run(async () => {
+        if (await mutate('ungroup-folder', { folder: folderName }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+
+  function moveToFolder(deckIds, signal) {
+    const state = snapshot;
+    if (!state || !deckIds.length) return;
+    const folders = existingFolderNames().map(name => ({ name, count: state.decks.filter(d => folderKey(d.folder) === folderKey(name)).length }));
+    dialog('Move to folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      root.append(el('p', 'fc-muted', `${deckIds.length} ${deckIds.length === 1 ? 'deck' : 'decks'} will be moved.`));
+      const group = el('div', 'fc-move-options'), groupName = `fc-move-${uuid()}`;
+      group.setAttribute('role', 'radiogroup'); group.setAttribute('aria-label', 'Destination folder'); root.append(group);
+      const choices = [];
+      const option = (kind, folder, text) => {
+        const label = el('label', 'fc-check'), input = el('input'); input.type = 'radio'; input.name = groupName;
+        label.append(input, document.createTextNode(text)); group.append(label);
+        const choice = { kind, folder, input, label }; choices.push(choice); return choice;
+      };
+      for (const f of folders) option('folder', f.name, `${f.name} (${f.count} ${f.count === 1 ? 'deck' : 'decks'})`);
+      const created = option('new', '', 'New folder…');
+      const newName = el('input', 'fc-input fc-move-new-name'); newName.type = 'text'; newName.maxLength = MAX_FOLDER_LENGTH;
+      newName.placeholder = 'New folder name'; newName.setAttribute('aria-label', 'New folder name');
+      created.label.append(newName);
+      newName.addEventListener('input', () => { created.input.checked = true; }, { signal: ds });
+      option('none', '', 'No folder (ungroup)');
+      button(actions, 'Move', run(async () => {
+        const choice = choices.find(c => c.input.checked);
+        if (!choice) throw new Error('Choose a destination folder.');
+        let folder = null;
+        if (choice.kind === 'folder') folder = choice.folder;
+        else if (choice.kind === 'new') { folder = normalizeFolder(newName.value); if (!folder) throw new Error('Enter a folder name.'); }
+        if (await mutate('move-decks', { deckIds, folder }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+  function newFolder(signal, initialDeckIds = []) {
+    const state = snapshot;
+    if (!state) return;
+    dialog('New folder', signal, ({ root, actions, signal: ds, run, close }) => {
+      const name = field(root, 'Folder name', ''); name.maxLength = MAX_FOLDER_LENGTH; name.placeholder = 'e.g. Biology';
+      const searchField = field(root, 'Search decks', '', 'search'); searchField.placeholder = 'Filter decks';
+      const list = el('div', 'fc-folder-deck-list'); root.append(list);
+      const initial = new Set(initialDeckIds);
+      const rows = state.decks.map(deck => {
+        const label = el('label', 'fc-check'), input = el('input'); input.type = 'checkbox'; input.checked = initial.has(deck.id);
+        label.append(input, document.createTextNode(deck.folder ? `${deck.name} (${deck.folder})` : deck.name)); list.append(label);
+        return { deck, input, label };
+      });
+      if (!rows.length) list.append(el('p', 'fc-muted', 'No decks yet. Create a deck first.'));
+      searchField.addEventListener('input', () => {
+        const q = searchField.value.toLocaleLowerCase().trim();
+        for (const r of rows) r.label.hidden = !!q && !r.deck.name.toLocaleLowerCase().includes(q);
+      }, { signal: ds });
+      button(actions, 'Create folder', run(async () => {
+        const folder = normalizeFolder(name.value);
+        if (!folder) throw new Error('Enter a folder name.');
+        const deckIds = rows.filter(r => r.input.checked).map(r => r.deck.id);
+        if (!deckIds.length) throw new Error('Choose at least one deck.');
+        if (await mutate('move-decks', { deckIds, folder }, ds)) close();
+      }), ds, { variant: 'default' });
+    });
+  }
+
+  async function readFileHeaderBytes(file) {
+    if (typeof file?.slice === 'function') {
+      const slice = file.slice(0, 8192);
+      if (typeof slice?.arrayBuffer === 'function') {
+        return new Uint8Array(await slice.arrayBuffer());
+      }
+    }
+    if (typeof file?.arrayBuffer === 'function') {
+      const buf = await file.arrayBuffer();
+      return new Uint8Array(buf.slice(0, 8192));
+    }
+    return null;
+  }
+
+  function openImportPreview(parsedFiles, parentSignal, onImported) {
+    const initialMode = defaultSplitMode(parsedFiles);
+    const hasHeadingSections = parsedFiles.some(f => f.hasHeadingSections);
+    const hasTitleSections = hasMultipleTitleSections(parsedFiles);
+    const hasExplicitDecks = parsedFiles.some(f => f.hasExplicitDecks);
+    const hasMultiFiles = parsedFiles.filter(f => f.cards.length > 0).length >= 2;
+    const initialFolder = parsedFiles.find(f => f.folder)?.folder || '';
+    const initialDeckName = parsedFiles.find(f => f.deckName)?.deckName || 'Imported deck';
+
+    dialog('Import flashcards', parentSignal, ({ root, actions, signal: ds, run, close }) => {
+      root.classList.add('fc-import-dialog');
+      let requestId = uuid();
+      let submitting = false;
+      let currentPlan = null;
+
+      const summary = el('p', 'fc-muted fc-import-summary');
+      root.append(summary);
+
+      const folderInput = folderField(root, initialFolder, 'Folder (optional)');
+
+      const splitField = el('label', 'fc-field fc-import-split-field');
+      splitField.append(el('span', 'fc-label', 'Deck split'));
+      const splitSelect = el('select', 'fc-input fc-import-split-select');
+      const addOption = (value, label) => {
+        const opt = el('option', '', label);
+        opt.value = value;
+        splitSelect.append(opt);
+      };
+      if (hasMultiFiles) {
+        addOption('files', 'One deck per file');
+        addOption('single', 'Merge into one deck');
+      } else {
+        addOption('single', 'Single deck');
+      }
+      for (const size of SPLIT_SIZE_OPTIONS) {
+        addOption(`size:${size}`, `Max ${size} cards per deck (balanced)`);
+      }
+      if (hasTitleSections) {
+        addOption('titles', 'By # titles (manual author sections)');
+      }
+      if (hasHeadingSections) {
+        addOption('headings', 'By ## headings (manual)');
+      }
+      if (hasExplicitDecks) {
+        addOption('json-decks', 'JSON decks (as defined)');
+      }
+      setSelectValue(splitSelect, initialMode === 'size' ? `size:${DEFAULT_SPLIT_SIZE}` : initialMode);
+      splitField.append(splitSelect);
+      root.append(splitField);
+
+      const deckNameWrapper = el('label', 'fc-field fc-import-deck-name-field');
+      const deckNameInput = el('input', 'fc-input fc-import-deck-name-input');
+      deckNameInput.type = 'text';
+      deckNameInput.value = initialDeckName;
+      deckNameWrapper.append(el('span', 'fc-label', 'Deck name'), deckNameInput);
+      root.append(deckNameWrapper);
+
+      const previewList = el('ul', 'fc-import-preview-list');
+      root.append(previewList);
+
+      const limitError = el('p', 'fc-error fc-import-limit-error');
+      limitError.setAttribute('role', 'alert');
+      root.append(limitError);
+
+      const buildPayload = (plan, cleanFolder) => ({
+        requestId,
+        ...(cleanFolder ? { folder: cleanFolder } : {}),
+        decks: plan.decks.map(d => ({
+          name: d.name,
+          ...(d.folder && !cleanFolder ? { folder: d.folder } : {}),
+          cards: d.cards.map(c => ({
+            name: c.name,
+            statement: c.statement,
+            question: c.question,
+            answer: c.answer,
+          })),
+        })),
+      });
+
+      const importButton = button(actions, 'Import', run(async () => {
+        if (submitting || !currentPlan || !currentPlan.decks.length || currentPlan.exceedsLimits) return;
+        const cleanFolder = normalizeFolder(folderInput.value);
+        if (!deckNameWrapper.hidden && !deckNameInput.value.trim()) {
+          throw new Error('Deck name must not be blank.');
+        }
+        const payload = buildPayload(currentPlan, cleanFolder);
+        if (utf8ByteLength(JSON.stringify(payload)) > MAX_IMPORT_PAYLOAD_BYTES) {
+          throw new Error('Import payload exceeds the 4 MiB UTF-8 limit.');
+        }
+        submitting = true;
+        importButton.update({ disabled: true });
+        try {
+          const result = await ctx.call('import-cards', payload);
+          if (ds.aborted) return;
+          publish(result.state);
+          close();
+          onImported?.(result);
+        } finally {
+          submitting = false;
+          if (!ds.aborted) renderPreview();
+        }
+      }), ds, { variant: 'default' });
+
+      function renderPreview() {
+        const rawSplit = getSelectValue(splitSelect);
+        let splitMode = initialMode;
+        let maxCardsPerDeck = DEFAULT_SPLIT_SIZE;
+        if (rawSplit.startsWith('size:')) {
+          splitMode = 'size';
+          maxCardsPerDeck = Number(rawSplit.slice(5)) || DEFAULT_SPLIT_SIZE;
+        } else if (rawSplit) {
+          splitMode = rawSplit;
+        }
+
+        const usesBaseName = splitMode === 'single' || splitMode === 'size';
+        deckNameWrapper.hidden = !usesBaseName;
+
+        currentPlan = planImportDecks(parsedFiles, {
+          splitMode,
+          maxCardsPerDeck,
+          deckName: deckNameInput.value,
+        });
+
+        const fileLabel = parsedFiles.length === 1 ? '1 file' : `${parsedFiles.length} files`;
+        const cardLabel = currentPlan.totalCards === 1 ? '1 card' : `${currentPlan.totalCards} cards`;
+        const deckLabel = currentPlan.deckCount === 1 ? '1 deck' : `${currentPlan.deckCount} decks`;
+        const skippedNote = currentPlan.skippedInvalidCount
+          ? ` (${currentPlan.skippedInvalidCount} incomplete skipped)`
+          : '';
+        const emptyNote = currentPlan.skippedEmptyFiles?.length
+          ? ` (${currentPlan.skippedEmptyFiles.length} empty ${currentPlan.skippedEmptyFiles.length === 1 ? 'file' : 'files'} skipped)`
+          : '';
+        summary.textContent = `${cardLabel} from ${fileLabel} → ${deckLabel}${skippedNote}${emptyNote}`;
+
+        previewList.replaceChildren(...currentPlan.decks.map(d => {
+          const item = el('li', 'fc-import-preview-item');
+          const count = d.cards.length === 1 ? '1 card' : `${d.cards.length} cards`;
+          item.append(
+            el('span', 'fc-import-preview-name', d.name),
+            el('span', 'fc-import-preview-count', ` · ${count}`),
+          );
+          return item;
+        }));
+
+        let validationError = currentPlan.limitError;
+        let cleanFolder;
+        if (!validationError) {
+          try {
+            cleanFolder = normalizeFolder(folderInput.value);
+          } catch (cause) {
+            validationError = message(cause);
+          }
+        }
+        if (!validationError && usesBaseName && !deckNameInput.value.trim()) {
+          validationError = 'Deck name must not be blank.';
+        }
+        if (!validationError && currentPlan.decks.length > 0) {
+          const bytes = utf8ByteLength(JSON.stringify(buildPayload(currentPlan, cleanFolder)));
+          if (bytes > MAX_IMPORT_PAYLOAD_BYTES) {
+            validationError = 'Import payload exceeds the 4 MiB UTF-8 limit.';
+          }
+        }
+
+        limitError.textContent = validationError || '';
+        importButton.update({ disabled: submitting || !currentPlan.decks.length || !!validationError });
+      }
+
+      const onOptionChange = () => {
+        requestId = uuid();
+        renderPreview();
+      };
+      splitSelect.addEventListener('change', onOptionChange, { signal: ds });
+      deckNameInput.addEventListener('input', onOptionChange, { signal: ds });
+      folderInput.addEventListener('input', onOptionChange, { signal: ds });
+      renderPreview();
     });
   }
 
@@ -234,9 +757,11 @@ export function activate(ctx) {
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
     const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
-    const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
+    const pickerSlot = el('div', 'fc-picker'), fileInput = el('input');
+    const fileStatusRow = el('div', 'fc-file-status-row'), fileStatus = el('p', 'fc-muted fc-file-status'), fileCancelSlot = el('span', 'fc-file-cancel');
+    fileStatusRow.append(fileStatus, fileCancelSlot);
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';
-    fileInput.type = 'file'; fileInput.multiple = false; fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose a file for flashcards');
+    fileInput.type = 'file'; fileInput.multiple = true; fileInput.setAttribute('multiple', ''); fileInput.hidden = true; fileInput.setAttribute('aria-label', 'Choose one or more files for flashcards');
     fileStatus.setAttribute('role', 'status');
     let generationIds = [], generationButton, fileButton, filePreparing = false, cleanupMessage = null;
     function updateGenerationButtons() {
@@ -254,7 +779,7 @@ export function activate(ctx) {
     const deckPanel = el('section', 'fc-deck-panel'), deckToolbar = el('div', 'fc-deck-toolbar');
     deckPanel.setAttribute('aria-label', 'Decks');
     const searchLabel = el('label', 'fc-search'), search = el('input', 'fc-input');
-    search.type = 'search'; search.placeholder = 'Search decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
+    search.type = 'search'; search.placeholder = 'Search folders, decks, propositions, and cues'; search.setAttribute('aria-label', 'Search flashcards'); searchLabel.append(search);
     const batchArea = el('div'), selectionActions = el('div', 'fc-actions fc-selection-actions'), selectionCount = el('span', 'fc-muted'), treeSlot = el('div', 'fc-tree');
     const scopeActions = el('div', 'fc-actions fc-scope-actions'), selectionSummary = el('div', 'fc-selection-summary');
     selectionSummary.append(selectionCount); selectionActions.append(scopeActions, selectionSummary);
@@ -262,32 +787,50 @@ export function activate(ctx) {
     const currentScope = () => selection.count ? { cueIds: [...selection.cueIds], propositionIds: [...selection.propositionIds] } : {};
     const reviewAction = button(scopeActions, 'Review all', () => review.open(currentScope()), signal);
     const practiceAction = button(scopeActions, 'Practice all', () => practice(currentScope()), signal, { disabled: true });
+    const moveAction = button(scopeActions, 'Move to folder…', () => moveToFolder([...(selection.deckIds ?? [])], signal), signal, { disabled: true, title: 'Select at least one deck to move it into a folder.' });
     const deleteSlot = el('span', 'fc-delete-selected');
     const deleteAction = button(deleteSlot, 'Delete selected', () => deleteContents({ cueIds: [...selection.cueIds], propositionIds: [...selection.emptyPropositionIds], deckIds: [...selection.emptyDeckIds] }, signal), signal, { icon: trashIcon, iconOnly: true, size: 'icon-sm', variant: 'ghost', title: 'Delete selected' });
     const clearSelection = button(selectionSummary, 'Clear', () => tree.clearSelection(), signal, { variant: 'ghost', disabled: true });
+    deckToolbar.append(searchLabel);
+    const importFileInput = el('input', 'fc-import-file-input');
+    importFileInput.type = 'file';
+    importFileInput.multiple = true;
+    importFileInput.hidden = true;
+    importFileInput.accept = '.md,.markdown,.txt,.json,application/json,text/markdown,text/plain';
+    importFileInput.setAttribute('aria-label', 'Choose Markdown or JSON files to import');
+    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
+    button(deckToolbar, 'New folder', () => newFolder(signal), signal);
+    button(deckToolbar, 'Import cards…', () => importFileInput.click(), signal);
+    deckToolbar.append(importFileInput);
     const updateSelection = () => {
       const selected = selection.count > 0;
       selectionCount.textContent = `${selection.count} selected`;
       reviewAction.update({ label: selected ? 'Review selected' : 'Review all', disabled: selected && !selection.cueIds.length });
       practiceAction.update({ label: selected ? 'Practice selected' : 'Practice all', disabled: selected ? !selection.cueIds.length : !hasPracticeCards });
+      const hasDecks = !!selection.deckIds?.length;
+      moveAction.update({ disabled: !hasDecks, title: hasDecks ? 'Move selected decks to a folder' : 'Select at least one deck to move it into a folder.' });
       const blocked = !!activeBatch(snapshot?.batch);
       deleteAction.update({ disabled: !selected || blocked, title: blocked ? deletionBlocked : 'Delete selected' });
       if (selected) scopeActions.append(deleteSlot); else deleteSlot.remove();
       clearSelection.update({ disabled: !selected });
     };
     updateSelection();
-    deckToolbar.append(searchLabel);
-    button(deckToolbar, 'Create deck', () => editDeck(null, signal), signal);
     deckPanel.append(deckToolbar, selectionActions, treeSlot);
     const dashboardSlot = el('div', 'fc-dashboard-slot');
-    root.append(toolbar, fileStatus, error, batchArea, deckPanel, dashboardSlot); container.append(root);
+    root.append(toolbar, fileStatusRow, error, batchArea, deckPanel, dashboardSlot); container.append(root);
     const dashboard = mountDashboard({ container: dashboardSlot, signal });
     tree = mountLibraryTree({ ctx, container: treeSlot, signal, button,
       onReview: scope => review.open(scope), onPreview: (p, cue, archive) => previewCue(p, cue, archive, signal),
       onEdit: (p, cue) => editCue(p, cue, signal), onDelete: (p, cue) => deleteCue(p, cue, signal),
       onCreateCard: deck => createCard(deck, null, signal, created => revealCreatedCard(created, deck.id)),
       onCreateCue: (p, deck) => createCard(deck, p, signal, created => revealCreatedCard(created, deck.id)),
-      onDeckSettings: deck => editDeck(deck, signal), onMemberships: p => memberships(p, snapshot, signal),
+      onCreateDeckInFolder: folderName => editDeck(null, signal, folderName),
+      onDeckSettings: deck => editDeck(deck, signal), onMoveDeck: deck => moveToFolder([deck.id], signal),
+      onMoveDecks: (deckIds, folder) => mutate('move-decks', { deckIds, folder }, signal),
+      onNewFolderFromDecks: deckIds => newFolder(signal, deckIds),
+      onRenameFolder: folderName => renameFolder(folderName, signal),
+      onUngroupFolder: folderName => ungroupFolder(folderName, signal),
+      onMemberships: p => memberships(p, snapshot, signal),
       onReorder: input => mutate('reorder', input, signal), onRename: (id, name) => mutate('save-deck', { id, name }, signal),
       onSelection: value => { selection = value; updateSelection(); }, onError: showError,
     });
@@ -301,45 +844,173 @@ export function activate(ctx) {
       if (!p) return;
       revealDeck(p.memberships.includes(preferredDeckId) ? preferredDeckId : p.memberships[0], p.id);
     };
+    async function convertWithBusyRetry(file, convertSignal) {
+      let attempt = 0;
+      while (true) {
+        if (convertSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+        try {
+          return await ctx.documents.toMarkdown(file, { signal: convertSignal });
+        } catch (cause) {
+          if (convertSignal.aborted) throw cause;
+          if (BUSY_CONVERSION_PATTERN.test(message(cause)) && attempt < BUSY_RETRY_DELAYS_MS.length) {
+            await waitAbortable(BUSY_RETRY_DELAYS_MS[attempt], convertSignal);
+            attempt++;
+            continue;
+          }
+          throw cause;
+        }
+      }
+    }
+    importFileInput.addEventListener('change', async () => {
+      const files = [...(importFileInput.files || [])];
+      importFileInput.value = '';
+      if (signal.aborted || !files.length) return;
+      error.textContent = '';
+      const metaError = validateImportFilesMeta(files);
+      if (metaError) { showError(metaError); return; }
+      try {
+        const parsedFiles = [];
+        for (const file of files) {
+          const headerBytes = await readFileHeaderBytes(file);
+          if (signal.aborted) return;
+          const binaryError = detectBinaryHeader(headerBytes, file.name, file.type);
+          if (binaryError) { showError(binaryError); return; }
+          const text = await file.text();
+          if (signal.aborted) return;
+          parsedFiles.push(parseImportFile(file.name, text));
+        }
+        const totalCards = parsedFiles.reduce((sum, f) => sum + f.cards.length, 0);
+        if (totalCards === 0) {
+          showError(NO_CARDS_ERROR_MESSAGE);
+          return;
+        }
+        openImportPreview(parsedFiles, signal, result => {
+          if (result?.deckIds?.length) revealDeck(result.deckIds[0]);
+        });
+      } catch (cause) {
+        if (!signal.aborted) showError(message(cause));
+      }
+    }, { signal });
     fileInput.addEventListener('change', async () => {
       const files = [...(fileInput.files || [])]; fileInput.value = '';
       if (signal.aborted || !canConvertFiles || filePreparing || activeBatch(snapshot?.batch) || !files.length) return;
-      if (files.length !== 1) { showError('Choose one file at a time.'); return; }
-      filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
-      try {
-        const converted = await ctx.documents.toMarkdown(files[0], { signal });
-        if (signal.aborted) return;
-        fileStatus.textContent = 'Preparing generation…';
-        const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
-        if (signal.aborted) return;
-        if (preflight.existingSourceId) {
-          const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
+      if (files.length > MAX_BATCH_FILES) { showError(`Choose at most ${MAX_BATCH_FILES} files at a time.`); return; }
+      if (files.length === 1) {
+        filePreparing = true; error.textContent = ''; fileStatus.textContent = 'Converting file…'; updateGenerationButtons();
+        try {
+          const converted = await ctx.documents.toMarkdown(files[0], { signal });
           if (signal.aborted) return;
-          publish(opened.state); revealDeck(opened.deckId);
-        } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId));
-      } catch (cause) { if (!signal.aborted) showError(message(cause)); }
-      finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
+          fileStatus.textContent = 'Preparing generation…';
+          const preflight = await ctx.call('preflight-file', { name: converted.name, markdown: converted.markdown });
+          if (signal.aborted) return;
+          if (preflight.existingSourceId) {
+            const opened = await ctx.call('open-file-deck', { sourceId: preflight.existingSourceId });
+            if (signal.aborted) return;
+            publish(opened.state); revealDeck(opened.deckId);
+          } else confirmFileGeneration(preflight, converted.notices, signal, state => revealDeck(state.batch?.deckId), { allowFolder: true });
+        } catch (cause) { if (!signal.aborted) showError(message(cause)); }
+        finally { if (!signal.aborted) { filePreparing = false; fileStatus.textContent = ''; updateGenerationButtons(); } }
+        return;
+      }
+      filePreparing = true; error.textContent = ''; updateGenerationButtons();
+      let keepStatus = '';
+      const convertScope = lifetime(signal);
+      button(fileCancelSlot, 'Cancel', () => { convertScope.abort(); }, convertScope.signal, { variant: 'ghost' });
+      try {
+        const convertedFiles = [];
+        const failedConversions = [];
+        for (let i = 0; i < files.length; i++) {
+          if (convertScope.signal.aborted) return;
+          const file = files[i];
+          fileStatus.textContent = `Converting file ${i + 1} of ${files.length} (${file.name})…`;
+          try {
+            const converted = await convertWithBusyRetry(file, convertScope.signal);
+            if (convertScope.signal.aborted) return;
+            convertedFiles.push({
+              name: converted.name,
+              markdown: converted.markdown,
+              notices: Array.isArray(converted.notices) ? converted.notices : [],
+            });
+          } catch (cause) {
+            if (convertScope.signal.aborted) return;
+            failedConversions.push({ name: file.name, error: message(cause) });
+          }
+        }
+        if (convertScope.signal.aborted || signal.aborted) return;
+        if (!convertedFiles.length) {
+          showError(`Could not convert any of the selected files. ${failedConversions[0]?.name}: ${failedConversions[0]?.error}`);
+          return;
+        }
+        fileStatus.textContent = `Preparing generation for ${convertedFiles.length} ${convertedFiles.length === 1 ? 'file' : 'files'}…`;
+        const preflight = await ctx.call('preflight-files', {
+          files: convertedFiles.map(({ name, markdown }) => ({ name, markdown })),
+        });
+        if (convertScope.signal.aborted || signal.aborted) return;
+        if (preflight.id === null) {
+          const firstExisting = preflight.existingFiles?.[0];
+          if (firstExisting?.existingSourceId) {
+            const opened = await ctx.call('open-file-deck', { sourceId: firstExisting.existingSourceId });
+            if (convertScope.signal.aborted || signal.aborted) return;
+            publish(opened.state); revealDeck(opened.deckId);
+          }
+          keepStatus = 'All selected files are already in your library.';
+        } else {
+          confirmMultiFileGeneration(preflight, {
+            files: convertedFiles,
+            failedConversions,
+            signal,
+            allowFolder: true,
+            removable: true,
+            onStarted: state => revealDeck(state.batch?.deckId ?? state.batch?.files?.[0]?.deckId),
+          });
+        }
+      } catch (cause) { if (!convertScope.signal.aborted && !signal.aborted) showError(message(cause)); }
+      finally {
+        convertScope.abort();
+        fileCancelSlot.replaceChildren();
+        if (!signal.aborted) { filePreparing = false; fileStatus.textContent = keepStatus; updateGenerationButtons(); }
+      }
     }, { signal });
     const retryFileGeneration = async batchId => {
       try {
         const preflight = await ctx.call('preflight-file-retry', { batchId });
-        if (!signal.aborted) confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId));
+        if (signal.aborted) return;
+        if (preflight.kind === 'files') {
+          confirmMultiFileGeneration(preflight, {
+            signal,
+            allowFolder: false,
+            removable: false,
+            onStarted: state => revealDeck(state.batch?.deckId ?? state.batch?.files?.[0]?.deckId),
+          });
+        } else {
+          confirmFileGeneration(preflight, [], signal, state => revealDeck(state.batch?.deckId), { allowFolder: false });
+        }
       } catch (cause) { if (!signal.aborted) showError(message(cause)); }
     };
     let batchScope = lifetime(signal);
     function renderBatch(batch) {
       batchScope.abort(); batchScope = lifetime(signal); batchArea.replaceChildren();
-      const emptyFileResult = batch?.kind === 'file' && batch.status === 'completed' && batch.added === 0;
+      const fileBatch = isFileBatch(batch);
+      const emptyFileResult = fileBatch && batch.status === 'completed' && batch.added === 0;
       if (!batch || (batch.status === 'completed' && !batch.error && !batch.chunks.some(chunk => chunk.error) && !emptyFileResult)) return;
       const bs = batchScope.signal, panel = el('section', 'fc-batch'); batchArea.append(panel);
-      if (batch.kind === 'file') panel.append(el('p', 'fc-muted fc-file-name', batch.name));
+      if (batch.kind === 'file') {
+        panel.append(el('p', 'fc-muted fc-file-name', batch.name));
+      } else if (batch.kind === 'files') {
+        const names = (batch.files ?? []).map(f => f.name).filter(Boolean);
+        const header = names.length ? `${names.length} ${names.length === 1 ? 'file' : 'files'} (${names.join(', ')})` : 'Multiple files';
+        panel.append(el('p', 'fc-muted fc-file-name', header));
+      }
       panel.append(el('p', '', `Generation: ${batch.status} · ${batch.completed}/${batch.total} chunks · ${batch.added} cues added`));
-      if (emptyFileResult) panel.append(el('p', '', 'No flashcards were generated from this file.'));
-      for (const chunk of batch.chunks.filter(chunk => chunk.error)) panel.append(el('p', 'fc-error', `Chunk ${chunk.id}: ${chunk.error}`));
+      if (emptyFileResult) panel.append(el('p', '', batch.kind === 'files' ? 'No flashcards were generated from these files.' : 'No flashcards were generated from this file.'));
+      for (const chunk of batch.chunks.filter(chunk => chunk.error)) {
+        const prefix = batch.kind === 'files' ? `${chunk.fileName || chunk.id}` : `Chunk ${chunk.id}`;
+        panel.append(el('p', 'fc-error', `${prefix}: ${chunk.error}`));
+      }
       if (batch.error) panel.append(el('p', 'fc-error', batch.error));
       const controls = el('div', 'fc-actions'); panel.append(controls);
       if (activeBatch(batch)) button(controls, 'Cancel generation', guarded(() => mutate('cancel-generation', { batchId: batch.id }, signal)), bs);
-      if (!activeBatch(batch) && (batch.kind === 'file' ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => batch.kind === 'file' ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
+      if (!activeBatch(batch) && (fileBatch ? batch.failedChunkIds?.length : batch.failedTargetIds?.length)) button(controls, 'Retry failed…', () => fileBatch ? retryFileGeneration(batch.id) : confirmGeneration(batch.failedTargetIds, signal, showError), bs);
       if (batch.error) button(controls, 'Retry saving', guarded(() => mutate('resume-results', {}, signal)), bs);
     }
     search.addEventListener('input', () => { if (snapshot) tree.update(snapshot, search.value); }, { signal });

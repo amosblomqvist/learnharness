@@ -23,7 +23,7 @@ function rowNode(h, key) { const node = [...h.app.querySelectorAll('[data-fixtur
 function openAll(h) { for (const item of allRows(tree(h).props.rows)) if (item.disclosure && !item.disclosure.expanded) item.disclosure.onChange(true); }
 function select(h, key, checked = true) { row(h, key).selection.onChange(checked); }
 function menu(h, key) {
-  const kind = key.includes(':cue:') ? 'Cue' : key.includes(':p:') ? 'Proposition' : 'Deck';
+  const kind = key.startsWith('folder:') ? 'Folder' : key.includes(':cue:') ? 'Cue' : key.includes(':p:') ? 'Proposition' : 'Deck';
   click(h, `${kind} actions`, rowNode(h, key)); return document.querySelector('[role=menu]');
 }
 function closeSurface(h) { const surface = h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed); assert.ok(surface); click(h, 'Close', surface.container); }
@@ -241,24 +241,26 @@ test('deck panel groups search, Create deck, selection and tree separately from 
     assert.equal(toolbar.querySelector('input[type=search]'), null);
     const deckToolbar = panel.querySelector('.fc-deck-toolbar'); assert.ok(deckToolbar);
     assert.equal(deckToolbar.querySelector('input[type=search]'), h.app.querySelector('input[type=search]'));
-    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck']);
+    assert.deepEqual([...deckToolbar.querySelectorAll('button')].map(button => button.textContent), ['Create deck', 'New folder', 'Import cards…']);
     assert.ok(panel.contains(h.app.querySelector('.fc-selection-actions')));
     assert.ok(panel.contains(tree(h).container));
     assert.equal(panel.contains(toolbar), false);
   } finally { h.dispose(); }
 });
 
-test('file chooser is independent of graph selection, single-file unrestricted and cancellation never starts conversion', async () => {
+test('file chooser is independent of graph selection, multi-file unrestricted and cancellation never starts conversion', async () => {
   const h = await setup();
   try {
     const button = buttonNamed(h.app, fileButtonLabel); assert.ok(button); assert.equal(button.disabled, false);
     assert.equal(buttonNamed(h.app, 'Generate').disabled, true);
     const input = fileInput(h); assert.ok(input.hidden || input.closest('[hidden]'));
-    assert.equal(input.hasAttribute('multiple'), false); assert.equal(input.getAttribute('accept') || '', '');
+    assert.equal(input.hasAttribute('multiple'), true); assert.equal(input.getAttribute('accept') || '', '');
+    assert.equal(input.getAttribute('aria-label'), 'Choose one or more files for flashcards');
     let openings = 0; input.addEventListener('click', () => openings++);
     click(h, fileButtonLabel); assert.equal(openings, 1);
     input.dispatchEvent(new document.defaultView.Event('cancel')); chooseFiles(h, []); await flush();
     assert.equal(h.conversions.length, 0); assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
     assert.equal(operationCalls(h, 'start-generation').length, 0); assert.equal(button.disabled, false);
     click(h, fileButtonLabel); assert.equal(openings, 2, 'cancelled chooser can be reopened immediately');
   } finally { h.dispose(); }
@@ -293,12 +295,15 @@ test('file loading disables both generation routes through refreshes, then recov
   } finally { h.dispose(); }
 });
 
-test('file conversion rejects multiple files before host conversion and remains reusable', async () => {
+test('file conversion rejects more than 20 files before host conversion and remains reusable', async () => {
   const h = await setup();
   try {
-    chooseFiles(h, [uploadedFile('One.pdf'), uploadedFile('Two.pdf')]); await flush();
-    assert.equal(h.conversions.length, 0); assert.equal(operationCalls(h, 'preflight-file').length, 0);
-    assert.match(h.app.querySelector('[role=alert]').textContent, /one|single|1.*file/i);
+    const tooMany = Array.from({ length: 21 }, (_, i) => uploadedFile(`File-${i + 1}.pdf`));
+    chooseFiles(h, tooMany); await flush();
+    assert.equal(h.conversions.length, 0);
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
+    assert.equal(h.app.querySelector('[role=alert]').textContent, 'Choose at most 20 files at a time.');
     assert.equal(buttonNamed(h.app, fileButtonLabel).disabled, false);
     chooseFiles(h, [uploadedFile()]); await flush(); assert.equal(h.conversions.length, 1);
   } finally { h.dispose(); }
@@ -408,15 +413,16 @@ test('context actions stay visible with stable handles, switch between all/selec
   try {
     const actions = h.app.querySelector('.fc-selection-actions');
     const controls = h.handles.filter(handle => handle.kind === 'button' && actions.contains(handle.container));
-    assert.equal(controls.length, 3, 'exactly two context actions and Clear');
-    const [review, practice, clear] = controls;
+    assert.equal(controls.length, 4, 'two context actions, Move to folder and Clear');
+    const [review, practice, move, clear] = controls;
     const labels = () => [...actions.querySelectorAll('button')].map(button => button.getAttribute('aria-label') || button.textContent);
     const assertStable = () => {
       assert.equal(actions.hidden, false); assert.ok(actions.isConnected);
       assert.deepEqual(h.handles.filter(handle => handle.kind === 'button' && handle.props.label !== 'Delete selected' && actions.contains(handle.container)), controls);
       assert.ok(controls.every(handle => !handle.disposed));
     };
-    assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Clear']);
+    assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Move to folder…', 'Clear']);
+    assert.equal(move.props.disabled, true);
     assert.equal(review.props.disabled, false); assert.equal(practice.props.disabled, false); assert.equal(clear.props.disabled, true);
     const count = [...actions.querySelectorAll('span')].find(node => node.textContent === '0 selected'); assert.ok(count);
     assert.equal(count.parentElement, clear.container.parentElement, 'count and Clear share a right-hand group');
@@ -426,17 +432,20 @@ test('context actions stay visible with stable handles, switch between all/selec
     assert.equal(scopeActions.compareDocumentPosition(count.parentElement) & 4, 4);
     assert.notEqual(count.parentElement, actions); assert.equal(count.parentElement.contains(review.container), false);
     select(h, 'deck:d1');
-    assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Delete selected', 'Clear']);
+    assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected', 'Clear']);
+    assert.equal(move.props.disabled, false);
     assert.equal(count.textContent, '1 selected'); assert.equal(clear.props.disabled, false);
     assert.equal(review.props.disabled, false); assert.equal(practice.props.disabled, false);
     assert.equal([...actions.querySelectorAll('button')].some(node => /^(Review|Practice) all$/.test(node.textContent)), false);
     h.state.revision++; h.notify(); await flush(); assertStable();
     change(h.app.querySelector('input[type=search]'), 'does not match anything'); assertStable();
     assert.equal(count.textContent, '1 selected', 'search does not discard hidden selections');
-    click(h, 'Clear'); await flush(); assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Clear']);
+    click(h, 'Clear'); await flush(); assertStable(); assert.deepEqual(labels(), ['Review all', 'Practice all', 'Move to folder…', 'Clear']);
+    assert.equal(move.props.disabled, true);
     assert.equal(count.textContent, '0 selected'); assert.equal(clear.props.disabled, true);
     change(h.app.querySelector('input[type=search]'), '');
-    select(h, 'deck:d2'); assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Delete selected', 'Clear']);
+    select(h, 'deck:d2'); assertStable(); assert.deepEqual(labels(), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected', 'Clear']);
+    assert.equal(move.props.disabled, false);
     assert.equal(count.textContent, '1 selected'); assert.equal(review.props.disabled, true); assert.equal(practice.props.disabled, true);
     assert.equal(clear.props.disabled, false);
     const calls = h.calls.length; actions.querySelectorAll('button')[0].click(); actions.querySelectorAll('button')[1].click(); await flush();
@@ -800,8 +809,8 @@ test('Delete selected is an icon-only trash control right of Review/Practice, vi
     assert.equal(h.app.querySelector('[aria-label="Delete selected"]'), null);
     select(h, 'deck:d1');
     const actions = h.app.querySelector('.fc-scope-actions'), controls = [...actions.querySelectorAll('button')];
-    assert.deepEqual(controls.map(b => b.getAttribute('aria-label') || b.textContent), ['Review selected', 'Practice selected', 'Delete selected']);
-    assert.ok(controls[2].querySelector('svg')); assert.equal(controls[2].textContent, '');
+    assert.deepEqual(controls.map(b => b.getAttribute('aria-label') || b.textContent), ['Review selected', 'Practice selected', 'Move to folder…', 'Delete selected']);
+    assert.ok(controls[3].querySelector('svg')); assert.equal(controls[3].textContent, '');
     click(h, 'Delete selected');
     const confirmation = document.querySelector('[role=dialog]');
     assert.equal(confirmation.getAttribute('aria-label'), 'Delete flashcards?');
@@ -1339,7 +1348,820 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
+test('folders group decks defensively with aggregated cells, leaf-only selection, inline Review/plus, and gear actions without Practice folder', async () => {
+  const h = await setup(h => {
+    h.state.decks = [
+      { id: 'd1', name: 'Cells', folder: 'Biology', newLimit: 20, newToday: 3, due: 2, propositionIds: ['p1'] },
+      { id: 'd2', name: 'Genetics', folder: 'biology', newLimit: 10, newToday: 1, due: 4, propositionIds: ['p1', 'p2'] },
+      { id: 'd3', name: 'EmptyBio', folder: 'BIOLOGY', newLimit: 5, newToday: 0, due: 0, propositionIds: [] },
+      { id: 'd4', name: 'Loose', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+    ];
+    h.state.propositions = [
+      { id: 'p1', name: 'ATP', statement: 'Energy molecule', memberships: ['d1', 'd2'], cues: [{ id: 'c1', question: 'What is ATP?', answer: 'Energy.' }], schedule: {}, archived: false, version: 1 },
+      { id: 'p2', name: 'DNA', statement: 'Genetic code', memberships: ['d2'], cues: [{ id: 'c2', question: 'What is DNA?', answer: 'Polymer.' }], schedule: {}, archived: false, version: 1 },
+    ];
+  });
+  try {
+    // Defensive grouping merges Biology / biology / BIOLOGY into one folder row with first deck's casing and zero duplicate keys.
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:biology', 'deck:d4']);
+    const folderRow = row(h, 'folder:biology');
+    assert.deepEqual(folderRow.cells, { propositions: '2', due: '6', new: '4 / 35' });
+
+    const folderDom = rowNode(h, 'folder:biology');
+    assert.equal(folderDom.querySelector('.fc-tree-folder-label').textContent, 'Biology');
+    assert.equal(folderDom.querySelector('.fc-tree-metadata').textContent, '3 decks');
+    assert.ok(folderDom.querySelector('svg.fc-tree-icon'));
+
+    // Folder inline controls: Review + icon-only Create deck in folder + Folder actions gear.
+    const moreButtons = [...folderDom.querySelectorAll('.fc-tree-more button')];
+    assert.deepEqual(moreButtons.map(b => b.getAttribute('aria-label')), ['Create deck in folder', 'Folder actions']);
+    click(h, 'Review', folderDom); await flush();
+    assert.deepEqual(operationCalls(h, 'next-review').at(-1)[1], { deckIds: ['d1', 'd2', 'd3'] });
+    closeSurface(h);
+
+    // Folder gear menu items (no Practice folder!).
+    const folderMenu = menu(h, 'folder:biology');
+    assert.deepEqual(
+      [...folderMenu.querySelectorAll('[role=menuitem]')].map(b => b.textContent),
+      ['Rename folder…', 'Ungroup folder', 'Move up', 'Move down']
+    );
+    assert.equal(folderMenu.textContent.includes('Practice'), false);
+    assert.equal(buttonNamed(folderMenu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(folderMenu, 'Move down').disabled, true);
+    folderMenu.remove();
+
+    // Leaf-only selection: selecting folder selects child leaf tokens (c1, c2, empty deck d3) and never adds folder:* to selection.
+    select(h, 'folder:biology', true);
+    assert.equal(row(h, 'folder:biology').selection.checked, true);
+    assert.equal(row(h, 'folder:biology').selection.indeterminate, false);
+    assert.equal(h.app.querySelector('.fc-selection-summary .fc-muted').textContent, '3 selected');
+
+    // Unselecting one child cue makes folder indeterminate.
+    openAll(h);
+    select(h, 'deck:d2:p:p2:cue:c2', false);
+    assert.equal(row(h, 'folder:biology').selection.checked, false);
+    assert.equal(row(h, 'folder:biology').selection.indeterminate, true);
+
+    // Deck Move up / Move down are scoped to the deck's folder.
+    const d1Menu = menu(h, 'deck:d1');
+    assert.equal(buttonNamed(d1Menu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(d1Menu, 'Move down').disabled, false);
+    d1Menu.remove();
+    const d3Menu = menu(h, 'deck:d3');
+    assert.equal(buttonNamed(d3Menu, 'Move up').disabled, false);
+    assert.equal(buttonNamed(d3Menu, 'Move down').disabled, true);
+    d3Menu.remove();
+    const d4Menu = menu(h, 'deck:d4');
+    assert.equal(buttonNamed(d4Menu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(d4Menu, 'Move down').disabled, true);
+    d4Menu.remove();
+  } finally { h.dispose(); }
+});
+
+test('folder search, revealDeck auto-expansion, folder reorder, Create deck in folder, Deck settings, Rename and Ungroup dialogs work end to end', async () => {
+  const h = await setup(h => {
+    h.state.decks = [
+      { id: 'd1', name: 'Cells', folder: 'Caf\u00E9 Bio', newLimit: 20, newToday: 0, due: 1, propositionIds: ['p1'] },
+      { id: 'd2', name: 'Genetics', folder: 'Caf\u00E9 Bio', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+      { id: 'd3', name: 'Organic', folder: 'Chemistry', newLimit: 20, newToday: 0, due: 0, propositionIds: [] },
+    ];
+  });
+  try {
+    const chemMenu = menu(h, 'folder:chemistry');
+    assert.equal(buttonNamed(chemMenu, 'Move up').disabled, false);
+    assert.equal(buttonNamed(chemMenu, 'Move down').disabled, true);
+    // Reorder Chemistry up.
+    click(h, 'Move up', chemMenu); await flush();
+    assert.deepEqual(operationCalls(h, 'reorder').at(-1)[1], { kind: 'folder', id: 'Chemistry', direction: -1 });
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:chemistry', 'folder:caf\u00e9 bio']);
+
+    // Search matching folder name (via NFD) shows all child decks of that folder and hides non-matching folders.
+    const search = h.app.querySelector('input[type=search]');
+    change(search, 'cafe\u0301');
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio']);
+    assert.deepEqual(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key), ['deck:d1', 'deck:d2']);
+    // Folder reorder disabled during search.
+    const searchMenu = menu(h, 'folder:caf\u00e9 bio');
+    assert.equal(buttonNamed(searchMenu, 'Move up').disabled, true);
+    assert.equal(buttonNamed(searchMenu, 'Move down').disabled, true);
+    searchMenu.remove();
+
+    // Search matching a single child deck shows only that child inside its folder.
+    change(search, 'Genetics');
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio']);
+    assert.deepEqual(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key), ['deck:d2']);
+
+    // Search with no match hides folders.
+    change(search, 'nonexistent');
+    assert.deepEqual(tree(h).props.rows, []);
+    change(search, '');
+
+    // Folder plus button opens Create deck prefilled with the folder name and datalist options.
+    click(h, 'Create deck in folder', rowNode(h, 'folder:chemistry'));
+    const createDlg = document.querySelector('[role=dialog]');
+    assert.equal(createDlg.getAttribute('aria-label'), 'Create deck');
+    const [nameInput, folderInput] = createDlg.querySelectorAll('.fc-field .fc-input');
+    assert.equal(folderInput.value, 'Chemistry');
+    const listId = folderInput.getAttribute('list');
+    assert.ok(listId);
+    assert.deepEqual([...createDlg.querySelectorAll(`datalist#${listId} option`)].map(o => o.value), ['Chemistry', 'Caf\u00E9 Bio']);
+    change(nameInput, 'Inorganic');
+    click(h, 'Create', createDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'create-deck').at(-1)[1], { name: 'Inorganic', folder: 'Chemistry' });
+
+    // Rename folder dialog.
+    click(h, 'Rename folder…', menu(h, 'folder:chemistry'));
+    const renameDlg = document.querySelector('[role=dialog]');
+    assert.equal(renameDlg.getAttribute('aria-label'), 'Rename folder');
+    change(renameDlg.querySelector('.fc-folder-input'), 'Organic Chemistry');
+    click(h, 'Save', renameDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'rename-folder').at(-1)[1], { from: 'Chemistry', to: 'Organic Chemistry' });
+    assert.ok(row(h, 'folder:organic chemistry'));
+
+    // Ungroup folder dialog shows exact confirmation wording and moves decks to top level.
+    click(h, 'Ungroup folder', menu(h, 'folder:organic chemistry'));
+    const ungroupDlg = document.querySelector('[role=dialog]');
+    assert.equal(ungroupDlg.getAttribute('aria-label'), 'Ungroup folder?');
+    assert.ok(ungroupDlg.textContent.includes("Decks in 'Organic Chemistry' will move to the top level. No decks or cards will be deleted."));
+    click(h, 'Ungroup', ungroupDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'ungroup-folder').at(-1)[1], { folder: 'Organic Chemistry' });
+    assert.deepEqual(tree(h).props.rows.map(r => r.key), ['folder:caf\u00e9 bio', 'deck:d3', 'deck:d4']);
+
+    // revealDeck auto-expands parent folder when opening an existing file deck inside a collapsed folder.
+    h.state.decks.find(d => d.id === 'd1').sourceId = 'file-src-1';
+    h.overrides['preflight-file'] = async () => ({ existingSourceId: 'file-src-1', name: 'Cells' });
+    assert.equal(row(h, 'folder:caf\u00e9 bio').disclosure.expanded, false);
+    chooseFiles(h, [uploadedFile('Cells.pdf')]); await flush();
+    assert.equal(row(h, 'folder:caf\u00e9 bio').disclosure.expanded, true);
+    assert.equal(row(h, 'deck:d1').disclosure.expanded, true);
+    assert.ok(rowNode(h, 'deck:d1'));
+
+    // Deck settings can assign and clear a deck's folder.
+    click(h, 'Deck settings', menu(h, 'deck:d3'));
+    const settingsDlg = document.querySelector('[role=dialog]');
+    assert.equal(settingsDlg.getAttribute('aria-label'), 'Deck settings');
+    change(settingsDlg.querySelector('.fc-folder-input'), 'Caf\u00E9 Bio');
+    click(h, 'Save', settingsDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'save-deck').at(-1)[1], { id: 'd3', name: 'Organic', newLimit: 20, folder: 'Caf\u00E9 Bio' });
+    assert.equal(row(h, 'folder:caf\u00e9 bio').children.map(r => r.key).includes('deck:d3'), true);
+
+    click(h, 'Deck settings', menu(h, 'deck:d3'));
+    const clearDlg = document.querySelector('[role=dialog]');
+    change(clearDlg.querySelector('.fc-folder-input'), '');
+    click(h, 'Save', clearDlg); await flush();
+    assert.deepEqual(operationCalls(h, 'save-deck').at(-1)[1], { id: 'd3', name: 'Organic', newLimit: 20, folder: null });
+    assert.equal(tree(h).props.rows.map(r => r.key).includes('deck:d3'), true);
+  } finally { h.dispose(); }
+});
+
+test('file generation confirmation sends optional folder on new uploads only, omits folder on retry, and handles 80-char accented folder names', async () => {
+  const longAccented = `${'Caf\u00E9-'.repeat(16)}`; // 80 chars
+  assert.equal(longAccented.length, 80);
+  const h = await setup();
+  try {
+    // New file upload shows folder input and sends folder when populated.
+    chooseFiles(h, [uploadedFile('Bio.pdf')]); await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const folderInput = dlg.querySelector('.fc-folder-input');
+    assert.ok(folderInput, 'new file upload renders optional folder field');
+    assert.equal(folderInput.maxLength, 80);
+    change(folderInput, longAccented);
+    click(h, 'Start', dlg); await flush();
+    const startCall = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(startCall.folder, longAccented);
+    assert.equal(rowNode(h, `folder:${longAccented.toLowerCase()}`).querySelector('.fc-tree-folder-label').textContent, longAccented);
+
+    // File retry confirmation omits folder input completely.
+    fileBatch(h, { status: 'partial', failedChunkIds: ['file-chunk'], chunks: [{ id: 'file-chunk', status: 'failed' }] });
+    await flush();
+    click(h, 'Retry failed…'); await flush();
+    const retryDlg = document.querySelector('[role=dialog]');
+    assert.equal(retryDlg.querySelector('.fc-folder-input'), null, 'retry confirmation must not show folder field');
+    click(h, 'Start', retryDlg); await flush();
+    const retryStart = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(Object.hasOwn(retryStart, 'folder'), false);
+  } finally { h.dispose(); }
+});
+
+test('multi-file conversion runs strictly serially (maxInFlight=1), renders plain-text notices and optional folder, and reveals first created deck', async () => {
+  let inFlight = 0, maxInFlight = 0;
+  const gates = [deferred(), deferred()];
+  let callIndex = 0;
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      const idx = callIndex++;
+      await gates[idx].promise;
+      inFlight--;
+      return {
+        name: file.name,
+        markdown: `# ${file.name}\n\nFact from ${file.name}.`,
+        notices: idx === 0 ? ['<img src=x onerror=alert(1)>'] : [],
+      };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('Alpha.pdf'), uploadedFile('Beta.pdf')]); await flush();
+    assert.equal(h.conversions.length, 1, 'second conversion waits until first finishes');
+    assert.match(h.app.querySelector('.fc-file-status').textContent, /Converting file 1 of 2 \(Alpha\.pdf\)/);
+    gates[0].resolve(); await flush();
+    assert.equal(h.conversions.length, 2);
+    assert.match(h.app.querySelector('.fc-file-status').textContent, /Converting file 2 of 2 \(Beta\.pdf\)/);
+    gates[1].resolve(); await flush();
+    assert.equal(maxInFlight, 1, 'conversions never overlap');
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    const list = dlg.querySelector('.fc-batch-file-list');
+    assert.ok(list, 'renders scrollable file list');
+    assert.equal(dlg.querySelector('img'), null, 'notices stay plain text');
+    assert.ok(list.textContent.includes('<img src=x onerror=alert(1)>'));
+    assert.ok(list.textContent.includes('Alpha.pdf'));
+    assert.ok(list.textContent.includes('Beta.pdf'));
+    change(dlg.querySelector('.fc-folder-input'), 'Anatomy');
+    click(h, 'Start', dlg); await flush();
+    const startInput = operationCalls(h, 'start-generation').at(-1)[1];
+    assert.equal(startInput.folder, 'Anatomy');
+    assert.equal(row(h, 'folder:anatomy').disclosure.expanded, true);
+    assert.ok(rowNode(h, 'deck:file-deck-1'));
+    assert.ok(rowNode(h, 'deck:file-deck-2'));
+  } finally { h.dispose(); }
+});
+
+test('multi-file conversion retries busy 409 errors and succeeds without losing the file', async () => {
+  let attempts = 0;
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      if (file.name === 'Busy.pdf' && attempts === 0) {
+        attempts++;
+        throw new Error('Document conversion is busy. Try again.');
+      }
+      return { name: file.name, markdown: `# ${file.name}\n\nContent.`, notices: [] };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('First.pdf'), uploadedFile('Busy.pdf')]);
+    await new Promise(resolve => setTimeout(resolve, 350));
+    await flush();
+    assert.equal(attempts, 1);
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    assert.deepEqual(operationCalls(h, 'preflight-files')[0][1].files.map(f => f.name), ['First.pdf', 'Busy.pdf']);
+    assert.ok(document.querySelector('[role=dialog]'));
+  } finally { h.dispose(); }
+});
+
+test('inline Cancel aborts multi-file conversion cleanly with zero errors and zero preflight-files calls', async () => {
+  const gate = deferred();
+  const h = await setup(h => {
+    h.overrides.toMarkdown = (file, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      gate.promise.then(resolve, reject);
+    });
+  });
+  try {
+    chooseFiles(h, [uploadedFile('One.pdf'), uploadedFile('Two.pdf')]); await flush();
+    const cancelBtn = buttonNamed(h.app.querySelector('.fc-file-status-row'), 'Cancel');
+    assert.ok(cancelBtn, 'inline Cancel button appears during multi-file conversion');
+    cancelBtn.click(); await flush();
+    assert.equal(h.conversions[0].signal.aborted, true);
+    assert.equal(h.app.querySelector('[role=alert]').textContent, '');
+    assert.equal(operationCalls(h, 'preflight-files').length, 0);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(buttonNamed(h.app, fileButtonLabel).disabled, false);
+  } finally { h.dispose(); }
+});
+
+test('multi-file partial conversion failure continues remaining files and all-existing batch opens first deck with status', async () => {
+  const h = await setup(h => {
+    h.overrides.toMarkdown = async file => {
+      if (file.name === 'Broken.bin') throw new Error('Unsupported format');
+      return { name: file.name, markdown: `# ${file.name}\n\nBody.`, notices: [] };
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('Good.pdf'), uploadedFile('Broken.bin')]); await flush();
+    assert.equal(operationCalls(h, 'preflight-files').length, 1);
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.ok(dlg.querySelector('.fc-batch-file-list').textContent.includes('Broken.bin'));
+    assert.ok(dlg.querySelector('.fc-batch-file-list').textContent.includes('Unsupported format'));
+    click(h, 'Cancel', dlg); await flush();
+
+    // All files already in library -> opens first existing deck and sets status without confirmation dialog.
+    Object.assign(h.state.decks[1], { sourceId: 'src-existing-1', name: 'Existing1.pdf', propositionIds: ['p1'] });
+    h.state.propositions[0].memberships.push('d2');
+    h.overrides['preflight-files'] = async () => ({
+      id: null,
+      kind: 'files',
+      files: [],
+      existingFiles: [{ name: 'Existing1.pdf', existingSourceId: 'src-existing-1', deckId: 'd2' }],
+      skippedDuplicates: [],
+      chunkCount: 0,
+      estimatedTokens: 0,
+    });
+    chooseFiles(h, [uploadedFile('Existing1.pdf'), uploadedFile('Existing2.pdf')]); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.deepEqual(operationCalls(h, 'open-file-deck').at(-1)[1], { sourceId: 'src-existing-1' });
+    assert.equal(h.app.querySelector('.fc-file-status').textContent, 'All selected files are already in your library.');
+  } finally { h.dispose(); }
+});
+
+test('removing a file in bulk confirmation triggers guarded re-preflight and disables Remove on last remaining file', async () => {
+  const re1 = deferred(), re2 = deferred();
+  let pfCalls = 0;
+  const h = await setup(h => {
+    const baseCall = h.ctx.call;
+    h.overrides['preflight-files'] = async input => {
+      pfCalls++;
+      if (pfCalls === 1) {
+        return {
+          id: 'pf-init', kind: 'files',
+          files: input.files.map(f => ({ name: f.name, chunkCount: 1, estimatedTokens: 100 })),
+          existingFiles: [], skippedDuplicates: [], chunkCount: input.files.length, estimatedTokens: input.files.length * 100,
+          modelLabel: 'Test file model',
+        };
+      }
+      if (pfCalls === 2) return re1.promise;
+      if (pfCalls === 3) return re2.promise;
+      return baseCall('preflight-files', input);
+    };
+  });
+  try {
+    chooseFiles(h, [uploadedFile('A.pdf'), uploadedFile('B.pdf'), uploadedFile('C.pdf')]); await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const removeButtons = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(removeButtons.length, 3);
+    removeButtons[0].click(); await flush();
+    assert.equal(buttonNamed(dlg, 'Start').disabled, true, 'Start disabled while re-preflight is pending');
+
+    re1.resolve({
+      id: 'pf-two', kind: 'files',
+      files: [{ name: 'B.pdf', chunkCount: 1, estimatedTokens: 100 }, { name: 'C.pdf', chunkCount: 1, estimatedTokens: 100 }],
+      existingFiles: [], skippedDuplicates: [], chunkCount: 2, estimatedTokens: 200,
+      modelLabel: 'Test file model',
+    });
+    await flush();
+    const twoButtons = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(twoButtons.length, 2);
+    assert.equal(twoButtons[0].disabled, false);
+
+    twoButtons[1].click(); await flush();
+    re2.resolve({
+      id: 'pf-one', kind: 'files',
+      files: [{ name: 'B.pdf', chunkCount: 1, estimatedTokens: 90 }],
+      existingFiles: [], skippedDuplicates: [], chunkCount: 1, estimatedTokens: 90,
+      modelLabel: 'Test file model',
+    });
+    await flush();
+
+    const remainingRemove = [...dlg.querySelectorAll('.fc-batch-file-row button')];
+    assert.equal(remainingRemove.length, 1);
+    assert.equal(remainingRemove[0].disabled, true, 'Remove disabled when only 1 ready file remains');
+    assert.match(dlg.querySelector('.fc-muted').textContent, /1 file \(approximately 90 input tokens\)/);
+  } finally { h.dispose(); }
+});
+
+test('renderBatch shows multi-file header, per-file chunk errors, and retries without folder input', async () => {
+  const h = await setup();
+  try {
+    h.state.batch = {
+      id: 'multi-batch',
+      kind: 'files',
+      files: [{ sourceId: 's1', deckId: 'd1', name: 'Lec1.pdf' }, { sourceId: 's2', deckId: 'd2', name: 'Lec2.pdf' }],
+      status: 'partial',
+      chunks: [
+        { id: 'c1', sourceId: 's1', deckId: 'd1', fileName: 'Lec1.pdf', status: 'applied', added: 2 },
+        { id: 'c2', sourceId: 's2', deckId: 'd2', fileName: 'Lec2.pdf', status: 'failed', error: 'Worker timeout' },
+      ],
+      added: 2, completed: 2, total: 2, failedChunkIds: ['c2'],
+    };
+    h.state.revision++; h.notify(); await flush();
+    const panel = h.app.querySelector('.fc-batch');
+    assert.ok(panel);
+    assert.equal(panel.querySelector('.fc-file-name').textContent, '2 files (Lec1.pdf, Lec2.pdf)');
+    assert.equal(panel.querySelector('.fc-error').textContent, 'Lec2.pdf: Worker timeout');
+    click(h, 'Retry failed…', panel); await flush();
+    assert.deepEqual(operationCalls(h, 'preflight-file-retry').at(-1)[1], { batchId: 'multi-batch' });
+    const retryDlg = document.querySelector('[role=dialog]');
+    assert.equal(retryDlg.querySelector('.fc-folder-input'), null);
+  } finally { h.dispose(); }
+});
+
+test('manual Save & Add another rotates requestId only after success, preserves idempotency on retry, locks both buttons in flight, and reveals once on close', async () => {
+  const h = await setup();
+  try {
+    // 1. Create card mode: Save & Add another + failed retry idempotency + inFlight lock + close reveals last card once.
+    let failNext = false;
+    const inflightGate = deferred();
+    let holdNext = false;
+    const baseCall = h.ctx.call;
+    h.ctx.call = async (op, input) => {
+      if (op === 'create-card' && holdNext) { holdNext = false; await inflightGate.promise; }
+      const res = await baseCall(op, input);
+      if (op === 'create-card' && failNext) { failNext = false; throw new Error('Lost response'); }
+      return res;
+    };
+
+    click(h, 'Create card', rowNode(h, 'deck:d2'));
+    const dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-label')].map(n => n.textContent), ['Name', 'Question (Markdown)', 'Answer (Markdown)']);
+    const [name, question, answer] = dlg.querySelectorAll('.fc-field .fc-input');
+    const status = dlg.querySelector('.fc-create-status');
+    assert.ok(status && status.getAttribute('role') === 'status');
+
+    // First save succeeds via Save & Add another
+    change(name, 'Card One'); change(question, 'Q1?'); change(answer, 'A1');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), dlg, 'dialog remains open');
+    assert.equal(status.textContent, 'Saved (1)');
+    assert.equal(name.value, ''); assert.equal(question.value, ''); assert.equal(answer.value, '');
+    const firstReqId = operationCalls(h, 'create-card')[0][1].requestId;
+
+    // Second save fails -> requestId MUST NOT rotate, draft retained, error shown
+    failNext = true;
+    change(name, 'Card Two'); change(question, 'Q2?'); change(answer, 'A2');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.ok(dlg.querySelector('[role=alert]').textContent.includes('Lost response'));
+    assert.equal(name.value, 'Card Two');
+    const failedReqId = operationCalls(h, 'create-card')[1][1].requestId;
+    assert.notEqual(failedReqId, firstReqId, 'requestId rotated after first success');
+
+    // Retry second save -> same requestId, error cleared, count increments to Saved (2)
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(operationCalls(h, 'create-card')[2][1].requestId, failedReqId, 'retry reuses exact same requestId');
+    assert.equal(dlg.querySelector('[role=alert]').textContent, '');
+    assert.equal(status.textContent, 'Saved (2)');
+
+    // Third save held in flight -> BOTH Save and Save & Add another disabled
+    holdNext = true;
+    change(name, 'Card Three'); change(question, 'Q3?'); change(answer, 'A3');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.equal(buttonNamed(dlg, 'Save').disabled, true);
+    assert.equal(buttonNamed(dlg, 'Save & Add another').disabled, true);
+    inflightGate.resolve(); await flush();
+    assert.equal(status.textContent, 'Saved (3)');
+    assert.equal(buttonNamed(dlg, 'Save').disabled, false);
+    assert.equal(buttonNamed(dlg, 'Save & Add another').disabled, false);
+
+    // Close dialog via Cancel -> reveals last created card in deck d2
+    const search = h.app.querySelector('input[type=search]');
+    change(search, 'hide');
+    click(h, 'Cancel', dlg); await flush();
+    assert.equal(search.value, '', 'closing after Save & Add another reveals last created card');
+    assert.equal(row(h, 'deck:d2').disclosure.expanded, true);
+
+    // 2. Add cue mode also supports Save & Add another without breaking label assertions or double-revealing on Save.
+    openAll(h);
+    click(h, 'Add cue', rowNode(h, 'deck:d1:p:p1'));
+    const cueDlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...cueDlg.querySelectorAll('.fc-label')].map(n => n.textContent), ['Question (Markdown)', 'Answer (Markdown)']);
+    const [cq, ca] = cueDlg.querySelectorAll('textarea.fc-input');
+    change(cq, 'Extra cue 1'); change(ca, 'Extra answer 1');
+    click(h, 'Save & Add another', cueDlg); await flush();
+    assert.equal(cueDlg.querySelector('.fc-create-status').textContent, 'Saved (1)');
+    change(cq, 'Extra cue 2'); change(ca, 'Extra answer 2');
+    click(h, 'Save', cueDlg); await flush();
+    assert.equal(document.querySelector('[role=dialog]'), null);
+    assert.equal(operationCalls(h, 'create-cue').length, 2);
+    assert.notEqual(operationCalls(h, 'create-cue')[0][1].requestId, operationCalls(h, 'create-cue')[1][1].requestId);
+  } finally { h.dispose(); }
+});
+
+test('unmounting library while Create card dialog had Save & Add another does not reveal after unmount', async () => {
+  const h = await setup();
+  try {
+    click(h, 'Create card', rowNode(h, 'deck:d2'));
+    const dlg = document.querySelector('[role=dialog]');
+    const [name, question, answer] = dlg.querySelectorAll('.fc-field .fc-input');
+    change(name, 'Before unmount'); change(question, 'Q?'); change(answer, 'A');
+    click(h, 'Save & Add another', dlg); await flush();
+    assert.doesNotThrow(() => h.unmount());
+  } finally { h.dispose(); }
+});
+
+test('direct import keeps AI file chooser first in DOM, defaults 6-heading 60-card MD to ONE deck (never balanced), live-previews switches, and reveals first imported deck', async () => {
+  const h = await setup();
+  const selectOption = (selectEl, value) => {
+    for (const opt of selectEl.querySelectorAll('option')) {
+      opt.removeAttribute('selected');
+      opt.selected = false;
+    }
+    const matched = [...selectEl.querySelectorAll('option')].find(opt => opt.value === value);
+    if (matched) {
+      matched.setAttribute('selected', '');
+      matched.selected = true;
+    }
+    selectEl.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    assert.ok(input, 'deck toolbar owns .fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // Guardrail #2: first input[type=file] remains .fc-toolbar single-file AI chooser.
+    const firstInput = h.app.querySelector('input[type=file]');
+    const importInput = h.app.querySelector('.fc-import-file-input');
+    assert.notEqual(firstInput, importInput);
+    assert.equal(h.app.querySelector('.fc-deck-toolbar').contains(importInput), true);
+    assert.equal(importInput.multiple, true);
+    assert.match(importInput.accept, /\.md/);
+    assert.match(importInput.accept, /\.json/);
+
+    // 6 ## headings, 60 cards total -> MUST default to ONE deck: never balanced, never 6 heading decks.
+    const lines = ['# Biophysics', ''];
+    let idx = 1;
+    for (let s = 1; s <= 6; s++) {
+      lines.push(`## Section ${s}`);
+      for (let c = 1; c <= 10; c++) {
+        lines.push(`### Card ${idx}`, `**Question:** Q${idx}?`, `**Answer:** A${idx}.`, '---');
+        idx++;
+      }
+    }
+    chooseImport([new File([lines.join('\n')], 'biophysics.md', { type: 'text/markdown' })]);
+    await flush();
+
+    // Zero LLM / document conversion calls.
+    assert.equal(h.conversions.length, 0);
+    assert.equal(operationCalls(h, 'preflight-file').length, 0);
+
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.equal(dlg.getAttribute('aria-label'), 'Import flashcards');
+    const previewTexts = () => [...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent);
+    assert.deepEqual(previewTexts(), ['Biophysics · 60 cards']);
+    const splitSelect = dlg.querySelector('.fc-import-split-select');
+    assert.equal(splitSelect.value, 'single');
+
+    // Balanced size splitting stays available as an explicit manual choice.
+    selectOption(splitSelect, 'size:30');
+    assert.deepEqual(previewTexts(), ['Biophysics (1/2) · 30 cards', 'Biophysics (2/2) · 30 cards']);
+
+    // Switching to manual ## headings live-updates preview to 6 heading decks.
+    selectOption(splitSelect, 'headings');
+    assert.equal(previewTexts().length, 6);
+    assert.equal(previewTexts()[0], 'Section 1 · 10 cards');
+
+    // Switching to balanced max 20 live-updates preview to 3x20.
+    selectOption(splitSelect, 'size:20');
+    assert.deepEqual(previewTexts(), [
+      'Biophysics (1/3) · 20 cards',
+      'Biophysics (2/3) · 20 cards',
+      'Biophysics (3/3) · 20 cards',
+    ]);
+
+    change(dlg.querySelector('.fc-folder-input'), 'Science');
+    click(h, 'Import', dlg);
+    await flush();
+
+    assert.equal(document.querySelector('[role=dialog]'), null, 'dialog closes after import');
+    const importCalls = operationCalls(h, 'import-cards');
+    assert.equal(importCalls.length, 1);
+    assert.equal(importCalls[0][1].folder, 'Science');
+    assert.equal(importCalls[0][1].decks.length, 3);
+    assert.equal(row(h, 'folder:science').disclosure.expanded, true, 'revealDeck expands imported folder');
+  } finally { h.dispose(); }
+});
+
+test('direct import defaults 3-heading 25-card MD to single deck and JSON decks[] to json-decks, and preserves/rotates requestId', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // 3 ## headings, 25 cards -> default is single deck (no (1/1) suffix).
+    const md25 = [
+      '# Anatomy',
+      '## Upper Limb',
+      ...Array.from({ length: 10 }, (_, i) => `### U${i}\n**Question:** UQ${i}\n**Answer:** UA${i}`),
+      '## Lower Limb',
+      ...Array.from({ length: 10 }, (_, i) => `### L${i}\n**Question:** LQ${i}\n**Answer:** LA${i}`),
+      '## Thorax',
+      ...Array.from({ length: 5 }, (_, i) => `### T${i}\n**Question:** TQ${i}\n**Answer:** TA${i}`),
+    ].join('\n');
+    chooseImport([new File([md25], 'anatomy.md', { type: 'text/markdown' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Anatomy · 25 cards']);
+    click(h, 'Cancel', dlg);
+
+    // JSON decks[] -> default is json-decks (2 decks).
+    const jsonMulti = JSON.stringify({
+      decks: [
+        { name: 'Deck Alpha', cards: [{ question: 'AQ1', answer: 'AA1' }] },
+        { name: 'Deck Beta', cards: [{ question: 'BQ1', answer: 'BA1' }, { question: 'BQ2', answer: 'BA2' }] },
+      ],
+    });
+    chooseImport([new File([jsonMulti], 'pack.json', { type: 'application/json' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), [
+      'Deck Alpha · 1 card',
+      'Deck Beta · 2 cards',
+    ]);
+
+    // Fail first import call once -> retry preserves requestId; changing option rotates requestId.
+    let failOnce = true;
+    const seenRequestIds = [];
+    h.overrides['import-cards'] = input => {
+      seenRequestIds.push(input.requestId);
+      if (failOnce) { failOnce = false; throw new Error('Transient network glitch'); }
+      return { state: structuredClone(h.state), deckIds: ['d1'], addedCount: 3, skippedDuplicateCount: 0 };
+    };
+    click(h, 'Import', dlg); await flush();
+    assert.match(dlg.textContent, /Transient network glitch/);
+    click(h, 'Import', dlg); await flush();
+    assert.equal(seenRequestIds.length, 2);
+    assert.equal(seenRequestIds[0], seenRequestIds[1], 'unchanged retry preserves requestId');
+
+    // Reopen and verify changing an option rotates requestId.
+    failOnce = true;
+    chooseImport([new File([md25], 'anatomy.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    click(h, 'Import', dlg); await flush();
+    change(dlg.querySelector('.fc-import-deck-name-input'), 'Anatomy Renamed');
+    click(h, 'Import', dlg); await flush();
+    assert.notEqual(seenRequestIds[2], seenRequestIds[3], 'editing an option rotates requestId');
+  } finally { h.dispose(); }
+});
+
+test('direct import pre-filters PDFs before file.text(), rejects >500 cards, handles 0 cards and 2-field bold labels', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  try {
+    // Renamed %PDF- file must be rejected BEFORE file.text() is invoked (Guardrail #3).
+    let textCalled = false;
+    const fakePdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37]);
+    const disguisedPdf = {
+      name: 'disguised.md',
+      size: fakePdfBytes.length,
+      type: 'text/markdown',
+      slice: () => ({ arrayBuffer: async () => fakePdfBytes.buffer }),
+      text: async () => { textCalled = true; return '%PDF-1.7'; },
+    };
+    chooseImport([disguisedPdf]);
+    await flush();
+    assert.equal(textCalled, false, 'file.text() must not run on %PDF- header');
+    assert.match(h.app.querySelector('.fc-error').textContent, /Use 'Generate from file…' for PDFs\./);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+
+    // 0 structured Q/A cards -> clear message, no dialog.
+    chooseImport([new File(['# Just prose\n\nNothing structured here.'], 'prose.md', { type: 'text/markdown' })]);
+    await flush();
+    assert.match(h.app.querySelector('.fc-error').textContent, /No structured Q\/A cards found — use 'Generate from file…' for AI card generation\./);
+    assert.equal(document.querySelector('[role=dialog]'), null);
+
+    // >500 cards -> opens preview with disabled Import button and limit error.
+    const hugeCards = JSON.stringify(Array.from({ length: 501 }, (_, i) => ({ question: `Q${i}`, answer: `A${i}` })));
+    chooseImport([new File([hugeCards], 'huge.json', { type: 'application/json' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    assert.match(dlg.querySelector('.fc-import-limit-error').textContent, /Maximum is 500 cards/i);
+    assert.equal(buttonNamed(dlg, 'Import').disabled, true);
+    click(h, 'Cancel', dlg);
+
+    // 2-field non-English bold labels with sub-labels + fenced code block inside answer.
+    const lQ = 'Frage';
+    const lA = 'Antwort';
+    const localizedMd = [
+      '# Localized',
+      '### Membrane',
+      `**${lQ}:** What is the lipid bilayer?`,
+      `**${lA}:** Amphipathic phospholipid sheet.`,
+      '**Detail:** Hydrophobic tails face inward.',
+      '```txt',
+      '### Not another card',
+      '```',
+    ].join('\n');
+    chooseImport([new File([localizedMd], 'de.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Localized · 1 card']);
+    click(h, 'Import', dlg);
+    await flush();
+    const sent = operationCalls(h, 'import-cards').at(-1)[1];
+    assert.match(sent.decks[0].cards[0].answer, /\*\*Detail:\*\* Hydrophobic tails face inward\./);
+    assert.match(sent.decks[0].cards[0].answer, /### Not another card/);
+  } finally { h.dispose(); }
+});
+
 if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
 }
+
+test('direct import: multiple files default to One deck per file, preview lists per-file decks, folder applies to all', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const md = (title, count, prefix) => [
+    `# ${title}`, '## Part',
+    ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`),
+  ].join('\n');
+  try {
+    chooseImport([
+      new File([md('Block 01', 45, 'x')], 'Block_01.md', { type: 'text/markdown' }),
+      new File([md('Block 02', 3, 'y')], 'Block_02.md', { type: 'text/markdown' }),
+    ]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'files');
+    assert.ok([...select.options].some(o => o.value === 'files' && o.textContent === 'One deck per file'));
+    assert.notEqual(select.value, 'headings');
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), [
+      'Block 01 · 45 cards', 'Block 02 · 3 cards',
+    ]);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, true);
+
+    change(dlg.querySelector('.fc-folder-input'), 'Biophysics');
+    click(h, 'Import', dlg);
+    await flush();
+    const calls = operationCalls(h, 'import-cards');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].folder, 'Biophysics');
+    assert.deepEqual(calls[0][1].decks.map(d => [d.name, d.cards.length]), [['Block 01', 45], ['Block 02', 3]]);
+
+    // A single file keeps its previous default (single deck here, not files).
+    chooseImport([new File([md('Solo', 5, 's')], 'solo.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.equal(dlg.querySelector('.fc-import-split-select').value, 'single');
+    assert.ok(![...dlg.querySelector('.fc-import-split-select').options].some(o => o.value === 'files'));
+  } finally { h.dispose(); }
+});
+
+test('direct import: a file with several # titles defaults to By # titles, previews each unit, hides deck name, folder applies to all', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const unit = (title, count, prefix) => [`# ${title}`, ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`)].join('\n');
+  try {
+    chooseImport([new File([[unit('Unit A', 26, 'a'), unit('Unit B', 43, 'b'), unit('Unit C', 2, 'c')].join('\n')], 'pack.md', { type: 'text/markdown' })]);
+    await flush();
+    let dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'titles');
+    assert.ok([...select.options].some(o => o.value === 'titles' && o.textContent === 'By # titles (manual author sections)'));
+    assert.deepEqual([...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent), ['Unit A · 26 cards', 'Unit B · 43 cards', 'Unit C · 2 cards']);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, true);
+    change(dlg.querySelector('.fc-folder-input'), 'Biophysics');
+    click(h, 'Import', dlg);
+    await flush();
+    const calls = operationCalls(h, 'import-cards');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0][1].folder, 'Biophysics');
+    assert.deepEqual(calls[0][1].decks.map(d => [d.name, d.cards.length]), [['Unit A', 26], ['Unit B', 43], ['Unit C', 2]]);
+
+    // Exactly one # title: option is not offered and the old default stays.
+    chooseImport([new File([unit('Solo', 5, 's')], 'solo.md', { type: 'text/markdown' })]);
+    await flush();
+    dlg = document.querySelector('[role=dialog]');
+    assert.equal(dlg.querySelector('.fc-import-split-select').value, 'single');
+    assert.ok(![...dlg.querySelector('.fc-import-split-select').options].some(o => o.value === 'titles'));
+  } finally { h.dispose(); }
+});
+
+test('direct import: two files offer One deck per file (default) and Merge into one deck, never a size default', async () => {
+  const h = await setup();
+  const chooseImport = files => {
+    const input = h.app.querySelector('.fc-import-file-input');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    input.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+  };
+  const md = (title, count, prefix) => [`# ${title}`, ...Array.from({ length: count }, (_, i) => `### C${i}\n**Question:** ${prefix}Q${i}?\n**Answer:** ${prefix}A${i}.\n---`)].join('\n');
+  try {
+    chooseImport([new File([md('Big', 100, 'x')], 'big.md', { type: 'text/markdown' }), new File([md('Small', 3, 'y')], 'small.md', { type: 'text/markdown' })]);
+    await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    const select = dlg.querySelector('.fc-import-split-select');
+    assert.equal(select.value, 'files');
+    const labels = Object.fromEntries([...select.options].map(o => [o.value, o.textContent]));
+    assert.equal(labels.files, 'One deck per file');
+    assert.equal(labels.single, 'Merge into one deck');
+    const previews = () => [...dlg.querySelectorAll('.fc-import-preview-item')].map(n => n.textContent);
+    assert.deepEqual(previews(), ['Big · 100 cards', 'Small · 3 cards']);
+    for (const opt of select.options) { opt.removeAttribute('selected'); opt.selected = false; }
+    const merge = [...select.options].find(o => o.value === 'single'); merge.setAttribute('selected', ''); merge.selected = true;
+    select.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+    assert.deepEqual(previews(), ['Big · 103 cards']);
+    assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, false);
+  } finally { h.dispose(); }
+});

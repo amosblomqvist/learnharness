@@ -5,6 +5,8 @@ const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
 const fileGeneration = require('./file-generation.cjs');
+const { normalizeFolder, folderKey, resolveCanonicalFolder } = require('./folders.cjs');
+const directImport = require('./direct-import.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
@@ -14,12 +16,21 @@ const resultSchema = {
     } } },
   },
 };
+const MAX_BATCH_FILES = 20;
+const MAX_BATCH_MARKDOWN_BYTES = 10 * 1024 * 1024;
+const isFileBatch = b => b?.kind === 'file' || b?.kind === 'files';
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
 const memberships = (s, id) => s.decks.filter(d => d.propositionIds.includes(id)).map(d => d.id);
 const isLocal = p => p.origin === 'file' || p.origin === 'manual';
 const reviewConfiguration = s => fingerprint({ retention: s.retention, learningSteps: s.learningSteps, relearningSteps: s.relearningSteps, dayStart: s.dayStart, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+// At most this many chunk workers run at once; the rest wait as `pending` and start as slots free.
+const MAX_CONCURRENT_CHUNK_WORKERS = 4;
+// Wall-clock deadline per chunk worker attempt; enforced by PluginWorkerService so timeouts emit code 'timeout'.
+const CHUNK_WORKER_TIMEOUT_MS = 120000;
+// A chunk whose worker timed out is requeued automatically this many times (other errors never are).
+const MAX_TIMEOUT_RETRIES = 1;
 const fail = (message) => { throw new Error(message); };
 function requiredText(value, label) { if (typeof value !== 'string' || !value.trim()) fail(`${label} must not be blank.`); return value; }
 function validateSettings(patch, old) {
@@ -98,7 +109,7 @@ function pack(graph, ids, state) {
 function activate(ctx) {
   if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
-  const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
+  const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map(), jobs = new Map();
   let disposed = false, sourceCleanupError = null;
   const alive = () => { if (disposed || ctx.signal.aborted) fail('Flashcards is disabled.'); };
   const notify = (topic = 'changed') => { if (!disposed && !ctx.signal.aborted) ctx.events.emit(topic); };
@@ -141,7 +152,7 @@ function activate(ctx) {
       return c;
     }), added: b.chunks.reduce((n, c) => n + (c.added || 0), 0), completed: b.chunks.filter(c => ['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status)).length, total: b.chunks.length,
       failedTargetIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).flatMap(c => c.targetIds ?? []),
-      ...(b.kind === 'file' ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
+      ...(isFileBatch(b) ? { failedChunkIds: b.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(c => c.id) } : {}),
       error: b.chunks.map(c => applicationErrors.get(c.id)).find(Boolean),
     } : null;
     return { revision: s.revision, settings: s.settings, decks, propositions, batch, statistics: statistics(s, live, now), ...(sourceCleanupError ? { cleanupError: sourceCleanupError } : {}) };
@@ -152,15 +163,23 @@ function activate(ctx) {
   }
   function applyOutcome(batchId, chunkId, task) {
     if (disposed || ctx.signal.aborted) return;
+    let retryQueued = false, stale = false;
     try {
       change(s => {
         const b = s.batches.find(b => b.id === batchId), c = b?.chunks.find(c => c.id === chunkId);
         if (!c || c.status === 'applied' || ['failed', 'cancelled', 'interrupted'].includes(c.status)) return;
+        // A late outcome of an older attempt (e.g. one already auto-retried) must not touch the current attempt.
+        if (task.requestId !== c.requestId || (c.taskId && task.id !== c.taskId)) { stale = true; return; }
         if (b.cancelRequested) { c.status = 'cancelled'; finishBatch(s, b); return; }
+        if (task.status === 'failed' && task.error?.code === 'timeout' && (c.attempts ?? 0) < MAX_TIMEOUT_RETRIES && jobs.has(batchId)) {
+          // Timeout-only automatic retry: fresh worker request, back of the queue.
+          c.attempts = (c.attempts ?? 0) + 1; c.status = 'pending'; c.requestId = randomUUID(); c.taskId = null; retryQueued = true; return;
+        }
         if (task.status !== 'succeeded') { c.status = task.status === 'cancelled' ? 'cancelled' : task.status === 'interrupted' ? 'interrupted' : 'failed'; c.error = `Worker did not return a result (${task.error?.code || task.status}). Check Background agents for details.`; finishBatch(s, b); return; }
         let added = 0;
-        if (b.kind === 'file') {
-          const source = fileSource(s, b.sourceId), destination = deck(s, source.deckId);
+        if (isFileBatch(b)) {
+          const sid = b.kind === 'files' ? c.sourceId : b.sourceId;
+          const source = fileSource(s, sid), destination = deck(s, source.deckId);
           for (const row of task.result.facts) {
             let p = Object.values(s.propositions).find(p => p.origin === 'file' && p.sourceId === source.id && p.statement.trim() === row.statement.trim());
             if (!p) {
@@ -187,10 +206,12 @@ function activate(ctx) {
         }
         c.status = 'applied'; c.added = added; finishBatch(s, b);
       }, 'batch-changed');
+      if (stale) return;
       applicationErrors.delete(chunkId);
+      if (retryQueued) jobs.get(batchId)?.requeue(chunkId);
     } catch (error) { applicationErrors.set(chunkId, `Result could not be saved: ${error.message}`); notify('batch-changed'); }
   }
-  function watch(batchId, chunkId, taskId) {
+  function watch(batchId, chunkId, taskId, requestId) {
     if (observers.has(taskId)) return;
     let last = '';
     const unsubscribe = ctx.workers.subscribe(taskId, task => {
@@ -201,8 +222,67 @@ function activate(ctx) {
     ctx.workers.wait(taskId, ctx.signal).then(() => {
       if (disposed || ctx.signal.aborted) return;
       applyOutcome(batchId, chunkId, ctx.workers.get(taskId));
-      observers.get(taskId)?.(); observers.delete(taskId);
-    }).catch(error => { if (!disposed && !ctx.signal.aborted) { applicationErrors.set(chunkId, error.message); notify('batch-changed'); } });
+    }).catch(error => { if (!disposed && !ctx.signal.aborted) { applicationErrors.set(chunkId, error.message); notify('batch-changed'); } })
+      .finally(() => {
+        if (disposed || ctx.signal.aborted) return;
+        // Always release the observer and this attempt's slot, even when wait()/get() failed.
+        try { observers.get(taskId)?.(); } catch { /* best-effort unsubscribe */ }
+        observers.delete(taskId);
+        jobs.get(batchId)?.done(chunkId, requestId);
+      });
+  }
+  // Backend-owned dispatcher: bounded concurrency, queued chunks stay `pending` until a slot frees.
+  // `active` maps chunkId -> requestId of the attempt that owns the slot.
+  function dispatchChunks(batchId, plan) {
+    const batchOf = () => store.get().batches.find(b => b.id === batchId);
+    const queue = batchOf().chunks.map((chunk, index) => ({ chunkId: chunk.id, index }));
+    const active = new Map();
+    const watchAttempt = (chunkId, taskId, requestId) => {
+      active.set(chunkId, requestId);
+      try { watch(batchId, chunkId, taskId, requestId); } catch (error) { active.delete(chunkId); applicationErrors.set(chunkId, error.message); }
+    };
+    const launch = ({ chunkId, index }, chunk) => {
+      let task;
+      try {
+        const p = plan.plans[index];
+        // Leave output sizing and context fit to native Pi/provider handling.
+        // Always pass top-level timeoutMs so PluginWorkerService enforces the wall-clock
+        // deadline and classifies expiry as error.code === 'timeout' (enabling timeout
+        // auto-retry). Antigravity ACP rejects raw inference options.
+        const limits = plan.model?.provider === 'antigravity'
+          ? { timeoutMs: CHUNK_WORKER_TIMEOUT_MS }
+          : { timeoutMs: CHUNK_WORKER_TIMEOUT_MS, options: { timeoutMs: CHUNK_WORKER_TIMEOUT_MS, maxRetries: 0 } };
+        const filePlan = isFileBatch(plan);
+        const chunkSourceId = p.sourceId ?? plan.sourceId;
+        task = ctx.workers.start(filePlan ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: filePlan ? { ...p.input, sourceId: chunkSourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', ...limits });
+      } catch (error) {
+        // If acceptance happened, the durable request ID is enough to recover it.
+        let accepted;
+        try { accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId); } catch { accepted = undefined; }
+        if (accepted) { applicationErrors.set(chunkId, error.message); watchAttempt(chunkId, accepted.id, chunk.requestId); return; }
+        try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunkId); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunkId, failure.message); }
+        return;
+      }
+      // The worker is accepted: it owns a slot until its outcome is handled, even if saving the task id fails.
+      try { change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunkId); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed'); } catch (error) { applicationErrors.set(chunkId, error.message); }
+      watchAttempt(chunkId, task.id, chunk.requestId);
+    };
+    const pump = () => {
+      while (active.size < MAX_CONCURRENT_CHUNK_WORKERS && queue.length) {
+        if (disposed || ctx.signal.aborted) return;
+        const batch = batchOf();
+        if (batch.cancelRequested) { queue.length = 0; break; }
+        const item = queue.shift(), chunk = batch.chunks.find(c => c.id === item.chunkId);
+        if (!chunk || chunk.status !== 'pending') continue;
+        try { launch(item, chunk); } catch (error) { active.delete(item.chunkId); applicationErrors.set(item.chunkId, error.message); }
+      }
+      if (!active.size && !queue.length) jobs.delete(batchId);
+    };
+    jobs.set(batchId, {
+      requeue(chunkId) { const index = batchOf().chunks.findIndex(c => c.id === chunkId); queue.push({ chunkId, index }); },
+      done(chunkId, requestId) { if (active.get(chunkId) === requestId) { active.delete(chunkId); pump(); } },
+    });
+    pump();
   }
   function reconcile() {
     alive(); const tasks = ctx.workers.list();
@@ -210,13 +290,15 @@ function activate(ctx) {
       if (['applied', 'failed', 'cancelled', 'interrupted'].includes(c.status)) continue;
       const t = tasks.find(t => t.requestId === c.requestId);
       if (!t) {
+        // Still waiting in this activation's dispatch queue: not interrupted, just not started yet.
+        if (c.status === 'pending' && !c.taskId && !b.cancelRequested && jobs.has(b.id)) continue;
         if (c.taskId && !b.cancelRequested) { applicationErrors.set(c.id, 'The worker record could not be read. No result has been assumed.'); continue; }
         change(s => { const batch = s.batches.find(x => x.id === b.id), chunk = batch.chunks.find(x => x.id === c.id); chunk.status = batch.cancelRequested ? 'cancelled' : 'interrupted'; finishBatch(s, batch); }, 'batch-changed'); continue;
       }
-      if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) applyOutcome(b.id, c.id, t);
+      if (['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) { applyOutcome(b.id, c.id, t); jobs.get(b.id)?.done(c.id, t.requestId); }
       else {
         if (!c.taskId) change(s => { const chunk = s.batches.find(x => x.id === b.id).chunks.find(x => x.id === c.id); chunk.taskId = t.id; chunk.status = t.status; }, 'batch-changed');
-        watch(b.id, c.id, t.id);
+        watch(b.id, c.id, t.id, t.requestId);
       }
     }
   }
@@ -238,7 +320,21 @@ function activate(ctx) {
   register('get-state', view);
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
-  register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
+  register('create-deck', ({ name, folder }) => {
+    const cleanName = requiredText(name, 'Deck name').trim();
+    const cleanFolder = normalizeFolder(folder);
+    change(s => {
+      const canonicalFolder = cleanFolder ? resolveCanonicalFolder(s.decks, cleanFolder) : undefined;
+      s.decks.push({
+        id: randomUUID(),
+        name: cleanName,
+        ...(canonicalFolder ? { folder: canonicalFolder } : {}),
+        newLimit: 20,
+        propositionIds: [],
+      });
+    });
+    return view();
+  });
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
@@ -272,12 +368,72 @@ function activate(ctx) {
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
   register('save-deck', patch => {
+    const hasFolder = Object.hasOwn(patch, 'folder');
+    if (hasFolder) normalizeFolder(patch.folder);
     change(s => {
       const d = deck(s, patch.id);
       if (Object.hasOwn(patch, 'name')) d.name = requiredText(patch.name, 'Deck name').trim();
       if (Object.hasOwn(patch, 'newLimit')) { if (!Number.isSafeInteger(patch.newLimit) || patch.newLimit < 0) fail('Daily limit must be a nonnegative safe whole number.'); d.newLimit = patch.newLimit; }
+      if (hasFolder) {
+        const canonicalFolder = resolveCanonicalFolder(s.decks, patch.folder, x => x.id === d.id);
+        if (canonicalFolder) d.folder = canonicalFolder;
+        else delete d.folder;
+      }
       for (const source of Object.values(s.fileSources ?? {})) if (source.deckId === d.id) { source.deckName = d.name; source.newLimit = d.newLimit; }
     }); return view();
+  });
+  register('rename-folder', ({ from, to }) => {
+    const normalizedFrom = normalizeFolder(from);
+    if (!normalizedFrom) fail('Folder name must not be blank.');
+    const normalizedTo = normalizeFolder(to);
+    if (!normalizedTo) fail('Folder name must not be blank.');
+    const fromKey = folderKey(normalizedFrom);
+    const toKey = folderKey(normalizedTo);
+    change(s => {
+      const matching = s.decks.filter(d => folderKey(d.folder) === fromKey);
+      if (!matching.length) fail('Folder not found.');
+      const targetName = fromKey === toKey
+        ? normalizedTo
+        : resolveCanonicalFolder(s.decks, normalizedTo, d => folderKey(d.folder) === fromKey);
+      for (const d of matching) d.folder = targetName;
+    });
+    return view();
+  });
+  register('ungroup-folder', ({ folder }) => {
+    const normalized = normalizeFolder(folder);
+    if (!normalized) fail('Folder name must not be blank.');
+    const key = folderKey(normalized);
+    change(s => {
+      const matching = s.decks.filter(d => folderKey(d.folder) === key);
+      if (!matching.length) fail('Folder not found.');
+      for (const d of matching) delete d.folder;
+    });
+    return view();
+  });
+  // Bulk move: one atomic mutation for many decks. `folder: null` ungroups. Folders stay derived from `deck.folder`.
+  register('move-decks', input => {
+    if (!input || typeof input !== 'object') fail('Move input must be an object.');
+    const { deckIds, folder } = input;
+    if (Object.hasOwn(input, 'requestId') && input.requestId !== undefined && typeof input.requestId !== 'string') fail('Request ID must be text.');
+    if (!Array.isArray(deckIds) || !deckIds.length) fail('Choose at least one deck.');
+    if (deckIds.some(id => typeof id !== 'string' || !id)) fail('Deck IDs must be non-empty text.');
+    let cleanFolder;
+    if (folder !== null && folder !== undefined) {
+      cleanFolder = normalizeFolder(folder);
+      if (!cleanFolder) fail('Folder name must not be blank.');
+    }
+    const ids = [...new Set(deckIds)];
+    const plan = s => {
+      const decks = ids.map(id => deck(s, id));
+      const target = cleanFolder ? resolveCanonicalFolder(s.decks, cleanFolder) : undefined;
+      return { decks, target, changed: decks.some(d => d.folder !== target) };
+    };
+    if (!plan(store.get()).changed) return view();
+    change(s => {
+      const { decks, target } = plan(s);
+      for (const d of decks) { if (target) d.folder = target; else delete d.folder; }
+    });
+    return view();
   });
   function deleteContent(input) {
     const requestId = requiredText(input.requestId, 'Request ID');
@@ -353,10 +509,48 @@ function activate(ctx) {
   });
   register('reorder', ({ kind, id, deckId, propositionId, direction }) => {
     if (![-1, 1].includes(direction)) fail('Invalid order direction.');
+    if (kind === 'folder') {
+      const normalizedId = normalizeFolder(id);
+      if (!normalizedId) fail('Folder not found.');
+      const targetKey = folderKey(normalizedId);
+      change(s => {
+        const folderOrder = [];
+        const seenFolders = new Set();
+        for (const d of s.decks) {
+          const k = folderKey(d.folder);
+          if (k && !seenFolders.has(k)) { seenFolders.add(k); folderOrder.push(k); }
+        }
+        const index = folderOrder.indexOf(targetKey);
+        if (index < 0) fail('Folder not found.');
+        const other = index + direction;
+        if (other >= 0 && other < folderOrder.length) {
+          [folderOrder[index], folderOrder[other]] = [folderOrder[other], folderOrder[index]];
+          const byFolder = new Map(folderOrder.map(k => [k, []]));
+          const unfoldered = [];
+          for (const d of s.decks) {
+            const k = folderKey(d.folder);
+            if (k) byFolder.get(k).push(d);
+            else unfoldered.push(d);
+          }
+          s.decks = [...folderOrder.flatMap(k => byFolder.get(k)), ...unfoldered];
+        }
+      });
+      return view();
+    }
     const live = kind === 'proposition' ? liveIds(store.get()) : null;
     change(s => {
-      const list = kind === 'deck' ? s.decks : kind === 'proposition' ? deck(s, deckId).propositionIds : kind === 'cue' ? prop(s, propositionId).cues : fail('Invalid order kind.');
-      const positions = list.flatMap((x, i) => (kind === 'cue' ? !x.deleted : kind === 'proposition' ? live.has(x) : true) ? [i] : []);
+      if (kind === 'deck') {
+        const targetDeck = s.decks.find(d => d.id === id);
+        if (!targetDeck) fail('Item not found.');
+        const targetKey = folderKey(targetDeck.folder);
+        const positions = s.decks.flatMap((d, i) => folderKey(d.folder) === targetKey ? [i] : []);
+        const index = positions.findIndex(i => s.decks[i].id === id);
+        const other = index + direction;
+        if (other >= 0 && other < positions.length) { const a = positions[index], b = positions[other]; [s.decks[a], s.decks[b]] = [s.decks[b], s.decks[a]]; }
+        return;
+      }
+      const list = kind === 'proposition' ? deck(s, deckId).propositionIds : kind === 'cue' ? prop(s, propositionId).cues : fail('Invalid order kind.');
+      const positions = list.flatMap((x, i) => (kind === 'cue' ? !x.deleted : live.has(x)) ? [i] : []);
       const index = positions.findIndex(i => (typeof list[i] === 'string' ? list[i] : list[i].id) === id);
       if (index < 0) fail('Item not found.');
       const other = index + direction;
@@ -392,6 +586,93 @@ function activate(ctx) {
     if (activeBatch(latest)) fail('A generation batch is already active.');
     return rememberFilePlan(file, resolved, latest);
   });
+  function rememberMultiFilePlan(items, resolved, state, { existingFiles = [], skippedDuplicates = [], retryOf } = {}) {
+    const entries = [], allPlans = [];
+    for (const item of items) {
+      const file = item.file;
+      const sourceId = item.source?.id ?? randomUUID();
+      const deckId = item.source?.deckId ?? randomUUID();
+      const filePlans = fileGeneration.prepareFileChunks({
+        name: file.name,
+        markdown: file.markdown,
+        chunkBudget: state.settings.chunkBudget,
+        ...(item.ranges ? { ranges: item.ranges } : {}),
+      });
+      for (const p of filePlans) {
+        allPlans.push({ ...p, sourceId, deckId, fileName: file.name });
+      }
+      const fileTokens = filePlans.reduce((n, p) => n + p.tokens, 0);
+      entries.push({ file, sourceId, deckId, chunkCount: filePlans.length, estimatedTokens: fileTokens });
+    }
+    const id = randomUUID();
+    const chunkCount = allPlans.length;
+    const estimatedTokens = allPlans.reduce((n, p) => n + p.tokens, 0);
+    preflights.set(id, { kind: 'files', entries, retryOf, revision: state.revision, settingsHash: fingerprint(state.settings), model: resolved.spec, plans: allPlans, createdAt: Date.now() });
+    for (const [key, value] of preflights) if (Date.now() - value.createdAt > 600000) preflights.delete(key);
+    return {
+      id,
+      kind: 'files',
+      files: entries.map(e => ({ name: e.file.name, chunkCount: e.chunkCount, estimatedTokens: e.estimatedTokens })),
+      existingFiles,
+      skippedDuplicates,
+      chunkCount,
+      estimatedTokens,
+      modelLabel: resolved.entry.name,
+    };
+  }
+  function partitionBatchFiles(validated, state) {
+    const existingByFingerprint = new Map(Object.values(state.fileSources ?? {}).map(source => [source.fingerprint, source]));
+    const seen = new Set();
+    const ready = [], existingFiles = [], skippedDuplicates = [];
+    for (const file of validated) {
+      if (seen.has(file.fingerprint)) {
+        skippedDuplicates.push({ name: file.name, reason: 'duplicate-in-batch' });
+        continue;
+      }
+      seen.add(file.fingerprint);
+      const previous = existingByFingerprint.get(file.fingerprint);
+      if (previous) {
+        existingFiles.push({
+          name: file.name,
+          existingSourceId: previous.id,
+          ...(state.decks.some(d => d.id === previous.deckId) ? { deckId: previous.deckId } : {}),
+        });
+        continue;
+      }
+      ready.push(file);
+    }
+    return { ready, existingFiles, skippedDuplicates };
+  }
+  register('preflight-files', async input => {
+    if (!Array.isArray(input.files) || !input.files.length) fail('Select at least one file.');
+    if (input.files.length > MAX_BATCH_FILES) fail(`Choose at most ${MAX_BATCH_FILES} files at a time.`);
+    let totalBytes = 0;
+    const validated = input.files.map(raw => {
+      const file = fileGeneration.validateFileInput(raw);
+      totalBytes += Buffer.byteLength(file.markdown, 'utf8');
+      return file;
+    });
+    if (totalBytes > MAX_BATCH_MARKDOWN_BYTES) fail('Combined source Markdown exceeds the 10 MiB UTF-8 limit.');
+    const state = store.get();
+    if (activeBatch(state)) fail('A generation batch is already active.');
+    const initial = partitionBatchFiles(validated, state);
+    if (!initial.ready.length) {
+      return { id: null, kind: 'files', files: [], existingFiles: initial.existingFiles, skippedDuplicates: initial.skippedDuplicates, chunkCount: 0, estimatedTokens: 0 };
+    }
+    const resolved = await resolveModel(state.settings);
+    const latest = store.get();
+    if (activeBatch(latest)) fail('A generation batch is already active.');
+    const current = partitionBatchFiles(validated, latest);
+    if (!current.ready.length) {
+      return { id: null, kind: 'files', files: [], existingFiles: current.existingFiles, skippedDuplicates: current.skippedDuplicates, chunkCount: 0, estimatedTokens: 0 };
+    }
+    return rememberMultiFilePlan(
+      current.ready.map(file => ({ file })),
+      resolved,
+      latest,
+      { existingFiles: current.existingFiles, skippedDuplicates: current.skippedDuplicates },
+    );
+  });
   register('open-file-deck', ({ sourceId }) => {
     const source = fileSource(store.get(), sourceId);
     deck(store.get(), source.deckId);
@@ -399,75 +680,183 @@ function activate(ctx) {
   });
   register('preflight-file-retry', async ({ batchId }) => {
     const state = store.get(), batch = state.batches.find(b => b.id === batchId);
-    if (!batch || batch.kind !== 'file') fail('File generation batch not found.');
+    if (!batch || !isFileBatch(batch)) fail('File generation batch not found.');
     if (activeBatch(state)) fail('A generation batch is already active.');
-    let ranges = batch.chunks.filter(c => ['failed', 'cancelled', 'interrupted'].includes(c.status)).map(({ start, end }) => ({ start, end }));
-    // Old batch IDs cannot replay portions already accepted by a later retry.
-    for (const b of state.batches.filter(b => b.sourceId === batch.sourceId)) for (const c of b.chunks.filter(c => c.status === 'applied')) {
-      ranges = ranges.flatMap(r => c.end <= r.start || c.start >= r.end ? [r] : [r.start < c.start ? { start: r.start, end: c.start } : null, c.end < r.end ? { start: c.end, end: r.end } : null].filter(Boolean));
+    const failedBySource = new Map();
+    for (const c of batch.chunks) {
+      if (!['failed', 'cancelled', 'interrupted'].includes(c.status)) continue;
+      const sid = batch.kind === 'files' ? c.sourceId : batch.sourceId;
+      if (!sid) continue;
+      let list = failedBySource.get(sid);
+      if (!list) { list = []; failedBySource.set(sid, list); }
+      list.push({ start: c.start, end: c.end });
     }
-    if (!ranges.length) fail('No failed file chunks remain to retry.');
-    const source = fileSource(state, batch.sourceId), file = fileGeneration.validateFileInput({ name: source.name, markdown: store.readSource(source.id) });
-    if (file.fingerprint !== source.fingerprint) fail('The saved file source changed. Retry was not started.');
+    const surviving = [];
+    let hadRemainingRanges = false;
+    for (const [sid, rawRanges] of failedBySource) {
+      let ranges = rawRanges;
+      // Old batch IDs cannot replay portions already accepted by a later retry.
+      for (const b of state.batches) {
+        if (!isFileBatch(b)) continue;
+        for (const c of b.chunks) {
+          if (c.status !== 'applied') continue;
+          const cSid = b.kind === 'files' ? c.sourceId : b.sourceId;
+          if (cSid !== sid) continue;
+          ranges = ranges.flatMap(r => c.end <= r.start || c.start >= r.end ? [r] : [r.start < c.start ? { start: r.start, end: c.start } : null, c.end < r.end ? { start: c.end, end: r.end } : null].filter(Boolean));
+        }
+      }
+      if (!ranges.length) continue;
+      hadRemainingRanges = true;
+      if (!Object.hasOwn(state.fileSources ?? {}, sid)) continue;
+      const source = state.fileSources[sid];
+      if (!state.decks.some(d => d.id === source.deckId)) continue;
+      const file = fileGeneration.validateFileInput({ name: source.name, markdown: store.readSource(source.id) });
+      if (file.fingerprint !== source.fingerprint) fail('The saved file source changed. Retry was not started.');
+      surviving.push({ source, file, ranges });
+    }
+    if (!hadRemainingRanges) fail('No failed file chunks remain to retry.');
+    if (!surviving.length) fail('File source not found.');
     const resolved = await resolveModel(state.settings);
-    return rememberFilePlan(file, resolved, state, source, ranges, batch.id);
+    const latest = store.get();
+    if (activeBatch(latest)) fail('A generation batch is already active.');
+    if (batch.kind === 'file') {
+      const only = surviving[0];
+      return rememberFilePlan(only.file, resolved, latest, only.source, only.ranges, batch.id);
+    }
+    return rememberMultiFilePlan(surviving, resolved, latest, { retryOf: batch.id });
   });
-  register('start-generation', async ({ preflightId, requestId }) => {
+  register('start-generation', async input => {
+    const { preflightId, requestId } = input;
     requiredText(requestId, 'Request ID');
+    const requestedFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
     const previous = store.get().batches.find(b => b.requestId === requestId);
-    if (previous) { if (previous.preflightId !== preflightId) fail('This request ID was already used for different work.'); return view(); }
+    if (previous) {
+      if (previous.preflightId !== preflightId || (previous.requestedFolder ?? null) !== (requestedFolder ?? null)) {
+        fail('This request ID was already used for different work.');
+      }
+      return view();
+    }
     const plan = preflights.get(preflightId) ?? fail('The generation plan expired. Run preflight again.');
+    if (requestedFolder && (plan.kind === 'graph' || plan.retryOf)) {
+      fail('Folder can only be set when generating new file decks.');
+    }
     const resolved = await resolveModel(store.get().settings);
     const accepted = store.get().batches.find(b => b.requestId === requestId);
-    if (accepted) { if (accepted.preflightId !== preflightId) fail('This request ID was already used for different work.'); return view(); }
+    if (accepted) {
+      if (accepted.preflightId !== preflightId || (accepted.requestedFolder ?? null) !== (requestedFolder ?? null)) {
+        fail('This request ID was already used for different work.');
+      }
+      return view();
+    }
     if (plan.revision !== store.get().revision || plan.settingsHash !== fingerprint(store.get().settings) || fingerprint(plan.model) !== fingerprint(resolved.spec)) fail('The library or model changed. Run preflight again.');
     if (plan.kind === 'file') {
       const checked = fileGeneration.validateFileInput(plan.file);
       if (checked.fingerprint !== plan.file.fingerprint) fail('The file changed. Run preflight again.');
       if (plan.retryOf) fileSource(store.get(), plan.sourceId);
+    } else if (plan.kind === 'files') {
+      const currentState = store.get();
+      for (const entry of plan.entries) {
+        const checked = fileGeneration.validateFileInput(entry.file);
+        if (checked.fingerprint !== entry.file.fingerprint) fail('The file changed. Run preflight again.');
+        if (plan.retryOf) fileSource(currentState, entry.sourceId);
+      }
     } else {
       const live = new Set(graphNow().propositions.map(n => n.id));
       if (plan.plans.some(p => p.input.targets.some(id => !live.has(id)))) fail('Selected knowledge changed. Run preflight again.');
     }
     const batchId = randomUUID();
-    const newSource = plan.kind === 'file' && !Object.hasOwn(store.get().fileSources ?? {}, plan.sourceId);
-    if (newSource) store.writeSource(plan.sourceId, plan.file.markdown);
+    const existingSources = store.get().fileSources ?? {};
+    const writtenIds = [];
     try {
+      if (plan.kind === 'file') {
+        if (!Object.hasOwn(existingSources, plan.sourceId)) {
+          store.writeSource(plan.sourceId, plan.file.markdown);
+          writtenIds.push(plan.sourceId);
+        }
+      } else if (plan.kind === 'files') {
+        for (const entry of plan.entries) {
+          if (!Object.hasOwn(existingSources, entry.sourceId)) {
+            store.writeSource(entry.sourceId, entry.file.markdown);
+            writtenIds.push(entry.sourceId);
+          }
+        }
+      }
       change(s => {
         if (activeBatch(s)) fail('A generation batch is already active.');
         if (plan.kind === 'file') {
           s.fileSources ??= {};
+          const isNew = !Object.hasOwn(s.fileSources, plan.sourceId);
           s.fileSources[plan.sourceId] ??= { id: plan.sourceId, name: plan.file.name, fingerprint: plan.file.fingerprint, deckId: plan.deckId, deckName: plan.file.name, newLimit: 20 };
           const source = fileSource(s, plan.sourceId);
-          if (newSource) s.decks.push({ id: source.deckId, name: source.deckName, newLimit: source.newLimit, propositionIds: [] });
-          else deck(s, source.deckId);
+          if (isNew) {
+            const deckFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
+            s.decks.push({
+              id: source.deckId,
+              name: source.deckName,
+              ...(deckFolder ? { folder: deckFolder } : {}),
+              newLimit: source.newLimit,
+              propositionIds: [],
+            });
+          } else deck(s, source.deckId);
+        } else if (plan.kind === 'files') {
+          s.fileSources ??= {};
+          const batchFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
+          for (const entry of plan.entries) {
+            const isNew = !Object.hasOwn(s.fileSources, entry.sourceId);
+            if (isNew) {
+              if (Object.values(s.fileSources).some(existing => existing.fingerprint === entry.file.fingerprint)) {
+                fail('A selected file is already in the library. Run preflight again.');
+              }
+              s.fileSources[entry.sourceId] = {
+                id: entry.sourceId,
+                name: entry.file.name,
+                fingerprint: entry.file.fingerprint,
+                deckId: entry.deckId,
+                deckName: entry.file.name,
+                newLimit: 20,
+              };
+              s.decks.push({
+                id: entry.deckId,
+                name: entry.file.name,
+                ...(batchFolder ? { folder: batchFolder } : {}),
+                newLimit: 20,
+                propositionIds: [],
+              });
+            } else {
+              const source = fileSource(s, entry.sourceId);
+              deck(s, source.deckId);
+            }
+          }
         }
         s.batches.push({ id: batchId, kind: plan.kind ?? 'graph', requestId, preflightId, status: 'running', cancelRequested: false, createdAt: Date.now(),
+          ...(requestedFolder ? { requestedFolder } : {}),
           ...(plan.kind === 'file' ? { sourceId: plan.sourceId, deckId: plan.deckId, name: plan.file.name } : {}),
-          chunks: plan.plans.map(p => ({ id: randomUUID(), requestId: randomUUID(), ...(plan.kind === 'file' ? { start: p.start, end: p.end } : { targetIds: p.input.targets }), status: 'pending', taskId: null, added: 0 })) });
+          ...(plan.kind === 'files' ? { files: plan.entries.map(e => ({ sourceId: e.sourceId, deckId: e.deckId, name: e.file.name })) } : {}),
+          chunks: plan.plans.map(p => ({
+            id: randomUUID(),
+            requestId: randomUUID(),
+            ...(plan.kind === 'file'
+              ? { start: p.start, end: p.end }
+              : plan.kind === 'files'
+                ? { sourceId: p.sourceId, deckId: p.deckId, fileName: p.fileName, start: p.start, end: p.end }
+                : { targetIds: p.input.targets }),
+            status: 'pending',
+            taskId: null,
+            added: 0,
+          })) });
       }, 'batch-changed');
-    } catch (error) { if (newSource && !Object.hasOwn(store.get().fileSources ?? {}, plan.sourceId)) store.removeSource(plan.sourceId); throw error; }
+    } catch (error) {
+      const persistedSources = store.get().fileSources ?? {};
+      for (const id of writtenIds) {
+        if (!Object.hasOwn(persistedSources, id)) {
+          try { store.removeSource(id); } catch { /* best-effort rollback */ }
+        }
+      }
+      throw error;
+    }
     preflights.delete(preflightId);
     // Dispatch is backend-owned; navigation cannot stop accepted work.
-    queueMicrotask(() => {
-      const chunks = store.get().batches.find(b => b.id === batchId).chunks;
-      chunks.forEach((chunk, index) => {
-        if (disposed || ctx.signal.aborted) return;
-        try {
-          if (store.get().batches.find(b => b.id === batchId).cancelRequested) return;
-          const p = plan.plans[index];
-          // Leave output sizing and context fit to native Pi/provider handling.
-          const task = ctx.workers.start(plan.kind === 'file' ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: plan.kind === 'file' ? { ...p.input, sourceId: plan.sourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
-          change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunk.id); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
-          watch(batchId, chunk.id, task.id);
-        } catch (error) {
-          // If acceptance happened, the durable request ID is enough to recover it.
-          const accepted = ctx.workers.list().find(t => t.requestId === chunk.requestId);
-          if (accepted) { watch(batchId, chunk.id, accepted.id); applicationErrors.set(chunk.id, error.message); }
-          else { try { change(s => { const b = s.batches.find(b => b.id === batchId), c = b.chunks.find(c => c.id === chunk.id); c.status = 'failed'; c.error = error.message; finishBatch(s, b); }, 'batch-changed'); } catch (failure) { applicationErrors.set(chunk.id, failure.message); } }
-        }
-      });
-    });
+    queueMicrotask(() => dispatchChunks(batchId, plan));
     return view();
   });
   register('cancel-generation', ({ batchId }) => {
@@ -477,6 +866,165 @@ function activate(ctx) {
     reconcile(); return view();
   });
   register('resume-results', () => { reconcile(); return view(); });
+
+  register('import-cards', input => {
+    const requestId = requiredText(input.requestId, 'Request ID').trim();
+    if (Buffer.byteLength(JSON.stringify(input), 'utf8') > directImport.MAX_IMPORT_PAYLOAD_BYTES) {
+      fail('Import payload exceeds the 4 MiB UTF-8 limit.');
+    }
+    const cleanFolder = Object.hasOwn(input, 'folder') ? normalizeFolder(input.folder) : undefined;
+    if (!Array.isArray(input.decks) || !input.decks.length) fail('Provide at least one deck to import.');
+    if (input.decks.length > directImport.MAX_IMPORT_DECKS) {
+      fail(`Import supports at most ${directImport.MAX_IMPORT_DECKS} decks at once.`);
+    }
+
+    let totalCards = 0;
+    const normalizedDecks = input.decks.map(rawDeck => {
+      if (!rawDeck || typeof rawDeck !== 'object' || Array.isArray(rawDeck)) fail('Each deck must be an object.');
+      const rawName = requiredText(rawDeck.name, 'Deck name');
+      if (!directImport.isWellFormedUnicode(rawName)) fail('Deck name must contain valid Unicode.');
+      if (/\p{Cc}/u.test(rawName)) fail('Deck name must not contain control characters.');
+      const deckName = rawName.normalize('NFC').trim();
+      const deckFolder = Object.hasOwn(rawDeck, 'folder') && rawDeck.folder !== undefined && rawDeck.folder !== null && String(rawDeck.folder).trim() !== ''
+        ? normalizeFolder(rawDeck.folder)
+        : undefined;
+      if (!Array.isArray(rawDeck.cards) || !rawDeck.cards.length) fail(`Deck "${deckName}" must include at least one card.`);
+      totalCards += rawDeck.cards.length;
+      if (totalCards > directImport.MAX_IMPORT_CARDS) {
+        fail(`Import supports at most ${directImport.MAX_IMPORT_CARDS} cards at once.`);
+      }
+      const cards = rawDeck.cards.map(rawCard => {
+        if (!rawCard || typeof rawCard !== 'object' || Array.isArray(rawCard)) fail('Each card must be an object.');
+        const rawQ = requiredText(rawCard.question, 'Question');
+        const rawA = requiredText(rawCard.answer, 'Answer');
+        if (!directImport.isWellFormedUnicode(rawQ) || !directImport.isWellFormedUnicode(rawA)) {
+          fail('Card text must contain valid Unicode.');
+        }
+        if (rawCard.name !== undefined && rawCard.name !== null) {
+          if (typeof rawCard.name !== 'string' || !directImport.isWellFormedUnicode(rawCard.name)) {
+            fail('Card name must contain valid Unicode.');
+          }
+        }
+        if (rawCard.statement !== undefined && rawCard.statement !== null) {
+          if (typeof rawCard.statement !== 'string' || !directImport.isWellFormedUnicode(rawCard.statement)) {
+            fail('Card statement must contain valid Unicode.');
+          }
+        }
+        const question = rawQ.replace(/\r\n?/g, '\n').trim();
+        const answer = rawA.replace(/\r\n?/g, '\n').trim();
+        directImport.validateCardContent(question, answer);
+        const name = typeof rawCard.name === 'string' && rawCard.name.trim()
+          ? rawCard.name.trim()
+          : directImport.deriveCardName(question, answer);
+        const statement = typeof rawCard.statement === 'string'
+          ? rawCard.statement.replace(/\r\n?/g, '\n').trim()
+          : '';
+        return { name, statement, question, answer };
+      });
+      return { name: deckName, ...(deckFolder ? { folder: deckFolder } : {}), cards };
+    });
+
+    if (totalCards < 1) fail('Provide at least one card to import.');
+
+    const hash = fingerprint({
+      kind: 'import-cards',
+      ...(cleanFolder ? { folder: cleanFolder } : {}),
+      decks: normalizedDecks,
+    });
+    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+    if (prior) {
+      if (prior.hash !== hash) fail('This request ID was already used for different work.');
+      return {
+        state: view(),
+        deckIds: [...prior.deckIds],
+        addedCount: prior.addedCount,
+        skippedDuplicateCount: prior.skippedDuplicateCount,
+      };
+    }
+
+    const deckLookupKey = (name, folder) => `${name.trim().normalize('NFC').toLowerCase()}\u0000${folderKey(folder)}`;
+
+    const imported = change(s => {
+      const deckIds = [];
+      const seenDeckIds = new Set();
+      const deckPairs = new Map();
+      let addedCount = 0;
+      let skippedDuplicateCount = 0;
+
+      for (const spec of normalizedDecks) {
+        const requestedFolder = spec.folder ?? cleanFolder;
+        const canonicalFolder = requestedFolder ? resolveCanonicalFolder(s.decks, requestedFolder) : undefined;
+        const key = deckLookupKey(spec.name, canonicalFolder);
+        let targetDeck = s.decks.find(d => deckLookupKey(d.name, d.folder) === key) ?? null;
+        if (!targetDeck) {
+          targetDeck = {
+            id: randomUUID(),
+            name: spec.name,
+            ...(canonicalFolder ? { folder: canonicalFolder } : {}),
+            newLimit: 20,
+            propositionIds: [],
+          };
+          s.decks.push(targetDeck);
+        }
+        if (!seenDeckIds.has(targetDeck.id)) {
+          seenDeckIds.add(targetDeck.id);
+          deckIds.push(targetDeck.id);
+        }
+
+        let pairs = deckPairs.get(targetDeck.id);
+        if (!pairs) {
+          pairs = new Set();
+          for (const pid of targetDeck.propositionIds) {
+            const p = s.propositions[pid];
+            if (!p) continue;
+            for (const c of p.cues) {
+              if (c.deleted) continue;
+              pairs.add(`${directImport.normalizeCardKey(c.question)}\u0000${directImport.normalizeCardKey(c.answer)}`);
+            }
+          }
+          deckPairs.set(targetDeck.id, pairs);
+        }
+
+        for (const card of spec.cards) {
+          const pairKey = `${directImport.normalizeCardKey(card.question)}\u0000${directImport.normalizeCardKey(card.answer)}`;
+          if (pairs.has(pairKey)) {
+            skippedDuplicateCount++;
+            continue;
+          }
+          pairs.add(pairKey);
+          const cue = { id: randomUUID(), question: card.question, answer: card.answer, latestRating: null };
+          const p = {
+            id: `manual:${randomUUID()}`,
+            origin: 'manual',
+            name: card.name,
+            statement: card.statement,
+            cues: [cue],
+            schedule: scheduler.createSchedule(),
+            firstReviewedAt: null,
+            learningCueId: null,
+            version: 0,
+          };
+          s.propositions[p.id] = p;
+          targetDeck.propositionIds.push(p.id);
+          addedCount++;
+        }
+      }
+
+      s.creationReceipts ??= [];
+      s.creationReceipts.push({
+        requestId,
+        hash,
+        kind: 'import-cards',
+        deckIds,
+        addedCount,
+        skippedDuplicateCount,
+      });
+
+      return { deckIds, addedCount, skippedDuplicateCount };
+    });
+
+    return { state: view(), ...imported };
+  });
 
   function scopeIds(s, scope) {
     if (scope.deckIds !== undefined && (!Array.isArray(scope.deckIds) || scope.deckIds.some(id => !s.decks.some(d => d.id === id)))) fail('Selected deck no longer exists.');
@@ -564,7 +1112,7 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
-  const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
+  const cleanup = () => { disposed = true; jobs.clear(); for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }
-module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings };
+module.exports = { activate, pack, validateResult, estimate, instructions, resultSchema, validateSettings, MAX_BATCH_FILES, MAX_BATCH_MARKDOWN_BYTES };

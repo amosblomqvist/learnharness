@@ -2,8 +2,12 @@
 .fc-library { padding: 16px; max-width: 1100px; margin: 0 auto; }
 .fc-root .fc-toolbar, .fc-root .fc-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .fc-root .fc-toolbar { margin-bottom: 12px; }
-.fc-root .fc-file-status { margin: 0 0 12px; }
-.fc-root .fc-file-status:empty { display: none; }
+.fc-root .fc-file-status-row { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+.fc-root .fc-file-status-row:has(.fc-file-status:empty):has(.fc-file-cancel:empty) { display: none; }
+.fc-root .fc-file-status { margin: 0; }
+.fc-root .fc-file-status:empty, .fc-root .fc-file-cancel:empty, .fc-root .fc-create-status:empty { display: none; }
+.fc-root .fc-file-cancel { display: inline-flex; }
+.fc-root .fc-create-status { margin: 0 0 8px; }
 .fc-root .fc-file-name { overflow-wrap: anywhere; }
 .fc-root [hidden] { display: none !important; }
 .fc-root .fc-button, .fc-root .fc-picker { display: inline-flex; }
@@ -33,10 +37,18 @@
 .fc-root .fc-tree-icon { width: 16px; height: 16px; flex: none; color: var(--muted-foreground, #888); }
 .fc-root .fc-tree-name { display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
 .fc-root .fc-tree-label { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: inherit; font: inherit; text-align: left; }
+.fc-root .fc-tree-folder-label { font-weight: 600; }
 .fc-root button.fc-tree-label { cursor: pointer; background: transparent; border: 0; padding: 0; }
 .fc-root button.fc-tree-label:hover { text-decoration: underline; text-underline-offset: 3px; }
 .fc-root .fc-tree-metadata { color: var(--muted-foreground, #888); flex: none; font-size: 11px; }
 .fc-root .fc-tree-metadata:empty { display: none; }
+.fc-root .fc-tree-row-content[draggable="true"] { cursor: grab; }
+.fc-root .fc-tree-row-content.fc-dragging { opacity: .6; }
+.fc-root .fc-drop-active { background: color-mix(in srgb, var(--accent, #888) 50%, transparent); outline: 1px dashed var(--ring, #888); outline-offset: -1px; border-radius: 6px; }
+.fc-root .fc-tree-ungroup-zone { margin: 0 12px 8px; padding: 8px 12px; border: 1px dashed var(--border, #8886); border-radius: 6px; color: var(--muted-foreground, #888); font-size: 12px; text-align: center; }
+.fc-root .fc-tree-ungroup-zone[hidden] { display: none; }
+.fc-root .fc-move-options, .fc-root .fc-folder-deck-list { display: flex; flex-direction: column; max-height: 16rem; overflow-y: auto; }
+.fc-root .fc-move-options .fc-move-new-name { margin-left: 6px; width: 14rem; }
 .fc-root .fc-tree-more { margin-left: auto; display: inline-flex; flex: none; color: var(--muted-foreground, #888); }
 .fc-root .fc-tree-rename { width: 100%; min-width: 5rem; height: 24px; border: 0; border-bottom: 1px solid var(--ring, #888); border-radius: 0; background: transparent; color: inherit; font: inherit; outline: none; padding: 0; }
 .fc-root .fc-tree-rename-error { color: var(--destructive, #dc5555); white-space: normal; overflow-wrap: anywhere; font-size: 11px; }
@@ -99,4 +111,16 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
+.fc-root .fc-batch-file-list { display: grid; gap: 6px; max-height: 36vh; overflow-y: auto; margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--border, #8885); border-radius: 8px; }
+.fc-root .fc-batch-file-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border, #8883); }
+.fc-root .fc-batch-file-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.fc-root .fc-batch-file-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; }
+.fc-root .fc-batch-file-notice { margin: 2px 0 0; }
+.fc-root .fc-batch-file-skipped { opacity: 0.78; }
+.fc-root .fc-import-summary { margin: 0 0 12px; }
+.fc-root .fc-import-preview-list { list-style: none; margin: 10px 0 0; padding: 8px 10px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--border, #8885); border-radius: 8px; display: grid; gap: 6px; font-size: 13px; }
+.fc-root .fc-import-preview-item { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.fc-root .fc-import-preview-name { font-weight: 500; overflow-wrap: anywhere; }
+.fc-root .fc-import-preview-count { color: var(--muted-foreground, #888); white-space: nowrap; }
+.fc-root .fc-import-limit-error { margin-top: 8px; }
 @media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }
