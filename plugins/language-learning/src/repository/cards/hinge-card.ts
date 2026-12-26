@@ -14,6 +14,7 @@ import { RESULT_LINES, comesBackLater, type ResultEvents } from "./result-view.t
 import { HINGE_TYPE_ID, isWordToken, type HingePayload, type HingeSubmission, type HingeToken } from "../questions/hinge-reading.ts";
 import { joinWords } from "../words/word-match.ts";
 import { answerText, inLanguage, inLanguageRow, ownDirection } from "../page/words-nodes.ts";
+import { editorKeys } from "../../speech/editor-keys.ts";
 
 /** A label with its own final mark keeps it; any other ends with ".". */
 const ended = (label: string) => (/[.!?…。！？]$/u.test(label.trimEnd()) ? label : `${label}.`);
@@ -409,13 +410,6 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); refresh(); }
 
-  /** The card's stops for Tab, in order: the toggle, the words (one stop), the options (one stop) and "I don't know". */
-  const stops = (): HTMLElement[] => {
-    const word = words.find(w => w.button.getAttribute("tabindex") === "0")?.button;
-    const radio = radios.find(r => r.checked) ?? radios[0];
-    const candidates: (HTMLElement | undefined)[] = [toggle, word, radio && !radio.disabled ? radio : undefined, dontKnow.button.isConnected && !dontKnow.button.disabled ? dontKnow.button : undefined];
-    return candidates.filter((node): node is HTMLElement => !!node);
-  };
   return {
     update(next) {
       if (disposed) return;
@@ -430,22 +424,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
       if (disposed || !active) return;
       (radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle).focus();
     },
-    /** Enter presses the focused button (a word, the toggle, "I don't know"); Tab moves to the card's next stop, and
-     * past the last one the host's own Tab goes on. Anything else goes to the host. */
-    handleKeyDown(key: PluginQuestionEditorKey) {
-      const focused = document.activeElement as HTMLElement | null;
-      if (disposed || !focused || !root.contains(focused)) return "pass";
-      if (key === "Enter" && focused.tagName === "BUTTON") { focused.click(); return "handled"; }
-      if (key !== "Tab") return "pass";
-      const list = stops();
-      // A radio group is one stop: any of its options stands for it.
-      const group = (node: HTMLElement) => (node.tagName === "INPUT" ? (node as HTMLInputElement).name : null);
-      const at = list.findIndex(node => node === focused || (group(node) !== null && group(node) === group(focused)));
-      const next = at >= 0 ? list[at + 1] : undefined;
-      if (!next) return "pass";
-      next.focus();
-      return "handled";
-    },
+    handleKeyDown: editorKeys(root, () => radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle),
     dispose,
   };
 }

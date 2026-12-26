@@ -42,7 +42,7 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
   let apply = () => {};
   const live = () => active && !disposed && !signal.aborted;
   const publish = () => {
-    if (!live()) return;
+    if (disposed || signal.aborted) return;
     if (draft.dontKnow) props.onChange({ status: "ready", value: { dontKnow: true } });
     else if (draft.choices !== undefined) props.onChange({ status: "ready", value: { choices: draft.choices, confidence: draft.confidence } });
     else props.onChange({ status: "unready", value: { confidence: draft.confidence } });
@@ -82,6 +82,8 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
     apply = () => { list.update(selectionProps()); picker.update(confidenceProps()); };
     if (signal.aborted) close();
     else signal.addEventListener("abort", close, { once: true });
+    // A restored pick has to reach the host again, or Submit stays off until something changes.
+    if (draft.dontKnow || draft.choices !== undefined) publish();
     return {
       update(next) {
         if (disposed) return;
@@ -90,6 +92,13 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
         apply();
       },
       focus() { if (live()) list.focus(); },
+      // The host's Tab leaves the editor; the slider is the editor's own next stop.
+      handleKeyDown(key) {
+        const focused = container.ownerDocument.activeElement;
+        if (key !== "Tab" || !live() || draft.dontKnow || !focused || !selection.contains(focused)) return "pass";
+        picker.focus();
+        return "handled";
+      },
       dispose: close,
     };
   } catch (error) { close(); throw error; }

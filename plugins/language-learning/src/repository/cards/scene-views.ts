@@ -134,7 +134,7 @@ export function mountSceneEditor(container: HTMLElement, props: EditorProps<Scen
   container.lastElementChild?.classList.add("lh-scene-editor");
   const dispose = () => { try { editor.dispose(); } finally { turn.remove(); } };
   props.signal.addEventListener("abort", () => turn.remove(), { once: true });
-  return { update: next => editor.update(next), focus: () => editor.focus(), dispose };
+  return { ...editor, dispose };
 }
 
 /** Answered scene: every bubble and the reply, then "The answer", "Also accepted" (only when given) and "Why". */

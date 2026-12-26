@@ -129,3 +129,19 @@ it("takes several picks with multiSelect, with I don't know standing alone", asy
   const rows = f.controls.answered.at(-1)!.options;
   assert.ok(rows.every(row => row.correct && row.selected));
 });
+
+it("sends a restored pick to the host again, and Tab goes from the options to the confidence slider", () => {
+  const f = harness();
+  assert.deepEqual(f.edit().states, [], "nothing to restore, nothing sent");
+  const restored = f.edit({ status: "ready", value: { choices: ["tea"], confidence: 90 } });
+  assert.deepEqual(restored.states, [{ status: "ready", value: { choices: ["tea"], confidence: 90 } }]);
+  let slider = 0;
+  const ui = { ...f.ui, mountConfidencePicker: (...args: Parameters<typeof f.ui.mountConfidencePicker>) => ({ ...f.ui.mountConfidencePicker(...args), focus() { slider++; } }) };
+  const handle = mountLessonChoiceEditor(f.root, { ...f.props, active: true, answer: { status: "empty" }, onChange: () => {} }, ui);
+  const options = f.root.children[f.root.children.length - 2]!;
+  Object.defineProperty(document, "activeElement", { configurable: true, value: options });
+  assert.equal(handle.handleKeyDown!("Tab"), "handled");
+  assert.equal(slider, 1);
+  Object.defineProperty(document, "activeElement", { configurable: true, value: f.root.lastElementChild });
+  assert.equal(handle.handleKeyDown!("Tab"), "pass", "from the slider the host's Tab goes on");
+});

@@ -5,6 +5,7 @@ import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import { dontKnowButton } from "./dont-know.ts";
 import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
+import { editorKeys } from "./editor-keys.ts";
 
 /** mulberry32 seeded by a string, as the builtin quiz does: stable order per question. */
 export function seededRandom(seed: string): () => number {
@@ -219,6 +220,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
       if (disposed || !active) return;
       (textarea ?? radios.find(radio => radio.checked) ?? radios[0])?.focus();
     },
+    handleKeyDown: editorKeys(root, () => textarea ?? radios.find(radio => radio.checked) ?? radios[0]),
     dispose,
   };
 }

@@ -8,6 +8,7 @@ import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, markdown, mountCommittedRow, type Ui } from "../../speech/views.ts";
 import { KIND_LABELS, isDontKnow, typedKind, type TypedAnswer, type TypedPayload } from "../questions/typed-task.ts";
 import { ownDirection } from "../page/words-nodes.ts";
+import { editorKeys } from "../../speech/editor-keys.ts";
 
 export const TYPED_PLACEHOLDER = "Type your answer…";
 
@@ -107,6 +108,7 @@ export function mountTypedEditor(container: HTMLElement, props: EditorProps<Type
       apply();
     },
     focus() { if (!disposed && active) (draft.dontKnow ? dontKnow.button : textarea).focus(); },
+    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea),
     dispose,
   };
 }

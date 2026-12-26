@@ -14,6 +14,7 @@ import type { PlayerEnvironment } from "./audio-control.ts";
 import { audioUnavailableNote, combine, mountBadge, type Ui } from "./views.ts";
 import { DRILL_TYPE_ID, FORM_TESTS, type DrillPayload, type DrillSubmission } from "../repository/questions/drill.ts";
 import { ownDirection } from "../repository/page/words-nodes.ts";
+import { editorKeys } from "./editor-keys.ts";
 
 type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
 export type DrillDeps = { ui: Ui; load: Load; loadDialogue: LoadDialogue; store: PlaybackStore; environment?: PlayerEnvironment };
@@ -162,6 +163,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
       if (disposed || !active) return;
       (textarea ?? radios.find(radio => radio.checked) ?? radios[0])?.focus();
     },
+    handleKeyDown: editorKeys(root, () => textarea ?? radios.find(radio => radio.checked) ?? radios[0]),
     dispose,
   };
 }

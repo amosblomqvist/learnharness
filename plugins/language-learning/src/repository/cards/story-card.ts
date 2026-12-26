@@ -12,6 +12,7 @@ import type { StoryLineMark } from "../results/story-lines.ts";
 import { RESULT_LINES, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "./result-view.ts";
 import type { AnswerResult, WordOutcome } from "../results/practice-results.ts";
 import { inLanguageRow, ownDirection } from "../page/words-nodes.ts";
+import { editorKeys } from "../../speech/editor-keys.ts";
 
 /** The card's text. */
 const STORY_CARD_TEXT = {
@@ -246,8 +247,6 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); }
 
-  /** The card's stops for Tab, in reading order: the box, "I don't know" and "Give me a start", each while it is open. */
-  const stops = (): HTMLElement[] => [textarea, dontKnow.button, start].filter(node => node.isConnected && !node.disabled);
   return {
     update(next) {
       if (disposed) return;
@@ -259,19 +258,7 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
       if (disposed || !active) return;
       (draft.dontKnow ? dontKnow.button : textarea).focus();
     },
-    /** Enter presses the focused button; in the box it goes to the host, which sends a ready sentence (Shift+Enter is a
-     * new line). Tab moves to the card's next stop, and past the last one the host's own Tab goes on. */
-    handleKeyDown(key: PluginQuestionEditorKey) {
-      const focused = document.activeElement as HTMLElement | null;
-      if (disposed || !focused || !root.contains(focused)) return "pass";
-      if (key === "Enter" && focused.tagName === "BUTTON") { focused.click(); return "handled"; }
-      if (key !== "Tab") return "pass";
-      const list = stops();
-      const next = list[list.indexOf(focused) + 1];
-      if (list.indexOf(focused) < 0 || !next) return "pass";
-      next.focus();
-      return "handled";
-    },
+    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea),
     dispose,
   };
 }
