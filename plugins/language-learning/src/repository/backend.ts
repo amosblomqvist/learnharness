@@ -78,6 +78,8 @@ export interface GetPronunciationsOutput { error: PronunciationError | null; mes
 export interface RepositoryConnection {
   /** The problems with a declared `target` in one chat, from validateDeclared. None outside a listed language's kinds. */
   targetProblems(chatId: string, target: unknown): string[];
+  /** Whether the learner asked to remove the session's traces, so nothing more is saved from it. */
+  removing(chatId: string): boolean;
 }
 
 /** What the steps of activate share. */
@@ -146,6 +148,7 @@ function repositoryOf(ctx: PluginBackendContext, options: RepositoryBackendOptio
 /** What the repository offers the speech part. */
 function connectionOf({ store, languageChat }: Repository): RepositoryConnection {
   return {
+    removing: chatId => store.removing().has(chatId),
     targetProblems: (chatId, target) => {
       const kind = languageChat(chatId);
       return kind ? lessonTargetProblems(store, kind.language, target) : [];

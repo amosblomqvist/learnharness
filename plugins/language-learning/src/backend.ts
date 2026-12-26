@@ -21,7 +21,7 @@ function languageScope(pluginId: string) {
   return { scope, set };
 }
 
-export async function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "connect"> = {}): Promise<() => void> {
+export async function activate(ctx: PluginBackendContext, options: Omit<ListeningBackendOptions, "sessionKinds" | "targetProblems" | "removing" | "connect"> = {}): Promise<() => void> {
   // Listening questions and their instructions apply in the language kinds only.
   const languages = languageScope(ctx.manifest.id);
   let connection: RepositoryConnection | undefined;
@@ -41,7 +41,8 @@ export async function activate(ctx: PluginBackendContext, options: Omit<Listenin
   let speech: () => void;
   // Listening poses declare their items in payload.target, checked like the host question tools' target.
   const targetProblems = (chatId: string, target: unknown) => connection?.targetProblems(chatId, target) ?? [];
-  try { speech = activateSpeech(ctx, { ...options, sessionKinds: languages.scope, targetProblems, connect: value => { speechConnection = value; } }); }
+  const removing = (chatId: string) => connection?.removing(chatId) ?? false;
+  try { speech = activateSpeech(ctx, { ...options, sessionKinds: languages.scope, targetProblems, removing, connect: value => { speechConnection = value; } }); }
   catch (error) { repository(); throw error; }
   let disposed = false;
   return () => {

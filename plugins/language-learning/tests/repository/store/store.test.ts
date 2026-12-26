@@ -1087,3 +1087,47 @@ it("keeps each question on the word it brought when one chat saves two words wit
   }
   assert.deepEqual([...declaredIds(reopened, "es", [{ form: "banco" }], "c1", "q1").ids], [bank]);
 });
+
+it("gives up the removed session's receipts in the same replacement that keeps the ids given out", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(storageIn(dir));
+  for (const batchId of ["b1", "b2", "b3"]) await store.saveBatch("gone", batchId, [], []);
+  await store.saveBatch("kept", "b4", [], []);
+  const rows = () => read(dir, "finalized.jsonl").trim().split("\n").length;
+  const before = rows();
+  const base = storageIn(dir);
+  const bounded: typeof base = { ...base, withWriteScope: (step, options) => base.withWriteScope(scope => step({ ...scope,
+    replaceJsonl: (file, lines) => {
+      if (file.endsWith("finalized.jsonl")) assert.ok(lines.length <= before, "never more rows than the file held");
+      scope.replaceJsonl(file, lines);
+    } }), options) };
+  await (await Store.open(bounded)).purgeChat("gone");
+  assert.equal(rows(), 2, "the other session's receipt and the ids");
+});
+
+it("makes nothing new from a session once its removal is asked for, before the records are gone", async t => {
+  const { store, dir, dispose } = await tempStore(); t.after(dispose);
+  const id = await withItem(store);
+  await store.saveBatch("gone", "b2", [], [{ ...evidence, item_id: id, chat_id: "gone", quote: "mi secreto casa" }], [{ item_id: id, addition: "secret den" }]);
+  assert.equal(store.rightQuotes(id).length, 2);
+  const removals = store.removals();
+  await store.markRemoving("gone");
+  for (const open of [store, await Store.open(storageIn(dir))]) {
+    assert.deepEqual(open.rightQuotes(id), ["mi casa"]);
+    assert.deepEqual(open.allObservations(id).map(o => o.chat_id), ["c1"]);
+    assert.equal(open.item(id)!.meaning, "house");
+  }
+  await assert.rejects(store.replacePronunciations(id, [], "2026-12-26T10:00:00Z", "house", removals), /removed while/);
+});
+
+it("never lets a question stand for a same-letter word it did not record", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const ask = (question: string, meaning: string, uses: number[] = []) => store.saveQuestions("es",
+    [{ form: "banco", meaning, new: true, messageId: question, question }], "c1", () => uses.map(itemId => ({ itemId, messageId: question, question })));
+  const [bank] = await ask("q0", "bank");
+  const [bench] = await ask("q1", "bench", [bank!]);
+  await ask("q2", "shoal");
+  assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1", "q1"), bench, "the one it brought");
+  assert.equal(itemOf(store, "es", { form: "banco" }, "c1", "q1"), null, "two of its words have the letters");
+  assert.deepEqual([...declaredIds(store, "es", [{ form: "banco" }], "c1", "q1").ids], [bank, bench]);
+});

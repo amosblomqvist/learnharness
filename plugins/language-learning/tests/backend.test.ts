@@ -289,3 +289,9 @@ test("a scene whose speakers leave no voice for the learner's line is refused", 
   await h.call("save-speech-settings", { voiceId: "voice-1" });
   assert.deepEqual(pose(cast("voice-a", "voice-b")), [], "the main listening voice is free");
 });
+
+test("a session whose removal was asked for has no playback saved, though it is still there", async t => {
+  const h = await harness(t, undefined, { sessions: { c1: `${ID}:es-lesson` }, seed: store => store.markRemoving("c1") });
+  await h.call("save-playback", { questionId: "q1", chatId: "c1", speed: 0.75, rates: [0.75], lineReplays: [] });
+  assert.equal(fs.existsSync(path.join(h.directory, "playback", "c1.q1.json")), false);
+});

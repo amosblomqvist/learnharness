@@ -70,6 +70,8 @@ export interface ListeningBackendOptions {
   sessionKinds?: SessionKindScope;
   /** The problems with a pose's declared `target`, for the chat it is posed in. Without it, only the schema checks it. */
   targetProblems?(chatId: string, target: unknown): string[];
+  /** Whether a session's traces are to be removed, so its playback is not saved. */
+  removing?(chatId: string): boolean;
   /** Receives what the speech part offers the plugin's other part. */
   connect?(speech: SpeechConnection): void;
 }
@@ -389,7 +391,7 @@ function runAll(cleanups: (() => void)[]): void {
 export function activate(ctx: PluginBackendContext, options: ListeningBackendOptions = {}): () => void {
   const providers = new Map((options.providers ?? [createElevenLabsProvider()]).map(provider => [provider.id, provider]));
   const store = createSettingsStore(ctx.dataDirectory);
-  const playback = createPlaybackFiles(ctx.dataDirectory, chatId => !!ctx.learning.getSession(chatId));
+  const playback = createPlaybackFiles(ctx.dataDirectory, chatId => !!ctx.learning.getSession(chatId), options.removing);
   const cache = options.cache ?? createSpeechCache({ directory: path.join(ctx.dataDirectory, "cache", "speech") });
   let disposed = false;
   // Ends when the host disables the plugin or the returned cleanup runs, always with the same

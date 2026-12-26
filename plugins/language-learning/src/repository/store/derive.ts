@@ -79,12 +79,15 @@ export interface Index {
 
 export const pair = (a: string | number, b: string) => `${a}\u0000${b}`;
 
+/** A session whose traces are to be removed gives no observation or meaning here, so nothing new is made from them
+ * while its removal is unfinished. */
 export function derive(records: Records): Index {
+  const removing = new Set(records.retry.removing);
   const items = new Map<number, ItemRow>();
   for (const row of records.words) if (row.type === "word")
     items.set(row.id, { id: row.id, language: row.language, kind: row.kind, form: row.form, form_key: row.form_key, meaning: row.meaning,
       pronunciations_fetched_at: null, pronunciations_stale: 0 });
-  for (const row of records.words) if (row.type === "meaning") {
+  for (const row of records.words) if (row.type === "meaning" && !row.chat_ids.some(chatId => removing.has(chatId))) {
     const item = items.get(row.item_id);
     if (item) item.meaning = grown(item.meaning, row.addition);
   }
@@ -99,7 +102,7 @@ export function derive(records: Records): Index {
   const aliases: Alias[] = [];
   for (const record of [...records.observations].sort((a, b) => a.id - b.id)) {
     const item = items.get(record.item_id);
-    if (!item) continue;
+    if (!item || removing.has(record.chat_id)) continue;
     push(observations, record.item_id, observationRow(record));
     answered.add(pair(pair(record.item_id, record.chat_id), record.message_id));
     observationIds.add(record.id);

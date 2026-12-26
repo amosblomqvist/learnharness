@@ -440,7 +440,12 @@ export class Store {
   /** Saves that the learner asked to remove this session's traces. From then on it is never recorded again, and the
    * removal is finished at the next start if it stops. */
   markRemoving(chatId: string): Promise<void> {
-    const run = this.storage.withWriteScope(scope => markRemoving(scope, this.records, chatId));
+    const run = this.storage.withWriteScope(scope => {
+      markRemoving(scope, this.records, chatId);
+      // What is being fetched now was asked with this session's words, so it is not saved.
+      this.removed++;
+      this.refresh();
+    });
     this.writes = Promise.allSettled([this.writes, run]);
     return run;
   }
@@ -451,8 +456,9 @@ export class Store {
    * their assessments (an assessment may rest on the removed ones; the next run assesses them again from what is left).
    * Returns the ids of the words removed.
    *
-   * A removal that stops part way can be run again: each file is rewritten before the records it is worked out from,
-   * so observations come after what depends on them and words come last but for the receipts. */
+   * A removal that stops part way can be run again: the chat is marked first, so nothing records it again, and each
+   * file is rewritten before the records it is worked out from, so observations come after what depends on them and
+   * words come last. */
   purgeChat(chatId: string, otherUses: () => readonly ChatUse[] = () => []): Promise<number[]> {
     return this.write(scope => {
       const records = this.records;
@@ -461,8 +467,9 @@ export class Store {
       const read = otherUses().filter(use => !this.isRemoving(use.chatId));
       this.removed++;
       // Ids already given out are kept first: removing records must not free them. Only the last such row is needed.
+      // The chat's receipts go in the same replacement, so a full file has room for that row.
       const ids = { op: randomUUID(), ids: highestIds(records) };
-      rewrite(scope, records, "finalized", [...records.finalized.filter(row => !row.ids), ids]);
+      rewrite(scope, records, "finalized", [...records.finalized.filter(row => !row.ids && row.chat_id !== chatId), ids]);
 
       const observations = records.observations.filter(o => o.chat_id !== chatId);
       const theirs = records.observations.filter(o => o.chat_id === chatId);
@@ -495,7 +502,6 @@ export class Store {
       });
       rewrite(scope, records, "observations", observations);
       rewrite(scope, records, "words", withUses(words, read));
-      rewrite(scope, records, "finalized", records.finalized.filter(row => row.chat_id !== chatId));
       this.fullError = null;
       return [...removed];
     }, undefined, scope => markRemoving(scope, this.records, chatId));

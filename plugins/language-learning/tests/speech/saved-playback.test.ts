@@ -169,3 +169,11 @@ test("removing a session's playback takes its crash leftovers and its damaged fi
   files.purge("gone");
   assert.deepEqual(fs.readdirSync(folder), ["keep.kept.json"]);
 });
+
+test("nothing is saved from a session whose traces are to be removed, though it is still there", t => {
+  const { directory } = filesIn(t);
+  const files = createPlaybackFiles(directory, () => true, chatId => chatId === "gone");
+  files.save({ questionId: "q1", chatId: "gone", speed: 0.75, rates: [0.75], lineReplays: [] });
+  files.save({ questionId: "q1", chatId: "keep", speed: 1, rates: [1], lineReplays: [] });
+  assert.deepEqual(fs.readdirSync(path.join(directory, "playback")), ["keep.q1.json"]);
+});

@@ -49,8 +49,9 @@ function joined(before: SavedPlayback, next: SavedPlayback): SavedPlayback {
   return { speed: next.speed, rates: union(before.rates, next.rates), lineReplays: [...lines.values()] };
 }
 
-/** `exists` says whether a session is still saved. */
-export function createPlaybackFiles(dataDirectory: string, exists: (chatId: string) => boolean = () => true) {
+/** `exists` says whether a session is still saved, `removing` whether its traces are to be removed. */
+export function createPlaybackFiles(dataDirectory: string, exists: (chatId: string) => boolean = () => true,
+  removing: (chatId: string) => boolean = () => false) {
   const directory = path.join(dataDirectory, "playback");
   const purgedKey = (chatId: string) => JSON.stringify([directory, chatId]);
   /** A linked folder would take reads, writes and deletes outside the plugin's data. */
@@ -104,6 +105,8 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
       // A save without a speed keeps the one already chosen.
       const given = (input as { speed?: unknown }).speed;
       let saved = readSaved({ ...(input as object), speed: given ?? 1 });
+      // Nothing more is saved from a session whose traces are to be removed, even while it is still there.
+      if (removing(session)) return;
       if (purgedSessions.has(purgedKey(session)) || !exists(session)) throw new Error("That session was deleted.");
       checkDirectory();
       const before = stored(file);
