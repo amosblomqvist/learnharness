@@ -8,7 +8,7 @@ import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts
 import { createCiteAction } from "../components/citation-actions.ts";
 import { createSideQuestionActions } from "../components/side-thread.tsx";
 import type { CapturedSelection } from "../components/selection-text.ts";
-import type { ChatKind, PluginFrontendContext, PluginInfo, PluginSelection, PluginSelectionAction } from "../src/core/plugins.ts";
+import type { ChatKind, PluginFrontendContext, PluginInfo, PluginSelection, PluginSelectionAction, PluginSessionShape } from "../src/core/plugins.ts";
 
 const tick = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 const info = (id: string): PluginInfo => ({ id, enabled: true, status: "active", origin: "community", revision: "1", manifest: {
@@ -40,7 +40,7 @@ async function fixture(activate: (ctx: PluginFrontendContext) => void, ids = ["f
 	const cite = createCiteAction({ chatId: "lesson", composer: () => body, openEditor() {} });
 	const core = [cite, ...createSideQuestionActions({ open() {} })];
 	const plugins = () => manager.getSnapshot().plugins;
-	const list = () => selectionActionsFor(core, plugins(), manager, page);
+	const list = () => selectionActionsFor(core, plugins(), manager, { ...page, shape: "teaching" });
 	return { manager, records, plugins, list, core, capture, page, pageLife, body, controller, setPathname: (path: string) => { pathname = path; },
 		async close() { pageLife.abort(); manager.dispose(); await tick(); } };
 }
@@ -123,30 +123,43 @@ describe("shared selection action registration", () => {
 			assert.ok(f.plugins().every(plugin => plugin.actions.length === 1 && plugin.placements.length === 1));
 			assert.deepEqual(f.plugins().at(-1)!.selectionActions, []);
 			const legacy = f.plugins().at(-1)!;
-			assert.deepEqual(selectionActionsFor(f.core, [legacy], f.manager, f.page), f.core);
+			assert.deepEqual(selectionActionsFor(f.core, [legacy], f.manager, { ...f.page, shape: "teaching" }), f.core);
 			f.manager.reconcile(f.records.map(record => record.id === "b" ? { ...record, enabled: false, status: "disabled" } : record));
 			assert.deepEqual(f.list().map(entry => entry.name), ["Cite", "Ask", "cite", "read"]);
 			assert.equal(entries[2]!.invoke(f.capture), false, "stale disabled plugin cannot execute");
 		} finally { await f.close(); }
 	});
 
-	it("admits plugin callbacks only for stored native kinds, including legacy teaching", async () => {
+	it("offers a plugin's actions in native and its own sessions, in other plugins' sessions only by opt-in, and never in free ones", async () => {
 		const kinds: PluginSelection["kind"][] = [];
-		const f = await fixture(ctx => { ctx.registerSelectionAction(action("read", { visible(selection) { kinds.push(selection.kind); return true; } })); });
+		const f = await fixture(ctx => {
+			ctx.registerSelectionAction(action(`${ctx.manifest.id}-default`, { visible(selection) { kinds.push(selection.kind); return true; } }));
+			ctx.registerSelectionAction(action(`${ctx.manifest.id}-off`, { otherPluginSessions: false }));
+			ctx.registerSelectionAction(action(`${ctx.manifest.id}-everywhere`, { otherPluginSessions: true }));
+		}, ["owner", "guest"]);
 		try {
-			const entriesFor = (sessionKindId?: ChatKind) => selectionActionsFor(f.core, f.plugins(), f.manager, { ...f.page, sessionKindId });
-			for (const kind of ["fixture:teach", "fixture:practice"] as const) {
-				const entries = entriesFor(kind);
-				assert.deepEqual(entries, f.core);
-				for (const entry of entries) entry.availability(f.capture);
+			const entriesFor = (sessionKindId: ChatKind | undefined, shape: PluginSessionShape) => selectionActionsFor(f.core, f.plugins(), f.manager, { ...f.page, sessionKindId, shape });
+			const names = (kind: ChatKind | undefined, shape: PluginSessionShape) => entriesFor(kind, shape).map(entry => entry.name);
+			const all = ["Cite", "Ask", "owner-default", "owner-off", "owner-everywhere", "guest-default", "guest-off", "guest-everywhere"];
+			// A missing saved kind is an old Teach session.
+			assert.deepEqual(names(undefined, "teaching"), all);
+			assert.deepEqual(names("teach", "teaching"), all);
+			assert.deepEqual(names("practice", "practice"), all);
+			for (const [kind, shape] of [["owner:lesson", "teaching"], ["owner:drill", "practice"]] as const) {
+				assert.deepEqual(names(kind, shape), ["Cite", "Ask", "owner-default", "owner-off", "owner-everywhere", "guest-everywhere"]);
 			}
+			// The kind's plugin is off or gone: opted-in actions still work on the saved transcript.
+			assert.deepEqual(names("missing:lesson", "teaching"), ["Cite", "Ask", "owner-everywhere", "guest-everywhere"]);
+			// A malformed saved kind has no known owner, so it isn't treated as native.
+			assert.deepEqual(entriesFor("missing:retired_drill", "teaching"), f.core);
+			for (const kind of ["owner:chat", "guest:chat", "missing:chat"] as const) assert.deepEqual(entriesFor(kind, "free"), f.core);
+
 			assert.deepEqual(kinds, []);
-			for (const kind of [undefined, "teach", "practice"] as const) {
-				const entries = entriesFor(kind);
-				assert.deepEqual(entries.map(entry => entry.name), ["Cite", "Ask", "read"]);
-				assert.ok(entries[2]!.availability(f.capture));
+			for (const [kind, shape] of [["practice", "practice"], ["owner:lesson", "teaching"], ["owner:drill", "practice"]] as const) {
+				assert.ok(entriesFor(kind, shape)[2]!.availability(f.capture));
 			}
-			assert.deepEqual(kinds, ["teaching", "teaching", "practice"]);
+			assert.deepEqual(kinds, ["practice", "teaching", "practice"]);
+			assert.equal(entriesFor("owner:drill", "practice").at(-1)!.invoke(f.capture), true);
 		} finally { await f.close(); }
 	});
 
@@ -156,6 +169,7 @@ describe("shared selection action registration", () => {
 		try {
 			for (const definition of [null, action("bad/id"), action("blank", { name: " " }), action("bad", { icon: 2 as unknown as string }),
 				action("bad", { visible: true as unknown as PluginSelectionAction["visible"] }), action("bad", { ariaLabel: " " }),
+				action("bad", { otherPluginSessions: "yes" as unknown as boolean }), action("bad", { otherPluginSessions: null as unknown as boolean }),
 				action("bad", { disabledLabel: "no" as unknown as PluginSelectionAction["disabledLabel"] }), action("bad", { run: undefined as unknown as PluginSelectionAction["run"] })]) {
 				assert.throws(() => ctx.registerSelectionAction(definition as PluginSelectionAction), /Plugin selection action/);
 			}
