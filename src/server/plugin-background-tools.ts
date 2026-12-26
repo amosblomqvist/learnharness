@@ -186,6 +186,8 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 				settleWithoutSource(job, status, deps);
 				return false;
 			};
+			let usage: JobRecord["usage"];
+			try { usage = storageData(workers.get(task.id).usage); } catch { /* Best-effort final usage snapshot. */ }
 			try {
 				status = rawOutcome.status === "succeeded" ? "done" : "error";
 				if (!canSettle()) return;
@@ -194,11 +196,16 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 				// Learner abort already owns its separate durable notice. Keep the
 				// real task outcome without replacing that notice or invoking authors.
 				const ended = jobStore.getJob(job.id)?.status !== "running";
-				const patch = ended ? { result } : { result, status,
-					error: outcome.status === "succeeded" ? undefined : outcome.error.message,
-					activity: outcome.status === "succeeded" ? "finished" : "failed",
-					delivery: { kind: "result" as const, status: "pending" as const },
-				};
+				const patch = ended
+					? { result, ...(usage !== undefined ? { usage } : {}) }
+					: {
+						result,
+						...(usage !== undefined ? { usage } : {}),
+						status,
+						error: outcome.status === "succeeded" ? undefined : outcome.error.message,
+						activity: outcome.status === "succeeded" ? "finished" : "failed",
+						delivery: { kind: "result" as const, status: "pending" as const },
+					};
 				// Commit the plain generic outcome before asynchronous formatting.
 				if (!canSettle()) return;
 				jobStore.updateJob(job.id, patch);
@@ -242,12 +249,10 @@ export function createPluginBackgroundTool<T extends TSchema>(deps: PluginBackgr
 					const patch = { ...progress, usage: progress.usage };
 					if (sourceCurrent()) jobStore.updateJob(job.id, patch);
 				}
-				const outcome = taskOutcome(record);
-				if (outcome) void finish(outcome);
 			};
 			unsubscribe = workers.subscribe(task.id, update);
 			// Subscription is ephemeral progress only. The canonical waiter also
-			// settles on disposal, when progress listeners may already be cleared.
+			// settles on disposal and holds until native ACP usage settles.
 			void workers.wait(task.id).then(finish, async (error: unknown) => {
 				if (terminal) return;
 				terminal = true;

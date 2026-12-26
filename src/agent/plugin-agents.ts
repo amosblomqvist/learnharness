@@ -462,7 +462,17 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 			return () => {
 				if (definitions.get(d.id) !== d) return;
 				definitions.delete(d.id);
-				for (const s of sessions.values()) if (s.record.definitionId === d.id) { cancel(s); retireNative(s); if (s.record.antigravityResume && !currentRecordError(s)) clearResume(s); if (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s)) notify(s); }
+				let failure: unknown;
+				for (const s of sessions.values()) {
+					if (s.record.definitionId !== d.id) continue;
+					try { cancel(s); } catch (error) { failure ??= error; }
+					retireNative(s);
+					try {
+						if (s.record.antigravityResume && !currentRecordError(s)) clearResume(s);
+					} catch (error) { failure ??= error; }
+					notify(s);
+				}
+				if (failure) throw failure;
 			};
 		},
 		create(definitionId) {
