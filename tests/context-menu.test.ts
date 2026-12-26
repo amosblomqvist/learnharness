@@ -91,6 +91,7 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 		app, BrowserWindow: FakeWindow,
 		Menu: { buildFromTemplate: (template: Item[]) => ({ popup: () => popups.push(template) }), setApplicationMenu() {} },
 		ipcMain: { on() {}, handle() {} },
+		screen: { getAllDisplays: () => [] },
 		session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 		shell: { openExternal: async () => {} },
 	};

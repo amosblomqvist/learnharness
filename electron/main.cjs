@@ -26,6 +26,7 @@
 
 const { app, BrowserWindow, Menu, ipcMain, nativeTheme, session, shell, dialog, screen } = require("electron");
 const { expandAppWindow } = require("./window-expansion.cjs");
+const { initialWindowSize } = require("./window-size.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
 const { attachContextMenu } = require("./context-menu.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
@@ -337,8 +338,7 @@ function openExternalLink(target) {
  *    http, https and mailto only (openExternalLink). */
 function createWindow(url, beforeLoad) {
 	const win = new BrowserWindow({
-		width: 1440,
-		height: 900,
+		...initialWindowSize(screen.getAllDisplays()),
 		title: PRODUCT_NAME,
 		// Merged chrome (owner, 2026-09-17): the system title bar is gone;
 		// the app's own 60px header bands ARE the title bar. The traffic
