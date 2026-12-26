@@ -74,7 +74,7 @@ function seed(data) {
 	chat("chat_kind_between", "kbd-kinds:drill", between, practice);
 	chat("chat_kind_free", "kbd-kinds:talk", [assistant("a", [{ type: "text", text: lesson }], "stop")], { shape: "free" });
 	chat("chat_gone_question", "kbd-gone:lesson", question, teaching);
-	chat("chat_gone_problem", "kbd-gone:drill", problem, practice);
+	chat("chat_gone_problem", "kbd-gone:drill", [assistant("l", [{ type: "text", text: lesson }], "stop"), ...problem], practice);
 
 	const kinds = path.join(data, "plugins/kbd-kinds/dist");
 	fs.mkdirSync(kinds, { recursive: true });
@@ -204,7 +204,8 @@ try {
 	};
 	const click = async selector => { await page.waitForSelector(selector, { visible: true }); await page.click(selector); await delay(350); };
 	const clickText = async (tag, text) => {
-		const handle = await page.waitForFunction((tag, text) => [...document.querySelectorAll(tag)].find(node => node.textContent.trim() === text), {}, tag, text);
+		const handle = await page.waitForFunction((tag, text) => [...document.querySelectorAll(tag)].find(node => node.textContent.trim() === text), {}, tag, text)
+			.catch(cause => { throw new Error(`no <${tag}> reading "${text}"`, { cause }); });
 		await handle.asElement().click(); await delay(350);
 	};
 	const clickTranscript = () => clickText("p", "Paragraph 40 of a synthetic explanation.");
