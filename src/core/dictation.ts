@@ -1,6 +1,7 @@
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "hex", label: "Hex (local app)" },
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
@@ -14,6 +15,7 @@ export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
 export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
 	return GROQ_DICTATION_MODELS.some(model => model === value);
 }
+export const DEFAULT_HEX_DICTATION_MODEL = "parakeet_unified_en";
 export const DICTATION_SAMPLE_RATE = 16000;
 /** Batch engines buffer at most ten minutes of mono s16le audio. */
 export const DICTATION_MAX_PCM_BYTES = 10 * 60 * DICTATION_SAMPLE_RATE * 2;

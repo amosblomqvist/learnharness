@@ -6,6 +6,8 @@ import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
+import { BodyLimitError, readBytes } from "./bounded-read.ts";
+import { HexSttError, transcribeHex } from "./hex-stt.ts";
 import { keyValue } from "./keys.ts";
 import { transcribeParakeet } from "./local-stt/http.ts";
 
@@ -22,11 +24,12 @@ function recordingConfig(request: Request): Config | undefined {
 	if (!header || header.length > HEADER_LIMIT) return;
 	try {
 		const raw = JSON.parse(decodeURIComponent(header)) as Record<string, unknown>;
-		const { engine, language, customBaseUrl, customModel, groqModel } = raw;
+		const { engine, language, customBaseUrl, customModel, groqModel, hexModel } = raw;
 		if (!isDictationEngineId(engine) || !isDictationLanguage(language) || !isGroqDictationModel(groqModel)) return;
 		if (typeof customBaseUrl !== "string" || customBaseUrl.length > 2048 || normalizeBaseUrl(customBaseUrl) !== customBaseUrl) return;
 		if (typeof customModel !== "string" || customModel.length > 256 || customModel.trim() !== customModel) return;
-		return { engine, language, customBaseUrl, customModel, groqModel };
+		if (engine === "hex" && (typeof hexModel !== "string" || hexModel.length > 256 || hexModel.trim() !== hexModel)) return;
+		return { engine, language, customBaseUrl, customModel, groqModel, hexModel: typeof hexModel === "string" ? hexModel : "" };
 	} catch { return; }
 }
 
@@ -35,43 +38,8 @@ function stillCurrent(config: Config): boolean {
 	return config.engine === current.engine
 		&& (config.engine === "parakeet" || config.language === current.language)
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
-		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
-}
-
-class BodyLimitError extends Error {}
-
-/** Count stream bytes, not just the optional announced size. Cancellation
- * wakes even a pending reader; never wait on cancellation of a remote stream. */
-async function readBytes(message: Request | Response, limit: number, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
-	signal.throwIfAborted();
-	if (Number(message.headers.get("content-length")) > limit) {
-		void message.body?.cancel().catch(() => undefined);
-		throw new BodyLimitError();
-	}
-	if (!message.body) return new Uint8Array();
-	const reader = message.body.getReader();
-	const cancel = () => { void reader.cancel().catch(() => undefined); };
-	signal.addEventListener("abort", cancel, { once: true });
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			signal.throwIfAborted();
-			if (done) break;
-			total += value.byteLength;
-			if (total > limit) throw new BodyLimitError();
-			chunks.push(value);
-		}
-	} finally {
-		signal.removeEventListener("abort", cancel);
-		cancel();
-		reader.releaseLock();
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-	return bytes;
+		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel))
+		&& (config.engine !== "hex" || config.hexModel === current.hexModel);
 }
 
 /** OpenAI documents distinct quota, spend, and rate-limit failures under
@@ -129,7 +97,7 @@ function wav(pcm: Uint8Array<ArrayBuffer>): Blob {
 
 /** POST handler shared by the dynamic batch routes. Dependency injection is
  * limited to the transport and on-device inference for offline tests. */
-export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
+export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet, hex: transcribeHex }): Promise<Response> {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
@@ -138,6 +106,7 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
 	if (!stillCurrent(config)) return stale();
 	if (engine === "custom" && (!config.customBaseUrl || !config.customModel)) return failure("Configure the custom transcription server and model in Settings first.", 503);
+	if (engine === "hex" && !config.hexModel) return failure("Choose a Hex model in Settings first.", 503);
 
 	let pcm: Uint8Array<ArrayBuffer>;
 	try {
@@ -154,8 +123,14 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
+		const languageHint = batchDictationLanguageHint(config.language);
 		if (engine === "parakeet") {
 			const text = await deps.local(pcm, signal);
+			signal.throwIfAborted();
+			return response({ text });
+		}
+		if (engine === "hex") {
+			const text = await deps.hex(wav(pcm), config.hexModel, languageHint, signal);
 			signal.throwIfAborted();
 			return response({ text });
 		}
@@ -169,7 +144,6 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		form.append("file", wav(pcm), "dictation.wav");
 		form.append("model", engine === "openai" ? "gpt-transcribe" : engine === "groq" ? config.groqModel : config.customModel);
 		form.append("response_format", "json");
-		const languageHint = batchDictationLanguageHint(config.language);
 		if (languageHint) form.append("language", languageHint);
 		const upstream = await deps.fetchFn(endpoint, {
 			method: "POST", redirect: "error", cache: "no-store", signal,
@@ -186,9 +160,10 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
 		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
 		return response({ text: result.text });
-	} catch {
+	} catch (error) {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);
+		if (error instanceof HexSttError) return failure(error.message, error.status);
 		return failure("Transcription could not be completed. Check your dictation provider settings and try again.", 502);
 	}
 }

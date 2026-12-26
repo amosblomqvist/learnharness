@@ -46,7 +46,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { notifySettingsSaved } from "@/components/settings-signal";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { useDictationLanguage } from "@/components/dictation-preference";
-import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
+import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, HexDictationSettings, ParakeetDictationSettings } from "./dictation-settings";
 
 /** One pi-ai provider with plain API-key auth (the Platform seam —
  *  derived from pi-ai's own env-key table; no drift possible). */
@@ -657,11 +657,13 @@ export function KeysSection({
 					onToggle={() => toggleDictationEditor(CUSTOM_DICTATION_ROW)} onFold={() => foldDictationEditor(CUSTOM_DICTATION_ROW)} />
 				{engine === "parakeet" ? <ParakeetDictationSettings /> : engine != null && <>
 					{engine === "groq" && <GroqDictationModelSetting />}
+					{engine === "hex" && <HexDictationSettings />}
 					<DictationLanguageSetting />
 					{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
 						Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
 					</p>}
 					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
+					{engine === "hex" && <p className="text-[11px] text-muted-foreground/70">Audio is sent to Hex on the machine running LearnHarness.</p>}
 				</>}
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">
