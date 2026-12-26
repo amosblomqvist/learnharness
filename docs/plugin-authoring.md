@@ -677,13 +677,28 @@ plugin default. Overrides are saved with the app's own shortcuts under
 survive disable/re-enable or temporary absence. Reset all also removes these overrides.
 Only enabled/active registrations participate in dispatch/conflicts.
 
-Core effective bindings always take precedence. Scope-overlapping competing plugin
+A `views` action may use a key that an app action uses. It replaces the app action
+while focus is inside that view, or on nothing while the view covers the page, and
+Settings says which action it takes priority over. App- and session-scoped plugin
+actions never override an app binding. Scope-overlapping competing plugin
 defaults remain inactive with no load-order winner. Explicit plugin assignments beat
 plugin defaults; Settings refuses core collisions and collisions with other explicit
 plugin assignments without changing saved bindings. Conflicts use declared scope overlap,
 not transient disabled/busy/focus state. Nonoverlapping scopes may share a chord. If
 saved assignments conflict after scope changes or manual storage edits, affected
 bindings fail closed and Settings explains the conflict. Clickable actions still work.
+
+### Keys your view handles
+
+**Call `preventDefault()` on every key your view handles itself**, including Enter,
+Space and digits. A key you leave unhandled stays available to the host: Enter can
+submit the learner's open question or send their message, digits can pick an answer
+row, and a shortcut can run. This applies in the side panel and floating windows too.
+
+Enter presses a focused button, link or control with an interactive `role` only when
+the keyboard put focus on it. Clicking it does not make Enter press it again. If a key
+press inside your view moves focus between your own controls, the new control counts
+as keyboard-focused.
 
 ### Custom top-bar controls
 
