@@ -20,41 +20,42 @@ const MODIFIERS = new Set(["Control", "Meta", "Alt", "AltGraph", "Shift"]);
 /** Runs one repeat. False once the press no longer goes where it first went. */
 export type HeldRepeat = (event: KeyboardEvent) => boolean;
 
-let held: string | null = null;
-let repeats = false;
-let run: HeldRepeat | null = null;
+type Claim = { keepOnInterrupt: boolean; run: HeldRepeat | null };
+const held = new Map<string, Claim>();
 
 export function claimHeldKey(event: KeyboardEvent, onRepeat?: HeldRepeat): void {
-	held = physicalKey(event);
-	repeats = !!onRepeat;
-	run = onRepeat ?? null;
+	const key = physicalKey(event);
+	if (key) held.set(key, { keepOnInterrupt: !!onRepeat, run: onRepeat ?? null });
 }
 
 export function trackHeldKeys(win: Window): () => void {
-	const release = () => { held = null; run = null; };
-	// A released modifier or a lost window ends the claim. A repeating one only
-	// stops running: the key is still down, and its repeats could now mean
-	// something else.
+	// Another press, a released modifier or a lost window ends ordinary
+	// claims. An opted-in repeat stops running but is still swallowed until
+	// its own release, even if the next shortcut claims a different key.
 	const interrupt = () => {
-		if (repeats) run = null;
-		else release();
+		for (const [key, claim] of held) {
+			if (claim.keepOnInterrupt) claim.run = null;
+			else held.delete(key);
+		}
 	};
 	const onPress = (event: KeyboardEvent) => {
+		const key = physicalKey(event);
 		if (!event.repeat) {
-			if (MODIFIERS.has(event.key)) interrupt();
-			else release();
+			// A fresh keydown also ends an old press whose keyup was lost.
+			held.delete(key);
+			interrupt();
+			return;
 		}
 		// Repeats that an IME is composing stay with the focused editor.
-		else if (held !== null && !composingQuestionKey(event) && event.key !== "Process" && held === physicalKey(event)) {
-			if (run && !run(event)) run = null;
-			event.preventDefault();
-			event.stopImmediatePropagation();
-		}
+		const claim = held.get(key);
+		if (!claim || composingQuestionKey(event) || event.key === "Process") return;
+		if (claim.run && !claim.run(event)) claim.run = null;
+		event.preventDefault();
+		event.stopImmediatePropagation();
 	};
 	const onRelease = (event: KeyboardEvent) => {
-		if (held === null) return;
-		if (held === physicalKey(event)) release();
-		else if (MODIFIERS.has(event.key)) interrupt();
+		held.delete(physicalKey(event));
+		if (MODIFIERS.has(event.key)) interrupt();
 	};
 	// Capture keeps claimed repeats from the new focus target and layer keys.
 	win.addEventListener("keydown", onPress, true);
@@ -64,5 +65,6 @@ export function trackHeldKeys(win: Window): () => void {
 		win.removeEventListener("keydown", onPress, true);
 		win.removeEventListener("keyup", onRelease, true);
 		win.removeEventListener("blur", interrupt);
+		held.clear();
 	};
 }
