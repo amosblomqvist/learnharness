@@ -297,12 +297,6 @@ body {
 	outline-offset: -2px;
 }
 .lh-composer-dictation > button { padding-inline: 0.75rem; }
-/* Error copy remains in the accessible name and hint; the red mic and
-   short label cannot grow the lane. */
-.lh-composer-dictation [data-dictation-error] > svg { color: var(--color-destructive); }
-.lh-composer-dictation .lh-dictate-error { display: none; }
-.lh-composer-dictation .lh-dictate-retry { display: inline; }
-
 .lh-composer-stats { flex: none; }
 .lh-composer-summary { display: block; }
 .lh-composer-stats-full {

@@ -213,7 +213,7 @@ export function DraftShell({
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
-							<div className={DOCK}>
+							<div data-dictation-dock="" className={DOCK}>
 								<ComposerActions
 									picker={(picks.length > 0 || graphPicks) && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />

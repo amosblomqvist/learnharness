@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, focusKeepsKey, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
 import { rmsToMeter, type Dictation, type DictationPhase } from "./dictation";
+import { useSettingsDialog } from "./settings/settings-dialog";
 import { CitationActionsContext } from "./citation-chip";
 import { MessageResponse } from "./ai-elements/message";
 import { BrailleSpinner } from "./braille-spinner";
@@ -37,7 +38,7 @@ export function sideThreadPlaceholder(state: SideThreadState): string {
 	return state.pendingPassage ? "Ask about this passage…" : state.messages.length ? "Ask a follow-up…" : "Ask a side question…";
 }
 export interface SideThreadHandlers {
-	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; levelRef?: { current: number }; toggle: () => void; finish: () => Promise<void>; controlRef?: Dictation["controlRef"] };
+	dictation?: { phase: DictationPhase; active: boolean; blocked: boolean; error: string | null; setupRow?: string | null; levelRef?: { current: number }; toggle: () => void; clearError?: () => void; finish: () => Promise<void>; controlRef?: Dictation["controlRef"] };
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
@@ -79,6 +80,8 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const panelChrome = useRightPanelChrome();
+	const { open: openSettings } = useSettingsDialog();
+	const dictationSetup = dictation?.setupRow;
 	const [question, setQuestion] = useState(draft || state.failedQuestion || "");
 	const draftRef = useRef(question);
 	const draftWriter = useRef(onDraftChange); draftWriter.current = onDraftChange;
@@ -153,7 +156,14 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					Go to current step <ArrowRight aria-hidden="true" className="size-3.5" />
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
-				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
+				{dictation?.error && <div role="alert" className="flex flex-wrap items-baseline gap-x-2 font-ui text-xs text-destructive">
+					<p className="min-w-0 [overflow-wrap:anywhere]">{dictation.error}</p>
+					{dictationSetup && <button type="button" data-testid="side-dictation-setup"
+						onClick={() => { dictation.clearError?.(); openSettings("keys", dictationSetup); }}
+						className="shrink-0 font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
+						Set up dictation
+					</button>}
+				</div>}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">

@@ -316,8 +316,10 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			await page.evaluate(() => { window.denyFixtureMic = true; });
 			await page.click(mic);
 			await page.waitForSelector(`${mic}[aria-label="Dictation failed: Microphone permission denied"]`);
-			await page.hover(mic);
-			await page.waitForFunction(() => [...document.querySelectorAll('[role="tooltip"]')].some(node => node.textContent === "Microphone permission denied"));
+			const notice = '[data-testid="dictation-error-notice"]';
+			await page.waitForSelector(notice, { visible: true });
+			assert.ok(await page.$eval(notice, node => node.textContent.includes("Microphone permission denied")));
+			assert.equal(await page.$eval(mic, node => node.hasAttribute("data-slot")), false);
 			await page.evaluate(() => { window.denyFixtureMic = false; });
 			await recording(page, `${theme}/error recovery`);
 

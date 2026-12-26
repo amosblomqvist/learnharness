@@ -46,6 +46,9 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
+		innerWidth: 1280, innerHeight: 800,
+		requestAnimationFrame: (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 16),
+		cancelAnimationFrame: (frame: ReturnType<typeof setTimeout>) => clearTimeout(frame),
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } }, WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		fetch: async (url: string) => { if (url === "/api/stt/token") return Response.json({ token: "fake" }); assert.equal(url, "/api/settings"); return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" }); },
 	})) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -690,7 +693,7 @@ test("failed speech aborts question reveal, retains reading and allows an explic
 	await act(async () => { reveal().click(); }); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.reveal, true); assert.equal(f.draft.readingThinking, "existing reading");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	await act(async () => { reveal().click(); }); assert.equal(f.state.reveal, false);
 });
 
@@ -701,7 +704,7 @@ test("failed speech aborts plugin answer submission and releases its latch", asy
 	await f.commandSubmit(); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.sent.length, 0); assert.equal(f.draft.thinking, "existing thinking");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), false);
 	await f.commandSubmit(); assert.equal(f.state.sent.length, 1);
 });
@@ -714,6 +717,6 @@ test("failed speech aborts unavailable plugin dismissal and releases its latch",
 	await act(async () => { dismiss().click(); }); assert.equal(f.dictation.phase, "stopping");
 	await act(async () => { f.socket.end(1006); });
 	assert.equal(f.state.dismissed, 0); assert.equal(f.draft.thinking, "existing thinking");
-	assert.match(document.body.textContent ?? "", /Deepgram connection lost/);
+	assert.match(document.querySelector('[data-testid="dictation-error-notice"]')?.textContent ?? "", /connection lost/);
 	await act(async () => { dismiss().click(); }); assert.equal(f.state.dismissed, 1);
 });
