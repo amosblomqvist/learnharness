@@ -356,4 +356,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **228 public types**, **68 supporting declarations**, **1298 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **228 public types**, **68 supporting declarations**, **1299 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

@@ -728,7 +728,7 @@ function QuestionDockForm({
 				const idx = Number(e.key) - 1;
 				if (idx >= rowCount) return;
 				// A focused plugin view's own action goes before the question.
-				if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) { claimHeldKey(e); return; }
+				if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) return;
 				e.preventDefault();
 				// A held digit auto-repeats keydowns; each one would toggle the row again.
 				if (e.repeat) return;

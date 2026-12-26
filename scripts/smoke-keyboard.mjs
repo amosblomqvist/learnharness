@@ -1,8 +1,9 @@
 /** Keyless browser proof that Enter runs the page's main action, and that the
- * panel focus and scroll shortcuts work, that the answer keys work from the
- * real Drawing Pad, and that all of it holds in plugin session types, so run `npm run plugins:build-core` first. Real Chrome is needed: it turns
- * :focus-visible on during the Enter keydown, and has real focus, layout and
- * scrolling, which linkedom cannot show. No model calls, real profile or external browser traffic.
+ * panel focus, scroll and held plugin shortcuts work, that the answer keys work
+ * from the real Drawing Pad, and that all of it holds in plugin session types, so
+ * run `npm run plugins:build-core` first. Real Chrome is needed: it turns
+ * :focus-visible on during the Enter keydown, and has real focus, layout,
+ * scrolling and key repeat, which linkedom cannot show. No model calls, real profile or external browser traffic.
  * Typed text only sends with a model connected, so a keyless custom provider on
  * loopback stands in for one.
  * CHROME_PATH must name a Chrome for Testing or Chromium binary.
@@ -116,6 +117,9 @@ function seed(data) {
     root.append(button, window.__shadow.list, tool('padTool')); host.append(body, inner);
   } });
   window.__openProofPad = () => pad.open();
+  window.__held = [];
+  for (const [id, defaultBinding, repeat] of [['zoom-out', '-', true], ['zoom-in', 'mod+=', true], ['draw', 'd', false]])
+    ctx.registerAction({ id, name: id, shortcut: { scope: { views: ['pad'] }, defaultBinding, repeat }, run() { window.__held.push(id); } });
   const other = ctx.registerPageWindow({ id: 'other', title: 'Other', dockable: true, mount(host) { const body = document.createElement('div'); body.textContent = 'Other'; host.append(body); } });
   window.__openProofOther = () => other.open();
   const listed = ctx.registerPageWindow({ id: 'listed', title: 'Listed', presentation: 'surface', background: 'opaque', mount(host) {
@@ -532,6 +536,24 @@ try {
 			await open("/chat/new", composer);
 			await click(composer); await page.keyboard.type("hello"); await clickText("h3", "New session"); await press("Enter");
 			sentOnce("/api/chats");
+		}],
+		["a held plugin shortcut repeats only where it asked to, and nowhere else", async () => {
+			await open("/chat/chat_idle", composer);
+			await openPad(); await click("[data-proof-pad]");
+			const ran = () => page.evaluate(() => window.__held.splice(0));
+			/** Downs after the first are the keyboard's own repeats. */
+			const hold = async (key, times = 3) => { for (let i = 0; i < times; i++) { await page.keyboard.down(key); await delay(150); } };
+			await hold("-"); await page.keyboard.up("-");
+			assert.deepEqual(await ran(), ["zoom-out", "zoom-out", "zoom-out"]);
+			await hold("d"); await page.keyboard.up("d");
+			assert.deepEqual(await ran(), ["draw"]);
+			await page.keyboard.down("Control"); await hold("=");
+			assert.deepEqual(await ran(), ["zoom-in", "zoom-in", "zoom-in"]);
+			await page.keyboard.up("Control"); await hold("="); await page.keyboard.up("=");
+			assert.deepEqual(await ran(), []);
+			await hold("-", 1); await page.focus(composer); await hold("-", 2); await page.keyboard.up("-");
+			assert.deepEqual(await ran(), ["zoom-out"]);
+			assert.equal(await page.$eval(composer, node => (node.value ?? node.textContent).trim()), "", "the held key types nothing");
 		}],
 		["typed text goes before the next problem", async () => {
 			await open("/chat/chat_between", composer);
