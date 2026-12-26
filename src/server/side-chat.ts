@@ -191,7 +191,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		const thread = projectThreads(record).find((entry) => entry.id === threadId);
-		return thread ? responseFor(chatId, thread, runs.get(runKey(chatId, threadId))) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
+		const run = runs.get(runKey(chatId, threadId));
+		const activeRun = run && !run.persisted ? run : undefined;
+		return thread ? responseFor(chatId, thread, activeRun) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
@@ -237,7 +239,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const key = runKey(chatId, target.id);
 		const active = runs.get(key);
 		if (input.requestId && (active?.operationId === input.requestId || target.messages.some((message) => message.id === input.requestId || message.requestId === input.requestId))) {
-			return responseFor(chatId, publicTarget, active);
+			const activeRun = active && !active.persisted ? active : undefined;
+			return responseFor(chatId, publicTarget, activeRun);
 		}
 		if (active) return Response.json({ error: "This side conversation is still being answered" }, { status: 409 });
 

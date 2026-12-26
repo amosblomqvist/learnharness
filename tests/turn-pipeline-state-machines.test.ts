@@ -588,7 +588,7 @@ rl.on('line', line => {
 		});
 
 		try {
-			const askRes = await svc.ask(chat.id, { anchor, text: "Why does this hold?", quotes: [] });
+			const askRes = await svc.ask(chat.id, { anchor, text: "Why does this hold?", quotes: [], requestId: "req-turn6" });
 			assert.equal(askRes.status, 200);
 			const streamDone = askRes.text();
 
@@ -611,7 +611,19 @@ rl.on('line', line => {
 			// 3) stop() must return false for an already-persisted retiring run
 			assert.equal(svc.stop(chat.id, threadId), false, "stop() must ignore already-persisted retiring run");
 
-			// 4) retiring lock MUST remain in place so concurrent ask() still gets 409 until close finishes
+			// 4) watch() must treat an already-persisted retiring run as completed (no duplicate text frame, no stall)
+			const watchRes = svc.watch(chat.id, threadId);
+			assert.equal(watchRes.status, 200);
+			const watchEvents = (await watchRes.text()).trim().split("\n").map((line) => JSON.parse(line) as { type: string });
+			assert.deepEqual(watchEvents.map((e) => e.type), ["thread", "done"], "watch() must not emit duplicate text or stall on persisted retiring run");
+
+			// 5) idempotent ask() re-attach with matching requestId must also complete immediately with no duplicate text frame
+			const reattachRes = await svc.ask(chat.id, { threadId, text: "Why does this hold?", quotes: [], requestId: "req-turn6" });
+			assert.equal(reattachRes.status, 200);
+			const reattachEvents = (await reattachRes.text()).trim().split("\n").map((line) => JSON.parse(line) as { type: string });
+			assert.deepEqual(reattachEvents.map((e) => e.type), ["thread", "done"], "idempotent ask() re-attach must not emit duplicate text or stall on persisted retiring run");
+
+			// 6) retiring lock MUST remain in place so concurrent ask() still gets 409 until close finishes
 			const racingAsk = await svc.ask(chat.id, { threadId, text: "Too early!", quotes: [] });
 			assert.equal(racingAsk.status, 409, "retiring lock must reject concurrent ask until closeLiveAcpSession completes");
 
