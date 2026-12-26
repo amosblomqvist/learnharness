@@ -133,3 +133,21 @@ describe("proposition candidate retrieval", () => {
 		assert.equal(JSON.stringify({ nodes, proposed }), before);
 	});
 });
+
+it("keeps vowel signs inside a word when matching an audit candidate or alias", () => {
+	// The same consonants occur in both Hindi words: lentils (दाल) and heart (दिल).
+	const search = createPropositionCandidateSearch([
+		node("lentils", "दाल", "दाल"),
+		node("heart", "Organ", "Anatomy", ["दिल"]),
+	]);
+	const out = propositionCandidateBatch(search, [proposition("p", "दिल")], [{ id: "p" }]);
+	assert.deepEqual(out.matches[0]!.candidateIds, ["heart"]);
+	assert.deepEqual(out.candidates[0]!.matchedAliases, ["दिल"]);
+	assert.deepEqual(search(proposition("other", "दाल")).map(hit => hit.node.id), ["lentils"]);
+});
+
+it("does not match a word fragment after a combining mark or index a mark on its own", () => {
+	const search = createPropositionCandidateSearch([node("x", "किताब", "Book")]);
+	assert.deepEqual(search(proposition("p", "क")), []);
+	assert.deepEqual(search(proposition("p", "ि")), []);
+});
