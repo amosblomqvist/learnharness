@@ -1111,7 +1111,7 @@ for (const { name, kind, shape, readOnly = false, shown } of [
       assert.deepEqual(calls.map(({ button, selection }) => [button, selection.kind, selection.text]), [["owner opted", shape, "Saved"]]);
     }
     if (kind === "owner:drill") {
-      // Updating the plugin can change the shape while the page and toolbar stay open.
+      // The open toolbar follows a re-read shape. This reply is forced: the server keeps a valid saved chat's shape.
       await select();
       await act(async () => { record.sessionKind.shape = "free"; handlers.get("plugins-changed")!("{}"); });
       assert.deepEqual(buttons().map(button => button.textContent), ["Cite", "Ask"]);
