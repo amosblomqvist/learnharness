@@ -1,7 +1,7 @@
 /** Batch processing: host batch → select → extract → match → resolve → save → assess. */
 import { randomUUID } from "node:crypto";
 import type { ModelCatalogResponse, PluginModelSpec, PluginRecordBatch, PluginTaskOutcome, PluginWorkerService } from "learnharness-plugin-api";
-import type { Kind, NewItem, NewObservation, ObservationRow, Store } from "../store/store.ts";
+import type { ChatUse, Kind, NewItem, NewObservation, ObservationRow, Store } from "../store/store.ts";
 import type { QuestionType } from "../store/records.ts";
 import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } from "./candidates.ts";
 import { languageName } from "../sessions/languages.ts";
@@ -121,10 +121,10 @@ export class Pipeline {
   }
 
   /** Remove one chat's traces, in turn with the batches and assessments. */
-  purge(chatId: string, signal: AbortSignal): Promise<void> {
+  purge(chatId: string, signal: AbortSignal, otherUses?: () => readonly ChatUse[]): Promise<void> {
     return this.serial(async () => {
       signal.throwIfAborted();
-      await this.deps.store.purgeChat(chatId);
+      await this.deps.store.purgeChat(chatId, otherUses);
       this.deps.changed();
     });
   }

@@ -135,7 +135,7 @@ function inconsistency(rows: LedgerRows): { ledger: Ledger; why: string } | null
 
 /** Read every file, then finish an interrupted write. A new folder gets format.json with the time `now`, from which
  * answers count toward reliable. A newer, unreadable or inconsistent file is refused before anything is changed.
- * `bytesOnDisk` gives a file's real size where it is known. */
+ * `bytesOnDisk` gives the size of a file's complete rows where it is known. */
 export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined,
   /** A session whose traces are being removed: an unfinished write from it is dropped, not finished. */
   dropChat?: string): Records {
@@ -176,8 +176,10 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
   if (pending && left && finish) {
     const added: Partial<Record<Ledger, object[]>> = { ...left.rows, finalized: [pending.finalized] };
     for (const [ledger, list] of Object.entries(added) as [Ledger, object[]][]) {
+      // The file's real size: its rows may be written longer than this plugin would write them.
+      const bytes = (bytesOnDisk?.(path(ledger)) ?? sizeOf(rows[ledger]).bytes) + sizeOf(list).bytes;
       (rows[ledger] as object[]).push(...list);
-      if (list.some(row => lineBytes(row) > MAX_ROW_BYTES) || rows[ledger].length > LIMITS.rows || sizeOf(rows[ledger]).bytes > LIMITS.bytes)
+      if (list.some(row => lineBytes(row) > MAX_ROW_BYTES) || rows[ledger].length > LIMITS.rows || bytes > LIMITS.bytes)
         throw unreadable(PENDING, `holds a write that does not fit in ${path(ledger)}`);
     }
   }
@@ -199,6 +201,12 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
   const size = Object.fromEntries(LEDGERS.map(ledger => [ledger,
     { rows: rows[ledger].length, bytes: bytesOnDisk?.(path(ledger)) ?? sizeOf(rows[ledger]).bytes }])) as Records["size"];
   return { createdAt, retry: retry as Retry, settings: readSettings(scope).value, size, ...rows };
+}
+
+/** Whether `rows` fit in one .jsonl file. */
+export function fitsLedger(rows: readonly object[]): boolean {
+  const size = sizeOf(rows);
+  return size.rows <= LIMITS.rows && size.bytes <= LIMITS.bytes;
 }
 
 /** A ledger that takes no more: at its row limit, or with less room than a usual row needs. */

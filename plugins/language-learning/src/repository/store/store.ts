@@ -9,7 +9,7 @@ import type { Level } from "../ladder/weights.ts";
 import { applyRatings } from "../ladder/rating.ts";
 import type { Schedule, ScheduleState } from "../ladder/scheduler.ts";
 import { assessmentRow, derive, grown, observationRow, pair, type Alias, type Index, type ItemRow, type PronunciationRow } from "./derive.ts";
-import { RepositoryFull, commit, fullLedger, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
+import { RepositoryFull, commit, fitsLedger, fullLedger, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
 import {
   HINGE_TAP_QUOTE, QUESTION_TYPES, observationError,
   type AssessmentRow, type Ids, type Kind, type ObservationRow, type Pronunciation, type Retry, type WordRecord,
@@ -66,6 +66,23 @@ function highestIds(records: Records): Ids {
 }
 
 type Use = { itemId: number; messageId: string };
+export type ChatUse = Use & { chatId: string };
+
+/** `words` with a use row for each use read from a saved question, where the file has room for them. */
+function withUses(words: WordRecord[], read: readonly ChatUse[]): WordRecord[] {
+  const at = (itemId: number, chatId: string, messageId: string) => pair(pair(itemId, chatId), messageId);
+  const known = new Set(words.flatMap(row => (row.type === "use" ? [at(row.item_id, row.chat_id, row.message_id)] : [])));
+  const saved = new Set(words.flatMap(row => (row.type === "word" ? [row.id] : [])));
+  const op = randomUUID();
+  const all = [...words];
+  for (const { itemId, chatId, messageId } of read) {
+    const key = at(itemId, chatId, messageId);
+    if (known.has(key) || !saved.has(itemId)) continue;
+    known.add(key);
+    all.push({ op, type: "use", item_id: itemId, chat_id: chatId, message_id: messageId });
+  }
+  return fitsLedger(all) ? all : words;
+}
 
 interface StoreOptions {
   /** Dates a new repository; tests pass their own. */
@@ -412,9 +429,12 @@ export class Store {
    *
    * A removal that stops part way can be run again: each file is rewritten before the records it is worked out from,
    * so observations come after what depends on them and words come last but for the receipts. */
-  purgeChat(chatId: string): Promise<number[]> {
+  purgeChat(chatId: string, otherUses: () => readonly ChatUse[] = () => []): Promise<number[]> {
     return this.write(scope => {
       const records = this.records;
+      // Uses read from other sessions' saved questions, which may not be recorded yet. They keep a word by
+      // themselves, whether or not there is room to record them.
+      const read = otherUses().filter(use => use.chatId !== chatId);
       this.removed++;
       // Ids already given out are kept first: removing records must not free them. Only the last such row is needed.
       const ids = { op: randomUUID(), ids: highestIds(records) };
@@ -426,6 +446,7 @@ export class Store {
       /** Another chat that answered or used the word, with the message that did. */
       const supporter = new Map<number, { chat_id: string; message_id: string }>();
       for (const row of records.words) if (row.type === "use" && row.chat_id !== chatId) supporter.set(row.item_id, row);
+      for (const use of read) supporter.set(use.itemId, { chat_id: use.chatId, message_id: use.messageId });
       for (const o of observations) supporter.set(o.item_id, o);
       const removed = new Set<number>();
       const shrunk = new Set(records.words.flatMap(row => (row.type === "meaning" && row.chat_ids.includes(chatId) ? [row.item_id] : [])));
@@ -448,7 +469,7 @@ export class Store {
         review: records.retry.review.filter(itemId => !removed.has(itemId)),
       });
       rewrite(scope, records, "observations", observations);
-      rewrite(scope, records, "words", words);
+      rewrite(scope, records, "words", withUses(words, read));
       rewrite(scope, records, "finalized", records.finalized.filter(row => row.chat_id !== chatId));
       this.fullError = null;
       return [...removed];

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LESSON, PRACTICE, closedChat, flush, harness, teacher, user } from "./backend-harness.ts";
 import { concluded, dismissed, posed } from "./practice-messages.ts";
+import { LIMITS } from "../../src/repository/store/files.ts";
 
 it("asks the host to extract language chats at startup that have been quiet longer than the quiet period", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
@@ -287,6 +288,22 @@ it("a removal keeps a word another session's saved question used, though its tur
   ];
   const h = await harness(t, [{ id: "gone", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "other", updatedAt: "2026-11-18T12:00:00Z", messages, kind: PRACTICE }], { languages: ["es"] });
   await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "gone");
+  await h.recordKinds.get("repository").purge("gone", new AbortController().signal);
+  assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
+});
+
+it("a removal drops the session's stuck write, and keeps a word another session used though there is no room to record the use", async t => {
+  const input = { statement: "?", payload: { form: "write_cued", target: [{ form: "casa" }], modelSolution: "casa" } };
+  const messages = [
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: 1,
+      ...posed({ problemId: "p1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) },
+  ];
+  const h = await harness(t, [{ id: "gone", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "other", updatedAt: "2026-11-18T12:00:00Z", messages, kind: PRACTICE }], { languages: ["es"] });
+  await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "gone");
+  const limit = LIMITS.rows;
+  t.after(() => { LIMITS.rows = limit; });
+  LIMITS.rows = 1; // No room for the use row beside the word.
   await h.recordKinds.get("repository").purge("gone", new AbortController().signal);
   assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
 });

@@ -1052,3 +1052,13 @@ it("refuses to finish a write that no longer fits, and changes nothing", async t
   await assert.rejects(Store.open(storageIn(dir)), /does not fit/);
   assert.deepEqual(files(dir).map(name => read(dir, name)), before);
 });
+
+it("refuses to finish a write when the file as written on disk has no room, and changes nothing", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  await withItem(await Store.open(storageIn(dir)));
+  await assert.rejects((await Store.open(failingAppend(dir, "observations.jsonl"))).saveBatch("c1", "b1", [casa, perro], two), /disk trouble/);
+  const before = files(dir).map(name => read(dir, name));
+  // The rows fit as this plugin writes them; the file holds them longer.
+  await assert.rejects(Store.open(storageIn(dir), { bytesOnDisk: () => LIMITS.bytes }), /does not fit/);
+  assert.deepEqual(files(dir).map(name => read(dir, name)), before);
+});

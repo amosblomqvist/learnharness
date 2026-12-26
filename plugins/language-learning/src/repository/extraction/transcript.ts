@@ -2,6 +2,7 @@
  * the host's rendering is repeated here. */
 import type { ChatRecord, PluginRecordBatch } from "learnharness-plugin-api";
 import { hasContent } from "../words/normalize.ts";
+import { acceptedDismissals } from "./dismissals.ts";
 import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/contract.ts";
 import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
 import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
@@ -573,37 +574,6 @@ function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown
     seen.set(envelope.problemId, [...list, envelope.submission]);
   }
   return earlier;
-}
-
-type Occurrence = { messageId?: unknown; contentIndex?: unknown; toolCallId?: unknown; toolName?: unknown };
-const sameOccurrence = (a: Occurrence | undefined, b: Occurrence) => !!a && a.messageId === b.messageId && a.contentIndex === b.contentIndex
-  && a.toolCallId === b.toolCallId && a.toolName === b.toolName;
-
-/** The host hands a plugin its accepted conclusions but not its accepted dismissals, so a dismissal is checked as the
- * host checks it: it names the posed question by its occurrence, before that question was concluded or dismissed. Its
- * answers are the submissions stamped with that occurrence before it. */
-function acceptedDismissals(context: PluginRecordBatch["context"]): { indexes: Set<number>; attempts: Map<string, Set<string>> } {
-  const indexes = new Set<number>(), attempts = new Map<string, Set<string>>();
-  const posed = new Map<string, { occurrence: Occurrence; attempts: string[] }>();
-  const concluded = new Map((context.practiceConclusions ?? []).map(c => [c.close.resultMessageIndex, c.problem.problemId]));
-  context.messages.forEach((m, i) => {
-    const stamped = m as { lhPracticePose?: { occurrence: Occurrence; snapshot?: { problemId?: unknown } }; lhPracticeAttempt?: Occurrence };
-    const details = (m.role === "custom" ? m.details : null) as { problemId?: unknown; occurrence?: Occurrence } | null;
-    const closed = concluded.get(i);
-    if (closed !== undefined) posed.delete(closed);
-    if (m.role === "toolResult" && !m.isError && typeof stamped.lhPracticePose?.snapshot?.problemId === "string")
-      posed.set(stamped.lhPracticePose.snapshot.problemId, { occurrence: stamped.lhPracticePose.occurrence, attempts: [] });
-    if (m.role !== "custom" || typeof details?.problemId !== "string") return;
-    const open = posed.get(details.problemId);
-    if (!open) return;
-    if (m.customType === "plugin-problem-submission" && sameOccurrence(stamped.lhPracticeAttempt, open.occurrence)) open.attempts.push(m.id);
-    else if (m.customType === "selected-practice-dismissed" && sameOccurrence(details.occurrence, open.occurrence)) {
-      indexes.add(i);
-      attempts.set(details.problemId, new Set(open.attempts));
-      posed.delete(details.problemId);
-    }
-  });
-  return { indexes, attempts };
 }
 
 /** A batch's saved chat with only the ends of questions the host accepted. The host names the accepted conclusions of

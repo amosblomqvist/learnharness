@@ -263,19 +263,25 @@ it("reads the end of a practice question only when the host accepted it", async 
   assert.equal("lhPracticeClose" in named[1]!, true);
 });
 
-it("ends a question on a dismissal only when it names the posed question, and reads only the answers stamped for it", () => {
-  const submission = (id: string, stamp?: object) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
-    details: { problemId: "g1" }, ...(stamp ? { lhPracticeAttempt: stamp } : {}) });
-  const pose = { id: "p1", role: "toolResult", toolCallId: "g1-tool", toolName: "drill", content: [], isError: false, timestamp: 1,
-    ...posed({ problemId: "g1", pluginId: "language-learning", typeId: "drill", input: {} }) };
-  const read = (end: object) => {
-    const messages = [pose, submission("s1", occurrence("g1")), submission("s2"), end] as never;
-    return acceptedTranscript({ messages, context: { messages, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } })
-      .map(m => (m as { customType?: string }).customType ?? m.id);
-  };
-  assert.deepEqual(read(dismissed("k1", "g1")), ["p1", "plugin-problem-submission", "unadmitted-submission", "selected-practice-dismissed"]);
+it("ends a question on a dismissal only when it names the posed question, and reads only the answers the host admits", () => {
+  const contract = { problemId: "g1", pluginId: "language-learning", typeId: "drill", contractVersion: 1 };
+  const submissionSchema = { type: "object", properties: { text: { type: "string", pattern: "\\S" } }, required: ["text"], additionalProperties: false };
+  const submission = (id: string, changed: object = {}, stamp: object = occurrence("g1")) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
+    details: { kind: "plugin-problem-submission", ...contract, submission: { text: "x" }, thinking: "", submittedAt: "2026-11-18T00:00:00Z", ...changed }, lhPracticeAttempt: stamp });
+  const pose = (id: string, problemId: string) => ({ id, role: "toolResult", toolCallId: `${problemId}-tool`, toolName: "drill", content: [], isError: false, timestamp: 1,
+    ...posed({ protocolVersion: 2, ...contract, problemId, input: {}, submissionSchema }) });
+  const read = (...messages: object[]) => acceptedTranscript({ messages: messages as never,
+    context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } })
+    .map(m => (m as { customType?: string }).customType === "plugin-problem-submission" ? `answer ${m.id}` : (m as { customType?: string }).customType ?? m.id);
+  const refused = [submission("s2", {}, occurrence("g2")), submission("s3", { contractVersion: 2 }), submission("s4", { submission: { text: " " } }),
+    submission("s5", { submission: { text: "x", extra: 1 } }), submission("s6", { submittedAt: undefined })];
+  assert.deepEqual(read(pose("p1", "g1"), submission("s1"), ...refused, dismissed("k1", "g1")),
+    ["p1", "answer s1", ...refused.map(() => "unadmitted-submission"), "selected-practice-dismissed"]);
+  // Another occurrence, a second pose while one is open, and an id used twice end nothing.
   const wrong = { ...dismissed("k1", "g1"), details: { problemId: "g1", occurrence: occurrence("g2") } };
-  assert.deepEqual(read(wrong), ["p1", "plugin-problem-submission", "plugin-problem-submission", "unadmitted-dismissal"]);
+  assert.equal(read(pose("p1", "g1"), wrong).at(-1), "unadmitted-dismissal");
+  assert.equal(read(pose("p1", "g1"), pose("p2", "g2"), dismissed("k2", "g2")).at(-1), "unadmitted-dismissal");
+  assert.equal(read(pose("p1", "g1"), dismissed("k1", "g1"), dismissed("k1", "g1")).at(-1), "unadmitted-dismissal");
 });
 
 it("keeps the same batch of two chats apart", async t => {

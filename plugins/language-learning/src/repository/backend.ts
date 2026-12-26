@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
-import { Store, type PronunciationRow } from "./store/store.ts";
+import { Store, type ChatUse, type PronunciationRow } from "./store/store.ts";
 import { languageName } from "./sessions/languages.ts";
 import { Pipeline, declaredIds, errorText, pinnedModel } from "./extraction/pipeline.ts";
 import { PRONUNCIATION_INSTRUCTIONS, checkAnswer, parseAnswer, pronunciationInput } from "./words/pronunciation.ts";
@@ -94,7 +94,7 @@ interface Repository extends QuestionsContext {
 }
 
 export async function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): Promise<() => void> {
-  const bytesOnDisk = (file: string) => fs.statSync(path.join(ctx.dataDirectory, file), { throwIfNoEntry: false })?.size;
+  const bytesOnDisk = (file: string) => completeBytes(path.join(ctx.dataDirectory, file));
   const store = await Store.open(ctx.storage, { signal: ctx.signal, bytesOnDisk });
   options.opened?.(store);
   let disposed = false;
@@ -191,29 +191,49 @@ function registerRecordKind(repo: Repository, pipeline: Pipeline, purged: (chatI
   return repo.ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
     purge: async (chatId, signal) => {
-      await recordEarlierUses(repo, chatId);
-      await pipeline.purge(chatId, signal);
+      await pipeline.purge(chatId, signal, savedUses(repo, chatId));
       purged(chatId);
     } });
 }
 
 /** A crash before a turn settled loses which words its questions used. A removal keeps a word another session used,
- * so the other sessions' saved questions are read again first. */
-async function recordEarlierUses({ ctx, store, kindOf, madeBefore }: Repository, removing: string): Promise<void> {
-  await store.recover();
-  for (const chat of ctx.learning.listSessions()) {
+ * so the other sessions' saved questions are read again. The sessions are read now; their words are looked up when
+ * the returned function runs, inside the removal. */
+function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removing: string): () => ChatUse[] {
+  const asked = ctx.learning.listSessions().flatMap(chat => {
     const kind = chat.id === removing || madeBefore(chat.id) ? null : kindOf(chat.kind);
-    if (!kind) continue;
+    if (!kind) return [];
     try {
       const messages = ctx.learning.getSession(chat.id)?.messages ?? [];
-      const questions = kind.shape === "practice" ? practiceQuestions(messages) : lessonQuestions(messages);
-      const uses = () => questions.flatMap(q => [...declaredIds(store, kind.language, q.declared, chat.id).ids].map(itemId => ({ itemId, messageId: q.messageId })));
-      if (uses().length) await store.saveQuestions(kind.language, [], chat.id, uses);
+      return [{ chatId: chat.id, language: kind.language, questions: kind.shape === "practice" ? practiceQuestions(messages) : lessonQuestions(messages) }];
     } catch (error) {
-      // A full file or an unreadable session does not stop the removal.
-      console.warn(`[${ctx.manifest.id}] could not record the words session ${chat.id} used: ${errorText(error)}`);
+      // An unreadable session does not stop the removal.
+      console.warn(`[${ctx.manifest.id}] could not read which words session ${chat.id} used: ${errorText(error)}`);
+      return [];
     }
+  });
+  return () => asked.flatMap(({ chatId, language, questions }) => questions.flatMap(q =>
+    [...declaredIds(store, language, q.declared, chatId).ids].map(itemId => ({ itemId, chatId, messageId: q.messageId }))));
+}
+
+/** The size of a .jsonl file up to its last complete row. The host drops what follows before it appends. */
+function completeBytes(file: string): number | undefined {
+  let fd: number;
+  try { fd = fs.openSync(file, "r"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
   }
+  try {
+    const chunk = Buffer.alloc(64 * 1024);
+    for (let end = fs.fstatSync(fd).size; end > 0;) {
+      const start = Math.max(0, end - chunk.length);
+      const last = chunk.subarray(0, fs.readSync(fd, chunk, 0, end - start, start)).lastIndexOf(10);
+      if (last >= 0) return start + last + 1;
+      end = start;
+    }
+    return 0;
+  } finally { fs.closeSync(fd); }
 }
 
 /** A crash in the middle of a write can leave a copy of what was being written beside the file. Removing a session's

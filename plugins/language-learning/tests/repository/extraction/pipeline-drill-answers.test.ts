@@ -601,7 +601,7 @@ for (const end of ["concluded", "dismissed"] as const) {
     const open = [
       { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-        ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
+        ...posed({ protocolVersion: 2, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input, submissionSchema: { type: "object" } }) },
       { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000,
         lhPracticeAttempt: occurrence("pp1") },
       teacher("h1", "Not that one. Try once more."),
