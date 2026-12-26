@@ -1170,9 +1170,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					if (typeof created?.sessionId !== "string" || !created.sessionId) throw new Error("agy acp returned no session id");
 					if (chatId && (created.sessionId.length > 1024 || /[\u0000-\u001f\u007f]/.test(created.sessionId))) throw new Error("agy acp returned an invalid session id");
-					// ACP session/resume may omit configOptions/models; fall back to
-					// session/new instead of misreporting an unadvertised model.
-					if (target && !acpModelOption(created)) {
+					// ACP session/resume may omit configOptions/models or return empty
+					// selectors; fall back to session/new instead of misreporting an
+					// unadvertised model.
+					if (target && !acpModelOption(created)?.values.length) {
 						throw new NativeResumeUnavailable("Antigravity did not advertise model options on the restored session");
 					}
 					try {

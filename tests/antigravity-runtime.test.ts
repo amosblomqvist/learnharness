@@ -24,6 +24,7 @@ import { AntigravityModelNotAdvertisedError, selectAntigravityModel } from "../s
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
+import { usageWasAdmitted } from "../src/agent/subscription-request-cycle.ts";
 import { PATHS } from "../config.ts";
 
 // Resumable workdirs outlive individual runs but must not outlive this suite.
@@ -2396,40 +2397,84 @@ test("PROV-2: steer arriving during settlement finishTurn returning end never di
 	}
 });
 
-test("session/resume omitting configOptions/models falls back cleanly to session/new without invalidating the catalog", { timeout: 5000 }, async () => {
-	let catalogInvalidations = 0;
-	const fixture = fakeAgy((message, respond, update) => {
-		if (message.method === "session/resume") respond({});
-		if (message.method === "session/prompt") { update(text("fallback output")); respond({ stopReason: "end_turn" }); }
-	});
-	const chatId = "runtime-resume-omitted-model-options";
-	const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
-	setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
-	try {
-		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
-		await first.prompt("first turn");
-		const saved = transcript(first.state.messages);
-		const reference = commitLiveAcpSession(chatId, saved);
-		assert.ok(reference);
+for (const [label, resumePayload] of [
+	["omitted configOptions/models", {}],
+	["empty configOptions model selector", { configOptions: [{ id: "model", type: "select", options: [] }] }],
+	["empty legacy models.availableModels", { models: { availableModels: [] } }],
+] as const) {
+	test(`session/resume with ${label} falls back cleanly to session/new without invalidating the catalog`, { timeout: 5000 }, async () => {
+		let catalogInvalidations = 0;
+		const fixture = fakeAgy((message, respond, update) => {
+			if (message.method === "session/resume") respond(resumePayload);
+			if (message.method === "session/prompt") { update(text("fallback output")); respond({ stopReason: "end_turn" }); }
+		});
+		const chatId = `runtime-resume-empty-model-options-${label.replace(/[^a-z0-9]+/gi, "-")}`;
+		const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
+		setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
+		try {
+			const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+			await first.prompt("first turn");
+			const saved = transcript(first.state.messages);
+			const reference = commitLiveAcpSession(chatId, saved);
+			assert.ok(reference);
 
-		const second = agent({
-			chatId,
-			runAcp: fixture.run,
-			resume: reference,
-			historyHandoff: { inputStart: saved.length, tutoringReplay: true },
-			invalidateResume() {},
-		}, [...saved, user("second turn")]);
-		await second.continue();
-		const final = second.state.messages.at(-1);
+			const second = agent({
+				chatId,
+				runAcp: fixture.run,
+				resume: reference,
+				historyHandoff: { inputStart: saved.length, tutoringReplay: true },
+				invalidateResume() {},
+			}, [...saved, user("second turn")]);
+			await second.continue();
+			const final = second.state.messages.at(-1);
+			assert.ok(final?.role === "assistant" && final.stopReason === "stop");
+			assert.deepEqual(final.content, [{ type: "text", text: "fallback output" }]);
+			assert.equal(catalogInvalidations, 0, "missing/empty model options on resume must fall back without invalidating the catalog");
+			assert.deepEqual(fixture.observed.map(request => request.method), [
+				"initialize", "session/new", "session/prompt", "session/close",
+				"initialize", "session/resume", "initialize", "session/new", "session/prompt", "session/close",
+			]);
+		} finally {
+			setAntigravityCatalogInvalidator(prevInvalidator);
+			await closeLiveAcpSession(chatId);
+		}
+	});
+}
+
+test("empty drained steer during an admitted prompt preserves admitted usage status", { timeout: 5000 }, async () => {
+	const promptReceived = Promise.withResolvers<void>();
+	const releasePrompt = Promise.withResolvers<void>();
+	const steerDrained = Promise.withResolvers<void>();
+	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		promptReceived.resolve();
+		await releasePrompt.promise;
+		update(text("admitted reply"));
+		respond({ stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } });
+	});
+	const chatId = "runtime-empty-steer-admitted-usage";
+	const wrapped = agent({ chatId, runAcp: fixture.run });
+	wrapped.subscribe(event => {
+		if (event.type === "message_end" && event.message.role === "user" && event.message.content === "   ") {
+			steerDrained.resolve();
+		}
+	});
+	try {
+		const running = wrapped.prompt("initial input");
+		await promptReceived.promise;
+		// Whitespace-only steer produces no ACP prompt blocks (promptBlocks === undefined).
+		wrapped.steer(user("   "));
+		await steerDrained.promise;
+		releasePrompt.resolve();
+		await running;
+
+		assert.equal(prompts(fixture).length, 1, "empty steer must not dispatch a second ACP prompt");
+		const final = wrapped.state.messages.at(-1);
 		assert.ok(final?.role === "assistant" && final.stopReason === "stop");
-		assert.deepEqual(final.content, [{ type: "text", text: "fallback output" }]);
-		assert.equal(catalogInvalidations, 0, "missing model options on resume must fall back without invalidating the catalog");
-		assert.deepEqual(fixture.observed.map(request => request.method), [
-			"initialize", "session/new", "session/prompt", "session/close",
-			"initialize", "session/resume", "initialize", "session/new", "session/prompt", "session/close",
-		]);
+		assert.deepEqual(final.content, [{ type: "text", text: "admitted reply" }]);
+		assert.equal(usageWasAdmitted(final.usage), true, "empty drained steer must not clear promptAdmitted on the active turn");
 	} finally {
-		setAntigravityCatalogInvalidator(prevInvalidator);
+		releasePrompt.resolve();
 		await closeLiveAcpSession(chatId);
 	}
 });
