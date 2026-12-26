@@ -10,7 +10,7 @@ const { fixture, flush, deferred, createDocument } = require('./ui-fixture.cjs')
 const editorStub = `export function mountEditor(container, ui, text, signal, onEdit, label) {
   const input = document.createElement('textarea'); input.value = text; input.setAttribute('aria-label', label);
   input.addEventListener('input', () => { if (!signal.aborted) onEdit(input.value); }); container.append(input);
-  return { focus() { input.focus(); }, update(next) { input.value = next; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
+  return { focus() { input.dataset.focused = 'true'; }, update(next) { input.value = next; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
 }`;
 const stubEditor = { name: 'stub-editor', setup(build) {
   build.onResolve({ filter: /session-notes\/src\/editor\.ts$/ }, () => ({ path: 'editor', namespace: 'stub' }));
@@ -783,6 +783,9 @@ test('review Edit saves through the ticket, keeps failed drafts, and stays on th
     assert.deepEqual([question.value, answer.value], ['Question **one**?', 'SECRET ANSWER']);
     const card = dialog.querySelector('.fc-review-card');
     assert.ok(card.contains(question) && card.querySelector('.fc-answer').contains(answer) && !card.querySelector('.fc-answer').contains(question), 'editing uses the review card layout');
+    assert.ok(card.closest('.fc-cue-dialog'), 'the dialog is widened to the review width');
+    dialog.querySelectorAll('.fc-label')[1].click();
+    assert.deepEqual([question.dataset.focused, answer.dataset.focused], [undefined, 'true'], 'a label focuses its own editor');
     change(question, 'Clear question'); change(answer, 'Clear answer');
     h.overrides['edit-review'] = async () => { throw new Error('Load the next card.'); };
     click(h, 'Save', dialog); await flush();

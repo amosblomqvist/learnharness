@@ -134,8 +134,7 @@ export function activate(ctx) {
     wrapper.append(caption, slot); parent.append(wrapper);
     // Untouched text is saved back exactly as it was loaded.
     let text = String(value ?? '');
-    const editor = mountEditor(slot, ctx.ui, text, signal, next => { text = next; }, label);
-    if (signal.aborted) editor.dispose(); else signal.addEventListener('abort', () => editor.dispose(), { once: true });
+    const editor = widget(mountEditor(slot, ctx.ui, text, signal, next => { text = next; }, label), signal);
     caption.addEventListener('click', () => editor.focus(), { signal });
     return { get value() { return text; } };
   }
