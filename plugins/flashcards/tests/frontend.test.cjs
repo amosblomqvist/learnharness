@@ -781,6 +781,8 @@ test('review Edit saves through the ticket, keeps failed drafts, and stays on th
     assert.equal(dialog.getAttribute('aria-label'), 'Edit cue');
     const [question, answer] = dialog.querySelectorAll('textarea');
     assert.deepEqual([question.value, answer.value], ['Question **one**?', 'SECRET ANSWER']);
+    const card = dialog.querySelector('.fc-review-card');
+    assert.ok(card.contains(question) && card.querySelector('.fc-answer').contains(answer) && !card.querySelector('.fc-answer').contains(question), 'editing uses the review card layout');
     change(question, 'Clear question'); change(answer, 'Clear answer');
     h.overrides['edit-review'] = async () => { throw new Error('Load the next card.'); };
     click(h, 'Save', dialog); await flush();

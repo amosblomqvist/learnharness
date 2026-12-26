@@ -139,11 +139,14 @@ export function activate(ctx) {
     caption.addEventListener('click', () => editor.focus(), { signal });
     return { get value() { return text; } };
   }
+  // Laid out like the revealed review card, so a cue reads the same while you edit it.
   function cueFields(root, signal, cue = {}) {
-    return {
-      question: markdownField(root, 'Question (Markdown)', cue.question, signal),
-      answer: markdownField(root, 'Answer (Markdown)', cue.answer, signal),
-    };
+    root.classList.add('fc-cue-dialog');
+    const card = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
+    root.append(card);
+    const question = markdownField(card, 'Question (Markdown)', cue.question, signal);
+    card.append(answer);
+    return { question, answer: markdownField(answer, 'Answer (Markdown)', cue.answer, signal) };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();

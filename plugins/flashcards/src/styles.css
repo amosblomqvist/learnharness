@@ -8,9 +8,6 @@
 .fc-root [hidden] { display: none !important; }
 .fc-root .fc-button, .fc-root .fc-picker { display: inline-flex; }
 .fc-root .fc-input { display: block; width: 100%; border: 1px solid var(--border, #8886); border-radius: 6px; padding: 7px 10px; background: var(--background, transparent); color: inherit; font: inherit; }
-.fc-root .fc-editor { height: auto; border: 1px solid var(--border, #8886); border-radius: 6px; overflow: hidden; }
-.fc-root .fc-editor:focus-within { border-color: var(--ring, #888); }
-.fc-root .fc-editor .cm-editor { height: auto; min-height: 130px; max-height: 40vh; }
 .fc-root .fc-deck-panel { border: 1px solid var(--border, #8885); border-radius: 10px; overflow: hidden; }
 .fc-root .fc-deck-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .fc-root .fc-search { display: block; flex: 1; min-width: 0; }
@@ -90,6 +87,18 @@
 .fc-root .fc-review-card > .fc-markdown { font-size: 17px; }
 .fc-root.fc-preview-dialog { container-type: inline-size; }
 .fc-root .fc-preview-card { text-align: center; }
+/* Editing uses the review card at its review width, so lines break where they will in review. */
+[data-plugin-ui-dialog]:has(.fc-cue-dialog) { max-width: calc(44rem + 40px + 2px); }
+.fc-root.fc-cue-dialog { container-type: inline-size; }
+.fc-root .fc-cue-card { text-align: center; }
+.fc-root .fc-cue-card .fc-field { margin: 0; }
+.fc-root .fc-cue-card .fc-label { font-weight: 400; font-size: 11px; color: var(--muted-foreground, #888); }
+.fc-root .fc-cue-card .fc-field:focus-within .fc-label { color: inherit; }
+.fc-root .fc-editor { height: auto; background: transparent; }
+.fc-root .fc-editor .cm-editor { height: auto; }
+.fc-root .fc-editor .cm-editor .cm-content { padding: 0; min-height: 3rem; }
+/* Only prose is centered; code keeps its indentation. */
+.fc-root .fc-editor [data-lh-md-code] { text-align: left; }
 .fc-root .fc-review-card table { margin-inline: auto; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
 .fc-dialog { min-width: 0; }
