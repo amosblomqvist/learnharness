@@ -261,6 +261,10 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
 	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
 }
 
+export function QuestionGenerationIndicator({ state }: { state?: string }) {
+	return state === "input-streaming" ? <TranscriptWorkingNote label="Generating question" /> : null;
+}
+
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
 export function ChatFromSeed({ seedJson, ...props }: Omit<ComponentProps<typeof Chat>, "initialMessages" | "initialJobs"> & { seedJson: string }) {
 	const { messages, jobs, modelDisplay } = useMemo(() => parseSessionSeed(seedJson), [seedJson]);
@@ -2011,6 +2015,7 @@ export function Chat({
 		if (part.type === "tool-selected-practice-unavailable") return part.state === "input-streaming" ? [] : entry(<p role="status" className="px-1 text-sm text-muted-foreground">Practice action unavailable</p>, "block");
 		if (part.pluginProblem || part.selectedProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />, "block", "problem");
 		if (part.pluginQuestion) {
+			if (part.state === "input-streaming") return entry(<QuestionGenerationIndicator state={part.state} />, "transient");
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
 			const presentation = pluginQuestionTranscript(part, shownInDock);
 			if (presentation.kind === "hidden") return questionAnchor();
@@ -2051,7 +2056,8 @@ export function Chat({
 						draftRef.current = null;
 						void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 					}} />, "block", "question");
-				// Pending/streaming questions live in the dock.
+				// Show progress until the pending question moves to the dock, retaining its navigation destination.
+				if (part.state === "input-streaming") return entry(<QuestionGenerationIndicator state={part.state} />, "transient");
 				if (part.state !== "output-available") return questionAnchor();
 				const answer = part.output as QuestionAnswerData;
 				// Native records omit a blank channel; plugin records distinguish
