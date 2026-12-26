@@ -130,8 +130,42 @@ export function resolvedChartFont(el?: Element | null): string | undefined {
 	return family;
 }
 
-/** Synchronously render one Mermaid-syntax chart source to an SVG string. */
+/** Sequence-diagram lines that carry free text: a message or note (its text
+ *  follows the first colon) and block labels (`alt some label`). */
+const SEQUENCE_TEXT = /^(\s*(?:[^:]*:|(?:alt|else|opt|loop|par|and|critical|option|break|title)\b))(.*)$/i;
+/** What follows a `;` that really separates two statements. */
+const SEQUENCE_STATEMENT = /^\s*(?:$|%%|[^:;]*?--?(?:>>?|[x)])|(?:end|activate|deactivate|note|participant|actor|create|destroy|alt|else|opt|loop|par|and|critical|option|break|rect|autonumber)\b)/i;
+
+/** Mermaid ends a sequence-diagram statement at `;`, so a semicolon inside
+ *  message text cuts the message and fails the parse. Write such semicolons
+ *  as the `#59;` entity; existing entities and real separators stay. Returns
+ *  null when there is nothing to change. */
+export function escapeSequenceSemicolons(chart: string): string | null {
+	if (!/^\s*sequenceDiagram\b/m.test(chart)) return null;
+	const fixed = chart.split("\n").map((line) => {
+		if (/^\s*%%/.test(line)) return line;
+		const match = SEQUENCE_TEXT.exec(line);
+		if (!match) return line;
+		const text = match[2]!.replace(/(#\w+)?;/g, (hit, entity: string | undefined, at: number, all: string) =>
+			entity || SEQUENCE_STATEMENT.test(all.slice(at + 1)) ? hit : "#59;");
+		return match[1]! + text;
+	}).join("\n");
+	return fixed === chart ? null : fixed;
+}
+
+/** Synchronously render one Mermaid-syntax chart source to an SVG string. A
+ *  sequence diagram that fails to parse is tried once more with the semicolons
+ *  in its text escaped; if that fails too, the original error is reported. */
 export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
+	const first = renderChart(chart, fontFamily, idPrefix);
+	if (first.error === null) return first;
+	const escaped = escapeSequenceSemicolons(chart);
+	if (escaped === null) return first;
+	const second = renderChart(escaped, fontFamily, idPrefix);
+	return second.error === null ? second : first;
+}
+
+function renderChart(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
 	let probe: HTMLDivElement | null = null;
 	try {
 		const canMeasure = Boolean(fontFamily) && typeof document !== "undefined" && Boolean(document.body);
