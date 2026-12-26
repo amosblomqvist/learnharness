@@ -2201,4 +2201,6 @@ test("tool-free native agent preserves native occupancy and actual usage; ignore
 	assert.equal((result as { cliContextUsed?: number }).cliContextUsed, 700);
 	assert.equal(result.usage.input, 10);
 	assert.equal(result.usage.output, 5);
+	assert.equal(result.usage.reasoning, 2);
+	assert.equal(result.usage.totalTokens, 15);
 });

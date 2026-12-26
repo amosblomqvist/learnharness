@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
+import { acpUsage, buildAcpPromptBlocks, isLearnHarnessPermissionRequest } from "../src/agent/antigravity/acp-agent.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { resolveAntigravityBinary } from "../src/agent/antigravity/binary.ts";
 import { inspectAntigravityInstallation } from "../src/agent/antigravity/installation.ts";
@@ -21,6 +21,93 @@ test("resolveAntigravityBinary finds agy.exe in Windows LOCALAPPDATA\\agy\\bin",
 		isExecutable: (p) => p === target,
 	});
 	assert.equal(found, target);
+});
+
+test("resolveAntigravityBinary checks .gemini/antigravity-cli/bin on Windows and POSIX", () => {
+	const winTarget = "C:\\Users\\dev\\.gemini\\antigravity-cli\\bin\\agy.exe";
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "" },
+		platform: "win32",
+		homeDir: "C:\\Users\\dev",
+		isExecutable: (p) => p === winTarget,
+	}), winTarget);
+
+	const posixTarget = "/home/dev/.gemini/antigravity-cli/bin/agy";
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "" },
+		platform: "linux",
+		homeDir: "/home/dev",
+		isExecutable: (p) => p === posixTarget,
+	}), posixTarget);
+});
+
+test("resolveAntigravityBinary falls back to Windows Path when PATH is unset", () => {
+	const target = "C:\\Tools\\agy\\agy.exe";
+	assert.equal(resolveAntigravityBinary({
+		env: { Path: "C:\\Tools\\agy" },
+		platform: "win32",
+		homeDir: "C:\\Users\\dev",
+		isExecutable: (p) => p === target,
+	}), target);
+
+	assert.equal(resolveAntigravityBinary({
+		env: { Path: "/opt/custom/bin" },
+		platform: "linux",
+		homeDir: "/home/dev",
+		isExecutable: (p) => p === "/opt/custom/bin/agy",
+	}), null);
+});
+
+test("resolveAntigravityBinary honors guarded LH_AGY_BINARY override", () => {
+	const fallback = "C:\\Tools\\agy\\agy.exe";
+	const winOverride = "C:\\Custom\\agy.exe";
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "C:\\Tools\\agy", LH_AGY_BINARY: ` ${winOverride} ` },
+		platform: "win32",
+		homeDir: "C:\\Users\\dev",
+		isExecutable: (p) => p === winOverride || p === fallback,
+	}), winOverride);
+
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "C:\\Tools\\agy", LH_AGY_BINARY: "C:\\Custom\\agy.cmd" },
+		platform: "win32",
+		homeDir: "C:\\Users\\dev",
+		isExecutable: () => true,
+	}), null, "rejects non-.exe override on Windows without falling back");
+
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "/usr/bin", LH_AGY_BINARY: "relative/agy" },
+		platform: "linux",
+		homeDir: "/home/dev",
+		isExecutable: () => true,
+	}), null, "rejects relative override without falling back");
+
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "/usr/bin", LH_AGY_BINARY: "/opt/missing/agy" },
+		platform: "linux",
+		homeDir: "/home/dev",
+		isExecutable: (p) => p === "/usr/bin/agy",
+	}), null, "rejects non-executable override without falling back");
+
+	assert.equal(resolveAntigravityBinary({
+		env: { PATH: "/usr/bin", LH_AGY_BINARY: "/opt/custom/agy" },
+		platform: "linux",
+		homeDir: "/home/dev",
+		isExecutable: (p) => p === "/opt/custom/agy",
+	}), "/opt/custom/agy");
+});
+
+test("acpUsage preserves thoughtTokens as reasoning when present", () => {
+	const withThought = acpUsage({ inputTokens: 10, outputTokens: 3, thoughtTokens: 2 });
+	assert.equal(withThought.input, 10);
+	assert.equal(withThought.output, 5);
+	assert.equal(withThought.reasoning, 2);
+	assert.equal(withThought.totalTokens, 15);
+
+	const withoutThought = acpUsage({ inputTokens: 10, outputTokens: 3 });
+	assert.equal("reasoning" in withoutThought, false);
+	assert.equal(withoutThought.output, 3);
+	assert.equal(withoutThought.totalTokens, 13);
 });
 
 test("inspectAntigravityInstallation classifies version states", async () => {
