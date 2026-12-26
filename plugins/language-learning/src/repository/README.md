@@ -60,7 +60,7 @@ A new form with the same dictionary form as a saved word, or one that looks like
 
 In a question, a form that fits more than one saved word is refused with their ids, and the tutor sends it again with an id. In any question, in a lesson or a practice session, a second word with the letters of a saved one needs "new": true, with its meaning; a word in a hinge text can carry it too. A form with a meaning whose letters are saved, without "new", is refused with the list. The word is saved when the turn that posed the question ends. "new" is refused when no saved word has those letters. The assessment never splits a word: it only adds shades to a meaning.
 
-A question already asked stays on the word it used or brought, so a third such word saved later, from the same chat or another, does not take it over. Where one question used two words with the same letters, a form without "new" in it stands for neither.
+A question already asked stays on the word it used or brought, so a third such word saved later, from the same chat or another, does not take it over. Where one question used two words with the same letters, a form without "new" in it stands for neither. One case is not covered. A question names a word by a spelling learned only in one session, you remove that session's traces before the background check has read the question, and something else in the question still points to the same word. The answer can then be recorded as a pass on a new word with that spelling. Closing this would mean saving the spelling each question used, and the plugin does not.
 
 Limit: a tutor that marks the same word "new" again in a later turn saves it a second time.
 
