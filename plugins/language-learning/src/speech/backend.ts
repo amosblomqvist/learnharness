@@ -1,7 +1,8 @@
 import path from "node:path";
 import type { PluginBackendContext, PluginInstructions } from "learnharness-plugin-api";
-import { answerProblems, definition, gradeListening, listeningInstructions, questionProblems, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
-import { describeVoice, dialogueAnswerProblems, dialogueDefinition, dialogueInstructions, dialogueProblems, gradeDialogue, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
+import { PREDICT_TOOL, answerProblems, definition, gradeListening, listeningInstructions, questionProblems, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
+import { DIALOGUE_PREDICT_TOOL, describeVoice, dialogueAnswerProblems, dialogueDefinition, dialogueInstructions, dialogueProblems, gradeDialogue, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
+import { checkAndPredict } from "../repository/questions/variants.ts";
 import { DRILL_AUDIO_MAX, DRILL_DIALOGUE_UNAVAILABLE, DRILL_TOOL, HEAR_DRILL_UNAVAILABLE, type DrillAudio, type DrillDialogue } from "../repository/questions/drill.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import { createPlaybackFiles } from "./playback-files.ts";
@@ -64,8 +65,8 @@ export interface SessionKindScope {
 export interface ListeningBackendOptions {
   providers?: TtsProvider[];
   cache?: SpeechCache;
-  /** Without a scope, questions and instructions apply in every session kind. With one, only in its kinds, and
-   * nowhere while it lists none. */
+  /** The kinds the instructions apply in: without a scope every session kind, with one only its kinds, and none while
+   * it lists none. The question types are offered wherever a kind lists them. */
   sessionKinds?: SessionKindScope;
   /** The problems with a pose's declared `target`, for the chat it is posed in. Without it, only the schema checks it. */
   targetProblems?(chatId: string, target: unknown): string[];
@@ -440,11 +441,10 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   // The question type stays registered for the whole activation, so a pending question can
   // always be answered, even after Text-to-speech stops being Ready or the app restarts. New poses
   // are refused while not Ready, and the instructions only reach the agent while Ready.
-  // With a session-kind scope, both types are registered again when its kinds change.
-  const registerQuestions = (filter: KindFilter) => {
-    const unregisterQuestion = ctx.registerQuestionType({
-      ...definition,
-      ...filter,
+  // The types are offered only where a session kind lists them (quizTypes), each with its prediction.
+  const registerQuestions = () => {
+    const unregisterQuestions = checkAndPredict(definition, { toolName: PREDICT_TOOL }).map(type => ctx.registerQuestionType({
+      ...type,
       validateQuestion: context => {
         const settings = store.settings();
         if (!isReady(settings) || !settings.model) return ["Text-to-speech isn't set up, so listening questions are unavailable. Assess this another way."];
@@ -452,11 +452,10 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       },
       validateAnswer: context => answerProblems(context.input.payload as ListeningPayload, context.answer as ListeningAnswer),
       gradeAnswer: context => gradeListening(context.input.payload as ListeningPayload, context.answer as ListeningAnswer),
-    });
+    }));
     // Dialogue questions follow the same rule, with their own readiness.
-    const unregisterDialogue = ctx.registerQuestionType({
-      ...dialogueDefinition,
-      ...filter,
+    const unregisterDialogues = checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL }).map(type => ctx.registerQuestionType({
+      ...type,
       validateQuestion: context => {
         const settings = store.settings();
         const model = settings.dialogue.model;
@@ -465,19 +464,10 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       },
       validateAnswer: context => dialogueAnswerProblems(context.input.payload as DialoguePayload, context.answer as DialogueAnswer),
       gradeAnswer: context => gradeDialogue(context.input.payload as DialoguePayload, context.answer as DialogueAnswer),
-    });
-    return () => { try { unregisterDialogue(); } finally { unregisterQuestion(); } };
+    }));
+    return () => { runAll([...unregisterQuestions, ...unregisterDialogues].reverse()); };
   };
-  let questions: { key: string; off: () => void } | undefined;
-  const syncQuestions = () => {
-    const filter = kindFilter();
-    if (questions && filter && questions.key === filterKey(filter)) return;
-    const previous = questions;
-    questions = undefined;
-    previous?.off();
-    if (filter) questions = { key: filterKey(filter), off: registerQuestions(filter) };
-  };
-  syncQuestions();
+  const unregisterQuestionTypes = registerQuestions();
 
   options.connect?.(speechConnection(store, ready));
 
@@ -599,7 +589,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   ];
 
   syncInstructions();
-  const unsubscribeScope = scope?.subscribe(() => { if (disposed) return; syncQuestions(); syncInstructions(); });
+  const unsubscribeScope = scope?.subscribe(() => { if (!disposed) syncInstructions(); });
   return () => {
     if (disposed) return;
     disposed = true;
@@ -609,7 +599,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     for (const unregister of handlers) unregister();
     runAll([
       listeningSlot.dispose, dialogueSlot.dispose, drillSlot.dispose, sceneSlot.dispose,
-      () => { const last = questions; questions = undefined; last?.off(); },
+      unregisterQuestionTypes,
     ]);
   };
 }

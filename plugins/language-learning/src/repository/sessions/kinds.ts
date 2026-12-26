@@ -5,6 +5,12 @@ import { phasePrompt } from "../../prompts/compose.ts";
 import { languageError, languageName } from "./languages.ts";
 import { profileBlock, profileOf } from "./language-profiles.ts";
 import { LANGUAGE_ICON } from "./icons.ts";
+import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
+import { QUESTION_TYPE_ID } from "../../speech/contract.ts";
+import { SCENE_TYPE_ID } from "../questions/correction-scene.ts";
+import { CHOICE_TYPE_ID } from "../questions/lesson-choice.ts";
+import { TYPED_TYPE_ID } from "../questions/typed-task.ts";
+import { predictTypeId } from "../questions/variants.ts";
 
 export type KindShape = "lesson" | "practice";
 /** A language session kind: its language and its shape. */
@@ -28,6 +34,11 @@ export const CHUNK_TOKENS = 2000;
 
 /** The language kinds remove only the host's two knowledge-map readers, in every phase they run. */
 const MAP_READERS_OFF = { list_sessions: false, list_propositions: false } as const;
+/** A lesson's questions are the plugin's own, so each one names the words it tests. The host's graded question tools
+ * are off; ask_user_question stays. */
+const LESSON_QUIZ_TYPES = [...[CHOICE_TYPE_ID, TYPED_TYPE_ID, QUESTION_TYPE_ID, DIALOGUE_TYPE_ID].flatMap(id => [id, predictTypeId(id)]), SCENE_TYPE_ID];
+const PROBER_TOOLS_OFF = { ...MAP_READERS_OFF, probe: false, recall: false } as const;
+const TEACHER_TOOLS_OFF = { ...MAP_READERS_OFF, quiz: false, explain: false } as const;
 /** Practice poses every drill with the plugin's drill tool, so the host's problem tool is off. conclude stays. */
 const PRACTICE_TOOLS_OFF = { ...MAP_READERS_OFF, problem: false } as const;
 
@@ -39,7 +50,8 @@ export function languageKinds(pluginId: string, code: string, region?: string): 
   return [
     { id: lessonKindId(code), label: `${name} lesson`, record, icon: LANGUAGE_ICON,
       prompts: { prober: phasePrompt("prober", name, block), teacher: phasePrompt("teacher", name, block) },
-      tools: { prober: { ...MAP_READERS_OFF }, teacher: { ...MAP_READERS_OFF } } },
+      quizTypes: [...LESSON_QUIZ_TYPES],
+      tools: { prober: { ...PROBER_TOOLS_OFF }, teacher: { ...TEACHER_TOOLS_OFF } } },
     { id: practiceKindId(code), label: `${name} practice`, shape: "practice", record, icon: LANGUAGE_ICON,
       prompts: { practice: phasePrompt("practice", name, block) },
       tools: { practice: { ...PRACTICE_TOOLS_OFF } } },

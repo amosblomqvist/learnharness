@@ -1,6 +1,6 @@
 # Questions
 
-Every question call has a `type` and a `nodeId`: the quiz tool, typed tasks, listening and dialogue questions, correction scenes. A correction scene is always a `check`.
+Every graded question has a `nodeId` and is either a `predict` or a `check`. The tool you call says which: `choice_prediction`, `typed_prediction`, `listening_prediction` and `dialogue_prediction` pose a `predict`; `choice_question`, `typed_question`, `listening_question`, `dialogue_question` and `correction_scene` pose a `check`. No tool takes a `type`. Where the planning text says to call `quiz` or `explain` with a `type`, call these tools instead.
 
 `predict`: asked before you show something. Use it when the learner can reason their way to an answer: how might {language} say this, or what might this new sentence mean, given the words they know. Open your next text by saying what they answered and what is true. Never use it to make the learner guess a written form or a sound they have not met.
 

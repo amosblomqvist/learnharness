@@ -10,7 +10,7 @@ import { hingePayload } from "./hinge-fixtures.ts";
 import { drillDefinition } from "../../../src/repository/questions/drill.ts";
 import type { Store } from "../../../src/repository/db/store.ts";
 import { tempStore } from "../helpers.ts";
-import { TARGET_DESCRIPTION, TARGET_SCHEMA, declaredField, newEntryProblems, validateDeclared } from "../../../src/repository/questions/declare.ts";
+import { TARGET_DESCRIPTION, TARGET_SCHEMA, lessonTargetProblems, newEntryProblems, validateDeclared } from "../../../src/repository/questions/declare.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
 
 const answer = { modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, usage: null, fix: null, chat_id: "c1", occurred_at: "2026-11-15T00:00:00.000Z" };
@@ -132,8 +132,7 @@ it("a lesson entry marked new passes the several-fits check and the entry check 
 
 it("a lesson target takes a meaning and new by the practice rules: a saved form with a meaning needs new, new needs saved letters, a meaning goes only with a form, and a form with one fit or an unsaved form with a meaning is accepted", t => {
   const store = words(t, [["ar", "ذهب", "went"], ["zh", "碗", "bowl"]]);
-  const field = declaredField(store, "ar");
-  const lesson = (value: unknown, language = "ar") => (language === "ar" ? field : declaredField(store, language)).validate!(value, { chatId: "c1", agent: "teacher", sessionKindId: "teach", tool: "quiz" });
+  const lesson = (value: unknown, language = "ar") => lessonTargetProblems(store, language, value);
   assert.deepEqual(lesson([{ form: "ذهب" }]), [], "one fit");
   assert.deepEqual(lesson([{ form: "ذهب", meaning: "gold" }]), ['target entry 1: "ذهب" is already saved: [1] ذهب "went". Use its id. For another word with the same letters, add "new": true.']);
   assert.deepEqual(lesson([{ form: "ذهب", meaning: "gold", new: true }]), []);

@@ -1,4 +1,5 @@
-import type { PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome } from "learnharness-plugin-api";
+import type { MountContext } from "./question-props.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { mountGatedAudio } from "./practice-audio.ts";
 import { element } from "./dom.ts";
@@ -11,7 +12,7 @@ import { answerText, inLanguage, ownDirection, rightToLeftRow } from "../reposit
 
 export type Ui = Pick<PluginFrontendContext["ui"], "mountMarkdown" | "mountBadge" | "mountConfidenceReadout">;
 /** What the host hands `mountAnswered`. */
-export type AnsweredContext<Q, A> = PluginQuestionMountContext<Q> & {
+export type AnsweredContext<Q, A> = MountContext<Q> & {
   readonly answer: A; readonly grading?: PluginQuestionGradingOutcome;
   readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement;
 };
@@ -65,7 +66,7 @@ export type CardDeps = { ui: Ui; load: Load; store: PlaybackStore; environment?:
 
 /** Pending question: gated audio above the authored question. The player asks for the clip as soon as the card
  * appears, once per question (a remount reuses it). */
-export function mountQuestion(container: HTMLElement, props: PluginQuestionMountContext<ListeningPayload>, deps: CardDeps): () => void {
+export function mountQuestion(container: HTMLElement, props: MountContext<ListeningPayload>, deps: CardDeps): () => void {
   if (props.signal.aborted) return () => {};
   const { questionId, signal } = props;
   const { text, language } = props.input.payload.audio;

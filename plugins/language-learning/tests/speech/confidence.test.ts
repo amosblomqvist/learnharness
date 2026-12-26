@@ -1,9 +1,10 @@
 /** Listening and dialogue questions ask for the app's Confidence slider on their option questions only. */
+import type { EditorProps } from "../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import { Compile } from "typebox/compile";
-import type { PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorProps } from "learnharness-plugin-api";
+import type { PluginConfidencePickerProps, PluginQuestionAnswerState } from "learnharness-plugin-api";
 import { answerSchema, type ListeningAnswer, type ListeningPayload } from "../../src/speech/contract.ts";
 import { dialogueAnswerSchema, type DialogueAnswer, type DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountAnswerEditor } from "../../src/speech/editor.ts";
@@ -33,7 +34,7 @@ const pickers = (sliders: Slider[]) => ({
     return { update(next: Partial<PluginConfidencePickerProps>) { slider.props = { ...slider.props, ...next }; }, focus() {}, dispose() { slider.disposed = true; } };
   },
 });
-function editorProps<Q>(payload: Q, states: PluginQuestionAnswerState[] = []): PluginQuestionEditorProps<Q> {
+function editorProps<Q>(payload: Q, states: PluginQuestionAnswerState[] = []): EditorProps<Q> {
   return { input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal,
     active: true, answer: { status: "empty" }, onChange: state => { states.push(state); } };
 }

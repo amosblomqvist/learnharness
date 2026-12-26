@@ -8,6 +8,7 @@ import { baseLanguage, type ModelInfo, type VoiceRef } from "./engine/provider.t
 export const DIALOGUE_TYPE_ID = "listening-dialogue";
 export const DIALOGUE_PROBE_TOOL = "dialogue_probe";
 export const DIALOGUE_TEACH_TOOL = "dialogue_question";
+export const DIALOGUE_PREDICT_TOOL = "dialogue_prediction";
 export const MIN_SPEAKERS = 2;
 export const MAX_SPEAKERS = 3;
 export const MAX_DIALOGUE_QUESTIONS = 4;
@@ -313,7 +314,7 @@ const toolDescription = (phase: string) => `Pose a dialogue question ${phase}: $
 
 export function dialogueInstructions(model: ModelInfo, voices: VoiceRef[]): string {
   return [
-    `Dialogue questions (${DIALOGUE_PROBE_TOOL} while probing, ${DIALOGUE_TEACH_TOOL} while teaching) play a short conversation between ${MIN_SPEAKERS} or ${MAX_SPEAKERS} people. The learner overhears it and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about meaning between the speakers: what someone really wants or means, how they feel, what they imply, and how the conversation turns. Literal single-word or single-sentence checks belong in listening questions. While probing a goal about conversation, ask at least one: follow the probe rules. While teaching, decide when a dialogue fits from the learning plan, the learner's interactions and what they know at each step; it is an available capability, not a quota or a separate lesson mode.`,
+    `Dialogue questions (${DIALOGUE_PROBE_TOOL} while probing, ${DIALOGUE_TEACH_TOOL} while teaching, ${DIALOGUE_PREDICT_TOOL} for a prediction) play a short conversation between ${MIN_SPEAKERS} or ${MAX_SPEAKERS} people. The learner overhears it and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about meaning between the speakers: what someone really wants or means, how they feel, what they imply, and how the conversation turns. Literal single-word or single-sentence checks belong in listening questions. While probing a goal about conversation, ask at least one: follow the probe rules. While teaching, decide when a dialogue fits from the learning plan, the learner's interactions and what they know at each step; it is an available capability, not a quota or a separate lesson mode.`,
     `- Dialogue voices (choose one per speaker by fit for the role; each speaker needs a different voice):\n${voices.map(voice => `  - ${describeVoice(voice)}`).join("\n")}`,
     "- Speakers are known by their role in the scene, such as \"Friend\", \"Waiter\" or \"Shop assistant\", never by invented personal names. Role labels must be unique: use labels like \"Friend 1\" and \"Friend 2\". The learner is never one of the speakers; write a conversation between other people that the learner could plausibly overhear.",
     `- Use one language for every line, in payload.language. The dialogue model is ${model.label}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep all lines together to at most ${dialogueLimit(model).toLocaleString("en-US")} characters.`,

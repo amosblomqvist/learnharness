@@ -4,7 +4,8 @@
  * pair, with the why line under the native's line, all visible on open. The reply box sits under "Your turn" and the
  * tutor's turn. Answered, the whole scene stays, with the reply as a bubble tagged "Your reply", then the committed
  * answer as on a typed task. */
-import type { PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { EditorProps, MountContext } from "../../speech/question-props.ts";
+import type { PluginQuestionEditorHandle } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
 import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, markdown, type AnsweredContext, type Ui } from "../../speech/views.ts";
@@ -114,14 +115,14 @@ function renderScene(container: HTMLElement, props: { input: { question: string;
 }
 
 /** Open scene: the title and the bubbles. */
-export function mountSceneQuestion(container: HTMLElement, props: PluginQuestionMountContext<ScenePayload>, deps: { ui: SceneUi; audio?: SceneAudioDeps }): () => void {
+export function mountSceneQuestion(container: HTMLElement, props: MountContext<ScenePayload>, deps: { ui: SceneUi; audio?: SceneAudioDeps }): () => void {
   if (props.signal.aborted) return () => {};
   return renderScene(container, props, deps.ui, undefined, deps.audio).dispose;
 }
 
 /** The reply box: "Your turn", the tutor's turn, then the typed task's text box, and "I don't know" at the bottom right,
  * right above the host's "Submit answer" (the host's footer row is not the plugin's to fill). */
-export function mountSceneEditor(container: HTMLElement, props: PluginQuestionEditorProps<ScenePayload>): PluginQuestionEditorHandle {
+export function mountSceneEditor(container: HTMLElement, props: EditorProps<ScenePayload>): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const turn = element(document, "div", "lh-scene-turn");
   turn.append(element(document, "div", "lh-scene-turn__label", YOUR_TURN));

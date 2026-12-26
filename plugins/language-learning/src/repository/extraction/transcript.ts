@@ -6,6 +6,8 @@ import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/
 import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
 import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
 import { KIND_TASKS, TYPED_TYPE_ID, isDontKnow, typedKind } from "../questions/typed-task.ts";
+import { CHOICE_TYPE_ID } from "../questions/lesson-choice.ts";
+import { baseTypeId, isPredictTypeId } from "../questions/variants.ts";
 import { SUMMARY_TOOL } from "../questions/lesson-summary.ts";
 import { SCENE_TYPE_ID, type LastAnswer } from "../questions/correction-scene.ts";
 import type { QuestionType } from "../db/schema.ts";
@@ -338,8 +340,10 @@ function renderHostQuestion(b: ToolCall, out: Rendering, results: RenderContext[
 }
 
 /** A plugin question, as posed, with its `payload.target` (the Listening questions among them). */
-function renderPluginQuestion(b: ToolCall, q: PluginQuestion, out: Rendering): void {
-  out.lines.push(`QUESTION [${String(b.id)}] (${String(q.label ?? "plugin question")}) ${JSON.stringify({ question: q.input.question, payload: q.input.payload })}`);
+function renderPluginQuestion(b: ToolCall, q: PluginQuestion & { typeId?: unknown }, out: Rendering): void {
+  // A prediction is marked, as a host quiz's arguments mark it.
+  const role = isPredictTypeId(q.typeId) ? { type: "predict" } : {};
+  out.lines.push(`QUESTION [${String(b.id)}] (${String(q.label ?? "plugin question")}) ${JSON.stringify({ ...role, question: q.input.question, payload: q.input.payload })}`);
   const payload = q.input.payload;
   if (payload && typeof payload === "object" && !Array.isArray(payload) && "target" in payload) out.declared.push({ callId: String(b.id), entries: (payload as { target?: unknown }).target });
 }
@@ -402,23 +406,45 @@ function renderHostAnswer(m: ToolResultMessage, out: Rendering): void {
  * are read from details. */
 function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question: PluginQuestion, out: Rendering): void {
   const payload = question.input.payload;
-  const listening = listeningText(answer.typeId, payload, answer.answer);
+  const typeId = baseTypeId(answer.typeId);
+  if (typeId === CHOICE_TYPE_ID) return renderChoiceAnswer(m, answer, payload, out);
+  const listening = listeningText(typeId, payload, answer.answer);
   const status = (answer.answer as { status?: unknown } | null)?.status;
   // A typed task's or a scene's "I don't know" press reads as the marker the extractor records as dont_know.
-  const typed = (answer.typeId === TYPED_TYPE_ID || answer.typeId === SCENE_TYPE_ID) && isDontKnow(answer.answer) ? DONT_KNOW_MARKER : null;
+  const typed = (typeId === TYPED_TYPE_ID || typeId === SCENE_TYPE_ID) && isDontKnow(answer.answer) ? DONT_KNOW_MARKER : null;
   out.learner("ANSWER", listening ?? typed ?? learnerText(answer.answer), ` to [${m.toolCallId}]`);
-  labelPluginAnswer(answer.typeId, payload, listening !== null && status === "answered", out);
+  labelPluginAnswer(typeId, payload, listening !== null && status === "answered", out);
   // A Listening answer whose audio was unavailable is no evidence at all, its thinking included: nothing was heard.
   const unavailable = listening !== null && status === "audio_unavailable";
   if (!unavailable) {
     if (typeof answer.thinking === "string") out.learner("LEARNER-THINKING", answer.thinking);
     if (typeof answer.readingThinking === "string") out.learner("LEARNER-THINKING", answer.readingThinking);
     // The learner's Confidence on picked answers, one number per option question, as a quiz answer's RESULT carries it.
-    const confidence = pickedConfidence(answer.typeId, answer.answer);
+    const confidence = pickedConfidence(typeId, answer.answer);
     if (confidence) out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence })}`);
   }
   out.processing(answer.grading);
   if (listening !== null && !unavailable && slowPlaybackUsed(answer.answer)) out.slowPlayback = true;
+}
+
+/** The answer to a multiple-choice question, rendered as a host quiz answer is: each picked label, then whether it
+ * was right and how sure the learner was. */
+function renderChoiceAnswer(m: ToolResultMessage, answer: PluginAnswer, payload: unknown, out: Rendering): void {
+  const given = (answer.answer ?? {}) as { choices?: unknown; confidence?: unknown; dontKnow?: unknown };
+  const options = (payload as { options?: unknown } | null)?.options;
+  const to = ` to [${m.toolCallId}]`;
+  if (given.dontKnow === true) out.learner("ANSWER", DONT_KNOW_MARKER, to);
+  if (Array.isArray(given.choices)) for (const choice of given.choices) {
+    const picked = Array.isArray(options) ? (options as ListeningOption[]).find(option => typeof option?.label === "string" && optionKey(option) === choice) : undefined;
+    if (picked) out.learner("ANSWER", picked.label, to);
+  }
+  if (typeof answer.thinking === "string") out.learner("LEARNER-THINKING", answer.thinking);
+  if (typeof answer.readingThinking === "string") out.learner("LEARNER-THINKING", answer.readingThinking);
+  const graded = answer.grading?.result as { correct?: unknown } | undefined;
+  const result: Record<string, unknown> = {};
+  if (typeof graded?.correct === "boolean") result.correct = graded.correct;
+  if (typeof given.confidence === "number") result.confidence = given.confidence;
+  if (Object.keys(result).length) out.lines.push(`RESULT [${m.id}] ${JSON.stringify(result)}`);
 }
 
 /** What the code sets on a plugin answer's observations, so the extractor never judges it.

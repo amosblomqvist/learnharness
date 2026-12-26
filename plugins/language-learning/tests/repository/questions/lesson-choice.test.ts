@@ -34,20 +34,33 @@ it("refuses an ambiguous key or a commitment not among the options", () => {
 });
 
 it("requires a learner confidence stop for a pick, and forbids it on I don't know", () => {
-  for (const confidence of [0, 30, 50, 70, 90, 100]) assert.ok(answer.Check({ choice: "tea", confidence }));
+  for (const confidence of [0, 30, 50, 70, 90, 100]) assert.ok(answer.Check({ choices: ["tea"], confidence }));
   assert.ok(answer.Check({ dontKnow: true }));
-  for (const bad of [{ choice: "tea" }, { choice: "tea", confidence: 51 }, { dontKnow: true, confidence: 50 }, { choice: "tea", dontKnow: true, confidence: 50 }]) {
+  for (const bad of [{ choices: ["tea"] }, { choices: [], confidence: 50 }, { choices: ["tea"], confidence: 51 }, { dontKnow: true, confidence: 50 }, { choices: ["tea"], dontKnow: true, confidence: 50 }]) {
     assert.equal(answer.Check(bad), false, JSON.stringify(bad));
   }
 });
 
 it("validates and grades the option key, independently of display order or learner confidence", () => {
   const reversed = { ...payload, options: [...payload.options].reverse() };
-  const pick = { choice: "tea", confidence: 0 } as const;
+  const pick = { choices: ["tea"], confidence: 0 as const };
   assert.deepEqual(lessonChoiceAnswerProblems(reversed, pick), []);
   assert.deepEqual(gradeLessonChoice(reversed, pick), { correct: true });
-  assert.deepEqual(gradeLessonChoice(reversed, { choice: "I drink water", confidence: 100 }), { correct: false });
-  assert.deepEqual(lessonChoiceAnswerProblems(reversed, { choice: "1", confidence: 50 }), ["Choose one of this question's options."]);
+  assert.deepEqual(gradeLessonChoice(reversed, { choices: ["I drink water"], confidence: 100 }), { correct: false });
+  assert.deepEqual(lessonChoiceAnswerProblems(reversed, { choices: ["1"], confidence: 50 }), ["Choose from this question's options."]);
   assert.deepEqual(lessonChoiceAnswerProblems(reversed, { dontKnow: true }), []);
   assert.deepEqual(gradeLessonChoice(reversed, { dontKnow: true }), { dontKnow: true });
+});
+
+it("takes several correct options only with multiSelect, and grades the exact set", () => {
+  const both = { ...payload, multiSelect: true, correctAnswer: ["tea", "I drink water"] };
+  assert.ok(question.Check(both));
+  assert.deepEqual(lessonChoiceProblems(both), []);
+  assert.match(lessonChoiceProblems({ ...both, multiSelect: false })[0]!, /needs multiSelect/);
+  assert.match(lessonChoiceProblems({ ...both, correctAnswer: ["tea", "tea"] })[0]!, /twice/);
+  assert.deepEqual(gradeLessonChoice(both, { choices: ["I drink water", "tea"], confidence: 50 }), { correct: true });
+  assert.deepEqual(gradeLessonChoice(both, { choices: ["tea"], confidence: 50 }), { correct: false });
+  assert.deepEqual(lessonChoiceAnswerProblems(both, { choices: ["tea", "I drink water"], confidence: 50 }), []);
+  assert.deepEqual(lessonChoiceAnswerProblems(payload, { choices: ["tea", "I drink water"], confidence: 50 }), ["Choose one option."]);
+  assert.deepEqual(lessonChoiceAnswerProblems(both, { choices: ["tea", "tea"], confidence: 50 }), ["Choose from this question's options."]);
 });

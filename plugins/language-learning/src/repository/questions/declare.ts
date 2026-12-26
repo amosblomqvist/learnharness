@@ -1,11 +1,10 @@
-/** The `target` field on the host question tools in language sessions, and its check when a question is posed. It also
- * holds the entry checks that lesson and practice targets share (validateDeclared, newEntryProblems). */
-import type { PluginToolField } from "learnharness-plugin-api";
+/** The `target` a lesson question declares in its payload, and its check when the question is posed. It also holds the
+ * entry checks that lesson and practice targets share (validateDeclared, newEntryProblems). */
 import type { Store } from "../db/store.ts";
 import { hasContent, slotProblem } from "../words/normalize.ts";
 import { NEW_DESCRIPTION, alreadySavedRefusal, fitsOf, manyFitsNewRefusal, newOnlyWithMeaningRefusal, notSavedNewRefusal, savedList } from "../words/word-identity.ts";
 
-/** What the model reads on every question tool in a language session. */
+/** What the model reads on the target of a multiple-choice question. */
 export const TARGET_DESCRIPTION = "REQUIRED. The words or fixed phrases of the language being learned that this question tests. One entry each: {\"id\": 12} for a saved item (ids come from lookup_items and due_items), or {\"form\": \"ir\"} for a word that isn't saved yet, in its dictionary form. When a form fits more than one saved item, use the id of the one the question tests. For a word with the letters of a saved item and an unrelated meaning, add its meaning and \"new\": true, such as {\"form\": \"ذهب\", \"meaning\": \"gold\", \"new\": true}; the app saves it. Join the fixed words of a paired phrase with … (\"一…就\"). Never write a pattern with placeholders; to test a pattern, declare the fixed word it depends on. Use [] when the question tests no particular word.";
 
 /** One list of entries, each {id} or {form}, or {form, meaning, "new": true} for a second word with
@@ -46,16 +45,6 @@ export function validateDeclared(store: Store, language: string, value: unknown)
     if (fits.length >= 2) problems.push(manyFitsNewRefusal(i + 1, e.form as string, savedList(fits)));
   });
   return problems;
-}
-
-/** The field for one language session. On `problem` it takes the place of the host's `target`. */
-export function declaredField(store: Store, language: string): PluginToolField {
-  return {
-    name: "target",
-    replace: true,
-    schema: TARGET_SCHEMA as unknown as PluginToolField["schema"],
-    validate: value => lessonTargetProblems(store, language, value),
-  };
 }
 
 /** A lesson question's target: validateDeclared, then its meanings and "new" (newEntryProblems). */

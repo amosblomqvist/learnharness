@@ -46,7 +46,7 @@ const unknownWord: ScenePayload = {
 const LAST = "Die Reparatur hatte eine Verzögerung. Das Auto ist noch nicht fertig.";
 const fresh: SceneContext = { lastAnswer: { status: "answered", texts: [LAST] }, previousWasScene: false };
 const typedOnly = (...texts: string[]): SceneContext => ({ lastAnswer: { status: "answered", texts }, previousWasScene: false });
-const check = (payload: ScenePayload, context = fresh, type = "check") => sceneProblems({ type, payload }, context);
+const check = (payload: ScenePayload, context = fresh) => sceneProblems(payload, context);
 
 it("the scene's payload: a moment, 1–3 targets, the learner's line, other speakers and lines, the natural forms, a turn and a committed reply", () => {
   assert.ok(question.Check(unnatural));
@@ -157,9 +157,8 @@ it("refuses marked parts that are not in their lines, a missing or second natura
   assert.deepEqual(check({ ...unknownWord, learnerLine: { ...unknownWord.learnerLine, kind: "wrote" } }), [kinds]);
 });
 
-it("refuses a scene right after another scene, any type but check, and a repeated other reply", () => {
+it("refuses a scene right after another scene, and a repeated other reply", () => {
   assert.deepEqual(check(unnatural, { ...fresh, previousWasScene: true }), ["The last question was a correction scene. Use another kind of question now."]);
-  assert.deepEqual(check(unnatural, fresh, "predict"), ["A correction scene is always a `check`."]);
   assert.deepEqual(check({ ...unnatural, alsoAccepted: [unnatural.correctAnswer] }), [`alsoAccepted[0] repeats "${unnatural.correctAnswer}"; list each other answer once and leave out correctAnswer.`]);
 });
 

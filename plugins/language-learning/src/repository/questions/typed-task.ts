@@ -11,6 +11,7 @@ export const TYPED_TYPE_ID = "typed";
 const TYPED_LABEL = "Typed task";
 const TYPED_PROBE_TOOL = "typed_probe";
 const TYPED_TEACH_TOOL = "typed_question";
+export const TYPED_PREDICT_TOOL = "typed_prediction";
 /** One typed task tests one to three items, like a drill. */
 export const MAX_TYPED_TARGET = 3;
 

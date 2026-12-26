@@ -1,8 +1,9 @@
 /** The correction scene's audio, with a fake load and a fake Audio element carrying synthetic line timings. */
+import type { MountContext } from "../../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type { PluginQuestionMountContext } from "learnharness-plugin-api";
+
 import type { ScenePayload } from "../../../src/repository/questions/correction-scene.ts";
 import { sceneVoicing, type SceneSetup } from "../../../src/repository/cards/scene-audio.ts";
 import { mountSceneAnswered, mountSceneQuestion, type SceneAudioDeps } from "../../../src/repository/cards/scene-views.ts";
@@ -91,7 +92,7 @@ function scene(setup: SceneSetup | Error, options: { load?: SceneAudioDeps["load
   };
   const root = document.createElement("div");
   const controller = new AbortController();
-  const props = { input: { question: "In der Werkstatt", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: controller.signal } as PluginQuestionMountContext<ScenePayload>;
+  const props = { input: { question: "In der Werkstatt", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: controller.signal } as MountContext<ScenePayload>;
   const dispose = options.reply ? mountSceneAnswered(root, { ...props, answer: options.reply } as never, { ui, audio: deps }) : mountSceneQuestion(root, props, { ui, audio: deps });
   return { root, media, requests, replies, claims, dispose, controller, tick: () => tick?.() };
 }

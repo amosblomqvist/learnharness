@@ -25,7 +25,6 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
   const tools = new Map<string, PluginToolFactory>();
   const toolRegistrations = new Set<{ agents: string[]; sessionKinds?: string[]; create: PluginToolFactory }>();
   const instructions = new Set<{ agents: string[]; sessionKinds?: string[]; text: string }>();
-  const fields: { agents: string[]; create: (c: { chatId: string; agent: string; sessionKindId?: string }) => any }[] = [];
   const handlers = new Map<string, (input: unknown) => unknown>();
   const sessionKinds = new Map<string, any>();
   const recordKinds = new Map<string, any>();
@@ -62,7 +61,6 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
       toolRegistrations.add(c);
       return () => { toolRegistrations.delete(c); };
     },
-    registerToolFields(c: (typeof fields)[number]) { fields.push(c); return () => {}; },
     handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => {}; },
     registerSessionKind(definition: { id: string }) {
       if (sessionKinds.has(definition.id)) throw new Error(`Duplicate plugin session kind: ${definition.id}`);
@@ -87,14 +85,13 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
   let side: Store | undefined;
   t.after(() => { side?.close(); dispose(); controller.abort(); });
   return {
-    records, starts, tools, instructions, handlers, fields, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
+    records, starts, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
     /** What the host would give one turn: the matching notes and tool names (the host applies sessionKinds). */
     turn(sessionKindId: string, agent: string) {
       const applies = (c: { agents: string[]; sessionKinds?: string[] }) => c.agents.includes(agent) && (!c.sessionKinds || c.sessionKinds.includes(sessionKindId));
       return {
         notes: [...instructions].filter(applies).map(c => c.text),
         tools: [...toolRegistrations].filter(applies).flatMap(c => c.create({ chatId: "c1", agent, sessionKindId } as never).map(tool => tool.name)),
-        field: fields.map(f => f.agents.includes(agent) ? f.create({ chatId: "c1", agent, sessionKindId }) : null).find(Boolean) ?? null,
       };
     },
     /** A second connection to the plugin's database, for arranging data. */

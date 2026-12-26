@@ -19,7 +19,9 @@ import { MEANINGS_JOIN, NEW_DESCRIPTION, WORD_TEST, alreadySavedRefusal, manyFit
 import { definition as listeningDefinition, listeningInstructions } from "../src/speech/contract.ts";
 import { dialogueDefinition, dialogueInstructions } from "../src/speech/dialogue-contract.ts";
 import { drillAudioInstructions } from "../src/speech/backend.ts";
-import { LEARNER_LINE_AT_DESCRIPTION, LINES_DESCRIPTION, MARKED_CUE, MOMENT_KIND, NO_LAST_ANSWER, NO_TYPED_TEXT, ONE_NATURAL_LINE, SCENE_CHECK_ONLY, SCENE_LESSON_ONLY, SECOND_SCENE, SETTING_DESCRIPTION, SPEAKERS_DESCRIPTION, UNKNOWN_WORD_CASE, UNKNOWN_WORD_DESCRIPTION, awkwardRefusal, cueAnswerRefusal, fewLinesRefusal, lateBubbleRefusal, misquoteRefusal, naturalRefusal, noLearnerVoiceRefusal, sceneDefinition, sceneInstructions, sceneQuestionSchema, unusedWordRefusal } from "../src/repository/questions/correction-scene.ts";
+import { LEARNER_LINE_AT_DESCRIPTION, LINES_DESCRIPTION, MARKED_CUE, MOMENT_KIND, NO_LAST_ANSWER, NO_TYPED_TEXT, ONE_NATURAL_LINE, SCENE_LESSON_ONLY, SECOND_SCENE, SETTING_DESCRIPTION, SPEAKERS_DESCRIPTION, UNKNOWN_WORD_CASE, UNKNOWN_WORD_DESCRIPTION, awkwardRefusal, cueAnswerRefusal, fewLinesRefusal, lateBubbleRefusal, misquoteRefusal, naturalRefusal, noLearnerVoiceRefusal, sceneDefinition, sceneInstructions, sceneQuestionSchema, unusedWordRefusal } from "../src/repository/questions/correction-scene.ts";
+import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_TOOL, choiceDefinition } from "../src/repository/questions/lesson-choice.ts";
+import { checkAndPredict } from "../src/repository/questions/variants.ts";
 const MODEL = { id: "m", label: "Voice model", maxTextLength: 1000, languages: ["es", "zh"] };
 const VOICES = [{ voiceId: "v1", name: "One" }, { voiceId: "v2", name: "Two" }];
 /** Every model-facing code string, filled with a fixed model and voices where the code fills in values.
@@ -33,12 +35,15 @@ const CODE_STRINGS: Record<string, string> = {
   dialogue_probe: dialogueDefinition.probe.description, dialogue_question: dialogueDefinition.teach.description,
   dialogueInstructions: dialogueInstructions(MODEL, VOICES),
   typed_probe: typedDefinition.probe.description, typed_question: typedDefinition.teach.description,
+  choice_probe: choiceDefinition.probe.description, choice_question: choiceDefinition.teach.description, CHOICE_LESSON_ONLY,
+  // Every prediction tool's description has this form.
+  choice_prediction: checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL })[1].teach!.description,
   lesson_summary: SUMMARY_DESCRIPTION, unreachedRefusal: unreachedRefusal("n2 (Order)"), SECOND_CARD,
   EXTRACT_INSTRUCTIONS, ASSESS_INSTRUCTIONS,
   // The correction scene, its voice note and its refusals, with their placeholders.
   correction_scene: sceneDefinition.teach.description, sceneInstructions: sceneInstructions(MODEL, VOICES),
   misquoteRefusal: misquoteRefusal("${learnerLine.text}", ["${typed text}"]), awkwardRefusal: awkwardRefusal("${part}"), naturalRefusal: naturalRefusal("${i}" as never, "${part}"),
-  ONE_NATURAL_LINE, MOMENT_KIND, MARKED_CUE, SECOND_SCENE, SCENE_LESSON_ONLY, SCENE_CHECK_ONLY,
+  ONE_NATURAL_LINE, MOMENT_KIND, MARKED_CUE, SECOND_SCENE, SCENE_LESSON_ONLY,
   // The scene's field descriptions and its other refusals.
   SETTING_DESCRIPTION, UNKNOWN_WORD_DESCRIPTION, LEARNER_LINE_AT_DESCRIPTION, SPEAKERS_DESCRIPTION, LINES_DESCRIPTION,
   NO_TYPED_TEXT, NO_LAST_ANSWER, UNKNOWN_WORD_CASE, fewLinesRefusal: fewLinesRefusal("${learnerLineAt}" as never),
@@ -138,10 +143,10 @@ const HASHES: Record<string, string> = {
   drillAudioInstructions: "c287aa021a1be50ade3e27c1dd1a48754a45728af948cbfeafd731f97a47f911",
   listening_probe: "b2a91d3ff5ea979b09ad1f1aef4dba8ce13256a0662270d5f8e38c89e0642e16",
   listening_question: "fed6cb0d45e80f3279782bc051196b0aa28386e75b5de89552463cde2ede2d1c",
-  listeningInstructions: "e2af864e8ab5dd01238307df6ed670a3300f7c9a28f59820c0fa534596d3694d",
+  listeningInstructions: "2c17cce257cf0037dce8b131a15f4777ce61ecf7a70f7a40424bf0f046b83972",
   dialogue_probe: "92de9079df59f76760d56e7bc84d98cbdd795c9328d2a70f548c69d66a0958f2",
   dialogue_question: "d7cf377bc14817d22d35c78d2a28c9158a9f1548bd30768cca7298b0871db06a",
-  dialogueInstructions: "0efb434aeee2a4d304787d4ffcfa13faa1a3a45875914d2ae72ee8f43ad90f8a",
+  dialogueInstructions: "90419d0258375b74fe2a02c1c720dec8f6a84048d7c7761659a815ef96f4a7ce",
   typed_probe: "62716e7c9d8032244298b450b750a0a0a8f671d7c27888bf0f81b2472d1b137c",
   typed_question: "dafe19396cd0c0ca7cd55e7853e34290325bcdc70da1a5ad2112e1d9ee00e51f",
   lesson_summary: "d4eb38b31d882a4e30961bcd390290560b2d3638e4d5a819df6121a8aa7a0b31",
@@ -149,7 +154,7 @@ const HASHES: Record<string, string> = {
   SECOND_CARD: "f68af8387b293b4f651a6d45ba4605d5d2f7f0a0d08cd0e791b169c383fd6e40",
   EXTRACT_INSTRUCTIONS: "a98990f576b5299f85f331734e00eb395ad87c09a7c37beaf3b76808897321cb",
   ASSESS_INSTRUCTIONS: "d68b95f0419f2d56134cc66e872c39c0f113cba3803f7dc81d11bdc7399fbe29",
-  correction_scene: "cad7b41728bf870d5e14762a0248158703b162af1b9ceca2ff4801b23f06fff9",
+  correction_scene: "1412087e3a3b5bdf95757a0e839d41139cc84fc4d94c98a66b71353cc3f369b9",
   sceneInstructions: "7942c480dbce0cdaee346ad4f1498b1fa9987aff2f58149aa173fcad2a15cfa3",
   misquoteRefusal: "d1ae8b1a67d30b01d585de052f93a0ae5c9310da45281a68afa7b7f95f56a0f8",
   awkwardRefusal: "b58eb996a752036181bf484a6281e17139a940d8d9209763b5772a03de1f0334",
@@ -159,7 +164,6 @@ const HASHES: Record<string, string> = {
   MARKED_CUE: "ef5f43cb4664ace4412ad236c730044689ffecaf26f13c1e084c8900ff62c53c",
   SECOND_SCENE: "99ce21878922cbaabaa1f4874da6752b7e09206962279f969cc2376783ce7ff3",
   SCENE_LESSON_ONLY: "f0f79db65fe1198b0315d2ee1f383f52752d99464eefe3360df7e99a92dd79bf",
-  SCENE_CHECK_ONLY: "9aac9bc726dd28e75f293a60a2ee91f84da7d07888622e69c6a356f097df4132",
   SETTING_DESCRIPTION: "f060c2f325bd4c95b34e1990a141629982d5e45c45c1a8dd38263949d1952033",
   UNKNOWN_WORD_DESCRIPTION: "e597ae2161aa3a332a8f15cccc14b8910db38423f554a3cf02238629c607b285",
   LEARNER_LINE_AT_DESCRIPTION: "7a4905bb6dd2b6d4f78018fead75cb7dd15390f131c604029a6cca1661512151",
@@ -288,6 +292,10 @@ const HASHES: Record<string, string> = {
   newOnlyWithMeaningRefusal: "7b44f75b70affa1c85084f73a39a2841426afeaeca782ecd8ea64004bf2d71cf",
   notSavedNewRefusal: "42ca55b71443c5f71ab48e3509302f67727d813c81a181229ced5bb585b04179",
   hingeNotSavedNewRefusal: "323f16def2c4c269422e979876ebc0e01c42431533a876bc9b81c6f72ffddeaf",
+  choice_probe: "23eea4b7ff2cfef1b3c0eba2bf805aaaf7eb01669ff18f2cd43693043db79c91",
+  choice_question: "8ddf7e9516976867a7229942e31d393d172adbb4e87f9b2c19ed633c42ac6ba1",
+  CHOICE_LESSON_ONLY: "ff97995ca8dae7400b576f891b1b5dc26b97da34e284ea24143cb587d1a24f64",
+  choice_prediction: "2ca83865c2b011887a939a025b42c0e3a4deff7d43e1c4c5c3893e7912812164",
   WORD_TEST: "1c1fa9e2c3f7126dcef8dbd28c61b3c4e63f2d388a589ba2094c41308d5586d7",
   TYPED_TARGET_DESCRIPTION: "7b8fc832d668c6a541b13d15f7d3dd1d04dbdfc05d84841ce3e1a3f1e66b6efb",
   SCENE_TARGET_DESCRIPTION: "97cc64dfe42aa356e0e8a63f27eea44a6bb4e69cdbd4fdfd5d38c4616ae971cc",

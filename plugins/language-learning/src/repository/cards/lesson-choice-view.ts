@@ -1,12 +1,9 @@
-import type {
-  PluginAnsweredOption, PluginBadgeProps, PluginChoiceOption, PluginConfidencePickerProps, PluginConfidenceValue,
-  PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps,
-  PluginQuestionGradingOutcome, PluginQuestionMountContext, PluginUi,
-} from "learnharness-plugin-api";
+import type { PluginAnsweredOption, PluginBadgeProps, PluginChoiceOption, PluginConfidencePickerProps, PluginConfidenceValue, PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionGradingOutcome, PluginUi } from "learnharness-plugin-api";
+import type { EditorProps, MountContext } from "../../speech/question-props.ts";
 import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { shuffleOptions } from "../../speech/editor.ts";
 import { combine, markdown } from "../../speech/views.ts";
-import { lessonChoiceKey, type LessonChoiceAnswer, type LessonChoicePayload } from "../questions/lesson-choice.ts";
+import { lessonChoiceCorrect, lessonChoiceKey, type LessonChoiceAnswer, type LessonChoicePayload } from "../questions/lesson-choice.ts";
 
 type ChoiceUi = Pick<PluginUi, "mountOptionList" | "mountAnsweredOptions" | "mountConfidencePicker" | "mountConfidenceReadout" | "mountMarkdown">;
 const DONT_KNOW_KEY = "dont-know";
@@ -23,15 +20,16 @@ function confidenceValue(value: unknown): PluginConfidenceValue {
   return value === 0 || value === 30 || value === 50 || value === 70 || value === 90 || value === 100 ? value : DEFAULT_CONFIDENCE;
 }
 
-function readDraft(state: PluginQuestionAnswerState, priorConfidence: PluginConfidenceValue = DEFAULT_CONFIDENCE): { choice?: string; dontKnow?: true; confidence: PluginConfidenceValue } {
+function readDraft(state: PluginQuestionAnswerState, priorConfidence: PluginConfidenceValue = DEFAULT_CONFIDENCE): { choices?: string[]; dontKnow?: true; confidence: PluginConfidenceValue } {
   const value = state.status === "empty" ? null : state.value;
   if (!value || typeof value !== "object" || Array.isArray(value)) return { confidence: DEFAULT_CONFIDENCE };
   if (value.dontKnow === true) return { dontKnow: true, confidence: priorConfidence };
-  return { ...(typeof value.choice === "string" ? { choice: value.choice } : {}), confidence: confidenceValue(value.confidence) };
+  const choices = Array.isArray(value.choices) ? value.choices.filter((choice): choice is string => typeof choice === "string") : [];
+  return { ...(choices.length ? { choices } : {}), confidence: confidenceValue(value.confidence) };
 }
 
 /** Controls own presentation and focus. The plugin publishes the draft and the host owns submission. */
-export function mountLessonChoiceEditor(container: HTMLElement, props: PluginQuestionEditorProps<LessonChoicePayload>, ui: ChoiceUi): PluginQuestionEditorHandle {
+export function mountLessonChoiceEditor(container: HTMLElement, props: EditorProps<LessonChoicePayload>, ui: ChoiceUi): PluginQuestionEditorHandle {
   const { signal } = props;
   if (signal.aborted) return { update() {}, focus() {}, dispose() {} };
   const choices = orderedOptions(props.input.payload, props.questionId);
@@ -46,14 +44,19 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: PluginQue
   const publish = () => {
     if (!live()) return;
     if (draft.dontKnow) props.onChange({ status: "ready", value: { dontKnow: true } });
-    else if (draft.choice !== undefined) props.onChange({ status: "ready", value: { choice: draft.choice, confidence: draft.confidence } });
+    else if (draft.choices !== undefined) props.onChange({ status: "ready", value: { choices: draft.choices, confidence: draft.confidence } });
     else props.onChange({ status: "unready", value: { confidence: draft.confidence } });
   };
-  const select = ([key]: readonly string[]) => {
+  const multiple = !!props.input.payload.multiSelect;
+  /** The rows the draft selects, in the order shown. */
+  const selectedKeys = () => draft.dontKnow ? [DONT_KNOW_KEY] : choices.filter(entry => draft.choices?.includes(entry.choice)).map(entry => entry.row.key);
+  const select = (keys: readonly string[]) => {
     if (!live()) return;
-    const choice = choices.find(entry => entry.row.key === key)?.choice;
-    if (key !== DONT_KNOW_KEY && choice === undefined) return;
-    draft = key === DONT_KNOW_KEY ? { dontKnow: true, confidence: draft.confidence } : { choice, confidence: draft.confidence };
+    // I don't know stands alone: picking it clears the options, and picking an option clears it.
+    const skip = keys.includes(DONT_KNOW_KEY) && !(draft.dontKnow && keys.length > 1);
+    const picked = choices.filter(entry => keys.includes(entry.row.key)).map(entry => entry.choice);
+    if (skip) draft = { dontKnow: true, confidence: draft.confidence };
+    else draft = { ...(picked.length ? { choices: picked } : {}), confidence: draft.confidence };
     apply(); publish();
   };
   const setConfidence = (value: PluginConfidenceValue) => {
@@ -61,10 +64,9 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: PluginQue
     draft = { ...draft, confidence: value };
     apply(); publish();
   };
-  const selectionProps = (): PluginOptionListProps => {
-    const key = draft.dontKnow ? DONT_KNOW_KEY : choices.find(entry => entry.choice === draft.choice)?.row.key;
-    return { label: "Answer options", mode: "single", options, selected: key === undefined ? [] : [key], disabled: !active, onChange: select };
-  };
+  const selectionProps = (): PluginOptionListProps => ({
+    label: "Answer options", mode: multiple ? "multiple" : "single", options, selected: selectedKeys(), disabled: !active, onChange: select,
+  });
   const confidenceProps = (): PluginConfidencePickerProps => ({ label: "Confidence", value: draft.confidence, onChange: setConfidence, disabled: !active || !!draft.dontKnow });
   const close = () => {
     if (disposed) return;
@@ -103,7 +105,7 @@ export function lessonChoiceGradeBadge(grading: Readonly<PluginQuestionGradingOu
   return undefined;
 }
 
-export function mountLessonChoiceAnswered(container: HTMLElement, props: PluginQuestionMountContext<LessonChoicePayload> & { readonly answer: LessonChoiceAnswer }, ui: ChoiceUi): () => void {
+export function mountLessonChoiceAnswered(container: HTMLElement, props: MountContext<LessonChoicePayload> & { readonly answer: LessonChoiceAnswer }, ui: ChoiceUi): () => void {
   const { signal, input: { question, payload }, answer } = props;
   if (signal.aborted) return () => {};
   const body = container.ownerDocument.createElement("div");
@@ -111,8 +113,9 @@ export function mountLessonChoiceAnswered(container: HTMLElement, props: PluginQ
   container.append(body);
   const cleanups: (() => void)[] = [() => body.remove()];
   const dispose = combine(cleanups);
+  const correct = lessonChoiceCorrect(payload);
   const options: PluginAnsweredOption[] = orderedOptions(payload, props.questionId).map(({ row, choice }) => ({
-    ...row, correct: choice === payload.correctAnswer.trim(), selected: "choice" in answer && choice === answer.choice,
+    ...row, correct: correct.includes(choice), selected: "choices" in answer && answer.choices.includes(choice),
   }));
   if ("dontKnow" in answer) options.push({ key: DONT_KNOW_KEY, label: DONT_KNOW_LABEL, selected: true });
   try {

@@ -1,9 +1,10 @@
 /** An answered listening or dialogue question shows its options in the order the learner saw them while it was
  * pending, rebuilt from the question id. Nothing about the order is saved. */
+import type { EditorProps } from "../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type { PluginQuestionEditorProps } from "learnharness-plugin-api";
+
 import type { ListeningPayload } from "../../src/speech/contract.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountAnswerEditor } from "../../src/speech/editor.ts";
@@ -21,7 +22,7 @@ const load = async () => { throw new Error("no audio in tests"); };
 const LABELS = ["eins", "zwei", "drei", "vier", "fünf"];
 const options = LABELS.map(label => ({ label }));
 const base = (payload: unknown, questionId: string) => ({ input: { question: "Hör zu.", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal });
-const editor = (payload: unknown, questionId: string) => ({ ...base(payload, questionId), active: true, answer: { status: "empty" }, onChange() {} }) as unknown as PluginQuestionEditorProps<never>;
+const editor = (payload: unknown, questionId: string) => ({ ...base(payload, questionId), active: true, answer: { status: "empty" }, onChange() {} }) as unknown as EditorProps<never>;
 const pendingOrder = (root: HTMLElement) => [...root.querySelectorAll(".lh-listening-option > span")].map(node => node.textContent);
 const answeredOrder = (root: HTMLElement) => [...root.querySelectorAll(".lh-listening-option__label")].map(node => node.textContent);
 

@@ -41,6 +41,7 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
   const handlers = new Map<string, (input: unknown) => unknown>();
   const questionTypes = new Map<string, Filtered & { probe?: { toolName: string }; teach?: { toolName: string }; validateQuestion?: unknown }>();
   const problemTypes = new Map<string, Filtered & { tool: { toolName: string }; validateProblem?: unknown }>();
+  const sessionKinds = new Map<string, { quizTypes?: readonly string[] }>();
   const provider: TtsProvider = {
     ...createElevenLabsProvider({ fetch: async () => { throw new Error("no network in tests"); } }),
     listModels: async () => [{ id: "eleven_flash_v2_5", label: "Flash v2.5", maxTextLength: 50, languages: ["es"] }, { id: "eleven_v3", label: "Eleven v3", maxTextLength: 3000, languages: ["es"] }],
@@ -77,8 +78,11 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
     },
     registerInstructions: (value: object) => add("instructions", value),
     registerTools: (value: object) => add("tools", value),
-    registerToolFields: (value: object) => add("fields", value),
-    registerSessionKind: (definition: { id: string }) => add("session kind", definition.id),
+    registerSessionKind(definition: { id: string; quizTypes?: readonly string[] }) {
+      const off = add("session kind", definition.id);
+      sessionKinds.set(`${ID}:${definition.id}`, definition);
+      return () => { off(); sessionKinds.delete(`${ID}:${definition.id}`); };
+    },
     registerRecordKind: (definition: { id: string }) => add("record kind", definition.id),
     events: { emit() {}, on: (listener: unknown) => add("listener", listener) },
   } as unknown as PluginBackendContext;
@@ -91,18 +95,19 @@ export function harness(t: TestContext, dataDirectory?: string, options: { langu
   };
   const names = (kind: string) => [...(live.get(kind) ?? [])].filter(key => typeof key === "string").sort();
   const size = (kind: string) => live.get(kind)?.size ?? 0;
-  /** What the host offers one turn: the question or problem tools and instruction texts whose filters match. */
+  /** What the host offers one turn: the question or problem tools and instruction texts whose filters match. A
+   * "selected" question type is offered only by a session kind that lists it. */
   const turn = (sessionKindId: string, agent: "prober" | "teacher" | "practice") => {
     const applies = (value: Filtered) => !value.sessionKinds || value.sessionKinds.includes(sessionKindId);
     return {
-      questionTools: agent === "practice" ? [] : [...questionTypes.values()].filter(applies).map(type => (agent === "prober" ? type.probe : type.teach)?.toolName).filter(Boolean).sort(),
+      questionTools: agent === "practice" ? [] : [...questionTypes].filter(([id, type]) => type.availability === "selected" ? !!sessionKinds.get(sessionKindId)?.quizTypes?.includes(id) : applies(type)).map(([, type]) => type).map(type => (agent === "prober" ? type.probe : type.teach)?.toolName).filter(Boolean).sort(),
       problemTools: agent === "practice" ? [...problemTypes.values()].filter(applies).map(type => type.tool.toolName).sort() : [],
       notes: [...(live.get("instructions") ?? [])].map(value => value as Filtered & { agents: string[]; text: string }).filter(value => value.agents.includes(agent) && applies(value)).map(value => value.text),
     };
   };
   return { cleanup, call, names, size, live, counts, turn, questionTypes, problemTypes, directory };
 }
-type Filtered = { sessionKinds?: string[] };
+type Filtered = { sessionKinds?: string[]; availability?: "selected" };
 
 /** Text-to-speech set up: a key, the model list and the main voice, so speech counts as ready. */
 export async function speechReady(h: ReturnType<typeof harness>): Promise<void> {

@@ -5,9 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 import type { PluginBackendContext, PluginInstructions, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { activate, drillAudioInstructions, type ListeningStatus } from "../../src/speech/backend.ts";
-import { definition, listeningInstructions, PROBE_TOOL, TEACH_TOOL } from "../../src/speech/contract.ts";
-import { dialogueDefinition, dialogueInstructions } from "../../src/speech/dialogue-contract.ts";
+import { definition, listeningInstructions, PREDICT_TOOL, PROBE_TOOL, TEACH_TOOL } from "../../src/speech/contract.ts";
+import { dialogueDefinition, dialogueInstructions, DIALOGUE_PREDICT_TOOL } from "../../src/speech/dialogue-contract.ts";
 import { createElevenLabsProvider } from "../../src/speech/engine/elevenlabs.ts";
+import { checkAndPredict } from "../../src/repository/questions/variants.ts";
 import { SpeechError } from "../../src/speech/engine/limits.ts";
 import type { ModelInfo, TtsProvider, VoiceRef } from "../../src/speech/engine/provider.ts";
 import { KEY, memoryCache } from "../harness.ts";
@@ -56,7 +57,7 @@ async function harness(t: { after(fn: () => Promise<unknown>): unknown }, dataDi
     signal: controller.signal,
     handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => { handlers.delete(name); }; },
     registerQuestionType(value: PluginQuestionTypeDefinition) {
-      const name = value.id === "listening" ? "question" : "dialogue";
+      const name = value.id.startsWith("listening-dialogue") ? "dialogue" : "question";
       questions.push(value); log.push(`${name}+`); return () => { log.push(`${name}-`); };
     },
     registerInstructions(value: PluginInstructions) { instructions.push(value); log.push("instructions+"); return () => { log.push("instructions-"); }; },
@@ -79,9 +80,11 @@ async function makeReady(h: Awaited<ReturnType<typeof harness>>) {
 
 test("the type registers at activation; poses are refused and instructions withheld until Ready", async t => {
   const h = await harness(t);
-  assert.deepEqual(h.log, ["question+", "dialogue+"], "registered at once so pending questions stay answerable");
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+"], "registered at once so pending questions stay answerable");
   const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[0]!;
-  assert.deepEqual(rest, definition);
+  assert.deepEqual(rest, checkAndPredict(definition, { toolName: PREDICT_TOOL })[0]);
+  const { validateQuestion: _v, validateAnswer: _a, gradeAnswer: _g, ...prediction } = h.questions[1]!;
+  assert.deepEqual(prediction, checkAndPredict(definition, { toolName: PREDICT_TOOL })[1]);
   assert.equal(rest.probe?.toolName, PROBE_TOOL);
   assert.equal(rest.teach?.toolName, TEACH_TOOL);
   for (const hook of [validateQuestion, validateAnswer, gradeAnswer]) assert.equal(typeof hook, "function");
@@ -93,17 +96,17 @@ test("the type registers at activation; poses are refused and instructions withh
   const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
   assert.deepEqual(listed.models, [other, flash]);
   assert.deepEqual(listed.status.model, flash, "the preferred default is chosen and snapshotted");
-  assert.deepEqual(h.log, ["question+", "dialogue+"], "no voice yet");
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+"], "no voice yet");
   assert.match(pose()[0]!, /isn't set up/);
   const ready = await h.call("save-speech-settings", { voiceId: "  voice-1  " });
   assert.equal(ready.ready, true);
   assert.equal(ready.voiceId, "voice-1");
-  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"]);
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+"]);
   assert.deepEqual(pose(), []);
   assert.deepEqual(h.instructions[0], { agents: ["prober", "teacher"], text: listeningInstructions(flash) });
   assert.ok(h.events.some(([topic]) => topic === "status-changed"));
   h.cleanup();
-  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+", "instructions-", "dialogue-", "question-"]);
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+", "instructions-", "dialogue-", "dialogue-", "question-", "question-"]);
   assert.equal(h.handlers.size, 0);
 });
 
@@ -111,10 +114,10 @@ test("readiness changes only swap instructions; a pending answer still validates
   const h = await harness(t);
   await makeReady(h);
   await h.call("save-speech-settings", { voiceId: "voice-2" });
-  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"], "a voice change keeps the instructions");
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+"], "a voice change keeps the instructions");
   const switched = await h.call("save-speech-settings", { modelId: other.id });
   assert.deepEqual(switched.model, other);
-  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+", "instructions-", "instructions+"]);
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+", "instructions-", "instructions+"]);
   assert.match(h.instructions[1]!.text, /ja/);
   await assert.rejects(h.call("save-speech-settings", { modelId: "not-listed" }), /Reload the model list/);
   await assert.rejects(h.call("save-speech-settings", { model: flash }), /Unknown setting/);
@@ -232,7 +235,7 @@ test("the API key is stored owner-only, survives restart and is never returned",
   const status = await restarted.call("get-status");
   assert.equal(status.ready, true);
   assert.deepEqual(status.model, flash);
-  assert.deepEqual(restarted.log, ["question+", "dialogue+", "instructions+"], "Ready at startup without a network call");
+  assert.deepEqual(restarted.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+"], "Ready at startup without a network call");
   restarted.cleanup();
 });
 
@@ -360,7 +363,7 @@ test("a v0.1.0 settings file loads unchanged, with dialogue defaults", async t =
   assert.equal(status.voiceId, "voice-1");
   assert.equal(status.voice, undefined);
   assert.deepEqual(status.dialogue, DIALOGUE_DEFAULTS);
-  assert.deepEqual(h.log, ["question+", "dialogue+", "instructions+"]);
+  assert.deepEqual(h.log, ["question+", "question+", "dialogue+", "dialogue+", "instructions+"]);
   h.cleanup();
 });
 
@@ -539,8 +542,8 @@ test("synthesize and synthesize-dialogue pass regenerate through: a new take, th
 
 test("the dialogue type registers at activation; poses need dialogue readiness and its own instructions", async t => {
   const h = await harness(t);
-  const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[1]!;
-  assert.deepEqual(rest, dialogueDefinition);
+  const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[2]!;
+  assert.deepEqual(rest, checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL })[0]);
   const payload = {
     language: "es",
     speakers: [{ role: "Friend 1", voiceId: diego.voiceId }, { role: "Friend 2", voiceId: lucia.voiceId }],
@@ -568,7 +571,7 @@ test("the dialogue type registers at activation; poses need dialogue readiness a
   assert.deepEqual(validateAnswer!(pending), [], "a pending dialogue stays answerable when not ready");
   assert.deepEqual(await gradeAnswer!(pending), { modality: "listening", kind: "dialogue", outcome: "audio_unavailable", assessment: "unassessed" });
   h.cleanup();
-  assert.deepEqual(h.log.slice(-3), ["instructions-", "dialogue-", "question-"]);
+  assert.deepEqual(h.log.slice(-5), ["instructions-", "dialogue-", "dialogue-", "question-", "question-"]);
 });
 
 test("the pause between lines is a 0–1.5 s slider value in 0.1 s steps, saved with the dialogue settings", async t => {
@@ -697,14 +700,14 @@ test("cleanup unregisters everything even when unregistering throws, and rethrow
       dataDirectory: h.directory,
       signal: new AbortController().signal,
       handle: () => () => {},
-      registerQuestionType: (value: PluginQuestionTypeDefinition) => { const name = value.id === "listening" ? "question" : "dialogue"; return () => { calls.push(name); if (throwing.includes(name)) throw new Error(name); }; },
+      registerQuestionType: (value: PluginQuestionTypeDefinition) => { const name = value.id.startsWith("listening-dialogue") ? "dialogue" : "question"; return () => { calls.push(name); if (throwing.includes(name)) throw new Error(name); }; },
       registerInstructions: () => () => { calls.push("instructions"); if (throwing.includes("instructions")) throw new Error("instructions"); },
       events: { emit() {}, on() { return () => {}; } },
     } as unknown as PluginBackendContext;
     const providers = [{ ...createElevenLabsProvider({ fetch: async () => { throw new Error("no network in tests"); } }), isReady: () => true }];
     const cleanup = activate(ctx, { providers, cache: memoryCache() });
     assert.throws(cleanup, { message: throwing.at(-1) }, throwing.join());
-    assert.deepEqual(calls, ["instructions", "dialogue", "question"], throwing.join());
+    assert.deepEqual(calls, ["instructions", "dialogue", "dialogue", "question", "question"], throwing.join());
     h.cleanup();
   }
 });

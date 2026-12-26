@@ -7,6 +7,12 @@ import { Store } from "../src/repository/db/store.ts";
 import { listeningInstructions } from "../src/speech/contract.ts";
 import { harness, ID, KEY, speechReady } from "./harness.ts";
 
+// A lesson kind lists every lesson question type, so its tools are offered together.
+const LESSON_TOOLS = {
+  prober: ["choice_probe", "dialogue_probe", "listening_probe", "typed_probe"],
+  teacher: ["choice_prediction", "choice_question", "correction_scene", "dialogue_prediction", "dialogue_question", "listening_prediction", "listening_question", "typed_prediction", "typed_question"],
+};
+
 test("one activation registers the speech and repository parts once each", t => {
   const h = harness(t, undefined, { languages: ["es"] });
   assert.deepEqual(h.names("handler"), [
@@ -14,15 +20,14 @@ test("one activation registers the speech and repository parts once each", t => 
     "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-playback", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
     "synthesize", "synthesize-dialogue", "word-meanings",
   ]);
-  assert.deepEqual(h.names("question"), ["correction-scene", "listening", "listening-dialogue", "typed"], "the Listening questions, the typed task and the correction scene (no word checklist)");
+  assert.deepEqual(h.names("question"), ["choice", "choice-predict", "correction-scene", "listening", "listening-dialogue", "listening-dialogue-predict", "listening-predict", "typed", "typed-predict"], "the lesson question types with their predictions (no word checklist)");
   assert.deepEqual(h.names("record kind"), ["repository"]);
   assert.deepEqual(h.names("problem"), ["dictogloss", "drill", "hinge_reading", "story_relay"]);
   assert.deepEqual(h.turn(`${ID}:es-practice`, "practice").problemTools, ["dictogloss", "drill", "hinge_reading", "story_relay"]);
   assert.deepEqual(h.turn("practice", "practice").problemTools, [], "never in native practice");
-  assert.deepEqual(h.turn(`${ID}:es-lesson`, "prober").questionTools, ["dialogue_probe", "listening_probe", "typed_probe"]);
-  assert.deepEqual(h.turn(`${ID}:es-lesson`, "teacher").questionTools, ["correction_scene", "dialogue_question", "listening_question", "typed_question"]);
+  assert.deepEqual(h.turn(`${ID}:es-lesson`, "prober").questionTools, LESSON_TOOLS.prober);
+  assert.deepEqual(h.turn(`${ID}:es-lesson`, "teacher").questionTools, LESSON_TOOLS.teacher);
   assert.deepEqual(h.names("worker").length, 3);
-  assert.equal(h.size("fields"), 1);
   for (const [kind, set] of h.live) if (kind !== "instructions" && kind !== "tools" && kind !== "listener") assert.equal(h.counts.get(kind), set.size, `${kind} registered once`);
 });
 
@@ -49,14 +54,11 @@ test("cleanup releases everything both parts registered", async t => {
   h.cleanup();
 });
 
-// Every lesson kind also offers the typed task, and its teacher the correction scene, with the same kinds
-// filter, so they are listed with the Listening tools.
-const LISTENING_TOOLS = { prober: ["dialogue_probe", "listening_probe", "typed_probe"], teacher: ["correction_scene", "dialogue_question", "listening_question", "typed_question"] };
 
 test("Listening questions and instructions are offered in the language kinds only", async t => {
   const h = harness(t, undefined, { languages: ["es"] });
   for (const agent of ["prober", "teacher"] as const) {
-    assert.deepEqual(h.turn(`${ID}:es-lesson`, agent).questionTools, LISTENING_TOOLS[agent], agent);
+    assert.deepEqual(h.turn(`${ID}:es-lesson`, agent).questionTools, LESSON_TOOLS[agent], agent);
     assert.deepEqual(h.turn("teach", agent).questionTools, [], `${agent} in a native session`);
     assert.deepEqual(h.turn(`${ID}:fr-lesson`, agent).questionTools, [], `${agent} in a language that is not listed`);
   }
@@ -72,7 +74,7 @@ test("Listening questions and instructions follow the languages list", async t =
   const h = harness(t, undefined, { languages: ["es"] });
   await speechReady(h);
   await h.call("save-repository-settings", { languages: ["es", "zh"] });
-  assert.deepEqual(h.turn(`${ID}:zh-lesson`, "prober").questionTools, LISTENING_TOOLS.prober, "a language added later gets them");
+  assert.deepEqual(h.turn(`${ID}:zh-lesson`, "prober").questionTools, LESSON_TOOLS.prober, "a language added later gets them");
   assert.ok(h.turn(`${ID}:zh-lesson`, "teacher").notes.some(text => text.includes("listening_question")));
   await h.call("save-repository-settings", { languages: ["zh"] });
   assert.deepEqual(h.turn(`${ID}:es-lesson`, "prober").questionTools, [], "a removed language loses them");

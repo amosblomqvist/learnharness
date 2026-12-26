@@ -6,7 +6,7 @@ import { HEARD, WRITTEN } from "../../src/repository/ladder/abilities.ts";
 import { HEARD_DONE, createTools, dueItems, dueState, fixedSince, hardestPassed, ladderView, lookup, nextHeard, nextTest } from "../../src/repository/tools.ts";
 import { DUE_DESCRIPTION, PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "../../src/repository/sessions/instructions.ts";
 import { dayBounds, studyDay } from "../../src/repository/ladder/scheduler.ts";
-import { TARGET_DESCRIPTION, declaredField, validateDeclared } from "../../src/repository/questions/declare.ts";
+import { TARGET_DESCRIPTION, validateDeclared } from "../../src/repository/questions/declare.ts";
 import { abilityStates, wordStates } from "../../src/repository/ladder/abilities.ts";
 import { tempDir, tempStore } from "./helpers.ts";
 import { formKey } from "../../src/repository/words/normalize.ts";
@@ -295,11 +295,6 @@ it("checks the declared items when a question is posed", t => {
     ["casa", ["target must be a list of entries."]],
   ];
   for (const [value, problems] of rows) assert.deepEqual(validateDeclared(store, "es", value), problems, JSON.stringify(value));
-  const field = declaredField(store, "es");
-  assert.equal(field.name, "target");
-  assert.equal(field.replace, true);
-  assert.equal((field.schema as unknown as { description: string }).description, TARGET_DESCRIPTION);
-  assert.deepEqual(field.validate!([{ id: 99 }], { chatId: "c1", agent: "teacher", sessionKindId: "teach", tool: "quiz" }), validateDeclared(store, "es", [{ id: 99 }]));
 });
 
 it("the notes and the target field never name known_items", () => {

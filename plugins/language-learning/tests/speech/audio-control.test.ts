@@ -1,8 +1,9 @@
 /** The listening cards' player: a large Play, a waveform from the decoded clip, the time, a "1× | Slower" switch and
  * one status line. Open cards ask for their clip as they appear, once per question. */
+import type { MountContext } from "../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PluginQuestionMountContext } from "learnharness-plugin-api";
+
 import { mountAudioControl, type PlayerEnvironment } from "../../src/speech/audio-control.ts";
 import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/speech/audio-control-state.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
@@ -20,7 +21,7 @@ import type { DrillPayload } from "../../src/repository/questions/drill.ts";
 
 const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
-const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as PluginQuestionMountContext<ListeningPayload>;
+const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as MountContext<ListeningPayload>;
 
 test("the open card's player: a round Play, the speed switch at 1×, no panel label; a flat line and \"Preparing audio…\" while the clip loads", async () => {
   let finish!: (value: LoadedAudio) => void;

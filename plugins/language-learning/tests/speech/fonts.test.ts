@@ -1,11 +1,12 @@
 /** The plugin's question cards follow the app's font rule. Content (option texts, prompts, transcript lines,
  * answers, scene lines, the turn, the answer boxes) carries the app's reading-font classes, .lh-prose and .lh-input;
  * labels, tags and buttons carry neither, so they stay in the base font like the app's own cards. */
+import type { EditorProps } from "../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import type { PluginQuestionEditorProps } from "learnharness-plugin-api";
+
 import type { ListeningPayload } from "../../src/speech/contract.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountAnswerEditor } from "../../src/speech/editor.ts";
@@ -24,7 +25,7 @@ const pickers = { mountConfidencePicker: () => ({ update() {}, focus() {}, dispo
 const display: DisplaySettings = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} };
 const load = async () => { throw new Error("no audio in tests"); };
 const base = (payload: unknown) => ({ input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal });
-const editor = (payload: unknown) => ({ ...base(payload), active: true, answer: { status: "empty" }, onChange() {} }) as unknown as PluginQuestionEditorProps<never>;
+const editor = (payload: unknown) => ({ ...base(payload), active: true, answer: { status: "empty" }, onChange() {} }) as unknown as EditorProps<never>;
 const prose = (root: HTMLElement, selector: string) => [...root.querySelectorAll(selector)].map(node => node.classList.contains("lh-prose"));
 const PLAIN = "button, .lh-scene-bubble__who, .lh-scene-turn__label, .lh-typed-kind, .lh-listening-transcript__label, .lh-listening-committed__label, .lh-listening-dialogue-line__role";
 

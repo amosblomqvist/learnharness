@@ -1,4 +1,4 @@
-// Registration of kinds, notes, tools, fields, settings, typed task and lesson summary.
+// Registration of kinds, notes, tools, settings, lesson question types and lesson summary.
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PROBER_NOTE, TOOL_NOTE } from "../../src/repository/sessions/instructions.ts";
@@ -26,24 +26,47 @@ it("gives notes and tools to the language kinds only, due_items and the practice
   assert.match(drill.notes[1]!, /If you have the `due_items` tool/);
   assert.deepEqual(drill.tools, ["lookup_items", "due_items"]);
   for (const [kind, agent] of [["teach", "prober"], ["teach", "teacher"], ["practice", "practice"], ["other-plugin:es-lesson", "teacher"]] as const)
-    assert.deepEqual(h.turn(kind, agent), { notes: [], tools: [], field: null }, `${kind} ${agent}`);
+    assert.deepEqual(h.turn(kind, agent), { notes: [], tools: [] }, `${kind} ${agent}`);
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   await call("save-repository-settings", { languages: ["zh"] });
-  assert.deepEqual(h.turn(lesson, "teacher"), { notes: [], tools: [], field: null }, "a removed language keeps nothing");
+  assert.deepEqual(h.turn(lesson, "teacher"), { notes: [], tools: [] }, "a removed language keeps nothing");
   assert.deepEqual(h.turn("language-learning:zh-lesson", "teacher").tools, ["lookup_items", "lesson_summary"]);
 });
 
-it("adds the target field to the question tools in language kinds only", async t => {
-  const h = harness(t, [], { languages: ["es"] });
-  assert.equal(h.fields.length, 1);
-  assert.deepEqual(h.fields[0]!.agents, ["prober", "teacher", "practice"]);
-  const field = h.turn("language-learning:es-practice", "practice").field;
-  assert.equal(field.name, "target");
-  assert.equal(field.replace, true);
-  assert.deepEqual(field.validate([{ form: "casa" }], { chatId: "c1", agent: "practice", tool: "problem" }), []);
-  assert.ok(h.turn("language-learning:es-lesson", "prober").field);
-  assert.equal(h.turn("teach", "teacher").field, null);
-  assert.equal(h.turn("practice", "practice").field, null);
+it("a lesson kind asks with the plugin's own question types, with the host's graded question tools off", async t => {
+  const h = harness(t, [{ id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON }, { id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
+  const lesson = h.sessionKinds.get("es-lesson");
+  assert.deepEqual(lesson.quizTypes, ["choice", "choice-predict", "typed", "typed-predict", "listening", "listening-predict", "listening-dialogue", "listening-dialogue-predict", "correction-scene"]);
+  assert.deepEqual(lesson.tools.prober, { list_sessions: false, list_propositions: false, probe: false, recall: false });
+  assert.deepEqual(lesson.tools.teacher, { list_sessions: false, list_propositions: false, quiz: false, explain: false });
+  assert.equal(h.sessionKinds.get("es-practice").quizTypes, undefined);
+  // The harness activates the repository part alone; the speech part registers the listening and dialogue types.
+  const own = lesson.quizTypes.filter((id: string) => !id.startsWith("listening"));
+  for (const id of own) {
+    const type = h.questionTypes.get(id);
+    assert.ok(type, id);
+    assert.equal(type.availability, "selected", id);
+    assert.equal(type.sessionKinds, undefined, id);
+    const predict = id.endsWith("-predict");
+    assert.equal(type.teachPresentation, predict ? "open" : "reveal", id);
+    assert.equal(!!type.probe, !predict && id !== "correction-scene", id);
+  }
+  const tools = own.flatMap((id: string) => [h.questionTypes.get(id).probe?.toolName, h.questionTypes.get(id).teach.toolName]).filter(Boolean);
+  assert.equal(new Set(tools).size, tools.length, "no two variants share a tool name");
+
+  const casa = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
+  const payload = { target: [{ id: casa }], options: [{ label: "house" }, { label: "horse" }], explanation: "casa = house.", correctAnswer: "house" };
+  for (const id of ["choice", "choice-predict"]) {
+    const choice = h.questionTypes.get(id);
+    const pose = (chatId: string, over: object = {}) => choice.validateQuestion({ chatId, variant: "teach", contractVersion: 1, input: { question: "casa?", nodeId: "n1", payload: { ...payload, ...over } } });
+    assert.deepEqual(pose("lesson"), [], id);
+    assert.deepEqual(pose("lesson", { target: [{ id: 999 }] }), ["id 999 is not a saved item in this language. Use an id from lookup_items or due_items, or declare the word by its dictionary form."]);
+    assert.match(pose("lesson", { correctAnswer: "dog" })[0], /must match the key/);
+    assert.deepEqual(pose("practice"), ["These questions are only available in language lessons."]);
+    const answered = { input: { question: "casa?", payload }, answer: { choices: ["house"], confidence: 70 } };
+    assert.deepEqual(choice.validateAnswer(answered), []);
+    assert.deepEqual(choice.gradeAnswer(answered), { correct: true });
+  }
 });
 
 it("saves the languages list and keeps it when the weights are reset", async t => {
@@ -75,7 +98,7 @@ it("registers one record kind and a lesson and a practice kind per listed langua
   assert.deepEqual(practice.prompts.practice, phasePrompt("practice", "Spanish", es));
   // Only the two knowledge-map readers are removed, in every phase the kind runs.
   const mapReaders = { list_sessions: false, list_propositions: false };
-  assert.deepEqual(lesson.tools, { prober: mapReaders, teacher: mapReaders });
+  assert.deepEqual(lesson.tools, { prober: { ...mapReaders, probe: false, recall: false }, teacher: { ...mapReaders, quiz: false, explain: false } });
   // Practice poses every drill with the plugin's drill tool, so the host's problem tool is off; conclude stays.
   assert.deepEqual(practice.tools, { practice: { ...mapReaders, problem: false } });
   assert.ok(lesson.icon?.startsWith("<svg"));
@@ -149,9 +172,9 @@ it("has no Language button, chat-status or track-chat call any more", async t =>
 
 // The repository now registers one question type, the typed task, so "no question type" became
 // "only the typed task".
-it("registers no word checklist question type, only the typed task and the correction scene, in any language", async t => {
+it("registers no word checklist question type, only the quiz, the typed task and the correction scene, in any language", async t => {
   const h = harness(t, [], { languages: ["es", "zh"] });
-  assert.deepEqual([...h.questionTypes.keys()].sort(), ["correction-scene", "typed"]);
+  assert.deepEqual([...h.questionTypes.keys()].sort(), ["choice", "choice-predict", "correction-scene", "typed", "typed-predict"]);
   assert.equal(h.handlers.has("item-forms"), false);
   for (const agent of ["prober", "teacher", "practice"]) assert.ok(!h.turn(LESSON, agent).tools.includes("word_checklist"), agent);
 });
@@ -164,12 +187,12 @@ it("offers the typed task to the prober and the teacher of the lesson kinds only
   ], { languages: ["es"] });
   const casa = Number(h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('es', 'word', 'casa', 'casa', 'house')").run().lastInsertRowid);
   const typed = () => h.questionTypes.get("typed");
-  assert.deepEqual(typed().sessionKinds, [LESSON], "the lesson kinds only, never practice or native sessions");
+  assert.equal(typed().availability, "selected", "offered only where a kind lists it");
   assert.equal(typed().probe.toolName, "typed_probe");
   assert.equal(typed().teach.toolName, "typed_question");
   assert.equal(typed().showThinking, false);
   assert.equal(typed().gradeAnswer, undefined, "no code grading: the tutor grades");
-  const pose = (chatId: string, payload: object) => typed().validateQuestion({ chatId, variant: "teach", contractVersion: 1, input: { question: "Say: my house", type: "check", nodeId: "n1", payload } }) ?? [];
+  const pose = (chatId: string, payload: object) => typed().validateQuestion({ chatId, variant: "teach", contractVersion: 1, input: { question: "Say: my house", nodeId: "n1", payload } }) ?? [];
   const base = { kind: "construction", correctAnswer: "Mi casa.", explanation: "casa = house." };
   assert.deepEqual(pose("lesson", { ...base, target: [{ id: casa }] }), []);
   assert.deepEqual(pose("lesson", { ...base, target: [{ id: 999 }] }), ["id 999 is not a saved item in this language. Use an id from lookup_items or due_items, or declare the word by its dictionary form."]);
@@ -178,9 +201,8 @@ it("offers the typed task to the prober and the teacher of the lesson kinds only
   assert.deepEqual(pose("practice", { ...base, target: [{ id: casa }] }), ["Typed tasks are only available in language lessons."]);
   assert.deepEqual(pose("native", { ...base, target: [{ id: casa }] }), ["Typed tasks are only available in language lessons."]);
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
-  assert.deepEqual(typed().sessionKinds, [LESSON], "the lesson kind");
   await call("save-repository-settings", { languages: [] });
-  assert.equal(typed(), undefined, "no language, no typed task");
+  assert.deepEqual(pose("lesson", { ...base, target: [{ id: casa }] }), ["Typed tasks are only available in language lessons."], "no language, no lesson");
 });
 
 it("a typed task's target takes a meaning and new by the practice rules, and a form that fits two saved words is refused with the text that offers new", async t => {
@@ -188,7 +210,7 @@ it("a typed task's target takes a meaning and new by the practice rules, and a f
   const insert = h.db().db.prepare("INSERT INTO symbol_item (language, kind, form, form_key, meaning) VALUES ('ar', 'word', 'ذهب', 'ذهب', ?)");
   insert.run("went");
   const typed = () => h.questionTypes.get("typed");
-  const pose = (target: object[]) => typed().validateQuestion({ chatId: "lesson", variant: "teach", contractVersion: 1, input: { question: "?", type: "check", nodeId: "n1", payload: { kind: "construction", correctAnswer: "x", explanation: "x", target } } }) ?? [];
+  const pose = (target: object[]) => typed().validateQuestion({ chatId: "lesson", variant: "teach", contractVersion: 1, input: { question: "?", nodeId: "n1", payload: { kind: "construction", correctAnswer: "x", explanation: "x", target } } }) ?? [];
   assert.deepEqual(pose([{ form: "ذهب", meaning: "gold" }]), ['target entry 1: "ذهب" is already saved: [1] ذهب "went". Use its id. For another word with the same letters, add "new": true.']);
   assert.deepEqual(pose([{ form: "ذهب", meaning: "gold", new: true }]), []);
   assert.deepEqual(pose([{ form: "بركة", meaning: "pool", new: true }]), ['target entry 1: no saved item has the letters of "بركة". Send it without "new".']);

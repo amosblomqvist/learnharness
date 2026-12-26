@@ -1,4 +1,5 @@
-import type { JsonValue, PluginConfidencePickerProps, PluginConfidenceValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { JsonValue, PluginConfidencePickerProps, PluginConfidenceValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { EditorProps } from "./question-props.ts";
 import { optionKey, type ListeningOption, type ListeningPayload } from "./contract.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import { dontKnowButton } from "./dont-know.ts";
@@ -85,7 +86,7 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
   return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, playbackRates: rates } };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi): PluginQuestionEditorHandle {
+export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");

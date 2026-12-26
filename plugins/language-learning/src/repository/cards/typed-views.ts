@@ -1,7 +1,8 @@
 /** The typed task's card: the kind's label and the task while open; a text box with "I don't know";
  * after answering, the learner's text, then "The answer", "Also accepted" (only when given) and "Why". No right or
  * wrong mark: the tutor grades in its next message. The look reuses the listening card's committed answer. */
-import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { EditorProps, MountContext } from "../../speech/question-props.ts";
+import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, markdown, mountCommittedRow, type Ui } from "../../speech/views.ts";
@@ -47,7 +48,7 @@ export function answeredParts(payload: TypedPayload, answer: TypedAnswer): { giv
 }
 
 /** Open task: the kind's label above the task text. */
-export function mountTypedQuestion(container: HTMLElement, props: PluginQuestionMountContext<TypedPayload>, ui: Ui): () => void {
+export function mountTypedQuestion(container: HTMLElement, props: MountContext<TypedPayload>, ui: Ui): () => void {
   if (props.signal.aborted) return () => {};
   const label = element(container.ownerDocument, "div", "lh-typed-kind", kindLabel(props.input.payload));
   container.append(label);
@@ -58,7 +59,7 @@ export function mountTypedQuestion(container: HTMLElement, props: PluginQuestion
   return dispose;
 }
 
-export function mountTypedEditor(container: HTMLElement, props: PluginQuestionEditorProps<TypedPayload>): PluginQuestionEditorHandle {
+export function mountTypedEditor(container: HTMLElement, props: EditorProps<TypedPayload>): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const root = element(document, "div", "lh-listening-editor lh-typed-editor");
   const textarea = element(document, "textarea", "lh-listening-recall lh-input");
@@ -122,7 +123,7 @@ export function appendCommitted(body: HTMLElement, ui: Ui, signal: AbortSignal, 
 }
 
 /** Answered task: the task, the learner's words, then the committed answer, the other accepted answers and why. */
-export function mountTypedAnswered(container: HTMLElement, props: PluginQuestionMountContext<TypedPayload> & { readonly answer: TypedAnswer; readonly footerContainer?: HTMLElement }, ui: Ui): () => void {
+export function mountTypedAnswered(container: HTMLElement, props: MountContext<TypedPayload> & { readonly answer: TypedAnswer; readonly footerContainer?: HTMLElement }, ui: Ui): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { signal } = props;

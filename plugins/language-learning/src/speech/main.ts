@@ -1,4 +1,4 @@
-import type { PluginFrontendContext, PluginQuestionRenderer } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginSelectedQuestionRenderer } from "learnharness-plugin-api";
 import { decodeAudio } from "./bridge-audio.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import { QUESTION_TYPE_ID, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
@@ -18,6 +18,9 @@ import { LINE_PAUSE, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, type S
 import type { LineTimings } from "./engine/provider.ts";
 import { mountAnswered, mountQuestion } from "./views.ts";
 import { TYPED_TYPE_ID, type TypedAnswer, type TypedPayload } from "../repository/questions/typed-task.ts";
+import { CHOICE_TYPE_ID, type LessonChoiceAnswer, type LessonChoicePayload } from "../repository/questions/lesson-choice.ts";
+import { lessonChoiceGradeBadge, mountLessonChoiceAnswered, mountLessonChoiceEditor } from "../repository/cards/lesson-choice-view.ts";
+import { predictTypeId } from "../repository/questions/variants.ts";
 import { mountTypedAnswered, mountTypedEditor, mountTypedQuestion } from "../repository/cards/typed-views.ts";
 import { SCENE_TYPE_ID, type SceneAnswer, type ScenePayload } from "../repository/questions/correction-scene.ts";
 import { mountSceneAnswered, mountSceneEditor, mountSceneQuestion } from "../repository/cards/scene-views.ts";
@@ -99,28 +102,40 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     const spaced = await spaceDialogue(audio.blob, decodeSegments(result, lines.length), await display.pauseSeconds());
     return { ...audio, ...spaced };
   };
-  const unregisterQuestion = ctx.registerQuestionRenderer({
+  // A lesson type and its prediction share one card. The multiple-choice and typed cards play nothing; they live here
+  // with the other question cards.
+  const registerBoth = <Payload, Answer>(renderer: Omit<PluginSelectedQuestionRenderer<Payload, Answer>, "availability">) => {
+    const offs = [renderer.id, predictTypeId(renderer.id)].map(id => ctx.registerQuestionRenderer({ ...renderer, id, availability: "selected" } as PluginSelectedQuestionRenderer));
+    return () => { for (const off of offs.reverse()) off(); };
+  };
+  const unregisterChoice = registerBoth<LessonChoicePayload, LessonChoiceAnswer>({
+    id: CHOICE_TYPE_ID,
+    supportedContractVersions: [1],
+    mountAnswerEditor: (container, props) => mountLessonChoiceEditor(container, props, ctx.ui),
+    formatGradingBadge: lessonChoiceGradeBadge,
+    mountAnswered: (container, props) => mountLessonChoiceAnswered(container, props, ctx.ui),
+  });
+  const unregisterQuestion = registerBoth<ListeningPayload, ListeningAnswer>({
     id: QUESTION_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountQuestion(container, props, { ui: ctx.ui, load, store }),
     mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store, ctx.ui),
     mountAnswered: (container, props) => mountAnswered(container, props, { ui: ctx.ui, load, store }),
-  } satisfies PluginQuestionRenderer<ListeningPayload, ListeningAnswer>);
-  const unregisterDialogue = ctx.registerQuestionRenderer({
+  });
+  const unregisterDialogue = registerBoth<DialoguePayload, DialogueAnswer>({
     id: DIALOGUE_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountDialogueQuestion(container, props, { ui: ctx.ui, load: loadDialogue, store, display }),
     mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui),
     mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, store }),
-  } satisfies PluginQuestionRenderer<DialoguePayload, DialogueAnswer>);
-  // The typed task's card. It plays nothing; it lives here with the other question cards.
-  const unregisterTyped = ctx.registerQuestionRenderer({
+  });
+  const unregisterTyped = registerBoth<TypedPayload, TypedAnswer>({
     id: TYPED_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountTypedQuestion(container, props, ctx.ui),
     mountAnswerEditor: (container, props) => mountTypedEditor(container, props),
     mountAnswered: (container, props) => mountTypedAnswered(container, props, ctx.ui),
-  } satisfies PluginQuestionRenderer<TypedPayload, TypedAnswer>);
+  });
   // The correction scene's card, with the dialogue audio and the speech settings as they are when it mounts.
   const sceneAudio = {
     setup: async () => {
@@ -138,11 +153,12 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   };
   const unregisterScene = ctx.registerQuestionRenderer({
     id: SCENE_TYPE_ID,
+    availability: "selected",
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountSceneQuestion(container, props, { ui: ctx.ui, audio: sceneAudio }),
     mountAnswerEditor: (container, props) => mountSceneEditor(container, props),
     mountAnswered: (container, props) => mountSceneAnswered(container, props, { ui: ctx.ui, audio: sceneAudio }),
-  } satisfies PluginQuestionRenderer<ScenePayload, SceneAnswer>);
+  } satisfies PluginSelectedQuestionRenderer<ScenePayload, SceneAnswer>);
   // The lesson summary card, with a play button per word and example while speech speaks the language.
   const speaks = async (language: string) => {
     const status = await ctx.call<{ ready?: unknown; model?: { languages?: unknown } }>("get-status");
@@ -188,7 +204,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
           try { readAloud.dispose(); }
           finally {
             try { try { try { try { unregisterSummary(); } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
-            finally { try { unregisterAllProblems(); } finally { try { unregisterQuestion(); } finally { display.dispose(); store.clear(); } } }
+            finally { try { unregisterAllProblems(); } finally { try { try { unregisterQuestion(); } finally { unregisterChoice(); } } finally { display.dispose(); store.clear(); } } }
           }
         }
       }

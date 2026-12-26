@@ -1,16 +1,19 @@
-/** The backend side of the plugin's own questions: the lesson question types (typed task, correction scene), the
- * practice problem types (drill, story relay, hinge reading, dictogloss), and the handlers their cards call. Each type
- * is registered for the kinds of the listed languages only, and again when that list changes. */
+/** The backend side of the plugin's own questions: the lesson question types (multiple choice, typed task, correction
+ * scene), the practice problem types (drill, story relay, hinge reading, dictogloss), and the handlers their cards
+ * call. A practice type is registered for the practice kinds of the listed languages only, and again when that list
+ * changes. */
 import type { JsonValue, PluginBackendContext } from "learnharness-plugin-api";
 import type { Store } from "./db/store.ts";
-import { languageKind, lessonKindId, practiceKindId, type LanguageKind } from "./sessions/kinds.ts";
-import { newEntryProblems } from "./questions/declare.ts";
+import { languageKind, practiceKindId, type LanguageKind } from "./sessions/kinds.ts";
+import { lessonTargetProblems, newEntryProblems } from "./questions/declare.ts";
+import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_LABEL, CHOICE_PREDICT_TOOL, choiceDefinition, gradeLessonChoice, lessonChoiceAnswerProblems, lessonChoiceProblems, type LessonChoiceAnswer, type LessonChoicePayload } from "./questions/lesson-choice.ts";
+import { checkAndPredict } from "./questions/variants.ts";
 import { DRILL_PRACTICE_ONLY, HEAR_DRILL_UNAVAILABLE, drillDefinition, drillProblems, drillSubmissionProblems, processDrill, type DrillAudio, type DrillDialogue, type DrillPayload, type DrillSubmission } from "./questions/drill.ts";
 import { declaredOnce, practiceTargetProblems } from "./questions/practice-target.ts";
 import { STORY_PRACTICE_ONLY, processStory, storyDefinition, storyProblems, storySubmissionProblems, type StoryPayload, type StorySubmission } from "./questions/story-relay.ts";
 import { HINGE_ANSWERED, HINGE_PRACTICE_ONLY, HINGE_TYPE_ID, hingeDefinition, hingeSpans, hingeProblems, hingeSubmissionProblems, processHinge, type HingePayload, type HingeSubmission } from "./questions/hinge-reading.ts";
 import { DICTOGLOSS_LISTENS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_PRACTICE_ONLY, DICTOGLOSS_UNAVAILABLE, dictoglossDefinition, dictoglossProblems, createListenCounter, dictoglossSubmissionProblems, processDictogloss, textWasShown, type DictoglossPayload, type DictoglossSubmission } from "./questions/dictogloss.ts";
-import { TYPED_LESSON_ONLY, typedDefinition, typedProblems, type TypedPayload } from "./questions/typed-task.ts";
+import { TYPED_LESSON_ONLY, TYPED_PREDICT_TOOL, typedDefinition, typedProblems, type TypedPayload } from "./questions/typed-task.ts";
 import { SCENE_LESSON_ONLY, sceneCastProblems, sceneDefinition, sceneProblems, type ScenePayload } from "./questions/correction-scene.ts";
 import { lastAnswer, lastQuestionWasScene, posedProblems } from "./extraction/transcript.ts";
 import { firstAnswers, nextTest } from "./tools.ts";
@@ -35,57 +38,64 @@ export interface SpeechChecks {
 /** A registration that follows the languages list. */
 export interface LanguagesFollower { sync(languages: readonly string[]): void; dispose(): void }
 
-type QuestionTypeDefinition = Parameters<PluginBackendContext["registerQuestionType"]>[0];
-
-/** A question type for the lesson kinds only. One registration for all listed languages, made again when they change. */
-function lessonQuestionType(ctx: PluginBackendContext, definition: Omit<QuestionTypeDefinition, "sessionKinds" | "validateQuestion">,
-  validateQuestion: QuestionTypeDefinition["validateQuestion"]): LanguagesFollower {
-  let current: { key: string; off: () => void } | undefined;
-  return {
-    sync(languages) {
-      const lessons = languages.map(code => `${ctx.manifest.id}:${lessonKindId(code)}` as const);
-      const key = JSON.stringify(lessons);
-      if (current?.key === key) return;
-      current?.off();
-      current = undefined;
-      if (!lessons.length) return;
-      current = { key, off: ctx.registerQuestionType({ ...definition, sessionKinds: lessons, validateQuestion } as QuestionTypeDefinition) };
-    },
-    dispose() { current?.off(); current = undefined; },
-  };
-}
-
 /** A typed task's or a scene's target: declaredOnce, then its meanings and "new". */
 function questionTargetProblems(store: Store, language: string, target: unknown): string[] {
   const problems = declaredOnce(store, language, target);
   return problems.length ? problems : newEntryProblems(store, language, target);
 }
 
-/** The typed task, for the prober and the teacher of the lesson kinds only. */
-export function typedTaskType({ ctx, store, languageChat }: QuestionsContext): LanguagesFollower {
-  return lessonQuestionType(ctx, typedDefinition, context => {
+/** The lesson question types are registered once and offered only where a kind lists them in quizTypes (see
+ * sessions/kinds.ts). */
+type QuestionTypeDefinition = Parameters<PluginBackendContext["registerQuestionType"]>[0];
+type QuestionValidator = NonNullable<QuestionTypeDefinition["validateQuestion"]>;
+
+function register(ctx: PluginBackendContext, definitions: readonly unknown[]): () => void {
+  const offs = definitions.map(definition => ctx.registerQuestionType(definition as QuestionTypeDefinition));
+  return () => { for (const off of offs.reverse()) off(); };
+}
+
+/** The multiple-choice question and its prediction. */
+export function choiceQuizType({ ctx, store, languageChat }: QuestionsContext): () => void {
+  const validateQuestion: QuestionValidator = context => {
+    const payload = context.input.payload as LessonChoicePayload;
+    const kind = languageChat(context.chatId);
+    if (kind?.shape !== "lesson") return [CHOICE_LESSON_ONLY];
+    return [...lessonTargetProblems(store, kind.language, payload.target), ...lessonChoiceProblems(payload)];
+  };
+  return register(ctx, checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL, label: CHOICE_PREDICT_LABEL }).map(definition => ({
+    ...definition,
+    validateQuestion,
+    validateAnswer: (context: { input: { payload: unknown }; answer: unknown }) => lessonChoiceAnswerProblems(context.input.payload as LessonChoicePayload, context.answer as LessonChoiceAnswer),
+    gradeAnswer: (context: { input: { payload: unknown }; answer: unknown }) => gradeLessonChoice(context.input.payload as LessonChoicePayload, context.answer as LessonChoiceAnswer),
+  })));
+}
+
+/** The typed task and its prediction. */
+export function typedTaskType({ ctx, store, languageChat }: QuestionsContext): () => void {
+  const validateQuestion: QuestionValidator = context => {
     const payload = context.input.payload as TypedPayload;
     const kind = languageChat(context.chatId);
     if (kind?.shape !== "lesson") return [TYPED_LESSON_ONLY];
     return [...questionTargetProblems(store, kind.language, payload.target), ...typedProblems(payload)];
-  });
+  };
+  return register(ctx, checkAndPredict(typedDefinition, { toolName: TYPED_PREDICT_TOOL }).map(definition => ({ ...definition, validateQuestion })));
 }
 
-/** The correction scene, for the teacher of the lesson kinds only. It reads the learner's last answer and the last
- * question from the saved chat: the learner's answer is saved before the next turn. */
-export function correctionSceneType({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks): LanguagesFollower {
-  return lessonQuestionType(ctx, sceneDefinition, context => {
-    const input = context.input as { type?: unknown; payload: unknown };
+/** The correction scene, always a check. It reads the learner's last answer and the last question from the saved chat:
+ * the learner's answer is saved before the next turn. */
+export function correctionSceneType({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks): () => void {
+  const validateQuestion: QuestionValidator = context => {
     const kind = languageChat(context.chatId);
     if (kind?.shape !== "lesson") return [SCENE_LESSON_ONLY];
-    const payload = input.payload as ScenePayload;
+    const payload = context.input.payload as ScenePayload;
     const messages = ctx.learning.getSession(context.chatId)?.messages ?? [];
     return [
-      ...sceneProblems({ type: input.type, payload }, { lastAnswer: lastAnswer(messages), previousWasScene: lastQuestionWasScene(messages) }),
+      ...sceneProblems(payload, { lastAnswer: lastAnswer(messages), previousWasScene: lastQuestionWasScene(messages) }),
       ...questionTargetProblems(store, kind.language, payload.target),
       ...(speech.sceneAudio?.problems(payload) ?? sceneCastProblems(payload, null)),
     ];
-  });
+  };
+  return register(ctx, [{ ...sceneDefinition, availability: "selected", teachPresentation: "reveal", validateQuestion }]);
 }
 
 /** The host-facing parts of a practice problem type: its id, label, contract version, tool and schemas. */

@@ -14,7 +14,7 @@ import type { DrillForm } from "./questions/drill.ts";
 import { isDue } from "./ladder/scheduler.ts";
 import { problemSnapshot, renderAll, type LhMessage } from "./extraction/transcript.ts";
 import { PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "./sessions/instructions.ts";
-import { declaredField, lessonTargetProblems } from "./questions/declare.ts";
+import { lessonTargetProblems } from "./questions/declare.ts";
 import { CHUNK_TOKENS, RECORD_KIND, RECORD_LABEL, languageKind, languageKinds, type LanguageKind } from "./sessions/kinds.ts";
 import { broughtWords } from "./questions/practice-target.ts";
 import { practiceType } from "./questions/practice-types.ts";
@@ -23,7 +23,7 @@ import { SUMMARY_TOOL, summaryTool } from "./questions/lesson-summary.ts";
 import { extractDefinition } from "./extraction/workers/extract.ts";
 import { resolveDefinition } from "./extraction/workers/resolve.ts";
 import { assessDefinition } from "./extraction/workers/assess.ts";
-import { correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
+import { choiceQuizType, correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
 
 export const DB_FILE = "language-repository.sqlite";
 
@@ -104,14 +104,10 @@ export function activate(ctx: PluginBackendContext, options: RepositoryBackendOp
   const memory = practiceMemory();
   const practice = registerPracticeTypes(repo, options, memory);
   offs.push(() => practice.dispose());
-  const typed = typedTaskType(repo);
-  offs.push(() => typed.dispose());
-  const scene = correctionSceneType(repo, options);
-  offs.push(() => scene.dispose());
-  const kinds = languageKindsSync(repo, [practice, typed, scene]);
+  offs.push(choiceQuizType(repo), typedTaskType(repo), correctionSceneType(repo, options));
+  const kinds = languageKindsSync(repo, [practice]);
   kinds.sync();
   offs.push(() => kinds.dispose());
-  offs.push(registerTargetField(repo));
   offs.push(...registerPageHandlers(repo, pipeline));
   offs.push(...registerCardHandlers(repo, memory, skipped.has));
   offs.push(...registerSettingsHandlers(repo, kinds.sync));
@@ -250,15 +246,6 @@ function registerLanguage({ ctx, store, options, kindOf }: Repository, code: str
     );
   } catch (error) { for (const off of offs.reverse()) off(); throw error; }
   return offs;
-}
-
-/** In a language session every question names the items it tests. The host has no kind filter for tool fields, so
- * this returns nothing outside the language kinds and those tools stay as the host built them. */
-function registerTargetField({ ctx, store, kindOf }: Repository): () => void {
-  return ctx.registerToolFields({ agents: [...AGENTS], create: ({ sessionKindId }) => {
-    const kind = kindOf(sessionKindId);
-    return kind ? declaredField(store, kind.language) : null;
-  } });
 }
 
 /** The handlers of the Words page on Home. */

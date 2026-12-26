@@ -1,9 +1,10 @@
 /** The correction scene's card without audio: the bubbles, their tags, the marked pair and the why line, the reply
  * box in the scene, and the answered scene with the reply as a bubble. */
+import type { EditorProps, MountContext } from "../../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type { PluginQuestionAnswerState, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginQuestionAnswerState } from "learnharness-plugin-api";
 import type { SceneAnswer, ScenePayload } from "../../../src/repository/questions/correction-scene.ts";
 import { mountSceneAnswered, mountSceneEditor, mountSceneQuestion } from "../../../src/repository/cards/scene-views.ts";
 import type { AnsweredContext } from "../../../src/speech/views.ts";
@@ -42,7 +43,7 @@ const textOf = (bubble: HTMLElement) => bubble.querySelector(".lh-scene-bubble__
 
 test("the open scene shows its place as title and every bubble in order, the learner's line where learnerLineAt puts it, tagged You wrote", () => {
   const root = document.createElement("div");
-  const dispose = mountSceneQuestion(root, base(unnatural) as PluginQuestionMountContext<ScenePayload>, { ui });
+  const dispose = mountSceneQuestion(root, base(unnatural) as MountContext<ScenePayload>, { ui });
   assert.equal(root.querySelector(".lh-scene__title")!.textContent, "In der Werkstatt");
   const setting = root.querySelector(".lh-scene__setting")!;
   assert.equal(setting.textContent, "You work at a garage.", "the setting, under the title");
@@ -64,7 +65,7 @@ test("the open scene shows its place as title and every bubble in order, the lea
 
 test("a line written for the learner is tagged Written for you and has no awkward mark", () => {
   const root = document.createElement("div");
-  mountSceneQuestion(root, base(unknownWord) as PluginQuestionMountContext<ScenePayload>, { ui });
+  mountSceneQuestion(root, base(unknownWord) as MountContext<ScenePayload>, { ui });
   const all = bubbles(root);
   assert.deepEqual(all.map(tagOf), ["Written for you", "Kollegin", "Kollegin"]);
   assert.equal(all[0]!.querySelector(".lh-scene-mark"), null);
@@ -75,7 +76,7 @@ test("the reply box sits in the scene under Your turn and the tutor's turn, with
   const root = document.createElement("div");
   const states: PluginQuestionAnswerState[] = [];
   const props = { ...base(unnatural), active: true, answer: { status: "empty" }, onChange: (state: PluginQuestionAnswerState) => states.push(state), mountConfidence() { throw new Error("no confidence on a typed reply"); } };
-  const handle = mountSceneEditor(root, props as unknown as PluginQuestionEditorProps<ScenePayload>);
+  const handle = mountSceneEditor(root, props as unknown as EditorProps<ScenePayload>);
   assert.equal(root.querySelector(".lh-scene-turn__label")!.textContent, "Your turn");
   assert.equal(root.querySelector(".lh-scene-turn__text")!.textContent, unnatural.turn);
   const textarea = root.querySelector("textarea")!;

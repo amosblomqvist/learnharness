@@ -1,4 +1,5 @@
-import type { PluginQuestionMountContext } from "learnharness-plugin-api";
+
+import type { MountContext } from "./question-props.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { AUDIO_TAG, readDialogueGrading, roleKey, speakerRole, voicedLines, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import type { DisplaySettings } from "./dialogue-editor.ts";
@@ -98,7 +99,7 @@ function speakersRow(container: HTMLElement, payload: DialoguePayload) {
 /** Pending dialogue: scene, speaker roles, gated audio and (after one full playback) line replay.
  * Never renders the lines: they are the post-answer transcript. "Show who's speaking" marks
  * the talking speaker and the playing line row, and follows the setting live. */
-export function mountDialogueQuestion(container: HTMLElement, props: PluginQuestionMountContext<DialoguePayload>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; display: DisplaySettings; environment?: PlayerEnvironment }): () => void {
+export function mountDialogueQuestion(container: HTMLElement, props: MountContext<DialoguePayload>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; display: DisplaySettings; environment?: PlayerEnvironment }): () => void {
   if (props.signal.aborted) return () => {};
   const { questionId, signal } = props;
   const payload = props.input.payload;

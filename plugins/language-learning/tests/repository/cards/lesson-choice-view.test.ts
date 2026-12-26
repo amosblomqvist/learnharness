@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import type { MountContext } from "../../../src/speech/question-props.ts";
 import { createRequire } from "node:module";
 import { it } from "node:test";
-import type { PluginAnsweredOptionsProps, PluginConfidencePickerProps, PluginConfidenceReadoutProps, PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginAnsweredOptionsProps, PluginConfidencePickerProps, PluginConfidenceReadoutProps, PluginOptionListProps, PluginQuestionAnswerState } from "learnharness-plugin-api";
 import { lessonChoiceGradeBadge, mountLessonChoiceAnswered, mountLessonChoiceEditor } from "../../../src/repository/cards/lesson-choice-view.ts";
 import type { LessonChoicePayload } from "../../../src/repository/questions/lesson-choice.ts";
 
@@ -14,7 +15,7 @@ const payload = {
 
 function harness() {
   const root = document.createElement("div"), abort = new AbortController();
-  const props: PluginQuestionMountContext<LessonChoicePayload> = {
+  const props: MountContext<LessonChoicePayload> = {
     input: { question: "What does 我喝茶 mean?", payload }, questionId: "stable-question", chatId: "c",
     variant: "probe", contractVersion: 1, signal: abort.signal,
   };
@@ -55,7 +56,7 @@ it("uses the host controls, records the answer key and slider value, and does no
   assert.deepEqual(editor.states.at(-1), { status: "unready", value: { confidence: 0 } });
   const water = picks.options.find(row => row.label === "I drink water")!.key;
   await f.controls.picks.at(-1)!.onChange([water]);
-  assert.deepEqual(editor.states.at(-1), { status: "ready", value: { choice: "dont-know", confidence: 0 } });
+  assert.deepEqual(editor.states.at(-1), { status: "ready", value: { choices: ["dont-know"], confidence: 0 } });
   const skip = picks.options.find(row => row.label === "I don't know")!.key;
   assert.notEqual(water, skip, "learner-facing skip has its own identity even when a tutor uses the same value");
   await f.controls.picks.at(-1)!.onChange([skip]);
@@ -66,7 +67,7 @@ it("uses the host controls, records the answer key and slider value, and does no
 it("adopts the host draft without echoing it and rejects callbacks from inactive or departed editors", async () => {
   const f = harness(), editor = f.edit();
   const water = f.controls.picks[0]!.options.find(row => row.label === "I drink water")!.key;
-  const state = { status: "ready", value: { choice: "dont-know", confidence: 90 } } as const;
+  const state: PluginQuestionAnswerState = { status: "ready", value: { choices: ["dont-know"], confidence: 90 } };
   editor.handle.update({ active: true, answer: state });
   assert.deepEqual(f.controls.picks.at(-1)!.selected, [water]);
   assert.equal(f.controls.sliders.at(-1)!.value, 90);
@@ -87,7 +88,7 @@ it("reuses question order in the answered view, showing the committed correction
   const f = harness(), editor = f.edit();
   const orderedLabels = f.controls.picks[0]!.options.slice(0, -1).map(row => row.label);
   editor.handle.dispose();
-  const dispose = mountLessonChoiceAnswered(f.root, { ...f.props, answer: { choice: "dont-know", confidence: 0 } }, f.ui);
+  const dispose = mountLessonChoiceAnswered(f.root, { ...f.props, answer: { choices: ["dont-know"], confidence: 0 } }, f.ui);
   const rows = f.controls.answered[0]!.options;
   assert.deepEqual(rows.map(row => row.label), orderedLabels);
   assert.equal(rows.find(row => row.label === "I drink tea")?.correct, true);
@@ -101,4 +102,30 @@ it("reuses question order in the answered view, showing the committed correction
   assert.equal(f.controls.readouts.length, 1, "no new confidence reading for I don't know");
   assert.deepEqual(lessonChoiceGradeBadge({ result: { dontKnow: true } }), { text: "Didn't know" });
   assert.equal(lessonChoiceGradeBadge({ error: "grade failed" }), undefined);
+});
+
+it("takes several picks with multiSelect, with I don't know standing alone", async () => {
+  const f = harness();
+  f.props.input.payload.multiSelect = true;
+  f.props.input.payload.correctAnswer = ["tea", "dont-know"];
+  const editor = f.edit();
+  const picks = () => f.controls.picks.at(-1)!;
+  assert.equal(picks().mode, "multiple");
+  const key = (label: string) => picks().options.find(row => row.label === label)!.key;
+  const tea = key("I drink tea"), water = key("I drink water"), skip = key("I don't know");
+  await picks().onChange([tea]);
+  await picks().onChange([tea, water]);
+  const both = editor.states.at(-1) as unknown as { value: { choices: string[] } };
+  assert.deepEqual([...both.value.choices].sort(), ["dont-know", "tea"]);
+  await picks().onChange([tea, water, skip]);
+  assert.deepEqual(editor.states.at(-1), { status: "ready", value: { dontKnow: true } });
+  assert.deepEqual(picks().selected, [skip]);
+  await picks().onChange([skip, tea]);
+  assert.deepEqual(editor.states.at(-1), { status: "ready", value: { choices: ["tea"], confidence: 50 } });
+  await picks().onChange([]);
+  assert.deepEqual(editor.states.at(-1), { status: "unready", value: { confidence: 50 } });
+  editor.handle.dispose();
+  mountLessonChoiceAnswered(f.root, { ...f.props, answer: { choices: ["tea", "dont-know"], confidence: 70 } }, f.ui);
+  const rows = f.controls.answered.at(-1)!.options;
+  assert.ok(rows.every(row => row.correct && row.selected));
 });

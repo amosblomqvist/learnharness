@@ -1,4 +1,5 @@
-import type { JsonValue, PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { JsonValue, PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { EditorProps } from "./question-props.ts";
 import { optionKey } from "./contract.ts";
 import { type DialoguePayload, type DialogueQuestion } from "./dialogue-contract.ts";
 import { element } from "./dom.ts";
@@ -68,7 +69,7 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
   return { status: listened && complete ? "ready" : "unready", value: { status: "answered", answers, playback } };
 }
 
-export function mountDialogueEditor(container: HTMLElement, props: PluginQuestionEditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi): PluginQuestionEditorHandle {
+export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const { questions } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-listening-dialogue-editor");

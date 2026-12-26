@@ -1,9 +1,10 @@
 /** The audio control at its awkward moments: a speed chosen while the clip loads, Regenerate pressed twice or answered
  * after the card closed, a pause on the last frame, a failure once the kept clip was let go, a line replayed during a
  * whole playback, and a waveform that fails after playback started. */
+import type { MountContext } from "../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PluginQuestionMountContext } from "learnharness-plugin-api";
+
 import { mountAudioControl, type AudioControlOptions } from "../../src/speech/audio-control.ts";
 import type { ListeningPayload } from "../../src/speech/contract.ts";
 import type { PcmAudio } from "../../src/speech/dialogue-audio.ts";
@@ -137,7 +138,7 @@ test("once the kept clip was let go, a remounted card asks again: its failed pre
   let asked = 0;
   const store = createPlaybackStore();
   const payload: ListeningPayload = { target: [], audio: { text: "Hola", language: "es" }, format: "recall", correctAnswer: "Hello" };
-  const props = { input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal } as unknown as PluginQuestionMountContext<ListeningPayload>;
+  const props = { input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal } as unknown as MountContext<ListeningPayload>;
   const ui = { mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }) } as never;
   const load = async () => { asked++; if (asked > 1) throw new Error("Speech is unavailable. Try again."); return clip(); };
   const first = document.createElement("div");
