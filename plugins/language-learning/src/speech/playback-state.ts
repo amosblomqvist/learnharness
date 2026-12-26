@@ -82,11 +82,9 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       set(questionId, change(records.get(questionId) ?? EMPTY));
       persist(questionId);
     },
-    /** The learner picked a speed on this card. */
+    /** The learner picked a speed on this card. Across windows, the pick that is saved last stays. */
     choose(questionId: string, speed: PlaybackRate): void {
       const record = records.get(questionId) ?? EMPTY;
-      // The card also calls this to follow a speed that was just read back.
-      if (record.speed === speed) return;
       const entry = opened.get(questionId);
       if (entry) entry.chose = true;
       set(questionId, { ...record, speed });

@@ -144,4 +144,8 @@ test("a window that only listened never undoes the speed chosen in another", asy
   await settle();
   await settle();
   assert.equal(files.read({ questionId: "q1", chatId: "c1" })!.speed, 1, "a choice made there is kept");
+  chosen.choose(0.75);
+  await settle();
+  await settle();
+  assert.equal(files.read({ questionId: "q1", chatId: "c1" })!.speed, 0.75, "pressing the speed already shown here counts too");
 });

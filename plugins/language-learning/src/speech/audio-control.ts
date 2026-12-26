@@ -107,11 +107,15 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     else if (press === "resume") void player.resume();
     else if (press === "play") void player.play(control.chosen);
   };
-  const choose = (rate: PlaybackRate) => {
+  const applyRate = (rate: PlaybackRate) => {
     control = rateChosen(control, rate);
     if (changesSpeedNow(control.player)) player.setRate(rate);
-    options.speed?.choose(rate);
     render();
+  };
+  /** A press of a speed button: kept even when that speed already shows. */
+  const choose = (rate: PlaybackRate) => {
+    applyRate(rate);
+    options.speed?.choose(rate);
   };
   // A new take of the same text. It never plays on its own: the learner presses Play.
   const regenerate = () => {
@@ -185,7 +189,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   // The saved speed arrives after the card is shown.
   const unsubscribeSpeed = options.speed?.subscribe(() => {
     const rate = options.speed!.current();
-    if (rate !== control.chosen) choose(rate);
+    if (rate !== control.chosen) applyRate(rate);
   });
   // Space presses these buttons, so it stays with them. Enter follows the host: it presses a button the keyboard
   // focused, and after a click it does what the page's Enter does.

@@ -169,13 +169,16 @@ function pipelineOf({ ctx, store, changed }: Repository, skipped: ReturnType<typ
 function quietExtraction({ ctx, store, languageChat }: Repository) {
   const extractNow = (chatId: string) => ctx.records.extractNow(chatId).catch(() => undefined);
   /** Chats with a dismissal still to read: an extraction already running captured the chat before it. */
-  const dismissals = new Set<string>();
+  const dismissals = new Map<string, symbol>();
   const runQuiet = async (chatId: string) => {
+    const before = dismissals.get(chatId);
     const result = await extractNow(chatId);
-    if (result === undefined || result.status === "failed" || result.status === "aborted" || (result.status === "busy" && dismissals.has(chatId))) quiet.retry(chatId);
+    const latest = dismissals.get(chatId);
+    // A run that started before the latest dismissal says nothing about it, however it ends.
+    if (result === undefined || result.status === "failed" || result.status === "aborted" || (result.status === "busy" && latest) || latest !== before) quiet.retry(chatId);
     else dismissals.delete(chatId);
   };
-  const dismissed = (chatId: string) => { dismissals.add(chatId); void runQuiet(chatId); };
+  const dismissed = (chatId: string) => { dismissals.set(chatId, Symbol()); void runQuiet(chatId); };
   const quiet = new QuietTimers({
     delayMs: () => store.settings().quietMinutes * 60_000,
     fire: chatId => { if (languageChat(chatId)) void runQuiet(chatId); },

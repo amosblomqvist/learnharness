@@ -246,3 +246,26 @@ it("asks again after a quiet wait when a dismissal finds an extraction already r
   await flush();
   assert.deepEqual(h.extractNow, ["drill", "drill", "drill"], "until it is read, and no longer");
 });
+
+it("still reads a dismissal when an extraction started before it finishes done", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
+  let answer: () => unknown = () => ({ status: "done" });
+  const h = harness(t, [{ id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x1", "pp1")], kind: PRACTICE }],
+    { languages: ["es"], extractNow: () => answer() });
+  let finishOld!: (result: { status: string }) => void;
+  answer = () => new Promise(resolve => { finishOld = resolve; });
+  t.mock.timers.tick(60 * 60_000); // the old run starts and stays at work
+  await flush();
+  h.extractNow.length = 0;
+  answer = () => ({ status: "busy" });
+  h.emit("record-changed", "drill");
+  await flush();
+  finishOld({ status: "done" });
+  await flush();
+  t.mock.timers.tick(10 * 60_000);
+  await flush();
+  answer = () => ({ status: "done" });
+  t.mock.timers.tick(10 * 60_000);
+  await flush();
+  assert.deepEqual(h.extractNow, ["drill", "drill", "drill"]);
+});
