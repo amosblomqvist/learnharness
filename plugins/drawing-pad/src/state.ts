@@ -21,6 +21,8 @@ export interface Draft {
   palette?: string;
   width: number;
   height: number;
+  /** The width the question picture was wrapped to; it is kept while there is ink. */
+  wrap?: number;
   pixelRatio: number;
   strokes: Stroke[];
   hasInk: boolean;
@@ -31,6 +33,7 @@ export interface SessionSheet {
   draft?: Draft;
   tool: Tool;
   pan: { x: number; y: number };
+  zoom: number;
   readonly seenPoses: Set<string>;
   sentSignature: string;
   readTicket: number;
@@ -56,7 +59,7 @@ export class Sheets {
   session(id: string, kind: SessionSheet["kind"]): SessionSheet {
     let state = this.sessions.get(id);
     if (!state) {
-      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
+      state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
     if (state.kind !== kind) throw new Error("Drawing session kind changed.");
@@ -107,15 +110,15 @@ export class Sheets {
   create(state: SessionSheet, sheet: Omit<Draft, "id" | "revision" | "strokes" | "hasInk" | "color" | "anchored">): Draft {
     const draft = { ...sheet, anchored: !!sheet.reference, color: this.currentColor(), id: ++this.nextId, revision: 0, strokes: [], hasInk: false };
     state.draft = draft;
-    state.pan = { x: 0, y: 0 };
+    state.pan = { x: 0, y: 0 }; state.zoom = 1;
     this.publish("sheet");
     return draft;
   }
-  /** Attach a late question picture. Not a drawing edit: an acceptance in flight still applies. */
-  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height">): void {
+  /** Attach a late or re-wrapped question picture. Not a drawing edit: an acceptance in flight still applies. */
+  setQuestion(state: SessionSheet, id: number, palette: string, raster: Pick<Draft, "background" | "width" | "height" | "wrap">): void {
     const draft = state.draft;
     if (draft?.id !== id || draft.palette !== palette || !draft.reference) return;
-    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height };
+    state.draft = { ...draft, background: raster.background, width: raster.width, height: raster.height, wrap: raster.wrap };
     this.publish("sheet");
   }
   update(state: SessionSheet, strokes: Stroke[]): void {
@@ -124,8 +127,7 @@ export class Sheets {
     this.publish("ink");
   }
   setTool(state: SessionSheet, tool: Tool): void { state.tool = tool; this.publish("tool"); }
-  /** Camera movement is not a content edit and cannot invalidate an acceptance. */
-  setPan(state: SessionSheet, pan: SessionSheet["pan"]): void { state.pan = pan; this.publish("camera"); }
+  setCamera(state: SessionSheet, pan: SessionSheet["pan"], zoom = state.zoom): void { state.pan = pan; state.zoom = zoom; this.publish("camera"); }
   undo(state: SessionSheet): void { if (state.draft?.strokes.length) this.update(state, state.draft.strokes.slice(0, -1)); }
   /** Clear is an Undo-able history entry. Nothing to clear on an empty history or right after a Clear. */
   canClear(state: SessionSheet): boolean { return !!state.draft?.strokes.length && !endsInClear(state.draft.strokes); }
@@ -186,7 +188,7 @@ export class Sheets {
     state.draft = undefined;
     state.sentSignature = "";
     state.tool = "pen";
-    state.pan = { x: 0, y: 0 };
+    state.pan = { x: 0, y: 0 }; state.zoom = 1;
     this.newProblem(state);
     this.publish("sheet");
     return true;

@@ -26,7 +26,7 @@ export async function recolorReference(draft: Draft, ctx: PluginFrontendContext,
     const backgroundColor = getComputedStyle(root).backgroundColor;
     if (!draft.reference) return { background: "", backgroundColor };
     const reference = document.createElement("div"); reference.className = "drawing-pad-reference";
-    reference.style.width = `${draft.width}px`; root.append(reference);
+    reference.style.width = `${draft.wrap ?? draft.width}px`; root.append(reference);
     mounted = mountReference(reference, ctx, draft.reference, signal);
     const captured = await captureBackground(reference, mounted.slots, draft.width, draft.height, backgroundColor, signal,
       { width: draft.width, height: draft.height, pixelRatio: draft.pixelRatio });

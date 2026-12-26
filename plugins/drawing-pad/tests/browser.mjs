@@ -28,14 +28,13 @@ try {
       builder.onResolve({ filter: /^node:crypto$/ }, args => ({ path: args.path, external: true, sideEffects: false }));
     } }] });
   assert.doesNotMatch(fs.readFileSync(path.join(evidence, "fixture.js"), "utf8"), /(?:from\s*|import\s*)["']node:/, "the fixture must not retain any Node runtime import");
-  const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
+  const html = `<!doctype html><html class="dark"><head><meta charset="utf-8"><link rel="stylesheet" href="/plugin.css"><link rel="stylesheet" href="/katex/katex.min.css"><link rel="stylesheet" href="/app-math.css"><link rel="stylesheet" href="/styles/capture-parent.css"><style>
     html.dark{color-scheme:dark}html.light{color-scheme:light}
     *{box-sizing:border-box} body{margin:0;background:var(--background);color:var(--foreground);font-family:monospace} #bar{height:48px;display:flex;gap:12px;padding:8px 240px;background:var(--card)} button{font:inherit;font-size:12px;padding:6px 10px;background:var(--card);color:var(--foreground);border:1px solid var(--border);border-radius:6px;cursor:pointer} button[data-variant=secondary]{background:var(--border)}button:disabled{opacity:.4}button svg{display:block;width:16px;height:16px}input{background:var(--background);color:var(--foreground);border:1px solid var(--border)}
     #sidebar{position:fixed;left:0;top:48px;width:220px;bottom:0;background:var(--card)}#pad{position:fixed;left:220px;top:48px;right:0;bottom:0;background:var(--background)}#close-pad{position:absolute;right:12px;top:10px;z-index:10}#settings{position:fixed;inset:150px 300px;background:var(--card);z-index:50;padding:24px}.lh-prose{font-family:serif;font-size:16px;line-height:1.5}.lh-prose p{margin:0 0 8px}#settings[hidden]{display:none}
     /* Match Streamdown's code line layout without loading the host Tailwind stylesheet. */
     [data-streamdown="code-block-body"] code > span { display: block; }
-    /* The session page's inline math rule from app/globals.css, and its prose font split into unicode-range subsets as next/font serves it. */
-    [data-session-surface] :not(.katex-display) > .katex { display: inline-block; max-width: 100%; overflow-x: auto; overflow-y: hidden; white-space: nowrap; vertical-align: baseline; baseline-source: first; }
+    /* The session page's prose font split into unicode-range subsets as next/font serves it. */
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
@@ -52,6 +51,12 @@ try {
     let file, type;
     if (url.pathname === "/") { response.setHeader("content-type", "text/html"); response.end(html); return; }
     if (url.pathname === "/favicon.ico") { response.writeHead(204).end(); return; }
+    if (url.pathname === "/app-math.css") {
+      const css = fs.readFileSync(path.join(repo, "app/globals.css"), "utf8");
+      const from = css.indexOf("/* Display math:"), to = css.indexOf("/* The adaptive question probe");
+      if (from < 0 || to < from) { response.writeHead(500).end(); return; }
+      response.setHeader("content-type", "text/css"); response.end(css.slice(from, to)); return;
+    }
     if (url.pathname === "/styles/capture-parent.css") { response.setHeader("content-type", "text/css"); response.end('@import url("./nested/fonts.css");'); return; }
     if (url.pathname === "/styles/nested/fonts.css") { response.setHeader("content-type", "text/css"); response.end('@import url("./deeper.css"); .drawing-pad-reference{font-family:"Drawing Fixture, Nested",serif} @font-face{font-family:UnusedReference;src:url(../../forbidden-unused-font.woff2)}'); return; }
     if (url.pathname === "/styles/nested/deeper.css") { response.setHeader("content-type", "text/css"); response.end('@supports (font-family:serif){@media screen{@font-face{font-family:"Drawing Fixture, Nested";font-display:swap;src:url("../../fonts/cmunbx.ttf") format("truetype")}}}'); return; }
@@ -73,7 +78,9 @@ try {
     console.log(`Drawing Pad interactive fixture: ${origin}`);
     await new Promise(resolve => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
   } else {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"],
+    // Headless Chrome hides scrollbars, which would keep one out of the question pictures checked here.
+    ignoreDefaultArgs: ["--hide-scrollbars"] });
   page = await browser.newPage(); await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
   await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
   page.on("pageerror", error => errors.push(error.stack ?? String(error)));
@@ -143,7 +150,8 @@ try {
       options: [{ value: "b", label: "$9$" }, { value: "a", label: "$6$" }], occurrence: { messageId: "mq", contentIndex: 0, toolCallId: "q", toolName: "quiz" } },
     draft: { text: "NEVER CAPTURE LEARNER DRAFT", values: ["a"], thinking: "private thinking" } };
   assert.deepEqual((await call("actions")).map(action => [action.id, action.shortcut?.defaultBinding]),
-    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"]]);
+    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"],
+    ["zoom-out", "-"], ["zoom-in", "="], ["zoom-reset", "0"]]);
   assert.deepEqual(await run(() => window.fixture.placement.sessions), ["teaching", "practice"]); assert.equal(await label(), "Draw");
   assert.equal(await run(() => window.fixture.saved().imageScale), 50);
   await setScale(100);
@@ -151,13 +159,13 @@ try {
   const shown = () => page.$eval(".drawing-pad-background", image => !image.hidden && image.getBoundingClientRect().height > 0);
   const inkPixels = () => page.$eval(".drawing-pad-ink", canvas => canvas.toDataURL());
   const exported = async () => images(await call("submit", { accept: false }))[0].data;
-  const toggle = async (name, next) => {
-    await button(name);
-    await page.waitForFunction(next => [...document.querySelectorAll(".drawing-pad-tools button")].some(button => button.textContent === next), {}, next);
-    await waitForSheet();
-  };
+  const toggle = async on => { await call("showQuestion", on); await waitForSheet(); };
+  const noQuestionControl = async name => assert.deepEqual(await run(() => [...document.querySelectorAll(
+    '.drawing-pad-root :is(button, input, label, [role="switch"])')].filter(control => control.getAttribute("role") === "switch" ||
+    /question/i.test(`${control.getAttribute("aria-label")} ${control.title} ${control.textContent}`)).length), 0, `${name}: the pad has no Question control`);
   await call("navigate", "blank-by-default", "teaching", question); await open();
   assert.equal(await shown(), false, "the question is hidden until asked for");
+  await noQuestionControl("question off");
   const far = await (await page.$(".drawing-pad-ink")).boundingBox();
   await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
   for (let i = 0; i < 2; i++) {
@@ -168,15 +176,15 @@ try {
   const inkAlone = await exported(), inkShown = await inkPixels();
   const inkAloneSize = await pngSize(inkAlone);
   assert.ok(inkAloneSize[0] < 500 && inkAloneSize[1] < 500, `a hidden question adds nothing to the image: ${inkAloneSize}`);
-  await toggle("Show question", "Hide question");
+  await toggle(true);
   assert.equal(await run(() => window.fixture.saved().showQuestion), true);
   assert.equal(await inkPixels(), inkShown, "showing the question does not move the ink");
   const withQuestion = await pngSize(await exported());
   assert.ok(withQuestion[1] > 800, `a shown question is part of the image: ${withQuestion}`);
-  await toggle("Hide question", "Show question");
+  await toggle(false);
   assert.equal(await inkPixels(), inkShown); assert.equal(await shown(), false); assert.equal(await exported(), inkAlone);
-  await toggle("Show question", "Hide question"); assert.equal(await shown(), true);
-  group("Show question is off by default, toggles on the pad without moving ink, and controls the submitted image");
+  await toggle(true); assert.equal(await shown(), true); await noQuestionControl("question on");
+  group("the question is off by default with no control on the pad, and the Show question setting updates an open pad, moves no ink, and controls the submitted image");
 
   const waitForError = () => page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]:not([hidden])'), { timeout: 30000 });
   const sendsNoQuestion = async message => { const size = await pngSize(await exported()); assert.ok(size[0] < 500 && size[1] < 500, `${message}: ${size}`); };
@@ -189,14 +197,14 @@ try {
     await stroke(); assert.ok(await ink() > 100, "the pad draws without its question");
     const drawn = await inkPixels();
     await sendsNoQuestion("an unrendered question adds nothing");
-    if (shownAtOpen) await toggle("Hide question", "Show question");
+    if (shownAtOpen) await toggle(false);
     else {
       assert.equal(await run(() => window.fixture.markdownLog.length), attempts, "a hidden question is not even rendered");
-      await button("Show question"); await waitForError();
+      await call("showQuestion", true); await waitForError();
       assert.equal(await inkPixels(), drawn); await sendsNoQuestion("a failed render adds nothing");
-      await button("Hide question"); await waitForSheet();
+      await toggle(false);
     }
-    await fail(false); await toggle("Show question", "Hide question");
+    await fail(false); await toggle(true);
     assert.equal(await shown(), true, "turning the question on again retries it"); assert.equal(await inkPixels(), drawn);
     assert.ok((await pngSize(await exported()))[0] > 600, "the recovered question is sent");
   }
@@ -262,8 +270,8 @@ try {
     return { width: image.width, height: image.height, centerOffset: image.x + image.width / 2 - view.x - view.width / 2, bottomGap: view.bottom - image.bottom };
   });
   const initialReference = await referenceMetrics();
-  assert.equal(initialReference.width, 670); assert.equal(initialReference.centerOffset, 0); assert.equal(initialReference.bottomGap, 24);
-  group("normal native question-content width and a 24px bottom-center anchor");
+  assert.equal(initialReference.width, 670); assert.equal(initialReference.centerOffset, 0); assert.equal(initialReference.bottomGap, 56);
+  group("normal native question-content width in a wide pad and a bottom-center anchor clear of the zoom buttons");
   await page.screenshot({ path: path.join(evidence, "question-sheet.png") });
   group("real host Markdown/KaTeX reference, exact option order, no learner drafts");
   assert.deepEqual(await pageStyles(), stylesBefore);
@@ -426,23 +434,25 @@ try {
   await page.setViewport({ width: 1000, height: 700, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.equal(await bg(), bgBeforeResize); assert.deepEqual(await referenceSize(), referenceDimensions);
-  assert.equal((await referenceMetrics()).bottomGap, 24); assert.equal((await referenceMetrics()).centerOffset, 0);
+  assert.equal((await referenceMetrics()).bottomGap, 56); assert.equal((await referenceMetrics()).centerOffset, 0);
   assert.deepEqual(await run(() => { const c = document.querySelector(".drawing-pad-ink"), r = c.getBoundingClientRect(), v = document.querySelector(".drawing-pad-viewport"); return [r.width / c.width, r.height / c.height, r.width === v.clientWidth, r.height === v.clientHeight]; }), [1, 1, true, true]);
   await stroke(-.2);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.deepEqual(await referenceSize(), referenceDimensions); assert.equal(await bg(), bgBeforeResize);
-  assert.equal((await referenceMetrics()).bottomGap, 24);
+  assert.equal((await referenceMetrics()).bottomGap, 56);
   group("narrowing and widening resize only the viewport bitmap, retaining the bottom anchor without scaling");
 
   await page.setViewport({ width: 700, height: 650, deviceScaleFactor: 1 });
   await call("navigate", "fixed-width-narrow", "teaching", question); await open();
   const narrowReference = await referenceMetrics();
-  assert.deepEqual(narrowReference, initialReference, "even a new sheet in a narrower-than-reference viewport has identical wrapping and height");
-  assert.equal(await bg(), initialBackground);
+  assert.equal(narrowReference.width, 456, "a new sheet in a narrow pad wraps the question to it"); assert.equal(narrowReference.centerOffset, 0);
+  assert.equal(narrowReference.bottomGap, 56);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
+  await page.waitForFunction(() => document.querySelector(".drawing-pad-background").getBoundingClientRect().width === 670);
+  assert.equal(await bg(), initialBackground, "an untouched sheet is wrapped again when its pad changes width");
   await call("navigate", "practice", "practice", p2); await open();
-  group("new sheets use the same native content width and full reference at small and large window sizes");
+  group("a question wraps to its pad, up to the native content width, and re-wraps while there is no ink");
 
   await close();
   const p3 = { ...problem, problem: { statement: "New after a missed notification $3+3$.", occurrence: occurrence("p3") } };
@@ -617,7 +627,7 @@ try {
   await page.setViewport({ width: 1400, height: 800, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
   assert.deepEqual(await refPosition(), [movedReference[0] - 100, movedReference[1] - 100, movedReference[2], movedReference[3]]);
-  assert.equal((await referenceMetrics()).centerOffset, 200); assert.equal((await referenceMetrics()).bottomGap, 124);
+  assert.equal((await referenceMetrics()).centerOffset, 200); assert.equal((await referenceMetrics()).bottomGap, 156);
   assert.equal(images(await call("submit", { accept: false }))[0].data, initialWorldImage);
   await page.setViewport({ width: 1600, height: 900, deviceScaleFactor: 1 });
   await page.waitForFunction(() => document.querySelector(".drawing-pad-ink").width === document.querySelector(".drawing-pad-viewport").clientWidth);
@@ -668,7 +678,87 @@ try {
   await chord("z"); assert.equal(await ink(), beforeClear, "Mod+Z immediately after Clear brings the ink back without refocusing");
   await clickTool("Clear"); assert.equal(await focused(), "Drawing sheet");
   await chord("e", true); assert.equal(await selectedTool(), "Eraser"); await button("Pen");
+  await call("navigate", "focus-after-key-undo", "teaching", question); await open();
+  await stroke(); await stroke(.05); await clickTool("Undo"); assert.equal(await focused(), "Undo");
+  await chord("z"); assert.equal(await ink(), 0); assert.equal(await focused(), "Drawing sheet", "Undo emptied from the keyboard while its button has focus");
   group("Undo/Clear keep focus while enabled and hand it to the sheet once they disable themselves, so shortcuts keep working");
+
+  await call("navigate", "zoom", "teaching", question); await open(); await stroke();
+  const zoomImage = images(await call("submit", { accept: false }))[0].data, zoomInk = await ink(), unzoomed = await refPosition();
+  const zoomArea = await (await page.$(".drawing-pad-ink")).boundingBox();
+  const zx = zoomArea.x + zoomArea.width / 2, zy = zoomArea.y + zoomArea.height / 2;
+  const nextFrame = () => page.evaluate(() => new Promise(requestAnimationFrame));
+  const wheel = async (init, times = 1) => {
+    await page.evaluate((init, times, x, y) => {
+      const viewport = document.querySelector(".drawing-pad-viewport");
+      for (let i = 0; i < times; i++) viewport.dispatchEvent(new WheelEvent("wheel", { clientX: x, clientY: y, bubbles: true, cancelable: true, ...init }));
+    }, init, times, zx, zy);
+    await nextFrame();
+  };
+  const zoomedAround = zoom => [zx - (zx - unzoomed[0]) * zoom, zy - (zy - unzoomed[1]) * zoom, unzoomed[2] * zoom, unzoomed[3] * zoom];
+  const near = (actual, expected) => assert.ok(actual.every((value, i) => Math.abs(value - expected[i]) < .05), `${actual} is not within .05px of ${expected}`);
+  const level = () => run(() => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent);
+  const zoomButton = async label => {
+    await page.evaluate(label => [...document.querySelectorAll(".drawing-pad-zoom button")]
+      .find(button => (button.getAttribute("aria-label") ?? button.textContent) === label).click(), label);
+    await nextFrame();
+  };
+  const zoomDisabled = () => run(() => [...document.querySelectorAll(".drawing-pad-zoom button")].map(button => button.disabled));
+  assert.equal(await level(), "100%");
+  await page.mouse.move(zx, zy); await page.mouse.wheel({ deltaY: -100 }); await nextFrame();
+  near(await refPosition(), zoomedAround(1.1)); assert.equal(await level(), "110%");
+  await wheel({ deltaY: -4, wheelDeltaY: 120 }); near(await refPosition(), zoomedAround(1.21));
+  await wheel({ deltaY: 4, wheelDeltaY: -120 }, 2); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: -10, ctrlKey: true }); near(await refPosition(), zoomedAround(Math.exp(.1)));
+  await wheel({ deltaY: 13, ctrlKey: true }); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: 1, ctrlKey: true }, 3); near(await refPosition(), unzoomed);
+  await wheel({ deltaY: 6, ctrlKey: true }); near(await refPosition(), zoomedAround(Math.exp(-.06)));
+  await zoomButton("94%"); near(await refPosition(), unzoomed); assert.equal(await level(), "100%");
+  await wheel({ deltaY: -100 }, 20); near(await refPosition(), zoomedAround(2)); assert.ok(await ink() > zoomInk);
+  assert.deepEqual(await zoomDisabled(), [false, false, true]);
+  assert.equal(images(await call("submit", { accept: false }))[0].data, zoomImage);
+  await zoomButton("Zoom out"); near(await refPosition(), zoomedAround(1.75));
+  for (let i = 0; i < 9; i++) await zoomButton("Zoom out");
+  near(await refPosition(), zoomedAround(.5)); assert.deepEqual(await zoomDisabled(), [true, false, false]);
+  await zoomButton("Zoom in"); near(await refPosition(), zoomedAround(.67));
+  await zoomButton("Zoom out");
+  assert.equal(images(await call("submit", { accept: false }))[0].data, zoomImage);
+  group("plain scroll zooms 50%-200% around the cursor, one even click per wheel notch; pinch follows the fingers and catches on 100%; the buttons step; export ignores zoom");
+  for (const [label, towardLimit] of [["Zoom in", -100], ["Zoom out", 100]]) {
+    await wheel({ deltaY: -towardLimit }, 20);
+    await page.click(`.drawing-pad-zoom button[aria-label="${label}"]`); assert.equal(await focused(), label);
+    await wheel({ deltaY: towardLimit }, 20); assert.equal(await focused(), "Drawing sheet", `${label} disabled by the wheel while focused`);
+  }
+  await run(() => { const input = document.createElement("input"); input.id = "elsewhere"; document.body.append(input); input.focus(); });
+  await wheel({ deltaY: -100 }, 20); await wheel({ deltaY: 100 }, 20);
+  assert.equal(await run(() => document.activeElement.id), "elsewhere", "disabling a button never takes focus from anything else");
+  await run(() => document.querySelector("#elsewhere").remove()); near(await refPosition(), zoomedAround(.5));
+  group("a focused zoom button hands focus to the sheet when the wheel disables it, and focus elsewhere stays put");
+  const alphaAt = (x, y) => page.evaluate((x, y) => {
+    const canvas = document.querySelector(".drawing-pad-ink"), r = canvas.getBoundingClientRect();
+    return canvas.getContext("2d").getImageData(Math.round(x - r.x), Math.round(y - r.y), 1, 1).data[3];
+  }, x, y);
+  await page.mouse.click(zx, zy); await page.mouse.click(zx + 40, zy);
+  await wheel({ deltaY: -100 }, 20); assert.ok(await alphaAt(zx, zy) > 0); assert.ok(await alphaAt(zx + 160, zy) > 0);
+  assert.equal(await alphaAt(zx + 40, zy), 0);
+  const zoomedImage = images(await call("submit", { accept: false }))[0].data, zoomedRef = await refPosition();
+  await button("Hand"); await panBy(60, -40);
+  near(await refPosition(), [zoomedRef[0] + 60, zoomedRef[1] - 40, zoomedRef[2], zoomedRef[3]]);
+  assert.ok(await alphaAt(zx + 220, zy - 40) > 0, "Hand pans zoomed ink by screen pixels");
+  await button("Eraser"); await page.mouse.click(zx + 220, zy - 40);
+  assert.equal(await alphaAt(zx + 220, zy - 40), 0, "Eraser maps the contact through both zoom and pan");
+  assert.ok(await alphaAt(zx + 60, zy - 40) > 0, "the other dot remains");
+  await button("Undo"); assert.equal(images(await call("submit", { accept: false }))[0].data, zoomedImage);
+  await button("Hand"); await panBy(-60, 40); await button("Pen");
+  await page.mouse.move(zx, zy + 60); await page.mouse.down();
+  await wheel({ deltaY: 100 }); await wheel({ deltaY: 10, ctrlKey: true });
+  near(await refPosition(), zoomedRef); assert.equal(await level(), "200%");
+  await page.mouse.up(); await button("Undo"); assert.equal(images(await call("submit", { accept: false }))[0].data, zoomedImage);
+  group("zoomed Hand and Eraser agree with the ink coordinates; wheel and pinch are ignored during a stroke");
+  await close(); await open(); near(await refPosition(), zoomedAround(2)); assert.equal(await level(), "200%");
+  await call("navigate", "zoom-reset", "teaching", question); await open(); assert.deepEqual(await refPosition(), unzoomed);
+  assert.equal(await level(), "100%");
+  group("pointer input maps through zoom; zoom survives close/remount; a new sheet resets it");
 
   await page.setViewport({ width: 1200, height: 800, deviceScaleFactor: 2 });
   await call("navigate", "retina-world", "teaching", question); await open();
@@ -770,7 +860,8 @@ try {
   group("Cmd/Ctrl+Shift+H selects Hand without toggling off or changing ink; Pen/Eraser binding remains unchanged");
 
   await call("showKeyboard");
-  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["hand", "Hand"]]) {
+  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["hand", "Hand"],
+    ["zoom-out", "Zoom drawing out"], ["zoom-in", "Zoom drawing in"], ["zoom-reset", "Reset drawing zoom"]]) {
     const selector = `[data-testid="kbd-row-plugin:drawing-pad:${id}"]`;
     await page.waitForSelector(selector); assert.ok((await page.$eval(selector, row => row.textContent)).includes(name));
   }
@@ -1231,7 +1322,7 @@ try {
 
   await run(() => document.querySelector("[data-session-surface-region]").setAttribute("data-session-surface", ""));
   const longFormula = { ...question, question: { ...question.question, id: "recolor-scope", question: "Does the formula keep its line?",
-    options: [{ value: "a", label: `$${"x = ".repeat(40)}x$` }, { value: "b", label: "Plain text." }] } };
+    options: [{ value: "a", label: `$\\sqrt{${"x + ".repeat(40)}x}$?` }, { value: "b", label: "Plain text." }] } };
   await call("navigate", "recolor-scope", "teaching", longFormula); await open(); await stroke();
   const darkReference = await bg(); await call("setTheme", "light");
   await page.waitForFunction(previous => document.querySelector(".drawing-pad-background")?.src !== previous, { timeout: 30000 }, darkReference); await waitForSheet();
@@ -1294,6 +1385,210 @@ try {
   assert.ok(inkOnly[0] < 500 && inkOnly[1] < 500, `another question's picture must be left out: ${inkOnly}`);
   assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), false, "a refused send changes nothing on screen");
   group("a submission for another question never carries the pad's question picture");
+
+  // The pinned place is remembered across reloads; start this one floating.
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("setInput", firstQuestion); await open(); await stroke();
+  const zoomLevel = () => run(() => document.querySelector(".drawing-pad-zoom > span:nth-child(2) button").textContent);
+  const zoomKeys = async expected => {
+    for (const [key, level] of expected) {
+      await page.keyboard.press(key); await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert.equal(await zoomLevel(), level, `after ${key}`);
+    }
+  };
+  for (const pinned of [false, true]) {
+    if (pinned) {
+      await page.click("[data-page-surface-corner-pin]");
+      await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true });
+    }
+    await page.focus(".drawing-pad-viewport");
+    await zoomKeys([["=", "110%"], ["=", "125%"], ["-", "110%"], ["0", "100%"], ["-", "90%"], ["0", "100%"]]);
+    await page.click('.drawing-pad-zoom button[aria-label="Zoom in"]');
+    await zoomKeys([["=", "125%"], ["=", "150%"], ["=", "175%"], ["=", "200%"], ["-", "175%"], ["0", "100%"]]);
+  }
+  // Typing, in the pad or out of it, never zooms; nor do the keys reach a pinned pad from the page.
+  for (const parent of [".drawing-pad-root", "body"]) {
+    await page.evaluate(parent => { const input = document.createElement("input"); input.id = "typing"; document.querySelector(parent).append(input); input.focus(); }, parent);
+    await zoomKeys([["=", "100%"], ["-", "100%"], ["0", "100%"]]);
+    assert.deepEqual(await run(() => { const input = document.querySelector("#typing"), value = input.value; input.remove(); return value; }), "=-0");
+    assert.equal(await selectedTool(), "Pen");
+  }
+  await run(() => document.activeElement?.blur()); await zoomKeys([["=", "100%"]]);
+  group("-, = and 0 zoom a floating or pinned pad that has focus, and never while typing or from the page");
+
+  // A second keyboard.down of a pressed key is a repeat, as a held key sends.
+  const press = async (key, level, message) => {
+    await page.keyboard.down(key); await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await zoomLevel(), level, message ?? `a press of ${key}`);
+  };
+  await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
+  await press("=", "110%"); await press("=", "125%", "a repeat steps again"); await press("=", "150%");
+  await page.keyboard.up("="); await press("-", "125%"); await press("-", "110%", "zoom out repeats too");
+  await page.keyboard.up("-");
+  for (const [name, interrupt] of [["a modifier", () => page.keyboard.press("Shift")], ["leaving the window", () => run(() => window.dispatchEvent(new Event("blur")))]]) {
+    await page.keyboard.press("0"); await press("=", "110%"); await interrupt();
+    await press("=", "110%", `${name} stops the repeats`); await page.keyboard.up("=");
+  }
+  await call("rebind", "zoom-in", "]"); await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
+  await press("]", "110%"); await press("]", "125%", "a rebound key repeats"); await page.keyboard.up("]");
+  await call("rebind", "zoom-in", "mod+shift+k"); await page.focus(".drawing-pad-viewport"); await page.keyboard.press("0");
+  await page.keyboard.down("Meta"); await page.keyboard.down("Shift");
+  await press("k", "110%"); await press("k", "125%", "a Cmd combination repeats");
+  await page.keyboard.up("k"); await page.keyboard.up("Shift"); await page.keyboard.up("Meta");
+  await call("resetBindings");
+  group("holding a zoom step key, rebound or not, keeps stepping until it is released or interrupted");
+
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", false); await call("setInput", firstQuestion);
+  await run(() => { document.querySelector("#registered-frame [data-right-panel]").style.width = "320px"; });
+  await open(); await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await waitForSheet(); await stroke();
+  const zoomStaysClear = async (name, statusShown) => {
+    const layout = await run(() => {
+      const box = rect => ({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width });
+      const status = document.querySelector(".drawing-pad-status"), text = document.createRange(); text.selectNodeContents(status);
+      return { pad: box(document.querySelector(".drawing-pad-root").getBoundingClientRect()),
+        zoom: box(document.querySelector(".drawing-pad-zoom").getBoundingClientRect()),
+        tools: [...document.querySelectorAll(".drawing-pad-tools > *")].map(node => box(node.getBoundingClientRect())),
+        status: status.hidden ? [] : [...text.getClientRects()].map(box) };
+    });
+    const { pad, zoom } = layout;
+    assert.ok(pad.width <= 320, `${name}: the pad is narrow, ${pad.width}px`);
+    assert.ok(zoom.left >= pad.left && zoom.right <= pad.right && zoom.bottom <= pad.bottom, `${name}: the zoom controls are inside the pad`);
+    assert.equal(layout.status.length > 0, statusShown, `${name}: status text`);
+    for (const other of [...layout.tools, ...layout.status]) assert.ok(other.right <= zoom.left || other.left >= zoom.right ||
+      other.bottom <= zoom.top || other.top >= zoom.bottom, `${name}: the zoom controls overlap ${JSON.stringify(other)}`);
+  };
+  await zoomStaysClear("question off", false);
+  await run(() => { window.fixture.holdMarkdown = true; }); await call("showQuestion", true);
+  await page.waitForFunction(() => window.fixture.pendingMarkdown() > 0); await zoomStaysClear("question preparing", true);
+  await run(() => { window.fixture.holdMarkdown = false; }); await call("releaseMarkdown"); await waitForSheet();
+  await zoomStaysClear("question on", false);
+  await page.screenshot({ path: path.join(evidence, "narrow-question-on.png") });
+  await call("showQuestion", false); await run(() => { window.fixture.failMarkdown = true; });
+  await call("setTheme", "light"); await call("showQuestion", true);
+  await page.waitForSelector('.drawing-pad-status[role="alert"]:not([hidden])'); await zoomStaysClear("question failed", true);
+  await run(() => { window.fixture.failMarkdown = false; }); await call("setTheme", "dark");
+  group("at 320px the zoom controls stay clear of the toolbar and status text, with the question off, preparing, on and failed");
+
+  // A pinned 320px pad: the question wraps to it, and what cannot wrap shrinks into it.
+  const mark = color => `\\color{${color}}{\\rule{1em}{1em}}`;
+  const sum = Array.from({ length: 12 }, (_, i) => `a_{${i}}x^{${i}}`).join("+");
+  const wide = { ...firstQuestion, question: { ...firstQuestion.question, id: "wide", mode: "single-select", question:
+      `A ball is thrown upward at 20 m/s from the top of a 45 m building. How long does it take to reach the ground?\n\n$$\n${sum}+${mark("#ff00ff")}\n$$`,
+    context: `Inline $${sum}+${mark("#00ff00")}$ too.\n\n| acceleration | displacement | instantaneous | gravitational | measurement |\n|---|---|---|---|---|\n| a | b | c | d | $${mark("#00ffff")}$ |`,
+    options: [{ value: "a", label: "About five seconds, landing at thirty metres per second downward" },
+      { value: "b", label: "```\nconst landing_speed = Math.sqrt(initial_speed ** 2 + 2 * gravity * building_height);\n```" },
+      { value: "c", label: "```mermaid\nflowchart LR\n  A[Thrown upward] --> B[Highest point] --> C[Passes the roof] --> D[Still falling] --> E[Reaches the ground]\n  style E fill:#ff8800\n```" }],
+    occurrence: { ...firstQuestion.question.occurrence, toolCallId: "wide" } } };
+  const asSessionPage = () => run(() => document.querySelector("#registered-frame").setAttribute("data-session-surface", ""));
+  const picture = () => run(() => {
+    const image = document.querySelector(".drawing-pad-background"), pad = document.querySelector(".drawing-pad-root").getBoundingClientRect();
+    const r = image.getBoundingClientRect(), zoom = document.querySelector(".drawing-pad-zoom").getBoundingClientRect();
+    const canvas = document.createElement("canvas"); canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const marks = [[255, 0, 255], [0, 255, 0], [0, 255, 255], [255, 136, 0]].map(color => {
+      let count = 0;
+      for (let i = 0; i < pixels.length; i += 4) if (color.every((value, c) => Math.abs(pixels[i + c] - value) < 40)) count++;
+      return count;
+    });
+    return { src: image.src, width: r.width, height: r.height, natural: image.naturalWidth, padWidth: pad.width,
+      left: r.left - pad.left, right: pad.right - r.right, aboveZoom: zoom.top - r.bottom, marks };
+  });
+  const wrappedTo = width => page.waitForFunction(width => {
+    const image = document.querySelector(".drawing-pad-background");
+    return image && !image.hidden && image.complete && image.naturalWidth === width && image.getBoundingClientRect().width === width;
+  }, {}, width);
+  const panelWidth = width => page.evaluate(width => { document.querySelector("#registered-frame [data-right-panel]").style.width = `${width}px`; }, width);
+  const whole = (shot, name) => {
+    assert.equal(shot.natural, shot.width, `${name}: nothing had to widen the picture`);
+    for (const [i, count] of shot.marks.entries()) assert.ok(count >= 4, `${name}: the end of wide content ${i} is in the picture, ${shot.marks}`);
+  };
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", true); await call("setInput", wide); await asSessionPage(); await setScale(100); await panelWidth(320);
+  await open(); await wrappedTo(670); whole(await picture(), "wide floating pad");
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await wrappedTo(296);
+  const narrow = await picture(); whole(narrow, "320px pinned pad");
+  await noQuestionControl("320px pinned pad"); assert.equal(narrow.padWidth, 320); assert.equal(narrow.left, 12); assert.equal(narrow.right, 12);
+  assert.ok(narrow.aboveZoom >= 8, `the question stays clear of the zoom buttons: ${narrow.aboveZoom}`);
+  await page.screenshot({ path: path.join(evidence, "narrow-question-wrapped.png") });
+  fs.writeFileSync(path.join(evidence, "narrow-question-picture.png"), Buffer.from(narrow.src.split(",")[1], "base64"));
+  await panelWidth(440); await wrappedTo(416); await panelWidth(320); await wrappedTo(296);
+  await stroke();
+  const inked = await picture(), sentImage = images(await call("submit", { accept: false }))[0].data;
+  assert.equal((await pngSize(sentImage))[0], 344, "the sent picture has the question as wrapped, plus its margin");
+  await panelWidth(440); await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal((await picture()).src, inked.src, "a resize never re-wraps a question under ink");
+  assert.equal(images(await call("submit", { accept: false }))[0].data, sentImage);
+  await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, inked.src); await waitForSheet();
+  const repainted = await picture(); whole(repainted, "after a theme change");
+  assert.deepEqual([repainted.width, repainted.height], [inked.width, inked.height], "a theme repaint keeps the wrapping");
+  await call("setTheme", "dark");
+  group("a question wraps to a 320px pad, wide formulas and tables shrink into it, and ink keeps it from re-wrapping");
+  // Math that is wider than a narrow pad: nothing is cut off, painted over by a scrollbar or printed on top of itself.
+  const squares = "\\sqrt{(x_2-x_1)^2+(y_2-y_1)^2+(z_2-z_1)^2+(w_2-w_1)^2}";
+  const terms = Array.from({ length: 16 }, (_, i) => `a_{${i}}`).join("+");
+  const math = { ...firstQuestion, question: { ...firstQuestion.question, id: "math", question:
+      `What is $\\color{#00ff00}{${squares}}$?\n\n$$\nd=${squares}\n$$\n\n$$\n\\sqrt{${terms}}\n$$\n\n$$\n\\overbrace{1+2+3+4+5+6+7+8+9+10+11+12+13}^{91}\n$$\n\n$$\ns = ut + \\frac{1}{2}at^2 = 20\\cdot 3 + 5 \\cdot 9 = ${mark("#ff00ff")} \\tag{\\color{#ff8800}{\\rule{1em}{1em}}}\n$$`,
+    occurrence: { ...firstQuestion.question.occurrence, toolCallId: "math" } } };
+  const inspect = () => run(() => {
+    const image = document.querySelector(".drawing-pad-background"), { naturalWidth: width, naturalHeight: height } = image;
+    const canvas = document.createElement("canvas"); canvas.width = width; canvas.height = height;
+    const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, width, height).data;
+    const boxes = [[0, 255, 0], [255, 0, 255], [255, 136, 0]].map(() => ({ left: width, right: -1, top: height, bottom: -1 }));
+    let bar = 0, rows = 0;
+    for (let y = 0; y < height; y++) {
+      let grey = 0;
+      for (let x = 0; x < width; x++) {
+        const [r, g, b] = pixels.subarray((y * width + x) * 4);
+        if (Math.abs(r - g) < 8 && Math.abs(g - b) < 8 && r > 40 && r < 130) grey++;
+        for (const [i, color] of [[0, 255, 0], [255, 0, 255], [255, 136, 0]].entries()) if (Math.abs(r - color[0]) < 60 && Math.abs(g - color[1]) < 60 && Math.abs(b - color[2]) < 60) {
+          const box = boxes[i]; box.left = Math.min(box.left, x); box.right = Math.max(box.right, x); box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
+        }
+      }
+      rows = grey > width / 2 ? rows + 1 : 0; bar = Math.max(bar, rows);
+    }
+    const [formula, end, tag] = boxes;
+    let after = 0;
+    for (let y = formula.top; y <= formula.bottom; y++) for (let x = formula.right + 1; x < width; x++) if (pixels[(y * width + x) * 4] > 160 && pixels[(y * width + x) * 4 + 2] > 160) after++;
+    return { src: image.src, natural: width, shown: image.getBoundingClientRect().width, after, bar, end, tag };
+  });
+  const readable = async (width, name) => {
+    await wrappedTo(width).catch(async error => {
+      const found = await page.$eval(".drawing-pad-background", image => image.naturalWidth);
+      throw new Error(`${name}: the picture is ${found}px wide, not ${width}px`, { cause: error });
+    });
+    const shot = await inspect();
+    fs.writeFileSync(path.join(evidence, `math-${name}.png`), Buffer.from(shot.src.split(",")[1], "base64"));
+    assert.equal(shot.natural, width, `${name}: nothing had to widen the picture`);
+    assert.ok(shot.after >= 8, `${name}: the question mark after the long formula is in the picture: ${shot.after}`);
+    assert.ok(shot.bar < 4, `${name}: no scrollbar is painted into the picture: ${shot.bar} rows`);
+    assert.ok(shot.end.right >= 0 && shot.tag.left > shot.end.right, `${name}: the formula's number stays clear of its end: ${JSON.stringify([shot.end, shot.tag])}`);
+    return shot;
+  };
+  await run(() => localStorage.clear());
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("showQuestion", true); await call("setInput", math); await asSessionPage(); await setScale(100); await panelWidth(320);
+  await open(); await readable(670, "floating");
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true }); await readable(296, "320px");
+  await panelWidth(440); await readable(416, "440px");
+  await panelWidth(320); await wrappedTo(296); await stroke();
+  const darkPicture = (await inspect()).src;
+  await call("setTheme", "light");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, darkPicture); await waitForSheet();
+  const light = await page.$eval(".drawing-pad-background", image => image.src);
+  await call("setTheme", "dark");
+  await page.waitForFunction(previous => document.querySelector(".drawing-pad-background").src !== previous, {}, light); await waitForSheet();
+  await readable(296, "repainted");
+  group("long math in a narrow question keeps its punctuation and numbering, without scrollbars, through a theme repaint");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }
