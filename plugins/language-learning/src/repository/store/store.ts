@@ -9,7 +9,7 @@ import type { Level } from "../ladder/weights.ts";
 import { applyRatings } from "../ladder/rating.ts";
 import type { Schedule, ScheduleState } from "../ladder/scheduler.ts";
 import { assessmentRow, derive, grown, observationRow, pair, type Alias, type Index, type ItemRow, type PronunciationRow } from "./derive.ts";
-import { RepositoryFull, commit, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
+import { RepositoryFull, commit, fullLedger, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
 import {
   HINGE_TAP_QUOTE, QUESTION_TYPES, observationError,
   type AssessmentRow, type Ids, type Kind, type ObservationRow, type Pronunciation, type Retry, type WordRecord,
@@ -84,13 +84,14 @@ export class Store {
   private fullError: RepositoryFull | null = null;
   private removed = 0;
 
-  private constructor(private readonly storage: PluginStorage, private records: Records, private readonly reload: (scope: PluginWriteScope) => Records) {
+  private constructor(private readonly storage: PluginStorage, private records: Records,
+    private readonly reload: (scope: PluginWriteScope, dropChat?: string) => Records) {
     this.refresh();
   }
 
   /** Reads the repository, finishing an interrupted write first. */
   static async open(storage: PluginStorage, { now = Date.now, bytesOnDisk, signal }: StoreOptions & { signal?: AbortSignal } = {}): Promise<Store> {
-    const reload = (scope: PluginWriteScope) => load(scope, now, bytesOnDisk);
+    const reload = (scope: PluginWriteScope, dropChat?: string) => load(scope, now, bytesOnDisk, dropChat);
     const records = await storage.withWriteScope(reload, signal ? { signal } : undefined);
     return new Store(storage, records, reload);
   }
@@ -105,8 +106,8 @@ export class Store {
     if (this.stale) await this.write(() => undefined);
   }
 
-  /** Why nothing more is recorded, once a write did not fit. Removing records lifts it. */
-  full(): RepositoryFull | null { return this.fullError; }
+  /** Why nothing more is recorded: a file at its limit, or a write that did not fit. Removing records lifts it. */
+  full(): RepositoryFull | null { return this.fullError ?? fullLedger(this.records); }
   /** How many times records have been removed since the repository was read. */
   removals(): number { return this.removed; }
 
@@ -118,9 +119,9 @@ export class Store {
 
   /** Run one write in the storage scope. The call enters the storage queue at once, so it keeps the authority of the
    * hook or handler that made it. */
-  private write<T>(step: (scope: PluginWriteScope) => T, signal?: AbortSignal): Promise<T> {
+  private write<T>(step: (scope: PluginWriteScope) => T, signal?: AbortSignal, dropChat?: string): Promise<T> {
     const run = this.storage.withWriteScope(scope => {
-      if (this.stale) { this.records = this.reload(scope); this.stale = false; this.refresh(); }
+      if (this.stale) { this.records = this.reload(scope, dropChat); this.stale = false; this.refresh(); }
       try { return step(scope); }
       catch (error) {
         // A write that does not fit is refused before anything is written.
@@ -173,8 +174,8 @@ export class Store {
     for (const { chatId, outcome } of this.index.batches.values()) if (outcome === "skipped") out.set(chatId, (out.get(chatId) ?? 0) + 1);
     return out;
   }
-  batchState(batchId: string): { outcome: "saved" | "skipped" } | undefined {
-    const batch = this.index.batches.get(batchId);
+  batchState(chatId: string, batchId: string): { outcome: "saved" | "skipped" } | undefined {
+    const batch = this.index.batches.get(pair(chatId, batchId));
     return batch && { outcome: batch.outcome };
   }
   /** Whether a saved batch read this message of the chat. */
@@ -312,7 +313,7 @@ export class Store {
   saveBatch(chatId: string, batchId: string, items: NewItem[], observations: NewObservation[],
     meaningAdditions: { item_id: number; addition: string }[] = [], messageIds: readonly string[] = [], signal?: AbortSignal): Promise<{ itemIds: number[]; already: boolean }> {
     return this.write(scope => {
-      if (this.batchState(batchId)) return { itemIds: [], already: true };
+      if (this.batchState(chatId, batchId)) return { itemIds: [], already: true };
       const ids = highestIds(this.records);
       const refs = new Map<string, number>();
       for (const item of items) refs.set(item.ref, ++ids.item);
@@ -451,7 +452,7 @@ export class Store {
       rewrite(scope, records, "finalized", records.finalized.filter(row => row.chat_id !== chatId));
       this.fullError = null;
       return [...removed];
-    });
+    }, undefined, chatId);
   }
 
   // ─── schedules ──────────────────────────────────────────────────────────

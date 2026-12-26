@@ -6,7 +6,7 @@ import { dueItems, ladderPlace, nextHeard } from "../../../src/repository/tools.
 import { EXTRACT_INSTRUCTIONS } from "../../../src/repository/extraction/workers/extract.ts";
 import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "../questions/fake-practice-type.ts";
 import { PRACTICE, harness, user, teacher, freeRecall, bounds } from "./pipeline-harness.ts";
-import { posed, concluded, dismissed } from "../practice-messages.ts";
+import { posed, concluded, dismissed, occurrence } from "../practice-messages.ts";
 
 it("takes modality and task of a drill's items from the drill's form, not from the extractor", async t => {
   const h = await harness([], (def, given) => {
@@ -602,7 +602,8 @@ for (const end of ["concluded", "dismissed"] as const) {
       { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
         ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
-      { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
+      { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000,
+        lhPracticeAttempt: occurrence("pp1") },
       teacher("h1", "Not that one. Try once more."),
     ];
     const close = end === "dismissed" ? [dismissed("k1", "pp1", 2)]

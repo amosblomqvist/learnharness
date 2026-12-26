@@ -1,5 +1,5 @@
 import { acceptedTranscript } from "../../../src/repository/extraction/transcript.ts";
-import { closed, posed } from "../practice-messages.ts";
+import { closed, dismissed, occurrence, posed } from "../practice-messages.ts";
 // Batch selection, the open tail, dedupe and the processed record.
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -22,7 +22,7 @@ it("extracts, saves and assesses on contradiction", async t => {
   await h.deliver();
   const items = h.store.itemSummaries("es");
   assert.deepEqual(items.map(i => i.form), ["Casa"]); // incidental + new → dropped
-  assert.equal(h.store.batchState("a1,u1,u2,a2")?.outcome, "saved");
+  assert.equal(h.store.batchState("chat1", "a1,u1,u2,a2")?.outcome, "saved");
   const current = h.store.currentAssessment(items[0]!.id)!;
   assert.equal(current.level, "produces");
   assert.equal(current.trigger, "contradiction");
@@ -48,7 +48,7 @@ it("extracts a batch of any size and makes no call for an evidence-free batch", 
   t.after(h.dispose);
   await h.deliver(["a1"]);
   assert.equal(h.calls.length, 0);
-  assert.equal(h.store.batchState("a1")?.outcome, "saved");
+  assert.equal(h.store.batchState("chat1", "a1")?.outcome, "saved");
   await h.deliver(["u1", "a2"]);
   assert.equal(h.calls.length, 1);
 });
@@ -79,7 +79,7 @@ it("carries a batch's open tail into the next batch", async t => {
   t.after(h.dispose);
   await h.deliver();
   assert.equal(h.calls.length, 0); // a1 alone has no evidence; u1 waits for the reply
-  assert.equal(h.store.batchState("a1,u1")?.outcome, "saved", "the host may mark the batch covered");
+  assert.equal(h.store.batchState("chat1", "a1,u1")?.outcome, "saved", "the host may mark the batch covered");
   h.record.messages = [...h.record.messages, teacher("a2", "¡Muy bien!")] as unknown as ChatRecord["messages"];
   await h.deliver(["a2"]);
   assert.equal(h.calls.length, 1);
@@ -166,7 +166,7 @@ it("retries a batch from a session kind that is not a language kind without coun
   t.after(h.dispose);
   for (const kind of ["teach", "language-learning:notes", "other-plugin:es-lesson", "teach", "teach"])
     await assert.rejects(h.deliver(undefined, { sessionKindId: kind }), /not a language session kind/, kind);
-  assert.equal(h.store.batchState("u1,a1"), undefined, "never skipped");
+  assert.equal(h.store.batchState("chat1", "u1,a1"), undefined, "never skipped");
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 0, crashes: 0 });
   assert.equal(h.calls.length, 0);
 });
@@ -180,7 +180,7 @@ it("extracts nothing for a language that is not on the languages list, and count
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 0, crashes: 0 });
   await h.store.saveSettings({ ...h.store.settings(), languages: ["fr", "es"] });
   await h.deliver();
-  assert.equal(h.store.batchState("u1,a1")?.outcome, "saved", "putting the language back resumes");
+  assert.equal(h.store.batchState("chat1", "u1,a1")?.outcome, "saved", "putting the language back resumes");
 });
 
 it("treats a dismissed question as no evidence and makes no extract call for it", async t => {
@@ -261,4 +261,27 @@ it("reads the end of a practice question only when the host accepted it", async 
   assert.equal("lhPracticeClose" in accepted[1]!, false, "a close the host did not name is dropped");
   const named = acceptedTranscript({ messages: messages as never, context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: acceptedConclusions(messages) } });
   assert.equal("lhPracticeClose" in named[1]!, true);
+});
+
+it("ends a question on a dismissal only when it names the posed question, and reads only the answers stamped for it", () => {
+  const submission = (id: string, stamp?: object) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
+    details: { problemId: "g1" }, ...(stamp ? { lhPracticeAttempt: stamp } : {}) });
+  const pose = { id: "p1", role: "toolResult", toolCallId: "g1-tool", toolName: "drill", content: [], isError: false, timestamp: 1,
+    ...posed({ problemId: "g1", pluginId: "language-learning", typeId: "drill", input: {} }) };
+  const read = (end: object) => {
+    const messages = [pose, submission("s1", occurrence("g1")), submission("s2"), end] as never;
+    return acceptedTranscript({ messages, context: { messages, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } })
+      .map(m => (m as { customType?: string }).customType ?? m.id);
+  };
+  assert.deepEqual(read(dismissed("k1", "g1")), ["p1", "plugin-problem-submission", "unadmitted-submission", "selected-practice-dismissed"]);
+  const wrong = { ...dismissed("k1", "g1"), details: { problemId: "g1", occurrence: occurrence("g2") } };
+  assert.deepEqual(read(wrong), ["p1", "plugin-problem-submission", "plugin-problem-submission", "unadmitted-dismissal"]);
+});
+
+it("keeps the same batch of two chats apart", async t => {
+  const h = await harness([], () => ({ items: [] }));
+  t.after(h.dispose);
+  await h.store.saveBatch("one", "same", [], [], [], ["m1"]);
+  await h.store.saveBatch("two", "same", [], [], [], ["m1"]);
+  assert.equal(h.store.processedMessage("two", "m1"), true);
 });

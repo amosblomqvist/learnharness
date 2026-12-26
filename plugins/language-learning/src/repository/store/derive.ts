@@ -117,7 +117,7 @@ export function derive(records: Records): Index {
   const processed = new Set<string>(), skippedMessages = new Set<string>();
   for (const row of records.finalized) {
     if (row.chat_id === undefined || row.batch_id === undefined || row.outcome === undefined) continue;
-    batches.set(row.batch_id, { chatId: row.chat_id, outcome: row.outcome });
+    batches.set(pair(row.chat_id, row.batch_id), { chatId: row.chat_id, outcome: row.outcome });
     for (const messageId of row.message_ids ?? []) (row.outcome === "saved" ? processed : skippedMessages).add(pair(row.chat_id, messageId));
   }
   const used = new Map<string, Set<number>>();

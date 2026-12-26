@@ -207,7 +207,7 @@ it("practice-results says Not checked. for an answer whose batch the background 
   assert.equal((await h.results("gp1")).answers[0].state, "checking", "a batch that failed once is retried");
   await assert.rejects(batch);
   await batch();
-  assert.equal(h.db().batchState("b1")?.outcome, "skipped");
+  assert.equal(h.db().batchState("practice", "b1")?.outcome, "skipped");
   const [answer] = (await h.results("gp1")).answers;
   assert.deepEqual([answer.state, h.words(answer)], ["not_checked", [["博物馆", "not_checked", false]]]);
   h.restart();
@@ -229,7 +229,7 @@ it("practice-results says Not checked. for a rebuild that reached the background
   await assert.rejects(deliver(later));
   await assert.rejects(deliver(later));
   await deliver(later);
-  assert.equal(h.db().batchState(later.join(","))?.outcome, "skipped");
+  assert.equal(h.db().batchState("practice", later.join(","))?.outcome, "skipped");
   const [answer] = (await h.results("gp1")).answers;
   assert.deepEqual([answer.state, h.words(answer)], ["not_checked", [["博物馆", "not_checked", false]]]);
 });

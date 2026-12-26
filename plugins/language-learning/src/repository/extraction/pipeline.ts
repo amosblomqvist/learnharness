@@ -112,7 +112,7 @@ export class Pipeline {
       // Words the turn's questions brought may still be on their way to the files, and a write that stopped part way
       // is finished first, so what is saved already is not asked about again.
       await this.deps.store.recover();
-      if (this.deps.store.batchState(batch.batchId) || this.deps.madeBefore?.(batch.chatId)) return;
+      if (this.deps.store.batchState(batch.chatId, batch.batchId) || this.deps.madeBefore?.(batch.chatId)) return;
       const own = this.grouped === 0;
       if (own) this.begin();
       try { await this.foldBatch(batch); }
@@ -191,7 +191,12 @@ export class Pipeline {
         this.deps.changed();
         throw error;
       }
-      const outcome = await store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES, read);
+      // A strike that can't be saved (a full file) leaves the batch for later, and says why.
+      const outcome = await store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES, read).catch(failure => {
+        this.fail(`A batch failed and will be retried: ${errorText(failure)}`);
+        this.deps.changed();
+        throw failure;
+      });
       this.fail(`${outcome === "skipped" ? "Skipped a batch after 3 failures" : "A batch failed and will be retried"}: ${errorText(error)}`);
       this.deps.changed();
       if (outcome === "retry") throw error;
@@ -304,7 +309,8 @@ export class Pipeline {
         this.deps.changed();
       } catch (error) {
         if (this.deps.signal.aborted) return;
-        const waits = strikeOf(error) !== null && await store.recordAssessmentFailure(itemId, newest) >= MAX_ASSESSMENT_FAILURES;
+        // A failure that can't be saved (a full file) is not counted; the message below still shows.
+        const waits = strikeOf(error) !== null && await store.recordAssessmentFailure(itemId, newest).catch(() => 0) >= MAX_ASSESSMENT_FAILURES;
         this.fail(`Assessing "${item.form}" failed ${waits ? "3 times and waits for new evidence" : "and will be retried"}: ${errorText(error)}`);
       }
     }
@@ -586,10 +592,13 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
       // A form that fits one saved word goes on it; a form marked "new" on the newest of two or
       // more fits. Only a form that fits nothing and is not marked "new" creates a word here: a "new" entry's word is
       // saved when its posing turn settles, and a form that fits several words without "new" writes nothing.
+      // Among several fits, the ones this chat's questions used or brought count (as itemOf).
       const key = formKey(code.entry.form, language);
       const fits = store.markVariants(language, key);
+      const used = fits.filter(fit => store.usedBy(chatId, fit.id));
       const isNew = code.entry.new === true;
-      const saved = isNew ? (fits.length >= 2 ? fits.at(-1) : undefined) : (fits.length === 1 ? fits[0] : undefined);
+      const saved = isNew ? (fits.length >= 2 ? used.at(-1) ?? fits.at(-1) : undefined)
+        : (fits.length === 1 ? fits[0] : used.length === 1 ? used[0] : undefined);
       if (saved) target = { itemId: saved.id };
       else if (isNew || fits.length > 0) target = null;
       else if (newRefOf(key) !== undefined) {

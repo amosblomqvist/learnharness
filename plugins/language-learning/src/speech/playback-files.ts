@@ -81,6 +81,7 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
     /** Whether any listen saved for this session's question was slow. False when nothing readable is saved. */
     heardSlow(chatId: string, questionId: string): boolean {
       try {
+        checkDirectory();
         const value = stored(fileOf(identifier(questionId)));
         if (!value || value.chatId !== chatId || value.version !== VERSION) return false;
         const { rates, lineReplays } = readSaved(value);

@@ -575,21 +575,57 @@ function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown
   return earlier;
 }
 
+type Occurrence = { messageId?: unknown; contentIndex?: unknown; toolCallId?: unknown; toolName?: unknown };
+const sameOccurrence = (a: Occurrence | undefined, b: Occurrence) => !!a && a.messageId === b.messageId && a.contentIndex === b.contentIndex
+  && a.toolCallId === b.toolCallId && a.toolName === b.toolName;
+
+/** The host hands a plugin its accepted conclusions but not its accepted dismissals, so a dismissal is checked as the
+ * host checks it: it names the posed question by its occurrence, before that question was concluded or dismissed. Its
+ * answers are the submissions stamped with that occurrence before it. */
+function acceptedDismissals(context: PluginRecordBatch["context"]): { indexes: Set<number>; attempts: Map<string, Set<string>> } {
+  const indexes = new Set<number>(), attempts = new Map<string, Set<string>>();
+  const posed = new Map<string, { occurrence: Occurrence; attempts: string[] }>();
+  const concluded = new Map((context.practiceConclusions ?? []).map(c => [c.close.resultMessageIndex, c.problem.problemId]));
+  context.messages.forEach((m, i) => {
+    const stamped = m as { lhPracticePose?: { occurrence: Occurrence; snapshot?: { problemId?: unknown } }; lhPracticeAttempt?: Occurrence };
+    const details = (m.role === "custom" ? m.details : null) as { problemId?: unknown; occurrence?: Occurrence } | null;
+    const closed = concluded.get(i);
+    if (closed !== undefined) posed.delete(closed);
+    if (m.role === "toolResult" && !m.isError && typeof stamped.lhPracticePose?.snapshot?.problemId === "string")
+      posed.set(stamped.lhPracticePose.snapshot.problemId, { occurrence: stamped.lhPracticePose.occurrence, attempts: [] });
+    if (m.role !== "custom" || typeof details?.problemId !== "string") return;
+    const open = posed.get(details.problemId);
+    if (!open) return;
+    if (m.customType === "plugin-problem-submission" && sameOccurrence(stamped.lhPracticeAttempt, open.occurrence)) open.attempts.push(m.id);
+    else if (m.customType === "selected-practice-dismissed" && sameOccurrence(details.occurrence, open.occurrence)) {
+      indexes.add(i);
+      attempts.set(details.problemId, new Set(open.attempts));
+      posed.delete(details.problemId);
+    }
+  });
+  return { indexes, attempts };
+}
+
 /** A batch's saved chat with only the ends of questions the host accepted. The host names the accepted conclusions of
  * the batch's messages, each with the attempts it admitted: a batch message that carries another conclusion ends
  * nothing, and a submission to a concluded problem that was not admitted is not read. */
 export function acceptedTranscript(batch: Pick<PluginRecordBatch, "messages" | "context">): LhMessage[] {
+  const dismissals = acceptedDismissals(batch.context);
   const members = new Set(batch.messages.map(m => m.id));
   const conclusions = batch.context.practiceConclusions ?? [];
   const accepted = new Set(conclusions.map(c => c.close.resultMessageIndex));
   const admitted = new Map(conclusions.map(c => [c.problem.problemId, new Set(c.attempts.map(a => a.messageId))]));
   return batch.context.messages.map((m, i) => {
+    // A dismissal the host did not admit ends nothing: the question stays open.
+    if (m.role === "custom" && m.customType === "selected-practice-dismissed" && !dismissals.indexes.has(i))
+      return { ...m, customType: "unadmitted-dismissal" } as unknown as LhMessage;
     if (m.role === "toolResult" && members.has(m.id) && !accepted.has(i) && "lhPracticeClose" in m) {
       const { lhPracticeClose: _close, ...rest } = m as LhMessage & { lhPracticeClose?: unknown };
       return rest as LhMessage;
     }
     if (m.role === "custom" && m.customType === "plugin-problem-submission") {
-      const attempts = admitted.get(String((m.details as { problemId?: unknown } | null)?.problemId));
+      const problemId = String((m.details as { problemId?: unknown } | null)?.problemId);
+      const attempts = admitted.get(problemId) ?? dismissals.attempts.get(problemId);
       // A custom message of a type nothing renders.
       if (attempts && !attempts.has(m.id)) return { ...m, customType: "unadmitted-submission" } as unknown as LhMessage;
     }

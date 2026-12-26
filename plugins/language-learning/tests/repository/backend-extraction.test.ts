@@ -130,7 +130,7 @@ it("extracts a host batch through the record kind", async t => {
   await record.extract({ recordKindId: "language-learning:repository", chatId: "c1", sessionKindId: "language-learning:es-lesson", batchId: "b1", messages: closedChat, context: { messages: closedChat }, signal: new AbortController().signal });
   assert.equal(h.starts.length, 1);
   assert.match(JSON.stringify(h.starts[0]!.input.evidence), /Es casa/);
-  assert.equal(h.db().batchState("b1")?.outcome, "saved");
+  assert.equal(h.db().batchState("c1", "b1")?.outcome, "saved");
 });
 
 it("counts chats, items, due items and skipped batches per language, and Process now asks the host to extract each language chat", async t => {
@@ -275,5 +275,18 @@ it("reads nothing from a chat older than the repository, as a development build'
   const record = h.recordKinds.get("repository");
   await record.extract({ recordKindId: "language-learning:repository", chatId: "old", sessionKindId: "language-learning:es-lesson", batchId: "b1", messages: closedChat, context: { messages: closedChat }, signal: new AbortController().signal });
   assert.equal(h.starts.length, 0);
-  assert.equal(h.db().batchState("b1"), undefined);
+  assert.equal(h.db().batchState("old", "b1"), undefined);
+});
+
+it("a removal keeps a word another session's saved question used, though its turn never settled", async t => {
+  const input = { statement: "?", payload: { form: "write_cued", target: [{ form: "casa" }], modelSolution: "casa" } };
+  const messages = [
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: 1,
+      ...posed({ problemId: "p1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) },
+  ];
+  const h = await harness(t, [{ id: "gone", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "other", updatedAt: "2026-11-18T12:00:00Z", messages, kind: PRACTICE }], { languages: ["es"] });
+  await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "gone");
+  await h.recordKinds.get("repository").purge("gone", new AbortController().signal);
+  assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
 });

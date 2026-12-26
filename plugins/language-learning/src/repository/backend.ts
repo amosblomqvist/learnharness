@@ -105,7 +105,7 @@ export async function activate(ctx: PluginBackendContext, options: RepositoryBac
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
-  offs.push(registerRecordKind(ctx, pipeline, chatId => { removeLeftoverWrites(ctx.dataDirectory); options.purged?.(chatId); }));
+  offs.push(registerRecordKind(repo, pipeline, chatId => { removeLeftoverWrites(ctx.dataDirectory); options.purged?.(chatId); }));
   const memory = practiceMemory();
   offs.push(registerPracticeTypes(repo, options, memory));
   offs.push(choiceQuizType(repo), typedTaskType(repo), correctionSceneType(repo, options));
@@ -187,10 +187,33 @@ type Extraction = ReturnType<typeof quietExtraction>;
 
 /** The record kind: its batches go to the pipeline. "Also remove their traces" removes the chat's observations and
  * the items left with none; a plain delete keeps everything. */
-function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline, purged?: (chatId: string) => void): () => void {
-  return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
+function registerRecordKind(repo: Repository, pipeline: Pipeline, purged: (chatId: string) => void): () => void {
+  return repo.ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
-    purge: async (chatId, signal) => { await pipeline.purge(chatId, signal); purged?.(chatId); } });
+    purge: async (chatId, signal) => {
+      await recordEarlierUses(repo, chatId);
+      await pipeline.purge(chatId, signal);
+      purged(chatId);
+    } });
+}
+
+/** A crash before a turn settled loses which words its questions used. A removal keeps a word another session used,
+ * so the other sessions' saved questions are read again first. */
+async function recordEarlierUses({ ctx, store, kindOf, madeBefore }: Repository, removing: string): Promise<void> {
+  await store.recover();
+  for (const chat of ctx.learning.listSessions()) {
+    const kind = chat.id === removing || madeBefore(chat.id) ? null : kindOf(chat.kind);
+    if (!kind) continue;
+    try {
+      const messages = ctx.learning.getSession(chat.id)?.messages ?? [];
+      const questions = kind.shape === "practice" ? practiceQuestions(messages) : lessonQuestions(messages);
+      const uses = () => questions.flatMap(q => [...declaredIds(store, kind.language, q.declared, chat.id).ids].map(itemId => ({ itemId, messageId: q.messageId })));
+      if (uses().length) await store.saveQuestions(kind.language, [], chat.id, uses);
+    } catch (error) {
+      // A full file or an unreadable session does not stop the removal.
+      console.warn(`[${ctx.manifest.id}] could not record the words session ${chat.id} used: ${errorText(error)}`);
+    }
+  }
 }
 
 /** A crash in the middle of a write can leave a copy of what was being written beside the file. Removing a session's
@@ -300,7 +323,7 @@ function overview({ ctx, store }: Repository, pipeline: Pipeline, input: unknown
   const skipped = store.skippedBatches();
   const codes = [...new Set([...store.settings().languages, ...store.languages()])].sort();
   return {
-    status: pipeline.status,
+    status: { ...pipeline.status, lastError: store.full()?.message ?? pipeline.status.lastError },
     languages: codes.map(code => ({
       code, name: languageName(code), dueToday: dueToday(code), chats: chats.get(code)?.length ?? 0,
       items: items.filter(i => i.language === code).length, skipped: (chats.get(code) ?? []).reduce((sum, id) => sum + (skipped.get(id) ?? 0), 0),

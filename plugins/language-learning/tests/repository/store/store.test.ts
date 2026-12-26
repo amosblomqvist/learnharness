@@ -68,7 +68,7 @@ it("saves nothing of a batch with a row it refuses", async t => {
   await assert.rejects(store.saveBatch("c1", "m1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }],
     [{ ...evidence, item_ref: "a" }, { ...evidence, item_ref: "missing" }]));
   assert.equal(store.itemSummaries(null).length, 0);
-  assert.equal(store.batchState("m1"), undefined, "a refused batch is not marked saved");
+  assert.equal(store.batchState("c1", "m1"), undefined, "a refused batch is not marked saved");
 });
 
 it("creates a version 1 repository under repository/, counting answers toward reliable from its creation, and opens it again as it is", async t => {
@@ -125,20 +125,20 @@ it("saves a batch once: the same batchId again adds no observations and no ratin
   assert.equal(store.itemSummaries("es").length, 1);
   assert.equal(saved!.observation_count, 1);
   assert.deepEqual({ ...store.schedule(saved!.id)! }, schedule);
-  assert.equal(store.batchState("batch-1")?.outcome, "saved");
+  assert.equal(store.batchState("c1", "batch-1")?.outcome, "saved");
 });
 
 // Strikes are kept by the batch's first message, not by batchId, and crashes in a row count apart.
 it("counts strikes by the batch's first message, so a batch that grows keeps its count, and skips it after the limit", async t => {
   const { store, dispose } = await tempStore(); t.after(dispose);
-  assert.equal(store.batchState("b1"), undefined);
+  assert.equal(store.batchState("c1", "b1"), undefined);
   assert.equal(await store.recordBatchFailure("c1", "b1", "m1", "rejected", 3), "retry");
   assert.equal(await store.recordBatchFailure("c1", "b1+", "m1", "rejected", 3), "retry", "the batch grew: a new batchId, the same first message");
   assert.deepEqual(store.batchStrikes("c1", "m1"), { failures: 2, crashes: 0 });
   assert.equal(await store.recordBatchFailure("c1", "b2", "m5", "rejected", 3), "retry", "another first message has its own count");
   assert.equal(await store.recordBatchFailure("c2", "b3", "m1", "rejected", 3), "retry", "another chat has its own count");
   assert.equal(await store.recordBatchFailure("c1", "b1++", "m1", "rejected", 3), "skipped");
-  assert.equal(store.batchState("b1++")?.outcome, "skipped");
+  assert.equal(store.batchState("c1", "b1++")?.outcome, "skipped");
   assert.equal((await store.saveBatch("c1", "b1++", [], [])).already, true, "a skipped batch is not saved later");
 });
 
@@ -472,7 +472,7 @@ it("saves an answer's question type, drill, lesson, dialogue, dictogloss, hinge_
     { ...evidence, message_id: "m9", question_type: "quiz", item_id: item },
   ]), /^Error: Unknown question type "quiz"\.$/);
   assert.equal(store.allObservations(item).length, 7, "the refused batch saves nothing");
-  assert.equal(store.batchState("b3"), undefined);
+  assert.equal(store.batchState("c1", "b3"), undefined);
 });
 
 it("saves a brought word once with its meaning and no schedule, never overwrites a meaning, and saves nothing for a word saved by key, known spelling or mark variant", async t => {
@@ -839,7 +839,7 @@ it("finishes a write that stopped part way, from pending.json, once and whole", 
     const reopened = await Store.open(storageIn(dir));
     assert.equal(reopened.itemsIn("es").length, 1, `${file}: the word once`);
     assert.equal(reopened.allObservations(1).length, 1, `${file}: the answer once`);
-    assert.equal(reopened.batchState("b1")?.outcome, "saved");
+    assert.equal(reopened.batchState("c1", "b1")?.outcome, "saved");
     assert.equal(reopened.processedMessage("c1", "m1"), true);
     assert.equal(read(dir, "pending.json"), "null\n");
     // The store that failed reads the files again before its next write, which the host sends again.
@@ -855,7 +855,7 @@ it("saves nothing for a batch whose signal the host revoked", async t => {
   await assert.rejects(store.saveBatch("c1", "b1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }],
     [{ ...evidence, item_ref: "a" }], [], ["m1"], revoked.signal));
   assert.equal(store.itemSummaries(null).length, 0);
-  assert.equal(store.batchState("b1"), undefined);
+  assert.equal(store.batchState("c1", "b1"), undefined);
 });
 
 it("refuses a write past a file's limit before writing any of it, and can still remove records", async t => {
@@ -921,7 +921,7 @@ it("finishes an append that stopped between two rows, adding only the missing on
     await store.recover();
     assert.deepEqual(store.itemsIn("es").map(i => i.form), ["casa", "perro"], file);
     assert.deepEqual(store.itemsIn("es").map(i => store.allObservations(i.id).length), [1, 1], file);
-    assert.equal(store.batchState("b1")?.outcome, "saved");
+    assert.equal(store.batchState("c1", "b1")?.outcome, "saved");
   }
 });
 
@@ -1016,4 +1016,39 @@ it("keeps an asked question on the word its chat used when another chat saves a 
   assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1"), bench);
   assert.deepEqual([...declaredIds(store, "es", [{ form: "banco", meaning: "bench", new: true }], "c1").ids], [bench]);
   assert.equal(itemOf(store, "es", { form: "banco", new: true }), shoal, "a question being asked now means the newest");
+});
+
+it("a full file is known again after a reopening, before anything is asked", async t => {
+  const { store, dir, dispose } = await tempStore(); t.after(dispose);
+  await withItem(store);
+  const limit = LIMITS.rows;
+  t.after(() => { LIMITS.rows = limit; });
+  LIMITS.rows = 1;
+  assert.ok((await Store.open(storageIn(dir))).full() instanceof RepositoryFull);
+});
+
+it("drops the removed chat's unfinished write instead of finishing it", async t => {
+  for (const file of ["observations.jsonl", "finalized.jsonl"]) {
+    const { dir, dispose } = tempDir(); t.after(dispose);
+    const store = await Store.open(failingAppend(dir, file));
+    await assert.rejects(store.saveBatch("gone", "b1", [casa, perro], two.map(o => ({ ...o, chat_id: "gone" }))), /disk trouble/);
+    // Finishing it would need this append, which fails: the removal must not depend on it.
+    await store.purgeChat("gone");
+    assert.deepEqual(store.itemsIn("es"), [], file);
+    assert.equal(read(dir, "pending.json"), "null\n");
+    assert.doesNotMatch(files(dir).map(name => read(dir, name)).join("\n"), /casa|perro|gone/, file);
+    assert.deepEqual((await Store.open(storageIn(dir))).itemsIn("es"), []);
+  }
+});
+
+it("refuses to finish a write that no longer fits, and changes nothing", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(failingAppend(dir, "observations.jsonl"));
+  await assert.rejects(store.saveBatch("c1", "b1", [casa, perro], two), /disk trouble/);
+  const limit = LIMITS.rows;
+  t.after(() => { LIMITS.rows = limit; });
+  LIMITS.rows = 1;
+  const before = files(dir).map(name => read(dir, name));
+  await assert.rejects(Store.open(storageIn(dir)), /does not fit/);
+  assert.deepEqual(files(dir).map(name => read(dir, name)), before);
 });

@@ -96,6 +96,12 @@ const clearPending = (scope: PluginWriteScope) => scope.replaceText(PENDING, "nu
 
 const APPENDED = ["words", "observations", "assessments", "pronunciations"] as const;
 
+/** Whether an unfinished write came from this session. */
+function writtenFor(pending: Pending, chatId: string): boolean {
+  return pending.finalized.chat_id === chatId || (pending.rows.words ?? []).some(row => (row.type === "meaning" ? row.chat_ids.includes(chatId) : row.chat_id === chatId))
+    || (pending.rows.observations ?? []).some(row => row.chat_id === chatId);
+}
+
 /** The rows an interrupted write still lacks. Its rows are told apart by `op`: those already on disk must be the
  * write's first ones exactly, and all of them when its finalized row is there. */
 function unfinished(rows: LedgerRows, pending: Pending): { rows: Partial<LedgerRows>; done: boolean } {
@@ -130,7 +136,9 @@ function inconsistency(rows: LedgerRows): { ledger: Ledger; why: string } | null
 /** Read every file, then finish an interrupted write. A new folder gets format.json with the time `now`, from which
  * answers count toward reliable. A newer, unreadable or inconsistent file is refused before anything is changed.
  * `bytesOnDisk` gives a file's real size where it is known. */
-export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined): Records {
+export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined,
+  /** A session whose traces are being removed: an unfinished write from it is dropped, not finished. */
+  dropChat?: string): Records {
   let format = scope.readText(FORMAT);
   if (format === undefined) {
     const orphan = [...LEDGERS.map(path), PENDING, RETRY].find(file => scope.readText(file) !== undefined);
@@ -153,15 +161,35 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
     assessments: readLedger(scope, "assessments", durable), pronunciations: readLedger(scope, "pronunciations", durable),
     finalized: readLedger(scope, "finalized", durable),
   };
-  const left = pending && unfinished(rows, pending);
-  if (pending && left && !left.done) {
-    for (const ledger of APPENDED) (rows[ledger] as object[]).push(...(left.rows[ledger] ?? []));
-    rows.finalized.push(pending.finalized);
+  let left = pending && unfinished(rows, pending);
+  const dropped = !!pending && !!left && !left.done && dropChat !== undefined && writtenFor(pending, dropChat);
+  // What the files will hold: the write without its rows, or finished.
+  const remove: Ledger[] = [];
+  if (pending && dropped) {
+    for (const ledger of APPENDED) {
+      const kept = (rows[ledger] as { op: string }[]).filter(row => row.op !== pending.finalized.op);
+      if (kept.length !== rows[ledger].length) { (rows as unknown as Record<Ledger, object[]>)[ledger] = kept; remove.push(ledger); }
+    }
+    left = null;
+  }
+  const finish = !!pending && !!left && !left.done;
+  if (pending && left && finish) {
+    const added: Partial<Record<Ledger, object[]>> = { ...left.rows, finalized: [pending.finalized] };
+    for (const [ledger, list] of Object.entries(added) as [Ledger, object[]][]) {
+      (rows[ledger] as object[]).push(...list);
+      if (list.some(row => lineBytes(row) > MAX_ROW_BYTES) || rows[ledger].length > LIMITS.rows || sizeOf(rows[ledger]).bytes > LIMITS.bytes)
+        throw unreadable(PENDING, `holds a write that does not fit in ${path(ledger)}`);
+    }
   }
   const wrong = inconsistency(rows);
   if (wrong) throw unreadable(path(wrong.ledger), wrong.why);
+  if (pending && dropped) {
+    // Dependent rows first, so a drop that stops part way can be done again.
+    for (const ledger of [...remove].reverse()) scope.replaceJsonl(path(ledger), json(rows[ledger]));
+    clearPending(scope);
+  }
   if (pending && left) {
-    if (!left.done) {
+    if (finish) {
       for (const ledger of APPENDED) { const list = left.rows[ledger]; if (list) scope.appendJsonl(path(ledger), json(list)); }
       if (pending.retry) { scope.replaceText(RETRY, `${JSON.stringify(pending.retry)}\n`); retry = pending.retry; }
       scope.appendJsonl(path("finalized"), json([pending.finalized]));
@@ -171,6 +199,12 @@ export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (
   const size = Object.fromEntries(LEDGERS.map(ledger => [ledger,
     { rows: rows[ledger].length, bytes: bytesOnDisk?.(path(ledger)) ?? sizeOf(rows[ledger]).bytes }])) as Records["size"];
   return { createdAt, retry: retry as Retry, settings: readSettings(scope).value, size, ...rows };
+}
+
+/** A ledger that takes no more: at its row limit, or with less room than a usual row needs. */
+export function fullLedger(records: Records): RepositoryFull | null {
+  const ledger = LEDGERS.find(name => records.size[name].rows >= LIMITS.rows || records.size[name].bytes > LIMITS.bytes - 4096);
+  return ledger ? new RepositoryFull(path(ledger)) : null;
 }
 
 /** Append one write. `records` is updated to match once everything is on disk; after a throw it must be loaded again. */

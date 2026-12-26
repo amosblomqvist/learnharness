@@ -1,7 +1,11 @@
 // How the host saves a practice question in a chat: what it stamps on an accepted pose, and how the question ends.
 
+/** The call that posed problem `problemId`, as the host names it on the pose and on everything that answers it. */
+export const occurrence = (problemId: string) => ({ messageId: `${problemId}-call`, contentIndex: 0, toolCallId: `${problemId}-tool`, toolName: "drill" });
+
 /** The fields of the tool result of an accepted pose. */
-export const posed = (snapshot: object) => ({ details: { pluginProblem: snapshot }, lhPracticePose: { snapshot } });
+export const posed = (snapshot: object) => ({ details: { pluginProblem: snapshot },
+  lhPracticePose: { snapshot, occurrence: occurrence((snapshot as { problemId: string }).problemId) } });
 
 type Verdict = { outcome: string; verdict?: string; rung?: string | null; missClass?: string | null; retest?: boolean };
 
@@ -22,4 +26,4 @@ export function concluded(problemId: string, verdict: Verdict, ids: { call: stri
 
 /** The learner's dismissal of problem `problemId`. */
 export const dismissed = (id: string, problemId: string, timestamp = 1) =>
-  ({ id, role: "custom", customType: "selected-practice-dismissed", content: "Problem dismissed.", display: true, details: { problemId }, timestamp });
+  ({ id, role: "custom", customType: "selected-practice-dismissed", content: "Problem dismissed.", display: true, details: { problemId, occurrence: occurrence(problemId) }, timestamp });

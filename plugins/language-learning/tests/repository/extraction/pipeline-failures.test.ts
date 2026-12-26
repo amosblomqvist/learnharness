@@ -14,7 +14,7 @@ it("counts rejected answers by the batch's first message, rejects the batch twic
   assert.match(h.pipeline.status.lastError!, /retried/);
   await assert.rejects(h.deliver(), /boom/);
   await h.deliver(); // the third failure resolves, so the host marks the batch covered and goes on
-  assert.equal(h.store.batchState("u1,a1")?.outcome, "skipped");
+  assert.equal(h.store.batchState("chat1", "u1,a1")?.outcome, "skipped");
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 3, crashes: 0 });
   assert.match(h.pipeline.status.lastError!, /Skipped a batch after 3 failures/);
   await h.deliver();
@@ -28,7 +28,7 @@ it("waits for models without counting a failure", async t => {
   await assert.rejects(h.deliver(), /models/, "the batch stays uncovered");
   assert.equal(h.calls.length, 0);
   assert.equal(h.pipeline.status.waitingForModels, true);
-  assert.equal(h.store.batchState("u1,a1"), undefined);
+  assert.equal(h.store.batchState("chat1", "u1,a1"), undefined);
 });
 
 it("retries a failed assessment on the next run", async t => {
@@ -61,7 +61,7 @@ it("status keeps the first error of a run even when a later batch in the same ru
     await assert.rejects(h.deliver(["u1", "a1"]));
     await h.deliver(["u2", "a2"]);
   });
-  assert.equal(h.store.batchState("u2,a2")?.outcome, "saved");
+  assert.equal(h.store.batchState("chat1", "u2,a2")?.outcome, "saved");
   assert.match(h.pipeline.status.lastError ?? "", /boom/);
   await h.deliver(["u2", "a2"], { batchId: "again" });
   assert.equal(h.pipeline.status.lastError, null, "a batch outside a run is a run of its own");
@@ -75,7 +75,7 @@ it("status clears an old error when the next run has none, including a catalog e
   t.after(h.dispose);
   await assert.rejects(h.deliver(), /catalog down/);
   assert.match(h.pipeline.status.lastError ?? "", /catalog down/);
-  assert.equal(h.store.batchState("u1,a1"), undefined, "a catalog error is not a failed try");
+  assert.equal(h.store.batchState("chat1", "u1,a1"), undefined, "a catalog error is not a failed try");
   const first = h.pipeline.status.lastRunAt;
   assert.ok(first, "a run that ended in an error still finished");
   catalogFails = false;
@@ -109,13 +109,13 @@ it("keeps a growing batch's count and counts no local fault and no failed model 
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 2, crashes: 0 }, "a storage error is not counted");
   mode = "crash";
   for (let i = 0; i < 4; i++) await assert.rejects(h.deliver(["u1", "a1", "u2", "a2"]), /worker crashed/);
-  assert.equal(h.store.batchState("u1,a1,u2,a2")?.outcome ?? null, null, "four failed model calls in a row do not skip it");
+  assert.equal(h.store.batchState("chat1", "u1,a1,u2,a2")?.outcome ?? null, null, "four failed model calls in a row do not skip it");
   assert.deepEqual(h.store.batchStrikes("chat1", "u1"), { failures: 2, crashes: 0 }, "a failed model call is not counted");
   assert.match(h.pipeline.status.lastError!, /A batch could not be processed and will be retried: .*worker crashed/);
   assert.deepEqual([...h.store.skippedBatches()], []);
   mode = "reject";
   await h.deliver(["u1", "a1", "u2", "a2"]);
-  assert.equal(h.store.batchState("u1,a1,u2,a2")?.outcome, "skipped", "a third rejected answer still skips it");
+  assert.equal(h.store.batchState("chat1", "u1,a1,u2,a2")?.outcome, "skipped", "a third rejected answer still skips it");
   assert.match(h.pipeline.status.lastError!, /Skipped a batch after 3 failures/);
 });
 
@@ -129,12 +129,12 @@ it("does not count an outage, a timeout or a cancelled call toward the three fai
     down = code;
     await assert.rejects(h.deliver(), new RegExp(code));
   }
-  console.log("after five outages:", h.store.batchState("u1,a1"));
-  assert.equal(h.store.batchState("u1,a1"), undefined, "no failed try counted, the batch is still waiting");
+  console.log("after five outages:", h.store.batchState("chat1", "u1,a1"));
+  assert.equal(h.store.batchState("chat1", "u1,a1"), undefined, "no failed try counted, the batch is still waiting");
   assert.match(h.pipeline.status.lastError!, /will be retried/);
   down = null;
   await h.deliver();
-  assert.equal(h.store.batchState("u1,a1")?.outcome, "saved");
+  assert.equal(h.store.batchState("chat1", "u1,a1")?.outcome, "saved");
 });
 
 it("stops assessing an item after three rejected answers and tries again when it gets a new observation", async t => {
@@ -219,6 +219,6 @@ it("commits nothing from a batch the host revoked while the extractor was at wor
   });
   t.after(h.dispose);
   await assert.rejects(h.deliver(undefined, { signal: revoke.signal }), { name: "AbortError" });
-  assert.equal(h.store.batchState("u1,a1"), undefined);
+  assert.equal(h.store.batchState("chat1", "u1,a1"), undefined);
   assert.deepEqual(h.store.itemsIn("es"), []);
 });
