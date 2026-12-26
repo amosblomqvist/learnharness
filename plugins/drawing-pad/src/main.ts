@@ -38,12 +38,14 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   // hasPendingInput (pending, plus seenPoses for practice problem targets).
   // Undo/tool shortcut predicates are evaluated at invocation, not on refresh.
   let hostKey: string | undefined;
+  const hasStaleDraft = (paletteKey: string): boolean =>
+    [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== paletteKey);
   const sheets = new Sheets(reason => {
     if (disposed || ctx.signal.aborted || reason === "camera" || reason === "tool") return;
     const key = [...sheets.sessions.values()].map(state => `${state.id}:${sheets.pending(state) ? 1 : 0}:${state.draft ? 1 : 0}:` +
       `${state.draft?.strokes.length ? 1 : 0}:${state.seenPoses.size}`).join("|");
     if (key !== hostKey) { hostKey = key; ctx.refreshActions(); ctx.refreshSubmissions(); }
-    if (reason === "sheet" && current && [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== appPalette().key))
+    if (reason === "sheet" && current && hasStaleDraft(appPalette().key))
       void refreshPalette().catch(report);
   }, state => {
     if (open?.session === state) close(open);
@@ -218,7 +220,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     current = next; sheets.setImageScale(next.imageScale); sheets.setShowQuestion(next.showQuestion);
     const palette = appPalette();
     sheets.setInkForPalette(activeInk(), palette.key);
-    if (palette.key !== appliedPalette || [...sheets.sessions.values()].some(state => state.draft && state.draft.palette !== palette.key))
+    if (palette.key !== appliedPalette || hasStaleDraft(palette.key))
       void refreshPalette().catch(report);
     if (settings) settings.update({ rows: rows(next) });
     else settings = ctx.registerSettings({ rows: rows(next) });
@@ -238,7 +240,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         if (palette.key !== appPalette().key) continue;
         appliedPalette = palette.key;
         sheets.setPalette(activeInk(), palette.key, backgrounds);
-        if (palette.key === appPalette().key) return;
+        if (palette.key === appPalette().key && !hasStaleDraft(palette.key)) return;
       }
     })().finally(() => { paletteTask = undefined; });
     return paletteTask;
@@ -261,18 +263,72 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     });
     return settingsRead;
   }
-  async function refreshPoses(state: SessionSheet, signal: AbortSignal): Promise<void> {
+  const poseWaiters = new Map<SessionSheet, Set<() => void>>();
+  function wakePoseWaiters(state: SessionSheet): void {
+    const waiters = poseWaiters.get(state);
+    if (!waiters) return;
+    poseWaiters.delete(state);
+    for (const wake of waiters) wake();
+  }
+  function startPoseRead(state: SessionSheet): { ticket: number; promise: Promise<void> } {
     const ticket = ++state.readTicket;
-    const value = await abortable(ctx.call("get-session-poses", { sessionId: state.id }), signal);
+    const promise = new Promise<unknown>(resolve => resolve(ctx.call("get-session-poses", { sessionId: state.id })))
+      .then(value => {
+        if (disposed || ctx.signal.aborted || sheets.sessions.get(state.id) !== state || ticket !== state.readTicket) return;
+        sheets.observePoses(state, parsePoseResponse(value, state.id));
+        state.appliedReadTicket = ticket;
+      }, error => {
+        if (disposed || ctx.signal.aborted || sheets.sessions.get(state.id) !== state || ticket !== state.readTicket) return;
+        throw error;
+      })
+      .finally(() => {
+        if (state.poseRead === promise) state.poseRead = undefined;
+      });
+    promise.catch(() => {});
+    state.poseRead = promise;
+    wakePoseWaiters(state);
+    return { ticket, promise };
+  }
+  async function refreshPoses(state: SessionSheet, signal: AbortSignal, authoritative = false): Promise<void> {
     signal.throwIfAborted();
-    if (disposed || sheets.sessions.get(state.id) !== state || ticket !== state.readTicket) return;
-    sheets.observePoses(state, parsePoseResponse(value, state.id));
+    const { ticket, promise } = startPoseRead(state);
+    if (!authoritative) {
+      await abortable(promise, signal);
+      signal.throwIfAborted();
+      return;
+    }
+    let pending = state.poseRead ?? promise;
+    while (state.appliedReadTicket < ticket) {
+      if (disposed || ctx.signal.aborted || sheets.sessions.get(state.id) !== state) return;
+      let waiters = poseWaiters.get(state);
+      if (!waiters) { waiters = new Set(); poseWaiters.set(state, waiters); }
+      let wake!: () => void;
+      const step = new Promise<void>((resolve, reject) => {
+        let settled = false;
+        wake = () => { if (!settled) { settled = true; resolve(); } };
+        waiters!.add(wake);
+        pending.then(() => { waiters!.delete(wake); wake(); }, error => {
+          waiters!.delete(wake);
+          if (!settled) { settled = true; reject(error); }
+        });
+      });
+      try { await abortable(step, signal); }
+      finally {
+        waiters.delete(wake);
+        if (waiters.size === 0 && poseWaiters.get(state) === waiters) poseWaiters.delete(state);
+      }
+      signal.throwIfAborted();
+      if (disposed || ctx.signal.aborted || sheets.sessions.get(state.id) !== state) return;
+      if (state.appliedReadTicket >= ticket) return;
+      pending = state.poseRead ?? startPoseRead(state).promise;
+    }
   }
   const report = (error: unknown) => { if (!disposed && !ctx.signal.aborted) console.error("Drawing Pad resync failed; retaining existing work.", error); };
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     paletteController.abort();
+    for (const state of [...poseWaiters.keys()]) wakePoseWaiters(state);
     if (open) close(open);
     for (const cleanup of cleanups.splice(0)) cleanup();
     settings?.dispose(); sheets.dispose(); pagePads.clear(); pageSessions.clear();
@@ -330,7 +386,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         else livePagePad(context.surfaceTarget)?.mounted.flush();
         if (state.kind === "practice") {
           sheets.observePoses(state, acceptedPoseKeys(context.messages));
-          await refreshPoses(state, context.signal);
+          await refreshPoses(state, context.signal, true);
         }
         // Pose reads and palette rendering are asynchronous. Recheck the live
         // palette after the last await, immediately before freezing the attempt.

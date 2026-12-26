@@ -1213,3 +1213,57 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
 });
+
+test('FC-2: cancel-generation is a no-op on already-terminal batches (completed, partial, interrupted, cancelled)', async t => {
+  const h = harness(t, graph('p1', 'p2'));
+  // Completed batch: late cancel must keep status completed, cancelRequested false, and unchanged revision/disk.
+  await h.generate(cards('p1', 'Completed cue'));
+  const completedBefore = h.state(), completedDisk = h.disk();
+  assert.equal(completedBefore.batch.status, 'completed');
+  assert.equal(completedBefore.batch.cancelRequested, false);
+  const completedAfter = await h.call('cancel-generation', { batchId: completedBefore.batch.id });
+  assert.equal(completedAfter.batch.status, 'completed');
+  assert.equal(completedAfter.batch.cancelRequested, false);
+  assert.equal(completedAfter.revision, completedBefore.revision);
+  assert.deepEqual(h.disk(), completedDisk);
+
+  // Partial batch (1 applied, 1 failed): late cancel must preserve partial status and revision.
+  await h.call('save-settings', { chunkBudget: 1 });
+  const partialTasks = await h.start(['p1', 'p2']);
+  assert.equal(partialTasks.length, 2);
+  await h.complete(partialTasks[0], result(cards(partialTasks[0].input.targets[0], 'Partial applied cue')));
+  await h.complete(partialTasks[1], null, 'failed');
+  const partialBefore = h.state(), partialDisk = h.disk();
+  assert.equal(partialBefore.batch.status, 'partial');
+  assert.equal(partialBefore.batch.cancelRequested, false);
+  const partialAfter = await h.call('cancel-generation', { batchId: partialBefore.batch.id });
+  assert.equal(partialAfter.batch.status, 'partial');
+  assert.equal(partialAfter.batch.cancelRequested, false);
+  assert.equal(partialAfter.revision, partialBefore.revision);
+  assert.deepEqual(h.disk(), partialDisk);
+
+  // Interrupted batch: late cancel must preserve interrupted status and revision.
+  const [interruptedTask] = await h.start(['p1']);
+  await h.complete(interruptedTask, null, 'interrupted');
+  const interruptedBefore = h.state(), interruptedDisk = h.disk();
+  assert.equal(interruptedBefore.batch.status, 'interrupted');
+  assert.equal(interruptedBefore.batch.cancelRequested, false);
+  const interruptedAfter = await h.call('cancel-generation', { batchId: interruptedBefore.batch.id });
+  assert.equal(interruptedAfter.batch.status, 'interrupted');
+  assert.equal(interruptedAfter.batch.cancelRequested, false);
+  assert.equal(interruptedAfter.revision, interruptedBefore.revision);
+  assert.deepEqual(h.disk(), interruptedDisk);
+
+  // Already-cancelled batch: repeat cancel is also a no-op without bumping revision.
+  const [cancelTask] = await h.start(['p2']);
+  await h.call('cancel-generation', { batchId: h.state().batch.id });
+  await h.complete(cancelTask, null, 'cancelled');
+  const cancelledBefore = h.state(), cancelledDisk = h.disk();
+  assert.equal(cancelledBefore.batch.status, 'cancelled');
+  const cancelledAfter = await h.call('cancel-generation', { batchId: cancelledBefore.batch.id });
+  assert.equal(cancelledAfter.batch.status, 'cancelled');
+  assert.equal(cancelledAfter.revision, cancelledBefore.revision);
+  assert.deepEqual(h.disk(), cancelledDisk);
+
+  await assert.rejects(h.call('cancel-generation', { batchId: 'missing-batch' }), /Batch not found/);
+});

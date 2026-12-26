@@ -59,6 +59,7 @@ const pointerGesture = ViewPlugin.fromClass(class {
     const doc = this.view.dom.ownerDocument;
     const release = this.release = new AbortController();
     const end = () => {
+      if (release.signal.aborted) return;
       release.abort();
       this.timer = setTimeout(() => {
         const scroll = pointerScroll.get(this.view);
@@ -68,7 +69,9 @@ const pointerGesture = ViewPlugin.fromClass(class {
           ? [EditorView.scrollIntoView(scroll.head, { y: "start", yMargin: scroll.yMargin })] : [])] });
       }, 0);
     };
-    doc.addEventListener("mouseup", end, { capture: true, signal: release.signal });
+    for (const type of ["mouseup", "dragstart", "dragend", "pointercancel"] as const) {
+      doc.addEventListener(type, end, { capture: true, signal: release.signal });
+    }
     doc.defaultView?.addEventListener("blur", end, { signal: release.signal });
     this.view.dispatch({ effects: pointer.of(true) });
   }
