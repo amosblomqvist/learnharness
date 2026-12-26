@@ -148,8 +148,8 @@ export class Pipeline {
   private async foldBatch(batch: DeliveredBatch): Promise<void> {
     const { store } = this.deps;
     const { chatId, batchId } = batch;
-    // Every message the batch reads, the open tail carried from the batch before included.
-    const read = new Set(batch.messages.map(m => m.id));
+    // The messages a skipped batch gives up on.
+    let read = batch.messages.map(m => m.id);
     try {
       const kind = languageKind(this.deps.pluginId, batch.sessionKindId);
       if (!kind) throw new Error(`${batch.sessionKindId} is not a language session kind.`);
@@ -157,7 +157,9 @@ export class Pipeline {
       // The host's captured transcript, which the batch's members and coverage belong to, not the chat as it is now.
       const all = renderAll(batch.context.messages);
       const selected = selectBatch(all, new Set(batch.messages.map(m => m.id)));
-      for (const m of selected?.messages ?? []) read.add(m.id);
+      // What the batch reads, the open tail carried from the batch before included. A tail left for a later
+      // batch is not given up on with this one.
+      read = selected?.messages.map(m => m.id) ?? [];
       if (!selected || !selected.messages.some(m => m.evidenceText)) {
         await store.saveBatch(chatId, batchId, [], [], [], [], batch.signal);
         return;
@@ -183,7 +185,7 @@ export class Pipeline {
         this.deps.changed();
         throw error;
       }
-      const outcome = await store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES, [...read]);
+      const outcome = await store.recordBatchFailure(chatId, batchId, first, strike, MAX_BATCH_FAILURES, read);
       this.fail(`${outcome === "skipped" ? "Skipped a batch after 3 failures" : "A batch failed and will be retried"}: ${errorText(error)}`);
       this.deps.changed();
       if (outcome === "retry") throw error;

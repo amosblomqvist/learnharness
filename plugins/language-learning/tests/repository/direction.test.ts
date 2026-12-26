@@ -107,7 +107,7 @@ it("the story card learns the chat's language from the backend: the lines and an
   assert.equal(german.container.querySelector(".lh-story__text")!.getAttribute("dir"), "ltr");
   assert.deepEqual([...german.container.querySelectorAll(".lh-story__said")].map(node => [node.getAttribute("lang"), node.getAttribute("dir")]), [["de", "auto"], ["de", "auto"]], "a left-to-right story: unchanged directions");
   const done = newDocument().createElement("div");
-  const reply = { answers: [{ submission: { status: "answered", text: "عندي كتاب.", startShown: false }, state: "checked", dismissed: false, words: [{ form: "كتاب", pronunciation: "kitāb", meaning: "book", result: "right", owes: false }] }] };
+  const reply = { answers: [{ submission: { status: "answered", text: "عندي كتاب.", startShown: false }, state: "checked", words: [{ form: "كتاب", pronunciation: "kitāb", meaning: "book", result: "right", owes: false }] }] };
   mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...arabic, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never,
     { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
   await flush();

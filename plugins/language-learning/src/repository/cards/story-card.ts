@@ -266,7 +266,7 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
 /** The submitted sentence in quotes, or "I don't know", with the badge "start given" when the start was shown.
  * Below it the turn's result, "Checking…" until the background check has saved it, then the
  * result in the five words, the word with its pronunciation and meaning, and "comes back later" while a retest is owed;
- * "Didn't know" at once after "I don't know"; "Not checked." for a dismissed turn or a checked
+ * "Didn't know" at once after "I don't know"; "Not checked." for a skipped batch or a checked
  * turn with no row on its word. The card looks once when it mounts and again by watchResults, and ignores a
  * reply older than its latest look. */
 export function mountStorySubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<StoryPayload, StorySubmission>["mountSubmitted"]>>[1], deps: StoryDeps): () => void {
@@ -331,8 +331,8 @@ export function mountStorySubmitted(container: HTMLElement, props: Parameters<No
           if (!answer || !Array.isArray(answer.words)) return;
           shown = current;
           render(answer);
-          // A checked answer, or one of a dismissed turn, does not change again.
-          if (answer.state === "checked" || answer.dismissed) stop();
+          // A checked answer does not change again.
+          if (answer.state === "checked") stop();
         }, () => {});
       };
       stop = watchResults({ chatId: props.chatId, signal, onNotification: deps.onNotification, onAppEvent: deps.onAppEvent, onResync: deps.onResync }, look);

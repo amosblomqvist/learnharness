@@ -209,6 +209,7 @@ it("saves a drill's \"I don't know\" on one word as that word's dont_know claim 
         ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       { id: `s${n}`, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: ts },
       teacher(`t${n}`, "当地 means local."),
+      ...concluded(`pp${n}`, { outcome: "movedOn" }, { call: `k${n}`, result: `kr${n}`, toolCall: `kc${n}` }, ts),
     ];
   };
   h.record.kind = PRACTICE as never;
@@ -219,7 +220,7 @@ it("saves a drill's \"I don't know\" on one word as that word's dont_know claim 
   const claim = h.store.allObservations(dangdi!).find(o => o.message_id === "s1")!;
   assert.deepEqual([claim.claim, claim.quote, claim.question_form, claim.question_type], ["dont_know", marker, "write_cued", null]);
   h.record.messages = [...h.record.messages, ...drill(2, three.map(id => ({ id })), 1_763_200_100_000)] as unknown as ChatRecord["messages"];
-  await h.deliver(["a2", "r2", "s2", "t2"]);
+  await h.deliver(["a2", "r2", "s2", "t2", "k2", "kr2"]);
   assert.equal(h.pipeline.status.lastError, null);
   assert.ok(!h.calls.some(call => call.input?.evidence?.s2 !== undefined), "a press on several words is no evidence");
   for (const id of three) assert.ok(!h.store.allObservations(id!).some(o => o.message_id === "s2"), "and saves nothing");
@@ -266,6 +267,7 @@ it("saves a Listening or drill answer with the form and question type the code s
       ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_400 },
     teacher("t4", "Bien."),
+    ...concluded("pp1", { outcome: "solved" }, { call: "k4", result: "kr4", toolCall: "kc4" }, 1_763_200_000_500),
   ] as unknown as ChatRecord["messages"];
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
@@ -444,6 +446,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
       { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
         ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       user("u1", `${typed}?`), teacher("h1", "Answer in the box."),
+      ...concluded("pp1", { outcome: "movedOn" }, { call: "k1", result: "kr1", toolCall: "kc1" }, 2),
     ] as unknown as ChatRecord["messages"];
     await h.deliver();
     assert.equal(h.pipeline.status.lastError, null);
@@ -579,3 +582,43 @@ it("on a card of questions, a chat line after the first question's answer and be
   const s2 = h.store.allObservations(ids[1]!).find(o => o.message_id === "s2")!;
   assert.deepEqual([s2.question_form, s2.question_type], ["read_pick", "lesson"], "the form and type its descriptor gives");
 });
+
+for (const end of ["concluded", "dismissed"] as const) {
+  it(`reads a practice question's answers only once it is ${end}, together with how it ended, though the host delivered them in an earlier batch`, async t => {
+    const h = await harness([], (def, given) => {
+      if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [
+        { message_id: "s1", modality: "wrote", task: "cued_recall", help: "none", outcome: "wrong", used_form: "vaso", quote: "vaso", fix: "taza" },
+      ] }] };
+      return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
+    });
+    t.after(h.dispose);
+    const { itemIds: [cup] } = await h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
+      { ...freeRecall("x1", "taza"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
+    ]);
+    const input = { statement: "Write: cup", payload: { form: "write_cued", target: [{ id: cup }], modelSolution: "taza" } };
+    const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
+      submission: { status: "answered", text: "vaso" }, thinking: "", processing: { result: { form: "write_cued", modality: "wrote", task: "cued_recall" } }, submittedAt: "2026-11-18T00:00:00Z" };
+    const open = [
+      { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+      { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
+        ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
+      { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
+      teacher("h1", "Not that one. Try once more."),
+    ];
+    const close = end === "dismissed" ? [dismissed("k1", "pp1", 2)]
+      : concluded("pp1", { outcome: "movedOn", verdict: "It was taza.", rung: "R2" }, { call: "k1", result: "kr1", toolCall: "kc1" }, 2);
+    h.record.kind = PRACTICE as never;
+    h.record.messages = open as unknown as ChatRecord["messages"];
+    await h.deliver();
+    assert.equal(h.pipeline.status.lastError, null);
+    assert.equal(h.calls.length, 0, "nothing is read while the question is open");
+    assert.equal(h.store.processedMessage("chat1", "s1"), false);
+    h.record.messages = [...open, ...close] as unknown as ChatRecord["messages"];
+    await h.deliver(close.map(m => m.id));
+    assert.equal(h.pipeline.status.lastError, null);
+    const extractions = h.calls.filter(call => call.definitionId === "extract-v1");
+    assert.equal(extractions.length, 1);
+    assert.match(extractions[0]!.prompt, /SUBMISSION \[s1\] vaso[\s\S]*VERDICT \[k[cr]?1\] \{"outcome":"(movedOn|dismissed)"/);
+    assert.deepEqual(h.store.allObservations(cup!).filter(o => o.chat_id === "chat1").map(o => [o.message_id, o.outcome]), [["s1", "wrong"]]);
+  });
+}

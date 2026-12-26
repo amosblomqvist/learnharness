@@ -459,7 +459,7 @@ function readHingeResult(processing: unknown, submission: HingeSubmission): Hing
 /** The question and its options in the order the editor showed them, the pick green when
  * right and red when wrong, the right option green, and the result line, all at once from the saved processing; then
  * the question's sentence with its word lit and the word's pronunciation and meaning, and "comes back later" while a
- * retest is owed (never on a dismissed problem). A failed processing shows the pick and "Not checked.". The
+ * retest is owed. A failed processing shows the pick and "Not checked.". The
  * badge "looked up" stays. */
 export function mountHingeSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps): () => void {
   if (props.signal.aborted) return () => {};
@@ -550,9 +550,7 @@ function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSe
   const meanings = word === undefined && ownId === undefined ? Promise.resolve(none)
     : deps.call("word-meanings", { language: payload.language, forms: word === undefined ? [] : [word], ...(ownId === undefined ? {} : { itemIds: [ownId] }) })
       .then(reply => { const r = reply as { words?: unknown; items?: unknown } | null; return { words: (r?.words ?? {}) as Meanings, items: (r?.items ?? {}) as Record<string, string> }; }, () => none);
-  const dismissed = owed ? deps.call("practice-results", { chatId: props.chatId, problemId: props.problemId })
-    .then(reply => (reply as { answers?: { dismissed?: unknown }[] } | null)?.answers?.some(answer => answer?.dismissed === true) === true, () => false) : Promise.resolve(false);
-  void Promise.all([progress, meanings, dismissed]).then(([lit, { words: found, items }, isDismissed]) => {
+  void Promise.all([progress, meanings]).then(([lit, { words: found, items }]) => {
     if (gone()) return;
     for (const i of lit) nodes[i]!.setAttribute("data-lit", "true");
     const litTokens = lit.map(i => tokens[i]!);
@@ -562,7 +560,6 @@ function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSe
     const meaning = (ownId !== undefined ? items[String(ownId)] : undefined) ?? (word !== undefined ? found[word]?.meaning : undefined) ?? (tokenMeaning || entry?.meaning?.trim() || undefined);
     wordLine.textContent = RESULT_LINES.wordLine(shownWord, pronunciation || undefined, meaning);
     if (later && !result.word && !entry?.form) later.textContent = RESULT_LINES.comesBack(shownWord);
-    if (later && isDismissed) later.remove();
   });
 }
 

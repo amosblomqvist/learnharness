@@ -702,18 +702,20 @@ export function lastQuestionWasScene(messages: readonly LhMessage[]): boolean {
 
 export interface Batch { messages: RenderedMessage[]; context: RenderedMessage[]; tokens: number }
 
-/** Closed positions: the last message with lines at or before each index is a teacher message.
- * Messages that render nothing keep the state before them. */
+/** Closed positions: the last message with lines at or before each index is a teacher message, and no practice
+ * question is open there, so its answers are only read together with how it ended. Messages that render nothing
+ * keep the state before them. */
 function closedFlags(pending: RenderedMessage[]): boolean[] {
   let closed = true;
   return pending.map(m => {
-    if (m.lines.length > 0) closed = m.teacher;
+    if (m.problemFrom !== undefined && !m.verdict) closed = false;
+    else if (m.lines.length > 0) closed = m.teacher;
     return closed;
   });
 }
 
 /** What one host batch extracts, from the whole rendered session. The host cuts batches by size, so a batch can end
- * on a learner answer that has no reply yet. Such an open tail is left for the next batch, and this batch starts with
+ * on a learner answer that has no reply yet, or inside a practice question. Such an open tail is left for the next batch, and this batch starts with
  * the open tail the batch before it left: every message after the last closed position before the batch's first
  * message. It ends at the batch's last closed position. Null when the batch has no closed position. The context is the
  * few messages before it, and everything from the pose when it starts inside a practice problem. */

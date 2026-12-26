@@ -418,26 +418,27 @@ it("the practice note sends every question through its tool, the words a questio
 });
 
 // Changed: the tutor's outcome no longer decides. Each word is done when its first answer in
-// the drill is saved unaided and right, else it owes a retest; a dismissed drill still changes nothing.
-it("the tutor's outcome no longer decides: a word is done when its first answer in the drill is saved unaided and right, whatever the outcome; a dismissed drill changes nothing", async t => {
+// the drill is saved unaided and right, else it owes a retest; a dismissed drill's answers count too.
+it("the tutor's outcome no longer decides: a word is done when its first answer in the drill is saved unaided and right, whatever the outcome, a dismissal too", async t => {
   const store = await setup(t);
   const outcomes = ["solved", "solvedWithHints", "surrendered", "dismissed", "movedOn"];
   const ids = await inTurn(outcomes, outcome => addItem(store, outcome, { due: "2026-11-10T00:00:00.000Z" }));
   const messages = [...handedOut(ids), ...outcomes.flatMap((outcome, i) => [...progressDrill(i + 1, [{ id: ids[i]! }]), progressSubmit(i + 1), ...progressConclude(i + 1, outcome)])];
   await readAnswers(store, outcomes.map((_, i) => `s${i + 1}`), ids.map((item, i) => ({ item, message: `s${i + 1}` })));
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
-    done: ["solved", "solvedWithHints", "surrendered", "movedOn"].map(form => ({ id: ids[outcomes.indexOf(form)]!, form })),
+    done: outcomes.map((form, i) => ({ id: ids[i]!, form })),
     retest: [],
-    to_do: [{ id: ids[3]!, form: "dismissed" }],
+    to_do: [],
   });
 });
 
-it("a dismissed drill leaves an item's earlier retest in place", async t => {
+it("a drill dismissed with no answer leaves an item's earlier retest in place, and one dismissed after a right answer ends it", async t => {
   const store = await setup(t);
   const casa = await addItem(store, "casa", { due: "2026-11-10T00:00:00.000Z" });
-  const messages = [...handedOut([casa]), ...progressDrill(1, [{ id: casa }]), progressSubmit(1), ...progressConclude(1, "movedOn"), ...progressDrill(2, [{ id: casa }]), progressSubmit(2), ...progressConclude(2, "dismissed")];
+  const before = [...handedOut([casa]), ...progressDrill(1, [{ id: casa }]), progressSubmit(1), ...progressConclude(1, "movedOn"), ...progressDrill(2, [{ id: casa }])];
   await readAnswers(store, ["s1", "s2"], [{ item: casa, message: "s1", outcome: "wrong" }, { item: casa, message: "s2" }]);
-  assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, { done: [], retest: [{ id: casa, form: "casa" }], to_do: [] });
+  assert.deepEqual(dueItems(store, "es", {}, NOW, session([...before, ...progressConclude(2, "dismissed")])).session, { done: [], retest: [{ id: casa, form: "casa" }], to_do: [] });
+  assert.deepEqual(dueItems(store, "es", {}, NOW, session([...before, progressSubmit(2), ...progressConclude(2, "dismissed")])).session, { done: [{ id: casa, form: "casa" }], retest: [], to_do: [] });
 });
 
 it("an item handed out by id and drilled by its saved form is one entry in the session progress", async t => {
@@ -875,7 +876,7 @@ it("a key's first submission with no audio is skipped and its first answered one
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(unread)).session!.retest, [{ id: pan!, form: "pan" }], "owed whether or not it is read yet");
 });
 
-it("decides each story turn's word by the turn's first answer: right and unaided is done; after a start, wrong, or \"I don't know\" (read or not) it owes a retest; a dismissed turn changes nothing", async t => {
+it("decides each story turn's word by the turn's first answer: right and unaided is done; after a start, wrong, or \"I don't know\" (read or not) it owes a retest; a dismissed turn counts its answer", async t => {
   const store = await setup(t);
   const [guang, tuijian, started, missed, unknown, dismissed] = await inTurn(["逛", "推荐", "面条", "当地", "参观", "博物馆"], form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const sentence = (text: string, startShown = false) => ({ status: "answered", text, startShown });
@@ -887,13 +888,13 @@ it("decides each story turn's word by the turn's first answer: right and unaided
     ...turn(4, missed!, sentence("他是当地。"), "movedOn"),
     ...turn(5, unknown!, { status: "answered", dontKnow: true, startShown: false }, "movedOn"),
     ...turn(6, dismissed!, sentence("他去了博物馆。"), "dismissed")];
-  assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.retest.map(e => e.form), ["逛", "推荐", "面条", "当地", "参观"], "not read yet: every answered turn owes");
+  assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session!.retest.map(e => e.form), ["逛", "推荐", "面条", "当地", "参观", "博物馆"], "not read yet: every answered turn owes");
   await readAnswers(store, ["s1", "s2", "s3", "s4", "s5", "s6"], [{ item: guang!, message: "s1" }, { item: tuijian!, message: "s2" }, { item: started!, message: "s3", help: "hinted" },
     { item: missed!, message: "s4", outcome: "wrong" }, { item: unknown!, message: "s5", claim: "dont_know" }, { item: dismissed!, message: "s6" }]);
   assert.deepEqual(dueItems(store, "es", {}, NOW, session(messages)).session, {
-    done: [{ id: guang!, form: "逛" }, { id: tuijian!, form: "推荐" }],
+    done: [{ id: guang!, form: "逛" }, { id: tuijian!, form: "推荐" }, { id: dismissed!, form: "博物馆" }],
     retest: [{ id: started!, form: "面条" }, { id: missed!, form: "当地" }, { id: unknown!, form: "参观" }],
-    to_do: [{ id: dismissed!, form: "博物馆" }],
+    to_do: [],
   });
 });
 

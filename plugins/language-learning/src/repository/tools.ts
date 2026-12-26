@@ -249,8 +249,9 @@ export function firstAnswers(messages: readonly LhMessage[]): Map<string, Map<st
  * Each item a concluded problem judged is done when its first answer in that problem (the first submission that judged
  * its key; for a drill, the drill's first answered submission) is saved unaided and right;
  * otherwise it owes a retest, until a later drill on it decides again. While that answer is not read yet (its
- * message is not processed for this chat), every item of the drill owes a retest. A drill the learner
- * dismissed, or with no answered submission (only submissions with no audio, or none), is no miss and changes nothing:
+ * message is not processed for this chat), every item of the drill owes a retest. A drill the learner dismissed
+ * counts the answers given before it. A drill with no answered submission (only submissions with no audio, or none)
+ * is no miss and changes nothing:
  * its items stay as they were (still to do, if nothing else tested them). Items due_items handed out that no concluded drill has tested yet are still to do. */
 export function sessionProgress(store: Store, language: string, { chatId, messages }: PracticeSession): SessionProgress {
   const handedOut: number[] = [];
@@ -271,7 +272,7 @@ export function sessionProgress(store: Store, language: string, { chatId, messag
       if (Array.isArray(items)) for (const item of items as { id?: unknown }[]) if (typeof item?.id === "number" && !handedOut.includes(item.id)) handedOut.push(item.id);
     }
     const close = practiceClose(m);
-    if (!close || close.outcome === "dismissed") continue;
+    if (!close) continue;
     const keys = answers.get(close.problemId);
     // Each judged word is decided by its key's first answer; a word whose key has none changes nothing.
     // An "I don't know" first answer owes a retest whether or not it is read yet.

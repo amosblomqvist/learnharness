@@ -325,9 +325,9 @@ function submitted(submission: object, replies: unknown[] = []) {
 const REBUILD = { status: "answered", rebuild: "我们去了博物馆，不要香彩。", listens: 2 };
 const SPANS = [[{ start: 16, end: 19 }], [{ start: 13, end: 15 }], [{ start: 31, end: 33 }]];
 const word = (form: string, pronunciation: string, meaning: string, result: string, owes: boolean) => ({ form, pronunciation, meaning, result, owes });
-const checking = { answers: [{ submission: REBUILD, state: "checking", dismissed: false, passageSpans: SPANS, rebuildSpans: [[], [], []],
+const checking = { answers: [{ submission: REBUILD, state: "checking", passageSpans: SPANS, rebuildSpans: [[], [], []],
   words: [word("博物馆", "bówùguǎn", "museum", "checking", false), word("参观", "cānguān", "to visit", "checking", false), word("香菜", "xiāngcài", "cilantro", "checking", false)] }] };
-const checked = { answers: [{ submission: REBUILD, state: "checked", dismissed: false, passageSpans: SPANS, rebuildSpans: [[{ start: 4, end: 7 }], [], [{ start: 10, end: 12 }]],
+const checked = { answers: [{ submission: REBUILD, state: "checked", passageSpans: SPANS, rebuildSpans: [[{ start: 4, end: 7 }], [], [{ start: 10, end: 12 }]],
   words: [word("博物馆", "bówùguǎn", "museum", "right", false), word("参观", "cānguān", "to visit", "saidAnotherWay", true), word("香菜", "xiāngcài", "cilantro", "miss", true)] }] };
 
 test("at Submit the submitted card shows the passage beside the rebuild, the judged words marked neutral, and Checking…, with no colours and no list yet", async () => {
@@ -382,7 +382,7 @@ test("a right word wins a rebuild span it shares with another judged word, so th
     const miss = { word: word("面", "miàn", "noodles", "miss", true), spans: [{ start: 5, end: 7 }] };
     const right = { word: word("面包", "miànbāo", "bread", "right", false), spans: [{ start: 5, end: 7 }] };
     const judged = order === "miss first" ? [miss, right] : [right, miss];
-    return { answers: [{ submission: bread, state: "checked", dismissed: false, passageSpans: [[], []], rebuildSpans: judged.map(j => j.spans), words: judged.map(j => j.word) }] };
+    return { answers: [{ submission: bread, state: "checked", passageSpans: [[], []], rebuildSpans: judged.map(j => j.spans), words: judged.map(j => j.word) }] };
   };
   for (const order of ["miss first", "right first"] as const) {
     const c = submitted(bread, [result(order)]);
@@ -475,8 +475,8 @@ test("a look that fails changes nothing on the card, so the checked result an ea
   assert.equal(again.querySelector(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way");
 });
 
-test("a dismissed problem's card says Not checked., shows the passage and the rebuild, and no colours", async () => {
-  const notChecked = { answers: [{ ...checking.answers[0], state: "not_checked", dismissed: true, words: checking.answers[0]!.words.map(w => ({ ...w, result: "not_checked" })) }] };
+test("a skipped batch's card says Not checked., shows the passage and the rebuild, and no colours", async () => {
+  const notChecked = { answers: [{ ...checking.answers[0], state: "not_checked", words: checking.answers[0]!.words.map(w => ({ ...w, result: "not_checked" })) }] };
   const c = submitted(REBUILD, [notChecked]);
   await flush();
   assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Not checked.");
@@ -485,15 +485,12 @@ test("a dismissed problem's card says Not checked., shows the passage and the re
   assert.equal(c.$(".lh-dictogloss__counts"), null);
   assert.equal(c.$(".lh-dictogloss__words"), null);
   assert.equal(c.$(".lh-result-later"), null, "nothing comes back");
-  for (const listener of c.listeners.notification) listener({ topic: "changed" });
-  await flush();
-  assert.equal(c.looks(), 1, "a dismissed problem is not looked at again");
   c.dispose();
 });
 
 test("\"I don't know\" shows Didn't know at once with no Checking…, then every judged word as Didn't know with comes back later", async () => {
   const dontKnow = { status: "answered", dontKnow: true, listens: 2 };
-  const reply = { answers: [{ submission: dontKnow, state: "checked", dismissed: false, passageSpans: SPANS,
+  const reply = { answers: [{ submission: dontKnow, state: "checked", passageSpans: SPANS,
     words: [word("博物馆", "bówùguǎn", "museum", "didntKnow", true), word("参观", "cānguān", "to visit", "didntKnow", true), word("香菜", "xiāngcài", "cilantro", "didntKnow", true)] }] };
   const c = submitted(dontKnow, [reply]);
   assert.ok(!c.container.textContent!.includes("Checking…"), "no Checking…");

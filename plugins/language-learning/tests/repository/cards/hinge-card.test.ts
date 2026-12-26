@@ -271,7 +271,7 @@ it("\"I don't know\" locks the options and gives the press; an inactive card loc
 
 /** The submitted card of one answer, with the backend's spans, meanings and results. 菜单 (id 2) and 羊肉面 (id 4) are
  * saved with their own meanings. */
-async function submitted(submission: object, processing?: object, options: { dismissed?: boolean; problemId?: string } = {}) {
+async function submitted(submission: object, processing?: object, options: { problemId?: string } = {}) {
   const document = newDocument();
   const container = document.createElement("div"), header = document.createElement("div");
   const badges: string[] = [];
@@ -282,7 +282,6 @@ async function submitted(submission: object, processing?: object, options: { dis
     calls.push(op);
     if (op === "practice-progress") return { answered: ["1"], spans };
     if (op === "word-meanings") return { words: { "菜单": { itemId: 2, meaning: "menu (saved)" }, "羊肉面": { itemId: 4, meaning: "lamb noodles (saved)" } } };
-    if (op === "practice-results") return { answers: [{ submission, state: "checked", dismissed: options.dismissed ?? false, words: [] }] };
     throw new Error(op);
   };
   const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: options.problemId ?? "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
@@ -357,7 +356,7 @@ it("the submitted card after \"I don't know\" says \"Didn't know. The answer is 
   assert.equal(card.later, "香菜 comes back later.");
 });
 
-it("an answer saved before the result views shows its result from the same saved fields; one whose processing failed shows the pick and \"Not checked.\" with no colours; a dismissed problem owes nothing", async () => {
+it("an answer saved before the result views shows its result from the same saved fields; one whose processing failed shows the pick and \"Not checked.\" with no colours", async () => {
   const old = await submitted({ status: "answered", question: 3, choice: "They were sold out", tapped: [] }, { result: { question: 3, word: "卖完", correct: true, lookedUp: false } });
   assert.equal(old.result!.textContent, "Right.");
   assert.equal(old.wordLine, "卖完 · mài wán · sold out");
@@ -369,10 +368,6 @@ it("an answer saved before the result views shows its result from the same saved
     assert.ok(failed.options.every(([, , right]) => right === null));
     assert.equal(failed.later, null);
   }
-  const dismissed = await submitted({ status: "answered", question: 2, choice: "The bill", tapped: [] }, { result: { question: 2, word: "菜单", correct: false, lookedUp: false } }, { dismissed: true });
-  assert.equal(dismissed.result!.textContent, "Not quite. The answer is The menu.");
-  assert.equal(dismissed.later, null, "never on a dismissed problem");
-  assert.ok(dismissed.calls.includes("practice-results"));
 });
 
 it("the submitted card tells the editor on the page that its question is answered, at once", async () => {

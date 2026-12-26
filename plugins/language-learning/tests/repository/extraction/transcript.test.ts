@@ -741,7 +741,7 @@ it("reads \"I don't know\" on a dictogloss as the press marker when it judges on
   assert.deepEqual(byId.get("g2")!.test, { modality: null, task: "cued_recall", form: "hear_type", type: "dictogloss", target: [{ id: 3 }] });
 });
 
-it("a batch that starts inside a practice problem reads from the pose, however long ago it was posed", () => {
+it("holds back everything inside an open practice problem, and the batch that closes it reads all of it, from the pose", () => {
   const snapshot = { problemId: "p9", typeId: "drill", input: { statement: "Recall the word for dog.", payload: { form: "write_cued", target: [{ id: 1 }], modelSolution: "perro" } } };
   const chat = [
     { id: "a0", role: "assistant", content: [{ type: "text", text: "Ready." }], stopReason: "stop", timestamp: 1 },
@@ -752,9 +752,11 @@ it("a batch that starts inside a practice problem reads from the pose, however l
       { id: `t${n}`, role: "assistant", content: [{ type: "text", text: `help ${n}` }], stopReason: "stop", timestamp: 5 },
     ]),
   ] as unknown as LhMessage[];
-  const all = renderAll(chat);
-  const late = selectBatch(all, new Set(["u4", "t4"]))!;
-  assert.deepEqual(late.messages.map(m => m.id), ["u4", "t4"]);
-  assert.equal(late.context[0]!.id, "a1");
-  assert.match(late.context[0]!.lines[0]!, /^PROBLEM \[d9\]/);
+  const open = renderAll(chat);
+  assert.equal(selectBatch(open, new Set(["u4", "t4"])), null);
+  assert.deepEqual(selectBatch(open, new Set(open.map(m => m.id)))!.messages.map(m => m.id), ["a0"], "nothing from the pose on");
+  const close = concluded("p9", { outcome: "solved" }, { call: "k1", result: "kr1", toolCall: "kc1" }) as unknown as LhMessage[];
+  const late = selectBatch(renderAll([...chat, ...close]), new Set(["k1", "kr1"]))!;
+  assert.deepEqual(late.messages.map(m => m.id), ["a1", "r1", "u1", "t1", "u2", "t2", "u3", "t3", "u4", "t4", "k1", "kr1"]);
+  assert.match(late.messages[0]!.lines[0]!, /^PROBLEM \[d9\]/);
 });

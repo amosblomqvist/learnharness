@@ -467,7 +467,7 @@ function resultParts(document: Document, answer: AnswerResult | null, card: { su
 /** The passage beside the rebuild (or "I don't know"), and "Checking…" until the
  * background check has saved the result; then the counts, the legend, the judged words coloured in both, and a row per
  * judged word with its pronunciation, meaning, result and "comes back later". "Not checked." with no colours for a
- * dismissed problem or a skipped batch. "I don't know" is Didn't know at once. The text shown and audio
+ * skipped batch. "I don't know" is Didn't know at once. The text shown and audio
  * unavailable stay a badge and a note. The card looks once when it mounts and again by watchResults, and
  * ignores a reply older than its latest look. */
 export function mountDictoglossSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<DictoglossPayload, DictoglossSubmission>["mountSubmitted"]>>[1], deps: DictoglossDeps): () => void {
@@ -513,8 +513,8 @@ export function mountDictoglossSubmitted(container: HTMLElement, props: Paramete
         if (!answer || !Array.isArray(answer.words)) return;
         shown = call;
         render(answer);
-        // A checked answer, or one of a dismissed problem, does not change again.
-        if (answer.state === "checked" || answer.dismissed) stop();
+        // A checked answer does not change again.
+        if (answer.state === "checked") stop();
       }, () => {});
     };
     stop = watchResults({ chatId: props.chatId, signal, onNotification: deps.onNotification, onAppEvent: deps.onAppEvent, onResync: deps.onResync }, look);

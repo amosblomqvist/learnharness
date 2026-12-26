@@ -77,7 +77,7 @@ it("practice-results says Checking… for a dictogloss rebuild the background ch
   h.chat(...dictoglossPose(1, dictoglossPayload(target)), dictoglossSubmit("g1", 1, rebuild));
   const { answers } = await h.results("gp1");
   assert.equal(answers.length, 1);
-  assert.deepEqual([answers[0].submission, answers[0].state, answers[0].dismissed], [rebuild, "checking", false]);
+  assert.deepEqual([answers[0].submission, answers[0].state], [rebuild, "checking"]);
   assert.deepEqual(answers[0].words, [
     { form: "博物馆", meaning: "museum", itemId: h.ids.museum, result: "checking", owes: false },
     { form: "参观", meaning: "to visit", itemId: h.ids.visit, result: "checking", owes: false },
@@ -184,17 +184,16 @@ it("story-lines tells, per line of a story turn, who wrote it as the chat shows,
   await assert.rejects(async () => dk.handlers.get("story-lines")!({ chatId: "practice" }), /Expected chatId and problemId/);
 });
 
-it("practice-results says Not checked. for every answer of a dismissed problem, read or not, and owes nothing there", async t => {
+it("practice-results counts a dismissed problem's answers: Checking… until they are read, then each word's result and what it owes", async t => {
   const h = await resultsHarness(t);
   const target = [{ id: h.ids.museum }, { id: h.ids.visit }];
   h.chat(...dictoglossPose(1, dictoglossPayload(target)), dictoglossSubmit("g1", 1, { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 }), ...dictoglossConclude(1, "dismissed"),
     ...dictoglossPose(2, dictoglossPayload(target)), dictoglossSubmit("g2", 2, { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 }), ...dictoglossConclude(2, "dismissed"));
-  await h.db().saveBatch("practice", "b1", [], [answerRow("practice", "g2", h.ids.museum, "right"), answerRow("practice", "g2", h.ids.visit, "right")] as never, [], ["g2"]);
-  for (const problemId of ["gp1", "gp2"]) {
-    const [answer] = (await h.results(problemId)).answers;
-    assert.deepEqual([answer.state, answer.dismissed], ["not_checked", true], problemId);
-    assert.deepEqual(h.words(answer), [["博物馆", "not_checked", false], ["参观", "not_checked", false]], problemId);
-  }
+  await h.db().saveBatch("practice", "b1", [], [answerRow("practice", "g2", h.ids.museum, "right"), answerRow("practice", "g2", h.ids.visit, "wrong")] as never, [], ["g2"]);
+  const [unread] = (await h.results("gp1")).answers;
+  assert.deepEqual([unread.state, h.words(unread)], ["checking", [["博物馆", "checking", false], ["参观", "checking", false]]]);
+  const [read] = (await h.results("gp2")).answers;
+  assert.deepEqual([read.state, h.words(read)], ["checked", [["博物馆", "right", false], ["参观", "miss", true]]]);
 });
 
 it("practice-results says Not checked. for an answer whose batch the background check skipped after three failures, also after a restart", async t => {
@@ -234,15 +233,15 @@ it("practice-results says Not checked. for a rebuild that reached the background
   assert.deepEqual([answer.state, h.words(answer)], ["not_checked", [["博物馆", "not_checked", false]]]);
 });
 
-it("practice-results says Didn't know with nothing owed for \"I don't know\" on a dismissed dictogloss or story turn", async t => {
+it("practice-results says Didn't know, owed, for \"I don't know\" on a dismissed dictogloss or story turn", async t => {
   const h = await resultsHarness(t);
   const stroll = await h.insert("逛", "to stroll");
   h.chat(...dictoglossPose(1, dictoglossPayload([{ id: h.ids.museum }, { id: h.ids.visit }])), dictoglossSubmit("g1", 1, { status: "answered", dontKnow: true, listens: 2 }), ...dictoglossConclude(1, "dismissed"),
     ...storyPose(1, storyPayload([{ id: stroll }], "own_sentence", "逛")), storySubmit("s1", 1, { status: "answered", dontKnow: true, startShown: false }), ...storyConclude(1, "dismissed"));
   const dictogloss = (await h.results("gp1")).answers[0];
-  assert.deepEqual([dictogloss.state, dictogloss.dismissed, h.words(dictogloss)], ["checked", true, [["博物馆", "didntKnow", false], ["参观", "didntKnow", false]]]);
+  assert.deepEqual([dictogloss.state, h.words(dictogloss)], ["checked", [["博物馆", "didntKnow", true], ["参观", "didntKnow", true]]]);
   const story = (await h.results("sp1")).answers[0];
-  assert.deepEqual([story.state, story.dismissed, h.words(story)], ["checked", true, [["逛", "didntKnow", false]]]);
+  assert.deepEqual([story.state, h.words(story)], ["checked", [["逛", "didntKnow", true]]]);
 });
 
 it("practice-results gives a judged word the repository's meaning before the one its entry carries, and the entry's for a word that isn't saved", async t => {

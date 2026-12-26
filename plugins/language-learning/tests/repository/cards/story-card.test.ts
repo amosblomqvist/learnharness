@@ -252,7 +252,7 @@ function submittedCard(submission: object, replies: unknown[]) {
     wordLine: () => container.querySelector(".lh-story-result__word")?.textContent ?? null, later: () => container.querySelector(".lh-result-later")?.textContent ?? null };
 }
 const SENTENCE = { status: "answered", text: "下午他去逛了公园。", startShown: false };
-const turn = (state: string, result: string, owes = false, dismissed = false) => ({ answers: [{ submission: SENTENCE, state, dismissed, words: [{ form: "逛", pronunciation: "guàng", meaning: "to stroll", result, owes }] }] });
+const turn = (state: string, result: string, owes = false) => ({ answers: [{ submission: SENTENCE, state, words: [{ form: "逛", pronunciation: "guàng", meaning: "to stroll", result, owes }] }] });
 
 it("the turn's submitted card says Checking… below the sentence, then on the changed notice fills in the result, the word with its pronunciation and meaning, and stops looking", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -280,24 +280,24 @@ it("the turn's submitted card says Checking… below the sentence, then on the c
   assert.equal(right.container.children.length, 0);
 });
 
-it("a partial row shows Miss with comes back later; \"I don't know\" shows Didn't know at once; a dismissed turn says Not checked.; start given stays in the header", async () => {
+it("a partial row shows Miss with comes back later; \"I don't know\" shows Didn't know at once; a skipped batch says Not checked.; start given stays in the header", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const miss = submittedCard(SENTENCE, [turn("checked", "miss", true)]);
   await flush();
   assert.deepEqual(miss.result(), ["Miss", "miss"]);
   assert.equal(miss.later(), "逛 comes back later.");
   const dontKnow = { status: "answered", dontKnow: true, startShown: false };
-  const dk = submittedCard(dontKnow, [{ answers: [{ submission: dontKnow, state: "checked", dismissed: false, words: [{ form: "逛", meaning: "to stroll", result: "didntKnow", owes: true }] }] }]);
+  const dk = submittedCard(dontKnow, [{ answers: [{ submission: dontKnow, state: "checked", words: [{ form: "逛", meaning: "to stroll", result: "didntKnow", owes: true }] }] }]);
   assert.equal(dk.container.querySelector(".lh-listening-recall-answer")!.textContent, "I don't know");
   assert.deepEqual(dk.result(), ["Didn't know", "didntKnow"], "at once, with no Checking…");
   await flush();
   assert.equal(dk.wordLine(), "逛 · to stroll");
   assert.equal(dk.later(), "逛 comes back later.");
-  const dismissed = submittedCard(SENTENCE, [turn("not_checked", "not_checked", false, true)]);
+  const skipped = submittedCard(SENTENCE, [turn("not_checked", "not_checked")]);
   await flush();
-  assert.deepEqual(dismissed.result(), ["Not checked.", "not_checked"]);
-  assert.equal(dismissed.wordLine(), null);
-  assert.equal(dismissed.later(), null);
+  assert.deepEqual(skipped.result(), ["Not checked.", "not_checked"]);
+  assert.equal(skipped.wordLine(), null);
+  assert.equal(skipped.later(), null);
   const noRow = submittedCard(SENTENCE, [turn("checked", "not_checked")]);
   await flush();
   assert.deepEqual(noRow.result(), ["Not checked.", "not_checked"], "a checked turn with no row on its word");

@@ -3,14 +3,13 @@
 import type { ObservationRow, Store } from "../store/store.ts";
 import { declaredIds } from "../extraction/pipeline.ts";
 import { posedProblems, type LhMessage } from "../extraction/transcript.ts";
-import { practiceClose } from "../questions/practice-records.ts";
 import { formRunSpans, formSpans, itemOf, namedForm, wordKeys, wordRunSpans, wordSpans, type TextSpan } from "../words/word-match.ts";
 import { DICTOGLOSS_TYPE_ID, passageWords } from "../questions/dictogloss.ts";
 import { formKey } from "../words/normalize.ts";
 import { owes, resultOf, type Result } from "./results.ts";
 
-/** An answer's state: not read by the background check yet, read, or never to be read (a dismissed problem, a batch
- * skipped after three failures). */
+/** An answer's state: not read by the background check yet (it reads a question's answers once the question is
+ * closed or dismissed), read, or never to be read (a batch skipped after three failures). */
 type AnswerState = "checking" | "checked" | "not_checked";
 /** One judged word's result, or the state its answer is in when it has none. */
 export type WordOutcome = Result | "checking" | "not_checked";
@@ -23,11 +22,11 @@ type AnswerWord = {
   /** The saved item: the row's, else the one the entry names by the declared-word rule. Left out for a word not saved. */
   itemId?: number;
   result: WordOutcome;
-  /** The word comes back later. Never on a dismissed problem. */
+  /** The word comes back later. */
   owes: boolean;
 };
 export type AnswerResult = {
-  submission: unknown; state: AnswerState; dismissed: boolean; words: AnswerWord[];
+  submission: unknown; state: AnswerState; words: AnswerWord[];
   /** For a dictogloss answer only: per judged word (in the order of `words`), where it stands in the
    * passage, read or not. */
   passageSpans?: TextSpan[][];
@@ -39,23 +38,12 @@ export type PracticeResults = { answers: AnswerResult[] };
 
 type Entry = { id?: number; form?: string; meaning?: string; pronunciation?: string; appears_as?: string };
 
-/** The outcome of each ended practice problem, by problem id: the tutor's, or "dismissed". */
-function concludedOutcomes(messages: readonly LhMessage[]): Map<string, unknown> {
-  const outcomes = new Map<string, unknown>();
-  for (const m of messages) {
-    const close = practiceClose(m);
-    if (close) outcomes.set(close.problemId, close.outcome);
-  }
-  return outcomes;
-}
-
 /** Every answer to the problem, in chat order, each with its submission value (a card finds its own entry by
  * that value), its state and each judged word's result. `skipped` tells a message the background check skipped. */
 export function practiceResults(store: Store, input: { chatId: string; problemId: string; language: string; messages: readonly LhMessage[]; skipped(messageId: string): boolean }): PracticeResults {
   const { chatId, problemId, language, messages } = input;
   const posed = posedProblems(messages).get(problemId);
   if (!posed) return { answers: [] };
-  const dismissed = concludedOutcomes(messages).get(problemId) === "dismissed";
   const answers: AnswerResult[] = [];
   for (const m of messages) {
     if (m.role !== "custom" || m.customType !== "plugin-problem-submission") continue;
@@ -64,9 +52,9 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
     const judged = posed.type.judged(posed.payload, envelope.submission);
     if (!judged) continue;
     const entries = (Array.isArray(judged.target) ? judged.target : []) as Entry[];
-    // "I don't know" is its own result, at once; a dismissed problem is not checked.
+    // "I don't know" is its own result, at once.
     const dontKnow = posed.type.dontKnow(envelope.submission);
-    const state: AnswerState = dontKnow ? "checked" : dismissed ? "not_checked" : store.processedMessage(chatId, m.id) ? "checked" : input.skipped(m.id) ? "not_checked" : "checking";
+    const state: AnswerState = dontKnow ? "checked" : store.processedMessage(chatId, m.id) ? "checked" : input.skipped(m.id) ? "not_checked" : "checking";
     const rows = state === "checked" && !dontKnow ? store.observationsFor(chatId, m.id) : [];
     const posedPassage = posed.type.typeId === DICTOGLOSS_TYPE_ID ? (posed.payload as { passage?: { text?: unknown; words?: unknown } } | null)?.passage : undefined;
     const passage = posedPassage?.text;
@@ -80,7 +68,7 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
       const result: WordOutcome = dontKnow ? "didntKnow" : state !== "checked" ? state
         // A judged word of a checked rebuild with no row was said another way; on any other type it is not checked.
         : row ? resultOf(row)! : posed.type.rebuild ? "saidAnotherWay" : "not_checked";
-      const word = describe(store, language, entry, row?.item_id, result, dismissed);
+      const word = describe(store, language, entry, row?.item_id, result);
       // The named form where the tutor gave one, else the word's keys.
       const form = namedForm(entry);
       if (typeof passage === "string") {
@@ -93,18 +81,18 @@ export function practiceResults(store: Store, input: { chatId: string; problemId
       if (typeof rebuild === "string") rebuildSpans.push(used ? wordSpans(rebuild, [used], language) : []);
       return word;
     });
-    answers.push({ submission: envelope.submission, state, dismissed, words,
+    answers.push({ submission: envelope.submission, state, words,
       ...(typeof passage === "string" ? { passageSpans } : {}), ...(typeof passage === "string" && typeof rebuild === "string" ? { rebuildSpans } : {}) });
   }
   return { answers };
 }
 
-function describe(store: Store, language: string, entry: Entry, rowItem: number | undefined, result: WordOutcome, dismissed: boolean): AnswerWord {
+function describe(store: Store, language: string, entry: Entry, rowItem: number | undefined, result: WordOutcome): AnswerWord {
   const itemId = rowItem ?? itemOf(store, language, entry) ?? undefined;
   const item = itemId === undefined ? undefined : store.item(itemId);
   const own = typeof entry.pronunciation === "string" ? entry.pronunciation.trim() : "";
   const pronunciation = own || (itemId === undefined ? undefined : store.pronunciations(itemId)[0]?.pronunciation);
-  const owed = result !== "checking" && result !== "not_checked" && !dismissed && owes(result);
+  const owed = result !== "checking" && result !== "not_checked" && owes(result);
   return {
     form: entry.form ?? item?.form ?? "", meaning: item?.meaning ?? entry.meaning?.trim() ?? "",
     ...(pronunciation ? { pronunciation } : {}), ...(item ? { itemId: item.id } : {}), result, owes: owed,
