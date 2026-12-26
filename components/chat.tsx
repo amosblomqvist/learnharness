@@ -2521,7 +2521,7 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? t("chat.practiceNextPlaceholder") : shape === "free" ? "Ask anything…" : undefined}
+							placeholder={nextReady ? t("chat.practiceNextPlaceholder") : shape === "free" ? t("home.freePlaceholder") : undefined}
 						/>
 					)}
 					onSubmitAnswer={(output) => {

@@ -396,7 +396,7 @@ export function Home({
 							canSend={!!topic.trim() || dictation.active}
 							sendLabel={t("home.startSession")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
+							placeholder={shape === "free" ? t("home.freePlaceholder") : practiceShaped ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
 							autoFocus
 						/>
 					</div>

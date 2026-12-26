@@ -243,7 +243,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "free" ? "Ask anything…" : mode === "practice" ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
+										placeholder={mode === "free" ? t("home.freePlaceholder") : mode === "practice" ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
 									/>
 								</div>
 								)}

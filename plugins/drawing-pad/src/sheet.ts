@@ -38,7 +38,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   canvas.setAttribute("aria-label", t(locale, "sheet.canvasAriaLabel"));
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
   const zoomControls = document.createElement("div"); zoomControls.className = "drawing-pad-zoom";
-  zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", "Zoom");
+  zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", t(locale, "sheet.zoomAriaLabel"));
   paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport, zoomControls); container.append(root);
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
   let disposed = false, active: Stroke | undefined, activeDraftId: number | undefined;
@@ -50,7 +50,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   /** Only a mount that found no sheet makes one, from the input it was opened with. */
   let opening = !state.draft;
   /** The sheet and palette whose question could not be rendered, so it is not retried in a loop. */
-  let failed: { key: string; message: string } | undefined;
+  let failed: { key: string; detail: string } | undefined;
   /** Ink keeps its place on the question, so a question with ink keeps its width. */
   const wrapWidth = () => state.draft?.strokes.length && state.draft.wrap ||
     questionWrap(viewport.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize));
@@ -120,9 +120,9 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
   const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
   const resetZoom = zoomFromMiddle(() => 1);
-  const outButton = toolButton("Zoom out", null, zoomOut, MINUS, zoomControls);
-  const levelButton = toolButton("100%", null, resetZoom, undefined, zoomControls, "Reset zoom to 100%");
-  const inButton = toolButton("Zoom in", null, zoomIn, PLUS, zoomControls);
+  const outButton = toolButton("Zoom out", "tool.zoomOut", zoomOut, MINUS, zoomControls);
+  const levelButton = toolButton("100%", null, resetZoom, undefined, zoomControls, t(locale, "tool.resetZoom"));
+  const inButton = toolButton("Zoom in", "tool.zoomIn", zoomIn, PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
   const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
     props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
@@ -137,9 +137,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const renderZoom = () => {
     if (disposed) return;
     zoomControls.hidden = !state.draft;
-    setButton(outButton, { disabled: zoomLimit(1) });
-    setButton(levelButton, { label: `${Math.round(state.zoom * 100)}%`, disabled: !state.draft });
-    setButton(inButton, { disabled: zoomLimit(-1) });
+    zoomControls.setAttribute("aria-label", t(locale, "sheet.zoomAriaLabel"));
+    setButton(outButton, { label: t(locale, "tool.zoomOut"), title: t(locale, "tool.zoomOut"), disabled: zoomLimit(1) });
+    setButton(levelButton, { label: `${Math.round(state.zoom * 100)}%`, title: t(locale, "tool.resetZoom"), disabled: !state.draft });
+    setButton(inButton, { label: t(locale, "tool.zoomIn"), title: t(locale, "tool.zoomIn"), disabled: zoomLimit(-1) });
   };
   const renderChrome = () => {
     if (disposed) return;
@@ -156,10 +157,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     setButton(undo, { label: t(locale, "tool.undo"), title: t(locale, "tool.undo"), disabled: !canUndo() });
     setButton(clear, { label: t(locale, "tool.clear"), title: t(locale, "tool.clear"), disabled: !canClear() });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
-    const error = (!draft || questionMissing()) && failed?.key === renderKey() ? failed.message : undefined;
+    const error = (!draft || questionMissing()) && failed?.key === renderKey() ? t(locale, "sheet.prepareQuestionFailed", { detail: failed.detail }) : undefined;
     status.hidden = draft ? !questionMissing() : !opening;
     status.setAttribute("role", error ? "alert" : "status");
-    status.textContent = error ?? (!draft ? t(locale, "sheet.preparing") : questionMissing() ? "Preparing the question…" : "");
+    status.textContent = error ?? (!draft ? t(locale, "sheet.preparing") : questionMissing() ? t(locale, "sheet.preparingQuestion") : "");
     paper.hidden = !draft;
   };
   const layout = (): boolean => {
@@ -401,7 +402,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
         sheets.setQuestion(state, draft.id, draft.palette, { ...picture, wrap });
       } catch (error) {
         if (!captureSignal.aborted && visible()) {
-          failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Show question off and on to try again.` };
+          failed = { key: key ?? renderKey(), detail: error instanceof Error ? error.message : "" };
           renderChrome();
         }
       } finally {

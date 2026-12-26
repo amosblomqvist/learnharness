@@ -37,7 +37,7 @@ export const en = {
   "error.invalidSessionId": "Expected a valid saved session ID.",
   "error.notRegularFile": "The note is not a regular file.",
   "error.pluginDisabled": "Session Notes is disabled.",
-  "error.savedSessionsOnly": "Notes are only available for saved teaching and practice sessions.",
+  "error.savedSessionsOnly": "Notes are only available for saved sessions.",
   "error.invalidSaveInput": "Expected note text and a valid note revision.",
 } as const;
 
@@ -67,7 +67,7 @@ export const ru: Record<TranslationKey, string> = {
   "error.invalidSessionId": "Ожидался корректный идентификатор сохранённого занятия.",
   "error.notRegularFile": "Файл заметки не является обычным файлом.",
   "error.pluginDisabled": "Плагин «Заметки занятий» отключён.",
-  "error.savedSessionsOnly": "Заметки доступны только для сохранённых занятий по обучению и практике.",
+  "error.savedSessionsOnly": "Заметки доступны только для сохранённых занятий.",
   "error.invalidSaveInput": "Ожидался текст заметки и корректная ревизия.",
 };
 

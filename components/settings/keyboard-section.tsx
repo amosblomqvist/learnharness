@@ -212,7 +212,7 @@ export function KeyboardSection() {
 			{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} data-testid={`kbd-plugin-${pluginId}`}>
 				<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</p>
 				<div className="flex flex-col gap-2">{pluginRows.filter(row => row.pluginId === pluginId).map(row => <SettingsRow key={row.id} label={row.name}
-					hint={`${pluginScopeLabel(row)}${row.reason ? ` · ${t("settings.keyboard.pluginInactive", { reason: row.reason })}` : ""}${row.priorityOver ? ` · Takes priority over ${row.priorityOver} while this view is focused` : ""}`} testid={`kbd-row-${row.id}`}>
+					hint={`${pluginScopeLabel(row)}${row.reason ? ` · ${t("settings.keyboard.pluginInactive", { reason: row.reason })}` : ""}${row.priorityOver ? ` · ${t("settings.keyboard.priorityOver", { action: row.priorityOver })}` : ""}`} testid={`kbd-row-${row.id}`}>
 					<span className="flex items-center gap-2">
 						<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">{rebinding === row.id ? t("settings.keyboard.pressKeys") : row.binding ? formatBinding(row.binding) : t("settings.keyboard.unbound")}</kbd>
 						{rebinding === row.id ? <button type="button" onClick={() => { setRebinding(null); setRebindError(null); }} className="text-xs text-muted-foreground">{t("common.cancel")}</button> : <>
@@ -225,7 +225,7 @@ export function KeyboardSection() {
 			</div>)}
 			<div className="mt-1 flex items-center justify-between gap-3">
 				{unsaved
-					? <span role="alert" data-testid="kbd-unsaved" className="text-xs text-destructive">Your shortcuts can't be saved right now. Changes will be lost when you restart the app.</span>
+					? <span role="alert" data-testid="kbd-unsaved" className="text-xs text-destructive">{t("settings.keyboard.unsavedWarning")}</span>
 					: <span className="text-xs text-muted-foreground/70">{t("settings.keyboard.storageNote")}</span>}
 				<button
 					type="button"

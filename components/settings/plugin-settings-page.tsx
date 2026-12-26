@@ -23,16 +23,17 @@ export function RecordExtractionRows({ plugin, records, onChange }: {
 	records: RecordsSettings | undefined;
 	onChange: (next: RecordsSettings) => void;
 }) {
+	const { t } = useI18n();
 	const kinds = plugin.info.recordKinds ?? [];
 	if (kinds.length === 0) return null;
 	return <div data-testid="record-extraction-rows" className="flex flex-col gap-2">
 		{kinds.map((kind) => {
 			const on = recordExtractionEnabled(records ? { records } : null, kind.id);
-			return <SettingsRow key={kind.id} label={`Extraction into ${kind.label}`} hint={`Off = ${kind.label} stops growing`} testid={`record-extraction-${kind.id}`} dimmed={records === undefined}>
+			return <SettingsRow key={kind.id} label={t("settings.plugins.extractionInto", { label: kind.label })} hint={t("settings.plugins.extractionOffHint", { label: kind.label })} testid={`record-extraction-${kind.id}`} dimmed={records === undefined}>
 				<Toggle
 					checked={on}
 					disabled={records === undefined}
-					label={`${kind.label} extraction enabled`}
+					label={t("settings.plugins.extractionEnabled", { label: kind.label })}
 					onChange={(next) => {
 						if (!records) return;
 						const { [kind.id]: current, ...rest } = records;

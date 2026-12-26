@@ -47,7 +47,7 @@ export function parseSettings(value: unknown, locale: Locale = "en"): Settings {
   if (Object.keys(input).some(key => key !== "revision" && key !== "darkInkColor" && key !== "lightInkColor" && key !== "imageScale" &&
     key !== "showQuestion") ||
     !Number.isSafeInteger(input.revision) || (input.revision as number) < 0) throw new Error(t(locale, "error.invalidSettingsRevision"));
-  if (Object.hasOwn(input, "showQuestion") && typeof input.showQuestion !== "boolean") throw new Error("Invalid Drawing Pad question setting.");
+  if (Object.hasOwn(input, "showQuestion") && typeof input.showQuestion !== "boolean") throw new Error(t(locale, "error.invalidShowQuestion"));
   return { revision: input.revision as number, darkInkColor: parseColor(input.darkInkColor, locale), lightInkColor: parseColor(input.lightInkColor, locale),
     imageScale: Object.hasOwn(input, "imageScale") ? parseImageScale(input.imageScale, locale) : DEFAULT_IMAGE_SCALE,
     showQuestion: input.showQuestion === true };
