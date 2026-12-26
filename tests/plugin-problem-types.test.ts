@@ -17,7 +17,7 @@ test("portable public SDK infers practice payload/submission schemas and exposes
     const consumer = path.join(home, "consumer.mts");
     fs.writeFileSync(consumer, `
 import { Type } from "typebox";
-import type { PluginBackendContext, PluginFrontendContext, PluginProblemRenderer, PluginProblemInput, PluginProblemTypeDefinition, PluginConcludedProblemData, PluginRecordPracticeConclusion, PluginProblemProcessingOutcome, PluginSubmission, PluginSubmissionTarget, JsonValue } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginProblemRenderer, PluginProblemInput, PluginProblemTypeDefinition, PluginConcludedProblemData, PluginRecordPracticeConclusion, PluginRecordPracticeProblem, PluginProblemProcessingOutcome, PluginSubmission, PluginSubmissionTarget, JsonValue } from "./api/index.d.ts";
 type Equal<A,B> = (<T>()=>T extends A?1:2) extends (<T>()=>T extends B?1:2) ? true:false;
 type Assert<T extends true> = T;
 type GenericObservations = Assert<Equal<PluginProblemProcessingOutcome, {result:JsonValue}|{error:string}>>;
@@ -128,6 +128,13 @@ backend.registerRecordKind({id:"practice",label:"Practice",extract(batch){
     input.payload.committed = "other";
   }
   void [closeId,attempt];
+  const posed:PluginRecordPracticeProblem|undefined=batch.context.practiceProblems?.[0];
+  if (posed?.end?.kind === "dismissed") void [posed.end.messageId,posed.end.messageIndex];
+  // @ts-expect-error Only a conclusion has a close.
+  if (posed?.end?.kind === "dismissed") void posed.end.close;
+  if (posed?.end?.kind === "concluded") void posed.end.close.input;
+  // @ts-expect-error The saved problem list is readonly.
+  batch.context.practiceProblems?.pop();
 }});
 void [wrapLegacyDefinition, wrapLegacyRenderer];
 // @ts-expect-error Legacy plugin poses must commit a model solution.

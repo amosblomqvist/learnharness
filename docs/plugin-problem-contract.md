@@ -90,7 +90,12 @@ conclusion result, `batch.context.practiceConclusions` identifies the exact prob
 conclusion and admitted attempts in that capture. The relation includes the private
 pose and conclusion inputs for extraction. Referenced messages can be context-only;
 read their indexed entries without treating them as new batch members. Dismissals,
-failed closes and merely proposed closes produce no relation.
+failed closes and merely proposed closes produce no conclusion relation.
+
+`batch.context.practiceProblems` gives that record every accepted selected problem in the
+capture, with its admitted attempts and its conclusion or dismissal. A problem that is still
+open has no `end`. A selected pose, attempt, close or dismissal the host refused is not
+listed.
 
 ## Backend registration
 

@@ -1521,13 +1521,23 @@ ordered attempt markers, using indexes into `batch.context.messages`. A referenc
 problem or attempt can already be covered; it is not delivered or credited again. A
 record from another plugin still receives the full raw context but not this typed relation.
 
+`batch.context.practiceProblems` lists every selected problem of the owner that the host
+accepted in the captured session, in saved order. Each entry has the saved problem, the
+accepted attempts and, once the problem is over, an `end` that is either `"concluded"` with
+the conclusion or `"dismissed"` with the dismissal's message. Every batch in a run gets the
+same list, including problems from earlier batches and one that is still open; use
+`batchMessageIndexes` to see what is new. It is absent when there is none. Read selected
+poses, attempts, conclusions and dismissals from this list, not from raw markers: the host
+refused any of the owner's that it does not list.
+
 After an authorized `extract` returns, the host atomically checkpoints only that
 batch's members. Context is not covered by being read. The record write and the host
 checkpoint are separate; delivery is at-least-once, with the same `batchId` for the
 same members, so make writes idempotent by `batchId`. Editing a saved message reopens
 its coverage. A change to the captured transcript prefix revokes the run, even if
 restored. An ordinary suffix append or a metadata-only update does not revoke the run;
-a malformed append that makes the owner's captured practice evidence ambiguous does.
+a malformed append that makes the owner's captured practice evidence ambiguous does (a
+problem, attempt, conclusion or dismissal in `practiceProblems`).
 The host runs extraction
 batches and purge hooks for one record kind one at a time across sessions; different
 record kinds can run independently. `batch.signal` aborts on revocation, including

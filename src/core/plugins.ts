@@ -263,6 +263,18 @@ export interface PluginRecordPracticeConclusion {
 	/** Admitted attempt markers in saved order, including ones already covered. */
 	readonly attempts: readonly { readonly messageId: string; readonly messageIndex: number }[];
 }
+/** One accepted selected practice problem of the record's own plugin, as the host
+ * admitted it. All indexes refer to `PluginRecordBatch.context.messages`, not
+ * `batch.messages`. */
+export interface PluginRecordPracticeProblem {
+	readonly problem: PluginRecordPracticeConclusion["problem"];
+	/** Admitted attempt markers in saved order, including ones already covered. */
+	readonly attempts: PluginRecordPracticeConclusion["attempts"];
+	/** How the problem ended. Absent while it is open. */
+	readonly end?:
+		| { readonly kind: "concluded"; readonly close: PluginRecordPracticeConclusion["close"] }
+		| { readonly kind: "dismissed"; readonly messageId: string; readonly messageIndex: number };
+}
 /** One host-chunked batch of a session's raw saved transcript. */
 export interface PluginRecordBatch {
 	/** Full record kind id. */
@@ -284,6 +296,10 @@ export interface PluginRecordBatch {
 		/** Owner-only relations for accepted selected close results in this batch.
 		 * Reading referenced poses/attempts does not give them another coverage credit. */
 		readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+		/** Owner-only: every accepted selected problem in `messages`, in saved order,
+		 * the same in every batch of a run. Absent when there is none. The host refused
+		 * any selected pose of this plugin, or its attempt or end, that isn't listed. */
+		readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 	};
 	/** Aborted on Stop, extraction Off, source revocation or kind/plugin deactivation. */
 	readonly signal: AbortSignal;

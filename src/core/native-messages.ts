@@ -725,6 +725,16 @@ function activeProblemCallOf(messages: readonly LhMessage[], includeBlocked = fa
 	return null;
 }
 
+/** One accepted selected pose, with what the fold has admitted for it so far. */
+interface SelectedPracticeProblem {
+	readonly pose: SelectedPracticePoseAck;
+	readonly poseResultIndex: number;
+	readonly attempts: readonly SelectedPracticeAttempt[];
+	/** Null while the problem is open. */
+	end: { readonly kind: "concluded"; readonly close: SelectedPracticeCloseAck; readonly messageIndex: number }
+		| { readonly kind: "dismissed"; readonly messageIndex: number } | null;
+}
+
 type ActivePracticeOccurrence = NonNullable<ReturnType<typeof practiceProblemForCall>> & {
 	occurrence: PluginQuestionOccurrence;
 	messageIndex: number;
@@ -737,6 +747,7 @@ export function selectedPracticeHistoryOf(messages: readonly LhMessage[]) {
 	let active: ActivePracticeOccurrence | null = null;
 	let attempts: SelectedPracticeAttempt[] = [];
 	const accepted: { pose: SelectedPracticePoseAck; poseMessageIndex: number; close: SelectedPracticeCloseAck; resultMessageIndex: number; attempts: readonly SelectedPracticeAttempt[] }[] = [];
+	const problems: SelectedPracticeProblem[] = [];
 	const nativeCloses = new Map<string, Map<number, ActivePracticeOccurrence>>();
 	const poses = new Map<number, Map<number, SelectedPracticePoseAck>>();
 	const dismissals = new Set<number>();
@@ -771,6 +782,7 @@ export function selectedPracticeHistoryOf(messages: readonly LhMessage[]) {
 			if (message.customType === "selected-practice-dismissed" && details?.problemId === active.pluginProblem.problemId &&
 				details.occurrence && samePluginQuestionOccurrence(details.occurrence, active.occurrence) && uniqueId(message)) {
 				dismissals.add(messageIndex);
+				problems.at(-1)!.end = { kind: "dismissed", messageIndex };
 				active = null; attempts = [];
 				continue;
 			}
@@ -787,6 +799,7 @@ export function selectedPracticeHistoryOf(messages: readonly LhMessage[]) {
 				const result = messageIndex > active.messageIndex ? selectedPracticeCloseForCall(messages, messageIndex, occurrence, pose, attempts) : null;
 				if (result && uniqueId(messages[result.resultMessageIndex])) {
 					accepted.push({ ...result, pose, poseMessageIndex: active.messageIndex, attempts });
+					problems.at(-1)!.end = { kind: "concluded", close: result.close, messageIndex: result.resultMessageIndex };
 					publicResults.set(result.resultMessageIndex, { kind: "Concluded", statement: result.close.input.statement });
 					active = null; attempts = [];
 				}
@@ -810,13 +823,15 @@ export function selectedPracticeHistoryOf(messages: readonly LhMessage[]) {
 						const batch = poses.get(messageIndex) ?? new Map<number, SelectedPracticePoseAck>();
 						batch.set(contentIndex, { occurrence, snapshot: problem.pluginProblem });
 						poses.set(messageIndex, batch);
+						// Later admitted attempts are pushed onto this same array.
+						problems.push({ pose: { occurrence, snapshot: problem.pluginProblem }, poseResultIndex: result.index, attempts, end: null });
 						publicResults.set(result.index, { kind: "Problem", statement: problem.pluginProblem.input.statement });
 					}
 				}
 			}
 		}
 	}
-	return { active, attempts, admittedAttempts, confirmedAdditiveSubmissions, selectedProblemIds, accepted, nativeCloses, poses, dismissals, publicResults };
+	return { active, attempts, admittedAttempts, confirmedAdditiveSubmissions, selectedProblemIds, accepted, nativeCloses, poses, dismissals, publicResults, problems };
 }
 
 /** A selected attempt must never fall back to additive rendering, even if its

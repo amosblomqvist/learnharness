@@ -39,6 +39,7 @@
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
 - [PluginRecordKindSummary](#pluginrecordkindsummary)
 - [PluginRecordPracticeConclusion](#pluginrecordpracticeconclusion)
+- [PluginRecordPracticeProblem](#pluginrecordpracticeproblem)
 - [PluginRecords](#pluginrecords)
 - [PluginRecordView](#pluginrecordview)
 - [PluginRegisteredPageWindow](#pluginregisteredpagewindow)
@@ -2721,12 +2722,13 @@ export interface PluginRecordBatch {
         readonly batchMessageIndexes: readonly number[];
         readonly batchMessageFingerprints: readonly string[];
         readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+        readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
     };
     readonly signal: AbortSignal;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [LhMessage](native-messages.md#lhmessage), [PluginRecordPracticeConclusion](plugins.md#pluginrecordpracticeconclusion).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [LhMessage](native-messages.md#lhmessage), [PluginRecordPracticeConclusion](plugins.md#pluginrecordpracticeconclusion), [PluginRecordPracticeProblem](plugins.md#pluginrecordpracticeproblem).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2740,6 +2742,7 @@ export interface PluginRecordBatch {
 - [context.batchMessageIndexes](#pluginrecordbatch-contextbatchmessageindexes)
 - [context.batchMessageFingerprints](#pluginrecordbatch-contextbatchmessagefingerprints)
 - [context.practiceConclusions](#pluginrecordbatch-contextpracticeconclusions)
+- [context.practiceProblems](#pluginrecordbatch-contextpracticeproblems)
 - [signal](#pluginrecordbatch-signal)
 
 ### PluginRecordBatch recordKindId
@@ -2789,6 +2792,7 @@ readonly context: {
     readonly batchMessageIndexes: readonly number[];
     readonly batchMessageFingerprints: readonly string[];
     readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+    readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 };
 ```
 
@@ -2821,6 +2825,16 @@ Reading referenced poses/attempts does not give them another coverage credit.
 
 ```ts
 readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+```
+
+### PluginRecordBatch context.practiceProblems
+
+Owner-only: every accepted selected problem in `messages`, in saved order,
+the same in every batch of a run. Absent when there is none. The host refused
+any selected pose of this plugin, or its attempt or end, that isn't listed.
+
+```ts
+readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 ```
 
 ### PluginRecordBatch signal
@@ -3143,6 +3157,98 @@ readonly attempts: readonly {
     readonly messageId: string;
     readonly messageIndex: number;
 }[];
+```
+
+## PluginRecordPracticeProblem
+
+Public SDK type, exported as `PluginRecordPracticeProblem`. Import with `import type`; the SDK has no runtime exports.
+
+One accepted selected practice problem of the record's own plugin, as the host
+admitted it. All indexes refer to `PluginRecordBatch.context.messages`, not
+`batch.messages`.
+
+```ts
+export interface PluginRecordPracticeProblem {
+    readonly problem: PluginRecordPracticeConclusion["problem"];
+    readonly attempts: PluginRecordPracticeConclusion["attempts"];
+    readonly end?: {
+        readonly kind: "concluded";
+        readonly close: PluginRecordPracticeConclusion["close"];
+    } | {
+        readonly kind: "dismissed";
+        readonly messageId: string;
+        readonly messageIndex: number;
+    };
+}
+```
+
+**Related types:** [PluginRecordPracticeConclusion](plugins.md#pluginrecordpracticeconclusion).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [problem](#pluginrecordpracticeproblem-problem)
+- [attempts](#pluginrecordpracticeproblem-attempts)
+- [end](#pluginrecordpracticeproblem-end)
+- [end.kind](#pluginrecordpracticeproblem-endkind) — 2 signatures/variants
+- [end.close](#pluginrecordpracticeproblem-endclose)
+- [end.messageId](#pluginrecordpracticeproblem-endmessageid)
+- [end.messageIndex](#pluginrecordpracticeproblem-endmessageindex)
+
+### PluginRecordPracticeProblem problem
+
+```ts
+readonly problem: PluginRecordPracticeConclusion["problem"];
+```
+
+### PluginRecordPracticeProblem attempts
+
+Admitted attempt markers in saved order, including ones already covered.
+
+```ts
+readonly attempts: PluginRecordPracticeConclusion["attempts"];
+```
+
+### PluginRecordPracticeProblem end
+
+How the problem ended. Absent while it is open.
+
+```ts
+readonly end?: {
+    readonly kind: "concluded";
+    readonly close: PluginRecordPracticeConclusion["close"];
+} | {
+    readonly kind: "dismissed";
+    readonly messageId: string;
+    readonly messageIndex: number;
+};
+```
+
+### PluginRecordPracticeProblem end.kind
+
+```ts
+readonly kind: "concluded";
+```
+
+```ts
+readonly kind: "dismissed";
+```
+
+### PluginRecordPracticeProblem end.close
+
+```ts
+readonly close: PluginRecordPracticeConclusion["close"];
+```
+
+### PluginRecordPracticeProblem end.messageId
+
+```ts
+readonly messageId: string;
+```
+
+### PluginRecordPracticeProblem end.messageIndex
+
+```ts
+readonly messageIndex: number;
 ```
 
 ## PluginRecords
