@@ -107,22 +107,23 @@ function localId(): string {
 }
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
 	return new Promise((resolve, reject) => {
-		const t = setTimeout(resolve, ms);
-		signal?.addEventListener(
-			"abort",
-			() => {
-				clearTimeout(t);
-				reject(new DOMException("Aborted", "AbortError"));
-			},
-			{ once: true },
-		);
+		const onAbort = () => {
+			clearTimeout(t);
+			reject(new DOMException("Aborted", "AbortError"));
+		};
+		const t = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
 	});
 }
 
-async function turnInFlight(model: SessionModel): Promise<boolean | null> {
+async function turnInFlight(model: SessionModel, signal?: AbortSignal): Promise<boolean | null> {
 	try {
-		const res = await model.fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`);
+		const res = await model.fetch(`/api/jobs?chatId=${encodeURIComponent(model.chatId)}`, signal ? { signal } : undefined);
 		if (!res.ok) return null;
 		return ((await res.json()) as { turnInFlight?: boolean }).turnInFlight === true;
 	} catch {
@@ -336,6 +337,7 @@ export class SessionModel {
 	private pluginQuestionAvailability?: PluginQuestionAvailability;
 	private reconciliationTask: Promise<boolean> | null = null;
 	private reconciliationOwner: AbortController | null = null;
+	private reconciliationAbort: AbortController | null = null;
 	// Effect reconnections may have no stream owner on either side of stop().
 	// Their read tasks still belong to distinct connections, unlike data epochs
 	// whose invalidation can legitimately require a current terminal retry.
@@ -550,6 +552,9 @@ export class SessionModel {
 	/** Read-only canonical adoption: never sends a replacement teacher turn. */
 	async reconcile(): Promise<boolean> {
 		if (this.reconciliationTask && this.reconciliationOwner === this.consumeAbort && this.reconciliationConnectionGeneration === this.connectionGeneration) return this.reconciliationTask;
+		this.reconciliationAbort?.abort();
+		const abort = new AbortController();
+		this.reconciliationAbort = abort;
 		this.reconciliationValue = "syncing";
 		this.readyRef = false;
 		this.onChange?.();
@@ -563,12 +568,12 @@ export class SessionModel {
 		let task!: Promise<boolean>;
 		task = (async () => {
 			try {
-				const record = await this.readRecord({ allowInFlight: true, isCurrent });
+				const record = await this.readRecord({ allowInFlight: true, signal: abort.signal, isCurrent });
 				if (!isCurrent()) return false;
 				if (this.canonicalEpoch !== epoch) throw new Error("Canonical read was invalidated.");
 				// A newer successfully adopted GET is authority too; a merely
 				// issued/pending read cannot suppress this terminal response.
-				if (!record && this.canonicalAcknowledged < requiredTicket) return false;
+				if (!record && this.canonicalAcknowledged < requiredTicket) throw new Error("Canonical read did not complete.");
 				this.reconciliationValue = "ready";
 				this.readyRef = this.statusValue === "ready";
 				return true;
@@ -584,6 +589,7 @@ export class SessionModel {
 				return false;
 			} finally {
 				if (this.reconciliationTask === task) this.reconciliationTask = null;
+				if (this.reconciliationAbort === abort) this.reconciliationAbort = null;
 				if (isCurrent()) this.onChange?.();
 			}
 		})();
@@ -605,18 +611,58 @@ export class SessionModel {
 	}
 
 	async dismissPluginQuestion(occurrence: PluginQuestionOccurrence, questionId?: string): Promise<void> {
-		if (!this.readyRef) return;
+		if (this.reconciliationValue !== "ready" || (this.statusValue !== "ready" && this.statusValue !== "error")) return;
 		const current = pluginQuestionCallsOf(this.base).find(call => (call.status === "answerable" || call.status === "unreadable") && samePluginQuestionOccurrence(call.occurrence, occurrence));
 		if (!current || (current.snapshot ? current.snapshot.questionId !== questionId : current.annotation.status !== "unreadable" || (questionId !== undefined && (current.annotation.binding?.questionId ?? current.annotation.identity?.questionId) !== questionId))) return;
+		this.retireImagePreview(this.imagePreview?.owner ?? null);
+		this.releaseImagePost(this.imagePostOwner);
+		this.consumeAbort?.abort();
+		const controller = new AbortController();
+		this.consumeAbort = controller;
+		this.latestRequest = controller;
+		const connection = this.connectionGeneration;
+		const isCurrent = () => this.consumeAbort === controller && this.connectionGeneration === connection;
+		this.setError(null);
 		this.setStatus("submitted");
 		try {
-			const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ input: { type: "dismiss-plugin-question", occurrence, ...(questionId ? { questionId } : {}) } }) });
+			const response = await this.fetch(`/api/chats/${encodeURIComponent(this.chatId)}/dismiss`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ input: { type: "dismiss-plugin-question", occurrence, ...(questionId ? { questionId } : {}) } }),
+				signal: controller.signal,
+			});
+			if (!isCurrent()) return;
+			if (response.status === 202 || response.status === 400) {
+				await response.text().catch(() => {});
+				if (!isCurrent()) return;
+				this.invalidateCanonicalReads();
+				const record = await this.readRecord({ allowInFlight: true, signal: controller.signal, isCurrent }).catch(() => undefined);
+				if (!isCurrent()) return;
+				if (!record) {
+					if (response.status === 202) { await this.reconcile(); return; }
+					throw new Error("The dismissal failed.");
+				}
+				const stillPending = pluginQuestionCallsOf(record.messages).some(
+					call => (call.status === "answerable" || call.status === "unreadable") && samePluginQuestionOccurrence(call.occurrence, occurrence),
+				);
+				if (record.turnInFlight === true && (response.status === 400 || !stillPending)) {
+					await this.resumeStream(false);
+					return;
+				}
+				if (response.status === 400 && stillPending) throw new Error("The dismissal failed.");
+				return;
+			}
 			if (!response.ok) throw new Error("The dismissal failed.");
 			await response.text();
+			if (!isCurrent()) return;
 			this.invalidateCanonicalReads();
 			await this.reconcile();
-		} catch (error) { this.setError((error as Error).message); }
-		finally { this.setStatus("ready"); }
+		} catch (error) {
+			if (!isCurrent() || controller.signal.aborted) return;
+			this.setError((error as Error).message);
+		} finally {
+			if (isCurrent()) this.setStatus("ready");
+		}
 	}
 
 	/** The 409 identity-retry fetch (the Wave B contract): the event was
@@ -624,21 +670,25 @@ export class SessionModel {
 	 *  retry waits out the running turn and re-POSTs the SAME body. Plugin
 	 *  question answers are excluded: a busy refusal needs explicit retry,
 	 *  never an automatic second grading attempt. */
-	async postInputEvent(input: ChatInput, signal?: AbortSignal, onPostPending?: (pending: boolean) => void): Promise<Response> {
+	async postInputEvent(
+		input: ChatInput,
+		signal?: AbortSignal,
+		onPostPending?: (pending: boolean) => void,
+		retry?: { signal?: AbortSignal; isCurrent?: () => boolean },
+	): Promise<Response> {
 		const body = JSON.stringify({ chatId: this.chatId, input });
-		const init: RequestInit = {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body,
-			signal,
-		};
-		const post = async () => {
+		const post = async (postSignal?: AbortSignal) => {
 			const blocked = this.kindAdmission?.readOnlyReason();
 			if (blocked != null) throw new SessionKindUnavailableError(blocked);
 			onPostPending?.(true);
 			try {
 				const refused = this.kindAdmission?.beginPost();
-				const response = await this.fetch("/api/chat", init);
+				const response = await this.fetch("/api/chat", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body,
+					signal: postSignal,
+				});
 				if (refused && response.status === 409) {
 					const reason = await sessionKindRefusal(response);
 					if (reason !== null) {
@@ -649,17 +699,26 @@ export class SessionModel {
 				return response;
 			} finally { onPostPending?.(false); }
 		};
-		let response = await post();
+		let response = await post(signal);
 		if (input.type === "plugin-question-answer" || input.type === "plugin-problem-submission") return response;
+		const retrySignal = retry?.signal ?? signal;
+		const cancelled = () => Boolean(signal?.aborted || retrySignal?.aborted || retry?.isCurrent?.() === false);
 		let waited = 0;
 		while (response.status === 409) {
 			await response.body?.cancel().catch(() => {});
-			if (signal?.aborted || waited >= this.waitMaxMs) return response;
-			await delay(this.pollMs, signal);
+			if (cancelled() || waited >= this.waitMaxMs) return response;
+			try {
+				await delay(this.pollMs, retrySignal);
+			} catch (err) {
+				if (cancelled()) return response;
+				throw err;
+			}
 			waited += this.pollMs;
-			if (signal?.aborted) return response;
-			if ((await turnInFlight(this)) !== false) continue;
-			response = await post(); // may 409 again → loop
+			if (cancelled()) return response;
+			const running = await turnInFlight(this, retrySignal);
+			if (cancelled()) return response;
+			if (running !== false) continue;
+			response = await post(retrySignal); // may 409 again → loop
 		}
 		return response;
 	}
@@ -892,6 +951,10 @@ export class SessionModel {
 		// Normal post-ack reattach keeps its preview until the atomic record swap.
 		this.retireImagePreview(this.imagePostOwner);
 		this.releaseImagePost(this.imagePostOwner);
+		this.reconciliationAbort?.abort();
+		this.reconciliationAbort = null;
+		this.reconciliationTask = null;
+		this.reconciliationOwner = null;
 		this.consumeAbort?.abort();
 		const controller = new AbortController();
 		this.consumeAbort = controller;
@@ -937,6 +1000,10 @@ export class SessionModel {
 				this.tail = this.tail.filter(m => !this.unconfirmedAnswers.has(m.id));
 				this.unconfirmedAnswers.clear();
 			});
+			if (this.reconciliationValue === "syncing" && !(this.reconciliationTask && this.reconciliationOwner === controller && this.reconciliationConnectionGeneration === this.connectionGeneration)) {
+				this.reconciliationValue = "failed";
+				this.readyRef = false;
+			}
 			this.setError(!allowRecovery && err instanceof StreamReadError ? STREAM_DROPPED : (err as Error).message);
 			this.setStatus("error");
 		}
@@ -948,7 +1015,7 @@ export class SessionModel {
 	 * POST + consume. Ready-gated: one turn per client at a time (the
 	 * server's 409 + identity retry covers the wake-race window).
 	 */
-	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void, onPreview?: () => void): Promise<boolean> {
+	async send(input: ChatInput, onAccepted?: () => void, questionKey?: string, onDeliverySettled?: () => void, onPreview?: () => void, options?: { opening?: boolean }): Promise<boolean> {
 		let deliverySettled = false;
 		const settleDelivery = () => { if (!deliverySettled) { deliverySettled = true; onDeliverySettled?.(); } };
 		const refused = () => { settleDelivery(); return false; };
@@ -981,6 +1048,7 @@ export class SessionModel {
 		const controller = new AbortController();
 		this.consumeAbort = controller;
 		this.latestRequest = controller;
+		const connection = this.connectionGeneration;
 		this.evaluationOwner = (input.type === "plugin-question-answer" && pluginPending?.requiresGrading) ||
 			(input.type === "plugin-problem-submission" && activeProblemOf(this.base)?.pluginProblem?.requiresProcessing) ? controller : null;
 		this.setError(null);
@@ -1056,7 +1124,15 @@ export class SessionModel {
 			// connection is Diet A's whole job.
 			let res: Response;
 			try {
-				res = await this.postInputEvent(input, undefined, imageBearing ? pending => this.imagePostPending(controller, pending) : undefined);
+				res = await this.postInputEvent(
+					input,
+					undefined,
+					imageBearing ? pending => this.imagePostPending(controller, pending) : undefined,
+					{
+						signal: controller.signal,
+						isCurrent: () => this.consumeAbort === controller && this.connectionGeneration === connection,
+					},
+				);
 			} finally {
 				// The response follows optional processing and save. A detached or
 				// superseded request must never clear its successor's label.
@@ -1118,7 +1194,8 @@ export class SessionModel {
 				err.refused?.(err.message);
 				return false;
 			}
-			const failedOpening = input.type === "text" && onAccepted !== undefined && !accepted;
+			const isOpening = options?.opening ?? (input.type === "text" && onAccepted !== undefined);
+			const failedOpening = isOpening && input.type === "text" && !accepted;
 			if (failedOpening) {
 				// The POST outlives stop(), including StrictMode's cleanup. Remove
 				// only its own failed optimistic bubble even if a newer request
@@ -1187,7 +1264,7 @@ export class SessionModel {
 			if (res.ok) { this.invalidateCanonicalReads(); onAccepted?.(); settleDelivery(); await res.text().catch(() => {}); return true; } // parked or delivered — the stream lands the card
 			if (res.status === 409) {
 				dropSteer();
-				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery, onPreview); // reuse the prepared payload
+				return await this.send({ type: "text", text: t, ...(images?.length ? { images: images.map(image => ({ ...image })) } : {}) }, onAccepted, undefined, settleDelivery, onPreview, { opening: false }); // reuse the prepared payload
 			}
 			dropSteer();
 			settleDelivery();
@@ -1213,13 +1290,17 @@ export class SessionModel {
 	 * durable record wins: the error surfaces, the record-changed sync
 	 * (or any later refetch) replaces the optimistic append with truth. */
 	async dismissQuestion(toolCallId: string, answer: QuestionAnswerData, questionKey?: string): Promise<void> {
-		if (!this.readyRef || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
+		if (this.reconciliationValue !== "ready" || (this.statusValue !== "ready" && this.statusValue !== "error") || pluginQuestionCallsOf(this.base).some(call => call.status === "answerable" || call.status === "unreadable")) return;
 		const subject = pendingQuestionOf(this.nativeHistory());
 		if (questionKey !== undefined && (subject?.key !== questionKey || subject.toolCallId !== toolCallId)) return;
 		const tool = pendingCallTool(this.nativeHistory(), toolCallId) ?? "quiz";
+		const optimisticId = localId();
+		const owner = this.consumeAbort;
+		const connection = this.connectionGeneration;
+		const isCurrent = () => this.consumeAbort === owner && this.connectionGeneration === connection;
 		this.invalidateCanonicalReads();
 		this.mutate(() => {
-			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: localId() }];
+			this.tail = [...this.tail, { ...newAnswerResult(toolCallId, tool, answer), id: optimisticId }];
 		});
 		try {
 			const res = await this.fetch(`/api/chats/${this.chatId}/dismiss`, {
@@ -1229,8 +1310,18 @@ export class SessionModel {
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 			this.invalidateCanonicalReads();
+			if (isCurrent() && this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
 		} catch (err) {
-			this.setError((err as Error).message);
+			this.mutate(() => {
+				this.tail = this.tail.filter(m => m.id !== optimisticId);
+			});
+			if (isCurrent()) {
+				this.setError((err as Error).message);
+				await this.readRecord({ isCurrent }).catch(() => {});
+			}
 		}
 	}
 
@@ -1239,7 +1330,10 @@ export class SessionModel {
 	 *  the SILENT route persists it (no turn, no wake). The composer
 	 *  returns; the conclude synthesis rides the user's next input. */
 	async dismissProblem(problemCallId: string, selected?: { problemId: string; occurrence: PluginQuestionOccurrence }): Promise<void> {
-		if (!this.readyRef) return;
+		if (this.reconciliationValue !== "ready" || (this.statusValue !== "ready" && this.statusValue !== "error")) return;
+		const owner = this.consumeAbort;
+		const connection = this.connectionGeneration;
+		const isCurrent = () => this.consumeAbort === owner && this.connectionGeneration === connection;
 		this.invalidateCanonicalReads();
 		const marker = selected ? newSelectedPracticeDismissedMarker(selected.problemId, selected.occurrence) : newProblemDismissedMarker(problemCallId);
 		const optimisticId = localId();
@@ -1254,16 +1348,32 @@ export class SessionModel {
 			});
 			if (!res.ok) throw new Error(`The dismissal failed (${res.status}).`);
 			this.invalidateCanonicalReads();
+			if (isCurrent() && this.statusValue === "error") {
+				this.setError(null);
+				this.setStatus("ready");
+			}
 		} catch (err) {
-			if (selected) this.mutate(() => { this.tail = this.tail.filter(message => message.id !== optimisticId); });
-			this.setError((err as Error).message);
+			this.mutate(() => {
+				this.tail = this.tail.filter(m => m.id !== optimisticId);
+			});
+			if (isCurrent()) {
+				this.setError((err as Error).message);
+				await this.readRecord({ isCurrent }).catch(() => {});
+			}
 		}
 	}
 
 	/** Local detach: cancel the consume, keep the partial tail. The page's
-	 *  settle watch adopts the record when the server turn finishes. */
-	stop(): void {
+	 *  settle watch adopts the record when the server turn finishes. Pass
+	 *  `{ reconcileOnSync: false }` on unmount cleanup (Connection Diet A) so
+	 *  teardown aborts in-flight reads without opening a new GET connection. */
+	stop(options?: { reconcileOnSync?: boolean }): void {
+		const wasSyncing = this.reconciliationValue === "syncing";
 		this.connectionGeneration++;
+		this.reconciliationAbort?.abort();
+		this.reconciliationAbort = null;
+		this.reconciliationTask = null;
+		this.reconciliationOwner = null;
 		this.retireImagePreview(this.imagePreview?.owner ?? null);
 		this.releaseImagePost(this.imagePostOwner);
 		this.invalidateCanonicalReads();
@@ -1274,6 +1384,7 @@ export class SessionModel {
 		this.streamingMessageId = null;
 		this.executions = new Map();
 		this.setStatus("ready");
+		if (wasSyncing && options?.reconcileOnSync !== false) void this.reconcile();
 	}
 
 	/** Submission snapshots outlive the dock, not the session mount. */

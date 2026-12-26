@@ -70,6 +70,7 @@ export function rmsToMeter(rms: number): number {
 }
 
 let questionTarget: ((text: string) => void | Promise<void>) | null = null;
+let primaryTargetEpoch = 0;
 let composerTarget: ((text: string) => void) | null = null;
 
 /** File references use the same default destination as dictation. */
@@ -90,10 +91,12 @@ export function usePluginQuestionDictationTarget(append: (text: string) => void 
 	useEffect(() => {
 		if (!claimed) return;
 		questionTarget = append;
+		primaryTargetEpoch++;
 		return () => {
 			if (questionTarget === append) {
 				if (recordingTarget === append) cancelGlobalDictation();
 				questionTarget = null;
+				primaryTargetEpoch++;
 			}
 		};
 	}, [append, claimed]);
@@ -102,7 +105,13 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 	useEffect(() => {
 		if (!claimed) return;
 		questionTarget = append;
-		return () => { if (questionTarget === append) questionTarget = null; };
+		primaryTargetEpoch++;
+		return () => {
+			if (questionTarget === append) {
+				questionTarget = null;
+				primaryTargetEpoch++;
+			}
+		};
 	}, [append, claimed]);
 }
 
@@ -165,13 +174,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const captureFailureRef = useRef<{ error: Error } | undefined>(undefined);
 	const genRef = useRef(0);
 	const waitersRef = useRef<Array<{ resolve: () => void; reject: (error: unknown) => void }>>([]);
-	const appendFailureRef = useRef<{ error: unknown } | null>(null);
+	const appendFailureRef = useRef<{ error: unknown; targetEpoch: number } | null>(null);
 	const appendPendingRef = useRef(false);
 	const selectedRef = useRef(selectedEngine);
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
 	useEffect(() => { if (selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine]);
-	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
+	useEffect(() => { if (phaseRef.current === "idle") { appendFailureRef.current = null; setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
@@ -201,7 +210,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const complete = (failed?: { error: unknown }) => {
 			if (endGen !== genRef.current) return;
 			appendPendingRef.current = false;
-			appendFailureRef.current = deliveryFailure && failed ? failed : null;
+			appendFailureRef.current = deliveryFailure && failed ? { error: failed.error, targetEpoch: primaryTargetEpoch } : null;
 			if (failed) {
 				if (failed.error instanceof DictationSetupError) setSetupRow("dictation");
 				setError(failed.error instanceof Error ? failed.error.message : "Dictation failed");
@@ -315,15 +324,20 @@ export function useDictation({ append, destination = "primary", disabled = false
 		}
 	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
 
-	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
+	const cancel = useCallback(() => {
+		if (phaseRef.current !== "idle") cleanup();
+		else appendFailureRef.current = null;
+	}, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
 		if (phaseRef.current === "idle") {
-			if (appendFailureRef.current) reject(appendFailureRef.current.error); else resolve();
+			const failure = appendFailureRef.current;
+			appendFailureRef.current = null;
+			if (failure && (!primary || failure.targetEpoch === primaryTargetEpoch)) reject(failure.error); else resolve();
 			return;
 		}
 		waitersRef.current.push({ resolve, reject });
 		if (phaseRef.current === "recording" || phaseRef.current === "connecting") stop();
-	}), [stop]);
+	}), [primary, stop]);
 	const finishFor = useCallback((id: string) => destinationRef.current?.id === id ? finishCurrent() : Promise.resolve(), [finishCurrent]);
 	const finish = useCallback(() => finishFor("main"), [finishFor]);
 	useEffect(() => {
@@ -349,7 +363,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		return publishRecording({ kind, stopping: phase === "stopping", stop, controls });
 	}, [phase, kind, stop, controls]);
 	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
-	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, controlRef };
+	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { appendFailureRef.current = null; setError(null); setSetupRow(null); }, controlRef };
 }
 
 /** The meter is the only live recording feedback. */

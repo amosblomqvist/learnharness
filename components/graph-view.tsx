@@ -218,6 +218,41 @@ export function seedMissingNodePositions(
 	return positions;
 }
 
+export interface GraphPipelineRun {
+	id: string;
+	chatId: string;
+	title: string;
+	phase: string;
+	startedAt: number;
+}
+
+export interface GraphStatusState {
+	rowIds: ReadonlySet<string>;
+	lastRevision: number | null;
+}
+
+/** Pure fold for /api/graph/status payloads: reject out-of-order regressive
+ *  graphRevision snapshots and signal a graph refresh when a run leaves the
+ *  registry or the revision advances. */
+export function nextGraphStatusState(
+	prev: GraphStatusState,
+	payload: { runs: readonly GraphPipelineRun[]; graphRevision?: number },
+): { next: GraphStatusState; shouldRefresh: boolean; stale: boolean } {
+	const revision = typeof payload.graphRevision === "number" ? payload.graphRevision : null;
+	if (revision !== null && prev.lastRevision !== null && revision < prev.lastRevision) {
+		return { next: prev, shouldRefresh: false, stale: true };
+	}
+	const ids = new Set(payload.runs.map((r) => r.id));
+	const disappeared = [...prev.rowIds].some((id) => !ids.has(id));
+	const advanced = revision !== null && prev.lastRevision !== null && revision > prev.lastRevision;
+	const lastRevision = revision !== null ? revision : prev.lastRevision;
+	return {
+		next: { rowIds: ids, lastRevision },
+		shouldRefresh: disappeared || advanced,
+		stale: false,
+	};
+}
+
 // ---- Color helpers (canvas wants hex, not oklch) ---------------------------
 
 /** Resolve a CSS variable (oklch in this app) to #rrggbb via the canvas. */
@@ -1151,18 +1186,36 @@ export function GraphView({
 	// chunk jobs), NOT chatId: chatId-scoping re-batched per-chunk jobs
 	// into one end-of-import reveal (the exact bug this rule exists to
 	// prevent — a chunk's row leaving IS its merge landing).
-	const [pipelineRuns, setPipelineRuns] = useState<{ id: string; chatId: string; title: string; phase: string; startedAt: number }[]>([]);
-	const rowIdsRef = useRef<Set<string>>(new Set());
+	const [pipelineRuns, setPipelineRuns] = useState<GraphPipelineRun[]>([]);
+	const statusStateRef = useRef<GraphStatusState>({ rowIds: new Set(), lastRevision: null });
+	const statusRequestSeqRef = useRef(0);
+	const statusAbortRef = useRef<AbortController | null>(null);
 	const readPipelineStatus = useCallback(() => {
-		fetch("/api/graph/status")
-			.then((res) => res.json() as Promise<{ runs: typeof pipelineRuns }>)
-			.then(({ runs }) => {
-				setPipelineRuns(runs);
-				const ids = new Set(runs.map((r) => r.id));
-				if ([...rowIdsRef.current].some((id) => !ids.has(id))) setRefreshTick((t) => t + 1);
-				rowIdsRef.current = ids;
+		const seq = ++statusRequestSeqRef.current;
+		statusAbortRef.current?.abort();
+		const controller = new AbortController();
+		statusAbortRef.current = controller;
+		fetch("/api/graph/status", { signal: controller.signal })
+			.then((res) => {
+				if (!res.ok) throw new Error(String(res.status));
+				return res.json() as Promise<{ runs?: GraphPipelineRun[]; graphRevision?: number }>;
 			})
-			.catch(() => {}); // status is cosmetic — never surface read errors
+			.then((payload) => {
+				if (seq !== statusRequestSeqRef.current || controller.signal.aborted) return;
+				const runs = Array.isArray(payload.runs) ? payload.runs : [];
+				const { next, shouldRefresh, stale } = nextGraphStatusState(statusStateRef.current, {
+					runs,
+					graphRevision: payload.graphRevision,
+				});
+				if (stale) return;
+				statusStateRef.current = next;
+				setPipelineRuns(runs);
+				if (shouldRefresh) setRefreshTick((t) => t + 1);
+			})
+			.catch(() => {}) // status is cosmetic — never surface read errors
+			.finally(() => {
+				if (statusAbortRef.current === controller) statusAbortRef.current = null;
+			});
 	}, []);
 	// PUSH (S7, 2026-10-02): the standing 2s poll is RETIRED — the
 	// extraction registry announces every phase transition and every
@@ -1183,7 +1236,13 @@ export function GraphView({
 	useEffect(() => {
 		readPipelineStatus();
 		return () => {
-			if (statusDebounceRef.current) clearTimeout(statusDebounceRef.current);
+			statusRequestSeqRef.current++;
+			statusAbortRef.current?.abort();
+			statusAbortRef.current = null;
+			if (statusDebounceRef.current) {
+				clearTimeout(statusDebounceRef.current);
+				statusDebounceRef.current = undefined;
+			}
 		};
 	}, [readPipelineStatus]);
 
@@ -1195,14 +1254,34 @@ export function GraphView({
 	// without a manual reload. Best-effort: a fetch failure never blocks
 	// the view — the pill just stays on its last numbers.
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
+	const costsRequestSeqRef = useRef(0);
+	const costsAbortRef = useRef<AbortController | null>(null);
 	const refreshCosts = useCallback(() => {
-		fetch("/api/graph/costs")
-			.then((res) => res.json() as Promise<GraphCostSummary>)
-			.then(setCosts)
-			.catch(() => {});
+		const seq = ++costsRequestSeqRef.current;
+		costsAbortRef.current?.abort();
+		const controller = new AbortController();
+		costsAbortRef.current = controller;
+		fetch("/api/graph/costs", { signal: controller.signal })
+			.then((res) => {
+				if (!res.ok) throw new Error(String(res.status));
+				return res.json() as Promise<GraphCostSummary>;
+			})
+			.then((data) => {
+				if (seq !== costsRequestSeqRef.current || controller.signal.aborted) return;
+				setCosts(data);
+			})
+			.catch(() => {})
+			.finally(() => {
+				if (costsAbortRef.current === controller) costsAbortRef.current = null;
+			});
 	}, []);
 	useEffect(() => {
 		refreshCosts();
+		return () => {
+			costsRequestSeqRef.current++;
+			costsAbortRef.current?.abort();
+			costsAbortRef.current = null;
+		};
 	}, [refreshCosts]);
 	// The same disappearance rule as the snapshot refresh (owner
 	// 2026-09-28): usage persists per JOB (per-chunk jobs), so costs refresh
@@ -1222,7 +1301,12 @@ export function GraphView({
 	   costs on every announcement: deletions are rare, a redundant fetch
 	   is free. */
 	useEffect(() => {
-		const onRevision = () => {
+		const onRevision = (event: Event) => {
+			const detail = (event as CustomEvent<{ graphRevision?: number; revision?: number }>).detail;
+			const rev = detail?.graphRevision ?? detail?.revision;
+			if (typeof rev === "number" && (statusStateRef.current.lastRevision === null || rev > statusStateRef.current.lastRevision)) {
+				statusStateRef.current = { ...statusStateRef.current, lastRevision: rev };
+			}
 			setRefreshTick((t) => t + 1);
 			refreshCosts();
 		};

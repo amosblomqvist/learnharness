@@ -74,7 +74,7 @@ export function useChatSession({ chatId, initialMessages, initialError, initiall
 	useEffect(() => {
 		if (initiallyInFlight) void model.resumeStream(false);
 		return () => {
-			model.stop();
+			model.stop({ reconcileOnSync: false });
 		};
 	}, [initiallyInFlight, model]);
 
