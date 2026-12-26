@@ -24,6 +24,7 @@ import { antigravityRuntimeAllowed } from "./catalog.ts";
 import { AntigravityError } from "./constants.ts";
 import { assertAntigravityRuntime } from "./installation.ts";
 import { ACP_MCP_SERVER_NAME, createDirectMcpServer, type DirectMcpServer } from "./mcp-server.ts";
+import { compressAntigravityMcpTools } from "./tool-compression.ts";
 import { selectAntigravityModel } from "./model-selection.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "./prompt-budget.ts";
 import { createAcpScratchDirectory } from "./scratch-directory.ts";
@@ -910,12 +911,17 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			if (opts.resumeOwner !== undefined && (!chatId || !opts.resumeOwner)) throw new Error("Antigravity durable resume requires a scoped host owner");
 			const resumeOwner = opts.resumeOwner ?? chatId;
 			await applyPreparation();
-			const tools = state.tools;
+			const compressedTools = compressAntigravityMcpTools(state.tools);
+			const tools = compressedTools.tools;
 			const externalNames = (opts.externalInputToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name));
 			const annotatedNames = (opts.annotatedQuestionToolNames ?? []).filter(name => tools.some(tool => tool.name === name) && !(QUESTION_TOOLS as readonly string[]).includes(name) && !externalNames.includes(name));
 			const toolSignature = JSON.stringify(tools.map(t => ({ name: t.name, description: t.description, parameters: t.parameters, outputSchema: t.outputSchema })));
 			const guideFiles = opts.requireVisibleReply && tools.some(tool => tool.name === "read" || tool.name === "pdf");
-			const systemPrompt = guideFiles ? [state.systemPrompt, FILE_TOOL_GUIDANCE].filter(Boolean).join("\n\n") : state.systemPrompt;
+			const systemPrompt = [
+				state.systemPrompt,
+				guideFiles ? FILE_TOOL_GUIDANCE : "",
+				compressedTools.systemPromptAddendum ?? "",
+			].filter(Boolean).join("\n\n");
 			const tempDir = resumeScratchCwd(resumeOwner ?? randomUUID());
 			// A runtime chat ID can change while the durable owner's cwd stays
 			// the same. Claim before opening ACP, across fallback and retirement.
