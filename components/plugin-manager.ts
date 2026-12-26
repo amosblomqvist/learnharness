@@ -1009,10 +1009,11 @@ export class PluginFrontendManager {
 		if (action.icon !== undefined && typeof action.icon !== "string") throw new Error("Plugin selection action icon must be SVG markup");
 		if (action.visible !== undefined && typeof action.visible !== "function") throw new Error("Plugin selection action visible must be a predicate");
 		if (action.disabledLabel !== undefined && typeof action.disabledLabel !== "function") throw new Error("Plugin selection action disabledLabel must be a predicate");
+		if (action.otherPluginSessions !== undefined && typeof action.otherPluginSessions !== "boolean") throw new Error("Plugin selection action otherPluginSessions must be true or false");
 		if (typeof action.run !== "function") throw new Error("Plugin selection action run must be a function");
 		if (life.selectionActions.has(action.id)) throw new Error(`Duplicate plugin selection action: ${action.id}`);
 		const controller = new AbortController();
-		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon,
+		const owned = Object.freeze({ id: action.id, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, otherPluginSessions: action.otherPluginSessions ?? false,
 			visible: action.visible?.bind(action), disabledLabel: action.disabledLabel?.bind(action), run: action.run.bind(action) });
 		const registration: SelectionActionRegistration = Object.freeze({ key: `plugin/${life.id}/${owned.id}/${++this.selectionSerial}`, action: owned,
 			signal: AbortSignal.any([life.controller.signal, controller.signal]) });

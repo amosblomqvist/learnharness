@@ -1317,8 +1317,8 @@ export function Chat({
 	// Advancing the lesson does not close or disable an old conversation.
 	const sideActions = useMemo(() => createSideQuestionActions({ open: openSideThread }), [openSideThread]);
 	const selectionActions = useMemo(() => selectionActionsFor([citeAction, ...sideActions], pluginSnapshot.plugins, pluginManager, {
-		sessionId: chatId, sessionKindId: kind, surfaceTarget,
-	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, surfaceTarget]);
+		sessionId: chatId, sessionKindId: kind, shape, surfaceTarget,
+	}), [citeAction, sideActions, pluginSnapshot.plugins, pluginManager, chatId, kind, shape, surfaceTarget]);
 	const router = useRouter();
 	const transcriptElementRef = useRef<HTMLElement | null>(null);
 	transcriptElementRef.current = transcriptElement;

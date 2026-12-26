@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ChatKind, PluginSelection, PluginSurfaceTarget } from "@/src/core";
+import { parsePluginKindId, type ChatKind, type PluginSelection, type PluginSessionShape, type PluginSurfaceTarget } from "@/src/core";
 import type { FrontendPlugin, PluginFrontendManager, SelectionActionAvailability } from "./plugin-manager";
 import { findCurrentSurfaceBoundary, findSurfaceBoundary } from "./plugin-surface-targets";
 import { selectionToMarkdown } from "./selection-markdown";
@@ -53,14 +53,17 @@ function pageSelection(capture: CapturedSelection, page: SelectionPage): PluginS
 /** Native entries first, then enabled active plugins in host/registration order.
  * Registration identity (including a replacement of the same ID) is preserved
  * all the way through the toolbar click to the manager's admission check. */
-export function selectionActionsFor(core: readonly SelectionAction[], plugins: readonly FrontendPlugin[], manager: PluginFrontendManager | null, { sessionId, sessionKindId = "teach", surfaceTarget }: Omit<SelectionPage, "kind"> & { sessionKindId?: ChatKind }): SelectionAction[] {
-	// Plugin actions are native-session only. A matching lifecycle shape does
-	// not make a plugin kind eligible; the existing Cite and Ask still work.
-	if (!manager || (sessionKindId !== "teach" && sessionKindId !== "practice")) return [...core];
-	const page: SelectionPage = { sessionId, kind: sessionKindId === "practice" ? "practice" : "teaching", surfaceTarget };
+export function selectionActionsFor(core: readonly SelectionAction[], plugins: readonly FrontendPlugin[], manager: PluginFrontendManager | null, { sessionId, sessionKindId = "teach", shape, surfaceTarget }: Omit<SelectionPage, "kind"> & { sessionKindId?: ChatKind; shape: PluginSessionShape }): SelectionAction[] {
+	// Free sessions have no plugin selection actions; Cite and Ask still work.
+	if (!manager || shape === "free") return [...core];
+	const kindOwner = parsePluginKindId(sessionKindId)?.pluginId;
+	const page: SelectionPage = { sessionId, kind: shape, surfaceTarget };
 	return [...core, ...plugins.flatMap(plugin => {
 		if (!plugin.info.enabled || plugin.phase !== "active") return [];
-		return plugin.selectionActions.map(registration => {
+		// In another plugin's session kind an action appears only if it opted in.
+		const offered = kindOwner === undefined || kindOwner === plugin.info.id ? plugin.selectionActions
+			: plugin.selectionActions.filter(({ action }) => action.otherPluginSessions === true);
+		return offered.map(registration => {
 			const { action, key } = registration;
 			return {
 				key, name: action.name, ariaLabel: action.ariaLabel, icon: action.icon, pluginIcon: plugin.info.manifest?.icon,

@@ -497,7 +497,16 @@ const unregister = ctx.registerSelectionAction({
 });
 ```
 
-The toolbar is for persisted tutor text in native teaching and practice transcripts,
+A plugin's selection actions appear in native Teach and Practice and in that plugin's own
+teaching and practice session kinds. To also offer one in other plugins' teaching and
+practice session kinds, set `otherPluginSessions: true` on the action (optional, default
+`false`; anything but a boolean fails registration). Free sessions never show them.
+`selection.kind` is the session's shape, so a plugin's practice session gives `"practice"`.
+
+The field alone does not require a higher `minAppVersion`: 0.9.3 ignores it and has no
+plugin session kinds.
+
+The toolbar is for persisted tutor text in teaching and practice transcripts,
 not learner inputs, arbitrary page text, side replies, other views or in-progress
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
@@ -1612,9 +1621,9 @@ not affected by the type change and keep running. Their own panel or window coul
 behave wrongly in a free session if it only expects teaching or practice. This is the one
 exception to API v1 only gaining capabilities, approved by the project owner.
 
-Selection actions are unaffected. The host offers plugin selection actions only in the
-native `teach` and `practice` session kinds, so they are missing from every plugin session
-kind, not just free ones. `PluginSelection.kind` is still `"teaching"` or `"practice"`.
+[Selection actions](#selection-actions) are unaffected. The host never offers plugin
+selection actions in a free session, not even the plugin's own, so `PluginSelection.kind`
+is still `"teaching"` or `"practice"`.
 
 **`minAppVersion`:** declaring `freeSessions` alone does not require raising it, because
 0.9.3 ignores the field and has no free sessions. A plugin that registers a free session
