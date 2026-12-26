@@ -328,10 +328,10 @@ test("Keys custom and ordinary row drafts survive editor-first Escape even with 
 		assert.equal((byTest("custom-baseurl-input") as HTMLInputElement).value, "http://fixture.invalid/v1");
 		assert.equal((byTest("custom-models-input") as HTMLInputElement).value, "");
 		await key(controller(), byTest("custom-baseurl-input"), "Escape");
-		await click('[data-testid="key-deepgram_api_key-row"]');
+		await click('[data-testid="key-deepgram_api_key-action"]');
 		await type("key-deepgram_api_key-input", "ordinary-row-draft");
 		await click('[data-testid="key-deepgram_api_key-cancel"]');
-		await click('[data-testid="key-deepgram_api_key-row"]');
+		await click('[data-testid="key-deepgram_api_key-action"]');
 		assert.equal((byTest("key-deepgram_api_key-input") as HTMLInputElement).value, "ordinary-row-draft", "ordinary row Cancel still folds without clearing its existing local state");
 		assert.equal(mock.writes.length, 0);
 	} finally { mock.restore(); }
@@ -367,7 +367,7 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 	const draft = () => (byTest(`${row}-input`) as HTMLInputElement).value;
 	try {
 		await render(<KeysSettings />);
-		await clickRow("row");
+		await clickRow("action");
 		await type(`${row}-input`, "synthetic-draft");
 		const before = reads;
 		await clickRow("save");
@@ -390,7 +390,7 @@ test("ordinary credential mutations keep drafts and signal only acknowledged sav
 		await clickRow("save");
 		assert.equal(document.querySelector(`[data-testid="${row}-editor"]`), null);
 		assert.equal(signals, 1);
-		await clickRow("row");
+		await clickRow("action");
 		await clickRow("delete");
 		assert.equal(document.querySelector(`[data-testid="${row}-delete"]`), null);
 		assert.equal(document.querySelector(`[data-testid="${row}-error"]`), null);
