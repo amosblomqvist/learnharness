@@ -25,6 +25,8 @@ export interface SourceEntry {
 	kind: "chat" | "notes" | "missing";
 	/** Read projection only; session records remain the source of truth. */
 	chatKind?: ChatKind;
+	/** Host projection of a valid no-record plugin binding. */
+	hasRecord?: false;
 	label: string | null;
 	createdAt: string | null;
 	filePath?: string;
@@ -36,7 +38,7 @@ export interface SourceDirectory {
 /** Chains browsing and practice picking share this presentation inventory.
  * Keep the full organization: hidden sessions still own their placements. */
 export function chainSourceDirectory(directory: SourceDirectory): SourceDirectory {
-	return { ...directory, sources: directory.sources.filter((s) => s.chatKind !== "practice") };
+	return { ...directory, sources: directory.sources.filter(s => s.chatKind !== "practice" && s.hasRecord !== false) };
 }
 export type OrganizationAction =
 	| { action: "create-folder"; name: string; parentId: string | null }

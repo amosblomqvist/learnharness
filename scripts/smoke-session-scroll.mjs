@@ -16,6 +16,7 @@ import { checkNarrowComposer } from "./lib/narrow-composer-smoke.mjs";
 const loopback = "127.0.0.1";
 const model = "scroll-fixture";
 const firstToken = "Scripted continuation from the scroll fixture.";
+const thoughtToken = "Consider how the example fits.";
 const columnSelector = "[data-session-find-root]";
 const spacerSelector = '[data-testid="dock-spacer"]';
 const composerButton = label => `[data-testid="composer"] button[aria-label="${label}"]`;
@@ -29,7 +30,7 @@ const quiz = assistant("quiz", [{ type: "toolCall", id: "q1", name: "quiz", argu
 	question: "Which part of the example makes sense?", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes is correct.",
 } }], "toolUse");
 
-function loopbackProvider(waitForFinish) {
+function loopbackProvider(waitForStart, waitForFinish, withReasoning) {
 	return createServer(async (req, res) => {
 		if (req.method === "GET" && req.url === "/v1/models") {
 			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: [{ id: model }] }));
@@ -42,12 +43,16 @@ function loopbackProvider(waitForFinish) {
 			const chunks = [];
 			for await (const chunk of req) chunks.push(chunk);
 			assert.equal(JSON.parse(Buffer.concat(chunks).toString()).model, model);
+			const finish = waitForFinish();
+			await waitForStart();
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const event = (delta, finish_reason = null) => `data: ${JSON.stringify({ id: "chatcmpl-scroll", object: "chat.completion.chunk", created: 1, model,
 				choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
-			const finish = waitForFinish();
 			res.write(event({ role: "assistant" }));
-			await delay(900); // Leave time to distinguish the submit from streamed growth.
+			if (withReasoning()) {
+				res.write(event({ reasoning_content: thoughtToken }));
+				await finish; // Open the live row before any prose or settlement.
+			} else await delay(900); // Leave time to distinguish the submit from streamed growth.
 			res.write(event({ content: firstToken }));
 			await finish; // Keep stream settlement separate from submit and first paint.
 			res.end(event({}, "stop") + "data: [DONE]\n\n");
@@ -167,6 +172,18 @@ async function waitForNaturalHeight(page, fitsViewport = false) {
 	}
 }
 
+async function assertAppFonts(page, child) {
+	const fonts = await page.evaluate(async () => {
+		const root = getComputedStyle(document.documentElement);
+		return Promise.all(["--font-jetbrains", "--font-sans3"].map(async property => {
+			const [family] = root.getPropertyValue(property).trim().split(",");
+			return family && (await document.fonts.load(`16px ${family}`)).some(face => face.status === "loaded") ? family : null;
+		}));
+	});
+	assert.ok(fonts.every(Boolean), `expected both real app fonts: ${JSON.stringify(fonts)}`);
+	child.diagnostic(`Loaded app fonts: ${fonts.join(", ")}`);
+}
+
 test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t => {
 	assert.notEqual(process.platform, "win32", "This smoke uses owned POSIX process groups");
 	const ports = smokePortRange();
@@ -179,8 +196,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 	await writeFile(auth, "{}");
 	const childEnv = { PATH: process.env.PATH, HOME: home, TMPDIR: path.join(home, "tmp"), npm_config_cache: path.join(home, "npm"),
 		LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	let replyDone;
-	const provider = loopbackProvider(() => replyDone.promise);
+	let replyStart, replyDone;
+	let withReasoning = false;
+	const provider = loopbackProvider(() => replyStart?.promise, () => replyDone.promise, () => withReasoning);
 	let browser, server, serverOutput = "";
 	try {
 		const reservation = createServer();
@@ -270,6 +288,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 			const short = scenario === "short" || scenario === "stop";
 			await t.test(description, async child => {
 				const id = `chat_scroll_${scenario}`;
+				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
 				// With the tall draft this still overflows the viewport even when
@@ -326,6 +345,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const before = await startTrace(page);
 					assert.ok(before.top > (short ? 0 : 200) && before.total - before.viewport - before.top <= 2, JSON.stringify(before));
 					await page.keyboard.press("Enter");
+					if (replyStart) {
+						const thinking = `${columnSelector} [data-testid="braille-spinner"][aria-label="Thinking"]`;
+						await page.waitForSelector(thinking, { visible: true });
+						const geometry = await page.$eval(thinking, (spinner, selector) => {
+							const column = spinner.closest(selector);
+							const learner = [...column.querySelectorAll('[data-testid="user-message"]')].at(-1);
+							const style = getComputedStyle(column);
+							return { gap: spinner.parentElement.getBoundingClientRect().top - learner.getBoundingClientRect().bottom,
+								line: parseFloat(style.getPropertyValue("--lh-prose-size")) * parseFloat(style.getPropertyValue("--lh-prose-leading")) };
+						}, columnSelector);
+						assert.ok(Math.abs(geometry.gap - geometry.line) < 1, `optimistic Thinking gap must be one reading line: ${JSON.stringify(geometry)}`);
+						child.diagnostic(`Optimistic Thinking: ${geometry.gap}px gap, ${geometry.line}px reading line`);
+						replyStart.resolve();
+					}
 					await page.waitForFunction((selector, token) => document.querySelector(selector).textContent.includes(token), {}, columnSelector, firstToken);
 					const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					const lowest = trace.reduce((a, b) => a.top <= b.top ? a : b);
@@ -361,11 +394,133 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					if (error.name !== "AssertionError") child.diagnostic(`${navigations.slice(-3).join(" → ")}\n${browserErrors.slice(-3).join("\n")}\n${serverOutput.slice(-6000)}`);
 					throw error;
 				} finally {
+					replyStart?.resolve();
 					replyDone.resolve();
 					await page.close();
 				}
 			});
 		}
+		await t.test("an open Thinking row keeps focus through a saved reply and stays open", async child => {
+			const id = "chat_thinking_settle";
+			const at = new Date().toISOString();
+			const messages = [user("before", "Try an example."), reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Thinking settlement", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 }; // This can be the first chat route to compile.
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
+				]);
+				assert.equal(response?.status(), 200);
+				await assertAppFonts(page, child);
+				await page.focus(inputSelector("composer"));
+				await page.keyboard.type("Explain the example.");
+				await page.keyboard.press("Enter");
+				await page.waitForSelector(`${trigger} [aria-label="Thinking"]`, { visible: true });
+				await page.waitForSelector(composerButton("Stop"), { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				assert.ok(original);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				replyDone.resolve();
+				// The turn-start window also reads this endpoint before persistence.
+				// Sample it ourselves only after the browser has settled the stream.
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, record] = await request(base, `/api/chats/${id}`);
+				assert.equal(record.turnInFlight, false);
+				const savedStep = record.messages.find(step => step.role === "assistant" && step.content.some(part => part.thinking === thoughtToken));
+				assert.ok(savedStep?.id, "the server persisted the streamed thought");
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				await delay(1200); // Past the former one-second auto-close.
+				assert.deepEqual(await page.evaluate((node, selector) => ({
+					same: node === document.querySelector(selector), open: node.getAttribute("aria-expanded"), focused: node === document.activeElement,
+				}), original, trigger), { same: true, open: "true", focused: true });
+				await page.keyboard.press("Space");
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				await page.close();
+			}
+		});
+		await t.test("a page opened mid-turn keeps Thinking mounted after loading saved grep output", async child => {
+			const id = "chat_seed_during_turn";
+			const endpoint = `/api/chats/${id}`;
+			const at = new Date().toISOString();
+			// Grep can cut an emoji at its 500-unit per-line limit. Flight
+			// uses raw UTF-8 for the combined result; the saved JSON does not.
+			const grep = Array.from({ length: 3 }, (_, i) => `lesson.txt:${i + 1}:${"x".repeat(499)}\ud83d… [truncated]`).join("\n");
+			const history = [user("before", "Try an example."), assistant("grep", [{ type: "toolCall", id: "grep-call", name: "grep", arguments: { pattern: "x" } }], "toolUse"),
+				{ id: "grep-result", role: "toolResult", toolCallId: "grep-call", toolName: "grep", content: [{ type: "text", text: grep }], details: grep, isError: false, timestamp: 3 }, reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Mid-turn seed", createdAt: at, updatedAt: at, messages: history }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const disclosure = '[data-slot="collapsible-trigger"]';
+			const trigger = `${columnSelector} ${disclosure}:has([aria-label="Thinking"])`;
+			let checkpoint = "starting the turn";
+			let failed = false;
+			const onExit = (code, signal) => child.diagnostic(`Chrome exited: ${JSON.stringify({ code, signal, checkpoint })}`);
+			const chrome = browser.process();
+			chrome?.once("exit", onExit);
+			try {
+				await request(base, "/api/chat", "POST", { chatId: id, input: { type: "text", text: "Explain the example." } });
+				const [, running] = await request(base, endpoint);
+				assert.equal(running.turnInFlight, true, "the turn is running before page load");
+				assert.deepEqual(running.messages.slice(0, history.length), history);
+				checkpoint = "opening and attaching to the page";
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response, attach] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { timeout: 45_000, waitUntil: "domcontentloaded" }),
+					page.waitForRequest(`${base}${endpoint}/stream`, { timeout: 45_000 }),
+				]);
+				assert.equal(response?.status(), 200);
+				assert.equal(attach.method(), "GET");
+				checkpoint = "loading fonts and opening the live Thinking row";
+				await assertAppFonts(page, child);
+				await page.waitForSelector(trigger, { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				checkpoint = "settling the open Thinking row";
+				replyDone.resolve();
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, settled] = await request(base, endpoint);
+				assert.equal(settled.turnInFlight, false);
+				assert.deepEqual(settled.messages.slice(0, -1), running.messages, "the write-ahead and saved prefix are unchanged");
+				const savedStep = settled.messages.at(-1);
+				assert.ok(savedStep?.role === "assistant" && savedStep.content.some(part => part.thinking === thoughtToken));
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				// The live spinner is gone at settlement. Find the disclosure in
+				// the saved reply's group, not by its former streaming label.
+				assert.deepEqual(await page.evaluate((node, id, selector) => {
+					const saved = document.getElementById(`message-${id}`)?.closest(".lh-transcript-assistant")?.querySelector(selector);
+					return { same: node === saved, open: saved?.getAttribute("aria-expanded"), focused: saved === document.activeElement };
+				}, original, savedStep.id, disclosure), { same: true, open: "true", focused: true }, "settlement keeps the original open, focused Thinking mount");
+			} catch (error) {
+				failed = true;
+				if (error.name !== "AssertionError") child.diagnostic(`${checkpoint}; Chrome child ${chrome?.pid}; connected=${browser.connected}\n${serverOutput.slice(-5000)}`);
+				throw error;
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				try { await page.close(); } catch (error) {
+					if (!failed) throw error;
+					child.diagnostic(`Closing the failed page: ${error.message}`);
+				} finally { chrome?.off("exit", onExit); }
+			}
+		});
 		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
@@ -711,6 +866,86 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(copy);
 			} finally { await page.close(); }
 		});
+		await t.test("a compacted chat keeps separate React keys for its cut and demo", async child => {
+			const id = "chat_compacted_demo";
+			const at = new Date().toISOString();
+			const demo = { id: "steer_cut_demo", role: "custom", customType: "subagent-steer", display: true, timestamp: 2,
+				content: "The demo is ready.", details: { jobId: "cut_demo", kind: "demo", toolCallId: "demo", result: {
+					title: "Compacted demo", html: "<!doctype html><p>Demo fixture</p>", tested: true,
+				} } };
+			const cut = { id: "summary", role: "custom", customType: "compaction", display: true, timestamp: 4, content: "Summary.",
+				details: { firstKeptMessageId: demo.id, tokensBefore: 150_001, at } };
+			const messages = [user("before", "Try an example."), demo, reply("settled", 1), cut];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Compacted demo", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const warnings = [];
+			page.on("console", message => {
+				if (/same key|duplicate key/i.test(message.text())) warnings.push(message.text());
+			});
+			try {
+				await page.setViewport({ width: 1360, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await assertAppFonts(page, child);
+				const opener = '[data-testid="demo-preview"][aria-label="Open Compacted demo in right panel"]:not([disabled])';
+				const divider = '[data-testid="compaction-cut-divider"]';
+				await page.waitForSelector(opener, { visible: true });
+				await page.waitForSelector(divider, { visible: true });
+				assert.ok(await page.evaluate((divider, opener) => document.querySelector(divider).compareDocumentPosition(document.querySelector(opener)) & Node.DOCUMENT_POSITION_FOLLOWING, divider, opener));
+				await page.click(opener);
+				await page.waitForSelector('[data-right-panel] [data-testid="demo-iframe"][title="Compacted demo"]', { visible: true });
+				assert.equal((await page.$$(divider)).length, 1);
+				assert.deepEqual(warnings, [], "neither hydration nor opening the demo emits a duplicate key warning");
+			} finally {
+				await page.close();
+			}
+		});
+		await t.test("Thinking after a failed Research brief uses the full card gap", async child => {
+			const at = new Date().toISOString();
+			const fixtures = [["Research failed: Sign-in required.", "research-brief-card", 1],
+				["A brief from the research agent.", "research-complete-badge", 0.5]];
+			for (const [brief, card] of fixtures) {
+				const id = `chat_${card.replaceAll("-", "_")}`;
+				const marker = { id: "steer_research", role: "custom", customType: "subagent-steer", display: true,
+					content: brief, timestamp: 2, details: { jobId: "research", kind: "research", toolCallId: "research", result: { brief, sources: [] } } };
+				const reply = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }, { type: "text", text: "Here is the best available explanation." }]);
+				const messages = [user("before", "Try to find a reference."), marker, reply];
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Research spacing", createdAt: at, updatedAt: at, messages }));
+			}
+			const page = await browser.newPage();
+			try {
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				for (const [proseFontSize, width] of [[16, 1360], [24, 640]]) {
+					await request(base, "/api/settings/appearance", "PUT", { proseFontSize });
+					await page.setViewport({ width, height: 900 });
+					for (const [, card, lines] of fixtures) {
+						const id = `chat_${card.replaceAll("-", "_")}`;
+						assert.equal((await page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }))?.status(), 200);
+						await page.waitForSelector(`${columnSelector} [data-slot="collapsible-trigger"]`, { timeout: 5000 });
+						// The SSR trigger can appear before AppearanceProvider applies the reading size.
+						await page.waitForFunction(font => getComputedStyle(document.documentElement).getPropertyValue("--lh-prose-size").trim() === font, { timeout: 5000 }, `${proseFontSize}px`);
+						const gap = await page.$eval(columnSelector, async (column, card) => {
+							await document.fonts.ready;
+							const artifact = column.querySelector(`[data-testid="${card}"]`);
+							const thinking = column.querySelector('[data-slot="collapsible-trigger"]').closest(".lh-transcript-action-entry");
+							return thinking.getBoundingClientRect().top - artifact.getBoundingClientRect().bottom;
+						}, card);
+						const expected = lines * proseFontSize * 1.5;
+						assert.ok(Math.abs(gap - expected) < 0.1, `${card} at ${width}px: ${gap}px vs ${expected}px`);
+						child.diagnostic(`${card} at ${width}px and ${proseFontSize}px reading size: ${gap}px`);
+					}
+				}
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
 		await t.test("the prose rule stays at its seam when a live-only parallel trace disappears", async () => {
 			const id = "chat_parallel_live_rhythm";
 			const intro = assistant("intro", [{ type: "text", text: "A saved explanation." }]);
@@ -936,6 +1171,71 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				assert.equal(submits, 0, "focused disclosures must not submit the valid answer");
 			} finally { await page.close(); }
 		});
+		await t.test("Recall and Explain Answer use the Why setting, style, and shortcut", async () => {
+			const id = "chat_answer_disclosure";
+			const at = new Date().toISOString();
+			const result = (toolName, toolCallId, details) => ({
+				id: `${toolCallId}-result`, role: "toolResult", toolName, toolCallId, isError: false, timestamp: 3,
+				content: [{ type: "text", text: "My answer." }], details: { answers: [], dontKnow: false, answeredAt: at, ...details },
+			});
+			const messages = [user("before", "Try a few examples."), quiz,
+				result("quiz", "q1", { kind: "quiz", questionText: quiz.content[0].arguments.question, explanation: "A quiz explanation." }),
+				...["recall", "explain"].flatMap(tool => {
+					const question = `What do you remember about ${tool}?`;
+					const committed = `The committed **${tool} reference**.`;
+					return [assistant(`${tool}-step`, [{ type: "toolCall", id: tool, name: tool, arguments: { question, correctAnswer: committed } }], "toolUse"),
+						result(tool, tool, { kind: "explain", tool, questionText: question, committed, text: "My answer." })];
+				}), reply("settled", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Answer disclosures", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const fields = ':is([data-testid="tucked-explanation"], [data-testid="tucked-answer"])';
+			const waitForOpen = open => page.waitForFunction((selector, wanted) => {
+				const buttons = [...document.querySelectorAll(`${selector} > button`)];
+				return buttons.length === 3 && buttons.every((button, i) => button.getAttribute("aria-expanded") === String(wanted[i]));
+			}, { timeout: 5000 }, fields, open);
+			const toggle = async () => {
+				const mod = process.platform === "darwin" ? "Meta" : "Control";
+				await page.keyboard.down(mod);
+				try { await page.keyboard.press("y"); }
+				finally { await page.keyboard.up(mod); }
+			};
+			try {
+				await page.setViewport({ width: 1180, height: 900 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: false } });
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { waitUntil: "domcontentloaded" }),
+					// The mount effect requests stats; the server already renders the buttons.
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`),
+				]);
+				assert.equal(response?.status(), 200);
+				await waitForOpen([false, false, false]);
+				await page.$eval('[data-testid="tucked-answer"] > button', button => button.click());
+				await waitForOpen([false, true, false]);
+				await toggle();
+				await waitForOpen([true, true, true]);
+				const appearance = await page.$$eval(fields, rows => rows.map(row => {
+					const button = row.querySelector("button");
+					const panel = button.nextElementSibling;
+					const triggerStyle = getComputedStyle(button), panelStyle = getComputedStyle(panel);
+					return { label: button.textContent, strong: panel.querySelector("strong")?.textContent,
+						style: [triggerStyle.fontFamily, triggerStyle.fontSize, triggerStyle.color, panelStyle.color,
+							panelStyle.backgroundColor, panelStyle.borderRadius, panelStyle.paddingBlockStart, panelStyle.marginBlockStart] };
+				}));
+				assert.deepEqual(appearance.map(row => row.label), ["Hide why", "Hide answer", "Hide answer"]);
+				assert.deepEqual(appearance.slice(1).map(row => row.strong), ["recall reference", "explain reference"]);
+				assert.ok(appearance.every(row => JSON.stringify(row.style) === JSON.stringify(appearance[0].style)), "Answer and Why share the rendered style");
+				await toggle();
+				await waitForOpen([false, false, false]);
+				await request(base, "/api/settings/appearance", "PUT", { expandByDefault: { why: true } });
+				assert.equal((await page.reload({ waitUntil: "domcontentloaded" }))?.status(), 200);
+				await waitForOpen([true, true, true]);
+			} finally {
+				await page.close();
+				await request(base, "/api/settings/appearance", "PUT", {});
+			}
+		});
 		await t.test("saved reading thoughts are learner entries before native and plugin question cards", async () => {
 			const id = "chat_saved_reading_thoughts";
 			const at = new Date().toISOString();
@@ -996,7 +1296,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				}
 			} finally { await page.close(); }
 		});
-		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async () => {
+		await t.test("narrow transcript wraps long words and scrolls wide math, code, and tables locally", async child => {
 			const id = "chat_narrow_wrapping";
 			const word = "sampletoken".repeat(32);
 			const tableWords = ["thermodynamics", "electrochemistry", "crystallographic", "bioluminescence"];
@@ -1066,7 +1366,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				const find = page.locator('[aria-label="Find in session"]');
 				const ensureVisible = async word => {
 					await find.fill(word);
-					await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					try {
+						await page.waitForFunction(query => [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString() === query, { timeout: 5000 }, word);
+					} catch (error) {
+						const state = await page.evaluate(query => {
+							const input = document.querySelector('[aria-label="Find in session"]');
+							return { value: input?.value, focused: input === document.activeElement,
+								count: document.querySelector('[data-testid="session-find-count"]')?.textContent,
+								active: [...(CSS.highlights.get('lh-session-find-active') ?? [])][0]?.toString(),
+								inLesson: [...document.querySelectorAll('[data-source-message-id="lesson"]')].some(node => node.textContent.includes(query)) };
+						}, word).catch(() => null);
+						child.diagnostic(`Find ${word} at timeout: ${JSON.stringify(state)}`);
+						throw error;
+					}
 					const result = await page.$eval(columnSelector, column => {
 						const range = [...CSS.highlights.get('lh-session-find-active')][0];
 						const local = range.startContainer.parentElement.closest('.lh-nobreak');

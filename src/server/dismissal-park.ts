@@ -29,11 +29,14 @@ import { ChatInputError, dismissAppends, emit } from "../core";
 import { assertPluginQuestionInputAllowed } from "../core/input-events.ts";
 import { preparePluginQuestionDismissal, type PluginQuestionDismissInput } from "./plugin-questions.ts";
 import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
+import type { SavedChatRecord } from "../core/contracts/chat.ts";
 
 /** The parked dismissal body — exactly the parsed input the dismiss route
  *  accepted ({type:"dismiss", toolCallId, answer} or
  *  {type:"dismiss-problem", problemCallId}). */
 export type ParkedDismissal = unknown;
+
+type SessionCheck = (record: SavedChatRecord) => boolean;
 
 interface StoredPark {
 	input: ParkedDismissal;
@@ -41,6 +44,7 @@ interface StoredPark {
 	 *  records the same number, so settlement can tell that message from a
 	 *  steer that was already queued. */
 	generation: number;
+	canUseSession?: SessionCheck;
 }
 
 interface ParkState {
@@ -59,9 +63,9 @@ function state(): ParkState {
 
 /** Park (or overwrite) the chat's dismissal intent. Called by the dismiss
  *  route when a turn owns the chat. */
-export function parkDismissal(chatId: string, input: ParkedDismissal): void {
+export function parkDismissal(chatId: string, input: ParkedDismissal, canUseSession?: SessionCheck): void {
 	const parks = state();
-	parks.entries.set(chatId, { input, generation: parks.nextGeneration++ });
+	parks.entries.set(chatId, { input, generation: parks.nextGeneration++, canUseSession });
 }
 
 /** The generation of the chat's current park, or null when nothing is parked. */
@@ -69,13 +73,16 @@ export function parkedDismissalGeneration(chatId: string): number | null {
 	return state().entries.get(chatId)?.generation ?? null;
 }
 
-/** Take the chat's parked dismissal (removes it). Returns null when
- *  nothing is parked. */
-export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
+function takeIntent(chatId: string): StoredPark | undefined {
 	const parked = state().entries.get(chatId);
-	if (parked === undefined) return null;
+	if (parked === undefined) return undefined;
 	state().entries.delete(chatId);
-	return parked.input;
+	return parked;
+}
+
+/** Take the chat's parked dismissal (removes it). Returns null when nothing is parked. */
+export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
+	return takeIntent(chatId)?.input ?? null;
 }
 
 /** Apply the chat's parked dismissal, if any, against the current record.
@@ -89,13 +96,13 @@ export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
  *  Returns which park landed. "question" is a skipped check (builtin or
  *  plugin). "problem" is a practice discard — its conclude pair still
  *  waits for the next explicit input. Null means nothing was written. */
-export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions): AppliedDismissal | null {
-	const parked = state().entries.get(chatId);
-	if (parked === undefined) return null;
-	state().entries.delete(chatId);
-	const input = parked.input;
+export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions, canSettle?: SessionCheck): AppliedDismissal | null {
+	// Consume even on refusal; a replacement registration cannot revive it.
+	const intent = takeIntent(chatId);
+	if (!intent || intent.input === null) return null;
 	const record = chatStore.getChat(chatId);
-	if (!record) return null;
+	if (!record || intent.canUseSession?.(record) === false || canSettle?.(record) === false) return null;
+	const { input } = intent;
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input as { type: string });
 		const problem = (input as { type?: string }).type === "dismiss-problem";
@@ -106,7 +113,7 @@ export function applyParkedDismissal(chatStore: ChatStore, chatId: string, optio
 		// side exchanges pending until that call's context-budget gate.
 		chatStore.saveMessages(chatId, [...record.messages, ...appends], options);
 		emit("record-changed", { chatId });
-		return { kind: problem ? "problem" : "question", generation: parked.generation, resultId: appends[appends.length - 1]!.id };
+		return { kind: problem ? "problem" : "question", generation: intent.generation, resultId: appends[appends.length - 1]!.id };
 	} catch (err) {
 		if (err instanceof ChatInputError) return null; // never materialized — drop
 		throw err;

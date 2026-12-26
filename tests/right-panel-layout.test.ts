@@ -82,6 +82,18 @@ test("one synchronous store per document, separate view layouts, stable snapshot
 	assert.equal(browser.writes.length, 6, "opening stored preferences does not rewrite them");
 });
 
+test("free drafts retain a separate layout across reloads", () => {
+	const FREE = ["draft", "free"] as const;
+	const backing = preference();
+	const store = createPanelLayoutStore(backing);
+	store.update(FREE, () => layout([a]));
+	store.update(TEACHING, () => layout([b]));
+	const reloaded = createPanelLayoutStore(backing);
+	assert.deepEqual(reloaded.get(FREE), layout([a]));
+	assert.deepEqual(reloaded.get(TEACHING), layout([b]));
+	assert.deepEqual(reloaded.get(PRACTICE), empty);
+});
+
 test("forgetting and pruning plugin registrations removes identities globally, never native thread references", () => {
 	const backing = preference(rawViews(
 		view(HOME, layout([a, b], [b.id, a.id], false, 380)),
@@ -195,6 +207,24 @@ test("native demo layout is v2, session-only and stores only an exact steer ID",
 		encoded(SESSION, layout([{ ...demo, nativeThread: native.nativeThread }])),
 		encoded(SESSION, { ...empty, floating: [demo] }),
 	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
+});
+
+test("Structure layout restores only tab placement for the exact session", () => {
+	const structure: PanelIntent = { id: ["native-structure"] };
+	const plan: PanelIntent = { id: ["native-plan"] };
+	const backing = preference();
+	const store = createPanelLayoutStore(backing);
+	const hidden = layout([structure, plan], [plan.id, structure.id], false, 375);
+	store.update(SESSION, () => hidden);
+	const raw = backing.read()!;
+	assert.equal(JSON.parse(raw).version, 2);
+	assert.equal(writeViews(readViews(raw)!), raw);
+	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), hidden);
+	assert.deepEqual(createPanelLayoutStore(backing).get(["session", "chat_other"]), empty);
+	const encoded = (key: PanelViewKey, value: PanelLayout) => JSON.stringify({ version: 2, views: [view(key, value)] });
+	assert.equal(readViews(encoded(HOME, layout([structure]))), undefined);
+	assert.equal(readViews(encoded(SESSION, { ...empty, floating: [structure] })), undefined);
+	assert.equal(readViews(encoded(SESSION, layout([{ ...structure, nativeThread: native.nativeThread }]))), undefined);
 });
 
 test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {

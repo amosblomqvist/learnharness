@@ -20,13 +20,17 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | New session | Mod+N |
 | Rename current session | F2 |
 | Toggle all your thinking in the session | Mod+T |
-| Toggle all Why explanations in the session | Mod+Y |
+| Toggle all Why explanations and Recall/Explain Answer disclosures in the session | Mod+Y |
 | Toggle all agent thinking in the session | Unbound |
+| Open Session Structure | Unbound |
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
-Surface-specific actions require their surface to be mounted. Bare shortcuts
-such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
+Surface-specific actions require their surface to be mounted. Any action can
+be rebound to a single key such as **/**. Whatever is focused goes first:
+shortcuts without Mod or Alt, such as **?** and **F2**, do not fire while typing,
+a Space shortcut leaves Space to a focused button, and dialogs and menus block
+them. Modifier shortcuts still work while typing.
 
 In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
 your last Pin or Unpin choice in browser storage. The desktop app may forget this
@@ -37,9 +41,17 @@ In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
 **Settings → Keyboard** displays the registry and offers Rebind, per-action
-Reset, and Reset all controls. Overrides are stored on this device in
-localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
+Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
+device and not in the learning-data settings file. A browser keeps them in
+localStorage (`lh:keymap`). The desktop app keeps them in
+`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
+starts empty on each launch; if that file is damaged, shortcuts are the defaults
+and the file is left as it is. While the file can't be read or written, Settings →
+Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
+While a question is using **1–9**, Space or the arrows, those go to the question
+before any shortcut. **Enter**, **Tab** and **Esc** are reserved; an action can
+only be reset to one that is its default.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 
 ## Right panel shortcuts
@@ -53,6 +65,12 @@ side-question composer). A new press elsewhere leaves the existing window
 shortcut alone.
 Chrome reserves **Mod+W** for closing the browser tab; use the right-panel tab's
 X or rebind the action to an available chord in **Settings → Keyboard**.
+
+Bind **Open Session Structure** in **Settings → Keyboard** to open the tab and
+focus its first control from a teaching session, including from another right-panel tab.
+If the **Session structure** tab itself is focused, **Arrow Down** enters the outline. In the outline,
+**Up/Down** and **Home/End** move between controls, and **Enter/Space** activate
+the focused control. Tab keeps its existing behavior.
 
 ## Keyboard layouts
 

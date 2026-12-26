@@ -2,8 +2,9 @@
 /**
  * The Keyboard section (thin settings wave): view / rebind / reset over
  * core/keyboard.ts's registry. The overrides persist in localStorage
- * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), so rebinding
- * is INSTANT — the dispatcher reads the map per keydown, no reload.
+ * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), and in a device
+ * file on desktop (saved-shortcuts.ts). Rebinding is
+ * INSTANT — the dispatcher reads the map per keydown, no reload.
  *
  * Rebind flow: click Rebind → the row listens for the next keydown
  * (capture phase, preventDefault — nothing types anywhere), eventBinding
@@ -16,7 +17,7 @@
  * Existing core-to-core rebinding behavior is unchanged.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
@@ -34,6 +35,7 @@ import {
 } from "@/src/core";
 import { SettingsRow } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
+import { shortcutsUnsaved, watchShortcutsUnsaved } from "../saved-shortcuts";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },
@@ -63,6 +65,7 @@ export function KeyboardSection() {
 	const [rebindError, setRebindError] = useState<string | null>(null);
 	const [nonce, setNonce] = useState(0);
 	const revision = useKeymapRevision();
+	const unsaved = useSyncExternalStore(watchShortcutsUnsaved, () => shortcutsUnsaved(window), () => false);
 	const { candidates, rows: pluginRows } = usePluginShortcutRows();
 	const beginRebind = (id: KeymapAction) => { setRebindError(null); setRebinding(id); };
 
@@ -76,7 +79,7 @@ export function KeyboardSection() {
 		if (!rebinding) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
-			if (rebinding.startsWith("plugin:") && (e.repeat || e.isComposing || e.keyCode === 229)) return;
+			if (e.repeat || e.isComposing || e.keyCode === 229) return;
 			if (e.key === "Escape") controller?.claimEscape(e);
 			e.preventDefault();
 			e.stopPropagation();
@@ -90,9 +93,15 @@ export function KeyboardSection() {
 			if (e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") return;
 			const binding = eventBinding(e);
 			if (!binding) return;
+			// Enter, Tab and Escape stay with the host. An action may be given
+			// back its own default, which for thinking level is Shift+Tab.
+			const own = KEYBOARD_ACTIONS.find(action => action.id === rebinding)?.binding;
+			if (binding !== own && /(?:^|\+)(?:enter|tab|escape|capslock|dead|process|unidentified)$/.test(binding)) {
+				setRebindError("That key can’t be a shortcut. Escape, Tab and Enter are reserved."); return;
+			}
 			const next = nextOverrides(loadOverrides(), rebinding, binding);
 			if (rebinding.startsWith("plugin:")) {
-				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }
+				if (!isPluginShortcutBinding(binding)) { setRebindError("That key can’t be a shortcut. Use a single key or a Mod/Alt combination."); return; }
 				const row = resolvePluginShortcuts(candidates, next, coreShortcutBindings(next)).find(row => row.id === rebinding);
 				if (!row || row.status !== "active") { setRebindError(row?.reason ?? "This plugin action is no longer available."); return; }
 			}
@@ -192,8 +201,10 @@ export function KeyboardSection() {
 					</span>
 				</SettingsRow>)}</div>
 			</div>)}
-			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+			<div className="mt-1 flex items-center justify-between gap-3">
+				{unsaved
+					? <span role="alert" data-testid="kbd-unsaved" className="text-xs text-destructive">Your shortcuts can't be saved right now. Changes will be lost when you restart the app.</span>
+					: <span className="text-xs text-muted-foreground/70">Saved on this device. Only the shortcuts you changed are kept.</span>}
 				<button
 					type="button"
 					onClick={resetAll}

@@ -5,7 +5,8 @@
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
 - [LhMarkerMessage](#lhmarkermessage) — supporting declaration
-- [LhMessage](#lhmessage) — supporting declaration
+- [LhMessage](#lhmessage)
+- [PracticeTargetAnnotation](#practicetargetannotation) — supporting declaration
 
 ## LhMarkerMessage
 
@@ -22,7 +23,7 @@ keys rendering on customType; the flag documents intent).
 export interface LhMarkerMessage {
     id: string;
     role: "custom";
-    customType: "graph-context" | "probe-handoff" | "subagent-steer" | "subagent-abort" | "plan-block" | "practice-thinking" | "plugin-problem-submission" | "practice-next" | "problem-dismissed" | "compaction" | "side-question" | "side-question-told";
+    customType: "graph-context" | "probe-handoff" | "subagent-steer" | "subagent-abort" | "plan-block" | "practice-thinking" | "plugin-problem-submission" | "practice-next" | "problem-dismissed" | "selected-practice-dismissed" | "compaction" | "side-question" | "side-question-told";
     content: string;
     display: boolean;
     details: unknown;
@@ -57,7 +58,7 @@ role: "custom";
 ### LhMarkerMessage customType
 
 ```ts
-customType: "graph-context" | "probe-handoff" | "subagent-steer" | "subagent-abort" | "plan-block" | "practice-thinking" | "plugin-problem-submission" | "practice-next" | "problem-dismissed" | "compaction" | "side-question" | "side-question-told";
+customType: "graph-context" | "probe-handoff" | "subagent-steer" | "subagent-abort" | "plan-block" | "practice-thinking" | "plugin-problem-submission" | "practice-next" | "problem-dismissed" | "selected-practice-dismissed" | "compaction" | "side-question" | "side-question-told";
 ```
 
 ### LhMarkerMessage content
@@ -91,7 +92,7 @@ timestamp: number;
 
 ## LhMessage
 
-Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+Public SDK type, exported as `LhMessage`. Import with `import type`; the SDK has no runtime exports.
 
 A record message: a native pi message (or our marker) plus the record id.
 
@@ -102,10 +103,16 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
     cliContextUsed?: number;
     lhQuestions?: PluginQuestionOccurrenceMap;
     lhQuestionOccurrence?: PluginQuestionOccurrence;
+    lhPracticeTarget?: PracticeTargetAnnotation;
+    lhPracticePose?: SelectedPracticePoseAck;
+    lhPracticeClose?: SelectedPracticeCloseAck;
+    lhPracticeAttempt?: PluginQuestionOccurrence;
+    lhPracticePoseAttempts?: readonly number[];
+    lhPracticeCloseAttempts?: readonly number[];
 };
 ```
 
-**Related types:** [LhMarkerMessage](native-messages.md#lhmarkermessage), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginQuestionOccurrenceMap](plugin-questions.md#pluginquestionoccurrencemap).
+**Related types:** [LhMarkerMessage](native-messages.md#lhmarkermessage), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginQuestionOccurrenceMap](plugin-questions.md#pluginquestionoccurrencemap), [PracticeTargetAnnotation](native-messages.md#practicetargetannotation), [SelectedPracticeCloseAck](plugin-practice.md#selectedpracticecloseack), [SelectedPracticePoseAck](plugin-practice.md#selectedpracticeposeack).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -114,6 +121,12 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 - [cliContextUsed](#lhmessage-clicontextused)
 - [lhQuestions](#lhmessage-lhquestions)
 - [lhQuestionOccurrence](#lhmessage-lhquestionoccurrence)
+- [lhPracticeTarget](#lhmessage-lhpracticetarget)
+- [lhPracticePose](#lhmessage-lhpracticepose)
+- [lhPracticeClose](#lhmessage-lhpracticeclose)
+- [lhPracticeAttempt](#lhmessage-lhpracticeattempt)
+- [lhPracticePoseAttempts](#lhmessage-lhpracticeposeattempts)
+- [lhPracticeCloseAttempts](#lhmessage-lhpracticecloseattempts)
 
 ### LhMessage id
 
@@ -153,4 +166,87 @@ Exact binding for genuine plugin-question results (details stays public envelope
 
 ```ts
 lhQuestionOccurrence?: PluginQuestionOccurrence;
+```
+
+### LhMessage lhPracticeTarget
+
+Host-only accepted target identity, not tool output or model context.
+
+```ts
+lhPracticeTarget?: PracticeTargetAnnotation;
+```
+
+### LhMessage lhPracticePose
+
+Host-settled selected practice occurrences; none are model input.
+
+```ts
+lhPracticePose?: SelectedPracticePoseAck;
+```
+
+### LhMessage lhPracticeClose
+
+```ts
+lhPracticeClose?: SelectedPracticeCloseAck;
+```
+
+### LhMessage lhPracticeAttempt
+
+```ts
+lhPracticeAttempt?: PluginQuestionOccurrence;
+```
+
+### LhMessage lhPracticePoseAttempts
+
+Visibility only: owner tool slots that must not fall through to raw arguments.
+
+```ts
+lhPracticePoseAttempts?: readonly number[];
+```
+
+### LhMessage lhPracticeCloseAttempts
+
+```ts
+lhPracticeCloseAttempts?: readonly number[];
+```
+
+## PracticeTargetAnnotation
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Accepted identity on the clean result of an exact bound practice pose.
+This is saved history, never permission to replay or resolve the pose.
+
+```ts
+export interface PracticeTargetAnnotation {
+    readonly occurrence: PluginSubmissionOccurrence;
+    readonly recordKindId: string;
+    readonly target?: readonly string[];
+}
+```
+
+**Related types:** [PluginSubmissionOccurrence](plugin-submissions.md#pluginsubmissionoccurrence).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [occurrence](#practicetargetannotation-occurrence)
+- [recordKindId](#practicetargetannotation-recordkindid)
+- [target](#practicetargetannotation-target)
+
+### PracticeTargetAnnotation occurrence
+
+```ts
+readonly occurrence: PluginSubmissionOccurrence;
+```
+
+### PracticeTargetAnnotation recordKindId
+
+```ts
+readonly recordKindId: string;
+```
+
+### PracticeTargetAnnotation target
+
+```ts
+readonly target?: readonly string[];
 ```

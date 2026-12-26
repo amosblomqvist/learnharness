@@ -80,7 +80,7 @@ it("readiness refusals neither persist phantom records nor change an existing so
 	const beforeSources = stores.graphStore.readSources();
 	const beforeOrg = stores.sourceOrganizationStore.read();
 
-	const unconfigured = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore });
+	const unconfigured = createExtractionPipeline({ ...stores });
 	extraction.importNotes = unconfigured.importNotes;
 	const r1 = await POST(request(["notes.md", "notes.md"], ["Refused/Unconfigured/notes.md", legacyPath]));
 	assert.equal(r1.status, 200);
@@ -91,7 +91,7 @@ it("readiness refusals neither persist phantom records nor change an existing so
 	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
 
 	let calls = 0;
-	const keyless = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore,
+	const keyless = createExtractionPipeline({ ...stores,
 		engineFor: fauxStages(() => { calls++; }), providerKeyMissing: () => providerKeyMissing("openai", ["cheap"]) });
 	extraction.importNotes = keyless.importNotes;
 	const r2 = await POST(request(["notes.md", "notes.md"], ["Refused/Keyless/notes.md", legacyPath]));
@@ -111,7 +111,7 @@ for (const viaRoute of [true, false]) it(`busy import is write-free while a ${vi
 	const gate = new Promise<void>((resolve) => { release = resolve; });
 	const started = new Promise<void>((resolve) => { entered = resolve; });
 	let calls = 0;
-	const pipeline = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore,
+	const pipeline = createExtractionPipeline({ ...stores,
 		engineFor: fauxStages(async () => { if (++calls === 1) { entered(); await gate; } }) });
 	extraction.importNotes = pipeline.importNotes;
 	const first = viaRoute
@@ -151,7 +151,7 @@ for (const outcome of ["aborted", "aborted-rejected", "refused", "failed", "comp
 	}
 	const beforeSources = stores.graphStore.readSources();
 	const beforeOrg = stores.sourceOrganizationStore.read();
-	const beforeCoverage = stores.graphStore.readCoverage();
+	const beforeCoverage = stores.coverage.read();
 	let release!: () => void;
 	let reject!: (error: Error) => void;
 	const gate = new Promise<void>((resolve, fail) => { release = resolve; reject = fail; });
@@ -164,7 +164,7 @@ for (const outcome of ["aborted", "aborted-rejected", "refused", "failed", "comp
 		calls++;
 		firstStageRun ??= extractionStatuses().find(run => run.chatId === id);
 	});
-	const pipeline = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore,
+	const pipeline = createExtractionPipeline({ ...stores,
 		getChunkTokens: () => 2,
 		prepareStages: () => { if (++prepares === 1) { entered(); return gate; } return Promise.resolve(); },
 		stageProvider: () => configured ? "synthetic-notes-provider" : undefined,
@@ -225,7 +225,7 @@ for (const outcome of ["aborted", "aborted-rejected", "refused", "failed", "comp
 	assert.equal(calls, 0);
 	assert.deepEqual(stores.graphStore.readSources(), beforeSources);
 	assert.deepEqual(stores.sourceOrganizationStore.read(), beforeOrg);
-	assert.deepEqual(stores.graphStore.readCoverage(), beforeCoverage);
+	assert.deepEqual(stores.coverage.read(), beforeCoverage);
 	configured = true;
 	const retry = await POST(request(["notes.md"], [filePath]));
 	assert.equal((await retry.json()).results[0].outcome, "completed", "claim and preparation row were released");
@@ -235,7 +235,7 @@ it("organization failure returns per-file failures before source writes or model
 	const beforeSources = stores.graphStore.readSources();
 	const beforeOrg = stores.sourceOrganizationStore.read();
 	let calls = 0;
-	extraction.importNotes = createExtractionPipeline({ chatStore: stores.chatStore, graphStore: stores.graphStore,
+	extraction.importNotes = createExtractionPipeline({ ...stores,
 		engineFor: fauxStages(() => { calls++; }) }).importNotes;
 	const write = stores.sourceOrganizationStore.write;
 	const paths = ["Broken/Sub/notes.md", "Broken/Other/notes.md"];

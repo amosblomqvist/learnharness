@@ -39,6 +39,13 @@ try {
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf") format("truetype"); unicode-range: U+0000-00FF; }
     @font-face { font-family: "Fixture Prose"; src: url("/fonts/cmunbx.ttf?subset=latin-ext") format("truetype"); unicode-range: U+0100-024F; }
     [data-session-surface] .lh-prose { font-family: "Fixture Prose", serif; }
+    #registered-frame { position:fixed; inset:48px 0 0 220px; display:flex }
+    #registered-frame main { position:relative; flex:1 }
+    #registered-frame [data-right-panel] { position:relative; width:440px }
+    #registered-frame [data-right-panel-mounts], #registered-frame [data-right-panel-entry], #registered-frame [data-page-surface-frame] { position:absolute; inset:0 }
+    #registered-frame [data-page-widget-pin], #registered-frame [data-page-surface-corner-close] { position:absolute; top:8px; right:8px; z-index:2 }
+    #registered-frame [data-page-widget-pin] { right:56px }
+    #registered-frame [data-interaction-popup-host] { pointer-events:none }
     </style></head><body><div id="bar"><button id="draw">Loading</button><button id="settings-open">Settings</button></div><aside id="sidebar">Fixture sidebar</aside><div id="settings" hidden><label>Dark mode ink color <input id="dark-ink"></label><label>Light mode ink color <input id="light-ink"></label><label>Image scale (%) <input id="image-scale" type="number"></label><p id="setting-error"></p><button id="blur-target">Done editing</button></div><script type="module" src="/fixture.js"></script></body></html>`;
   server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://fixture");
@@ -139,6 +146,97 @@ try {
     [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"]]);
   assert.deepEqual(await run(() => window.fixture.placement.sessions), ["teaching", "practice"]); assert.equal(await label(), "Draw");
   assert.equal(await run(() => window.fixture.saved().imageScale), 50);
+  await setScale(100);
+
+  const shown = () => page.$eval(".drawing-pad-background", image => !image.hidden && image.getBoundingClientRect().height > 0);
+  const inkPixels = () => page.$eval(".drawing-pad-ink", canvas => canvas.toDataURL());
+  const exported = async () => images(await call("submit", { accept: false }))[0].data;
+  const toggle = async (name, next) => {
+    await button(name);
+    await page.waitForFunction(next => [...document.querySelectorAll(".drawing-pad-tools button")].some(button => button.textContent === next), {}, next);
+    await waitForSheet();
+  };
+  await call("navigate", "blank-by-default", "teaching", question); await open();
+  assert.equal(await shown(), false, "the question is hidden until asked for");
+  const far = await (await page.$(".drawing-pad-ink")).boundingBox();
+  await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
+  for (let i = 0; i < 2; i++) {
+    await page.mouse.down({ button: "right" }); await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2 - 400, { steps: 6 });
+    await page.mouse.up({ button: "right" }); await page.mouse.move(far.x + far.width / 2, far.y + far.height / 2);
+  }
+  await stroke();
+  const inkAlone = await exported(), inkShown = await inkPixels();
+  const inkAloneSize = await pngSize(inkAlone);
+  assert.ok(inkAloneSize[0] < 500 && inkAloneSize[1] < 500, `a hidden question adds nothing to the image: ${inkAloneSize}`);
+  await toggle("Show question", "Hide question");
+  assert.equal(await run(() => window.fixture.saved().showQuestion), true);
+  assert.equal(await inkPixels(), inkShown, "showing the question does not move the ink");
+  const withQuestion = await pngSize(await exported());
+  assert.ok(withQuestion[1] > 800, `a shown question is part of the image: ${withQuestion}`);
+  await toggle("Hide question", "Show question");
+  assert.equal(await inkPixels(), inkShown); assert.equal(await shown(), false); assert.equal(await exported(), inkAlone);
+  await toggle("Show question", "Hide question"); assert.equal(await shown(), true);
+  group("Show question is off by default, toggles on the pad without moving ink, and controls the submitted image");
+
+  const waitForError = () => page.waitForFunction(() => document.querySelector('.drawing-pad-status[role="alert"]:not([hidden])'), { timeout: 30000 });
+  const sendsNoQuestion = async message => { const size = await pngSize(await exported()); assert.ok(size[0] < 500 && size[1] < 500, `${message}: ${size}`); };
+  const fail = value => page.evaluate(value => { window.fixture.failMarkdown = value; }, value);
+  for (const shownAtOpen of [false, true]) {
+    await call("showQuestion", shownAtOpen); await fail(true);
+    await call("navigate", `unrenderable-${shownAtOpen}`, "teaching", question);
+    const attempts = await run(() => window.fixture.markdownLog.length);
+    await page.click("#draw"); if (shownAtOpen) await waitForError(); else await waitForSheet();
+    await stroke(); assert.ok(await ink() > 100, "the pad draws without its question");
+    const drawn = await inkPixels();
+    await sendsNoQuestion("an unrendered question adds nothing");
+    if (shownAtOpen) await toggle("Hide question", "Show question");
+    else {
+      assert.equal(await run(() => window.fixture.markdownLog.length), attempts, "a hidden question is not even rendered");
+      await button("Show question"); await waitForError();
+      assert.equal(await inkPixels(), drawn); await sendsNoQuestion("a failed render adds nothing");
+      await button("Hide question"); await waitForSheet();
+    }
+    await fail(false); await toggle("Show question", "Hide question");
+    assert.equal(await shown(), true, "turning the question on again retries it"); assert.equal(await inkPixels(), drawn);
+    assert.ok((await pngSize(await exported()))[0] > 600, "the recovered question is sent");
+  }
+  group("a question that cannot be rendered leaves a working pad, with it off or on, and can be retried without moving ink");
+
+  await run(() => { window.fixture.holdMarkdown = true; });
+  await call("navigate", "late-question", "teaching", question); await page.click("#draw");
+  await page.waitForFunction(() => document.querySelector('.drawing-pad-reference [aria-busy="true"]'));
+  await stroke(); const early = await inkPixels(); assert.equal(await shown(), false);
+  await run(() => { window.fixture.holdMarkdown = false; window.fixture.releaseMarkdown(); }); await waitForSheet();
+  assert.equal(await shown(), true); assert.equal(await inkPixels(), early);
+  group("ink drawn while the question is still rendering stays put when it arrives");
+
+  await call("navigate", "repaint-failure", "teaching", question); await open(); await stroke();
+  await fail(true); await call("setTheme", "light"); await waitForError();
+  await sendsNoQuestion("a question that failed to repaint is left out, and the ink still sends");
+  await fail(false); await call("setTheme", "dark");
+  group("a failed theme repaint of the question never blocks sending ink");
+
+  await call("navigate", "dismissed-elsewhere", "teaching", question); await open(); await stroke();
+  // Dismissed from another window: nothing runs in this pad, and the next send is a plain message.
+  await call("setInput", { type: "text" });
+  assert.equal(await shown(), true);
+  await sendsNoQuestion("a teaching message never carries a question left on the sheet");
+  group("after a question is dismissed elsewhere, a plain message carries no question picture");
+
+  const practiceProblem = { type: "thinking", available: true, expanded: true, draft: { thinking: "" },
+    problem: { statement: "Practice problem $3+3$.", occurrence: occurrence("concluded") } };
+  await call("setHistory", "concluded-practice", pose("concluded"));
+  await call("navigate", "concluded-practice", "practice", practiceProblem); await open(); await stroke(); await call("submit");
+  await call("setHistory", "concluded-practice", [...pose("concluded"),
+    { role: "assistant", id: "m-end", content: [{ type: "toolCall", id: "end", name: "conclude", arguments: {} }] },
+    { role: "toolResult", toolCallId: "end", toolName: "conclude" }]);
+  await call("setInput", { type: "text" }); await call("event", "turn-settled"); await stroke(-.1);
+  assert.ok((await pngSize(await exported()))[0] > 600, "the practice problem stays with follow-up messages");
+  group("after a practice problem concludes, a plain message with new ink still includes the problem");
+
+  // Every later load has the question turned on, as the remaining checks are about it.
+  await page.evaluateOnNewDocument(() => { window.fixtureShowQuestion = true; });
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
   await setScale(100);
   group("public action placement, default 50 percent scale, and accepted scale preference changes");
   const pageStyles = () => run(() => {
@@ -392,7 +490,8 @@ try {
 
   await call("navigate", "pending-capture", "teaching", question); await run(() => { window.fixture.holdMarkdown = true; });
   await page.click("#draw"); await page.waitForFunction(() => document.querySelector('.drawing-pad-reference [aria-busy="true"]'));
-  assert.equal(await run(() => document.querySelector(".drawing-pad-paper").hidden), true);
+  assert.equal(await run(() => document.querySelector(".drawing-pad-paper").hidden), false, "the paper does not wait for the question");
+  assert.match(await run(() => document.querySelector(".drawing-pad-status").textContent), /Preparing the question/);
   await close(); await run(() => { window.fixture.holdMarkdown = false; window.fixture.releaseMarkdown(); });
   await run(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await page.$("#pad"), null); await open(); assert.equal(await ink(), 0);
@@ -1155,6 +1254,46 @@ try {
   await call("dispose"); assert.equal(await page.$("#pad"), null);
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady); await open(); assert.equal(await ink(), 0);
   group("disable/reload cleanup, no persistent drafts, no forbidden requests or page errors");
+
+  await page.goto(`${origin}/?registered`, { waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  const firstQuestion = { ...question, question: { ...question.question, mode: "text" } };
+  await call("setInput", firstQuestion); await setScale(100); await open();
+  await page.click("[data-page-surface-corner-pin]");
+  await page.waitForSelector("[data-right-panel-entry] .drawing-pad-ink", { visible: true });
+  await page.waitForFunction(() => {
+    const reference = document.querySelector(".drawing-pad-background").getBoundingClientRect();
+    const canvas = document.querySelector(".drawing-pad-ink").getBoundingClientRect();
+    return Math.abs(reference.x + reference.width / 2 - canvas.x - canvas.width / 2) < 1;
+  });
+  const initialRef = await refPosition();
+  await panBy(0, -600, "right"); await panBy(0, -600, "right"); await stroke();
+  assert.ok((await refPosition())[1] < -300, "pan far below the original question");
+  const original = images(await call("submit"))[0];
+  await call("setInput", { ...firstQuestion, question: { ...firstQuestion.question, question: "This is the next question.",
+    occurrence: { ...question.question.occurrence, toolCallId: "next-q" } } });
+  await call("event", "turn-settled");
+  assert.equal(await ink(), 0, "accepted ink is cleared");
+  assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), true, "the answered question leaves the open pad");
+  await stroke(-.1);
+  const next = images(await call("submit", { accept: false }))[0];
+  const [before, after] = await Promise.all([original, next].map(({ data }) => raster(`data:image/png;base64,${data}`)));
+  const firstQuestionPixels = before.data.slice(0, before.width * 100 * 4);
+  assert.ok(firstQuestionPixels.some((byte, i) => i % 4 !== 3 && byte !== 20), "the first export includes visible question pixels");
+  const repeatsFirstQuestion = before.width === after.width && firstQuestionPixels.every((byte, i) => after.data[i] === byte);
+  assert.ok(!repeatsFirstQuestion, `the next answer must not export the previous question; got ${after.width} × ${after.height} after reference moved from ${initialRef} to ${await refPosition()}`);
+  assert.ok(after.height < 500, `the next export must not include the gap from the old question: ${after.width} × ${after.height}`);
+  assert.ok(await page.$("[data-right-panel-entry] .drawing-pad-ink"), "submitting must not close the pin");
+  group("a second question submission from the still-pinned pad never includes the previous question or its gap");
+
+  // Answered elsewhere: nothing told the pad, so only the submission can tell it the question is old.
+  await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
+  await call("setInput", firstQuestion); await setScale(100); await open(); await stroke(-.1);
+  await call("setInput", { ...firstQuestion, question: { ...firstQuestion.question,
+    occurrence: { ...question.question.occurrence, toolCallId: "another-q" } } });
+  const inkOnly = await pngSize(images(await call("submit", { accept: false }))[0].data);
+  assert.ok(inkOnly[0] < 500 && inkOnly[1] < 500, `another question's picture must be left out: ${inkOnly}`);
+  assert.equal(await page.$eval(".drawing-pad-background", image => image.hidden), false, "a refused send changes nothing on screen");
+  group("a submission for another question never carries the pad's question picture");
   fs.writeFileSync(path.join(evidence, "results.json"), JSON.stringify({ groups, errors, denied, requests }, null, 2));
   console.log(`Drawing Pad browser proof: ${groups.length} groups; evidence ${evidence}`);
   }

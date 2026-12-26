@@ -14,6 +14,7 @@ import { invalidInputResult, toToolResult } from "../tool-execute.ts";
 import type { ModelRole } from "../../../config.ts";
 import type { PiEngine } from "../models.ts";
 import { runSubagent } from "./pi-run.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
 import { healToolRecord } from "../tools/heal.ts";
 import { healEncodedArguments } from "../../core/argument-heal.ts";
 
@@ -77,6 +78,9 @@ export async function runSubmitAgent<T>(opts: {
 	validate?: (value: T) => string | null;
 }): Promise<T> {
 	let submitted: T | undefined;
+	let nativeStep = 0;
+	const model = opts.engine?.model;
+	const native = model?.provider === ANTIGRAVITY_PROVIDER;
 	const result = await runSubagent(
 		[
 			// healToolRecord (owner, 2026-10-09): the standard argument heal
@@ -113,7 +117,10 @@ export async function runSubmitAgent<T>(opts: {
 			maxTurns: opts.maxTurns,
 			abortSignal: opts.signal,
 			chatId: opts.chatId,
-			onAssistantMessage: (message, step) =>
+			// AGY reports usage at the prompt boundary, not on tool snapshots.
+			// Keep the admitted accounting even if its output is discarded.
+			onUsage: native ? usage => opts.onStep(usage, `${model.provider}:${model.id}`, ++nativeStep, "native prompt", "(not reported)") : undefined,
+			onAssistantMessage: native ? undefined : (message, step) =>
 				opts.onStep(
 					message.usage,
 					// Provider-qualified stamp (model slots wave, 2026-09-20):

@@ -17,7 +17,7 @@ test("portable public SDK infers practice payload/submission schemas and exposes
     const consumer = path.join(home, "consumer.mts");
     fs.writeFileSync(consumer, `
 import { Type } from "typebox";
-import type { PluginBackendContext, PluginFrontendContext, PluginProblemRenderer, PluginProblemInput, PluginProblemProcessingOutcome, PluginSubmission, PluginSubmissionTarget, JsonValue } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginProblemRenderer, PluginProblemInput, PluginProblemTypeDefinition, PluginConcludedProblemData, PluginRecordPracticeConclusion, PluginProblemProcessingOutcome, PluginSubmission, PluginSubmissionTarget, JsonValue } from "./api/index.d.ts";
 type Equal<A,B> = (<T>()=>T extends A?1:2) extends (<T>()=>T extends B?1:2) ? true:false;
 type Assert<T extends true> = T;
 type GenericObservations = Assert<Equal<PluginProblemProcessingOutcome, {result:JsonValue}|{error:string}>>;
@@ -77,7 +77,60 @@ const renderer:PluginProblemRenderer<{starter:string},string>={id:"code",support
   },
 };
 frontend.registerProblemRenderer(renderer);
-// @ts-expect-error All plugin poses must commit a model solution.
+const wrapLegacyDefinition = (def: Parameters<PluginBackendContext["registerProblemType"]>[0]): PluginProblemTypeDefinition => def;
+const wrapLegacyRenderer = (r: Parameters<PluginFrontendContext["registerProblemRenderer"]>[0]): PluginProblemRenderer => r;
+backend.registerProblemType({
+  id:"selected", label:"Selected", availability:"selected", contractVersion:1,
+  tool:{toolName:"selected_problem",description:"Pose a selected problem"},
+  problemSchema:Type.Object({expected:Type.Integer()}), submissionSchema:Type.String(),
+  validateProblem({input}) {
+    const expected:number=input.payload.expected;
+    // @ts-expect-error Selected practice poses have no host rule for committed solutions.
+    input.modelSolution;
+    void expected;
+    return undefined;
+  },
+  validateSubmission({submission}) { type ExactSubmission = Assert<Equal<typeof submission,string>>; return undefined; },
+});
+frontend.registerProblemRenderer<{expected:number}, string>({ id:"selected", availability:"selected", supportedContractVersions:[1],
+  mountSubmissionEditor(_container, {input}) {
+    const expected:number=input.payload.expected;
+    // @ts-expect-error The selected editor only sees its own envelope.
+    input.mode;
+    void expected;
+    return {update(){},focus(){},dispose(){}};
+  },
+});
+backend.registerConcludeType({id:"end",label:"End",contractVersion:1,tool:{toolName:"selected_end",description:"Assess"},conclusionSchema:Type.Number()});
+frontend.registerConcludeRenderer<{expected:number},number>({id:"end",supportedContractVersions:[1],formatConclusionBadge(input){
+  const value:number=input.payload;
+  // @ts-expect-error The formatter receives the conclusion input only.
+  input.problem;
+  // @ts-expect-error Conclusion input is read-only.
+  input.statement = "changed";
+  return value>0 ? {text:"Done"} : undefined;
+},mountConcluded(_container,data:PluginConcludedProblemData<{expected:number},number>){
+  // @ts-expect-error Canonical pose and close are detached, deeply readonly.
+  data.problem.input.payload.expected=data.conclusion.input.payload;
+}});
+backend.registerRecordKind({id:"practice",label:"Practice",extract(batch){
+  const relation:PluginRecordPracticeConclusion|undefined=batch.context.practiceConclusions?.[0];
+  if (!relation) return;
+  const closeId:string=relation.close.resultMessageId;
+  const attempt=batch.context.messages[relation.attempts[0]!.messageIndex];
+  const input=relation.problem.input;
+  // @ts-expect-error The saved record relation is readonly.
+  relation.close.resultMessageIndex=12;
+  // @ts-expect-error Target references are readonly too.
+  input.target?.push("other");
+  if (input.payload && typeof input.payload === "object" && "committed" in input.payload) {
+    // @ts-expect-error The selected pose payload is deeply readonly.
+    input.payload.committed = "other";
+  }
+  void [closeId,attempt];
+}});
+void [wrapLegacyDefinition, wrapLegacyRenderer];
+// @ts-expect-error Legacy plugin poses must commit a model solution.
 const missingSolution:PluginProblemInput={statement:"Code",mode:"composition",payload:{}};
 const falseObservation:PluginProblemProcessingOutcome={result:false};
 // @ts-expect-error The processing envelope does not assess correctness.

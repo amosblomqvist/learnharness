@@ -7,7 +7,7 @@ import { SurfaceRegion, usePageSurfaceBoundary } from "../components/plugin-surf
 import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets";
 import { PluginWidgets } from "../components/plugins";
 import { rightPanelLayouts } from "../components/right-panel-layout";
-import type { PluginFrontendContext, PluginPageWindowRegistration, PluginSidePanelContext, PluginSidePanelRegistration } from "../src/core/plugins";
+import type { PluginFrontendContext, PluginPageWindowRegistration, PluginRegisteredPageWindow, PluginSidePanelContext, PluginSidePanelRegistration } from "../src/core/plugins";
 import type { PluginWidgetHandle, PluginSurfaceProps } from "../src/core/plugin-ui";
 import { mountPluginChrome } from "./helpers/plugin-chrome";
 
@@ -19,8 +19,8 @@ function Page({ view, session }: { view: string; session?: boolean }) {
 	const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
 	const targetRef = useRef<ReturnType<typeof usePageSurfaceBoundary>>(undefined);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: view, panelView: session ? ["session", view] : ["plugin-view", "fixture", view], bodyRef: body, frameRef: frame, panelRef: region,
-		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionId: view, surfaceTarget: targetRef.current!, view: {
-			kind: "teaching", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
+		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionKindId: "teach", sessionId: view, surfaceTarget: targetRef.current!, view: {
+			kind: "teaching", sessionKindId: "teach", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
 			compacting: false, phase: "teach", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 		} }) });
 	targetRef.current = target;
@@ -71,6 +71,7 @@ it("registered floats use one exact page opening, remember placement and remount
 		await act(async () => { stale = f.float.open(); f.float.open(target); });
 		assert.equal(f.mounts.length, 1);
 		const first = f.mounts[0]!;
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "floating placement");
 		assert.equal(first.context.surfaceTarget, target);
 		assert.equal(first.context.surface, "plugin-view");
 		assert.deepEqual(layout().floating?.map(entry => entry.id), [floatingId]);
@@ -123,6 +124,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		assert.equal(layout().floating, undefined);
 		assert.ok(first.input.closest("[data-right-panel]") === panel().region, "successful pin moves the existing field into the panel");
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "pinned placement");
 		assert.equal(first.input.value, "live");
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.equal(f.writes.length, writes + 2);
@@ -156,6 +158,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.equal(panel().region.hidden, false);
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.ok(get("[data-plugin-session-surface]").contains(f.mounts.find(mount => mount.id === "cover")!.input));
+		assert.equal(get("[data-plugin-session-surface]").getAttribute("data-plugin-shortcut-view"), "cover");
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		await f.enter("second"); await act(async () => { f.float.open(); });
 		await f.enter();
@@ -164,6 +167,90 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId]);
 		assert.equal(layout("second").floating, undefined);
 		assert.match(storage.get(pref)!, /^\{"version":1,/, "legacy panel layout retains v1 after new placement is forgotten");
+	} finally { await f.close(); }
+});
+
+it("registered surfaces preserve the requested cover background across Pin and Unpin; default covers stay dimmed", async () => {
+	const f = await fixture(new Map());
+	try {
+		const props: PluginRegisteredPageWindow = { id: "paper", title: "Paper", presentation: "surface", background: "opaque", dockable: true, mount() {} };
+		let paper!: PluginPageWindowRegistration, defaultCover!: ReturnType<PluginPageWindowRegistration["open"]>;
+		await act(async () => { paper = f.ctx.registerPageWindow(props); });
+		props.background = "dimmed";
+		const frame = () => get("[data-plugin-session-surface-frame]");
+		await act(async () => { defaultCover = f.cover.open(); });
+		assert.ok(frame().classList.contains("bg-background/80"));
+		await act(async () => { defaultCover.dispose(); paper.open(); });
+		assert.ok(frame().classList.contains("bg-background"));
+		const original = frame();
+		await f.click(get("[data-page-surface-corner-pin]"));
+		assert.equal(frame(), original);
+		assert.ok(!frame().classList.contains("bg-background"), "opaque is a cover option, not tab paint");
+		await f.click(get("[data-right-panel-unpin]"));
+		assert.equal(frame(), original);
+		assert.ok(frame().classList.contains("bg-background"));
+		assert.throws(() => f.ctx.registerPageWindow({ ...props, id: "invalid-paper", background: "unrecognized" as never }), /background/);
+	} finally { await f.close(); }
+});
+
+for (const hidden of [false, true]) {
+	it(`closing an exact restored window does not ${hidden ? "show a hidden panel" : "select its inactive tab"}`, async () => {
+		const f = await fixture(new Map());
+		try {
+			const departed = boundary().target;
+			await act(async () => { f.oldPanel.open(); f.cover.open(); });
+			await f.click(get("[data-page-surface-corner-pin]"));
+			const first = f.mounts.find(mount => mount.id === "cover")!;
+			const firstPanel = panel();
+			if (hidden) await act(async () => firstPanel.hide());
+			else await act(async () => firstPanel.select(firstPanel.getSnapshot().entries.find(entry => entry.title === "Existing companion")!.id));
+			await f.enter("second");
+			assert.ok(first.context.signal.aborted);
+			assert.throws(() => f.cover.close(departed), /no longer active/);
+			await act(async () => f.cover.close()); // Different live page with no opening.
+			assert.ok(layout().entries.some(entry => entry.id[2] === "cover"));
+
+			await f.enter();
+			const current = panel(), restored = f.mounts.filter(mount => mount.id === "cover").at(-1)!;
+			assert.notEqual(restored.context.signal, first.context.signal);
+			assert.equal(current.getSnapshot().visible, !hidden);
+			const focus = hidden ? get("[data-main-focus]") : f.mounts.filter(mount => mount.id === "old").at(-1)!.input;
+			focus.focus();
+			const other = current.getSnapshot().entries.find(entry => entry.title === "Existing companion")!;
+			const seen: { visible: boolean; active: string | null }[] = [];
+			const off = current.subscribe(() => seen.push(current.getSnapshot()));
+			try { await act(async () => f.cover.close(hidden ? undefined : boundary().target)); }
+			finally { off(); }
+			assert.ok(restored.context.signal.aborted);
+			assert.deepEqual(current.getSnapshot().entries.map(entry => entry.id), [other.id]);
+			assert.equal(current.getSnapshot().visible, !hidden);
+			assert.equal(document.activeElement, focus);
+			assert.ok(seen.length > 0);
+			assert.ok(seen.every(snapshot => snapshot.visible === !hidden && (hidden || snapshot.active === other.id)));
+			assert.deepEqual(layout().entries.map(entry => entry.id), [panelId]);
+			await f.enter("second"); await f.enter();
+			assert.equal(f.mounts.filter(mount => mount.id === "cover").length, 2, "real close forgets the pin on return");
+		} finally { await f.close(); }
+	});
+}
+
+it("omitted close with no current page leaves the hidden pin alone; an explicit expired target still throws", async () => {
+	const f = await fixture(new Map());
+	try {
+		const departed = boundary().target;
+		await act(async () => { f.cover.open(); });
+		await f.click(get("[data-page-surface-corner-pin]"));
+		await act(async () => panel().hide());
+		const remembered = layout();
+		await f.render(<PluginWidgets />);
+		assert.equal(findCurrentSurfaceBoundary(document), undefined);
+		assert.ok(f.mounts[0]!.context.signal.aborted);
+		assert.throws(() => f.cover.close(departed), /no longer active/);
+		await act(async () => f.cover.close());
+		assert.deepEqual(layout(), remembered);
+		await f.enter();
+		assert.equal(f.mounts.length, 2, "return still restores the remembered opening");
+		assert.equal(panel().getSnapshot().visible, false, "close without a page did not reveal the pin");
 	} finally { await f.close(); }
 });
 
@@ -209,7 +296,7 @@ it("disposing a registration keeps a same-ID opening made by its mount's abort l
 		});
 		assert.equal(layout().floating?.at(-1)?.id[2], "swap");
 		await act(async () => { old.dispose(); });
-		await act(async () => { old.open().dispose(); oldOpening.dispose(); old.dispose(); });
+		await act(async () => { old.open().dispose(); old.close(); old.close(boundary().target); oldOpening.dispose(); old.dispose(); });
 		assert.equal(signals.length, 1, "replacement opens during the old mount's synchronous abort");
 		assert.equal(signals[0]?.aborted, false);
 		await f.enter("second"); await f.enter();

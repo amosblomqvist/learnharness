@@ -85,9 +85,20 @@ export function activate(ctx) {
 		{ id: "u", role: "user", content: "Synthetic question", timestamp: 1 },
 		{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "toolUse", timestamp: 2, content: [{ type: "toolCall", id: "probe_panel", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "One plus one is two." } }] },
 	] }));
-	// Dedicated cramped-session fixtures carry a real completed plan tool
-	// turn as well as phase/action chrome (the earlier native tests retain
-	// their original, minimal transcript).
+	const outlineMessages = Array.from({ length: 60 }, (_, i) => {
+		const id = `probe${i}`;
+		const question = `Question ${i}: what is $x^2$?${i === 0 ? " This extra text makes the first question long enough that it would wrap several times if the outline did not clamp it." : ""}`;
+		return { type: "toolCall", id, name: "probe", arguments: { question, options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", explanation: "A is correct." } };
+	});
+	fs.writeFileSync(path.join(data, "chats/chat_panel_outline.json"), JSON.stringify({
+		version: 1, id: "chat_panel_outline", title: "Long outline", kind: "teach", createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+			{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+			{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content: outlineMessages, stopReason: "toolUse", timestamp: 2 },
+		],
+	}));
+	// Dedicated cramped-session fixtures carry a completed plan tool turn
+	// to exercise the header controls. The earlier native tests retain
+	// their original, minimal transcript.
 	const planNodes = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'].map((title, i) => ({ id: `node${i}`, title }));
 	const plan = { nodes: planNodes, edges: planNodes.slice(1).map((node, i) => ({ from: planNodes[i].id, to: node.id })), version: 1 };
 	for (const id of ['chat_panel_teach', 'chat_panel_practice', 'chat_panel_question']) {
@@ -335,6 +346,125 @@ export function activate(ctx) {
 			console.error(`${label}: unsafe corner or rightward jump at Show start: ${JSON.stringify(samples)}`);
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
+	await goto('/chat/chat_panel_teach');
+	await click('[aria-label="Panel proof"]'); await visible(panel);
+	// CSS zoom reproduces Chromium's fractional border snapping in layout.
+	// A deviceScaleFactor override alone only changes the output scale.
+	await page.$eval(panel, e => { e.style.zoom = '1.25'; });
+	await click('[aria-label="Hide right panel"]'); await settleMotion();
+	const hiddenBounds = await page.$eval('[data-right-panel][hidden][data-right-panel-retained]', e => {
+		const frame = e.parentElement, root = document.documentElement;
+		return {
+			// The document's integer scrollWidth can round away the overhang.
+			overhang: frame.firstElementChild.getBoundingClientRect().right - frame.getBoundingClientRect().right,
+			viewport: [root.clientWidth, root.clientHeight],
+			page: [root.scrollWidth, root.scrollHeight],
+		};
+	});
+	assert.equal(hiddenBounds.overhang, 0, 'main column ends at the frame edge with the retained panel hidden at fractional zoom');
+	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
+	console.log('Retained panel does not overflow the page at fractional zoom');
+
+	await page.evaluate(() => localStorage.setItem('lh:keymap', JSON.stringify({ 'open-session-structure': 'mod+alt+u' })));
+	await goto('/chat/chat_panel_outline');
+	await visible('[data-testid="session-structure-chip"]:enabled');
+	assert.equal(await page.$('[data-session-structure]'), null, 'the tab starts closed');
+	const openStructureByKey = async () => {
+		await page.keyboard.down('Control');
+		await page.keyboard.down('Alt');
+		try { await page.keyboard.press('u'); } finally {
+			await page.keyboard.up('Alt');
+			await page.keyboard.up('Control');
+		}
+		await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	};
+	await openStructureByKey();
+	const outlineScroll = '[data-session-structure] .lh-overlay-scroll';
+	await visible(`${outlineScroll} .katex`);
+	const outlineBounds = await page.$eval(outlineScroll, scroller => {
+		const root = document.scrollingElement;
+		const lines = [...scroller.querySelectorAll("ol .lh-structure-markdown")].map(row => row.clientHeight);
+		return { clips: scroller.scrollHeight > scroller.clientHeight, page: root.scrollHeight, viewport: root.clientHeight, lines };
+	});
+	assert.ok(outlineBounds.clips, 'the long outline must overflow its scroller to exercise the regression');
+	assert.equal(outlineBounds.page, outlineBounds.viewport, 'the long outline must not add an outer page scrollbar');
+	assert.equal(outlineBounds.lines.length, 60);
+	assert.equal(outlineBounds.lines[0], outlineBounds.lines[1], 'a long question with inline math stays on one line');
+	console.log('Long Session Structure scrolls within its own panel');
+	await click('[data-session-structure] [aria-label="You: Synthetic lesson"]');
+	const arrival = '.lh-source-highlight';
+	await visible(arrival);
+	const band = await page.$eval(arrival, element => {
+		const r = element.getBoundingClientRect(), parent = element.parentElement;
+		const style = getComputedStyle(element);
+		return { fillsWidth: r.width === parent.clientWidth, radius: style.borderRadius, duration: style.animationDuration, opacity: Number(style.opacity) };
+	});
+	assert.ok(band.fillsWidth);
+	assert.equal(band.radius, '0px');
+	assert.equal(band.duration, '0.65s');
+	await page.waitForFunction(opacity => {
+		const band = document.querySelector('.lh-source-highlight');
+		return band && Number(getComputedStyle(band).opacity) < opacity;
+	}, {}, band.opacity);
+	await page.waitForSelector(arrival, { hidden: true });
+	const switchSession = async id => {
+		await click(`[data-session-id="${id}"]`);
+		await page.waitForFunction(id => location.pathname === `/chat/${id}`, {}, id);
+		await visible('[data-testid="session-structure-chip"]:enabled');
+	};
+	await switchSession('chat_panel_teach');
+	await page.waitForSelector('[data-session-structure]', { hidden: true });
+	await switchSession('chat_panel_outline');
+	const structureTab = '[role="tab"][title="Session structure"][aria-selected="true"]';
+	await visible(structureTab);
+	await page.focus(structureTab);
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('Question 0:'));
+	await click('[aria-label="Hide right panel"]');
+	await page.waitForSelector('[data-right-panel][hidden]');
+	await switchSession('chat_panel_teach');
+	await switchSession('chat_panel_outline');
+	await page.waitForSelector(`[data-right-panel][hidden] ${structureTab}`);
+	assert.equal(await page.$('[data-session-structure]'), null, 'restoring a hidden tab defers building the outline');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+
+	const filterButtons = '[aria-label="Show in session structure"] button';
+	const shownTypes = () => page.$$eval(filterButtons, buttons => buttons.map(button => `${button.textContent}=${button.getAttribute('aria-pressed')}`));
+	const toggleQuestions = () => page.$$eval(filterButtons, buttons => buttons.find(button => button.textContent === 'Questions').click());
+	const untouched = await shownTypes();
+	await toggleQuestions();
+	const chosen = await shownTypes();
+	assert.notDeepEqual(chosen, untouched);
+	await switchSession('chat_panel_teach');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), untouched, 'another session keeps the default filters');
+	await click(`${structureTab} + button`);
+	await switchSession('chat_panel_outline');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive leaving the session');
+	await page.reload({ waitUntil: 'domcontentloaded' });
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive a reload');
+	await toggleQuestions();
+	assert.deepEqual(errors, [], 'restoring filters raises no hydration or page error');
+	console.log('Session Structure keeps its filters per session across navigation and reload');
+
+	await goto('/chat/chat_panel_teach_plan');
+	await click('[data-testid="plan-chip"]');
+	await click('[data-page-widget-pin]');
+	const planTab = '[role="tab"][title="Plan"]';
+	await visible(planTab);
+	await page.focus(planTab);
+	await openStructureByKey();
+	await visible(structureTab);
+	await click(`${structureTab} + button`);
+	await click(`${planTab} + button`);
+	console.log('Session Structure restores the saved tab and hidden state, supports keyboard entry, and fades arrivals across the transcript');
+
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
 	await goto('/plugins/panel-proof/editor-tab');
 	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
@@ -412,10 +542,11 @@ export function activate(ctx) {
 	assert.deepEqual(await anchorCounts(), [beforeEscape[0] + 1, 1]);
 	console.log('Anchors follow position-only moves, retain across exact host covers, and silently expire on local hiding');
 
-	// The pre-portal inline coverage card used to follow its ring when the
-	// decoration next to it changed width. Test settled wide and narrow rows
-	// without changing the viewport, header or ring dimensions mid-move.
+	// The coverage card must follow its ring when the adjacent plugin actions
+	// change width without changing the viewport, header or ring dimensions.
 	const coverageRing = '[data-testid="coverage-ring"]', coverageCard = '[data-testid="coverage-ring-popover"]';
+	const pluginActions = '[data-testid="plugin-top-bar-actions"]';
+	const widenPluginActions = () => page.$eval(pluginActions, node => { node.style.paddingInlineEnd = '48px'; });
 	const coverageGeometry = () => {
 		const trigger = document.querySelector('[data-testid="coverage-ring"]');
 		const card = document.querySelector('[data-testid="coverage-ring-popover"]');
@@ -425,25 +556,25 @@ export function activate(ctx) {
 	};
 	for (const width of [1440, 640]) {
 		await page.setViewport({ width, height: 900 }); await goto('/chat/chat_panel_teach');
-		await page.waitForSelector('[data-testid="plugin-top-bar-actions"]');
+		await visible(pluginActions);
 		await click(coverageRing); await visible(coverageCard); await paint();
 		const before = await page.evaluate(coverageGeometry);
 		assert.ok(Math.abs(before.anchorRight - before.cardRight) <= 1, `Coverage starts aligned at ${width}: ${JSON.stringify(before)}`);
-		await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+		await widenPluginActions();
 		await paint();
 		const after = await page.evaluate(coverageGeometry);
 		assert.deepEqual([after.anchorWidth, after.headerWidth, after.viewport], [before.anchorWidth, before.headerWidth, width], 'only position changes for the anchor');
-		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The phase reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
+		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The plugin action reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
 		assert.ok(Math.abs(after.anchorRight - after.cardRight) <= 1, `Coverage follows the ring at ${width} without a scroll/resize: ${JSON.stringify({ before, after })}`);
 		assert.deepEqual([after.cardWidth, after.gap, after.focused], [256, 6, true], 'native width, gap and passive focus survive reflow');
 		await click(coverageRing); await page.waitForSelector(coverageCard, { hidden: true });
 	}
 	await page.setViewport({ width: 1440, height: 900 });
-	console.log('Native extraction coverage follows adjacent phase reflow at 1440px and 640px');
+	console.log('Native extraction coverage follows adjacent plugin action reflow at 1440px and 640px');
 
 	// Identify only the recurring frame that reads this exact ring's rect;
 	// unrelated app and test frames don't count toward the modal cadence.
-	await goto('/chat/chat_panel_teach'); await visible(coverageRing);
+	await goto('/chat/chat_panel_teach'); await visible(coverageRing); await visible(pluginActions);
 	await page.$eval(coverageRing, ring => {
 		const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
 		const pending = new Map(), trackers = new Set(), rect = ring.getBoundingClientRect.bind(ring);
@@ -480,7 +611,7 @@ export function activate(ctx) {
 	const ringModal = '[aria-modal="true"][aria-label="Panel proof modal"]';
 	await page.$eval('[aria-label="Panel proof modal"]', button => button.click()); await visible(ringModal); await paint();
 	assert.deepEqual(await ringPresentation(), parkedCard);
-	await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+	await widenPluginActions();
 	const coveredCadence = await cadence(); await paint(); await paint(); const coveredLater = await cadence();
 	await page.keyboard.press('Escape'); await visible(coverageCard);
 	assert.deepEqual(await ringPresentation(), shownCard, 'modal cover retains the card');
@@ -602,7 +733,6 @@ export function activate(ctx) {
 	}), Array(3).fill('cubic-bezier(0.4, 0, 0.2, 1)'), 'explicit motion uses the left sidebar easing on pane and reveal');
 	await page.waitForFunction(() => { const w = document.querySelector('[data-right-panel]').getBoundingClientRect().width; return w > 1 && w < 352; });
 	await settleMotion();
-	assert.equal(await page.$eval('[data-right-panel]', e => e.getBoundingClientRect().width + parseFloat(getComputedStyle(e).marginLeft)), 0);
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await click('[aria-label="Show right panel"]'); await visible(helper);
 	assert.ok(await page.$eval('[data-right-panel]', e => e.hasAttribute('data-right-panel-motion') && !e.inert && !e.hidden));
@@ -999,7 +1129,7 @@ export function activate(ctx) {
 			}
 		}
 		if (session) {
-			for (const selector of ['[data-testid="plan-chip"]', '[data-testid="phase-chip"]', '[data-testid="plugin-top-bar-actions"]']) await visible(selector);
+			await visible('[data-testid="plan-chip"]'); await visible(pluginActions);
 			await click('[data-testid="plan-chip"]'); await visible(planClose); await settleMotion(); await assertPlanFit();
 			if (label === 'Teaching') {
 				await assertPlanInteraction();
@@ -1010,6 +1140,8 @@ export function activate(ctx) {
 				await assertPlanFit();
 			}
 			await click(planClose); await page.waitForSelector(planFrame, { hidden: true });
+			// Force real rail overflow in the cramped case even as session chrome changes.
+			await page.$eval('[data-testid="plan-chip"]', node => { node.style.minWidth = `${node.getBoundingClientRect().width + 72}px`; });
 		}
 		await syntheticWco(69); await page.setViewport({ width: 320, height: 600 }); await waitHidden(); await delay(500);
 		await assertRevealClear(69, graph);

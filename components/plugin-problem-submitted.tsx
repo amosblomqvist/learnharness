@@ -3,33 +3,33 @@
 import { useEffect, useMemo, useRef, useState, type ReactPortal } from "react";
 import { createPortal } from "react-dom";
 import { clonePluginQuestionJson, freezePluginQuestionValue, readPluginProblemSubmission,
-  type PluginProblemSnapshot, type PluginProblemSubmission, type PluginCleanup } from "@/src/core";
+  type PluginSavedProblemSnapshot, type PluginProblemSubmission, type PluginCleanup } from "@/src/core";
 import type { ProblemRendererRegistration } from "./plugin-manager";
 import { usePlugins } from "./plugins";
-import { problemMountContext } from "./plugin-problem-dock";
+import { problemMountContext, problemRendererMatches } from "./plugin-problem-dock";
 import { ThinkingBlock } from "./thinking-block";
 import { SubmittedImages } from "./submitted-images";
 import { StatusBadge } from "./ui/status-badge";
 import { readOutcomeBadge } from "./plugin-badge";
 
-export function PluginProblemSubmitted(props: { data: unknown; snapshot?: PluginProblemSnapshot | null; chatId: string }) {
+export function PluginProblemSubmitted(props: { data: unknown; snapshot?: PluginSavedProblemSnapshot | null; chatId: string }) {
   const { snapshot } = usePlugins();
-  const registration = props.snapshot ? snapshot.problemRenderers?.find(entry => entry.pluginId === props.snapshot!.pluginId && entry.renderer.id === props.snapshot!.typeId && entry.renderer.supportedContractVersions.includes(props.snapshot!.contractVersion)) : undefined;
+  const registration = props.snapshot ? snapshot.problemRenderers?.find(entry => problemRendererMatches(props.snapshot!, entry)) : undefined;
   return <PluginProblemSubmittedContent {...props} registration={registration} />;
 }
 export function PluginProblemSubmittedContent({ data, snapshot, chatId, registration }: {
-  data: unknown; snapshot?: PluginProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration;
+  data: unknown; snapshot?: PluginSavedProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration;
 }) {
   const submitted = readPluginProblemSubmission(data);
   return submitted ? <SubmittedBody submitted={submitted} snapshot={snapshot} chatId={chatId} registration={registration} /> : <p role="status">Problem unavailable</p>;
 }
-function SubmittedBody({ submitted, snapshot, chatId, registration }: { submitted: PluginProblemSubmission; snapshot?: PluginProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration }) {
+function SubmittedBody({ submitted, snapshot, chatId, registration }: { submitted: PluginProblemSubmission; snapshot?: PluginSavedProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration }) {
   const root = useRef<HTMLDivElement>(null), header = useRef<HTMLSpanElement>(null), footer = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [hostBadge, setHostBadge] = useState<{ owner: object; portal: ReactPortal } | null>(null);
   const bound = snapshot?.problemId === submitted.problemId && snapshot.pluginId === submitted.pluginId && snapshot.typeId === submitted.typeId && snapshot.contractVersion === submitted.contractVersion;
   const current = registration?.isCurrent?.() !== false;
-  const renderer = current && bound && registration?.pluginId === snapshot.pluginId && registration.renderer.id === snapshot.typeId && registration.renderer.supportedContractVersions.includes(snapshot.contractVersion) ? registration.renderer : undefined;
+  const renderer = current && bound && registration && problemRendererMatches(snapshot, registration) ? registration.renderer : undefined;
   const mount = renderer?.mountSubmitted;
   const savedProcessing = bound && snapshot.requiresProcessing ? submitted.processing : undefined;
   const format = savedProcessing !== undefined ? renderer?.formatProcessingBadge : undefined;
@@ -71,7 +71,7 @@ function SubmittedBody({ submitted, snapshot, chatId, registration }: { submitte
     {hostBadge?.owner === owner && current && hostBadge.portal}
     <div ref={root} hidden={!mount || failed} />
     {(!mount || failed) && <div className="whitespace-pre-wrap text-sm">{typeof submitted.submission === "string" ? submitted.submission : JSON.stringify(submitted.submission, null, 2)}
-      {submitted.processing && <pre className="mt-2 overflow-auto text-xs">{JSON.stringify(submitted.processing, null, 2)}</pre>}
+      {snapshot?.protocolVersion !== 2 && submitted.processing && <pre className="mt-2 overflow-auto text-xs">{JSON.stringify(submitted.processing, null, 2)}</pre>}
     </div>}
     <SubmittedImages images={submitted.images?.submission} />
     {(submitted.thinking !== "" || !!submitted.images?.thinking?.length) && <ThinkingBlock label="YOUR THINKING" text={submitted.thinking} images={submitted.images?.thinking} inCard />}

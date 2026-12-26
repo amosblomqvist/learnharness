@@ -1,7 +1,9 @@
 # Plugin-defined practice problems — host API v1
 
-Custom **practice problem types** share the native practice lifecycle, not teaching
-questions, a second lifecycle, a separate conclusion tool or a new assessment system.
+Custom **practice problem types** share the native practice lifecycle: one active
+problem, multiple attempts, and a conclusion or dismissal. An additive problem uses
+native `conclude`. An opted-in practice kind can pair its own selected pose and
+conclusion tools without creating a separate workflow.
 This describes the matching source/build. Match the target app using the downloaded skill's
 `bundle.json`; API v1 alone does not identify every available capability. Public types live in
 `src/core/plugin-problems.ts` and the type-only `learnharness-plugin-api` SDK.
@@ -10,26 +12,85 @@ This describes the matching source/build. Match the target app using the downloa
 
 - A backend registers one posing tool per problem type. It is contributed to **practice
   agents only**, subject to the existing package-atomic tool-name collision admission.
-- Native and plugin poses share the same synchronous one-active-problem gate and graph
-  target validation. Failed/dangling poses do not activate a problem. An acknowledged
+- Native and plugin poses share the same synchronous one-active-problem gate.
+  Native practice keeps graph target validation. A bound practice kind validates
+  against its own record's optional `practiceTargets` resolver, or against the
+  native graph only if it explicitly binds `record: "graph"`. Failed/dangling
+  poses do not activate a problem. An acknowledged
   pose ends the turn, including mixed tool batches, and owes no automatic continuation.
-  Before acknowledgment, the generic collapsible tool trace is intentionally unchanged:
+  For additive problems, before acknowledgment the generic collapsible tool trace is unchanged:
   its expandable arguments may include the committed solution, like inspectable agent
   thinking. Accepted poses use the statement-only problem card.
-- Every pose has `statement`, `mode: "recall" | "discrimination" | "composition"`, optional
+- An additive pose has `statement`, `mode: "recall" | "discrimination" | "composition"`, optional
   `target: string[]`, required `modelSolution: string`, and plugin-defined `payload`.
-  Common fields and their model-facing descriptions come from the native practice schema.
-- The host persists the accepted plugin contract in the actual pose acknowledgment's
+  Common fields come from the native practice schema; the bound record describes
+  the optional target field or omits it when unavailable.
+- For additive problems, the host persists the accepted plugin contract in the actual pose acknowledgment's
   `details.pluginProblem`. The saved contract, not a live registry lookup or a guessed
   tool name, identifies historical/active plugin problems. No second question ledger is
   needed: unlike teaching-question placeholders, practice acknowledgments already persist.
+  A plugin-record pose keeps the original target values and order in its snapshot;
+  resolved ids live only in its exact saved `lhPracticeTarget` annotation. An explicit
+  Graph binding instead keeps the ordinary native Graph validation and snapshot input,
+  including its usual name normalization. Raw model arguments are unchanged either
+  way. Historical display and extraction never re-resolve targets, and a stamp is not
+  replay authority.
 - One problem accepts multiple learner submissions. Only the existing **`conclude`** tool
-  records the model's final assessment and closes it. The native conclusion card reveals
-  the original pose's committed `modelSolution`; plugins do not supply a conclusion tool.
-- Normal practice dismissal remains available and silent. Disabling/removing a plugin,
-  missing a renderer, or declaring an incompatible contract does **not** replace the
-  problem with a native text editor or lose its committed solution. Submission is
-  unavailable until compatible implementations return, or the learner dismisses it.
+  closes native and additive plugin problems. The native conclusion card reveals their
+  original committed `modelSolution`.
+- Disabling/removing a problem plugin, missing a renderer, or declaring an incompatible
+  contract does **not** replace the problem with a native text editor or lose its committed
+  solution. Submission is unavailable until compatible implementations return. Dismissal
+  remains silent and available while the session's own kind is available. If that kind
+  is unavailable, the session is read-only until a matching kind returns.
+
+## Selected problem and conclusion pairs
+
+Declare `practiceLifecycle: { problems: [{ problemTypeId, concludeTypeId }] }` on a
+practice kind. Both IDs are local to the kind's plugin. Register the problem with
+`registerProblemType` and `availability: "selected"`, and register the closer separately
+with `registerConcludeType({ id, label, contractVersion, tool, conclusionSchema })`.
+Several problem types can share one closer. Additive problem types are not offered in
+these sessions. The native `problem` and `conclude` tools still follow the kind's
+settings: `conclude` is offered exactly when `problem` is offered. Neither can replace
+a missing selected pair during creation.
+
+The selected pose's envelope is `{ statement, payload, target? }`. Its public
+`statement` must be nonblank. `target` is available only when the bound record can
+resolve it. There are no `mode` or `modelSolution` fields. The conclusion's envelope is
+`{ statement, payload }`; `conclusionSchema` describes the payload. The host owns the
+tool execution and validates it against the **saved** pairing. The conclusion does not
+stop the turn. No ordinary same-name tool or native conclusion can release a selected
+pose. Changes to live registration cannot reinterpret a saved pose or conclusion.
+A saved problem can still be concluded while its session kind is active, the kind
+still lists the pair, and a closer matching the saved contract is registered.
+Removing only the problem type blocks new poses and submissions for that type;
+it does not block the saved conclusion. Dismissal ends the exact active problem
+silently, without invoking the closer.
+
+Register a selected problem's editor with `registerProblemRenderer` and
+`availability: "selected"`. Use `registerConcludeRenderer` for the closer's local type
+and supported versions. Its optional `formatConclusionBadge` receives only a detached,
+read-only copy of the accepted conclusion input (`{ statement, payload }`) and returns
+`PluginBadgeProps`. Its optional `mountConcluded` receives a detached, read-only copy of
+the exact accepted pose and conclusion, and an abort signal. Both
+run only for an acknowledged conclusion of that owner, type and version. Without a
+compatible renderer, the host shows the public statement and no assessment badge.
+Failed or unacknowledged lifecycle calls do not expose raw arguments. Exports and
+side questions use the public statements; they do not call renderers or disclose
+private pose or conclusion payloads. The host never displays or exports a selected
+problem's processing result or error; the plugin's own submitted renderer and badge
+formatter can still receive it. Trusted plugin code reading `ctx.view.input` and
+`ctx.view.messages` can see private data, including the pose payload before conclusion.
+`ctx.view.transcript` does not expose that private data. Do not show the learner a
+private payload before the problem is concluded.
+
+When the problem owner's record extracts a batch containing an accepted selected
+conclusion result, `batch.context.practiceConclusions` identifies the exact problem,
+conclusion and admitted attempts in that capture. The relation includes the private
+pose and conclusion inputs for extraction. Referenced messages can be context-only;
+read their indexed entries without treating them as new batch members. Dismissals,
+failed closes and merely proposed closes produce no relation.
 
 ## Backend registration
 
