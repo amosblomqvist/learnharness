@@ -354,11 +354,30 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
     }),
   ] }) });
   const tab = registerTab?.(view.contentDOM, event => runScopeHandlers(view, event, "editor"), { signal });
+  let pendingEnd = false;
+  const endInput = new AbortController();
+  // An input inside Notes wins if CodeMirror deferred the automatic scroll.
+  for (const type of ["pointerdown", "wheel", "keydown"]) {
+    view.scrollDOM.addEventListener(type, () => { pendingEnd = false; }, { capture: true, passive: true, signal: endInput.signal });
+  }
+  // CodeMirror can redraw its virtualized content between the read and
+  // write phases. Let the browser clamp to the current scroll extent,
+  // including padding, without moving the caret or an ancestor scroller.
+  const end = {
+    read: (view: EditorView) => pendingEnd && view.dom.isConnected && !view.dom.closest("[hidden]"),
+    write: (visible: boolean, view: EditorView) => {
+      if (pendingEnd && visible) view.scrollDOM.scrollTop = Number.MAX_SAFE_INTEGER;
+      pendingEnd = false;
+    },
+  };
+  const scrollToEnd = () => { pendingEnd = true; view.requestMeasure(end); };
   return {
+    scrollToEnd,
     focus() {
       const selection = blurredSelection ?? view.state.selection;
-      view.dispatch({ selection, effects: EditorView.scrollIntoView(selection.main.head), annotations: Transaction.addToHistory.of(false) });
+      view.dispatch({ selection, annotations: Transaction.addToHistory.of(false) });
       view.focus();
+      scrollToEnd();
     },
     update(next: string) {
       const before = view.state.doc.toString();
@@ -374,6 +393,6 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
         });
       } finally { external = false; }
     },
-    dispose() { tab?.dispose(); view.destroy(); },
+    dispose() { endInput.abort(); tab?.dispose(); view.destroy(); },
   };
 }
