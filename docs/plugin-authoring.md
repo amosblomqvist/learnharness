@@ -1527,8 +1527,9 @@ accepted attempts and, once the problem is over, an `end` that is either `"concl
 the conclusion or `"dismissed"` with the dismissal's message. Every batch in a run gets the
 same list, including problems from earlier batches and one that is still open; use
 `batchMessageIndexes` to see what is new. It is absent when there is none. Read selected
-poses, attempts, conclusions and dismissals from this list, not from raw markers: the host
-refused any of the owner's that it does not list.
+poses, attempts, conclusions and dismissals from this list, not from raw markers. Any of
+the owner's that are not listed do not count in this capture. That includes one the host
+accepted when it was saved, if a later message has since made it ambiguous.
 
 After an authorized `extract` returns, the host atomically checkpoints only that
 batch's members. Context is not covered by being read. The record write and the host

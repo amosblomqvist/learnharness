@@ -297,8 +297,9 @@ export interface PluginRecordBatch {
 		 * Reading referenced poses/attempts does not give them another coverage credit. */
 		readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
 		/** Owner-only: every accepted selected problem in `messages`, in saved order,
-		 * the same in every batch of a run. Absent when there is none. The host refused
-		 * any selected pose of this plugin, or its attempt or end, that isn't listed. */
+		 * the same in every batch of a run. Absent when there is none. A selected
+		 * pose, attempt or end of this plugin that isn't listed doesn't count in this
+		 * capture, even if it did when it was saved. */
 		readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 	};
 	/** Aborted on Stop, extraction Off, source revocation or kind/plugin deactivation. */

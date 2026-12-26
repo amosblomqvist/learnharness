@@ -2830,8 +2830,9 @@ readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
 ### PluginRecordBatch context.practiceProblems
 
 Owner-only: every accepted selected problem in `messages`, in saved order,
-the same in every batch of a run. Absent when there is none. The host refused
-any selected pose of this plugin, or its attempt or end, that isn't listed.
+the same in every batch of a run. Absent when there is none. A selected
+pose, attempt or end of this plugin that isn't listed doesn't count in this
+capture, even if it did when it was saved.
 
 ```ts
 readonly practiceProblems?: readonly PluginRecordPracticeProblem[];

@@ -94,8 +94,8 @@ failed closes and merely proposed closes produce no conclusion relation.
 
 `batch.context.practiceProblems` gives that record every accepted selected problem in the
 capture, with its admitted attempts and its conclusion or dismissal. A problem that is still
-open has no `end`. A selected pose, attempt, close or dismissal the host refused is not
-listed.
+open has no `end`. A selected pose, attempt, close or dismissal that is not listed does
+not count in this capture.
 
 ## Backend registration
 
