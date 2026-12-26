@@ -1,5 +1,7 @@
 // Levels, bounds and what models see.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { it } from "node:test";
 import { lookup, dueItems } from "../../../src/repository/tools.ts";
 import { lookAlikes } from "../../../src/repository/extraction/candidates.ts";
@@ -207,4 +209,22 @@ it("saves no assessment asked before a removal the word is in, counts no failure
   h.record.messages = [user("u2", "casa")] as never;
   await h.deliver();
   assert.equal(asked(), 1);
+});
+
+it("counts nothing for an assessment that fails after a removal of its word was asked for", async t => {
+  let remove = () => {};
+  const h = await harness([user("u1", "casa"), teacher("a1", "Bien.")], (def, given) => {
+    if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [freeRecall("u1", "casa")] }] };
+    remove();
+    throw new Error("no answer");
+  });
+  t.after(h.dispose);
+  await h.store.saveBatch("gone", "x1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }],
+    [{ ...freeRecall("x1", "casa"), claim: null, fix: null, chat_id: "gone", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never]);
+  await h.store.saveSettings({ ...h.store.settings(), threshold: 1 });
+  remove = () => { void h.store.markRemoving("gone"); };
+  await h.deliver();
+  assert.equal(h.calls.filter(c => c.definitionId === "assess-v1").length, 1);
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.equal(readFileSync(join(h.dir, "repository", "retry.json"), "utf8").includes('"assessments":[]'), true);
 });

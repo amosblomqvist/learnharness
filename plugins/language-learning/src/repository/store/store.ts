@@ -257,6 +257,8 @@ export class Store {
   /** Whether a question of this chat used or brought the word. */
   usedBy(chatId: string, itemId: number): boolean { return this.index.used.get(chatId)?.has(itemId) ?? false; }
   /** Whether this question of the chat used or brought the word. */
+  /** Whether the question recorded any word. */
+  recorded(chatId: string, question: string): boolean { return this.index.asked.has(pair(chatId, question)); }
   askedBy(chatId: string, question: string, itemId: number): boolean { return this.index.asked.get(pair(chatId, question))?.has(itemId) ?? false; }
   markVariants(language: string, formKey: string): ItemRow[] {
     // Punctuation at the ends is ignored on both sides ("¿cuánto es?" for "cuánto es").
@@ -340,10 +342,14 @@ export class Store {
    * word, also when a word with its letters is saved: the pipeline decides. An observation for an item and message that
    * already has one is left out, so an edited message seen again adds nothing. Each of `messageIds` (the batch's
    * messages) is recorded as processed for the chat. `signal` is the batch's: once it is revoked nothing is saved. */
+  /** `removals` is the count read before the models were asked: what they were shown may since have been asked to be
+   * removed, so the batch is then refused and read again. */
   saveBatch(chatId: string, batchId: string, items: NewItem[], observations: NewObservation[],
-    meaningAdditions: { item_id: number; addition: string }[] = [], messageIds: readonly string[] = [], signal?: AbortSignal): Promise<{ itemIds: number[]; already: boolean }> {
+    meaningAdditions: { item_id: number; addition: string }[] = [], messageIds: readonly string[] = [], signal?: AbortSignal,
+    removals = this.removed): Promise<{ itemIds: number[]; already: boolean }> {
     return this.write(scope => {
       if (this.isRemoving(chatId) || this.batchState(chatId, batchId)) return { itemIds: [], already: true };
+      if (removals !== this.removed) throw new Error("Records were removed while this was being read. It will be read again.");
       const ids = highestIds(this.records);
       const refs = new Map<string, number>();
       for (const item of items) refs.set(item.ref, ++ids.item);
@@ -464,7 +470,10 @@ export class Store {
       const records = this.records;
       // Uses read from other sessions' saved questions, which may not be recorded yet. They keep a word by
       // themselves, whether or not there is room to record them.
+      // Read with every word in view: a word readers no longer see may be one a saved question holds.
+      this.index = derive(records, true);
       const read = otherUses().filter(use => !this.isRemoving(use.chatId));
+      this.refresh();
       this.removed++;
       // Ids already given out are kept first: removing records must not free them. Only the last such row is needed.
       // The chat's receipts go in the same replacement, so a full file has room for that row.
@@ -573,9 +582,9 @@ export class Store {
    * removal was. */
   saveAssessment(a: Omit<AssessmentRow, "id">, citedIds: number[], meaningAddition: string | undefined, { review = false } = {}): Promise<number | null> {
     return this.write(scope => {
+      if (this.withheld(a.item_id)) return null;
       const item = this.index.items.get(a.item_id);
       if (!item) throw new Error(`Unknown item ${a.item_id}.`);
-      if (this.withheld(a.item_id)) return null;
       const unknown = citedIds.find(id => !this.index.observationIds.has(id));
       if (unknown !== undefined) throw new Error(`Unknown observation ${unknown}.`);
       const id = highestIds(this.records).assessment + 1;
@@ -600,8 +609,10 @@ export class Store {
     return this.records.retry.assessments.find(a => a.item_id === itemId && a.last_observation_id === newestObservationId)?.attempts ?? 0;
   }
   /** Count one failed try. Returns the tries so far for this newest observation. */
-  recordAssessmentFailure(itemId: number, newestObservationId: number): Promise<number> {
+  /** The count of failures on this evidence, or null for a withheld word, which counts none. */
+  recordAssessmentFailure(itemId: number, newestObservationId: number): Promise<number | null> {
     return this.write(scope => {
+      if (this.withheld(itemId)) return null;
       const attempts = this.assessmentFailures(itemId, newestObservationId) + 1;
       const { retry } = this.records;
       this.save(scope, { retry: { ...retry, assessments: [...retry.assessments.filter(a => a.item_id !== itemId), { item_id: itemId, last_observation_id: newestObservationId, attempts }] } });

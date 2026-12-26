@@ -242,6 +242,7 @@ export class Pipeline {
    * and saves them in one write. */
   private async processBatch(chatId: string, language: string, batch: Batch, drill: Drill | null, models: Models, batchId: string, lease: AbortSignal): Promise<void> {
     const { store } = this.deps;
+    const removals = store.removals();
     const candidates = findCandidates(store, language, batch, drill);
     const input = extractInput(store, language, chatId, batch, candidates);
     const extracted = await this.worker<ExtractResult>(EXTRACT_ID, `extract:${chatId}:${batchId}`, input,
@@ -262,7 +263,7 @@ export class Pipeline {
     // New items take the extractor's meaning; a saved item's meaning only grows.
     const additions = extracted.items.flatMap(item => item.id !== undefined && item.meaning_addition?.trim() ? [{ item_id: item.id, addition: item.meaning_addition }] : []);
     lease.throwIfAborted();
-    const { itemIds } = await store.saveBatch(chatId, batchId, [...match.newItems.values()].filter(i => rows.usedRefs.has(i.ref)), rows.observations, additions, batch.messages.map(m => m.id), lease);
+    const { itemIds } = await store.saveBatch(chatId, batchId, [...match.newItems.values()].filter(i => rows.usedRefs.has(i.ref)), rows.observations, additions, batch.messages.map(m => m.id), lease, removals);
     // New answers can put a stored level outside its bounds; correctLevels moves it into range.
     await correctLevels(store, this.now().toISOString(), itemIds);
   }
@@ -313,7 +314,10 @@ export class Pipeline {
       } catch (error) {
         if (this.deps.signal.aborted) return;
         // A failure that can't be saved (a full file) is not counted; the message below still shows.
-        const waits = strikeOf(error) !== null && await store.recordAssessmentFailure(itemId, newest).catch(() => 0) >= MAX_ASSESSMENT_FAILURES;
+        const strikes = strikeOf(error) === null ? 0 : await store.recordAssessmentFailure(itemId, newest).catch(() => 0);
+        // A removal asked for meanwhile: the failure says nothing about the word as it will be.
+        if (strikes === null || store.withheld(itemId)) continue;
+        const waits = strikes >= MAX_ASSESSMENT_FAILURES;
         this.fail(`Assessing "${item.form}" failed ${waits ? "3 times and waits for new evidence" : "and will be retried"}: ${errorText(error)}`);
       }
     }
@@ -643,18 +647,19 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
   }
 }
 
-/** The fits a form stands for in a question already asked: those the question used or brought, else those the chat
- * did, else all of them. */
+/** The fits a form stands for in a question already asked: those the question used or brought, and none when it
+ * recorded only other words. Without a record of the question, those the chat used, else all of them. */
 function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: string | undefined): T[] {
   if (chatId === undefined) return fits;
   const asked = question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
   if (asked.length) return asked;
+  if (question !== undefined && store.recorded(chatId, question)) return [];
   const used = fits.filter(fit => store.usedBy(chatId, fit.id));
   return used.length ? used : fits;
 }
 
 /** A declared target as the declared-word rule reads it: the saved items it names, the keys of its forms, and those
- * keys the question has recorded a word for. */
+ * keys that can only stand for the words the question recorded. */
 export type Declared = { ids: Set<number>; keys: Set<string>; bound: Set<string> };
 
 /** The declared-word rule: a target's ids, and for each declared form the saved items it fits. A declared form
@@ -679,7 +684,7 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
       const key = formKey(form, language);
       keys.add(key);
       const fits = store.markVariants(language, key);
-      if (chatId !== undefined && question !== undefined && fits.some(fit => store.askedBy(chatId, question, fit.id))) bound.add(key);
+      if (fits.length && chatId !== undefined && question !== undefined && store.recorded(chatId, question)) bound.add(key);
       for (const fit of among(store, fits, chatId, question)) ids.push(fit.id);
     }
   }

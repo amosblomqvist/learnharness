@@ -341,9 +341,10 @@ it("finishes a removal at the next start without being asked again, and never re
   const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es"] });
   await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "c1");
   await assert.rejects(h.recordKinds.get("repository").purge("c1", AbortSignal.abort()));
-  assert.equal(h.db().itemsIn("es").length, 1);
+  assert.deepEqual(h.db().itemsIn("es"), [], "not shown while the removal is pending");
+  assert.equal(h.db().holdsTraces("c1"), true);
   await h.restart();
-  assert.deepEqual(h.db().itemsIn("es"), []);
+  assert.equal(h.db().holdsTraces("c1"), false);
   assert.equal(h.purged.at(-1), "c1", "the speech part is told too");
   assert.deepEqual(await h.db().saveBroughtWords("es", [{ form: "perro", meaning: "dog" }], "c1"), []);
   await h.recordKinds.get("repository").extract({ recordKindId: "language-learning:repository", chatId: "c1", sessionKindId: LESSON, batchId: "b1",

@@ -65,7 +65,7 @@ export interface Index {
   /** The words each question used or brought, by "chat\0call". */
   asked: Map<string, Set<number>>;
   observationIds: Set<number>;
-  /** The words a pending removal touches: they have no assessment, and get none, until it is finished. */
+  /** The words a pending removal touches or deletes: they have no assessment, and get none, until it is finished. */
   withheld: Set<number>;
   /** Remembered spellings, by the observation that first taught each. */
   aliases: Alias[];
@@ -81,21 +81,30 @@ export interface Index {
 
 export const pair = (a: string | number, b: string) => `${a}\u0000${b}`;
 
-/** A session whose traces are to be removed gives no observation or meaning here, and no assessment that may rest on
- * one, so nothing new is made from them while its removal is unfinished. */
-export function derive(records: Records): Index {
+/** While a session's removal is unfinished, this reads the records as the finished removal leaves them, so nothing
+ * new is made from what it removes: no observation or meaning from that session, no assessment or pronunciation that
+ * may rest on one, and no word that nothing else holds up. `everyWord` keeps those words, for the removal itself,
+ * which may still find another session holding one. */
+export function derive(records: Records, everyWord = false): Index {
   const removing = new Set(records.retry.removing);
   const withheld = new Set<number>();
+  const supported = new Set<number>();
+  for (const row of records.words) if (row.type === "use" && !removing.has(row.chat_id)) supported.add(row.item_id);
+  for (const row of records.observations) if (!removing.has(row.chat_id)) supported.add(row.item_id);
   const items = new Map<number, ItemRow>();
-  for (const row of records.words) if (row.type === "word")
+  for (const row of records.words) if (row.type === "word") {
+    if (removing.has(row.chat_id) && !supported.has(row.id)) { withheld.add(row.id); if (!everyWord) continue; }
     items.set(row.id, { id: row.id, language: row.language, kind: row.kind, form: row.form, form_key: row.form_key, meaning: row.meaning,
       pronunciations_fetched_at: null, pronunciations_stale: 0 });
+  }
+  /** The words that lose an addition to their meaning. */
+  const shrunk = new Set<number>();
   for (const row of records.words) if (row.type === "meaning") {
-    if (row.chat_ids.some(chatId => removing.has(chatId))) { withheld.add(row.item_id); continue; }
+    if (row.chat_ids.some(chatId => removing.has(chatId))) { shrunk.add(row.item_id); withheld.add(row.item_id); continue; }
     const item = items.get(row.item_id);
     if (item) item.meaning = grown(item.meaning, row.addition);
   }
-  const pronunciations = new Map(records.pronunciations.map(row => [row.item_id, row]));
+  const pronunciations = new Map(records.pronunciations.filter(row => !shrunk.has(row.item_id)).map(row => [row.item_id, row]));
   for (const [itemId, row] of pronunciations) {
     const item = items.get(itemId);
     if (item) { item.pronunciations_fetched_at = row.fetched_at; item.pronunciations_stale = row.meaning === item.meaning ? 0 : 1; }

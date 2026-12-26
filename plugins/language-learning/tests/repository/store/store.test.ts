@@ -1153,3 +1153,36 @@ it("has no assessment for a word a pending removal touches, and saves none", asy
   assert.equal(read(dir, "assessments.jsonl").trim(), "");
   assert.notEqual(await store.saveAssessment({ ...judgment, reason: "again", last_observation_id: 1 }, [1], undefined), null);
 });
+
+it("shows readers, while a removal is pending, the words the finished removal will leave", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(storageIn(dir));
+  const word = (ref: string, form: string) => ({ ref, language: "es", kind: "word" as const, form, form_key: form, meaning: form });
+  const said = (chat_id: string, message_id: string) => ({ ...evidence, chat_id, message_id });
+  const { itemIds: [alone, shared] } = await store.saveBatch("gone", "b1", [word("a", "guarida"), word("s", "casa")],
+    [{ ...said("gone", "m1"), item_ref: "a" }, { ...said("gone", "m2"), item_ref: "s" }]);
+  await store.saveBatch("kept", "b2", [], [{ ...said("kept", "m3"), item_id: shared! }], [{ item_id: shared!, addition: "home" }]);
+  const [held] = await store.saveBroughtWords("es", [{ form: "cueva", meaning: "cave", new: true }], "gone");
+  const view = (s: Store) => ({ words: s.itemsIn("es").map(i => [i.id, i.form, i.meaning]), answers: s.allObservations(shared!).map(o => o.chat_id) });
+  const otherUses = () => [{ itemId: store.itemByKey("es", "cueva")!.id, chatId: "asked", messageId: "r1", question: "c1" }];
+  await store.markRemoving("gone");
+  assert.equal(store.item(alone!), undefined);
+  assert.equal(store.item(held!), undefined);
+  assert.equal(await store.saveAssessment({ item_id: alone!, level: "produces", reason: "r", weak_points: null, trigger: "threshold",
+    model: "m", last_observation_id: 1, created_at: "2026-12-26T10:00:00Z" }, [1], undefined), null, "a judgment asked before is dropped");
+  const pending = view(store);
+  assert.deepEqual(view(await Store.open(storageIn(dir))), pending);
+  await store.purgeChat("gone", otherUses);
+  assert.deepEqual(view(store).words, [...pending.words, [held, "cueva", "cave"]], "and a word an unrecorded saved question holds is kept");
+  assert.deepEqual(view(store).answers, pending.answers);
+});
+
+it("refuses a batch a removal was asked during, so what the models were shown is not saved from it", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(storageIn(dir));
+  const removals = store.removals();
+  await store.markRemoving("gone");
+  await assert.rejects(store.saveBatch("other", "b1", [], [], [], [], undefined, removals), /removed while/);
+  assert.equal(store.batchState("other", "b1"), undefined);
+  assert.deepEqual(await store.saveBatch("other", "b1", [], []), { itemIds: [], already: false });
+});

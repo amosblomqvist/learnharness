@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { ChatRecord } from "learnharness-plugin-api";
 import { declaredIds } from "../../../src/repository/extraction/pipeline.ts";
+import { itemOf } from "../../../src/repository/words/word-match.ts";
 import { tempStore } from "../helpers.ts";
 import { lessonTargetProblems } from "../../../src/repository/questions/declare.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
@@ -82,4 +83,17 @@ it("a resolver cannot make another same-letter word the answer to a question tha
   assert.equal(h.pipeline.status.lastError, null);
   assert.deepEqual(h.store.allObservations(bench).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
   assert.deepEqual(h.store.allObservations(bank), []);
+});
+
+it("a question that recorded a word does not take a later one once the spelling that led to it is gone", async t => {
+  const h = await phraseChat("es", [{ form: "bancu" }], "bancu", [phraseRow("word", "bancu", "bench", "bancu", "bancu")]);
+  t.after(h.dispose);
+  const [bank] = await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "bank", new: true }], "old");
+  await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bank!, messageId: "a-c1", question: "c1" }]);
+  const [bench] = await h.store.saveBroughtWords("es", [{ form: "bancu", meaning: "bench", new: true }], "old");
+  assert.equal(itemOf(h.store, "es", { form: "bancu" }, "chat1", "c1"), null);
+  assert.deepEqual([...declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", "c1").ids], []);
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual(h.store.allObservations(bench!).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
 });
