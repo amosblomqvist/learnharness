@@ -187,6 +187,107 @@ try {
   await openWithShortcut();
   assert.equal(await page.evaluate(() => getSelection().toString()), ".", "the shortcut does not reset a mounted editor's selection");
   assert.equal(writes, 0, "opening and focusing do not save");
+  // Find belongs to the mounted note, not the underlying lesson, and never saves.
+  const notesFind = '.lh-notes-find input';
+  const tally = '.lh-notes-find-count';
+  const currentHit = '.lh-notes-find-current';
+  const checkTally = async value => page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, {}, tally, value);
+
+  const findToggle = '.lh-notes-find-toggle';
+  const geometry = () => page.evaluate(selector => {
+    const button = document.querySelector(selector);
+    const shell = button.closest('.lh-notes-find');
+    const frame = getComputedStyle(shell);
+    const bounds = shell.getBoundingClientRect(), editor = shell.parentElement.getBoundingClientRect();
+    const scroller = shell.parentElement.querySelector('.cm-scroller').getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return { right: box.right, top: box.top, width: box.width, height: box.height,
+      scroller: [scroller.top, scroller.right, scroller.width, scroller.height],
+      shellWidth: bounds.width, label: button.getAttribute("aria-label"),
+      topGap: bounds.top - editor.top, rightGap: editor.right - bounds.right,
+      frame: [frame.border, frame.borderRadius],
+      expanded: button.getAttribute("aria-expanded"), glyph: button.querySelector('svg path')?.getAttribute("d"),
+      count: document.querySelectorAll(selector).length };
+  }, findToggle);
+  // At fractional scale the frame's 1px border can round to less than one CSS pixel.
+  const hoverInsets = await page.$eval(findToggle, button => {
+    const shell = button.closest('.lh-notes-find');
+    shell.style.zoom = "1.75";
+    const frame = shell.getBoundingClientRect(), box = button.getBoundingClientRect();
+    shell.style.removeProperty("zoom");
+    return [box.left - frame.left, frame.right - box.right, box.top - frame.top, frame.bottom - box.bottom];
+  });
+  assert.ok(Math.max(...hoverInsets) - Math.min(...hoverInsets) < .05,
+    "the collapsed Find hover fills the frame evenly: " + hoverInsets);
+  const closedFind = await geometry();
+  assert.equal(closedFind.expanded, "false");
+  assert.equal(closedFind.label, "Find in notes");
+  await click(findToggle);
+  await focused(notesFind);
+  const openFind = await geometry();
+  for (const { topGap, rightGap } of [closedFind, openFind]) {
+    assert.ok(rightGap > 0 && Math.abs(topGap - rightGap) < .05,
+      `Find keeps equal top and right gaps inside Notes: ${topGap}, ${rightGap}`);
+  }
+  assert.equal(closedFind.glyph, "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6", "the Cheat Sheets magnifier");
+  assert.equal(openFind.glyph, closedFind.glyph);
+  assert.equal(openFind.count, 1, "the same magnifier closes Find");
+  assert.deepEqual(openFind.frame, closedFind.frame, "focusing the input keeps the closed button's border");
+  assert.equal(openFind.expanded, "true");
+  assert.equal(openFind.label, "Close note Find");
+  assert.ok(openFind.shellWidth > closedFind.shellWidth + 100);
+  for (const key of ["right", "top", "width", "height", "scroller"]) assert.deepEqual(openFind[key], closedFind[key],
+    "Find expands left without shifting the anchor or reserving note space: " + key);
+  await click(findToggle);
+  await focused(edit);
+  assert.equal((await geometry()).expanded, "false");
+  await chord("f");
+  await focused(notesFind);
+  assert.deepEqual((await geometry()).frame, closedFind.frame, "keyboard Find uses the same border");
+  await page.type(notesFind, "?");
+  await checkTally("0/0");
+  assert.equal(await page.$eval(notesFind, input => input.value), "?");
+  await chord("f");
+  assert.equal(await page.$('[data-testid="session-find"]'), null, "Notes owns Mod+F only at its focus");
+  await page.type(notesFind, "proof");
+  await checkTally("1/2");
+  assert.equal(await (await visible(currentHit)).evaluate(mark => mark.textContent), "Proof");
+  await page.keyboard.press("Enter");
+  await checkTally("2/2");
+  await page.waitForFunction(selector => document.querySelector(selector)?.closest(".cm-line")?.textContent.includes("| Proof |"), {}, currentHit);
+  assert.equal(await page.$(table), null, "the exact active table hit exposes its otherwise-hidden source");
+  // Escape during IME must not close Find or the parent notes tab.
+  await page.$eval(notesFind, input => input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", isComposing: true, cancelable: true, bubbles: true,
+  })));
+  await visible(notesFind);
+  await page.keyboard.press("Enter");
+  await checkTally("1/2");
+  await visible(table);
+  await page.keyboard.down("Shift");
+  try { await page.keyboard.press("Enter"); } finally { await page.keyboard.up("Shift"); }
+  await checkTally("2/2");
+  await chord("f");
+  await page.type(notesFind, "x^2"); // Reopening Find selects the previous query.
+  await checkTally("1/1");
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === "x^2", {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "A native passage");
+  await checkTally("0/0");
+  assert.equal(await page.$(currentHit), null, "search does not include chat prose");
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null);
+  await visible(table); await visible(math);
+  await page.focus(composer);
+  await chord("f");
+  await focused('[aria-label="Find in session"]');
+  assert.equal(await page.$('.lh-notes-find-field:not([hidden])'), null, "chat Find stays independent even with Notes mounted");
+  await page.keyboard.press("Escape");
+  await focused(composer);
+  assert.equal(writes, 0, "searching and changing focus does not save notes");
+  await openWithShortcut();
+
   await page.waitForFunction(selector => [...document.querySelectorAll(`${selector} .lh-notes-token`)].some(node => node.textContent === "const"), {}, code);
   const initial = await page.evaluate(({ edit, heading, math, code, codeEnd, displayMath, table }) => {
     const inline = document.querySelector(math), lead = inline.closest(".cm-line").firstChild;
@@ -468,6 +569,32 @@ try {
   await replaceNote(tall);
   await codeAndAnchor();
   await saved(practice, tall); await noError();
+  const beforeTallFind = writes;
+  await page.$eval(edit, el => { el.closest(".cm-scroller").scrollTop = 0; });
+  await settlePaint();
+  await click(findToggle);
+  await focused(notesFind);
+  await page.type(notesFind, "Line 60 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    if (!mark) return false;
+    const rect = mark.getBoundingClientRect();
+    const viewport = mark.closest(".cm-scroller").getBoundingClientRect();
+    return rect.top >= viewport.top && rect.bottom <= viewport.bottom;
+  }, {}, currentHit);
+  await chord("f");
+  await page.type(notesFind, "Line 10 of the tall block");
+  await checkTally("1/1");
+  await page.waitForFunction(selector => {
+    const mark = document.querySelector(selector);
+    const pill = document.querySelector('.lh-notes-find[data-open=true]');
+    return mark?.textContent === "Line 10 of the tall block" && mark.getBoundingClientRect().top >= pill.getBoundingClientRect().bottom;
+  }, {}, currentHit);
+  await page.keyboard.press("Escape");
+  await focused(edit);
+  assert.equal(writes, beforeTallFind, "scrolling to an offscreen match never saves a note");
+
 
   rejectSaves = true;
   await replaceNote("Unsaved text");
