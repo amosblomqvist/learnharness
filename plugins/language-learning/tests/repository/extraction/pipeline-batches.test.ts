@@ -268,15 +268,23 @@ it("ends a question on a dismissal only when it names the posed question, and re
   const submissionSchema = { type: "object", properties: { text: { type: "string", pattern: "\\S" } }, required: ["text"], additionalProperties: false };
   const submission = (id: string, changed: object = {}, stamp: object = occurrence("g1")) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
     details: { kind: "plugin-problem-submission", ...contract, submission: { text: "x" }, thinking: "", submittedAt: "2026-11-18T00:00:00Z", ...changed }, lhPracticeAttempt: stamp });
-  const pose = (id: string, problemId: string) => ({ id, role: "toolResult", toolCallId: `${problemId}-tool`, toolName: "drill", content: [], isError: false, timestamp: 1,
+  const call = (problemId: string, stopReason = "toolUse") => ({ id: `${problemId}-call`, role: "assistant", stopReason, timestamp: 1,
+    content: [{ type: "toolCall", id: `${problemId}-tool`, name: "drill", arguments: {} }] });
+  const result = (id: string, problemId: string) => ({ id, role: "toolResult", toolCallId: `${problemId}-tool`, toolName: "drill", content: [], isError: false, timestamp: 1,
     ...posed({ protocolVersion: 2, ...contract, problemId, input: {}, submissionSchema }) });
-  const read = (...messages: object[]) => acceptedTranscript({ messages: messages as never,
+  const pose = (id: string, problemId: string) => [call(problemId), result(id, problemId)];
+  const read = (...saved: (object | object[])[]) => { const messages = saved.flat(); return acceptedTranscript({ messages: messages as never,
     context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } })
-    .map(m => (m as { customType?: string }).customType === "plugin-problem-submission" ? `answer ${m.id}` : (m as { customType?: string }).customType ?? m.id);
+    .slice(1).map(m => (m as { customType?: string }).customType === "plugin-problem-submission" ? `answer ${m.id}` : (m as { customType?: string }).customType ?? m.id); };
   const refused = [submission("s2", {}, occurrence("g2")), submission("s3", { contractVersion: 2 }), submission("s4", { submission: { text: " " } }),
-    submission("s5", { submission: { text: "x", extra: 1 } }), submission("s6", { submittedAt: undefined })];
-  assert.deepEqual(read(pose("p1", "g1"), submission("s1"), ...refused, dismissed("k1", "g1")),
-    ["p1", "answer s1", ...refused.map(() => "unadmitted-submission"), "selected-practice-dismissed"]);
+    submission("s5", { submission: { text: "x", extra: 1 } }), submission("s6", { submittedAt: undefined }),
+    submission("s7", { processing: { result: 1, error: "x" } }), submission("s8", { processing: {} }),
+    submission("s9", { images: { thinking: [{ type: "image", mimeType: "image/png", data: "not base64" }] } })];
+  const graded = submission("s0", { processing: { error: "no grade" }, images: { thinking: [{ type: "image", mimeType: "image/png", data: "aGk=" }] } });
+  assert.deepEqual(read(pose("p1", "g1"), graded, submission("s1"), ...refused, dismissed("k1", "g1")),
+    ["p1", "answer s0", "answer s1", ...refused.map(() => "unadmitted-submission"), "selected-practice-dismissed"]);
+  // A result whose call did not end in a clean tool use is no pose.
+  assert.equal(read(call("g1", "aborted"), result("p1", "g1"), dismissed("k1", "g1")).at(-1), "unadmitted-dismissal");
   // Another occurrence, a second pose while one is open, and an id used twice end nothing.
   const wrong = { ...dismissed("k1", "g1"), details: { problemId: "g1", occurrence: occurrence("g2") } };
   assert.equal(read(pose("p1", "g1"), wrong).at(-1), "unadmitted-dismissal");

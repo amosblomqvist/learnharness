@@ -37,15 +37,49 @@ export function matches(schema: unknown, value: unknown): boolean {
   return true;
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/** Attached images as the host accepts them, down to canonical base64. */
+function validImages(images: unknown): boolean {
+  return isObject(images) && Object.entries(images).every(([key, list]) => (key === "submission" || key === "thinking") && Array.isArray(list)
+    && list.every(image => isObject(image) && Object.keys(image).length === 3 && image.type === "image" && IMAGE_TYPES.includes(image.mimeType as string)
+      && typeof image.data === "string" && image.data !== "" && Buffer.from(image.data, "base64").toString("base64") === image.data));
+}
+
+/** What grading left on an answer: one result, or one error text. */
+const validProcessing = (value: unknown) => isObject(value) && Object.keys(value).length === 1
+  && (Object.hasOwn(value, "result") || typeof value.error === "string");
+
+/** Whether the result at `index` is the one clean result of the call it names, so the host takes it as that call's pose. */
+function posedBy(messages: PluginRecordBatch["context"]["messages"], index: number, occurrence: Occurrence, unique: (id: unknown) => boolean): boolean {
+  const at = messages.findIndex(m => m.id === occurrence.messageId);
+  const owner = messages[at] as { role?: string; stopReason?: string; content?: { type?: string; id?: string; name?: string }[] } | undefined;
+  if (at < 0 || at > index || owner?.role !== "assistant" || owner.stopReason !== "toolUse" || !unique(occurrence.messageId)) return false;
+  const calls = owner.content!, call = calls[occurrence.contentIndex as number];
+  if (call?.type !== "toolCall" || call.id !== occurrence.toolCallId || call.name !== occurrence.toolName
+    || calls.filter(block => block.type === "toolCall" && block.id === call.id).length !== 1) return false;
+  const results: number[] = [];
+  for (let i = at + 1; i < messages.length; i++) {
+    const m = messages[i] as { role: string; toolCallId?: string; toolName?: string; isError?: boolean };
+    if (m.role === "assistant" || m.role === "user" || m.role === "custom") break;
+    if (m.role !== "toolResult" || m.toolCallId !== call.id) continue;
+    if (m.isError || m.toolName !== call.name) return false;
+    results.push(i);
+  }
+  return results.length === 1 && results[0] === index;
+}
+
 /** Whether a saved message is an answer to the open question under its contract. */
 function answers(message: unknown, open: Open): boolean {
   const m = message as { details?: unknown; lhPracticeAttempt?: Occurrence };
   const d = m.details as { kind?: unknown; problemId?: unknown; pluginId?: unknown; typeId?: unknown; contractVersion?: unknown; submission?: unknown;
-    thinking?: unknown; submittedAt?: unknown } | null;
+    thinking?: unknown; submittedAt?: unknown; images?: unknown; processing?: unknown } | null;
   const s = open.snapshot;
   return sameOccurrence(m.lhPracticeAttempt, open.occurrence) && d?.kind === "plugin-problem-submission" && typeof d.thinking === "string"
     && typeof d.submittedAt === "string" && d.problemId === s.problemId && d.pluginId === s.pluginId && d.typeId === s.typeId
-    && d.contractVersion === s.contractVersion && matches(s.submissionSchema, d.submission);
+    && d.contractVersion === s.contractVersion && matches(s.submissionSchema, d.submission)
+    && (d.images === undefined || validImages(d.images)) && (d.processing === undefined || validProcessing(d.processing));
 }
 
 /** Whether a conclusion saved in an earlier batch ended the open question. */
@@ -70,7 +104,8 @@ export function acceptedDismissals(context: PluginRecordBatch["context"]): { ind
     if (m.role === "toolResult" && !m.isError) {
       const { snapshot, occurrence } = stamped.lhPracticePose ?? {};
       if (open && (concluded.has(i) || (stamped.lhPracticeClose && concludes(stamped.lhPracticeClose, open)))) open = null;
-      else if (!open && snapshot?.protocolVersion === 2 && typeof snapshot.problemId === "string" && occurrence && unique(m.id))
+      else if (!open && snapshot?.protocolVersion === 2 && typeof snapshot.problemId === "string" && occurrence && unique(m.id)
+        && posedBy(context.messages, i, occurrence, unique))
         open = { snapshot, occurrence, attempts: [] };
       return;
     }

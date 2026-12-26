@@ -188,20 +188,23 @@ type Extraction = ReturnType<typeof quietExtraction>;
 /** The record kind: its batches go to the pipeline. "Also remove their traces" removes the chat's observations and
  * the items left with none; a plain delete keeps everything. */
 function registerRecordKind(repo: Repository, pipeline: Pipeline, purged: (chatId: string) => void): () => void {
+  // The host runs every removal before it deletes any session, so one whose traces are gone can still be read.
+  const removed = new Set<string>();
   return repo.ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
     purge: async (chatId, signal) => {
-      await pipeline.purge(chatId, signal, savedUses(repo, chatId));
+      removed.add(chatId);
+      await pipeline.purge(chatId, signal, savedUses(repo, removed));
       purged(chatId);
     } });
 }
 
 /** A crash before a turn settled loses which words its questions used. A removal keeps a word another session used,
- * so the other sessions' saved questions are read again. The sessions are read now; their words are looked up when
- * the returned function runs, inside the removal. */
-function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removing: string): () => ChatUse[] {
+ * so the saved questions of sessions not being removed are read again. The sessions are read now; their words are looked
+ * up when the returned function runs, inside the removal. */
+function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removed: ReadonlySet<string>): () => ChatUse[] {
   const asked = ctx.learning.listSessions().flatMap(chat => {
-    const kind = chat.id === removing || madeBefore(chat.id) ? null : kindOf(chat.kind);
+    const kind = removed.has(chat.id) || madeBefore(chat.id) ? null : kindOf(chat.kind);
     if (!kind) return [];
     try {
       const messages = ctx.learning.getSession(chat.id)?.messages ?? [];

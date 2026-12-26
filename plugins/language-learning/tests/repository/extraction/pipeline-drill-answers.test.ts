@@ -599,8 +599,8 @@ for (const end of ["concluded", "dismissed"] as const) {
     const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
       submission: { status: "answered", text: "vaso" }, thinking: "", processing: { result: { form: "write_cued", modality: "wrote", task: "cued_recall" } }, submittedAt: "2026-11-18T00:00:00Z" };
     const open = [
-      { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
-      { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
+      { id: "pp1-call", role: "assistant", content: [{ type: "toolCall", id: "pp1-tool", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+      { id: "r1", role: "toolResult", toolCallId: "pp1-tool", toolName: "drill", content: [], isError: false, timestamp: 1,
         ...posed({ protocolVersion: 2, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input, submissionSchema: { type: "object" } }) },
       { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000,
         lhPracticeAttempt: occurrence("pp1") },
