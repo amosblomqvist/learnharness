@@ -53,6 +53,17 @@ it("POST /api/chats returns and persists the generated title or its existing fal
 });
 
 describe("POST /api/chats — the birth stamp", () => {
+ it("copies lesson size at birth and preserves existing sessions when the default changes", async () => {
+  writeSettings({ version: 1, general: { lessonSize: 5, problemComplexity: 4, openEndedAnswers: true } });
+  const first = await (await post()).json();
+  writeSettings({ version: 1, general: { lessonSize: 2 } });
+  const second = await (await post()).json();
+  assert.equal(chatStore.getChat(first.id)?.settings?.lessonSize, 5);
+  assert.equal(chatStore.getChat(first.id)?.settings?.problemComplexity, 4);
+  assert.equal(chatStore.getChat(first.id)?.settings?.openEndedAnswers, true);
+  assert.equal(chatStore.getChat(second.id)?.settings?.lessonSize, 2);
+ });
+
 	it("stamps the newborn verbatim from the strong slot (model + thinking level)", async () => {
 		writeSettings({
 			version: 1,
@@ -69,6 +80,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.deepEqual(record.settings, {
+            problemComplexity: 1, openEndedAnswers: false, lessonSize: 1,
 			model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" },
 			thinkingLevel: "low",
 		});
@@ -82,7 +94,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const { id } = (await res.json()) as { id: string };
 		const record = chatStore.getChat(id);
 		assert.ok(record);
-		assert.equal(record.settings, undefined, "nothing stamped — nothing to lie about");
+		assert.deepEqual(record.settings, { problemComplexity: 1, openEndedAnswers: false, lessonSize: 1 });
 	});
 
 	it("an unset thinking level rides as-is — the session's level resolves (strong's, then the model's ladder)", async () => {
@@ -95,7 +107,7 @@ describe("POST /api/chats — the birth stamp", () => {
 		const record = chatStore.getChat(id);
 		assert.ok(record);
 		assert.equal(record.settings?.thinkingLevel, undefined);
-		assert.deepEqual(record.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		assert.deepEqual(record.settings, { problemComplexity: 1, openEndedAnswers: false, lessonSize: 1, model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	});
 
 	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {

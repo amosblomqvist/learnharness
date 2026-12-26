@@ -87,6 +87,9 @@ export const MAX_READABLE_CHAT_VERSION = BOUND_PLUGIN_CHAT_VERSION;
  * when composing a turn, not midway through an active request. Background
  * worker roles use their own model resolution. */
 export interface ChatSettings {
+ lessonSize?: number;
+ problemComplexity?: number;
+ openEndedAnswers?: boolean;
 	/** Explicit provider-qualified model coordinates from the host catalog. */
 	model?: { provider: string; id: string };
 	/** pi thinking level — must be in the chosen model's supported list

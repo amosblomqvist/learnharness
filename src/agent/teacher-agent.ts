@@ -1,3 +1,4 @@
+import { lessonSizeInstructions, problemComplexityInstructions } from "../core/lesson-size.ts";
 import { createAppAgent } from "./app-agent.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import type { AcpFrontendOptions } from "./antigravity/acp-agent.ts";
@@ -80,7 +81,7 @@ export type AgentKind = SessionKindPhase;
  * New builtin names must join this catalog; actual turn tools are reserved too. */
 export const CONVERSATION_TOOL_NAMES = Object.freeze([
 	...QUESTION_TOOLS, ...TOGGLEABLE_TOOLS, QUERY_SESSIONS_TOOL, GREP_SESSIONS_TOOL, "probe_done", "read", "ls", "find", "grep",
-	"plan_init", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
+	"plan_init", "prepare_lesson_checks", "list_sessions", "list_propositions", "problem", "conclude", sendToUserTool.name,
 ] as const);
 
 const SESSION_EVIDENCE_DEFAULTS = [
@@ -167,6 +168,9 @@ export type StepUsageCollector = (usage: Usage) => void;
 
 /** Per-request construction options (the handler wires all of these). */
 export interface AgentBuildOptions {
+ lessonSize?: number;
+ problemComplexity?: number;
+ openEndedAnswers?: boolean;
 	/** Model + stream function — tests inject a scripted faux engine. */
 	engine?: PiEngine;
 	callPurpose?: { background: boolean };
@@ -410,7 +414,8 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 		: opts.promptSwitches || memory
 			? composeInstructions(kind, opts.promptSwitches, evidenceTools.length === SESSION_EVIDENCE_DEFAULTS.length)
 			: composedInstructions[kind]!;
-	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
+	const pacedPrompt = kind === "teacher" && (opts.lessonSize !== undefined || opts.problemComplexity !== undefined) ? `${composedPrompt}\n\n${lessonSizeInstructions(opts.lessonSize)}\n\n${problemComplexityInstructions(opts.problemComplexity)}` : composedPrompt;
+ const builtinPrompt = narrationGuard ? `${pacedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : pacedPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind, sessionKindId }, [...CONVERSATION_TOOL_NAMES, ...(kind === "free" ? ["show_image"] : []), ...builtinTools.map(tool => tool.name)], opts.sessionKind?.selected,
 			pendingPose && pendingPose !== true ? pendingPose.snapshot : undefined)

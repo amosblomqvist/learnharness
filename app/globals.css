@@ -1484,3 +1484,41 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
 }
+
+/* Lesson settings: native integer range controls. */
+.lesson-settings-slider {
+ appearance: none;
+ display: block;
+ width: 100%;
+ height: 20px;
+ margin: 8px 0 0;
+ background: transparent;
+ cursor: pointer;
+}
+.lesson-settings-slider::-webkit-slider-runnable-track {
+ height: 4px;
+ border-radius: 2px;
+ background: var(--muted-foreground);
+}
+.lesson-settings-slider::-moz-range-track {
+ height: 4px;
+ border-radius: 2px;
+ background: var(--muted-foreground);
+}
+.lesson-settings-slider::-webkit-slider-thumb {
+ appearance: none;
+ width: 14px;
+ height: 14px;
+ margin-top: -5px;
+ border: 1px solid var(--primary);
+ border-radius: 50%;
+ background: var(--primary);
+}
+.lesson-settings-slider::-moz-range-thumb {
+ width: 12px;
+ height: 12px;
+ border: 1px solid var(--primary);
+ border-radius: 50%;
+ background: var(--primary);
+}
+.lesson-settings-slider:disabled { opacity: 0.5; cursor: default; }

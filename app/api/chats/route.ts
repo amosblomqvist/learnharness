@@ -43,11 +43,15 @@ export async function POST(req: Request) {
 	// (PUT /api/chats/:id/settings). No strong slot configured (fresh BYOK
 	// boot) → no stamp; the turn gate's 503 models_not_configured envelope
 	// refuses honestly until the setup flow fills the slot.
-	const strong = readSettingsRecord()?.models?.strong;
+	const defaults = readSettingsRecord();
+ const strong = defaults?.models?.strong;
+ const questionPreferences = { problemComplexity: defaults?.general?.problemComplexity ?? 1, openEndedAnswers: defaults?.general?.openEndedAnswers ?? defaults?.agent?.tools?.explain === true };
+ stores.chatStore.saveSettings(chat.id, { ...questionPreferences, lessonSize: defaults?.general?.lessonSize ?? 1 });
 	if (strong?.model) {
 		stores.chatStore.saveSettings(chat.id, {
 			model: { provider: strong.model.provider, id: strong.model.id },
 			thinkingLevel: strong.thinkingLevel,
+ ...questionPreferences, lessonSize: defaults?.general?.lessonSize ?? 1,
 		});
 	}
 	// The session's map context (owner, 2026-10-04): the picked

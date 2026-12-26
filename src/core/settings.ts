@@ -1,3 +1,4 @@
+import { isLessonSize } from "./lesson-size.ts";
 /**
  * THE USER SETTINGS RECORD's shape + sanitizer (settings-storage wave,
  * 2026-09-19): one versioned, DELTA-shaped record at the data-dir seam
@@ -348,6 +349,9 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 /** General settings — app-level behavior. Version DISPLAY and plans login
  *  live outside the record (package.json / auth.json) by owner decision. */
 export interface GeneralSettings {
+ lessonSize?: number;
+ problemComplexity?: number;
+ openEndedAnswers?: boolean;
 	/** Automatic startup/24h update checks (default ON). Manual checks bypass this. */
 	autoUpdate?: boolean;
 }
@@ -590,7 +594,7 @@ export interface UserSettings {
 export interface FactorySettings {
 	version: number;
 	agent: Required<Pick<AgentSettings, "workerRequestConcurrency">>;
-	general: Required<GeneralSettings>;
+	general: Required<Omit<GeneralSettings, "openEndedAnswers">> & Pick<GeneralSettings, "openEndedAnswers">;
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
@@ -618,7 +622,7 @@ export interface FactorySettings {
 export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
-	general: { autoUpdate: true },
+	general: { autoUpdate: true, lessonSize: 1, problemComplexity: 1 },
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
@@ -670,6 +674,9 @@ const boolOrDrop = (value: unknown): boolean | undefined =>
 
 function sanitizeGeneral(raw: Record<string, unknown>): GeneralSettings {
 	const out: GeneralSettings = {};
+ if (isLessonSize(raw.lessonSize)) out.lessonSize = raw.lessonSize;
+ if (isLessonSize(raw.problemComplexity)) out.problemComplexity = raw.problemComplexity;
+ if (typeof raw.openEndedAnswers === "boolean") out.openEndedAnswers = raw.openEndedAnswers;
 	const autoUpdate = boolOrDrop(raw.autoUpdate);
 	if (autoUpdate !== undefined) out.autoUpdate = autoUpdate;
 	return out;

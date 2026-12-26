@@ -1,4 +1,6 @@
 "use client";
+import { LessonSizeControl } from "./lesson-size-control";
+
 
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
@@ -256,13 +258,13 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	const apply = useCallback(
 		(provider: string, id: string, level: ThinkingLevel | undefined) => {
 			if (chatId) {
-				void saveChat({ model: { provider, id }, thinkingLevel: level });
+				void saveChat({ ...session?.settings, model: { provider, id }, thinkingLevel: level });
 			} else {
 				// composeSlotModel's empty-string convention: no level = unset.
 				void save(composeSlotModel(models ?? undefined, "strong", provider, id, level ?? ""));
 			}
 		},
-		[chatId, models, save, saveChat],
+		[chatId, models, save, saveChat, session],
 	);
 
 	// Shortcut seams (keyboard wave A): ⌘K opens the model menu (the
@@ -349,6 +351,8 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 					aria-expanded={open === "thinking"}
 				>{thinkingLabel}</ModelPickerPill>
 			</Hint>
+
+			<LessonSizeControl chatId={chatId} sessionSettings={session?.settings} sessionReady={session !== undefined} />
 
 			{/* The shared dropdown body (extracted 2026-09-20): the agent
 			    settings' slot selects and the setup dialog use the exact same

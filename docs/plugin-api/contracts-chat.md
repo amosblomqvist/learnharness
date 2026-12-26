@@ -304,6 +304,9 @@ worker roles use their own model resolution.
 
 ```ts
 export interface ChatSettings {
+    lessonSize?: number;
+    problemComplexity?: number;
+    openEndedAnswers?: boolean;
     model?: {
         provider: string;
         id: string;
@@ -314,10 +317,31 @@ export interface ChatSettings {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
+- [lessonSize](#chatsettings-lessonsize)
+- [problemComplexity](#chatsettings-problemcomplexity)
+- [openEndedAnswers](#chatsettings-openendedanswers)
 - [model](#chatsettings-model)
 - [model.provider](#chatsettings-modelprovider)
 - [model.id](#chatsettings-modelid)
 - [thinkingLevel](#chatsettings-thinkinglevel)
+
+### ChatSettings lessonSize
+
+```ts
+lessonSize?: number;
+```
+
+### ChatSettings problemComplexity
+
+```ts
+problemComplexity?: number;
+```
+
+### ChatSettings openEndedAnswers
+
+```ts
+openEndedAnswers?: boolean;
+```
 
 ### ChatSettings model
 

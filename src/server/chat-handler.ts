@@ -993,7 +993,7 @@ export async function handleChatInput(
 			return asAgentMessages(updates);
 		},
 		onUsage: collectUsage,
-		toolToggles: effective.agent.tools,
+		toolToggles: { ...effective.agent.tools, ...(record.settings?.openEndedAnswers !== undefined ? { explain: record.settings.openEndedAnswers } : {}) },
 		sessionMemory: savedSessionMemory,
 		// Debug (owner, 2026-10-04): teacher/prober raw provider events under
 		// LH_PROVIDER_EVENTS=1 (provider-events.ts); no-op otherwise.
@@ -1005,6 +1005,8 @@ export async function handleChatInput(
 		// The session's kind (stage B): plugin kinds bring their phase prompts
 		// and native tool delta; every plugin contribution sees the exact id.
 		sessionKind: agentSessionKind(sessionKind),
+ lessonSize: record.settings?.lessonSize,
+ problemComplexity: record.settings?.problemComplexity,
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a practice-shaped
 	// session (native practice or a practice-shaped plugin kind) builds
