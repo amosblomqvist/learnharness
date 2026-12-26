@@ -236,7 +236,7 @@ export class Pipeline {
   private async processBatch(chatId: string, language: string, batch: Batch, drill: Drill | null, models: Models, batchId: string, lease: AbortSignal): Promise<void> {
     const { store } = this.deps;
     const candidates = findCandidates(store, language, batch, drill);
-    const input = extractInput(store, language, batch, candidates);
+    const input = extractInput(store, language, chatId, batch, candidates);
     const extracted = await this.worker<ExtractResult>(EXTRACT_ID, `extract:${chatId}:${batchId}`, input,
       extractPrompt(input, candidates, batch.messages.flatMap(m => m.lines), batch.context.flatMap(m => m.lines)), models.extractor, 4, lease);
     const match = matchEntries(store, language, extracted);
@@ -313,13 +313,13 @@ export class Pipeline {
 
 /** What the extractor is given: each message's quotable text, the candidate words, the rebuilds with their judged words
  * (so its said_another_way can be checked), and the region when one is set (so the check is told what the tutor is). */
-function extractInput(store: Store, language: string, batch: Batch, candidates: readonly { id: number }[]): ExtractInput {
+function extractInput(store: Store, language: string, chatId: string, batch: Batch, candidates: readonly { id: number }[]): ExtractInput {
   const evidence: Record<string, string> = {};
   for (const m of batch.messages) if (m.evidenceText) evidence[m.id] = m.evidenceText;
   const rebuilds: NonNullable<ExtractInput["rebuilds"]> = {};
   for (const m of batch.messages) {
     if (!m.rebuild || !m.test || evidence[m.id] === undefined) continue;
-    const { ids, keys } = declaredIds(store, language, m.test.target);
+    const { ids, keys } = declaredIds(store, language, m.test.target, chatId);
     const items = [...ids].flatMap(id => { const item = store.item(id); return item ? [item] : []; });
     // The judged words' named forms too, after their keys.
     const named = (Array.isArray(m.test.target) ? m.test.target : []).flatMap(entry => { const form = namedForm(entry); return form === null ? [] : [formKey(form, language)]; });
@@ -378,7 +378,7 @@ const isDeclared = (declared: Declared, target: Target, proposedKey: string | nu
 
 /** What the batch's rendered messages tell the code about the answers in them, read once per batch. */
 function messageMarks(store: Store, language: string, chatId: string, batch: Batch, evidence: Readonly<Record<string, string>>) {
-  const declaredOf = (target: unknown): Declared => declaredIds(store, language, target);
+  const declaredOf = (target: unknown): Declared => declaredIds(store, language, target, chatId);
   const timestamps = new Map(batch.messages.map(m => [m.id, m.timestamp]));
   // Inside an open drill only the first answer counts; the code saves every later one as helped.
   const later = new Set(batch.messages.filter(m => m.afterFirstAnswer).map(m => m.id));
@@ -637,7 +637,7 @@ export type Declared = { ids: Set<number>; keys: Set<string> };
  * or the resolver linked to that item is the question's answer, not unprompted use. A form declares
  * every word it fits, and a form marked "new" only the word it stands for (itemOf), with no key. The batch save and the practice
  * cards' results read declared words by this one rule. */
-export function declaredIds(store: Store, language: string, target: unknown): Declared {
+export function declaredIds(store: Store, language: string, target: unknown, chatId?: string): Declared {
   const { ids, forms, newForms } = parseDeclared(target);
   // Per entry: `newForms` holds one form for each entry marked "new", in order, so each is matched once and a bare
   // entry with the same form stays bare. A form marked "new" declares no key, so a word another entry of the batch was
@@ -648,11 +648,13 @@ export function declaredIds(store: Store, language: string, target: unknown): De
     const at = pending.indexOf(form);
     if (at >= 0) {
       pending.splice(at, 1);
-      const saved = itemOf(store, language, { form, new: true });
+      const saved = itemOf(store, language, { form, new: true }, chatId);
       if (saved !== null) ids.push(saved);
     } else {
       keys.add(formKey(form, language));
-      for (const fit of store.markVariants(language, formKey(form, language))) ids.push(fit.id);
+      const fits = store.markVariants(language, formKey(form, language));
+      const used = chatId === undefined ? [] : fits.filter(fit => store.usedBy(chatId, fit.id));
+      for (const fit of used.length ? used : fits) ids.push(fit.id);
     }
   }
   return { ids: new Set(ids), keys };

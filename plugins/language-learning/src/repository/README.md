@@ -60,7 +60,9 @@ A new form with the same dictionary form as a saved word, or one that looks like
 
 In a question, a form that fits more than one saved word is refused with their ids, and the tutor sends it again with an id. In any question, in a lesson or a practice session, a second word with the letters of a saved one needs "new": true, with its meaning; a word in a hinge text can carry it too. A form with a meaning whose letters are saved, without "new", is refused with the list. The word is saved when the turn that posed the question ends. "new" is refused when no saved word has those letters. The assessment never splits a word: it only adds shades to a meaning.
 
-Limits: once a second word with the same letters is saved, a "new" entry in an old chat stands for the newest word with those letters. If a third such word is saved later, that old entry stands for the third. If the older word is removed with a chat's traces, an old "new" entry stands for no word, and nothing is saved on it. A tutor that marks the same word "new" again in a later turn saves it a second time.
+A question already asked stays on the word its chat used, so a third such word saved from another chat does not take it over.
+
+Limits: if one chat saves a second and then a third word with the same letters before the first of those questions is checked, that question stands for the third. If the older word is removed with a chat's traces, an old "new" entry stands for no word, and nothing is saved on it. A tutor that marks the same word "new" again in a later turn saves it a second time.
 
 A wrong link can't be undone in this version.
 

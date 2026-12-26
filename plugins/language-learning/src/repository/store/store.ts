@@ -225,6 +225,8 @@ export class Store {
   }
   /** The saved items whose key, or one of whose spellings, is this key after markFold
    * (exact letters, optional reading aids dropped), first by id, each once. Kind doesn't matter. */
+  /** Whether a question of this chat used or brought the word. */
+  usedBy(chatId: string, itemId: number): boolean { return this.index.used.get(chatId)?.has(itemId) ?? false; }
   markVariants(language: string, formKey: string): ItemRow[] {
     // Punctuation at the ends is ignored on both sides ("¿cuánto es?" for "cuánto es").
     const folded = markFold(trimEnds(formKey));

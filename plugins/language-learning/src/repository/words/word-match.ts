@@ -12,12 +12,17 @@ export type Entry = { id?: number; form?: string; new?: boolean };
  * known spelling or a mark variant, fitsOf). A form that fits several words stands for none, since
  * code never picks one of them by letters. A form marked "new" stands for the newest of two or more fits, the
  * word the posing turn saved beside the older one; with one fit or none its word is not saved yet. Null for a word that
- * isn't saved. */
-export function itemOf(store: Store, language: string, entry: Entry): number | null {
+ * isn't saved.
+ *
+ * `chatId` reads a question that was already asked in that chat: among several fits, the ones its questions used or
+ * brought count, so a word saved later from another chat does not take the question over. */
+export function itemOf(store: Store, language: string, entry: Entry, chatId?: string): number | null {
   if (entry.id !== undefined) return store.item(entry.id) ? entry.id : null;
   const fits = fitsOf(store, language, entry.form ?? "");
-  if (entry.new === true) return fits.length >= 2 ? fits.at(-1)!.id : null;
-  return fits.length === 1 ? fits[0]!.id : null;
+  const used = chatId === undefined ? [] : fits.filter(fit => store.usedBy(chatId, fit.id));
+  if (entry.new === true) return fits.length >= 2 ? (used.at(-1) ?? fits.at(-1)!).id : null;
+  if (fits.length === 1) return fits[0]!.id;
+  return used.length === 1 ? used[0]!.id : null;
 }
 
 /** Every key the word may be written as: the declared form, the item's key and its known spellings. A form

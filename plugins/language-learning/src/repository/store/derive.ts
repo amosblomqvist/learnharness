@@ -60,6 +60,8 @@ export interface Index {
   observations: Map<number, ObservationRow[]>;
   /** "item\0chat\0message" of every observation: one per word and message of a chat. */
   answered: Set<string>;
+  /** The words each chat's questions used or brought, by chat id. */
+  used: Map<string, Set<number>>;
   observationIds: Set<number>;
   /** Remembered spellings, by the observation that first taught each. */
   aliases: Alias[];
@@ -118,5 +120,10 @@ export function derive(records: Records): Index {
     batches.set(row.batch_id, { chatId: row.chat_id, outcome: row.outcome });
     for (const messageId of row.message_ids ?? []) (row.outcome === "saved" ? processed : skippedMessages).add(pair(row.chat_id, messageId));
   }
-  return { items, observations, answered, observationIds, aliases, assessments, pronunciations, batches, processed, skippedMessages };
+  const used = new Map<string, Set<number>>();
+  for (const row of records.words) if (row.type !== "meaning") {
+    const words = used.get(row.chat_id) ?? new Set<number>();
+    used.set(row.chat_id, words.add(row.type === "word" ? row.id : row.item_id));
+  }
+  return { items, observations, answered, used, observationIds, aliases, assessments, pronunciations, batches, processed, skippedMessages };
 }

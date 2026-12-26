@@ -49,7 +49,7 @@ export function storyLines(store: Store, input: { problemId: string; language: s
   const quotedForm = (turnId: string, entry: object): string | null => {
     const messageId = chatId === undefined ? null : answerMessage(messages, turnId);
     if (messageId === null) return null;
-    const ids = declaredIds(store, language, [entry]).ids;
+    const ids = declaredIds(store, language, [entry], chatId).ids;
     const row = store.observationsFor(chatId!, messageId).find(r => ids.has(r.item_id) && r.outcome !== null && typeof r.used_form === "string" && r.used_form.trim() !== "");
     return row ? row.used_form!.trim() : null;
   };
@@ -72,7 +72,7 @@ export function storyLines(store: Store, input: { problemId: string; language: s
     if (!turn || !answer) return { by: line.by, bold: [] };
     if (!("text" in answer)) return { by: "tutor", bold: [] };
     const entry = turn.payload.target[0] ?? {};
-    const keys = wordKeys(store, language, entry, itemOf(store, language, entry));
+    const keys = wordKeys(store, language, entry, itemOf(store, language, entry, chatId));
     const form = namedForm(entry);
     const quoted = quotedForm(turn.problemId, entry);
     if (sameSentence(text, answer.text, language)) return { by: "learner", bold: bolded(text, keys, form, language, quoted, line.words) };

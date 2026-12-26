@@ -1,3 +1,5 @@
+import { declaredIds } from "../../../src/repository/extraction/pipeline.ts";
+import { itemOf } from "../../../src/repository/words/word-match.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { PluginStorage } from "learnharness-plugin-api";
@@ -1004,4 +1006,14 @@ it("does not save pronunciations asked for before records were removed", async t
   await store.purgeChat("another");
   await assert.rejects(store.replacePronunciations(item, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "house" }], "2026-11-28T10:00:00.000Z", "house", asked), /removed while/);
   assert.equal(store.pronunciations(item).length, 0);
+});
+
+it("keeps an asked question on the word its chat used when another chat saves a third word with those letters", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  await store.saveBroughtWords("es", [{ form: "banco", meaning: "bank", new: true }], "first");
+  const [bench] = await store.saveBroughtWords("es", [{ form: "banco", meaning: "bench", new: true }], "c1");
+  const [shoal] = await store.saveBroughtWords("es", [{ form: "banco", meaning: "shoal", new: true }], "other");
+  assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1"), bench);
+  assert.deepEqual([...declaredIds(store, "es", [{ form: "banco", meaning: "bench", new: true }], "c1").ids], [bench]);
+  assert.equal(itemOf(store, "es", { form: "banco", new: true }), shoal, "a question being asked now means the newest");
 });
