@@ -21,11 +21,25 @@ export type AcpPromptResult = { stopReason?: string; usage?: AcpUsage };
 type PendingRequest = {
 	method: string;
 	onResponseReceived?: () => void;
-	resolve: (value: unknown) => void;
+	respond: (result: { value: unknown } | { error: Error }) => void;
 	reject: (error: Error) => void;
 };
-export type AcpPermissionHandler = (params: Record<string, unknown>) => boolean;
-export type AcpRequestOptions = { signal?: AbortSignal; timeoutMs?: number; onSent?: () => void; onResponseReceived?: () => void };
+/** An owned choice carries its authority through the async decision to stdin. */
+type AcpPermissionDecision = boolean | { allowed: boolean; isCurrent: () => boolean } | undefined;
+/** undefined means the host no longer owns the work and must not answer. */
+export type AcpPermissionHandler = (params: Record<string, unknown>) => AcpPermissionDecision | Promise<AcpPermissionDecision>;
+export type AcpRequestOptions = {
+	signal?: AbortSignal;
+	timeoutMs?: number;
+	onSent?: () => void;
+	onResponseReceived?: () => void;
+	assertDispatch?: () => void;
+	/** Synchronous local state transition at stdin; undo a refused write. */
+	onWriting?: () => () => void;
+	/** A local write refusal can reject just this request. A real stream or
+	 * process error still closes the connection via its own event. */
+	keepConnectionOnWriteFailure?: () => boolean;
+};
 
 export class AcpClient {
 	private nextId = 1;
@@ -80,7 +94,7 @@ export class AcpClient {
 		return () => this.closeListeners.delete(listener);
 	}
 
-	request<T = unknown>(method: string, params?: Record<string, unknown>, options: AcpRequestOptions = {}): Promise<T> {
+	request<T = unknown>(method: string, params?: Record<string, unknown> | (() => Record<string, unknown>), options: AcpRequestOptions = {}): Promise<T> {
 		if (this.closed) return Promise.reject(new Error("agy acp connection is closed"));
 		if (options.signal?.aborted) return Promise.reject(new Error("Request was aborted"));
 		const id = this.nextId++;
@@ -95,17 +109,24 @@ export class AcpClient {
 			};
 			const fail = (error: Error) => { cleanup(); reject(error); };
 			let confirmed = !options.onSent;
-			let received = false;
-			let response: unknown;
-			const finish = () => { cleanup(); resolve(response as T); };
-			this.pending.set(id, { method, onResponseReceived: options.onResponseReceived, resolve: (value) => { received = true; response = value; if (confirmed) finish(); }, reject: fail });
+			let response: Parameters<PendingRequest["respond"]>[0] | undefined;
+			const finish = () => {
+				if (!response || !confirmed) return;
+				if ("error" in response) fail(response.error);
+				else { cleanup(); resolve(response.value as T); }
+			};
+			this.pending.set(id, { method, onResponseReceived: options.onResponseReceived, respond: (result) => { response = result; finish(); }, reject: fail });
 			options.signal?.addEventListener("abort", onAbort, { once: true });
-			try { this.write({ jsonrpc: "2.0", id, method, params }, () => {
+			try { this.write({ jsonrpc: "2.0", id, method, params: typeof params === "function" ? params() : params }, () => {
 				try {
 					options.onSent?.();
 					confirmed = true;
-					if (received) finish();
+					finish();
 				} catch (error) { fail(error instanceof Error ? error : new Error(String(error))); this.close(); }
+			}, options.assertDispatch, options.onWriting, error => {
+				if (!options.keepConnectionOnWriteFailure?.()) return false;
+				fail(error);
+				return true;
 			}); }
 			catch (error) { fail(error instanceof Error ? error : new Error(String(error))); }
 		});
@@ -160,12 +181,22 @@ export class AcpClient {
 		return wait(2_000);
 	}
 
-	private write(payload: object, onSent?: () => void): void {
-		if (this.closed) return;
-		this.child.stdin.write(`${JSON.stringify(payload)}\n`, (error) => {
-			if (error) this.handleClose(error);
-			else if (!this.closed) onSent?.();
-		});
+	private write(payload: object, onSent?: () => void, assertDispatch?: () => void | boolean, onWriting?: AcpRequestOptions["onWriting"], rejectWrite?: (error: Error) => boolean): boolean {
+		if (this.closed) return false;
+		const line = `${JSON.stringify(payload)}\n`;
+		// Check the fully serialized payload; the permission guard may also
+		// synchronously cancel or retire its writer on authority loss.
+		if (assertDispatch?.() === false || this.closed) return false;
+		const rollback = onWriting?.();
+		try {
+			this.child.stdin.write(line, (error) => {
+				if (error) {
+					if (rejectWrite?.(error)) rollback?.();
+					else this.handleClose(error);
+				} else if (!this.closed) onSent?.();
+			});
+		} catch (error) { rollback?.(); throw error; }
+		return true;
 	}
 
 	private handleLine(line: string): void {
@@ -182,9 +213,9 @@ export class AcpClient {
 			const error = msg.error as { message?: string; code?: number } | undefined;
 			// Vendor errors may embed credentials, authorization URLs and local
 			// paths. Keep protocol operation and numeric code, never raw data.
-			if (error) entry.reject(new Error(`Antigravity rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`));
-			else if (Object.hasOwn(msg, "error") || !Object.hasOwn(msg, "result")) entry.reject(new Error(`Antigravity returned an invalid ACP response to ${entry.method}`));
-			else entry.resolve(msg.result);
+			if (error) entry.respond({ error: new Error(`Antigravity rejected ${entry.method} (ACP error ${typeof error.code === "number" ? error.code : "unknown"})`) });
+			else if (Object.hasOwn(msg, "error") || !Object.hasOwn(msg, "result")) entry.respond({ error: new Error(`Antigravity returned an invalid ACP response to ${entry.method}`) });
+			else entry.respond({ value: msg.result });
 			return;
 		}
 		const params = (msg.params ?? {}) as Record<string, unknown>;
@@ -198,20 +229,28 @@ export class AcpClient {
 		}
 		if (typeof msg.id !== "number" && typeof msg.id !== "string") return;
 		if (msg.method === "session/request_permission") {
-			const allowed = this.allowPermission(params);
-			const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
-			const chosen = (allowed ? ["allow_once"] : ["reject_once"])
-				.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
-			if (this.permissionDiagnostics) {
-				this.permissionDiagnostics.callbacks++;
-				this.permissionDiagnostics[allowed ? "allowed" : "rejected"]++;
-				this.permissionDiagnostics[!chosen?.optionId ? "cancelled" : allowed ? "selectedAllow" : "selectedReject"]++;
-			}
-			this.write({ jsonrpc: "2.0", id: msg.id, result: { outcome: chosen?.optionId
-				? { outcome: "selected", optionId: chosen.optionId }
-				: { outcome: "cancelled" } } });
+			const id = msg.id;
+			const result = this.allowPermission(params);
+			if (result instanceof Promise) void result.then(decision => this.respondPermission(id, params, decision)).catch(() => this.close());
+			else this.respondPermission(id, params, result);
 		} else if (typeof msg.method === "string") {
 			this.write({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not supported" } });
+		}
+	}
+
+	private respondPermission(id: string | number, params: Record<string, unknown>, decision: AcpPermissionDecision): void {
+		if (this.closed || decision === undefined) return;
+		const { allowed, isCurrent } = typeof decision === "boolean" ? { allowed: decision, isCurrent: undefined } : decision;
+		const options = Array.isArray(params.options) ? params.options as Array<{ optionId?: string; kind?: string }> : [];
+		const chosen = (allowed ? ["allow_once"] : ["reject_once"])
+			.map(kind => options.find(option => option?.kind === kind && typeof option.optionId === "string")).find(Boolean);
+		const selected = !!chosen?.optionId && this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "selected", optionId: chosen.optionId } } }, undefined, isCurrent);
+		// An expired decision can only cancel. A closed writer needs no reply.
+		if (!selected && !this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } })) return;
+		if (this.permissionDiagnostics) {
+			this.permissionDiagnostics.callbacks++;
+			this.permissionDiagnostics[allowed ? "allowed" : "rejected"]++;
+			this.permissionDiagnostics[!selected ? "cancelled" : allowed ? "selectedAllow" : "selectedReject"]++;
 		}
 	}
 

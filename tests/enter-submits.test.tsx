@@ -241,6 +241,13 @@ describe("which focused control Enter presses", () => {
 		f.down("j"); f.get("other").focus(); f.up("j");
 		pressesControl(f, false, "another plugin");
 	});
+
+	it("so does it in a plugin view mounted as a page or on home", async () => {
+		const f = await page(`<div data-plugin-mount=""><button id="one"></button><button id="two"></button></div>`);
+		f.click(f.get("one"));
+		f.down("j"); f.get("two").focus(); f.up("j");
+		pressesControl(f, true, "the plugin's own walk");
+	});
 });
 
 describe("the page's main action", () => {

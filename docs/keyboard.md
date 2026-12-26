@@ -72,8 +72,13 @@ In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
 **Settings → Keyboard** displays the registry and offers Rebind, per-action
-Reset, and Reset all controls. Overrides are stored on this device in
-localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
+Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
+device and not in the learning-data settings file. A browser keeps them in
+localStorage (`lh:keymap`). The desktop app keeps them in
+`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
+starts empty on each launch; if that file is damaged, shortcuts are the defaults
+and the file is left as it is. While the file can't be read or written, Settings →
+Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 While a question is using **1–9**, Space or the arrows, those go to the question
 before any app shortcut. **Enter**, **Tab** and **Esc** are reserved; an action

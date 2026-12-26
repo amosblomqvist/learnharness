@@ -62,6 +62,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     if (context.surface !== "session") throw new Error("Drawing Pad requires a session view.");
     const { sessionId, kind, surfaceTarget: target, signal, view } = context;
     pendingOpens.delete(target);
+    if (kind !== "teaching" && kind !== "practice") return;
     const hadState = sheets.sessions.has(sessionId);
     const state = sheets.session(sessionId, kind);
     const path = ctx.app.pathname();
@@ -95,6 +96,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     sheets.dropUntouched(pad.session);
   }
   function toggle(context: SessionAction): void {
+    if (context.kind !== "teaching" && context.kind !== "practice") return;
     if (!context.view) throw new Error("This LearnHarness build does not expose the session view context required by Drawing Pad.");
     if (pageWindow) {
       const target = context.surfaceTarget;

@@ -12,6 +12,7 @@
  *   its own Esc) → dictation stop → abort in-flight turn.
  * - The key map persists overrides in localStorage (`lh:keymap`, overrides
  *   only) merged over DEFAULT_BINDINGS — the settings wave adds the editor.
+ *   The desktop app also keeps them in a device file (saved-shortcuts.ts).
  *
  * Binding strings are normalized, cross-platform:
  *   "mod+d"    — mod = ⌘ on macOS, Ctrl elsewhere (both are accepted live)
@@ -119,9 +120,9 @@ export type KeymapOverrides = Partial<Record<KeymapAction, string>>;
 export const KEYMAP_CHANGED_EVENT = "lh:keymap-changed";
 const STORAGE_KEY = "lh:keymap";
 
-/** localStorage overrides ({actionId: binding}) — read once per module
- *  instance; the settings editor will write this key. Guarded: SSR and a
- *  corrupt/absent store both fall back to defaults. */
+/** localStorage overrides ({actionId: binding}), read on every call; the
+ *  settings editor writes this key. Guarded: SSR and a corrupt/absent store
+ *  both fall back to defaults. */
 export function loadOverrides(): KeymapOverrides {
 	if (typeof window === "undefined") return {};
 	try {

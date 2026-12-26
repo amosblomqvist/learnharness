@@ -10,18 +10,25 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import type { AssistantMessage, ToolResultMessage } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxToolCall, type AssistantMessage, type ToolResultMessage } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 
 import {
 	activeProblemOf,
+	newUserMessage,
+	practiceProblemForCall,
+	toLlmMessages,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	type LhMessage,
 } from "../src/core/native-messages.ts";
 import { CONCLUDE_ACK_TEXT } from "../src/core/contracts/chat.ts";
 import { concludeInputObject, concludeTool, createPracticeGate, problemTool, practiceTools } from "../src/agent/tools/practice.ts";
-import { composeInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
+import { composeInstructions, composeSessionKindInstructions, createPracticeAgent } from "../src/agent/teacher-agent.ts";
 import { allSegmentPaths } from "../src/agent/prompt-segments.ts";
+import type { PracticeTargetSource } from "../src/agent/practice-targets.ts";
+import { preparePluginProblemType, readPluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+import { runPiTurn } from "../src/server/pi/ui-stream.ts";
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -190,6 +197,132 @@ describe("target validation — names normalize to ids, unknowns reject", () => 
 	it("NO node source (the legacy/test wiring) = no validation, free strings ack", async () => {
 		const result = await problemTool(createPracticeGate(ctxOf([]))).execute("call_x", PROBLEM_INPUT as never);
 		assert.equal(result.isError, undefined);
+	});
+});
+
+// ── bound targets (real Pi hook + canonical settlement) ───────────────────────
+
+const boundRecordId = "fixture:drills";
+const boundProblemDefinition = preparePluginProblemType({
+	id: "drill", label: "Drill", contractVersion: 1,
+	problemSchema: Type.Object({ seed: Type.String() }), submissionSchema: Type.String(),
+	tool: { toolName: "plugin_drill", description: "Pose a drill." },
+});
+
+async function runBoundPoses(source: Omit<PracticeTargetSource, "recordKindId">, targets: (string[] | string)[], custom = false) {
+	const faux = createFauxCore({});
+	const toolName = custom ? boundProblemDefinition.tool.toolName : PRACTICE_PROBLEM_TOOL;
+	const user = newUserMessage("Pose a problem.");
+	faux.setResponses(targets.map((target, index) => fauxAssistantMessage([
+		fauxToolCall(toolName, { ...PROBLEM_INPUT, target, ...(custom ? { payload: { seed: "original seed" } } : {}) }, { id: index === targets.length - 1 ? "pose" : `refused_${index}` }),
+	], { stopReason: "toolUse" })));
+	let graphReads = 0;
+	const practiceTargetSource: PracticeTargetSource = { ...source, recordKindId: boundRecordId };
+	const ctx = { ...ctxOf([]), practiceTargetSource, graphNodes: () => { graphReads++; return [{ id: "legacy-id", name: "legacy alias" }]; } };
+	const agent = createPracticeAgent(ctx, {
+		chatId: ctx.chatId, messages: [user], engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+		...(custom ? { pluginContributions: () => ({ instructions: [], tools: [], problemTypes: [{
+			pluginId: "fixture", definition: boundProblemDefinition, signal: new AbortController().signal, requireActive() {},
+		}] }) } : {}),
+	});
+	let canonical: LhMessage[] = [];
+	const turn = runPiTurn({ agent, usedToolCallIds: new Set(["pose"]), onFinish(messages, _aborted, append) {
+		if (append?.hasCandidate(messages)) {
+			canonical = JSON.parse(JSON.stringify(messages)) as LhMessage[];
+			append.stamp(messages, canonical);
+		} else canonical = messages as LhMessage[];
+	} });
+	await new Response(turn.subscribe()).text();
+	const outcomes = canonical.filter(message => message.role === "toolResult");
+	assert.equal(faux.state.callCount, targets.length, "refused poses retry, a clean pose ends the turn");
+	assert.equal(outcomes.length, targets.length);
+	assert.equal(graphReads, 0, "bound target resolution never falls back to the ambient graph");
+	const parameters = agent.state.tools.find(tool => tool.name === toolName)!.parameters as { properties: Record<string, { description?: string; minItems?: number }>; additionalProperties?: boolean };
+	return { canonical, outcomes, parameters, toolName };
+}
+
+describe("record-bound practice targets", () => {
+	it("omits unsupported targets from the schema, refuses supplied targets and heals encoded [] to absent", async () => {
+		const { canonical, outcomes: [refused, accepted], parameters, toolName } = await runBoundPoses({
+			authority: () => "record",
+		}, [["legacy alias"], "[]"]);
+		assert.equal("target" in parameters.properties, false);
+		assert.equal(parameters.additionalProperties, false);
+		assert.equal(refused!.isError, true);
+		assert.equal(refused!.lhPracticeTarget, undefined);
+		assert.equal(accepted!.isError, false);
+		assert.equal(accepted!.details, null, "native ACK shape stays unchanged");
+		const owner = canonical.findLast(message => message.role === "assistant")!;
+		assert.ok(owner.id);
+		assert.deepEqual(accepted!.lhPracticeTarget, {
+			recordKindId: boundRecordId,
+			occurrence: { messageId: owner.id, contentIndex: 0, toolCallId: "pose~2", toolName },
+		});
+	});
+
+	it("uses the record vocabulary, rejects ambiguous resolver results and reports resolver refusals", async () => {
+		const received: (readonly string[])[] = [];
+		const { outcomes: [ambiguous, refused, accepted], parameters } = await runBoundPoses({
+			capability: { description: "Use a drill slug.", resolve(targets) {
+				received.push(targets);
+				if (targets[0] === "ambiguous") return { ids: ["id"], problems: ["conflicting result"] };
+				if (targets[0] === "unknown") return { problems: ["No drill with that slug."] };
+				return { ids: ["stable-id", "stable-id"] };
+			} },
+			authority: () => "record",
+		}, [["ambiguous"], ["unknown"], ["known"]]);
+		assert.equal(parameters.properties.target?.description, "Use a drill slug.");
+		assert.equal(parameters.properties.target?.minItems, 1);
+		assert.deepEqual(received, [["ambiguous"], ["unknown"], ["known"]]);
+		assert.ok(received.every(Object.isFrozen), "author code gets immutable references");
+		assert.equal(ambiguous!.isError, true);
+		assert.match(JSON.stringify(ambiguous!.content), /invalid ids or validation problems/);
+		assert.equal(refused!.isError, true);
+		assert.match(JSON.stringify(refused!.content), /No drill with that slug/);
+		assert.equal(accepted!.isError, false);
+		assert.deepEqual(accepted!.lhPracticeTarget?.target, ["stable-id"]);
+	});
+
+	it("rechecks record authority after the resolver and leaves the gate open for an untagged pose", async () => {
+		let recordCurrent = true;
+		let resolverCalls = 0;
+		const { outcomes: [refused, accepted] } = await runBoundPoses({
+			capability: { description: "Use a drill slug.", resolve() {
+				resolverCalls++;
+				recordCurrent = false;
+				return { ids: ["formerly-authorized"] };
+			} },
+			authority: () => recordCurrent ? "record" : "session",
+		}, [["alias"], []]);
+		assert.equal(resolverCalls, 1);
+		assert.equal(refused!.isError, true);
+		assert.match(JSON.stringify(refused!.content), /source is no longer available/);
+		assert.equal(refused!.lhPracticeTarget, undefined);
+		assert.equal(accepted!.isError, false);
+		assert.equal(accepted!.lhPracticeTarget, undefined, "a session-only untagged pose is valid but has no record authority");
+	});
+
+	it("stamps the custom pose's remapped ACK without rewriting the plugin input or model arguments", async () => {
+		const ids = ["stable-second", "stable-first"];
+		const rawTargets = ["first alias", "second alias", "first alias"];
+		const { canonical, outcomes: [ack], toolName } = await runBoundPoses({
+			capability: { description: "Use a drill slug.", resolve: () => ({ ids }) },
+			authority: () => "record",
+		}, [rawTargets], true);
+		ids[0] = "mutated after acceptance";
+		const owner = canonical.find(message => message.role === "assistant")!;
+		assert.ok(owner.role === "assistant" && owner.id);
+		const call = owner.content[0];
+		assert.ok(call?.type === "toolCall");
+		assert.equal(call.id, "pose~2");
+		assert.deepEqual(call.arguments.target, rawTargets);
+		assert.equal(ack!.isError, false);
+		const snapshot = readPluginProblemSnapshot((ack!.details as { pluginProblem?: unknown }).pluginProblem);
+		assert.equal(JSON.stringify(snapshot?.input), JSON.stringify(call.arguments), "ordinary custom input keeps the raw target values and key order");
+		const occurrence = { messageId: owner.id, contentIndex: 0, toolCallId: "pose~2", toolName };
+		assert.deepEqual(ack!.lhPracticeTarget, { recordKindId: boundRecordId, target: ["stable-second", "stable-first"], occurrence });
+		assert.deepEqual(practiceProblemForCall(canonical, occurrence)?.practiceTarget, ack!.lhPracticeTarget, "the stamp is trusted independently of the raw snapshot target");
+		assert.doesNotMatch(JSON.stringify(toLlmMessages(canonical)), /lhPracticeTarget/);
 	});
 });
 
@@ -426,5 +559,43 @@ describe("practice prompt composition (own directory + the formatting appendix)"
 	it("the segment registry knows practice (override paths resolve)", () => {
 		assert.ok(allSegmentPaths().includes("practice/00-base.md"));
 		assert.ok(allSegmentPaths().includes("practice/10-doctrine.md"));
+	});
+});
+
+describe("a practice-shaped plugin kind's prompt and tool delta", () => {
+	const engine = {
+		model: { api: "faux", provider: "faux", id: "faux-model", contextWindow: 8192 } as never,
+		streamFn: (async () => { throw new Error("not streamed in this test"); }) as never,
+	};
+	const SEP = "\n\n---\n\n";
+	const segments = (agent: "practice") => composeInstructions(agent).split(SEP);
+	const sharedPractice = () => allSegmentPaths().filter((p) => p.startsWith("shared/"));
+
+	it("a string replaces the practice fragments and keeps the shared practice appendix", () => {
+		const composed = composeSessionKindInstructions("practice", "KIND PRACTICE TEXT").split(SEP);
+		assert.equal(composed[0], "KIND PRACTICE TEXT", "practice has no shared base: the kind text leads");
+		const native = segments("practice");
+		assert.deepEqual(composed.slice(1), native.slice(native.length - (composed.length - 1)), "the shared appendix closes");
+		assert.ok(!composed.join(SEP).includes("You run practice sessions."), "the native practice doctrine is replaced");
+		assert.ok(sharedPractice().length > 0);
+	});
+
+	it("an ordered list defines the whole practice prompt", () => {
+		const doctrine = readFileSync(new URL("../src/agent/prompts/practice/10-doctrine.md", import.meta.url), "utf8").trim();
+		assert.equal(composeSessionKindInstructions("practice", [{ text: "Lead" }, { segment: "practice/10-doctrine.md" }]), ["Lead", doctrine].join(SEP));
+	});
+
+	it("the practice agent applies the kind's prompt and delta; conclude survives {conclude:false}", () => {
+		const tools = (agent: ReturnType<typeof createPracticeAgent>) => agent.state.tools.map((tool) => tool.name).sort();
+		const native = createPracticeAgent(ctxOf([]), { engine });
+		const sessionKind = { id: "drills:drill" as const, prompts: { practice: "KIND PRACTICE TEXT" }, tools: { practice: { problem: false, conclude: false, grep: false } } };
+		const kind = createPracticeAgent(ctxOf([]), { engine, sessionKind });
+		assert.ok(kind.state.systemPrompt.startsWith("KIND PRACTICE TEXT"));
+		assert.ok(!kind.state.systemPrompt.includes("You run practice sessions."));
+		assert.ok(native.state.systemPrompt.includes("You run practice sessions."), "native practice unchanged");
+		assert.deepEqual(tools(native), ["conclude", "find", "grep", "ls", "problem", "read"]);
+		assert.deepEqual(tools(kind), ["conclude", "find", "ls", "read"]);
+		const listed = createPracticeAgent(ctxOf([]), { engine, sessionKind: { ...sessionKind, prompts: { practice: [{ text: "ONLY THIS" }] } } });
+		assert.equal(listed.state.systemPrompt, "ONLY THIS");
 	});
 });

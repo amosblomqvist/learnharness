@@ -5,6 +5,7 @@ const { trustedSender } = require("./chatgpt-ipc.cjs");
 const { replaceWithOwnedTemp } = require("./owned-temp-file.cjs");
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel-layout-codec.cjs");
 const { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } = require("./structure-filters-codec.cjs");
+const { SHORTCUTS_KEY, readShortcuts, writeShortcuts } = require("./shortcuts-codec.cjs");
 
 const MAX_FILE_BYTES = 1024 * 1024;
 // One file per key. A build rejects a whole file holding a key it doesn't know
@@ -20,6 +21,7 @@ function preference(file, read, write) {
 const preferences = new Map([
 	[RIGHT_PANEL_LAYOUT_KEY, preference("ui-preferences.json", readViews, writeViews)],
 	[STRUCTURE_FILTERS_KEY, preference("ui-preferences-structure-filters.json", readStructureFilters, writeStructureFilters)],
+	[SHORTCUTS_KEY, preference("ui-preferences-shortcuts.json", readShortcuts, writeShortcuts)],
 ]);
 function preferenceFor(key) {
 	const found = preferences.get(key);

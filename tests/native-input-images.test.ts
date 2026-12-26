@@ -77,6 +77,12 @@ test("plugin input image channels stay outside JSON and empty channels are omitt
 	assert.throws(() => parseChatInput({ ...base, images: { answer: ["drawing.png"] } }));
 });
 
+test("plugin answer parsing drops the old confidence field without dropping the answer", () => {
+	const base = { type: "plugin-question-answer", questionId: "question-1", occurrence, answer: false };
+	assert.deepEqual(parseChatInput({ ...base, confidence: { "1": 70 } }), base);
+	assert.deepEqual(parseChatInput({ ...base, confidence: "old malformed field" }), base);
+});
+
 test("model retry appends nothing and reuses accepted native image bytes", () => {
 	const accepted = newUserMessage("", [image]);
 	const failed = { ...fauxAssistantMessage("", { stopReason: "error" }), id: "failure" } as LhMessage;

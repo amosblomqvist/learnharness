@@ -67,7 +67,7 @@ it("the real shared toolbar admits only current selection/page/action, owns loca
 			nativeSelectionAction({ id: "ask", name: "Ask", icon: Quote, onSelect() { nativeRuns++; return true; } })];
 		return <><div ref={bodyRef} hidden={!active}>
 			<div ref={setViewport} tabIndex={-1} data-testid="transcript"><p data-learner-passage="">Learner text</p><p data-source-message-id="m1">Alpha beta gamma</p><p data-source-message-id="m2">Another message</p><p data-source-message-id="c_live">Streaming</p></div>
-			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", sessionKindId: "teach", surfaceTarget: target })} />
 		</div><aside data-right-panel=""><button data-testid="panel-control" onKeyDown={() => { outsideKeys++; }}>Panel</button></aside></>;
 	}
 	const f = await mountPluginChrome({ activate(value) {
@@ -190,7 +190,7 @@ it("passes the same pasteable block Markdown and selector to real Ask, Cite and 
 		return <div ref={bodyRef}>
 			<div ref={setViewport} tabIndex={-1}><div data-source-message-id="m1"><MessageResponse>{markdown}</MessageResponse></div></div>
 			<div ref={composer} id="citation-composer" />
-			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", kind: "teaching", surfaceTarget: target })} />
+			<SelectionToolbar viewport={viewport} pageTarget={target} actions={selectionActionsFor(core, snapshot.plugins, manager, { sessionId: "lesson", sessionKindId: "teach", surfaceTarget: target })} />
 			{saved.length > 0 && <CitationActionsContext.Provider value={{ openSource: citation => shown.push(resolveCitationRange(viewport!, citation.messageId, citation)) }}>
 				<SideThreadBody state={{ threadId: "side", segmentId: "m1", answering: false, streamText: "", mode: "panel", anchor: { kind: "composer" }, messages: [
 					{ id: "question", role: "user", text: "Why?", at: "", quotes: saved.map(q => q.text), quoteCitations: saved.map(serializeCitation) },

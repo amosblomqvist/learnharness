@@ -56,6 +56,27 @@ Common fields cannot collide with payload fields. `question` is non-whitespace
 learner-visible Markdown preserved as authored, providing a safe teaser/fallback.
 Teach node IDs must be applicable live plan nodes; existing predict/check pacing applies.
 
+### Quizzes selected by a teaching session kind
+
+Use `registerQuestionType` with `availability: "selected"` to register a quiz for your
+own teaching kinds. List its local `id` in the kind's `quizTypes`. Selected registrations
+never appear in native or legacy sessions or in other plugins' kinds. Do not mix this
+mode with `sessionKinds`, which filters additive registrations only. For a selected
+session, the quiz class is limited to the kind's listed selected types and the built-ins;
+ordinary plugin tools and instructions still follow their usual filters and admission.
+Built-ins are still subject to the per-phase tool delta and learner settings.
+
+A selected probe takes `{ question, payload }`; a selected teacher tool also requires
+`nodeId`. It does not take a `type` argument. A registration with a `teach` variant can
+set `teachPresentation: "reveal"` to use the held dock and the reading-thinking channel,
+or leave it at `"open"` (the default). Probe variants always open. The host still checks
+teacher node IDs against the plan. Match selected types with a renderer declaring
+`availability: "selected"` as well as a matching id and contract version.
+
+Trusted plugin code reading `ctx.view` can see private data: `input` and `messages`
+can include the selected quiz payload before the learner answers, and `transcript`
+can include the payload and saved grading. Do not reveal private quiz content early.
+
 Optional side-effect-free synchronous refinements receive immutable context:
 `validateQuestion({chatId,variant,contractVersion,input})` and
 `validateAnswer({chatId,questionId,variant,contractVersion,input,answer})`.
@@ -87,6 +108,9 @@ schemas, `showThinking`, refinement and grading requirements, and teach role/nod
 App-only `lhQuestions` metadata is indexed by assistant content position. Attempt
 annotations carry visibility facts but no pending authority. Ungraded snapshots use
 local protocol v1; graded ones use v2 with `requiresGrading: true` (section 6).
+Selected snapshots use local protocol v3, freezing the effective teacher presentation
+and including `requiresGrading: true` only for a graded pose. Listing changes take
+effect on future poses; they neither change that presentation nor rematch saved inputs.
 
 A successful pose ends the native run using a temporary engine acknowledgement, not a
 learner answer. Suppress only ledger-attested temporary acks across stream/settlement
@@ -124,7 +148,8 @@ New hooks never retroactively change old saved acceptance requirements.
 
 Compatibility is explicit:
 
-- The current backend supports its exact `contractVersion`. Saved schemas still govern.
+- The current backend must match the saved registration mode (additive or selected)
+  and exact `contractVersion`. Saved schemas still govern.
   Package revision/hash or a different version number alone never authorizes cancellation.
 - `incompatibleContractVersions` declares genuine incompatibility; contradictory declarations
   reject. Explicit incompatibility or genuinely unreadable host protocol can produce quiet

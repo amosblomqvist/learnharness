@@ -6,17 +6,33 @@
  * master. Pure types + protocol docs + tiny pure helpers. See docs/archive/vision.md.
  */
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { LhMessage } from "../native-messages.ts";
+import type { LhMessage, PracticeTargetAnnotation } from "../native-messages.ts";
 import type { Phase3 } from "../phases.ts";
 import type { PlanNodeStatus, PlanTree } from "./plan.ts";
 import type { EmissionStats } from "./graph.ts";
 
 // ─── Chat records (the session store's on-disk format) ───────────────────────
 
-/** Session kind: teach is the default when a saved record omits kind.
- * Practice uses the adaptive-practice agent without teaching extraction or
- * graph writes. Reading an absent kind does not require a record migration. */
-export type ChatKind = "teach" | "practice";
+/** A plugin-declared session kind's full id, "<pluginId>:<localId>"
+ * (bare names are reserved for native kinds). */
+export type PluginSessionKindId = `${string}:${string}`;
+
+/** Session kind ID. A saved record that omits `kind` reads as `teach`,
+ * without migration. Native `practice` uses the adaptive-practice agent
+ * without teaching extraction or graph writes. A plugin kind declares its
+ * teaching, practice, or free shape, prompts, and optional record. The suffix
+ * of the ID does not determine its shape. */
+export type ChatKind = "teach" | "practice" | PluginSessionKindId;
+
+/** The declared lifecycle and record that a new plugin chat is bound to.
+ * The owning session kind id is the chat's `kind`. */
+export interface ChatSessionKindBinding {
+	readonly shape: import("../plugins.ts").PluginSessionShape;
+	/** Absent only for a session kind that does not extract. */
+	readonly recordKindId?: string;
+	/** Selected lifecycle tools are opt-in in teaching and practice only. */
+	readonly lifecycle?: "selected";
+}
 
 /** One persisted native session under data/chats/<id>.json. Messages retain
  * native agent history; transcript rendering groups them into a separate view.
@@ -47,14 +63,23 @@ export interface ChatRecord {
 	 * shares one thread. Every main request appends new raw exchanges across
 	 * all threads; already-recorded teacher history is never rewritten. */
 	sideChats?: SideChatThread[];
-	/** Schema version. Absence denotes version 1; writes stamp the current
-	 * supported version. Reads refuse records stamped newer than this build
-	 * so a downgraded app cannot rewrite an unsupported record. */
+	/** Schema version. Absence denotes version 1. Native writes stamp 2;
+	 * newly bound plugin chats stamp 3 and keep that stamp. Reads refuse
+	 * records stamped newer than this build. */
 	version?: number;
 }
 
-/** The chat record format this build writes and understands. */
+/** Internal chat-file record; the learning-data SDK exposes ChatRecord. */
+export interface SavedChatRecord extends ChatRecord {
+	/** Host-resolved once at plugin chat creation. */
+	readonly sessionKindBinding?: ChatSessionKindBinding;
+}
+
+/** The current native write format (also the archival skill's read limit). */
 export const CURRENT_CHAT_VERSION = 2;
+/** The format for a chat created with an immutable plugin session binding. */
+export const BOUND_PLUGIN_CHAT_VERSION = 3;
+export const MAX_READABLE_CHAT_VERSION = BOUND_PLUGIN_CHAT_VERSION;
 
 /** Per-session model and thinking choices for native conversation agents.
  * Each absent field falls back independently to the strong model slot; no
@@ -308,6 +333,8 @@ export interface ChatSummary {
 	pendingQuestion: boolean;
 	/** A practice problem is posed but not concluded. False on teaching sessions. */
 	pendingProblem: boolean;
+	/** The saved plugin binding explicitly selects no record; omitted for older or record-bound sessions. */
+	hasRecord?: false;
 	/** Saved per-session model/thinking choices included in the list payload. */
 	settings?: ChatSettings;
 }
@@ -365,6 +392,9 @@ export interface ArtifactPartProps {
 		 * arguments joined onto the conclude part by projectView — the
 		 * observability drawer's data. */
 		problemInput?: unknown;
+		/** Accepted pose target. Null means no trusted target and no legacy
+		 * display fallback. Only absence allows the pre-annotation fallback. */
+		practiceTarget?: Pick<PracticeTargetAnnotation, "recordKindId" | "target"> | null;
 		/** The view-seam join for conclude cards (owner round, 2026-10-05):
 		 *  the modelSolution committed at POSE time, folded onto the part by
 		 *  projectView — the reveal is never re-authored. */

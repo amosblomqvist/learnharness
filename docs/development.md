@@ -109,10 +109,12 @@ For frontend failures, inspect the actual UI, requests, console, and state. A st
 
 ```sh
 npm test               # node:test via tsx; injected engines, fixtures, fake transports
-npm run typecheck      # tsc --noEmit
+npm run typecheck      # tsc --noEmit, with a 4 GB heap limit
 npm run lint           # ESLint, including import restrictions
 npm run build          # Next production build
 ```
+
+Type checking needs more than the 2 GB heap limit Node picks on smaller machines, so `typecheck` and `build` raise it to 4 GB. `build` does this through `NODE_OPTIONS` in [`build-next.mjs`](../scripts/build-next.mjs), because Next runs the check in a separate process that does not inherit Node flags. A limit you set in `NODE_OPTIONS` still wins for `build`. Running `npx tsc` or `npx next build` directly skips the higher limit.
 
 The suite requires no paid models or real sign-in. Some tests use temporary files, native processes, or local fake endpoints: deterministic does not mean every test is pure or cannot bind a loopback port. Inspect focused-suite setup before running beside a live app.
 

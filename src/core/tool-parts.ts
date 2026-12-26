@@ -32,10 +32,10 @@ import type { TSchema } from "typebox";
 import { quizDisplayInputSchema, askInputSchema, askOptionProblems, quizInputProblems, explainInputProblems, explainDisplayInputSchema, type AskToolInput, type QuizToolInput, type ExplainToolInput } from "./question-core.ts";
 import { healEncodedArguments } from "./argument-heal.ts";
 import { probeDoneInputSchema, type ProbeDoneInput } from "./contracts/probe.ts";
-import { readPluginQuestionSnapshot, type PluginQuestionSnapshot } from "./plugin-questions.ts";
+import { readPluginQuestionSnapshot, type PluginSavedQuestionSnapshot } from "./plugin-questions.ts";
 
 /** View metadata, not model arguments, owns plugin question role/position. */
-export function posedPluginQuestionOfPart(part: { pluginQuestion?: unknown }): PluginQuestionSnapshot | undefined {
+export function posedPluginQuestionOfPart(part: { pluginQuestion?: unknown }): PluginSavedQuestionSnapshot | undefined {
 	const annotation = part.pluginQuestion;
 	if (!annotation || typeof annotation !== "object" || (annotation as { status?: unknown }).status !== "posed") return undefined;
 	return readPluginQuestionSnapshot((annotation as { snapshot?: unknown }).snapshot) ?? undefined;

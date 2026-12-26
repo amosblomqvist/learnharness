@@ -21,13 +21,18 @@
  * the current saved occurrence, then park and abort the owner here.
  */
 import { assertPluginQuestionInputAllowed, ChatInputError, dismissAppends, emit, parseDismissInput } from "@/src/core";
-import { abortTurn, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility } from "@/src/server";
+import { abortTurn, chatDeletionReserved, deletionPendingResponse, getChat, isTurnRunning, parkDismissal, stores, preparePluginQuestionDismissal, reconcilePluginQuestionCompatibility, resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "@/src/server";
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	const { id } = await ctx.params;
-	await reconcilePluginQuestionCompatibility(stores.chatStore, id);
-	let chat = getChat(id);
-	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	const initial = getChat(id);
+	if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	const session = await resolveChatSessionKind(initial);
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (session.status === "unavailable") return sessionKindUnavailableResponse(session);
+	const bindingCurrent = (current: typeof initial | null) => !chatDeletionReserved(id) && sessionKindStillCurrent(session, initial, current);
+	await reconcilePluginQuestionCompatibility(stores.chatStore, id, bindingCurrent);
 
 	let input;
 	try {
@@ -43,13 +48,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	// Body parsing yields: validate against current truth for every target,
 	// never overwrite entries appended while this body was arriving. Plugin
 	// targets additionally require exact saved-occurrence authority below.
-	chat = getChat(id);
+	const chat = getChat(id);
 	if (!chat) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	if (chatDeletionReserved(id)) return deletionPendingResponse();
+	if (session.status === "plugin" && !bindingCurrent(chat)) return sessionKindUnavailableResponse(session);
 
 	let appends;
 	try {
 		assertPluginQuestionInputAllowed(chat.messages, input);
 		if (input.type === "dismiss-plugin-question") appends = preparePluginQuestionDismissal(chat, input);
+		else if (input.type === "dismiss-problem" && input.selected) appends = dismissAppends(chat, input);
 	} catch (err) {
 		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
 		throw err;
@@ -61,8 +69,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 	// Preparation keeps ownership until its actual callback cleanup; the
 	// existing settle/finally path applies the parked cancellation.
 	if (isTurnRunning(id)) {
-		parkDismissal(id, input);
-		if (input.type === "dismiss-plugin-question") abortTurn(id);
+		parkDismissal(id, input, session.status === "plugin" ? bindingCurrent : undefined);
+		if (input.type === "dismiss-plugin-question" || (input.type === "dismiss-problem" && input.selected)) abortTurn(id);
 		return Response.json({ ok: true, parked: true }, { status: 202 });
 	}
 

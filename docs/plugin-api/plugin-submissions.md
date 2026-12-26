@@ -418,6 +418,7 @@ Public SDK type, exported as `PluginSubmissionInterceptor`. Import with `import 
 export interface PluginSubmissionInterceptor {
     id: string;
     priority?: number;
+    freeSessions?: boolean;
     hasPendingInput?(target: PluginSubmissionTarget): boolean;
     intercept(input: PluginSubmission, context: PluginSubmissionContext): PluginSubmission | null | void | Promise<PluginSubmission | null | void>;
 }
@@ -429,6 +430,7 @@ export interface PluginSubmissionInterceptor {
 
 - [id](#pluginsubmissioninterceptor-id)
 - [priority](#pluginsubmissioninterceptor-priority)
+- [freeSessions](#pluginsubmissioninterceptor-freesessions)
 - [hasPendingInput](#pluginsubmissioninterceptor-haspendinginput)
 - [intercept](#pluginsubmissioninterceptor-intercept)
 
@@ -442,6 +444,14 @@ id: string;
 
 ```ts
 priority?: number;
+```
+
+### PluginSubmissionInterceptor freeSessions
+
+Also run in free sessions. Default: false. Teaching and practice sessions always run it.
+
+```ts
+freeSessions?: boolean;
 ```
 
 ### PluginSubmissionInterceptor hasPendingInput
@@ -634,17 +644,19 @@ Supporting declaration used by a public type. This is not an additional runtime 
 ```ts
 type SubmissionTargetBase = {
     readonly sessionId: string;
-    readonly sessionKind: "teaching" | "practice";
+    readonly sessionKind: import("./plugins.ts").PluginSessionShape;
+    readonly sessionKindId: ChatKind;
     readonly surfaceTarget: PluginSurfaceTarget;
 };
 ```
 
-**Related types:** [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [PluginSessionShape](plugins.md#pluginsessionshape), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [sessionId](#submissiontargetbase-sessionid)
 - [sessionKind](#submissiontargetbase-sessionkind)
+- [sessionKindId](#submissiontargetbase-sessionkindid)
 - [surfaceTarget](#submissiontargetbase-surfacetarget)
 
 ### SubmissionTargetBase sessionId
@@ -656,7 +668,15 @@ readonly sessionId: string;
 ### SubmissionTargetBase sessionKind
 
 ```ts
-readonly sessionKind: "teaching" | "practice";
+readonly sessionKind: import("./plugins.ts").PluginSessionShape;
+```
+
+### SubmissionTargetBase sessionKindId
+
+Exact session kind: "teach", "practice" or a plugin kind id.
+
+```ts
+readonly sessionKindId: ChatKind;
 ```
 
 ### SubmissionTargetBase surfaceTarget

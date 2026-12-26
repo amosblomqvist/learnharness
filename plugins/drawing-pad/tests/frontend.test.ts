@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { PluginAction, PluginActionContext, PluginFrontendContext, PluginNotification, PluginRegisteredPageWindow, PluginSettingsSchema, PluginSurfaceProps, PluginSurfaceTarget, PluginWidgetOptions } from "learnharness-plugin-api";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { activate } from "../src/main.ts";
+import { activate as activateBackend } from "../src/backend.ts";
 import type { SessionSheet, Sheets } from "../src/state.ts";
 import type { Stroke } from "../src/strokes.ts";
 import { appPalette } from "../src/theme.ts";
@@ -265,7 +267,7 @@ it("the question on the sheet goes with its own answer: across the live-to-saved
     }
   } finally { scope.abort(); off(); }
 });
-async function refreshFixture(kind: "teaching" | "practice", messages: unknown[] = []) {
+async function refreshFixture(kind: "teaching" | "practice", messages: unknown[] = [], readPoses?: () => unknown) {
   const probe = { sheets: undefined as Sheets | undefined, state: undefined as SessionSheet | undefined };
   Object.defineProperty(globalThis, "__drawingRefreshProbe", { configurable: true, value: probe });
   const actions = new Map<string, PluginAction>(), appEvents = new Set<(event: unknown) => void>(), owner = new AbortController();
@@ -283,7 +285,7 @@ async function refreshFixture(kind: "teaching" | "practice", messages: unknown[]
       props.content({} as HTMLElement, owner.signal); return { update() {}, dispose() {} }; } },
     async call(name: string) {
       if (name === "get-settings") return { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 };
-      if (name === "get-session-poses") return { sessionId: "s", poses };
+      if (name === "get-session-poses") return readPoses ? readPoses() : { sessionId: "s", poses };
       throw new Error(name);
     },
   } as unknown as PluginFrontendContext;
@@ -355,5 +357,53 @@ it("practice: a silently backfilled pose reaches the host with the next stroke",
     f.reset(); f.draw(20); assert.equal(f.pairs(), 0);
     f.setPoses(["pose1", "pose2"]); await f.event("turn-settled"); assert.equal(f.state.seenPoses.size, 2); assert.equal(f.pairs(), 0, "backfill alone publishes nothing");
     f.draw(40); assert.equal(f.pairs(), 1, "the next stroke carries the new pose to the host");
+  } finally { f.off(); }
+});
+
+/** The real pose read, over a saved session of a practice-shaped plugin kind. */
+function pluginKindPoses(saved: () => unknown[]) {
+  let handler!: (input: unknown) => unknown;
+  activateBackend({ dataDirectory: path.join(os.tmpdir(), "drawing-pad-never-written"), signal: new AbortController().signal,
+    events: { emit() {} }, learning: { getSession: () => ({ kind: "fixture:drill", messages: saved() }) },
+    handle(name: string, value: typeof handler) { if (name === "get-session-poses") handler = value; return () => {}; },
+  } as unknown as Parameters<typeof activateBackend>[0]);
+  return () => handler({ sessionId: "s" });
+}
+function pluginProblem(protocolVersion: 1 | 2, id: string, rejected = false) {
+  const occurrence = { messageId: `m-${id}`, contentIndex: 0, toolCallId: id, toolName: "code_problem" };
+  const snapshot = { protocolVersion, problemId: id, pluginId: "fixture", typeId: "code" };
+  const marker = protocolVersion === 1 ? { details: { pluginProblem: snapshot } } : { details: {}, lhPracticePose: { occurrence, snapshot } };
+  return { occurrence, messages: [
+    { role: "assistant", id: occurrence.messageId, content: [{ type: "toolCall", id, name: "code_problem" }], ...(protocolVersion === 2 ? { lhPracticePoseAttempts: [0] } : {}) },
+    { role: "toolResult", toolCallId: id, toolName: "code_problem", ...(rejected ? { isError: true, details: {} } : marker) },
+  ] };
+}
+for (const [label, version] of [["additive", 1], ["selected", 2]] as const) {
+  it(`practice-shaped plugin kind: a second ${label} problem resets the open pad and its new ink is sent`, async () => {
+    const first = pluginProblem(version, "p1"), second = pluginProblem(version, "p2");
+    let saved: unknown[] = first.messages;
+    const f = await refreshFixture("practice", saved, pluginKindPoses(() => saved));
+    try {
+      f.draw(0);
+      saved = [...saved, ...second.messages]; await f.event("record-changed");
+      assert.equal(Boolean(f.state.draft), false, "the accepted second problem resets the open pad");
+      f.create(); f.draw(40);
+      const target = { type: "thinking", sessionId: "s", problem: { occurrence: second.occurrence } };
+      assert.equal(f.interception().hasPendingInput!(target as never), true, "ink alone enables Send");
+      const result = await f.interception().intercept({ type: "thinking", content: { text: "", images: [] } } as never,
+        { ...target, messages: saved, signal: new AbortController().signal, onAccepted() {} } as never);
+      assert.equal((result as unknown as { content: { images: unknown[] } }).content.images.length, 1);
+      assert.equal(f.state.draft?.strokes.length, 1, "sending keeps the new problem's ink");
+    } finally { f.off(); }
+  });
+}
+it("practice-shaped plugin kind: a rejected selected attempt does not reset the open pad", async () => {
+  const first = pluginProblem(2, "p1");
+  let saved: unknown[] = first.messages;
+  const f = await refreshFixture("practice", saved, pluginKindPoses(() => saved));
+  try {
+    f.draw(0);
+    saved = [...saved, ...pluginProblem(2, "rejected", true).messages]; await f.event("record-changed");
+    assert.equal(f.state.draft?.strokes.length, 1);
   } finally { f.off(); }
 });

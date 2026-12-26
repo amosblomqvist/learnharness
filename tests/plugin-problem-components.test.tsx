@@ -81,7 +81,7 @@ async function preparingFixture() {
       return { update() {}, focus() { input.focus(); }, dispose() { input.remove(); } };
     },
   } };
-  const target: PluginSubmissionTarget = { type: "plugin-problem-submission", sessionId: "chat", sessionKind: "practice", surfaceTarget: {} as PluginSurfaceTarget,
+  const target: PluginSubmissionTarget = { type: "plugin-problem-submission", sessionId: "chat", sessionKind: "practice", sessionKindId: "practice", surfaceTarget: {} as PluginSurfaceTarget,
     channels: ["submission", "thinking"], problem: { problemId: snapshot.problemId, occurrence, pluginId: snapshot.pluginId, typeId: snapshot.typeId,
       contractVersion: snapshot.contractVersion, label: snapshot.label, statement: snapshot.input.statement } };
   function Harness() {
@@ -114,6 +114,8 @@ async function preparingFixture() {
 
 test("practice reservation survives its own preparing re-render, captures after dictation and blocks duplicate submits", async () => {
   const f = await preparingFixture();
+  // The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+  assert.ok(document.querySelector("#prepared-code-editor")!.closest("[data-plugin-mount]"));
   await f.submit();
   assert.equal(f.runner.occupied, true);
   assert.ok(document.querySelector('[data-testid="practice-send"]')!.hasAttribute("disabled"));
@@ -254,6 +256,9 @@ test("submitted rendering owns generation-scoped header/body/footer slots and sa
   assert.deepEqual(contexts[0]?.processing, { result: true });
   const footer = contexts[0]!.footerContainer!;
   assert.equal(Object.isFrozen(footer), false);
+  // The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+  const card = footer.closest("[data-plugin-mount]");
+  assert.ok(card && contexts[0]!.headerContainer!.closest("[data-plugin-mount]") === card, "one owner for header, body and footer");
   assert.equal(footer.parentElement, document.querySelector('[data-testid="plugin-problem-submitted"]')!.lastElementChild);
   const elements = Array.from(document.querySelectorAll("*"));
   assert.ok(elements.indexOf(document.querySelector('[data-testid="your-thinking"]')!) < elements.indexOf(footer));
