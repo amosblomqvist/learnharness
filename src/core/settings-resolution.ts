@@ -80,7 +80,7 @@ export function resolveExpandByDefault(stored: AppearanceSettings["expandByDefau
 
 /** The concrete view: every knob resolved, no absent fields. */
 export interface EffectiveSettings {
-	general: Required<GeneralSettings>;
+	general: Required<Omit<GeneralSettings, "openEndedAnswers">> & Pick<GeneralSettings, "openEndedAnswers">;
 	dictation: Required<DictationSettings>;
 	agent: {
 		workerRequestConcurrency: number;
@@ -204,6 +204,9 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	}
 	return {
 		general: {
+            lessonSize: record?.general?.lessonSize ?? FACTORY_SETTINGS.general.lessonSize,
+ problemComplexity: record?.general?.problemComplexity ?? 1,
+ ...(record?.general?.openEndedAnswers !== undefined ? { openEndedAnswers: record.general.openEndedAnswers } : {}),
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },

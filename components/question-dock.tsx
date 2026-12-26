@@ -1042,6 +1042,7 @@ function QuestionDockForm({
 						className={columns ? cn("flex min-h-0 flex-col overflow-y-auto", ANSWER_OPTIONS_PAD) : "contents"}
 					>
 						{optionList}
+                        {kind === "explain" && <button type="button" className="rounded border px-3 py-2 text-sm" disabled={preparing || compactionRunning} onClick={() => { answerTextRef.current = "I don't know"; setText("I don't know"); }}>I don't know</button>}
 						{confidenceRow}
 					</div>
 				</div>

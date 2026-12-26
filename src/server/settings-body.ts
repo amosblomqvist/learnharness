@@ -1,3 +1,4 @@
+import { isLessonSize } from "../core/lesson-size.ts";
 /**
  * The shared settings-PUT body parsers — one seam per settings surface.
  * Extracted verbatim from the per-chat route (default-settings wave,
@@ -50,8 +51,23 @@ export function parseSettingsBody(body: unknown): SettingsBodyResult<ChatSetting
 	const raw = body as {
 		model?: { provider?: unknown; id?: unknown };
 		thinkingLevel?: unknown;
+ lessonSize?: unknown;
+ problemComplexity?: unknown;
+ openEndedAnswers?: unknown;
 	};
 	const settings: ChatSettings = {};
+ if (raw.problemComplexity !== undefined) {
+ if (!isLessonSize(raw.problemComplexity)) return { ok: false, error: "problemComplexity must be an integer from 1 to 5" };
+ settings.problemComplexity = raw.problemComplexity;
+ }
+ if (raw.openEndedAnswers !== undefined) {
+ if (typeof raw.openEndedAnswers !== "boolean") return { ok: false, error: "openEndedAnswers must be boolean" };
+ settings.openEndedAnswers = raw.openEndedAnswers;
+ }
+ if (raw.lessonSize !== undefined) {
+  if (!isLessonSize(raw.lessonSize)) return { ok: false, error: "lessonSize must be an integer from 1 to 5" };
+  settings.lessonSize = raw.lessonSize;
+ }
 	if (raw.model !== undefined) {
 		if (
 			typeof raw.model !== "object" ||
@@ -92,6 +108,18 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: GeneralSettings = {};
+ if (raw.problemComplexity !== undefined) {
+ if (!isLessonSize(raw.problemComplexity)) return { ok: false, error: "problemComplexity must be an integer from 1 to 5" };
+ settings.problemComplexity = raw.problemComplexity;
+ }
+ if (raw.openEndedAnswers !== undefined) {
+ if (typeof raw.openEndedAnswers !== "boolean") return { ok: false, error: "openEndedAnswers must be boolean" };
+ settings.openEndedAnswers = raw.openEndedAnswers;
+ }
+ if (raw.lessonSize !== undefined) {
+  if (!isLessonSize(raw.lessonSize)) return { ok: false, error: "lessonSize must be an integer from 1 to 5" };
+  settings.lessonSize = raw.lessonSize;
+ }
 	if (raw.autoUpdate !== undefined) {
 		if (typeof raw.autoUpdate !== "boolean") {
 			return { ok: false, error: "autoUpdate must be a boolean" };

@@ -447,6 +447,26 @@ function withoutMechanics(enabled?: EnabledTools): EnabledTools | undefined {
 	return rest;
 }
 
+export function prepareLessonChecksTool(ctx: TeacherToolContext, free: boolean): AgentTool<any> {
+ const parameters = Type.Object({ checks: Type.Array(free ? explainInputObject : quizInputObject, { minItems: 1, maxItems: 8 }) });
+ return {
+  name: "prepare_lesson_checks", label: "Prepare lesson checks",
+  description: "Commit ordered checks for the complete teaching batch before posing the first check. Does not display questions or answers. Use quiz or explain to pose each check individually. On a mistake, repair and recheck before continuing; call this tool again with revised remaining checks when necessary.",
+  parameters, executionMode: "sequential",
+  execute: async (_id, input: any) => {
+   const problems: string[] = [];
+   for (const check of input.checks) {
+    problems.push(...(free ? explainInputProblems(check) : quizInputProblems(check)));
+    const nodeProblem = nodeIdProblem(ctx, check.nodeId);
+    if (nodeProblem) problems.push(nodeProblem);
+    if (check.type !== "check") problems.push("Prepared questions must have type check");
+   }
+   if (problems.length) return invalidInputResult("prepare_lesson_checks", problems);
+   return { content: [{ type: "text", text: JSON.stringify({ checks: input.checks, instruction: "Checks committed. Pose the first check now; wait for its answer before posing another." }) }], details: {} };
+  },
+ };
+}
+
 export function createTeacherTools(
 	ctx: TeacherToolContext,
 	enabled?: EnabledTools,
@@ -464,6 +484,7 @@ export function createTeacherTools(
 		filterEnabledTools(
 			{
 			...quizzing,
+            prepare_lesson_checks: prepareLessonChecksTool(ctx, mechanics === "free"),
 			ask_user_question: askUserQuestionTool,
 			// The learner-filesystem set is always-on (user-decided 2026-09,
 			// sources v1): the teacher locates and reads learner-referenced
