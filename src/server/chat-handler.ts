@@ -59,7 +59,7 @@ import {
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type LearningLanguage, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
@@ -191,12 +191,14 @@ const jobRunner = createJobRunner({
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
 	// same signal so keyless servers never see the research tool at all.
 	searchProvider,
+	learningLanguage: () => effectiveSettings().general.learningLanguage,
 });
 /** The app's ONE extraction pipeline instance — both front doors share it:
  *  quiz-triggered session runs (turn-service) and notes imports
  *  (/api/graph/import) hit the same single-flight registry. */
 export const extraction = createExtractionPipeline({
 	...stores,
+	learningLanguage: () => effectiveSettings().general.learningLanguage,
 	canRunChatExtraction: (chatId) => !chatDeletionReserved(chatId),
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
@@ -298,7 +300,7 @@ export async function handleChatRequest(
  * (TurnInput's steer kind appends the marker under the same claim).
  */
 /** The session's composed system prompt size (compaction's estimate). */
-function sessionPromptTokens(kind: ChatSessionKind, switches: Record<string, boolean>, evidenceEnabled: boolean): number {
+function sessionPromptTokens(kind: ChatSessionKind, switches: Record<string, boolean>, evidenceEnabled: boolean, learningLanguage: LearningLanguage = "en"): number {
 	const definition = kind.status === "plugin" ? kind.definition : undefined;
 	const prompt = definition?.shape === "free"
 		? composeSessionKindInstructions("free", definition.prompts.free, switches, { enabled: evidenceEnabled, toolDelta: definition.tools.free })
@@ -306,7 +308,7 @@ function sessionPromptTokens(kind: ChatSessionKind, switches: Record<string, boo
 			? composeSessionKindInstructions("practice", definition.prompts.practice, switches, { enabled: evidenceEnabled, toolDelta: definition.tools.practice })
 			: definition?.shape === "teaching"
 				? composeSessionKindInstructions("teacher", definition.prompts.teacher, switches, { enabled: evidenceEnabled, toolDelta: definition.tools.teacher })
-				: composeInstructions(sessionShape(kind) === "practice" ? "practice" : "teacher", undefined, kind.status === "native" && evidenceEnabled);
+				: composeInstructions(sessionShape(kind) === "practice" ? "practice" : "teacher", undefined, kind.status === "native" && evidenceEnabled, learningLanguage);
 	return Math.ceil(prompt.length / 4);
 }
 
@@ -513,7 +515,7 @@ export async function handleChatInput(
 	const modelIdForCompaction = `${conversationEngine.model.provider}:${conversationEngine.model.id}`;
 	const contextWindow = catalogContextLimits().get(modelIdForCompaction);
 	const thresholdTokens = effectiveThresholdTokens(effective.compaction?.thresholdTokens, contextWindow);
-	const systemPromptTokens = sessionPromptTokens(sessionKind, effective.agent.prompts, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false);
+	const systemPromptTokens = sessionPromptTokens(sessionKind, effective.agent.prompts, effective.agent.tools[QUERY_SESSIONS_TOOL] !== false, effective.general.learningLanguage);
 	const estimateModel = effective.compaction.includeReasoning ? conversationEngine.model : undefined;
 	const nativeConversation = !buildAgent && conversation.provider === ANTIGRAVITY_PROVIDER;
 	const writeOptions = nativeConversation ? { nativeSettlement: true } : undefined;
@@ -1002,6 +1004,7 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		learningLanguage: effective.general.learningLanguage,
 		// The session's kind (stage B): plugin kinds bring their phase prompts
 		// and native tool delta; every plugin contribution sees the exact id.
 		sessionKind: agentSessionKind(sessionKind),

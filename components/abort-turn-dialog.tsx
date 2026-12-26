@@ -3,6 +3,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
+import { useI18n } from "@/components/i18n-provider";
 
 /**
  * The ESC-abort guard (owner, 2026-10-02): the global Esc → abort chain
@@ -27,24 +28,6 @@ import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 /** What Esc is aborting — drives copy and the confirm action. */
 export type AbortMode = "turn" | "question" | "problem";
 
-const COPY: Record<AbortMode, { title: string; line: string; action: string }> = {
-	turn: {
-		title: "Abort this turn?",
-		line: "The partial answer stays in the transcript.",
-		action: "Abort",
-	},
-	question: {
-		title: "Dismiss this question?",
-		line: "Skipped — the teacher moves on without it.",
-		action: "Dismiss",
-	},
-	problem: {
-		title: "Discard this problem?",
-		line: "The problem is dropped — no solution is revealed.",
-		action: "Discard",
-	},
-};
-
 /** The dialog's pure body — exported for SSR pins (the delete-node
  * pattern). The wrapper owns effects + the portal. */
 export function AbortTurnBody({
@@ -62,8 +45,13 @@ export function AbortTurnBody({
 	busy?: boolean;
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
+	const { t } = useI18n();
 	const backdropDismiss = useBackdropDismiss(onClose);
-	const copy = COPY[mode];
+	const copy = mode === "turn"
+		? { title: t("dialog.abortTurn.title"), line: t("dialog.abortTurn.line"), action: t("dialog.abortTurn.action") }
+		: mode === "question"
+			? { title: t("dialog.abortQuestion.title"), line: t("dialog.abortQuestion.line"), action: t("dialog.abortQuestion.action") }
+			: { title: t("dialog.abortProblem.title"), line: t("dialog.abortProblem.line"), action: t("dialog.abortProblem.action") };
 	const frame = (
 			<div
 				className="mx-4 w-full max-w-sm rounded-xl border bg-card p-5 shadow-lg"
@@ -74,7 +62,7 @@ export function AbortTurnBody({
 				</h2>
 				<p className="mt-1.5 text-xs text-muted-foreground" data-testid="abort-turn-line">
 					{copy.line}
-					{busy && mode !== "turn" ? " The working turn stops too." : ""}
+					{busy && mode !== "turn" ? t("dialog.abortBusySuffix") : ""}
 				</p>
 				<div className="mt-4 flex justify-end gap-2">
 					<button
@@ -83,7 +71,7 @@ export function AbortTurnBody({
 						onClick={onClose}
 						className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 					>
-						Cancel
+						{t("common.cancel")}
 					</button>
 					<button
 						type="button"
@@ -115,9 +103,15 @@ export function AbortTurnDialog({
 	onConfirm: (mode: AbortMode) => void;
 	busy?: boolean;
 }) {
+	const { t } = useI18n();
 	if (mode === null) return null;
+	const ariaLabel = mode === "turn"
+		? t("dialog.abortTurn.title")
+		: mode === "question"
+			? t("dialog.abortQuestion.title")
+			: t("dialog.abortProblem.title");
 	return <AbortTurnBody mode={mode} onClose={onClose} onConfirm={() => onConfirm(mode)} busy={busy}
-		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={COPY[mode].title}
+		renderFrame={(frame) => <HostDialog open frame={frame} aria-label={ariaLabel}
 			onClose={() => { onClose(); return "closed"; }}
 			backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm", "data-testid": "abort-turn-dialog" }}>
 			{frame.props.children}

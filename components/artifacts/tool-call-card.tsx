@@ -8,6 +8,7 @@ import { useMemo, useState, type KeyboardEvent } from "react";
 import type { ArtifactPartProps, LhViewPart } from "@/src/core";
 import { storedReadContent, toolResultImages } from "../stored-read-images";
 import { SubmittedImages } from "../submitted-images";
+import { useI18n } from "@/components/i18n-provider";
 
 /**
  * The generic tool-call card (sources v1, 2026-09-19): a quiet, collapsed
@@ -42,14 +43,14 @@ function headlineArg(tool: string, input: unknown): string {
 }
 
 /** Render existing output text and metadata without interpreting it as an image. */
-function outputText(output: unknown): string | null {
+function outputText(output: unknown, t: ReturnType<typeof useI18n>["t"]): string | null {
 	if (output == null) return null;
 	if (typeof output === "string") return output;
 	if (typeof output === "object" && "text" in (output as Record<string, unknown>)) {
 		const o = output as { text?: unknown; images?: unknown[] };
 		const text = typeof o.text === "string" ? o.text : null;
 		const n = Array.isArray(o.images) ? o.images.length : 0;
-		return n > 0 ? `${text ?? ""}\n[${n} image${n > 1 ? "s" : ""} attached to the model]`.trim() : text;
+		return n > 0 ? `${text ?? ""}\n${t(n === 1 ? "tool.imagesAttachedOne" : "tool.imagesAttachedMany", { count: n })}`.trim() : text;
 	}
 	try {
 		return JSON.stringify(output, null, 2);
@@ -100,13 +101,14 @@ function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: bo
 }
 
 function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
+	const { t } = useI18n();
 	const [open, setOpen] = useState(false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	const readContent = tool === "read" && !failed && p.state === "output-available" ? storedReadContent(p) : undefined;
 	const hasReadImage = Array.isArray(readContent) && readContent.some(block => block?.type === "image");
 	const images = useMemo(() => open ? toolResultImages(readContent) : [], [open, readContent]);
-	const filename = arg !== "~" ? arg.split(/[\\/]/).pop() || "Image" : "Image";
-	const out = outputText(p.output) ?? (images.length > 0
+	const filename = arg !== "~" ? arg.split(/[\\/]/).pop() || t("artifact.image") : t("artifact.image");
+	const out = outputText(p.output, t) ?? (images.length > 0
 		? readContent?.flatMap(block => block?.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n") || null
 		: null);
 	const hasPayload = p.input != null || out != null || typeof p.errorText === "string";
@@ -131,12 +133,12 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 					{p.input != null && <ToolPayload kind="Input">{JSON.stringify(p.input, null, 2)}</ToolPayload>}
 					{typeof p.errorText === "string" ? (
 						<div className="min-w-0">
-							<div className="mb-1 font-medium uppercase tracking-wide text-error">Error</div>
+							<div className="mb-1 font-medium uppercase tracking-wide text-error">{t("tool.error")}</div>
 							<ToolPayload kind="Error">{p.errorText}</ToolPayload>
 						</div>
 					) : out != null ? <ToolPayload kind="Output">{out}</ToolPayload> : null}
 				</div>}
-				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">running…</div>}
+				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">{t("tool.running")}</div>}
 				{images.length > 0 && <SubmittedImages images={images}
 					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>
@@ -145,7 +147,9 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 }
 
 function ToolPayload({ kind, children }: { kind: "Input" | "Output" | "Error"; children: string }) {
-	return <OverlayScrollArea role="region" aria-label={`Tool ${kind.toLowerCase()}`} data-tool-payload="" tabIndex={0}
+	const { t } = useI18n();
+	const kindLabel = kind === "Input" ? t("tool.input") : kind === "Output" ? t("tool.output") : t("tool.error");
+	return <OverlayScrollArea role="region" aria-label={t("tool.regionAria", { kind: kindLabel.toLowerCase() })} data-tool-payload="" tabIndex={0}
 		aria-keyshortcuts="ArrowLeft ArrowRight"
 		areaClassName={`lh-tool-payload min-w-0 flex-none overflow-hidden ${kind === "Input" ? "max-h-32" : "max-h-64"}`}
 		className={`select-text outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${kind === "Error" ? "text-error" : "text-(--lh-transcript-quiet)"}`}>

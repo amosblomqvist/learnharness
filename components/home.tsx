@@ -16,11 +16,11 @@ import { useInteractionLayers, useOptionalInteractionLayers } from "./interactio
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatKind, TurnUsage } from "@/src/core";
+import { useI18n } from "@/components/i18n-provider";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
@@ -123,6 +123,7 @@ export function Home({
 	rendering?: boolean;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const { t } = useI18n();
 	const router = useRouter();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -374,12 +375,12 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									Set up your models
+									{t("home.setupModels")}
 								</button>
 							)
 						)}
 					/>
-					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{t("home.openingFailure")}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer
 							inputRef={topicInputRef}
@@ -393,9 +394,9 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
-							sendLabel="Start session"
+							sendLabel={t("home.startSession")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}
+							placeholder={shape === "free" ? t("home.freePlaceholder") : practiceShaped ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
 							autoFocus
 						/>
 					</div>
@@ -424,7 +425,7 @@ export function Home({
 									>
 										{kind.id === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" />
 											: kind.icon ? <SessionKindIcon icon={kind.icon} className="size-3" /> : null}
-										<span className="min-w-0 truncate">{kind.label}</span>
+										<span className="min-w-0 truncate">{kind.id === "teach" ? t("home.teach") : kind.id === "practice" ? t("home.practice") : kind.label}</span>
 									</button>
 								))}
 							</div>

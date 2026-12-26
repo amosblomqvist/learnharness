@@ -34,6 +34,7 @@ import type { RegisteredPageWindowSource } from "./plugin-manager";
 import { createDockablePageWidget, type DockablePageWidget } from "./dockable-page-widget";
 import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
 import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason, type InteractionLayersController } from "@/components/interaction-layers";
+import { useI18n } from "@/components/i18n-provider";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
 
 const openRegisteredWidget = Symbol();
@@ -562,6 +563,7 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 }
 
 function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialogProps & { runtime: Runtime; opener: HTMLElement | null }) {
+	const { t } = useI18n();
 	const controller = useInteractionLayers();
 	const ownerId = useRef(controller.ownerOf(opener)?.id ?? null);
 	const closing = useRef(false);
@@ -580,7 +582,7 @@ function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialog
 		<div data-plugin-ui-dialog-scroll="" className="min-h-0 overflow-y-auto p-5">
 			<PluginContent content={content} runtime={runtime} />
 		</div>
-		<button type="button" aria-label="Close dialog" title="Close" onClick={close}
+		<button type="button" aria-label={t("pluginHost.closeDialog")} title={t("common.close")} onClick={close}
 			className="absolute right-2 top-2 z-10 size-7 rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
 			<svg viewBox="0 0 16 16" className="mx-auto size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
 				<path d="M4 4l8 8M12 4l-8 8" />

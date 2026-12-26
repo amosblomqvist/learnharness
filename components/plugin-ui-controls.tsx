@@ -18,6 +18,7 @@ import { HostMarkdown } from "./host-markdown";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
+import { useI18n } from "@/components/i18n-provider";
 import { cn } from "@/lib/utils";
 
 type Report = (error: unknown) => void;
@@ -206,10 +207,11 @@ export function PluginOptionList({ props, current, report, renderContent }: { pr
 	</div>;
 }
 export function PluginAnsweredOptions({ label, options, renderContent }: PluginAnsweredOptionsProps & { renderContent: RenderContent }) {
+	const { t } = useI18n();
 	const descriptionPrefix = useId();
 	return <div role="list" aria-label={label} className={ANSWERED_OPTION_LIST}>{options.map((option, index) => {
 		const descriptionId = `${descriptionPrefix}-${index}`;
-		return <AnsweredOptionRow key={option.key} role="listitem" aria-label={`${option.label}, ${option.selected ? "selected" : "not selected"}${option.correct === undefined ? "" : option.correct ? ", correct option" : ", incorrect option"}`}
+		return <AnsweredOptionRow key={option.key} role="listitem" aria-label={`${option.label}, ${option.selected ? t("question.optionSelected") : t("question.optionNotSelected")}${option.correct === undefined ? "" : option.correct ? `, ${t("question.optionCorrect")}` : `, ${t("question.optionIncorrect")}`}`}
 			aria-describedby={option.description !== undefined ? descriptionId : undefined} selected={option.selected} correct={option.correct} letter={option.letter}>
 			<ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} />
 		</AnsweredOptionRow>;
@@ -233,5 +235,6 @@ export function PluginConfidencePicker(props: PluginConfidencePickerProps & { re
 	}} />;
 }
 export function PluginConfidenceReadout({ label, value }: PluginConfidenceReadoutProps) {
-	return <ConfidenceReadout role="img" aria-label={`${label}: ${value} percent`} value={value} />;
+	const { t } = useI18n();
+	return <ConfidenceReadout role="img" aria-label={t("question.confidenceReadout", { label, value })} value={value} />;
 }

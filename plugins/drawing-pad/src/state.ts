@@ -1,6 +1,7 @@
 import type { PluginSubmissionOccurrence } from "learnharness-plugin-api";
 import { occurrenceIdentity } from "./poses.ts";
 import { DEFAULT_DARK_INK_COLOR, DEFAULT_IMAGE_SCALE } from "./settings.ts";
+import { t, type Locale } from "./i18n.ts";
 import type { Reference } from "./reference.ts";
 import { endsInClear, inkSignature, visibleStrokes, type Stroke, type Tool } from "./strokes.ts";
 
@@ -56,13 +57,13 @@ export class Sheets {
     private readonly currentColor: () => string = () => this.color) {}
   onChange(listener: (reason: PublishReason) => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   private publish(reason: PublishReason): void { this.changed(reason); for (const listener of this.listeners) listener(reason); }
-  session(id: string, kind: SessionSheet["kind"]): SessionSheet {
+  session(id: string, kind: SessionSheet["kind"], locale: Locale = "en"): SessionSheet {
     let state = this.sessions.get(id);
     if (!state) {
       state = { id, kind, tool: "pen", pan: { x: 0, y: 0 }, zoom: 1, seenPoses: new Set(), sentSignature: "", readTicket: 0 };
       this.sessions.set(id, state);
     }
-    if (state.kind !== kind) throw new Error("Drawing session kind changed.");
+    if (state.kind !== kind) throw new Error(t(locale, "error.sessionKindChanged"));
     return state;
   }
   setColor(color: string): void {

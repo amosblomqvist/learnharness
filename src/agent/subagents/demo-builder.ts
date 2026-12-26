@@ -3,7 +3,9 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import { serverExecute } from "../tool-execute.ts";
 import type { PiEngine } from "../models.ts";
+import type { LearningLanguage } from "../../core/settings.ts";
 import { runSubagent } from "./pi-run.ts";
+import { withLearningLanguage } from "../learning-language.ts";
 import type { DemoResult } from "../../core/contracts.ts";
 import { getHeadless, type DemoRunResult, type HeadlessApi } from "./headless.ts";
 import { healToolRecord } from "../tools/heal.ts";
@@ -31,6 +33,7 @@ export interface DemoBuilderInput {
 }
 
 export interface DemoBuilderOptions {
+	learningLanguage?: LearningLanguage;
 	/** Test seam: scripted engine; production uses the demoBuilder role. */
 	engine?: PiEngine;
 	headless?: HeadlessApi;
@@ -213,7 +216,7 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity, assertCurrent)), {
 			role: "demoBuilder",
 			engine: opts.engine,
-			systemPrompt: INSTRUCTIONS,
+			systemPrompt: withLearningLanguage(INSTRUCTIONS, opts.learningLanguage),
 			prompt,
 			maxTurns: opts.maxSteps,
 			abortSignal: opts.abortSignal,

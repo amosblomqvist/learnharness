@@ -1,7 +1,9 @@
+import { t, type Locale } from "./i18n.ts";
 import type { NoteSnapshot, NoteStorage } from "./storage.ts";
 
 export const AUTOSAVE_MS = 500;
-export const CONFLICT_MESSAGE = "This note changed outside this editor. Your text is still here, but it was not saved.";
+export const CONFLICT_MESSAGE = t("en", "error.conflict");
+export function conflictMessage(locale: Locale = "en"): string { return t(locale, "error.conflict"); }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 type Schedule = (run: () => void, delay: number) => () => void;
@@ -16,7 +18,7 @@ export interface DocumentState {
   readonly saving: boolean;
   readonly reloading: boolean;
   readonly reset: number;
-  readonly error: { readonly kind: "read" | "save" | "conflict"; readonly message: string } | null;
+  readonly error: { readonly kind: "read" | "save" | "conflict"; readonly message: string; readonly loadError?: string } | null;
 }
 
 type Listener = (state: DocumentState) => void;
@@ -47,7 +49,8 @@ export class NoteDocument {
   private reset = 0;
 
   constructor(private readonly id: string, private readonly storage: NoteStorage, private readonly idle: () => void,
-    private readonly schedule: Schedule, private readonly signal: AbortSignal, private readonly changed: () => void) {}
+    private readonly schedule: Schedule, private readonly signal: AbortSignal, private readonly changed: () => void,
+    private readonly getLocale: () => Locale = () => "en") {}
 
   get dirty() { return this.version !== this.saved; }
 
@@ -139,8 +142,9 @@ export class NoteDocument {
           try { result = await this.storage.save(this.id, text, this.revision); }
           catch (error) { this.error = { kind: "save", message: message(error) }; throw error; }
           if (result.status === "conflict") {
-            this.error = { kind: "conflict", message: CONFLICT_MESSAGE };
-            throw new Error(CONFLICT_MESSAGE);
+            const text = conflictMessage(this.getLocale());
+            this.error = { kind: "conflict", message: text };
+            throw new Error(text);
           }
           this.revision = result.revision;
           this.saved = captured.version;
@@ -179,7 +183,10 @@ export class NoteDocument {
       this.error = null;
       this.reset++;
     } catch (error) {
-      this.error = { kind: "conflict", message: `${CONFLICT_MESSAGE} Could not load the saved note: ${message(error)}` };
+      const detail = message(error);
+      const locale = this.getLocale();
+      const conflict = conflictMessage(locale);
+      this.error = { kind: "conflict", message: t(locale, "error.conflictLoadFailed", { conflict, detail }), loadError: detail };
     } finally {
       this.reloading = false;
       this.publish();
@@ -194,7 +201,8 @@ export class NoteDocument {
   }
 }
 
-export function createDocuments(storage: NoteStorage, signal: AbortSignal, schedule = scheduleTimeout, dirtyChanged?: (dirty: boolean) => void) {
+export function createDocuments(storage: NoteStorage, signal: AbortSignal, schedule = scheduleTimeout, dirtyChanged?: (dirty: boolean) => void,
+  getLocale: () => Locale = () => "en") {
   const documents = new Map<string, NoteDocument>();
   let dirty = false;
   function changed() {
@@ -209,7 +217,7 @@ export function createDocuments(storage: NoteStorage, signal: AbortSignal, sched
     signal.throwIfAborted();
     const existing = documents.get(id);
     if (existing) return existing;
-    const document = new NoteDocument(id, storage, () => { if (documents.get(id) === document) documents.delete(id); }, schedule, signal, changed);
+    const document = new NoteDocument(id, storage, () => { if (documents.get(id) === document) documents.delete(id); }, schedule, signal, changed, getLocale);
     documents.set(id, document);
     return document;
   }

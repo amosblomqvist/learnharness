@@ -19,6 +19,7 @@
 - [PluginFrontendContext](#pluginfrontendcontext)
 - [PluginFrontendModule](#pluginfrontendmodule)
 - [PluginGraphFileData](#plugingraphfiledata)
+- [PluginI18n](#plugini18n)
 - [PluginInference](#plugininference)
 - [PluginInferenceOptions](#plugininferenceoptions)
 - [PluginInferenceRequest](#plugininferencerequest)
@@ -989,6 +990,7 @@ subscriptions and UI expire with this activation; backend work is server-owned.
 ```ts
 export interface PluginFrontendContext {
     readonly manifest: PluginManifest;
+    readonly i18n: PluginI18n;
     readonly signal: AbortSignal;
     cleanup(dispose: PluginCleanup): void;
     registerView(view: PluginView): () => void;
@@ -1037,11 +1039,12 @@ export interface PluginFrontendContext {
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginAction](plugins.md#pluginaction), [PluginActionPlacement](plugins.md#pluginactionplacement), [PluginCleanup](plugins.md#plugincleanup), [PluginCodeBlockRenderer](plugins.md#plugincodeblockrenderer), [PluginConcludeRenderer](plugin-problems.md#pluginconcluderenderer), [PluginI18n](plugins.md#plugini18n), [PluginManifest](plugins.md#pluginmanifest), [PluginNotification](plugins.md#pluginnotification), [PluginPageWindowRegistration](plugins.md#pluginpagewindowregistration), [PluginProblemRenderer](plugin-problems.md#pluginproblemrenderer), [PluginQuestionRenderer](plugin-questions.md#pluginquestionrenderer), [PluginRecordView](plugins.md#pluginrecordview), [PluginRegisteredPageWindow](plugins.md#pluginregisteredpagewindow), [PluginRegisteredSidePanel](plugins.md#pluginregisteredsidepanel), [PluginSelectedProblemRenderer](plugin-problems.md#pluginselectedproblemrenderer), [PluginSelectedQuestionRenderer](plugin-questions.md#pluginselectedquestionrenderer), [PluginSelectionAction](plugins.md#pluginselectionaction), [PluginSettingsRegistration](plugins.md#pluginsettingsregistration), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelRegistration](plugins.md#pluginsidepanelregistration), [PluginSubmissionInterceptor](plugin-submissions.md#pluginsubmissioninterceptor), [PluginToolRenderer](plugins.md#plugintoolrenderer), [PluginTopBarItem](plugins.md#plugintopbaritem), [PluginTranscriptEntryAction](plugins.md#plugintranscriptentryaction), [PluginTranscriptEntryActionRegistration](plugins.md#plugintranscriptentryactionregistration), [PluginUi](plugin-ui.md#pluginui), [PluginView](plugins.md#pluginview), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [ServerEvent](events.md#serverevent).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [manifest](#pluginfrontendcontext-manifest)
+- [i18n](#pluginfrontendcontext-i18n)
 - [signal](#pluginfrontendcontext-signal)
 - [cleanup](#pluginfrontendcontext-cleanup)
 - [registerView](#pluginfrontendcontext-registerview)
@@ -1080,6 +1083,15 @@ export interface PluginFrontendContext {
 
 ```ts
 readonly manifest: PluginManifest;
+```
+
+### PluginFrontendContext i18n
+
+Locale-aware formatting and host translations. Use plugin-owned keys such
+as `plugin.<id>.<name>` and keep an English fallback in the plugin.
+
+```ts
+readonly i18n: PluginI18n;
 ```
 
 ### PluginFrontendContext signal
@@ -1718,6 +1730,115 @@ Raw versioned metadata rather than a second plugin-specific schema.
 ```ts
 "format.json": unknown;
 ```
+
+## PluginI18n
+
+Public SDK type, exported as `PluginI18n`. Import with `import type`; the SDK has no runtime exports.
+
+Host-provided localization services. Plugin keys are intentionally strings:
+plugins own their dictionaries and can fall back to their English text.
+
+```ts
+export interface PluginI18n {
+    readonly locale: "en" | "ru";
+    t(key: string, values?: Record<string, string | number>): string;
+    formatDate(value: Date | number | string, options?: Intl.DateTimeFormatOptions): string;
+    formatNumber(value: number, options?: Intl.NumberFormatOptions): string;
+    plural(count: number, forms: {
+        one: string;
+        few?: string;
+        many?: string;
+        other: string;
+    }): string;
+    onChange?: (listener: (locale: "en" | "ru") => void) => () => void;
+}
+```
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [locale](#plugini18n-locale)
+- [t](#plugini18n-t)
+- [formatDate](#plugini18n-formatdate)
+- [formatNumber](#plugini18n-formatnumber)
+- [plural](#plugini18n-plural)
+- [onChange](#plugini18n-onchange)
+
+### PluginI18n locale
+
+```ts
+readonly locale: "en" | "ru";
+```
+
+### PluginI18n t
+
+```ts
+t(key: string, values?: Record<string, string | number>): string;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `key` | `string` |
+| `values?` | `Record<string, string \| number>` |
+
+**Returns:** `string`.
+
+### PluginI18n formatDate
+
+```ts
+formatDate(value: Date | number | string, options?: Intl.DateTimeFormatOptions): string;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `value` | `Date \| number \| string` |
+| `options?` | `Intl.DateTimeFormatOptions` |
+
+**Returns:** `string`.
+
+### PluginI18n formatNumber
+
+```ts
+formatNumber(value: number, options?: Intl.NumberFormatOptions): string;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `value` | `number` |
+| `options?` | `Intl.NumberFormatOptions` |
+
+**Returns:** `string`.
+
+### PluginI18n plural
+
+```ts
+plural(count: number, forms: {
+    one: string;
+    few?: string;
+    many?: string;
+    other: string;
+}): string;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `count` | `number` |
+| `forms` | `{         one: string;         few?: string;         many?: string;         other: string;     }` |
+
+**Returns:** `string`.
+
+### PluginI18n onChange
+
+Subscribe to live interface locale changes. Returns an unsubscribe function.
+
+```ts
+onChange?: (listener: (locale: "en" | "ru") => void) => () => void;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `listener` | `(locale: "en" \| "ru") => void` |
+
+**Returns:** `() => void`.
 
 ## PluginInference
 

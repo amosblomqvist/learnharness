@@ -1,10 +1,8 @@
+"use client";
+
 import type { Phase3 } from "@/src/core";
 import { TranscriptCut } from "@/components/transcript-entry";
-
-const DIVIDER_LABEL = {
-	plan: "Planning",
-	teach: "Teaching",
-};
+import { useI18n } from "@/components/i18n-provider";
 
 /**
  * The transcript boundary: a monochrome dotted rule at the message where
@@ -15,11 +13,12 @@ const DIVIDER_LABEL = {
  * after the start).
  */
 export function PhaseDivider({ phase, nodeCount }: { phase: Phase3; nodeCount?: number }) {
+	const { t, plural } = useI18n();
 	if (phase === "probe") return null;
 	const label =
 		phase === "plan" && nodeCount
-			? `Plan · ${nodeCount} node${nodeCount === 1 ? "" : "s"}`
-			: DIVIDER_LABEL[phase];
+			? t("phase.planNodes", { count: nodeCount, unit: plural(nodeCount, { one: t("phase.nodeOne"), few: t("phase.nodeFew"), many: t("phase.nodeOther"), other: t("phase.nodeOther") }) })
+			: phase === "plan" ? t("phase.plan") : t("phase.teach");
 	return <TranscriptCut testId={`phase-divider-${phase}`}>{label}</TranscriptCut>;
 }
 

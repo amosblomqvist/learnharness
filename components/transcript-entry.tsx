@@ -50,8 +50,8 @@ export function TranscriptWorkingLabel({ label, text = `${label.toUpperCase()}â€
 	</>;
 }
 
-export function TranscriptWorkingNote({ label }: { label: string }) {
-	return <TranscriptNote className="font-medium tracking-wide"><TranscriptWorkingLabel label={label} /></TranscriptNote>;
+export function TranscriptWorkingNote({ label, text }: { label: string; text?: string }) {
+	return <TranscriptNote className="font-medium tracking-wide"><TranscriptWorkingLabel label={label} text={text} /></TranscriptNote>;
 }
 
 /** Plain and named rules consume the same entire seam, including whitespace. */

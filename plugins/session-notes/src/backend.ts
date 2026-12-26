@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
+import { t } from "./i18n.ts";
 import type { NoteSnapshot, SaveResult } from "./storage.ts";
 
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -13,13 +14,13 @@ function args(input: unknown, keys: readonly string[]): Record<string, unknown> 
     Object.keys(input).length !== keys.length || keys.some(key => !Object.hasOwn(input, key)) ||
     !("sessionId" in input) || typeof input.sessionId !== "string" ||
     !/^[A-Za-z0-9_-]{1,250}$/.test(input.sessionId) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(input.sessionId)) {
-    throw new Error("Expected a valid saved session ID.");
+    throw new Error(t("en", "error.invalidSessionId"));
   }
   return input as Record<string, unknown> & { sessionId: string };
 }
 
 async function readFile(file: string): Promise<NoteSnapshot> {
-  const unsafe = () => new Error("The note is not a regular file.");
+  const unsafe = () => new Error(t("en", "error.notRegularFile"));
   try {
     if (!(await lstat(file)).isFile()) throw unsafe();
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -43,13 +44,13 @@ export function activate(ctx: Context): () => Promise<void> {
   let disposed = false;
   const pending = new Map<string, Promise<unknown>>();
   function requireActive() {
-    if (disposed || ctx.signal.aborted) throw new Error("Session Notes is disabled.");
+    if (disposed || ctx.signal.aborted) throw new Error(t("en", "error.pluginDisabled"));
   }
   function requireSession(id: string) {
     requireActive();
     const saved = ctx.learning.getSession(id);
     if (!saved || saved.id !== id) {
-      throw new Error("Notes are only available for saved sessions.");
+      throw new Error(t("en", "error.savedSessionsOnly"));
     }
   }
   function ordered<T>(sessionId: string, operation: (file: string) => Promise<T>): Promise<T> {
@@ -72,7 +73,7 @@ export function activate(ctx: Context): () => Promise<void> {
     const { sessionId, text, expected } = args(input, ["sessionId", "text", "expected"]);
     if (typeof text !== "string" || /[\uD800-\uDFFF]/u.test(text) ||
       (expected !== null && (typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected)))) {
-      throw new Error("Expected note text and a valid note revision.");
+      throw new Error(t("en", "error.invalidSaveInput"));
     }
     return ordered(sessionId, async (file): Promise<SaveResult> => {
       const content = Buffer.from(text, "utf8");
