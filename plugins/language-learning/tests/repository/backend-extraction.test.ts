@@ -1,6 +1,6 @@
 // Extraction timers, extract on turn, Process now and purge.
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { LESSON, PRACTICE, closedChat, flush, harness, teacher, user } from "./backend-harness.ts";
 import { concluded, dismissed, posed } from "./practice-messages.ts";
 import { LIMITS } from "../../src/repository/store/files.ts";
@@ -308,17 +308,31 @@ it("a removal drops the session's stuck write, and keeps a word another session 
   assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
 });
 
+/** One session saved a word, and another's saved question used it, though that turn never settled. */
+async function sharedWord(t: TestContext) {
+  const input = { statement: "?", payload: { form: "write_cued", target: [{ form: "casa" }], modelSolution: "casa" } };
+  const messages = [
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: 1,
+      ...posed({ problemId: "p1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) },
+  ];
+  const h = await harness(t, [{ id: "owner", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "asked", updatedAt: "2026-11-18T12:00:00Z", messages, kind: PRACTICE }], { languages: ["es"] });
+  await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "owner");
+  return h;
+}
+
 for (const order of [["asked", "owner"], ["owner", "asked"]]) {
   it(`removing two sessions together, ${order[0]} first, leaves no trace of either while both can still be read`, async t => {
-    const input = { statement: "?", payload: { form: "write_cued", target: [{ form: "casa" }], modelSolution: "casa" } };
-    const messages = [
-      { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
-      { id: "r1", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: 1,
-        ...posed({ problemId: "p1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) },
-    ];
-    const h = await harness(t, [{ id: "owner", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "asked", updatedAt: "2026-11-18T12:00:00Z", messages, kind: PRACTICE }], { languages: ["es"] });
-    await h.db().saveBroughtWords("es", [{ form: "casa", meaning: "house" }], "owner");
+    const h = await sharedWord(t);
     for (const chatId of order) await h.recordKinds.get("repository").purge(chatId, new AbortController().signal);
     assert.deepEqual(h.db().itemsIn("es"), []);
   });
 }
+
+it("a session whose removal failed still keeps a word it used", async t => {
+  const h = await sharedWord(t);
+  const record = h.recordKinds.get("repository");
+  await assert.rejects(record.purge("asked", AbortSignal.abort()));
+  await record.purge("owner", new AbortController().signal);
+  assert.deepEqual(h.db().itemsIn("es").map(i => i.form), ["casa"]);
+});

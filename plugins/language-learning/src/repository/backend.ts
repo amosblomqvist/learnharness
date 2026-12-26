@@ -193,8 +193,8 @@ function registerRecordKind(repo: Repository, pipeline: Pipeline, purged: (chatI
   return repo.ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
     purge: async (chatId, signal) => {
+      await pipeline.purge(chatId, signal, savedUses(repo, new Set([...removed, chatId])));
       removed.add(chatId);
-      await pipeline.purge(chatId, signal, savedUses(repo, removed));
       purged(chatId);
     } });
 }
