@@ -63,8 +63,13 @@ In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
 **Settings → Keyboard** displays the registry and offers Rebind, per-action
-Reset, and Reset all controls. Overrides are stored on this device in
-localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
+Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
+device and not in the learning-data settings file. A browser keeps them in
+localStorage (`lh:keymap`). The desktop app keeps them in
+`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
+starts empty on each launch; if that file is damaged, shortcuts are the defaults
+and the file is left as it is. While the file can't be read or written, Settings →
+Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
 While a question is using **1–9**, Space or the arrows, those go to the question
 before any app shortcut. **Enter**, **Tab** and **Esc** are reserved; an action
@@ -76,15 +81,21 @@ Tab and Esc also have dedicated handling outside ordinary registry dispatch.
 ## Moving between panels
 
 The sidebar, the page and the side panel sit side by side. **Alt+Left** and
-**Alt+Right** (⌥ on macOS) move focus one panel over and outline it. They skip a
-hidden panel without opening it, stop at the outer ones, and return to where
-focus last was in that panel. Arriving does not choose a control, so **Enter**
-runs the page's main action. A control you had already reached by keyboard, with
-no click since, keeps its focus ring and **Enter** presses it. In a text field
-with text, a combination that edits text stays with the field: Option+Left/Right
-jumps by word on macOS. Windows and Linux jump by word with Ctrl+arrow, so
-Alt+Left/Right switches panels from any field there. The same rule applies if you
-rebind these actions; an empty field keeps none of them.
+**Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
+without opening it, stop at the outer ones, and return to where focus last was
+in that panel. Arriving does not choose a control, so **Enter** runs the page's
+main action. A control you had already reached by keyboard, with no click since,
+keeps its focus ring and **Enter** presses it. In a text field with text, a
+combination that edits text stays with the field: Option+Left/Right jumps by
+word on macOS. Windows and Linux jump by word with Ctrl+arrow, so Alt+Left/Right
+switches panels from any field there. The same rule applies if you rebind these
+actions; an empty field keeps none of them.
+
+A keyboard move between areas flashes an outline around where you landed, for as
+long as the band on a passage you jump to: the panel for Alt+Left/Right, and the
+field or answer list for **Tab**. At an outer panel, Alt+Left/Right flashes the
+one you are in. Clicks do not flash. What **Space** or **Enter** will act on
+stays marked, as the walked answer row or the focus ring.
 
 ## Scrolling
 
@@ -233,7 +244,7 @@ While a select question is expanded and active:
 
 - **↑/↓** walk answer rows: options first, then **I don't know** (quiz) or
   **Other…** (ask). The walk stops at either end; it does not wrap.
-- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits also work from the side panel and floating plugin windows while the question is visible, unless the focused content uses them. Digits keep their normal meaning in text fields, drop-down lists, side questions and during composition; a focused checkbox, radio button or slider does not use them. Space, arrows and Tab stay with the side panel or window that has focus.
+- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits also work from the side panel and floating plugin windows while the question is visible, unless the focused content uses them. Digits keep their normal meaning in text fields, drop-down lists, plugin answer lists, side questions and during composition; a focused switch, checkbox, radio button or slider does not use them. Space, arrows and Tab stay with the side panel or window that has focus.
 - **Space** acts like clicking the walked row: toggles a multi-select option or
   picks a single-select option. Selecting Other focuses its input; Space on an
   already selected Other row deselects it without erasing its text.

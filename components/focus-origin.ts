@@ -23,7 +23,7 @@ export const MOUSE_FOCUS_ATTRIBUTE = "data-lh-mouse-focus";
 
 const NAVIGATION_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Tab"]);
 const DIALOG_OR_MENU = '[data-lh-menu], [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"]';
-const PLUGIN_ROOTS = "[data-plugin-shortcut-owner], [data-plugin-renderer], [data-plugin-top-bar-item], [data-plugin-setting]";
+const PLUGIN_ROOTS = "[data-plugin-shortcut-owner], [data-plugin-renderer], [data-plugin-top-bar-item], [data-plugin-setting], [data-plugin-mount]";
 
 const records = new WeakMap<Element, { keyboard: boolean; pointers: number }>();
 const tracked = new WeakSet<Document>();

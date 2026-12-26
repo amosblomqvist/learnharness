@@ -41,6 +41,7 @@ export interface SideThreadHandlers {
 	readDraft?: () => string;
 	draft?: string;
 	onDraftChange?: (text: string) => void;
+	readOnlyReason?: string | null;
 	onAsk: (question: string, retry?: boolean) => Promise<boolean>;
 	onStop: () => void;
 	onExpand: () => void;
@@ -73,7 +74,7 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 
 /** #451's companion body, rendering the durable raw messages supplied by
  * #487's service. There is no sharing toggle, generated note, or deletion. */
-export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart }: {
+export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
@@ -98,7 +99,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 		if (scroll && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160) scroll.scrollTop = scroll.scrollHeight;
 	}, [state.messages, state.streamText]);
 	const submit = async () => {
-		if (state.answering || !isInteractionScopeEligible(inputRef.current, controller)) return;
+		if (readOnlyReason != null || state.answering || !isInteractionScopeEligible(inputRef.current, controller)) return;
 		if (dictation?.active) {
 			try { await dictation.finish(); }
 			catch { return; } // Keep the draft and inline dictation error.
@@ -144,7 +145,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				</div>}
 				{state.error && <p role="alert" className="text-xs text-destructive">{state.error}</p>}
 				{!state.answering && (last?.role === "user" || (last?.role === "assistant" && last.error !== undefined)) && (
-					<button type="button" className="self-start font-ui text-xs text-muted-foreground hover:text-foreground" onClick={() => void onAsk("", true)}>Retry answer</button>
+					<button type="button" disabled={readOnlyReason != null} className="self-start font-ui text-xs text-muted-foreground enabled:hover:text-foreground disabled:opacity-40" onClick={() => void onAsk("", true)}>Retry answer</button>
 				)}
 			</div>
 			<div className="flex flex-col gap-1.5 font-prose">
@@ -153,6 +154,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				</button>}
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
 				{dictation?.error && <p role="alert" className="font-ui text-xs text-destructive">{dictation.error}</p>}
+				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
@@ -173,7 +175,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					</button></div>}
 					</div>
 					<button type="button" aria-label={state.answering ? "Stop side answer" : "Send side question"}
-						disabled={!state.answering && !question.trim() && !dictation?.active} onClick={state.answering ? onStop : () => void submit()}
+						disabled={!state.answering && (readOnlyReason != null || (!question.trim() && !dictation?.active))} onClick={state.answering ? onStop : () => void submit()}
 						className={`flex size-9 shrink-0 items-center justify-center rounded-[10px] transition-colors ${state.answering ? "bg-secondary text-foreground hover:bg-accent" : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40"}`}>
 						{state.answering ? <Square aria-hidden="true" className="size-4" /> : <CornerDownLeft aria-hidden="true" className="size-5" />}
 					</button>

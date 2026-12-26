@@ -12,7 +12,8 @@
 
 import { composingQuestionKey } from "./plugin-question-keys";
 
-export const physicalKey = (event: KeyboardEvent) => event.code || event.key.toLowerCase();
+// Autofill and the like send key events that name no key.
+export const physicalKey = (event: KeyboardEvent) => event.code || (event.key ?? "").toLowerCase();
 
 const MODIFIERS = new Set(["Control", "Meta", "Alt", "AltGraph", "Shift"]);
 

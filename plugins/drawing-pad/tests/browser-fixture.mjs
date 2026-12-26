@@ -6,6 +6,8 @@ import { InteractionLayersProvider, createInteractionLayers } from "../../../com
 import { PluginFrontendManager } from "../../../components/plugin-manager.ts";
 import { dispatchPluginActionShortcut } from "../../../components/plugin-shortcuts.tsx";
 import { registerSurfaceBoundary } from "../../../components/plugin-surface-targets.ts";
+import { createPluginUiStore, PluginUiHost } from "../../../components/plugin-ui-host.tsx";
+import { closeRegisteredPageWindow, openRegisteredPageWindow } from "../../../components/registered-page-windows.ts";
 import { createPluginSessionActionContext, saveOverrides, loadOverrides, eventBinding } from "../../../src/core/index.ts";
 import { activate } from "../src/main.ts";
 import { acceptedPoseKeys } from "../src/poses.ts";
@@ -30,7 +32,9 @@ window.fetch = (input, init) => {
 
 const controller = new AbortController(), cleanup = [], notifications = new Set(), events = new Set(), resyncs = new Set();
 let action, interceptor, settingsSchema, surface, currentSession = "teach", currentKind = "teaching", input = { type: "text" }, off;
-let savedSettings = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50 }, pathname = "/opaque/teach", holdExportAck = [];
+// Unset is the real default (question hidden); tests of the question turn it on.
+let savedSettings = { revision: 0, darkInkColor: "#ffffff", lightInkColor: "#000000", imageScale: 50,
+  ...(window.fixtureShowQuestion && { showQuestion: true }) }, pathname = "/opaque/teach", holdExportAck = [];
 const palettes = {
   dark: { background: "#141414", foreground: "#e6e6e6", card: "#1c1c1c", border: "#434343", "muted-foreground": "#8d8d8d", accent: "#2a2a2a" },
   light: { background: "#eff1f5", foreground: "#4c4f69", card: "#e6e9ef", border: "#ccd0da", "muted-foreground": "#6c6f85", accent: "#dce0e8" },
@@ -58,8 +62,26 @@ const clone = value => structuredClone(value);
 const layers = createInteractionLayers();
 const region = document.createElement("div"), mounts = document.createElement("div");
 region.setAttribute("data-session-surface-region", ""); mounts.setAttribute("data-session-surface-mounts", "");
-region.append(mounts); document.body.append(region);
-const target = registerSurfaceBoundary(document.body, controller.signal, layers).target;
+region.append(mounts);
+const registered = new URLSearchParams(location.search).has("registered");
+const uiStore = registered ? createPluginUiStore() : undefined;
+let target;
+if (registered) {
+  const frame = document.createElement("div"), body = document.createElement("main"), panel = document.createElement("aside"), host = document.createElement("div");
+  frame.id = "registered-frame";
+  panel.dataset.rightPanel = "";
+  const panelMounts = document.createElement("div"); panelMounts.dataset.rightPanelMounts = "";
+  panel.append(panelMounts); body.append(region); frame.append(body, panel); document.body.append(frame, host);
+  const boundary = registerSurfaceBoundary(body, controller.signal, layers, frame, panel, ["session", currentSession]);
+  target = boundary.target;
+  boundary.readPanelContext = signal => ({ ...viewContext(), signal });
+  boundary.rightPanel.subscribe(() => { panel.hidden = !boundary.rightPanel.getSnapshot().visible; });
+  panel.hidden = true;
+  createRoot(host).render(React.createElement(InteractionLayersProvider, null, React.createElement(PluginUiHost, { store: uiStore })));
+} else {
+  document.body.append(region);
+  target = registerSurfaceBoundary(document.body, controller.signal, layers).target;
+}
 let manager, shortcutPageOff, settingsLayerOff, blockerOff, keyboardOff;
 const bindPage = () => { shortcutPageOff?.(); shortcutPageOff = manager.registerShortcutPage(pathname, () => viewContext()); };
 function refresh() { if (action) topButton.textContent = action.name; }
@@ -101,14 +123,14 @@ const ctx = {
   async call(name, value) {
     calls.push({ name, value });
     if (name === "get-settings") return clone(savedSettings);
-    if (name === "set-ink-color" || name === "set-image-scale") {
+    if (name === "set-ink-color" || name === "set-image-scale" || name === "set-show-question") {
       if (window.fixture.failSetting) throw new Error("Fixture write failure");
       let change;
       if (name === "set-ink-color") {
         const keys = Object.keys(value ?? {}), key = keys[0];
         if (keys.length !== 1 || !["darkInkColor", "lightInkColor"].includes(key) || !/^#[0-9a-f]{6}$/i.test(value[key])) throw new Error("Expected exactly one theme ink color");
         change = { [key]: value[key].toLowerCase() };
-      } else change = { imageScale: value.imageScale };
+      } else change = name === "set-show-question" ? { showQuestion: value.showQuestion } : { imageScale: value.imageScale };
       savedSettings = { ...savedSettings, ...change, revision: savedSettings.revision + 1 };
       for (const fn of notifications) fn({ pluginId: "drawing-pad", topic: "settings-changed", data: clone(savedSettings) });
       return clone(savedSettings);
@@ -129,6 +151,7 @@ const ctx = {
     mountButton: handleButton,
     mountMarkdown(container, props, options) {
       markdownLog.push(props.text);
+      if (window.fixture.failMarkdown) throw new Error("Fixture question failure.");
       const root = createRoot(container);
       let disposed = false;
       const render = () => { if (!disposed) {
@@ -205,6 +228,7 @@ function submissionFor() {
 }
 window.fixture = {
   errors, calls, attempts, markdownLog, mathSeen: false, diagramSeen: false, holdMarkdown: false, placement: undefined, failSetting: false, failLifecycle: false,
+  async showQuestion(showQuestion) { await ctx.call("set-show-question", { showQuestion }); },
   releaseMarkdown() { for (const render of heldMarkdown.splice(0)) render(); },
   pendingMarkdown() { return heldMarkdown.length; },
   holdPoseReads: false,
@@ -224,8 +248,10 @@ window.fixture = {
     const info = { id: "drawing-pad", enabled: true, status: "active", revision: "fixture", manifest: { apiVersion: 1, id: "drawing-pad", name: "Drawing Pad", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" } };
     manager = new PluginFrontendManager({ pathname: () => pathname, navigate() {},
       fetch: async () => Response.json({ plugins: [info], directory: "/disposable-fixture" }),
+      ...(uiStore && { openRegisteredPageWindow: (source, target) => openRegisteredPageWindow(uiStore, source, target), closeRegisteredPageWindow }),
       importModule: async () => ({ async activate(actual) {
         off = await activate({ ...ctx, registerAction: actual.registerAction,
+          ...(uiStore && { registerPageWindow: actual.registerPageWindow }),
           refreshActions() { actual.refreshActions(); refresh(); } });
         return off;
       } }),

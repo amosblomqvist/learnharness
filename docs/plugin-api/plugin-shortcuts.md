@@ -57,14 +57,14 @@ readonly repeat?: boolean;
 
 Public SDK type, exported as `PluginShortcutViewScope`. Import with `import type`; the SDK has no runtime exports.
 
-Declarative action shortcuts and deterministic, browser-safe resolution.
-
 ```ts
 export interface PluginShortcutViewScope {
-    readonly sessions?: readonly ("teaching" | "practice")[];
+    readonly sessions?: readonly PluginSessionShape[];
     readonly views?: readonly string[];
 }
 ```
+
+**Related types:** [PluginSessionShape](plugins.md#pluginsessionshape).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -74,7 +74,7 @@ export interface PluginShortcutViewScope {
 ### PluginShortcutViewScope sessions
 
 ```ts
-readonly sessions?: readonly ("teaching" | "practice")[];
+readonly sessions?: readonly PluginSessionShape[];
 ```
 
 ### PluginShortcutViewScope views

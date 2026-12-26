@@ -79,6 +79,12 @@ export interface LhViewPart extends Record<string, unknown> {
         status: "absent";
     }>;
     pluginProblem?: PluginProblemSnapshot;
+    selectedProblem?: true;
+    pluginConclusion?: {
+        readonly statement: string;
+        readonly resultMessageIndex: number;
+    };
+    practiceTarget?: Pick<PracticeTargetAnnotation, "recordKindId" | "target"> | null;
     input?: unknown;
     output?: unknown;
     rawInput?: unknown;
@@ -88,7 +94,7 @@ export interface LhViewPart extends Record<string, unknown> {
 }
 ```
 
-**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread).
+**Related types:** [PluginProblemSnapshot](plugin-problems.md#pluginproblemsnapshot), [PluginQuestionAnnotationRead](plugin-questions.md#pluginquestionannotationread), [PracticeTargetAnnotation](native-messages.md#practicetargetannotation).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -101,6 +107,11 @@ export interface LhViewPart extends Record<string, unknown> {
 - [sourceContentIndex](#lhviewpart-sourcecontentindex)
 - [pluginQuestion](#lhviewpart-pluginquestion)
 - [pluginProblem](#lhviewpart-pluginproblem)
+- [selectedProblem](#lhviewpart-selectedproblem)
+- [pluginConclusion](#lhviewpart-pluginconclusion)
+- [pluginConclusion.statement](#lhviewpart-pluginconclusionstatement)
+- [pluginConclusion.resultMessageIndex](#lhviewpart-pluginconclusionresultmessageindex)
+- [practiceTarget](#lhviewpart-practicetarget)
 - [input](#lhviewpart-input)
 - [output](#lhviewpart-output)
 - [rawInput](#lhviewpart-rawinput)
@@ -166,6 +177,42 @@ pluginQuestion?: Exclude<PluginQuestionAnnotationRead, {
 
 ```ts
 pluginProblem?: PluginProblemSnapshot;
+```
+
+### LhViewPart selectedProblem
+
+```ts
+selectedProblem?: true;
+```
+
+### LhViewPart pluginConclusion
+
+```ts
+pluginConclusion?: {
+    readonly statement: string;
+    readonly resultMessageIndex: number;
+};
+```
+
+### LhViewPart pluginConclusion.statement
+
+```ts
+readonly statement: string;
+```
+
+### LhViewPart pluginConclusion.resultMessageIndex
+
+```ts
+readonly resultMessageIndex: number;
+```
+
+### LhViewPart practiceTarget
+
+Conclude display only: the accepted pose target, separate from raw input.
+Null means no trusted target and no legacy display fallback.
+
+```ts
+practiceTarget?: Pick<PracticeTargetAnnotation, "recordKindId" | "target"> | null;
 ```
 
 ### LhViewPart input

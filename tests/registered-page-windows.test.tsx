@@ -19,8 +19,8 @@ function Page({ view, session }: { view: string; session?: boolean }) {
 	const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
 	const targetRef = useRef<ReturnType<typeof usePageSurfaceBoundary>>(undefined);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: view, panelView: session ? ["session", view] : ["plugin-view", "fixture", view], bodyRef: body, frameRef: frame, panelRef: region,
-		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionId: view, surfaceTarget: targetRef.current!, view: {
-			kind: "teaching", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
+		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionKindId: "teach", sessionId: view, surfaceTarget: targetRef.current!, view: {
+			kind: "teaching", sessionKindId: "teach", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
 			compacting: false, phase: "teach", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 		} }) });
 	targetRef.current = target;

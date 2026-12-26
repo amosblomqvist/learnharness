@@ -1,8 +1,10 @@
 import type { RIGHT_PANEL_LAYOUT_KEY } from "../electron/right-panel-layout-codec.cjs";
+import type { SHORTCUTS_KEY } from "../electron/shortcuts-codec.cjs";
+import type { STRUCTURE_FILTERS_KEY } from "../electron/structure-filters-codec.cjs";
 
 // Private host plumbing, not a supported plugin API. The desktop bridge is
 // ambient in the trusted renderer; main requires a codec allowlist entry.
-type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY;
+type UIPreferenceKey = typeof RIGHT_PANEL_LAYOUT_KEY | typeof STRUCTURE_FILTERS_KEY | typeof SHORTCUTS_KEY;
 export interface DesktopUIPreferences {
 	read(key: UIPreferenceKey): string | null;
 	write(key: UIPreferenceKey, raw: string): Promise<void>;

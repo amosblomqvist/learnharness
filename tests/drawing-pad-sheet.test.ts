@@ -48,7 +48,7 @@ it("a fresh hidden pad prepares only when shown and cancels pending capture when
 	const input = { type: "unavailable", expanded: false, revealed: false } as const;
 	const scope = new AbortController();
 	try {
-		const mount = mountSheet(container, ctx, sheets, state, input, scope.signal);
+		const mount = mountSheet(container, ctx, sheets, state, input, scope.signal, async () => {});
 		assert.equal(frames.size, 0, "retained hidden panel reports positive size but must not prepare yet");
 		assert.equal(document.querySelector("[role=alert]"), null, "restoring hidden is not a preparation failure");
 		container.removeAttribute("hidden"); onVisibility(); onResize(); onResize();
@@ -68,7 +68,7 @@ it("a fresh hidden pad prepares only when shown and cancels pending capture when
 		mount.dispose();
 
 		const next = sheets.session("departing", "teaching");
-		mountSheet(container, ctx, sheets, next, input, scope.signal);
+		mountSheet(container, ctx, sheets, next, input, scope.signal, async () => {});
 		assert.equal(frames.size, 1);
 		scope.abort(); await tick();
 		assert.equal(frames.size, 0);

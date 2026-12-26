@@ -72,6 +72,8 @@ test("saved reading thinking is above the actual answered card; answer thinking 
 	const reading = document.querySelector('[data-testid="reading-thinking-block"]')!;
 	const thinking = document.querySelector('[data-testid="your-thinking"]')!;
 	assert.ok(card); assert.ok(reading); assert.ok(thinking);
+	// The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+	assert.ok(card.hasAttribute("data-plugin-mount"));
 	const seam = reading.nextElementSibling;
 	assert.ok(seam && seam.classList.contains("lh-transcript-space-change"), "the transcript spaces learner-to-card as a change of kind");
 	assert.equal(seam.nextElementSibling, card, "reading is before the host card, not merely before a plugin subtree");

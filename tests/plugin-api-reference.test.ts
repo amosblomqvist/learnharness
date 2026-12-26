@@ -58,6 +58,10 @@ it("the committed reference covers every real SDK public type/member and exactly
 	const program = ts.createProgram([path.join(sdk, "index.d.ts")], { module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext, skipLibCheck: true });
 	const checker = program.getTypeChecker(), file = program.getSourceFile(path.join(sdk, "index.d.ts"))!;
 	const exports = checker.getExportsOfModule(checker.getSymbolAtLocation(file)!);
+	for (const internal of ["NativePluginQuestionDefinition", "NativePluginQuestionRenderer"]) {
+		assert.ok(!exports.some(entry => entry.name === internal), `${internal} must not be a portable SDK export`);
+		assert.ok(!reference.inventory.some((entry: { name: string }) => entry.name === internal), `${internal} must not appear in the generated reference`);
+	}
 	let count = 0;
 	for (const exported of exports) {
 		const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
