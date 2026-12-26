@@ -39,6 +39,7 @@ import {
 	DEMO_BRIDGE_SCRIPT,
 	DemoCard,
 	DemoErrorChip,
+	DemoResultChip,
 	INITIAL_DEMO_BRIDGE_STATE,
 	reduceDemoBridgeState,
 } from "../components/artifacts/demo-card.tsx";
@@ -239,10 +240,28 @@ describe("demo bridge", () => {
 		assert.equal(state.height, 80, "error does not clobber height");
 		state = reduceDemoBridgeState(state, { type: "demo-error" });
 		assert.equal(state.error, "unknown error");
+		// results recorded (trimmed), blank/invalid summaries ignored
+		state = reduceDemoBridgeState(state, { type: "demo-result", summary: "  Score 2/3 — missed passage 2  " });
+		assert.equal(state.result, "Score 2/3 — missed passage 2");
+		assert.equal(state.error, "unknown error", "result does not clobber error");
+		assert.equal(reduceDemoBridgeState(state, { type: "demo-result" }).result, "Score 2/3 — missed passage 2");
+		assert.equal(reduceDemoBridgeState(state, { type: "demo-result", summary: "   " }).result, "Score 2/3 — missed passage 2");
 		// unknown types and non-objects ignored
 		assert.deepEqual(reduceDemoBridgeState(state, { type: "something-else" }), state);
 		assert.deepEqual(reduceDemoBridgeState(state, "demo-resize"), state);
 		assert.deepEqual(reduceDemoBridgeState(state, null), state);
+	});
+
+	it("renders the result chip with an optional Send to teacher button", () => {
+		const withSend = renderToStaticMarkup(
+			<DemoResultChip summary="Score 2/3" onSend={() => {}} />,
+		);
+		assert.match(withSend, /data-testid="demo-result-chip"/);
+		assert.match(withSend, /Demo result/);
+		assert.match(withSend, /Score 2\/3/);
+		assert.match(withSend, /data-testid="demo-result-send"[^>]*>Send to teacher/);
+		const noSend = renderToStaticMarkup(<DemoResultChip summary="Score 2/3" />);
+		assert.ok(!noSend.includes("demo-result-send"));
 	});
 });
 
