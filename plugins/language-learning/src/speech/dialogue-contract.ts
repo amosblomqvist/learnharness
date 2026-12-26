@@ -1,6 +1,7 @@
-import type { JsonValue, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import type { JsonValue, PluginQuestionTypeDefinition, PluginConfidenceValue } from "learnharness-plugin-api";
 import { formatProblems, optionKey, type DeclaredTarget, type ListeningOption } from "./contract.ts";
 import { TARGET_SCHEMA } from "../repository/questions/declare.ts";
+import { confidenceSchema } from "./confidence.ts";
 import { dialogueLength, dialogueLimit, LANGUAGE_TAG_PATTERN, MAX_DIALOGUE_LINES, PLAYBACK_RATES, spokenTextProblem, type PlaybackRate } from "./engine/limits.ts";
 import { baseLanguage, type ModelInfo, type VoiceRef } from "./engine/provider.ts";
 
@@ -26,9 +27,7 @@ export type DialoguePayload = {
   questions: DialogueQuestion[];
 };
 /** A recall question can be answered with "I don't know" ({ dontKnow: true }). */
-export type DialogueQuestionAnswer = { choice: string } | { text: string } | { dontKnow: true };
-/** The id of the app's Confidence slider on choice question `index` (0-based): its number, as in the grading. */
-export const dialogueConfidenceId = (index: number) => String(index + 1);
+export type DialogueQuestionAnswer = { choice: string; confidence: PluginConfidenceValue } | { text: string } | { dontKnow: true };
 export type LineReplay = { line: number; count: number; playbackRates: PlaybackRate[] };
 export type DialoguePlayback = { playbackRates: PlaybackRate[]; lineReplays: LineReplay[] };
 export type DialogueAnswer =
@@ -117,7 +116,7 @@ const answersSchema = {
   description: "One answer per question, in question order.",
   items: {
     anyOf: [
-      { type: "object", properties: { choice: { type: "string", minLength: 1 } }, required: ["choice"], additionalProperties: false },
+      { type: "object", properties: { choice: { type: "string", minLength: 1 }, confidence: confidenceSchema }, required: ["choice", "confidence"], additionalProperties: false },
       { type: "object", properties: { text: { type: "string", pattern: "\\S" } }, required: ["text"], additionalProperties: false },
       { type: "object", properties: { dontKnow: { const: true } }, required: ["dontKnow"], additionalProperties: false },
     ],
@@ -332,7 +331,7 @@ export function dialogueInstructions(model: ModelInfo, voices: VoiceRef[]): stri
     "- Commit every correct answer before posing. Questions may mix \"choice\" (options plus correctAnswer as the correct option's value, optional explanation shown after answering) and \"recall\" (correctAnswer is your full committed answer). Questions are answered together in one submission. On a recall question the learner can press \"I don't know\"; that answer then carries dontKnow, a genuine gap.",
     "- The learner may replay the whole dialogue at 1× or 0.75× and, after one full playback, single lines. playbackRates lists the speeds at which whole-dialogue playback started; lineReplays lists the lines the learner went back to, how often and at which speeds. Use them to target your explanation. Replays and slow playback are valid support: do not reduce correctness for them, and do not claim they prove first-hearing comprehension.",
     "- If the result has outcome \"audio_unavailable\", the learner chose Continue another way after audio failed. Acknowledge the technical issue briefly, do not grade it or treat it as a knowledge gap, and assess the learning goal another way. Do not immediately pose another dialogue question that depends on the same broken playback.",
-    "- A picked answer carries `confidence` as a map with one number per option question, under `answer` for a listening question and under the question's number for a dialogue question. Read each number like a quiz's confidence.",
+    "- A picked answer carries `confidence`, how sure the learner said they were: in `answer` for a listening question, and in each picked entry of `answer.answers` for a dialogue question. Read each number like a quiz's confidence.",
   ].join("\n");
 }
 

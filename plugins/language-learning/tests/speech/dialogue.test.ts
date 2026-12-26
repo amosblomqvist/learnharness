@@ -82,7 +82,7 @@ test("dialogue validation names each authoring problem", () => {
 });
 
 test("dialogue answers: one per question in order, with playback and line replays", () => {
-  const good: DialogueAnswer = { status: "answered", answers: [{ choice: "money" }, { text: "politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 2, playbackRates: [0.75] }] } };
+  const good: DialogueAnswer = { status: "answered", answers: [{ choice: "money", confidence: 70 }, { text: "politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 2, playbackRates: [0.75] }] } };
   assert.equal(answer.Check(good), true);
   assert.equal(answer.Check({ status: "audio_unavailable" }), true);
   for (const bad of [
@@ -90,18 +90,20 @@ test("dialogue answers: one per question in order, with playback and line replay
     { ...good, playback: { playbackRates: [1], lineReplays: [{ line: 0, count: 1, playbackRates: [1] }] } },
     { ...good, answers: [{ choice: "money", text: "both" }] },
     { ...good, answers: [{ text: " " }] },
-    { status: "answered", answers: [{ choice: "money" }] },
+    { status: "answered", answers: [{ choice: "money", confidence: 70 }] },
+    { ...good, answers: [{ choice: "money" }, { text: "politely" }] },
+    { ...good, answers: [{ choice: "money", confidence: 60 }, { text: "politely" }] },
   ]) assert.equal(answer.Check(bad), false, JSON.stringify(bad));
   assert.deepEqual(dialogueAnswerProblems(payload, good), []);
-  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ choice: "money" }] } as DialogueAnswer), ["Answer every question."]);
-  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ text: "money" }, { choice: "x" }] } as DialogueAnswer), ["Question 1: choose one of the options.", "Question 2: write your answer."]);
-  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ choice: "tea" }, { text: "x" }] }), ["Question 1: that option is not part of this question."]);
+  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ choice: "money", confidence: 70 }] } as DialogueAnswer), ["Answer every question."]);
+  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ text: "money" }, { choice: "x", confidence: 70 }] } as DialogueAnswer), ["Question 1: choose one of the options.", "Question 2: write your answer."]);
+  assert.deepEqual(dialogueAnswerProblems(payload, { ...good, answers: [{ choice: "tea", confidence: 70 }, { text: "x" }] }), ["Question 1: that option is not part of this question."]);
   assert.deepEqual(dialogueAnswerProblems(payload, { ...good, playback: { playbackRates: [1], lineReplays: [{ line: 9, count: 1, playbackRates: [1] }] } }), ["Line 9 is not part of this dialogue."]);
   assert.deepEqual(dialogueAnswerProblems(payload, { status: "audio_unavailable" }), []);
 });
 
 test("grading reports a result per question and everything about playback", () => {
-  const graded = gradeDialogue(payload, { status: "answered", answers: [{ choice: "hungry" }, { text: "politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 3, playbackRates: [1, 0.75] }] } });
+  const graded = gradeDialogue(payload, { status: "answered", answers: [{ choice: "hungry", confidence: 70 }, { text: "politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 3, playbackRates: [1, 0.75] }] } });
   assert.deepEqual(graded, {
     modality: "listening", kind: "dialogue",
     questions: [{ index: 1, format: "choice", correct: false }, { index: 2, format: "recall" }],
@@ -119,15 +121,15 @@ test("the editor state is gated on one full playback of the whole dialogue and e
   const store = createPlaybackStore();
   const { questions } = payload;
   assert.deepEqual(dialogueAnswerState(questions, [{}, {}], store.get("q")), { status: "empty" });
-  const draft = dialogueAnswerState(questions, [{ choice: "money" }, {}], store.get("q"));
-  assert.deepEqual(draft, { status: "unready", value: { status: "answered", answers: [{ choice: "money" }, {}], playback: { playbackRates: [], lineReplays: [] } } });
-  assert.deepEqual(readDrafts(draft, 2), [{ choice: "money" }, {}], "drafts survive a remount");
+  const draft = dialogueAnswerState(questions, [{ choice: "money", confidence: 70 }, {}], store.get("q"));
+  assert.deepEqual(draft, { status: "unready", value: { status: "answered", answers: [{ choice: "money", confidence: 70 }, {}], playback: { playbackRates: [], lineReplays: [] } } });
+  assert.deepEqual(readDrafts(draft, 2), [{ choice: "money", confidence: 70 }, {}], "drafts survive a remount");
   store.update("q", record => startedAt(record, 1));
   store.update("q", finished);
-  assert.equal(dialogueAnswerState(questions, [{ choice: "money" }, { text: "  " }], store.get("q")).status, "unready", "whitespace is not an answer");
+  assert.equal(dialogueAnswerState(questions, [{ choice: "money", confidence: 70 }, { text: "  " }], store.get("q")).status, "unready", "whitespace is not an answer");
   store.update("q", record => lineStarted(lineStarted(lineStarted(record, 2, 0.75), 2, 1), 1, 1));
-  const ready = dialogueAnswerState(questions, [{ choice: "money" }, { text: "Politely" }], store.get("q"));
-  assert.deepEqual(ready, { status: "ready", value: { status: "answered", answers: [{ choice: "money" }, { text: "Politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 2, playbackRates: [0.75, 1] }, { line: 1, count: 1, playbackRates: [1] }] } } });
+  const ready = dialogueAnswerState(questions, [{ choice: "money", confidence: 70 as const }, { text: "Politely" }], store.get("q"));
+  assert.deepEqual(ready, { status: "ready", value: { status: "answered", answers: [{ choice: "money", confidence: 70 as const }, { text: "Politely" }], playback: { playbackRates: [1], lineReplays: [{ line: 2, count: 2, playbackRates: [0.75, 1] }, { line: 1, count: 1, playbackRates: [1] }] } } });
   assert.equal(answer.Check((ready as { value: unknown }).value), true, "a ready answer matches the schema");
   store.update("q", record => ({ ...record, audioUnavailable: true }));
   assert.deepEqual(dialogueAnswerState(questions, [{}, {}], store.get("q")), { status: "ready", value: { status: "audio_unavailable" } });
@@ -136,7 +138,7 @@ test("the editor state is gated on one full playback of the whole dialogue and e
 test("the host's echo of audio unavailable keeps the dialogue drafts for a later full playback", () => {
   const { questions } = payload;
   const store = createPlaybackStore();
-  const drafts = [{ choice: "money" }, { text: "Politely" }];
+  const drafts = [{ choice: "money", confidence: 70 as const }, { text: "Politely" }];
   // Continue another way: the editor publishes audio_unavailable, and the host echoes it back into update().
   store.update("q", record => ({ ...record, failures: 2, audioUnavailable: true }));
   const echo = dialogueAnswerState(questions, drafts, store.get("q"));
@@ -146,7 +148,7 @@ test("the host's echo of audio unavailable keeps the dialogue drafts for a later
   // The audio plays after all: the answers come back and can be submitted.
   store.update("q", record => finished(startedAt(record, 1)));
   assert.equal(dialogueAnswerState(questions, kept, store.get("q")).status, "ready");
-  assert.deepEqual(adoptDrafts(drafts, { status: "unready", value: { status: "answered", answers: [{ choice: "hungry" }, {}], playback: {} } }, 2), [{ choice: "hungry" }, {}], "a real host answer still wins");
+  assert.deepEqual(adoptDrafts(drafts, { status: "unready", value: { status: "answered", answers: [{ choice: "hungry", confidence: 70 }, {}], playback: {} } }, 2), [{ choice: "hungry", confidence: 70 }, {}], "a real host answer still wins");
   assert.deepEqual(adoptDrafts(drafts, { status: "empty" }, 2), drafts, "an empty echo never clears the drafts");
 });
 
@@ -168,8 +170,8 @@ test("dialogue tools, instructions with the voices, and the listening pointer to
   assert.match(listeningInstructions(v4), /multiple voices and multi-select are not supported/);
   assert.doesNotMatch(listeningInstructions(v4), /use dialogue questions/);
   assert.match(listeningInstructions(v4, { dialogues: true }), /use dialogue questions/);
-  // The confidence map on picked answers is the last line of both instructions.
-  const confidence = "- A picked answer carries `confidence` as a map with one number per option question, under `answer` for a listening question and under the question's number for a dialogue question. Read each number like a quiz's confidence.";
+  // The confidence on picked answers is the last line of both instructions.
+  const confidence = "- A picked answer carries `confidence`, how sure the learner said they were: in `answer` for a listening question, and in each picked entry of `answer.answers` for a dialogue question. Read each number like a quiz's confidence.";
   for (const instructions of [listeningInstructions(v4), listeningInstructions(v4, { dialogues: true }), text]) assert.ok(instructions.endsWith(`\n${confidence}`));
 });
 
@@ -210,7 +212,7 @@ test("a new take resets only the full-playback gate; replays, failures and line 
   const before = store.get("q");
   store.update("q", regenerated);
   assert.deepEqual(store.get("q"), { ...before, completed: false });
-  const drafts = [{ choice: "money" }, { text: "Politely" }];
+  const drafts = [{ choice: "money", confidence: 70 as const }, { text: "Politely" }];
   assert.equal(dialogueAnswerState(payload.questions, drafts, store.get("q")).status, "unready", "submitting needs a full listen to the new take");
   store.update("q", finished);
   assert.equal(dialogueAnswerState(payload.questions, drafts, store.get("q")).status, "ready");
@@ -236,5 +238,5 @@ test("single-line replay stays offered after a new take once the learner has lis
   assert.equal(lineReplayOffered(store.get("q")), true);
   store.update("q", regenerated);
   assert.equal(lineReplayOffered(store.get("q")), true, "still offered after Regenerate");
-  assert.equal(dialogueAnswerState(payload.questions, [{ choice: "money" }, { text: "Politely" }], store.get("q")).status, "unready", "submitting still needs the new take");
+  assert.equal(dialogueAnswerState(payload.questions, [{ choice: "money", confidence: 70 as const }, { text: "Politely" }], store.get("q")).status, "unready", "submitting still needs the new take");
 });

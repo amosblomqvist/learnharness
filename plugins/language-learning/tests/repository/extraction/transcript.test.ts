@@ -404,10 +404,10 @@ it("marks an answer given after slow playback, from the speeds the card saved wi
 it("passes a plugin answer's saved confidence on as a RESULT line, as for a quiz answer; none when absent or when the audio was unavailable", () => {
   const pose = (id: string) => ({ id: `a-${id}`, role: "assistant", stopReason: "toolUse", timestamp: t, content: [{ type: "toolCall", id, name: "listening_probe", arguments: {} }],
     lhQuestions: { "0": { questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", label: "Listening", input: { question: "?", payload: { format: "choice", options: [{ label: "Sí" }, { label: "No" }] } } } } });
-  const answer = (id: string, value: unknown, confidence?: unknown) => ({ id: `r-${id}`, role: "toolResult", toolCallId: id, toolName: "listening_probe", content: [], isError: false, timestamp: t,
-    details: { kind: "plugin-question", questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", contractVersion: 1, answer: value, ...(confidence ? { confidence } : {}) } });
+  const answer = (id: string, value: unknown) => ({ id: `r-${id}`, role: "toolResult", toolCallId: id, toolName: "listening_probe", content: [], isError: false, timestamp: t,
+    details: { kind: "plugin-question", questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", contractVersion: 1, answer: value } });
   const picked = { status: "answered", choice: "Sí", playbackRates: [1] };
-  const r = renderAll([pose("c1"), answer("c1", picked, { answer: 70 }), pose("c2"), answer("c2", picked), pose("c3"), answer("c3", { status: "audio_unavailable" }, { answer: 30 })] as unknown as LhMessage[]);
+  const r = renderAll([pose("c1"), answer("c1", { ...picked, confidence: 70 }), pose("c2"), answer("c2", picked), pose("c3"), answer("c3", { status: "audio_unavailable" })] as unknown as LhMessage[]);
   const lines = (id: string) => r.find(m => m.id === `r-${id}`)!.lines;
   assert.deepEqual(lines("c1"), ["ANSWER [r-c1] to [c1] Sí", 'RESULT [r-c1] {"confidence":{"answer":70}}']);
   assert.deepEqual(lines("c2"), ["ANSWER [r-c2] to [c2] Sí"]);

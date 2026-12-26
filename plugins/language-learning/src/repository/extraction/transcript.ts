@@ -160,6 +160,16 @@ function learnerText(value: unknown): string {
   return "";
 }
 
+/** Confidence by option question: "answer" for a listening question, the question's number in a dialogue. */
+function pickedConfidence(typeId: unknown, answer: unknown): Record<string, number> | null {
+  if (typeId !== QUESTION_TYPE_ID && typeId !== DIALOGUE_TYPE_ID) return null;
+  const record = answer as { confidence?: unknown; answers?: unknown } | null;
+  const parts: [string, unknown][] = typeId === QUESTION_TYPE_ID ? [["answer", record?.confidence]]
+    : Array.isArray(record?.answers) ? record.answers.map((part, i) => [String(i + 1), (part as { confidence?: unknown } | null)?.confidence]) : [];
+  const saved = parts.filter((entry): entry is [string, number] => typeof entry[1] === "number");
+  return saved.length ? Object.fromEntries(saved) : null;
+}
+
 /** A Listening answer as the learner saw it. A picked option is its label, found through the posed payload the way
  * the question resolves it (value, else label); typed text is as written. The status and playback data are not the
  * learner's words, so they are left out. Null for any other plugin's answer. */
@@ -201,7 +211,7 @@ type NativeAnswer = { kind?: unknown; dismissed?: unknown; dontKnow?: unknown; a
   thinking?: unknown; note?: unknown; readingThinking?: unknown; correct?: unknown; confidence?: unknown };
 /** The parts of the host's saved answer to a plugin question that are read here. */
 type PluginAnswer = { kind?: unknown; questionId?: unknown; typeId?: unknown; dismissed?: unknown; answer?: unknown; thinking?: unknown;
-  readingThinking?: unknown; confidence?: unknown; grading?: { result?: unknown } };
+  readingThinking?: unknown; grading?: { result?: unknown } };
 
 const CONCLUDE = "conclude";
 const VERDICT_FIELDS = ["outcome", "verdict", "rung", "missClass"] as const;
@@ -403,9 +413,9 @@ function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question
   if (!unavailable) {
     if (typeof answer.thinking === "string") out.learner("LEARNER-THINKING", answer.thinking);
     if (typeof answer.readingThinking === "string") out.learner("LEARNER-THINKING", answer.readingThinking);
-    // The app's Confidence on picked answers, keyed by sub-question, as a quiz answer's RESULT carries it.
-    if (answer.confidence && typeof answer.confidence === "object" && !Array.isArray(answer.confidence) && Object.keys(answer.confidence).length)
-      out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence: answer.confidence })}`);
+    // The learner's Confidence on picked answers, one number per option question, as a quiz answer's RESULT carries it.
+    const confidence = pickedConfidence(answer.typeId, answer.answer);
+    if (confidence) out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence })}`);
   }
   out.processing(answer.grading);
   if (listening !== null && !unavailable && slowPlaybackUsed(answer.answer)) out.slowPlayback = true;

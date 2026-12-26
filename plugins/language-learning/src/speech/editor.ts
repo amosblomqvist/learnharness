@@ -1,7 +1,8 @@
-import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
-import { CONFIDENCE_ID, optionKey, type ListeningOption, type ListeningPayload } from "./contract.ts";
+import type { JsonValue, PluginConfidencePickerProps, PluginConfidenceValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
+import { optionKey, type ListeningOption, type ListeningPayload } from "./contract.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import { dontKnowButton } from "./dont-know.ts";
+import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 
 /** mulberry32 seeded by a string, as the builtin quiz does: stable order per question. */
@@ -37,16 +38,19 @@ export function shuffleOptions<T>(options: readonly T[], seed: string): T[] {
 }
 
 /** One question's unsent answer: a picked option, typed text, or a press of "I don't know". */
-export type QuestionDraft = { choice?: string; text?: string; dontKnow?: boolean };
+export type QuestionDraft = { choice?: string; text?: string; dontKnow?: boolean; confidence?: PluginConfidenceValue };
+export type ConfidenceUi = Pick<PluginUi, "mountConfidencePicker">;
 
 /** A draft from a saved answer value; anything unreadable is an empty draft. */
 export function readQuestionDraft(value: unknown): QuestionDraft {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const record = value as Record<string, JsonValue>;
   if (record.dontKnow === true) return { dontKnow: true };
+  const confidence = confidenceStop(record.confidence);
   return {
     ...(typeof record.choice === "string" ? { choice: record.choice } : {}),
     ...(typeof record.text === "string" ? { text: record.text } : {}),
+    ...(confidence === undefined ? {} : { confidence }),
   };
 }
 
@@ -59,7 +63,8 @@ function readDraft(answer: PluginQuestionAnswerState): QuestionDraft {
  * draft must survive it so a later full playback brings the answer back. */
 export function adoptDraft(current: QuestionDraft, answer: PluginQuestionAnswerState): QuestionDraft {
   const incoming = readDraft(answer);
-  return incoming.choice !== undefined || incoming.text !== undefined || incoming.dontKnow ? incoming : current;
+  if (incoming.choice !== undefined || incoming.text !== undefined || incoming.dontKnow) return incoming;
+  return incoming.confidence === undefined ? current : { ...current, confidence: incoming.confidence };
 }
 
 /** Readiness requires one full playback and an answer, or the learner's Continue another way. */
@@ -68,8 +73,10 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
   const rates = [...record.rates];
   const listened = record.completed && rates.length > 0;
   if (format === "choice") {
-    if (draft.choice === undefined) return { status: "empty" };
-    return { status: listened ? "ready" : "unready", value: { status: "answered", choice: draft.choice, playbackRates: rates } };
+    const confidence = draft.confidence ?? DEFAULT_CONFIDENCE;
+    // A slider moved before the pick is still part of the draft.
+    if (draft.choice === undefined) return confidence === DEFAULT_CONFIDENCE ? { status: "empty" } : { status: "unready", value: { status: "answered", confidence, playbackRates: rates } };
+    return { status: listened ? "ready" : "unready", value: { status: "answered", choice: draft.choice, confidence, playbackRates: rates } };
   }
   // "I don't know" also waits for one full playback: it says what was not understood on hearing.
   if (draft.dontKnow) return { status: listened ? "ready" : "unready", value: { status: "answered", dontKnow: true, playbackRates: rates } };
@@ -78,7 +85,7 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
   return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, playbackRates: rates } };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<ListeningPayload>, store: PlaybackStore): PluginQuestionEditorHandle {
+export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionEditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");
@@ -91,7 +98,7 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
   let draft = readDraft(props.answer);
   const radios: HTMLInputElement[] = [];
   let textarea: HTMLTextAreaElement | undefined;
-  let confidence: ReturnType<typeof props.mountConfidence> | undefined;
+  let picker: PluginWidgetHandle<PluginConfidencePickerProps> | undefined;
   let dontKnow: ReturnType<typeof dontKnowButton> | undefined;
 
   if (payload.format === "choice") {
@@ -120,7 +127,7 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
       radios.push(input);
       input.addEventListener("change", () => {
         if (!input.checked || !active) return;
-        draft = { choice: input.value };
+        draft = { ...draft, choice: input.value };
         publish();
       });
     }
@@ -129,7 +136,7 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
     const slot = document.createElement("div");
     slot.className = "lh-listening-confidence";
     root.append(slot);
-    confidence = props.mountConfidence(slot, CONFIDENCE_ID);
+    if (!props.signal.aborted) picker = ui.mountConfidencePicker(slot, pickerProps(), { signal: props.signal });
   } else {
     textarea = document.createElement("textarea");
     textarea.className = "lh-listening-recall lh-input";
@@ -156,6 +163,20 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
     root.append(actions);
   }
 
+  function pickerProps(): PluginConfidencePickerProps {
+    return {
+      label: "Confidence", value: draft.confidence ?? DEFAULT_CONFIDENCE,
+      // Nothing is picked once the audio is unavailable, so no confidence is sent.
+      disabled: !active || store.get(props.questionId).audioUnavailable,
+      onChange: value => {
+        if (disposed || !active || store.get(props.questionId).audioUnavailable) return;
+        draft = { ...draft, confidence: value };
+        apply();
+        publish();
+      },
+    };
+  }
+
   const apply = () => {
     for (const radio of radios) { radio.checked = radio.value === draft.choice; radio.disabled = !active || store.get(props.questionId).audioUnavailable; }
     if (textarea) {
@@ -163,9 +184,7 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
       textarea.disabled = !active || store.get(props.questionId).audioUnavailable || !!draft.dontKnow;
     }
     dontKnow?.set(!!draft.dontKnow, !active || store.get(props.questionId).audioUnavailable);
-    const record = store.get(props.questionId);
-    // Nothing is picked once the audio is unavailable, so no confidence is sent.
-    confidence?.setDisabled(record.audioUnavailable);
+    picker?.update(pickerProps());
   };
   const publish = () => {
     if (disposed || props.signal.aborted) return;
@@ -179,7 +198,7 @@ export function mountAnswerEditor(container: HTMLElement, props: PluginQuestionE
     disposed = true;
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
-    confidence?.dispose();
+    picker?.dispose();
     root.remove();
   };
   if (props.signal.aborted) dispose();

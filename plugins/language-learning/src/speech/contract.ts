@@ -1,7 +1,8 @@
-import type { JsonValue, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
+import type { JsonValue, PluginConfidenceValue, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import { codePointLength, LANGUAGE_TAG_PATTERN, PLAYBACK_RATES, spokenTextProblem, type PlaybackRate } from "./engine/limits.ts";
 import { baseLanguage, type ModelInfo } from "./engine/provider.ts";
 import { TARGET_SCHEMA } from "../repository/questions/declare.ts";
+import { confidenceSchema } from "./confidence.ts";
 
 export const QUESTION_TYPE_ID = "listening";
 export const PROBE_TOOL = "listening_probe";
@@ -20,14 +21,11 @@ export type ListeningPayload = {
   correctAnswer: string;
 };
 export type ListeningAnswer =
-  | { status: "answered"; choice: string; playbackRates: PlaybackRate[] }
+  | { status: "answered"; choice: string; confidence: PluginConfidenceValue; playbackRates: PlaybackRate[] }
   | { status: "answered"; text: string; playbackRates: PlaybackRate[] }
   /** Recall only, the learner pressed "I don't know" instead of typing. */
   | { status: "answered"; dontKnow: true; playbackRates: PlaybackRate[] }
   | { status: "audio_unavailable" };
-
-/** The id of the app's Confidence slider on a choice answer. A recall answer has none. */
-export const CONFIDENCE_ID = "answer";
 
 /** Option keys exactly as the builtin quiz resolves them: trimmed value, else trimmed label. */
 export function optionKey(option: ListeningOption): string {
@@ -82,8 +80,8 @@ export const answerSchema = {
   anyOf: [
     {
       type: "object",
-      properties: { status: { const: "answered" }, choice: { type: "string", minLength: 1 }, playbackRates: playbackRatesSchema },
-      required: ["status", "choice", "playbackRates"],
+      properties: { status: { const: "answered" }, choice: { type: "string", minLength: 1 }, confidence: confidenceSchema, playbackRates: playbackRatesSchema },
+      required: ["status", "choice", "confidence", "playbackRates"],
       additionalProperties: false,
     },
     {
@@ -184,7 +182,7 @@ export function listeningInstructions(model: ModelInfo, options: { dialogues?: b
     "- In \"recall\" format the learner can press \"I don't know\" instead of typing. The result then carries dontKnow: a genuine gap, never a wrong answer. It is saved as \"does not know\" for the words in payload.target.",
     "- playbackRates lists the speeds at which playback started; slowPlaybackUsed: true means the learner used 0.75× support. Slow playback is valid practice: do not reduce correctness for it, and do not claim it proves normal-speed comprehension. Unlimited replay means supported listening practice, not first-hearing performance or long-term mastery.",
     "- If the result has outcome \"audio_unavailable\", the learner chose Continue another way after audio failed. Acknowledge the technical issue briefly, do not grade it or treat it as a knowledge gap, and assess the learning goal another way. A written alternative can assess related grammar or meaning; it cannot establish listening ability. Do not immediately pose another listening question that depends on the same broken playback.",
-    "- A picked answer carries `confidence` as a map with one number per option question, under `answer` for a listening question and under the question's number for a dialogue question. Read each number like a quiz's confidence.",
+    "- A picked answer carries `confidence`, how sure the learner said they were: in `answer` for a listening question, and in each picked entry of `answer.answers` for a dialogue question. Read each number like a quiz's confidence.",
   ].join("\n");
 }
 

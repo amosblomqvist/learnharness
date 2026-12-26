@@ -77,7 +77,7 @@ it("a dialogue labels its answer only when all its questions share one format, a
 it("a Listening answer with no audio keeps only the plugin's processing: no thinking, confidence or slow playback", () => {
   const [, rendered] = render([
     tutor("a1", [call("c1", "listening_question")], posed("c1", "listening", { target: [{ id: 1 }], format: "choice" })),
-    result("r1", "c1", "listening_question", answer("c1", "listening", { status: "audio_unavailable", playbackRates: [0.75] }, { thinking: "no audio", confidence: { 0: 2 }, grading: { result: { ok: false } } })),
+    result("r1", "c1", "listening_question", answer("c1", "listening", { status: "audio_unavailable", playbackRates: [0.75], confidence: 70 }, { thinking: "no audio", grading: { result: { ok: false } } })),
   ]);
   assert.deepEqual(rendered!.lines, ["PROCESSING [r1] {\"ok\":false}"]);
   assert.equal(rendered!.evidenceText, "");

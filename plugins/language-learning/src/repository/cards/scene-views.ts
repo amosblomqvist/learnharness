@@ -4,10 +4,10 @@
  * pair, with the why line under the native's line, all visible on open. The reply box sits under "Your turn" and the
  * tutor's turn. Answered, the whole scene stays, with the reply as a bubble tagged "Your reply", then the committed
  * answer as on a typed task. */
-import type { PluginQuestionAnsweredContext, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
 import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
-import { combine, markdown, type Ui } from "../../speech/views.ts";
+import { combine, markdown, type AnsweredContext, type Ui } from "../../speech/views.ts";
 import { baseLanguage } from "../../speech/engine/provider.ts";
 import { isDontKnow } from "../questions/typed-task.ts";
 import { answeredParts, appendCommitted, mountTypedEditor } from "./typed-views.ts";
@@ -132,7 +132,7 @@ export function mountSceneEditor(container: HTMLElement, props: PluginQuestionEd
 }
 
 /** Answered scene: every bubble and the reply, then "The answer", "Also accepted" (only when given) and "Why". */
-export function mountSceneAnswered(container: HTMLElement, props: PluginQuestionAnsweredContext<ScenePayload, SceneAnswer>, deps: { ui: SceneUi; audio?: SceneAudioDeps }): () => void {
+export function mountSceneAnswered(container: HTMLElement, props: AnsweredContext<ScenePayload, SceneAnswer>, deps: { ui: SceneUi; audio?: SceneAudioDeps }): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { signal } = props;

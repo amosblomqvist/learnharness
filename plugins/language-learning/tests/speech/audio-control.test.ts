@@ -2,7 +2,7 @@
  * one status line. Open cards ask for their clip as they appear, once per question. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PluginQuestionAnsweredContext, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginQuestionMountContext } from "learnharness-plugin-api";
 import { mountAudioControl, type PlayerEnvironment } from "../../src/speech/audio-control.ts";
 import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/speech/audio-control-state.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
@@ -12,13 +12,13 @@ import { answerState } from "../../src/speech/editor.ts";
 import type { ListeningAnswer, ListeningPayload } from "../../src/speech/contract.ts";
 import { cardLoader, createPlaybackStore, DIALOGUE_CLIPS, KEPT_CLIPS } from "../../src/speech/playback-state.ts";
 import type { LoadedAudio } from "../../src/speech/player.ts";
-import { mountAnswered, mountQuestion } from "../../src/speech/views.ts";
+import { mountAnswered, mountQuestion, type AnsweredContext } from "../../src/speech/views.ts";
 import { mountSummary } from "../../src/repository/cards/summary-view.ts";
 import { flush } from "../repository/words-dom.ts";
 import { click, clip, counted, document, environment, Event, parts } from "./audio-fakes.ts";
 import type { DrillPayload } from "../../src/repository/questions/drill.ts";
 
-const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }) } as never;
+const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
 const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as PluginQuestionMountContext<ListeningPayload>;
 
@@ -168,9 +168,9 @@ test("Slower while it plays slows the same clip at once, and both speeds are sav
   assert.equal(load.calls(), 1, "no new request for a speed");
   assert.equal(parts(container).slow.getAttribute("aria-pressed"), "true");
   assert.deepEqual(store.get("q1").rates, [1, 0.75]);
-  assert.deepEqual(answerState("choice", { choice: "a" }, store.get("q1")), { status: "unready", value: { status: "answered", choice: "a", playbackRates: [1, 0.75] } }, "Submit still waits");
+  assert.deepEqual(answerState("choice", { choice: "a", confidence: 50 }, store.get("q1")), { status: "unready", value: { status: "answered", choice: "a", confidence: 50, playbackRates: [1, 0.75] } }, "Submit still waits");
   end();
-  assert.deepEqual(answerState("choice", { choice: "a" }, store.get("q1")), { status: "ready", value: { status: "answered", choice: "a", playbackRates: [1, 0.75] } });
+  assert.deepEqual(answerState("choice", { choice: "a", confidence: 50 }, store.get("q1")), { status: "ready", value: { status: "answered", choice: "a", confidence: 50, playbackRates: [1, 0.75] } });
   click(parts(container).play);
   await flush();
   assert.equal(medias[0]!.playbackRate, 0.75, "the next Play keeps the switch");
@@ -221,7 +221,7 @@ test("an answered card doesn't preload: its replay loads on Play, small, with no
   const { env } = environment();
   const container = document.createElement("div");
   const footer = document.createElement("div");
-  mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer, mountConfidence: () => () => {} } as unknown as PluginQuestionAnsweredContext<ListeningPayload, ListeningAnswer>,
+  mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer } as unknown as AnsweredContext<ListeningPayload, ListeningAnswer>,
     { ui, load: load.load, store: createPlaybackStore(), environment: env });
   await flush();
   assert.equal(load.calls(), 0);
@@ -447,7 +447,7 @@ test("an answered question's clip is let go, and a new take that arrives after t
   await load();
   const take = load({ regenerate: true });
   const { env } = environment();
-  mountAnswered(document.createElement("div"), { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: document.createElement("div"), mountConfidence: () => () => {} } as never,
+  mountAnswered(document.createElement("div"), { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: document.createElement("div") } as never,
     { ui, load: async () => clip(), store, environment: env });
   finishTake(clip());
   await take;

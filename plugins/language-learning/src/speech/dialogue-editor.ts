@@ -1,8 +1,9 @@
-import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps } from "learnharness-plugin-api";
+import type { JsonValue, PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionEditorProps, PluginWidgetHandle } from "learnharness-plugin-api";
 import { optionKey } from "./contract.ts";
-import { dialogueConfidenceId, type DialoguePayload, type DialogueQuestion } from "./dialogue-contract.ts";
+import { type DialoguePayload, type DialogueQuestion } from "./dialogue-contract.ts";
 import { element } from "./dom.ts";
-import { dialogueOptionSeed, readQuestionDraft, shuffleOptions, type QuestionDraft } from "./editor.ts";
+import { dialogueOptionSeed, readQuestionDraft, shuffleOptions, type ConfidenceUi, type QuestionDraft } from "./editor.ts";
+import { DEFAULT_CONFIDENCE } from "./confidence.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import type { ShowQuestions } from "./settings-shape.ts";
 import { dontKnowButton } from "./dont-know.ts";
@@ -30,7 +31,7 @@ export function readDrafts(answer: PluginQuestionAnswerState, count: number): Qu
  * drafts must survive it so a later full playback brings the answers back. */
 export function adoptDrafts(current: readonly QuestionDraft[], answer: PluginQuestionAnswerState, count: number): QuestionDraft[] {
   const incoming = readDrafts(answer, count);
-  return incoming.some(draft => draft.choice !== undefined || draft.text !== undefined || draft.dontKnow) ? incoming : [...current];
+  return incoming.some(draft => draft.choice !== undefined || draft.text !== undefined || draft.dontKnow || draft.confidence !== undefined) ? incoming : [...current];
 }
 
 /** Whether the questions show. With "after playback" they appear after the first full playback
@@ -46,11 +47,15 @@ const answered = (question: DialogueQuestion, draft: QuestionDraft | undefined) 
  * learner's Continue another way. Partial drafts are kept as unready. */
 export function dialogueAnswerState(questions: readonly DialogueQuestion[], drafts: readonly QuestionDraft[], record: PlaybackRecord): PluginQuestionAnswerState {
   if (record.audioUnavailable) return { status: "ready", value: { status: "audio_unavailable" } };
-  const started = drafts.some(draft => draft.choice !== undefined || draft.dontKnow || (draft.text ?? "") !== "");
+  const started = drafts.some(draft => draft.choice !== undefined || draft.dontKnow || (draft.text ?? "") !== "" || (draft.confidence ?? DEFAULT_CONFIDENCE) !== DEFAULT_CONFIDENCE);
   if (!started) return { status: "empty" };
   const answers = questions.map((question, index): JsonValue => {
     const draft = drafts[index];
-    if (question.format === "choice") return draft?.choice !== undefined ? { choice: draft.choice } : {};
+    if (question.format === "choice") {
+      const confidence = draft?.confidence ?? DEFAULT_CONFIDENCE;
+      if (draft?.choice !== undefined) return { choice: draft.choice, confidence };
+      return confidence === DEFAULT_CONFIDENCE ? {} : { confidence };
+    }
     if (draft?.dontKnow) return { dontKnow: true };
     return draft?.text !== undefined ? { text: draft.text } : {};
   });
@@ -63,7 +68,7 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
   return { status: listened && complete ? "ready" : "unready", value: { status: "answered", answers, playback } };
 }
 
-export function mountDialogueEditor(container: HTMLElement, props: PluginQuestionEditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings): PluginQuestionEditorHandle {
+export function mountDialogueEditor(container: HTMLElement, props: PluginQuestionEditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const { questions } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-listening-dialogue-editor");
@@ -77,7 +82,7 @@ export function mountDialogueEditor(container: HTMLElement, props: PluginQuestio
   let drafts = readDrafts(props.answer, questions.length);
   const radios: HTMLInputElement[][] = [];
   const textareas: (HTMLTextAreaElement | undefined)[] = [];
-  const confidences: ReturnType<typeof props.mountConfidence>[] = [];
+  const pickers: { index: number; handle: PluginWidgetHandle<PluginConfidencePickerProps> }[] = [];
   const dontKnows: (ReturnType<typeof dontKnowButton> | undefined)[] = [];
 
   questions.forEach((question, index) => {
@@ -103,7 +108,7 @@ export function mountDialogueEditor(container: HTMLElement, props: PluginQuestio
         group.push(input);
         input.addEventListener("change", () => {
           if (!input.checked || !active) return;
-          drafts = drafts.map((draft, at) => at === index ? { choice: input.value } : draft);
+          drafts = drafts.map((draft, at) => at === index ? { ...draft, choice: input.value } : draft);
           publish();
         });
       }
@@ -111,7 +116,7 @@ export function mountDialogueEditor(container: HTMLElement, props: PluginQuestio
       // One app Confidence slider per choice question; typed answers have none.
       const slot = element(document, "div", "lh-listening-confidence");
       item.append(slot);
-      confidences.push(props.mountConfidence(slot, dialogueConfidenceId(index)));
+      if (!props.signal.aborted) pickers.push({ index, handle: ui.mountConfidencePicker(slot, pickerProps(index), { signal: props.signal }) });
       textareas.push(undefined);
     } else {
       const textarea = element(document, "textarea", "lh-listening-recall lh-input");
@@ -142,12 +147,25 @@ export function mountDialogueEditor(container: HTMLElement, props: PluginQuestio
     list.append(item);
   });
 
+  function pickerProps(index: number): PluginConfidencePickerProps {
+    return {
+      label: `Confidence for question ${index + 1}`, value: drafts[index]?.confidence ?? DEFAULT_CONFIDENCE,
+      // Nothing is picked once the audio is unavailable, so no confidence is sent.
+      disabled: !active || store.get(props.questionId).audioUnavailable,
+      onChange: value => {
+        if (disposed || !active || store.get(props.questionId).audioUnavailable) return;
+        drafts = drafts.map((draft, at) => at === index ? { ...draft, confidence: value } : draft);
+        apply();
+        publish();
+      },
+    };
+  }
+
   const shown = () => questionsShown(display.showQuestions(), store.get(props.questionId));
   const apply = () => {
     const record = store.get(props.questionId);
     const locked = !active || record.audioUnavailable;
-    // Nothing is picked once the audio is unavailable, so no confidence is sent.
-    for (const confidence of confidences) confidence.setDisabled(record.audioUnavailable);
+    for (const { index, handle } of pickers) handle.update(pickerProps(index));
     const visible = shown();
     list.hidden = !visible;
     // While the preference is still loading, show nothing rather than a misleading note.
@@ -177,7 +195,7 @@ export function mountDialogueEditor(container: HTMLElement, props: PluginQuestio
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
     unsubscribeDisplay();
-    for (const confidence of confidences) confidence.dispose();
+    for (const { handle } of pickers) handle.dispose();
     root.remove();
   };
   if (props.signal.aborted) dispose();

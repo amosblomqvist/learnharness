@@ -268,9 +268,9 @@ Saved answers are `{status: "answered", choice | text | dontKnow: true, playback
 started. Grading returns observations: `modality: "listening"`, `correct` for choice,
 `playbackRates`, `slowPlaybackUsed`, `dontKnow: true` for an "I don't know" press, or
 `outcome: "audio_unavailable"` with `assessment: "unassessed"`. Free recall is judged by
-the teacher. A choice answer's
-saved confidence is the app's `confidence: { answer: <0–100> }` beside the answer. The
-agent's instructions say how to read it: one number per option question, under `answer`.
+the teacher. A choice answer also
+saves `confidence`, the slider's value (0, 30, 50, 70, 90 or 100). The agent's instructions say
+how to read it.
 
 ### Dialogue question contract
 
@@ -308,14 +308,13 @@ decode the audio, the original clip and timings are used. If ElevenLabs gives no
 timing for a line, the dialogue still plays and counts as usual; only that line can't be
 replayed on its own.
 
-Saved answers are `{status: "answered", answers, playback}` with one `{choice}`,
+Saved answers are `{status: "answered", answers, playback}` with one `{choice, confidence}`,
 `{text}` or `{dontKnow: true}` per question and `playback: {playbackRates, lineReplays}`, or
 `{status: "audio_unavailable"}`. `lineReplays` lists the lines played on their own, by
 1-based number, with a count and the speeds used. Grading returns
 `modality: "listening"`, `kind: "dialogue"`, a result per question (`correct` for
 choice, `dontKnow: true` for a recall question the learner did not know), `playbackRates`, `slowPlaybackUsed` and `lineReplays`, or
-`outcome: "audio_unavailable"` with `assessment: "unassessed"`. The app saves one
-confidence per choice question, keyed by its 1-based number: `confidence: { "1": 70 }`.
+`outcome: "audio_unavailable"` with `assessment: "unassessed"`.
 
 ## Where the code is
 

@@ -100,14 +100,14 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     id: QUESTION_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountQuestion(container, props, { ui: ctx.ui, load, store }),
-    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store),
+    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store, ctx.ui),
     mountAnswered: (container, props) => mountAnswered(container, props, { ui: ctx.ui, load, store }),
   } satisfies PluginQuestionRenderer<ListeningPayload, ListeningAnswer>);
   const unregisterDialogue = ctx.registerQuestionRenderer({
     id: DIALOGUE_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: (container, props) => mountDialogueQuestion(container, props, { ui: ctx.ui, load: loadDialogue, store, display }),
-    mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display),
+    mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui),
     mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, store }),
   } satisfies PluginQuestionRenderer<DialoguePayload, DialogueAnswer>);
   // The typed task's card. It plays nothing; it lives here with the other question cards.

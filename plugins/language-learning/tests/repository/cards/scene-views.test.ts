@@ -3,9 +3,10 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type { PluginQuestionAnsweredContext, PluginQuestionAnswerState, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginQuestionAnswerState, PluginQuestionEditorProps, PluginQuestionMountContext } from "learnharness-plugin-api";
 import type { SceneAnswer, ScenePayload } from "../../../src/repository/questions/correction-scene.ts";
 import { mountSceneAnswered, mountSceneEditor, mountSceneQuestion } from "../../../src/repository/cards/scene-views.ts";
+import type { AnsweredContext } from "../../../src/speech/views.ts";
 
 // linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
 const { document } = (createRequire(import.meta.url)("linkedom") as { parseHTML(html: string): { document: Document } }).parseHTML("<html><body></body></html>");
@@ -94,7 +95,7 @@ test("the reply box sits in the scene under Your turn and the tutor's turn, with
 function answered(payload: ScenePayload, answer: SceneAnswer) {
   const root = document.createElement("div");
   const footer = document.createElement("div");
-  mountSceneAnswered(root, { ...base(payload), answer, footerContainer: footer } as unknown as PluginQuestionAnsweredContext<ScenePayload, SceneAnswer>, { ui });
+  mountSceneAnswered(root, { ...base(payload), answer, footerContainer: footer } as unknown as AnsweredContext<ScenePayload, SceneAnswer>, { ui });
   return { root, footer };
 }
 

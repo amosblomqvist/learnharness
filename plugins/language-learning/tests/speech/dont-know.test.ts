@@ -35,16 +35,16 @@ test("each recall question of a dialogue takes its own I don't know", () => {
     { format: "recall", prompt: "Why?", correctAnswer: "He is ill." },
   ] } as unknown as DialoguePayload;
   const playback = { playbackRates: [1], lineReplays: [] };
-  const answers = [{ choice: "agua" }, { dontKnow: true }, { text: "sick" }];
+  const answers = [{ choice: "agua", confidence: 50 as const }, { dontKnow: true }, { text: "sick" }];
   assert.ok(Compile(dialogueAnswerSchema).Check({ status: "answered", answers, playback }));
   assert.deepEqual(dialogueAnswerProblems(payload, { status: "answered", answers, playback } as never), []);
   assert.deepEqual(dialogueAnswerProblems(payload, { status: "answered", answers: [{ dontKnow: true }, { dontKnow: true }, { text: "x" }], playback } as never), ["Question 1: choose one of the options."]);
   const graded = gradeDialogue(payload, { status: "answered", answers, playback } as never) as { questions: unknown[] };
   assert.deepEqual(graded.questions, [{ index: 1, format: "choice", correct: true }, { index: 2, format: "recall", dontKnow: true }, { index: 3, format: "recall" }]);
-  const state = dialogueAnswerState(payload.questions, [{ choice: "agua" }, { dontKnow: true }, { text: "sick" }], listened());
+  const state = dialogueAnswerState(payload.questions, [{ choice: "agua", confidence: 50 as const }, { dontKnow: true }, { text: "sick" }], listened());
   assert.equal(state.status, "ready");
   assert.deepEqual((state as unknown as { value: { answers: unknown } }).value.answers, answers);
-  assert.deepEqual(readDrafts(state, 3), [{ choice: "agua" }, { dontKnow: true }, { text: "sick" }]);
+  assert.deepEqual(readDrafts(state, 3), [{ choice: "agua", confidence: 50 as const }, { dontKnow: true }, { text: "sick" }]);
 });
 
 test("the tool descriptions and instructions say what the learner can press and what the tutor receives", () => {
@@ -65,7 +65,7 @@ test("the extractor reads I don't know on a listening or dialogue answer as the 
     { format: "choice", prompt: "?", options: [{ label: "Water", value: "agua" }, { label: "Juice" }], correctAnswer: "agua" }, { format: "recall", prompt: "?", correctAnswer: "No." }] };
   const r = renderAll([
     pose("c1", "listening", recall), reply("c1", "listening", { status: "answered", dontKnow: true, playbackRates: [1] }),
-    pose("c2", "listening-dialogue", dialogue), reply("c2", "listening-dialogue", { status: "answered", answers: [{ choice: "agua" }, { dontKnow: true }], playback: { playbackRates: [1], lineReplays: [] } }),
+    pose("c2", "listening-dialogue", dialogue), reply("c2", "listening-dialogue", { status: "answered", answers: [{ choice: "agua", confidence: 50 }, { dontKnow: true }], playback: { playbackRates: [1], lineReplays: [] } }),
   ] as unknown as LhMessage[]);
   const byId = new Map(r.map(m => [m.id, m]));
   assert.deepEqual(byId.get("a-c1")!.declared, [{ callId: "c1", entries: [{ id: 7 }] }]);

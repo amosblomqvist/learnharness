@@ -1,15 +1,20 @@
-import type { PluginCleanup, PluginFrontendContext, PluginQuestionAnsweredContext, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome, PluginQuestionMountContext } from "learnharness-plugin-api";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { mountGatedAudio } from "./practice-audio.ts";
 import { element } from "./dom.ts";
 import { DONT_KNOW_LABEL } from "./dont-know.ts";
 import { listeningOptionSeed, shuffleOptions } from "./editor.ts";
-import { CONFIDENCE_ID, optionKey, readGrading, type ListeningAnswer, type ListeningOption, type ListeningPayload } from "./contract.ts";
+import { optionKey, readGrading, type ListeningAnswer, type ListeningOption, type ListeningPayload } from "./contract.ts";
 import type { PlaybackStore } from "./playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import { answerText, inLanguage, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 
-export type Ui = Pick<PluginFrontendContext["ui"], "mountMarkdown" | "mountBadge">;
+export type Ui = Pick<PluginFrontendContext["ui"], "mountMarkdown" | "mountBadge" | "mountConfidenceReadout">;
+/** What the host hands `mountAnswered`. */
+export type AnsweredContext<Q, A> = PluginQuestionMountContext<Q> & {
+  readonly answer: A; readonly grading?: PluginQuestionGradingOutcome;
+  readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement;
+};
 type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
 
 /** Run each cleanup even if an earlier one throws. */
@@ -102,12 +107,12 @@ export function mountWhy(container: HTMLElement, ui: Ui, explanation: string, si
   return () => { toggle.removeEventListener("click", onClick); try { body?.(); } finally { root.remove(); } };
 }
 
-/** The app's answered Confidence record for `id`, placed in `container` (nothing when none was saved). */
-export function mountConfidenceRecord(container: HTMLElement, props: Pick<PluginQuestionAnsweredContext, "mountConfidence">, id: string): () => void {
+/** The app's answered Confidence record under a picked answer. */
+export function mountConfidenceRecord(container: HTMLElement, ui: Ui, value: PluginConfidenceValue, label: string, signal: AbortSignal): () => void {
   const slot = element(container.ownerDocument, "div", "lh-listening-confidence");
   container.append(slot);
-  const cleanup: PluginCleanup = props.mountConfidence(slot, id);
-  return () => { try { void cleanup(); } finally { slot.remove(); } };
+  const handle = ui.mountConfidenceReadout(slot, { label, value }, { signal });
+  return () => { try { handle.dispose(); } finally { slot.remove(); } };
 }
 
 /** Answered multiple choice: every option with ✓ for the correct one and ✗ for a wrong pick, in the order the learner
@@ -139,7 +144,7 @@ export function answeredOptions(document: Document, options: readonly ListeningO
 }
 
 /** Answered card: verdict, options or answers, then the transcript with replay. */
-export function mountAnswered(container: HTMLElement, props: PluginQuestionAnsweredContext<ListeningPayload, ListeningAnswer>, deps: CardDeps): () => void {
+export function mountAnswered(container: HTMLElement, props: AnsweredContext<ListeningPayload, ListeningAnswer>, deps: CardDeps): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
@@ -163,7 +168,7 @@ export function mountAnswered(container: HTMLElement, props: PluginQuestionAnswe
       body.append(audioUnavailableNote(document));
     } else if (payload.format === "choice" && "choice" in answer) {
       body.append(answeredOptions(document, payload.options ?? [], payload.correctAnswer, answer.choice, listeningOptionSeed(props.questionId), payload.audio.language, true));
-      cleanups.push(mountConfidenceRecord(body, props, CONFIDENCE_ID));
+      cleanups.push(mountConfidenceRecord(body, deps.ui, answer.confidence, "Confidence", signal));
       if (payload.explanation?.trim()) cleanups.push(mountWhy(footer, deps.ui, payload.explanation, signal));
     } else if ("text" in answer || "dontKnow" in answer) {
       body.append("dontKnow" in answer ? element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL) : answerText(element(document, "p", "lh-listening-recall-answer lh-prose", `“${answer.text}”`), answer.text, payload.audio.language));

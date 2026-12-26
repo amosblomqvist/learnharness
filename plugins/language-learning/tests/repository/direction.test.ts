@@ -25,6 +25,7 @@ const HINGE: HingePayload = {
   text: [tokens("عندي كتاب جديد ."), tokens("هو كبير .")],
   questions: [{ sentence: 1, question: "What is new?", options: [{ label: "A book" }, { label: "A pen" }], correctAnswer: "A book" }],
 } as never;
+const pickers = { mountConfidencePicker: () => ({ update() {}, focus() {}, dispose() {} }) };
 const base = { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal };
 const unmarked = (node: Element | null) => [node?.getAttribute("lang") ?? null, node?.getAttribute("dir") ?? null];
 
@@ -55,7 +56,7 @@ it("the hinge card: the text runs in the text's direction with its language, the
 
   const done = newDocument().createElement("div");
   mountHingeSubmitted(done, { ...base, input: { statement: "?", mode: "recall", modelSolution: "x", payload: HINGE }, submission: { status: "answered", question: 1, choice: "A book", tapped: [] },
-    processing: { result: { question: 1, word: "كتاب", correct: true, lookedUp: false } } } as never, { ui: { mountBadge: () => ({ update() {}, dispose() {} }) } as never, call });
+    processing: { result: { question: 1, word: "كتاب", correct: true, lookedUp: false } } } as never, { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call });
   await flush();
   const shown = done.querySelector(".lh-hinge__shown")!;
   assert.deepEqual([shown.getAttribute("lang"), shown.getAttribute("dir")], ["ar", "rtl"]);
@@ -108,7 +109,7 @@ it("the story card learns the chat's language from the backend: the lines and an
   const done = newDocument().createElement("div");
   const reply = { answers: [{ submission: { status: "answered", text: "عندي كتاب.", startShown: false }, state: "checked", dismissed: false, words: [{ form: "كتاب", pronunciation: "kitāb", meaning: "book", result: "right", owes: false }] }] };
   mountStorySubmitted(done, { ...base, input: { statement: "?", mode: "recall", modelSolution: "x", payload: arabic }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never,
-    { ui: { mountBadge: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
+    { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
   await flush();
   await flush();
   const wordLine = done.querySelector(".lh-story-result__word")!;
@@ -122,7 +123,7 @@ it("the dictogloss card: the passage, the rebuild and the word rows carry the pa
   document.body.append(container);
   const passage = "عندي كتاب جديد.";
   const deps: DictoglossDeps = {
-    ui: { mountBadge: () => ({ update() {}, dispose() {} }) } as never, load: async () => { throw new Error("no audio"); }, store: createPlaybackStore(),
+    ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, load: async () => { throw new Error("no audio"); }, store: createPlaybackStore(),
     call: async () => ({ answers: [{ submission: { status: "answered", rebuild: passage, listens: 2 }, state: "checked", words: [{ form: "كتاب", result: "right", owes: false }], passageSpans: [[{ start: 5, end: 9 }]], rebuildSpans: [[{ start: 5, end: 9 }]] }] }),
     onNotification: () => () => {}, onAppEvent: () => () => {}, onResync: () => () => {},
   };
@@ -150,7 +151,7 @@ it("the correction scene: the lines and the tutor's turn carry the scene's langu
   document.body.append(root);
   const payload = { moment: "unnatural", target: [{ form: "كتاب" }], language: "ar", setting: "A shop.", learnerLine: { kind: "wrote", text: "أريد كتاب.", awkwardPart: "كتاب" }, learnerLineAt: 1,
     speakers: [{ role: "البائع" }], lines: [{ speaker: "البائع", text: "ماذا تريد؟" }, { speaker: "البائع", text: "تفضل الكتاب.", naturalPart: "الكتاب" }], turn: "قل ذلك مرة أخرى." };
-  mountSceneEditor(root, { ...base, input: { question: "?", payload }, active: true, answer: { status: "empty" }, onChange() {}, mountConfidence() { throw new Error("none"); } } as never);
+  mountSceneEditor(root, { ...base, input: { question: "?", payload }, active: true, answer: { status: "empty" }, onChange() {} } as never);
   const turn = root.querySelector(".lh-scene-turn__text")!;
   assert.deepEqual([turn.getAttribute("lang"), turn.getAttribute("dir")], ["ar", "auto"]);
   assert.deepEqual(unmarked(root.querySelector("textarea")), [null, "auto"]);
@@ -158,9 +159,9 @@ it("the correction scene: the lines and the tutor's turn carry the scene's langu
 });
 
 // The answer lines after their English labels on the typed, scene, listening and dialogue cards.
-const markdownUi = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }) } as never;
+const markdownUi = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const noAudio = async () => { throw new Error("no audio in tests"); };
-const answeredBase = (payload: unknown) => ({ input: { question: "?", payload }, chatId: "c1", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal, mountConfidence: () => () => {} });
+const answeredBase = (payload: unknown) => ({ input: { question: "?", payload }, chatId: "c1", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal });
 const committed = (root: Element) => [...root.querySelectorAll(".lh-listening-committed")].map(row => {
   const label = row.querySelector(".lh-listening-committed__label")!, text = row.querySelector(".lh-listening-committed__text")!;
   return [label.textContent, ...unmarked(label), text.textContent, ...unmarked(text)];
@@ -250,14 +251,14 @@ it("a lit hinge word's screen-reader name \"…, answered\" in a right-to-left t
 });
 
 it("the listening and dialogue options rows run right to left when their options are in a right-to-left script, on the editor and the answered card, and the dialogue transcript lines with their role labels follow the dialogue's direction; English options and a left-to-right dialogue are as before", () => {
-  const editorProps = (payload: unknown) => ({ ...answeredBase(payload), active: true, answer: { status: "empty" }, onChange() {}, mountConfidence: () => ({ setDisabled() {}, dispose() {} }) }) as never;
+  const editorProps = (payload: unknown) => ({ ...answeredBase(payload), active: true, answer: { status: "empty" }, onChange() {} }) as never;
   const arChoice = { target: [], audio: { text: "أريد قهوة بدون سكر.", language: "ar" }, format: "choice", options: [{ label: "ماء بارد" }, { label: "قهوة بدون سكر" }], correctAnswer: "قهوة بدون سكر" };
   const enChoice = { ...arChoice, options: [{ label: "Cold water" }, { label: "Coffee" }], correctAnswer: "Coffee" };
   const listen = newDocument().createElement("div");
-  mountAnswerEditor(listen, editorProps(arChoice), createPlaybackStore());
+  mountAnswerEditor(listen, editorProps(arChoice), createPlaybackStore(), pickers);
   assert.equal(listen.querySelector(".lh-listening-options")!.getAttribute("dir"), "rtl", "the listening editor");
   const listenEn = newDocument().createElement("div");
-  mountAnswerEditor(listenEn, editorProps(enChoice), createPlaybackStore());
+  mountAnswerEditor(listenEn, editorProps(enChoice), createPlaybackStore(), pickers);
   assert.equal(listenEn.querySelector(".lh-listening-options")!.getAttribute("dir"), null, "English options: unchanged");
   const answered = newDocument().createElement("div");
   mountAnswered(answered, { ...answeredBase(arChoice), answer: { status: "answered", choice: "قهوة بدون سكر", playbackRates: [1] } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
@@ -269,17 +270,17 @@ it("the listening and dialogue options rows run right to left when their options
     questions: [{ format: "choice", prompt: "What?", options: [{ label: "الحساب" }, { label: "القائمة" }], correctAnswer: "الحساب" }] };
   const display = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} } as never;
   const dialogueEditor = newDocument().createElement("div");
-  mountDialogueEditor(dialogueEditor, editorProps(dialogue), createPlaybackStore(), display);
+  mountDialogueEditor(dialogueEditor, editorProps(dialogue), createPlaybackStore(), display, pickers);
   assert.equal(dialogueEditor.querySelector(".lh-listening-options")!.getAttribute("dir"), "rtl", "the dialogue editor");
   const dialogueAnswered = newDocument().createElement("div");
-  mountDialogueAnswered(dialogueAnswered, { ...answeredBase(dialogue), answer: { status: "answered", answers: [{ choice: "الحساب" }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
+  mountDialogueAnswered(dialogueAnswered, { ...answeredBase(dialogue), answer: { status: "answered", answers: [{ choice: "الحساب", confidence: 50 }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
   assert.equal(dialogueAnswered.querySelector(".lh-listening-options")!.getAttribute("dir"), "rtl", "the answered dialogue card");
   assert.deepEqual([...dialogueAnswered.querySelectorAll(".lh-listening-dialogue-line")].map(row => row.getAttribute("dir")), ["rtl", "rtl"], "every line, also one that starts with a Latin name");
   assert.deepEqual(unmarked(dialogueAnswered.querySelector(".lh-listening-dialogue-line__role")), ["ar", null], "the role takes the line's direction (and the language of its Arabic text)");
   const ltr = newDocument().createElement("div");
   const spanish = { ...dialogue, language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }], lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Hola" }],
     questions: [{ format: "choice", prompt: "?", options: [{ label: "x" }, { label: "y" }], correctAnswer: "x" }] };
-  mountDialogueAnswered(ltr, { ...answeredBase(spanish), answer: { status: "answered", answers: [{ choice: "x" }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
+  mountDialogueAnswered(ltr, { ...answeredBase(spanish), answer: { status: "answered", answers: [{ choice: "x", confidence: 50 }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
   assert.deepEqual([...ltr.querySelectorAll(".lh-listening-dialogue-line")].map(row => row.getAttribute("dir")), [null, null], "a left-to-right dialogue: unchanged");
   assert.equal(ltr.querySelector(".lh-listening-options")!.getAttribute("dir"), null);
 });
@@ -287,7 +288,7 @@ it("the listening and dialogue options rows run right to left when their options
 // The drill, listening, dialogue and summary cards with an Arabic payload.
 it("the drill card: the option labels, the answer box and the submitted answer take their own direction and no language", () => {
   const document = newDocument();
-  const deps = { ui: { mountBadge: () => ({ update() {}, dispose() {} }) }, load: noAudio, loadDialogue: noAudio, store: createPlaybackStore() } as never;
+  const deps = { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) }, load: noAudio, loadDialogue: noAudio, store: createPlaybackStore() } as never;
   const mount = (payload: DrillPayload) => {
     const container = document.createElement("div");
     mountDrillEditor(container, { ...base, problemId: `p-${payload.form}`, active: true, submission: { status: "empty" }, input: { statement: "?", mode: "recall", modelSolution: "كتاب", payload }, onChange() {} } as never, deps);
@@ -338,14 +339,14 @@ it("the lesson summary card: each new word and each pattern's example carry the 
 // The typed boxes of the listening and dialogue cards take their own direction, and
 // an answer line, an option label or a role label written in the language's own script carries that language.
 it("Arabic listening and dialogue typed boxes have dir auto; Arabic answer lines, option labels and role labels carry lang ar, while English ones carry no language", () => {
-  const editorProps = (payload: unknown) => ({ ...answeredBase(payload), active: true, answer: { status: "empty" }, onChange() {}, mountConfidence: () => ({ setDisabled() {}, dispose() {} }) }) as never;
+  const editorProps = (payload: unknown) => ({ ...answeredBase(payload), active: true, answer: { status: "empty" }, onChange() {} }) as never;
   const recall = { target: [], audio: { text: "أريد قهوة.", language: "ar" }, format: "recall", correctAnswer: "قهوة" };
   const listen = newDocument().createElement("div");
-  mountAnswerEditor(listen, editorProps(recall), createPlaybackStore());
+  mountAnswerEditor(listen, editorProps(recall), createPlaybackStore(), pickers);
   assert.deepEqual(unmarked(listen.querySelector("textarea")), [null, "auto"], "the listening box");
   const choice = { ...recall, format: "choice", options: [{ label: "قهوة" }, { label: "Tea" }], correctAnswer: "قهوة" };
   const listenChoice = newDocument().createElement("div");
-  mountAnswerEditor(listenChoice, editorProps(choice), createPlaybackStore());
+  mountAnswerEditor(listenChoice, editorProps(choice), createPlaybackStore(), pickers);
   assert.deepEqual([...listenChoice.querySelectorAll(".lh-listening-option span")].map(node => [node.textContent, ...unmarked(node)]).sort(),
     [["Tea", null, "auto"], ["قهوة", "ar", "auto"]], "the listening editor's options");
   const answered = newDocument().createElement("div");
@@ -362,11 +363,11 @@ it("Arabic listening and dialogue typed boxes have dir auto; Arabic answer lines
     questions: [{ format: "recall", prompt: "What did he order?", correctAnswer: "قهوة" }, { format: "choice", prompt: "Who?", options: [{ label: "الزبون" }, { label: "The waiter" }], correctAnswer: "الزبون" }] };
   const display = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} } as never;
   const dialogueEditor = newDocument().createElement("div");
-  mountDialogueEditor(dialogueEditor, editorProps(dialogue), createPlaybackStore(), display);
+  mountDialogueEditor(dialogueEditor, editorProps(dialogue), createPlaybackStore(), display, pickers);
   assert.deepEqual(unmarked(dialogueEditor.querySelector("textarea")), [null, "auto"], "the dialogue box");
   assert.deepEqual([...dialogueEditor.querySelectorAll(".lh-listening-option span")].map(node => [node.textContent, ...unmarked(node)]).sort(), [["The waiter", null, "auto"], ["الزبون", "ar", "auto"]]);
   const done = newDocument().createElement("div");
-  mountDialogueAnswered(done, { ...answeredBase(dialogue), answer: { status: "answered", answers: [{ text: "قهوة" }, { choice: "الزبون" }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
+  mountDialogueAnswered(done, { ...answeredBase(dialogue), answer: { status: "answered", answers: [{ text: "قهوة" }, { choice: "الزبون", confidence: 50 }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui: markdownUi, load: noAudio, store: createPlaybackStore() });
   assert.deepEqual(unmarked(done.querySelector(".lh-listening-recall-answer")), ["ar", "auto"]);
   assert.deepEqual([...done.querySelectorAll(".lh-listening-option__label")].map(node => [node.textContent, ...unmarked(node)]).sort(), [["The waiter", null, "auto"], ["الزبون", "ar", "auto"]]);
   assert.deepEqual([...done.querySelectorAll(".lh-listening-dialogue-line__role")].map(node => [node.textContent, node.getAttribute("lang")]), [["الزبون: ", "ar"], ["Waiter: ", null]], "role labels");

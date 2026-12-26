@@ -1,6 +1,6 @@
-import type { PluginQuestionAnsweredContext, PluginQuestionMountContext } from "learnharness-plugin-api";
+import type { PluginQuestionMountContext } from "learnharness-plugin-api";
 import type { PlayerEnvironment } from "./audio-control.ts";
-import { AUDIO_TAG, dialogueConfidenceId, readDialogueGrading, roleKey, speakerRole, voicedLines, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
+import { AUDIO_TAG, readDialogueGrading, roleKey, speakerRole, voicedLines, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import type { DisplaySettings } from "./dialogue-editor.ts";
 import { element } from "./dom.ts";
 import { DONT_KNOW_LABEL } from "./dont-know.ts";
@@ -8,7 +8,7 @@ import { DIALOGUE_CLIPS, lineStarted, type PlaybackRecord, type PlaybackStore } 
 import { mountGatedAudio } from "./practice-audio.ts";
 import type { LineRange, LoadedAudio, LoadOptions } from "./player.ts";
 import type { LineTimings } from "./engine/provider.ts";
-import { answeredOptions, audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountWhy, type Ui } from "./views.ts";
+import { answeredOptions, audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountWhy, type AnsweredContext, type Ui } from "./views.ts";
 import { dialogueOptionSeed } from "./editor.ts";
 import { answerText, inLanguage, inOwnScript, textDirection } from "../repository/page/words-nodes.ts";
 
@@ -157,7 +157,7 @@ function transcriptLine(document: Document, role: string, text: string, language
 }
 
 /** Answered dialogue: a result per question, then the transcript with whole and line replay. */
-export function mountDialogueAnswered(container: HTMLElement, props: PluginQuestionAnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
+export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
@@ -193,7 +193,7 @@ export function mountDialogueAnswered(container: HTMLElement, props: PluginQuest
         const given = answer.answers[index];
         if (question.format === "choice") {
           item.append(answeredOptions(document, question.options, question.correctAnswer, given && "choice" in given ? given.choice : undefined, dialogueOptionSeed(props.questionId, index), payload.language));
-          cleanups.push(mountConfidenceRecord(item, props, dialogueConfidenceId(index)));
+          if (given && "choice" in given) cleanups.push(mountConfidenceRecord(item, deps.ui, given.confidence, `Confidence for question ${index + 1}`, signal));
           if (question.explanation?.trim()) cleanups.push(mountWhy(item, deps.ui, question.explanation, signal));
         } else {
           if (given && "text" in given) item.append(answerText(element(document, "p", "lh-listening-recall-answer lh-prose", `“${given.text}”`), given.text, payload.language));

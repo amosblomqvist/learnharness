@@ -29,17 +29,20 @@ test("question schema: required target/audio/format/correctAnswer, choice option
 
 test("answer schema: answered choice or text with started speeds, or audio unavailable", () => {
   for (const value of [
-    { status: "answered", choice: "coffee", playbackRates: [1] },
+    { status: "answered", choice: "coffee", confidence: 50, playbackRates: [1] },
     { status: "answered", text: "a coffee", playbackRates: [0.75, 1] },
     { status: "audio_unavailable" },
   ]) assert.equal(answer.Check(value), true, JSON.stringify(value));
   for (const value of [
-    { status: "answered", choice: "coffee", playbackRates: [] },
-    { status: "answered", choice: "coffee", playbackRates: [1, 1] },
-    { status: "answered", choice: "coffee", playbackRates: [1.5] },
+    { status: "answered", choice: "coffee", confidence: 50, playbackRates: [] },
+    { status: "answered", choice: "coffee", confidence: 50, playbackRates: [1, 1] },
+    { status: "answered", choice: "coffee", confidence: 50, playbackRates: [1.5] },
     { status: "answered", text: " ", playbackRates: [1] },
-    { status: "answered", choice: "a", text: "b", playbackRates: [1] },
+    { status: "answered", choice: "a", confidence: 50, text: "b", playbackRates: [1] },
     { status: "audio_unavailable", playbackRates: [1] },
+    { status: "answered", choice: "coffee", playbackRates: [1] },
+    { status: "answered", choice: "coffee", confidence: 60, playbackRates: [1] },
+    { status: "answered", text: "a coffee", confidence: 50, playbackRates: [1] },
     { status: "skipped" },
   ]) assert.equal(answer.Check(value), false, JSON.stringify(value));
 });
@@ -68,13 +71,13 @@ test("submit is gated on one full playback; drafts are kept while unready", () =
   const store = createPlaybackStore();
   const id = "q";
   assert.deepEqual(answerState("choice", {}, store.get(id)), { status: "empty" });
-  assert.deepEqual(answerState("choice", { choice: "coffee" }, store.get(id)), { status: "unready", value: { status: "answered", choice: "coffee", playbackRates: [] } });
+  assert.deepEqual(answerState("choice", { choice: "coffee" }, store.get(id)), { status: "unready", value: { status: "answered", choice: "coffee", confidence: 50, playbackRates: [] } });
   store.update(id, record => startedAt(record, 0.75));
   store.update(id, record => startedAt(record, 0.75));
   store.update(id, record => startedAt(record, 1));
   assert.deepEqual(answerState("choice", { choice: "coffee" }, store.get(id)).status, "unready", "starting is not finishing");
   store.update(id, finished);
-  assert.deepEqual(answerState("choice", { choice: "coffee" }, store.get(id)), { status: "ready", value: { status: "answered", choice: "coffee", playbackRates: [0.75, 1] } });
+  assert.deepEqual(answerState("choice", { choice: "coffee" }, store.get(id)), { status: "ready", value: { status: "answered", choice: "coffee", confidence: 50, playbackRates: [0.75, 1] } });
   assert.deepEqual(answerState("recall", { text: "" }, store.get(id)), { status: "empty" });
   assert.equal(answerState("recall", { text: "  " }, store.get(id)).status, "unready", "whitespace is a draft, not an answer");
   assert.deepEqual(answerState("recall", { text: " a coffee " }, store.get(id)), { status: "ready", value: { status: "answered", text: " a coffee ", playbackRates: [0.75, 1] } }, "never trimmed");
@@ -101,8 +104,8 @@ test("the host's echo of audio unavailable keeps the draft for a later full play
   const echo = { status: "ready", value: { status: "audio_unavailable" } } as const;
   assert.deepEqual(adoptDraft({ choice: "coffee" }, echo), { choice: "coffee" });
   assert.deepEqual(adoptDraft({ text: "a coffee" }, echo), { text: "a coffee" });
-  assert.deepEqual(adoptDraft({ choice: "coffee" }, { status: "unready", value: { status: "answered", choice: "tea", playbackRates: [] } }), { choice: "tea" }, "a real host answer still wins");
+  assert.deepEqual(adoptDraft({ choice: "coffee" }, { status: "unready", value: { status: "answered", choice: "tea", confidence: 90, playbackRates: [] } }), { choice: "tea", confidence: 90 }, "a real host answer still wins");
   assert.deepEqual(adoptDraft({ choice: "coffee" }, { status: "empty" }), { choice: "coffee" }, "an empty echo never clears the draft");
   const record = finished(startedAt({ completed: false, listenedOnce: false, rates: [], failures: 2, audioUnavailable: true, lineReplays: [] }, 1));
-  assert.deepEqual(answerState("choice", adoptDraft({ choice: "coffee" }, echo), record), { status: "ready", value: { status: "answered", choice: "coffee", playbackRates: [1] } });
+  assert.deepEqual(answerState("choice", adoptDraft({ choice: "coffee" }, echo), record), { status: "ready", value: { status: "answered", choice: "coffee", confidence: 50, playbackRates: [1] } });
 });

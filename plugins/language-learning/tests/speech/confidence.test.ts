@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { test } from "node:test";
-import type { PluginQuestionAnsweredContext, PluginQuestionEditorProps } from "learnharness-plugin-api";
-import { CONFIDENCE_ID, type ListeningAnswer, type ListeningPayload } from "../../src/speech/contract.ts";
-import { dialogueConfidenceId, type DialogueAnswer, type DialoguePayload } from "../../src/speech/dialogue-contract.ts";
+import { Compile } from "typebox/compile";
+import type { PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorProps } from "learnharness-plugin-api";
+import { answerSchema, type ListeningAnswer, type ListeningPayload } from "../../src/speech/contract.ts";
+import { dialogueAnswerSchema, type DialogueAnswer, type DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountAnswerEditor } from "../../src/speech/editor.ts";
 import { mountDialogueEditor, type DisplaySettings } from "../../src/speech/dialogue-editor.ts";
-import { mountAnswered } from "../../src/speech/views.ts";
+import { mountAnswered, type AnsweredContext } from "../../src/speech/views.ts";
 import { mountDialogueAnswered } from "../../src/speech/dialogue-views.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 
@@ -24,68 +25,102 @@ const dialogue: DialoguePayload = { target: [], language: "es", speakers: [{ rol
   ] } as DialoguePayload;
 const display: DisplaySettings = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} };
 
-type Slider = { id: string; container: HTMLElement; disabled: boolean; disposed: boolean };
-function editorProps<Q>(payload: Q, sliders: Slider[]): PluginQuestionEditorProps<Q> {
+type Slider = { container: HTMLElement; props: PluginConfidencePickerProps; disposed: boolean };
+const pickers = (sliders: Slider[]) => ({
+  mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps) {
+    const slider: Slider = { container, props, disposed: false };
+    sliders.push(slider);
+    return { update(next: Partial<PluginConfidencePickerProps>) { slider.props = { ...slider.props, ...next }; }, focus() {}, dispose() { slider.disposed = true; } };
+  },
+});
+function editorProps<Q>(payload: Q, states: PluginQuestionAnswerState[] = []): PluginQuestionEditorProps<Q> {
   return { input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal,
-    active: true, answer: { status: "empty" }, onChange() {},
-    mountConfidence(container, id) {
-      const slider: Slider = { id, container, disabled: false, disposed: false };
-      sliders.push(slider);
-      return { setDisabled(disabled) { slider.disabled = disabled; }, dispose() { slider.disposed = true; } };
-    } } as PluginQuestionEditorProps<Q>;
+    active: true, answer: { status: "empty" }, onChange: state => { states.push(state); } };
+}
+const radio = (root: HTMLElement, value: string) => [...root.querySelectorAll("input")].find(input => input.value === value)!;
+function pick(input: HTMLInputElement) {
+  input.checked = true;
+  input.dispatchEvent(new document.defaultView!.Event("change"));
+}
+function listened(store: ReturnType<typeof createPlaybackStore>) {
+  store.update("q1", record => ({ ...record, completed: true, listenedOnce: true, rates: [1] }));
 }
 
-test("a choice listening question mounts one slider below its options; a recall question none; audio unavailable grays it out", () => {
+test("a choice listening question saves the slider's value with the picked option; a recall question has no slider", async () => {
   const store = createPlaybackStore();
-  const sliders: Slider[] = [];
+  const sliders: Slider[] = [], states: PluginQuestionAnswerState[] = [];
   const container = document.createElement("div");
-  const handle = mountAnswerEditor(container, editorProps(choice, sliders), store);
-  assert.deepEqual(sliders.map(slider => slider.id), [CONFIDENCE_ID]);
+  const handle = mountAnswerEditor(container, editorProps(choice, states), store, pickers(sliders));
+  assert.equal(sliders.length, 1);
   assert.equal(sliders[0]!.container.previousElementSibling?.getAttribute("role"), "radiogroup", "right under the options, as on a quiz");
-  assert.equal(sliders[0]!.disabled, false);
+  assert.equal(sliders[0]!.props.value, 50);
+  listened(store);
+  await sliders[0]!.props.onChange(90);
+  assert.equal(states.at(-1)!.status, "unready", "nothing picked yet");
+  pick(radio(container, "Sí"));
+  const ready = states.at(-1)!;
+  assert.deepEqual(ready, { status: "ready", value: { status: "answered", choice: "Sí", confidence: 90, playbackRates: [1] } });
+  assert.ok(Compile(answerSchema).Check((ready as { value: unknown }).value));
+  await sliders[0]!.props.onChange(0);
+  assert.deepEqual((states.at(-1) as unknown as { value: { confidence: number } }).value.confidence, 0);
   store.update("q1", record => ({ ...record, audioUnavailable: true }));
-  assert.equal(sliders[0]!.disabled, true, "nothing can be picked, so no confidence is sent");
+  assert.equal(sliders[0]!.props.disabled, true);
+  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "audio_unavailable" } }, "no confidence without audio");
   handle.dispose();
   assert.equal(sliders[0]!.disposed, true);
 
   const typed: Slider[] = [];
-  mountAnswerEditor(document.createElement("div"), editorProps(recall, typed), createPlaybackStore()).dispose();
+  mountAnswerEditor(document.createElement("div"), editorProps(recall), createPlaybackStore(), pickers(typed)).dispose();
   assert.deepEqual(typed, [], "typed answers have no confidence");
 });
 
-test("a dialogue mounts one slider per choice question, numbered like its grading; typed questions get none", () => {
+test("a dialogue saves one confidence on each picked answer; typed answers get none", async () => {
   const store = createPlaybackStore();
-  const sliders: Slider[] = [];
-  const handle = mountDialogueEditor(document.createElement("div"), editorProps(dialogue, sliders), store, display);
-  assert.deepEqual(sliders.map(slider => slider.id), ["1", "3"]);
-  assert.deepEqual([0, 2].map(dialogueConfidenceId), ["1", "3"]);
+  const sliders: Slider[] = [], states: PluginQuestionAnswerState[] = [];
+  const container = document.createElement("div");
+  const handle = mountDialogueEditor(container, editorProps(dialogue, states), store, display, pickers(sliders));
+  assert.deepEqual(sliders.map(slider => slider.props.label), ["Confidence for question 1", "Confidence for question 3"]);
   for (const slider of sliders) assert.ok(slider.container.closest(".lh-listening-dialogue-question"), "inside its own question");
+  listened(store);
+  pick(radio(container, "x"));
+  await sliders[1]!.props.onChange(30);
+  pick(radio(container, "q"));
+  const textarea = container.querySelector("textarea")!;
+  textarea.value = "z";
+  textarea.dispatchEvent(new document.defaultView!.Event("input"));
+  const ready = states.at(-1) as { status: string; value: { answers: unknown[] } };
+  assert.equal(ready.status, "ready");
+  assert.deepEqual(ready.value.answers, [{ choice: "x", confidence: 50 }, { text: "z" }, { choice: "q", confidence: 30 }]);
+  assert.ok(Compile(dialogueAnswerSchema).Check(ready.value));
   store.update("q1", record => ({ ...record, audioUnavailable: true }));
-  assert.ok(sliders.every(slider => slider.disabled));
+  assert.ok(sliders.every(slider => slider.props.disabled));
   handle.dispose();
   assert.ok(sliders.every(slider => slider.disposed));
 });
 
-function answeredProps<Q, A>(payload: Q, answer: A, mounted: string[]): PluginQuestionAnsweredContext<Q, A> {
-  return { input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal, answer,
-    mountConfidence(container: HTMLElement, id: string) { mounted.push(id); container.textContent = `confidence ${id}`; return () => {}; } } as PluginQuestionAnsweredContext<Q, A>;
-}
-const ui = { mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }) } as never;
+const answeredProps = <Q, A>(payload: Q, answer: A): AnsweredContext<Q, A> =>
+  ({ input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal, answer });
+const readouts = (values: number[]) => ({
+  mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }),
+  mountConfidenceReadout(container: HTMLElement, props: { value: number }) {
+    values.push(props.value);
+    container.textContent = `confidence ${props.value}`;
+    return { update() {}, dispose() {} };
+  },
+}) as never;
 const load = async () => { throw new Error("no audio in tests"); };
 
-test("answered views place the app's confidence record under each picked answer only", () => {
-  const listened: string[] = [];
+test("answered views show the saved confidence under each picked answer only", () => {
+  const listening: number[] = [];
   const container = document.createElement("div");
-  mountAnswered(container, answeredProps<ListeningPayload, ListeningAnswer>(choice, { status: "answered", choice: "Sí", playbackRates: [1] }, listened), { ui, load, store: createPlaybackStore() });
-  assert.deepEqual(listened, [CONFIDENCE_ID]);
-  assert.match(container.innerHTML, /lh-listening-options--answered[\s\S]*confidence answer/);
-  const typed: string[] = [];
-  mountAnswered(document.createElement("div"), answeredProps<ListeningPayload, ListeningAnswer>(recall, { status: "answered", text: "sí", playbackRates: [1] }, typed), { ui, load, store: createPlaybackStore() });
-  assert.deepEqual(typed, []);
-  const unavailable: string[] = [];
-  mountAnswered(document.createElement("div"), answeredProps<ListeningPayload, ListeningAnswer>(choice, { status: "audio_unavailable" }, unavailable), { ui, load, store: createPlaybackStore() });
-  assert.deepEqual(unavailable, []);
-  const dialogueIds: string[] = [];
-  mountDialogueAnswered(document.createElement("div"), answeredProps<DialoguePayload, DialogueAnswer>(dialogue, { status: "answered", answers: [{ choice: "x" }, { text: "z" }, { choice: "q" }], playback: { playbackRates: [1], lineReplays: [] } }, dialogueIds), { ui, load: load as never, store: createPlaybackStore() });
-  assert.deepEqual(dialogueIds, ["1", "3"]);
+  mountAnswered(container, answeredProps<ListeningPayload, ListeningAnswer>(choice, { status: "answered", choice: "Sí", confidence: 0, playbackRates: [1] }), { ui: readouts(listening), load, store: createPlaybackStore() });
+  assert.deepEqual(listening, [0]);
+  assert.match(container.innerHTML, /lh-listening-options--answered[\s\S]*confidence 0/);
+  const none: number[] = [];
+  mountAnswered(document.createElement("div"), answeredProps<ListeningPayload, ListeningAnswer>(recall, { status: "answered", text: "sí", playbackRates: [1] }), { ui: readouts(none), load, store: createPlaybackStore() });
+  mountAnswered(document.createElement("div"), answeredProps<ListeningPayload, ListeningAnswer>(choice, { status: "audio_unavailable" }), { ui: readouts(none), load, store: createPlaybackStore() });
+  assert.deepEqual(none, []);
+  const heard: number[] = [];
+  mountDialogueAnswered(document.createElement("div"), answeredProps<DialoguePayload, DialogueAnswer>(dialogue, { status: "answered", answers: [{ choice: "x", confidence: 70 }, { text: "z" }, { choice: "q", confidence: 30 }], playback: { playbackRates: [1], lineReplays: [] } }), { ui: readouts(heard), load: load as never, store: createPlaybackStore() });
+  assert.deepEqual(heard, [70, 30]);
 });
