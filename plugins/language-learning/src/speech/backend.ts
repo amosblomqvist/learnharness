@@ -451,7 +451,12 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
         return [...questionProblems(context.input.payload as ListeningPayload, settings.model), ...targetProblems(context.chatId, context.input.payload)];
       },
       validateAnswer: context => answerProblems(context.input.payload as ListeningPayload, context.answer as ListeningAnswer),
-      gradeAnswer: context => gradeListening(context.input.payload as ListeningPayload, context.answer as ListeningAnswer),
+      gradeAnswer: context => {
+        const answer = context.answer as ListeningAnswer;
+        // Another window may have saved a slow listen that this answer doesn't know of yet.
+        const slow = answer.status === "answered" && playback.heardSlow(context.chatId, context.questionId) && !answer.playbackRates.includes(0.75);
+        return gradeListening(context.input.payload as ListeningPayload, slow ? { ...answer, playbackRates: [...answer.playbackRates, 0.75] } : answer);
+      },
     }));
     // Dialogue questions follow the same rule, with their own readiness.
     const unregisterDialogues = checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL }).map(type => ctx.registerQuestionType({
@@ -463,7 +468,11 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
         return [...dialogueProblems(context.input.payload as DialoguePayload, { model, voices: settings.dialogue.voices }), ...targetProblems(context.chatId, context.input.payload)];
       },
       validateAnswer: context => dialogueAnswerProblems(context.input.payload as DialoguePayload, context.answer as DialogueAnswer),
-      gradeAnswer: context => gradeDialogue(context.input.payload as DialoguePayload, context.answer as DialogueAnswer),
+      gradeAnswer: context => {
+        const answer = context.answer as DialogueAnswer;
+        const slow = answer.status === "answered" && playback.heardSlow(context.chatId, context.questionId) && !answer.playback.playbackRates.includes(0.75);
+        return gradeDialogue(context.input.payload as DialoguePayload, slow ? { ...answer, playback: { ...answer.playback, playbackRates: [...answer.playback.playbackRates, 0.75] } } : answer);
+      },
     }));
     return () => { runAll([...unregisterQuestions, ...unregisterDialogues].reverse()); };
   };

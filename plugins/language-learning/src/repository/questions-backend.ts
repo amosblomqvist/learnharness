@@ -33,6 +33,8 @@ export interface QuestionsContext {
 export interface SpeechChecks {
   drillAudio?: { audioProblems(audio: DrillAudio, as?: { field: string; unavailable: string }): string[]; dialogueProblems(dialogue: DrillDialogue): string[]; ready(language: string): boolean };
   sceneAudio?: { problems(payload: ScenePayload): string[] };
+  /** Whether the saved playback of a problem holds a slow listen. Asked when a drill is submitted. */
+  heardSlow?(chatId: string, questionId: string): boolean;
 }
 
 /** A typed task's or a scene's target: declaredOnce, then its meanings and "new". */
@@ -176,7 +178,7 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       dialogue: dialogue => speech.drillAudio?.dialogueProblems(dialogue) ?? [HEAR_DRILL_UNAVAILABLE],
     }),
     submissionProblems: (payload, submission) => drillSubmissionProblems(payload, submission),
-    process: (payload, submission) => processDrill(payload, submission),
+    process: (payload, submission, { chatId, problemId }) => processDrill(payload, submission, speech.heardSlow?.(chatId, problemId) ?? false),
   });
   // Story relay, one turn per problem, checked against the word's next test and the chat's last story turn.
   practice.registerPracticeProblem<StoryPayload, StorySubmission>(storyDefinition, {

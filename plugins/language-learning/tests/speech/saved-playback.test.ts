@@ -149,3 +149,20 @@ test("a window that only listened never undoes the speed chosen in another", asy
   await settle();
   assert.equal(files.read({ questionId: "q1", chatId: "c1" })!.speed, 0.75, "pressing the speed already shown here counts too");
 });
+
+test("a slow listen saved for this chat's question is known when the answer is accepted", t => {
+  const { files } = filesIn(t);
+  files.save({ questionId: "q1", chatId: "c1", rates: [1], lineReplays: [{ line: 1, count: 1, rates: [0.75] }] });
+  files.save({ questionId: "q2", chatId: "c1", rates: [1], lineReplays: [] });
+  assert.deepEqual([files.heardSlow("c1", "q1"), files.heardSlow("c1", "q2"), files.heardSlow("c2", "q1"), files.heardSlow("c1", "none")], [true, false, false, false]);
+});
+
+test("removing a session's playback takes its crash leftovers and a damaged file that names it", t => {
+  const { directory, files } = filesIn(t);
+  files.save({ questionId: "kept", chatId: "keep", speed: 1, rates: [1], lineReplays: [] });
+  const folder = path.join(directory, "playback");
+  fs.writeFileSync(path.join(folder, ".q1.json-0000.tmp"), '{"chatId":"gone"');
+  fs.writeFileSync(path.join(folder, "q2.json"), '{"chatId":"gone", torn');
+  files.purge("gone");
+  assert.deepEqual(fs.readdirSync(folder), ["kept.json"]);
+});

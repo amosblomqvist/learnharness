@@ -35,8 +35,9 @@ export async function activate(ctx: PluginBackendContext, options: Omit<Listenin
   };
   // A correction scene's voices are checked by the speech part too; without it the scene is checked as text only.
   const sceneAudio = { problems: (payload: Parameters<SpeechConnection["sceneProblems"]>[0]) => speechConnection?.sceneProblems(payload) ?? [] };
+  const playback = createPlaybackFiles(ctx.dataDirectory);
   const repository = await activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio,
-    purged: createPlaybackFiles(ctx.dataDirectory).purge });
+    purged: playback.purge, heardSlow: playback.heardSlow });
   let speech: () => void;
   // Listening poses declare their items in payload.target, checked like the host question tools' target.
   const targetProblems = (chatId: string, target: unknown) => connection?.targetProblems(chatId, target) ?? [];

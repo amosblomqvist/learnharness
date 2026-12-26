@@ -1,9 +1,9 @@
 /** The repository's files under repository/: reading them, finishing an interrupted write, and appending one.
  * Every function runs inside a storage write scope.
  *
- * A write that touches several files is first put in pending.json whole, then appended file by file, its
- * finalized.jsonl row last. A write found in pending.json without that row is finished from pending.json, so no model
- * is asked again. */
+ * A write of more than one row is first put in pending.json whole, then appended file by file, its finalized.jsonl
+ * row last. A write found in pending.json without that row is finished from pending.json, so no model is asked again.
+ * Every file and the whole of that write are checked before anything is changed. */
 import { randomUUID } from "node:crypto";
 import type { PluginWriteScope } from "learnharness-plugin-api";
 import {
@@ -40,6 +40,8 @@ export interface Records extends LedgerRows {
 export const LIMITS = { rows: 100_000 - 10, bytes: 64 * 1024 * 1024 - 4096 };
 /** The host's limit for one row. */
 const MAX_ROW_BYTES = 1024 * 1024;
+/** The host's limit for one write of text or rows, a little under. */
+const MAX_WRITE_BYTES = 16 * 1024 * 1024 - 4096;
 /** A write that would not fit. Nothing was written. */
 export class RepositoryFull extends Error {
   constructor(file: string) { super(`The language records are full: ${file} reached its size limit, so nothing new is recorded. Lessons keep working.`); }
@@ -57,7 +59,9 @@ function parse(file: string, textValue: string): unknown {
 }
 
 function readLedger<K extends Ledger>(scope: PluginWriteScope, ledger: K, confirmDurable: boolean): LedgerRows[K] {
-  const rows: readonly unknown[] = scope.readJsonl(path(ledger), confirmDurable ? { confirmDurable: true } : undefined);
+  let rows: readonly unknown[];
+  try { rows = scope.readJsonl(path(ledger), confirmDurable ? { confirmDurable: true } : undefined); }
+  catch (error) { throw unreadable(path(ledger), `gave an error (${error instanceof Error ? error.message : String(error)})`); }
   rows.forEach((row, i) => { if (!CHECKS[ledger](row)) throw unreadable(path(ledger), `has a row this version does not understand (row ${i + 1})`); });
   return [...rows] as LedgerRows[K];
 }
@@ -90,25 +94,43 @@ function readPending(scope: PluginWriteScope): Pending | null {
 
 const clearPending = (scope: PluginWriteScope) => scope.replaceText(PENDING, "null\n");
 
-/** Append what an interrupted write still lacks: its rows are told apart by `op`. */
-function finish(scope: PluginWriteScope, pending: Pending): void {
+const APPENDED = ["words", "observations", "assessments", "pronunciations"] as const;
+
+/** The rows an interrupted write still lacks. Its rows are told apart by `op`: those already on disk must be the
+ * write's first ones exactly, and all of them when its finalized row is there. */
+function unfinished(rows: LedgerRows, pending: Pending): { rows: Partial<LedgerRows>; done: boolean } {
   const { op } = pending.finalized;
-  if (!readLedger(scope, "finalized", true).some(row => row.op === op)) {
-    for (const ledger of LEDGERS) {
-      const rows = pending.rows[ledger];
-      if (!rows?.length) continue;
-      const present = readLedger(scope, ledger, true).filter(row => row.op === op).length;
-      scope.appendJsonl(path(ledger), json(rows.slice(present)));
-    }
-    if (pending.retry) scope.replaceText(RETRY, `${JSON.stringify(pending.retry)}\n`);
-    scope.appendJsonl(path("finalized"), json([pending.finalized]));
+  const marker = rows.finalized.filter(row => row.op === op);
+  const done = marker.length > 0;
+  const differs = () => unreadable(PENDING, "does not match the records it was writing");
+  if (done && (marker.length !== 1 || JSON.stringify(marker[0]) !== JSON.stringify(pending.finalized))) throw differs();
+  const missing: Partial<Record<Ledger, object[]>> = {};
+  for (const ledger of APPENDED) {
+    const whole: readonly { op: string }[] = pending.rows[ledger] ?? [];
+    const present = rows[ledger].filter(row => row.op === op);
+    if (whole.some(row => row.op !== op) || present.length > whole.length || (done && present.length !== whole.length)
+      || present.some((row, i) => JSON.stringify(row) !== JSON.stringify(whole[i]))) throw differs();
+    if (present.length < whole.length) missing[ledger] = whole.slice(present.length);
   }
-  clearPending(scope);
+  return { rows: missing as Partial<LedgerRows>, done };
 }
 
-/** Read every file, after finishing an interrupted write. A new folder gets format.json with the time `now`, from
- * which answers count toward reliable. A newer or unreadable file is refused, never rewritten. */
-export function load(scope: PluginWriteScope, now: () => number): Records {
+/** What is wrong between the files, or null: an id used twice, or a row about a word or observation that isn't there. */
+function inconsistency(rows: LedgerRows): { ledger: Ledger; why: string } | null {
+  const unique = (ledger: Ledger, ids: readonly number[]) => (new Set(ids).size === ids.length ? null : { ledger, why: "uses an id twice" });
+  const words = rows.words.flatMap(row => (row.type === "word" ? [row.id] : []));
+  const known = new Set(words), observations = new Set(rows.observations.map(row => row.id));
+  const lost = (ledger: Ledger, list: readonly { item_id: number }[]) => (list.every(row => known.has(row.item_id)) ? null : { ledger, why: "names a word that isn't saved" });
+  return unique("words", words) ?? unique("observations", rows.observations.map(row => row.id)) ?? unique("assessments", rows.assessments.map(row => row.id))
+    ?? lost("words", rows.words.flatMap(row => (row.type === "word" ? [] : [row]))) ?? lost("observations", rows.observations)
+    ?? lost("assessments", rows.assessments) ?? lost("pronunciations", rows.pronunciations)
+    ?? (rows.assessments.every(row => row.cited.every(id => observations.has(id))) ? null : { ledger: "assessments" as const, why: "cites an observation that isn't saved" });
+}
+
+/** Read every file, then finish an interrupted write. A new folder gets format.json with the time `now`, from which
+ * answers count toward reliable. A newer, unreadable or inconsistent file is refused before anything is changed.
+ * `bytesOnDisk` gives a file's real size where it is known. */
+export function load(scope: PluginWriteScope, now: () => number, bytesOnDisk?: (file: string) => number | undefined): Records {
   let format = scope.readText(FORMAT);
   if (format === undefined) {
     const orphan = [...LEDGERS.map(path), PENDING, RETRY].find(file => scope.readText(file) !== undefined);
@@ -119,20 +141,35 @@ export function load(scope: PluginWriteScope, now: () => number): Records {
   const { version, createdAt } = (parse(FORMAT, format) ?? {}) as { version?: unknown; createdAt?: unknown };
   if (version !== FORMAT_VERSION)
     throw unreadable(FORMAT, `names version ${String(version)}, and this plugin reads version ${FORMAT_VERSION}. Update the plugin`);
-  if (typeof createdAt !== "string") throw unreadable(FORMAT, "has no creation date");
+  if (typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) throw unreadable(FORMAT, "has no creation date");
 
   const pending = readPending(scope);
-  if (pending) finish(scope, pending);
-
   const savedRetry = scope.readText(RETRY);
-  const retry = savedRetry === undefined ? emptyRetry() : parse(RETRY, savedRetry);
+  let retry = savedRetry === undefined ? emptyRetry() : parse(RETRY, savedRetry);
   if (!isRetry(retry)) throw unreadable(RETRY, "is not in the expected shape");
+  const durable = pending !== null;
   const rows: LedgerRows = {
-    words: readLedger(scope, "words", false), observations: readLedger(scope, "observations", false),
-    assessments: readLedger(scope, "assessments", false), pronunciations: readLedger(scope, "pronunciations", false),
-    finalized: readLedger(scope, "finalized", false),
+    words: readLedger(scope, "words", durable), observations: readLedger(scope, "observations", durable),
+    assessments: readLedger(scope, "assessments", durable), pronunciations: readLedger(scope, "pronunciations", durable),
+    finalized: readLedger(scope, "finalized", durable),
   };
-  const size = Object.fromEntries(LEDGERS.map(ledger => [ledger, sizeOf(rows[ledger])])) as Records["size"];
+  const left = pending && unfinished(rows, pending);
+  if (pending && left && !left.done) {
+    for (const ledger of APPENDED) (rows[ledger] as object[]).push(...(left.rows[ledger] ?? []));
+    rows.finalized.push(pending.finalized);
+  }
+  const wrong = inconsistency(rows);
+  if (wrong) throw unreadable(path(wrong.ledger), wrong.why);
+  if (pending && left) {
+    if (!left.done) {
+      for (const ledger of APPENDED) { const list = left.rows[ledger]; if (list) scope.appendJsonl(path(ledger), json(list)); }
+      if (pending.retry) { scope.replaceText(RETRY, `${JSON.stringify(pending.retry)}\n`); retry = pending.retry; }
+      scope.appendJsonl(path("finalized"), json([pending.finalized]));
+    }
+    clearPending(scope);
+  }
+  const size = Object.fromEntries(LEDGERS.map(ledger => [ledger,
+    { rows: rows[ledger].length, bytes: bytesOnDisk?.(path(ledger)) ?? sizeOf(rows[ledger]).bytes }])) as Records["size"];
   return { createdAt, retry: retry as Retry, settings: readSettings(scope).value, size, ...rows };
 }
 
@@ -142,10 +179,11 @@ export function commit(scope: PluginWriteScope, records: Records, change: Change
   const rows: Partial<Record<Ledger, { op: string }[]>> = {};
   for (const ledger of ["words", "observations", "assessments", "pronunciations"] as const)
     if (change[ledger]?.length) rows[ledger] = change[ledger]!.map(row => ({ op, ...row }));
-  const files = Object.keys(rows).length + (change.retry ? 1 : 0) + (change.finalized ? 1 : 0);
-  if (!files) return;
-  const whole = files > 1;
-  // A write in several files needs a finalized row to show it is complete.
+  const parts = Object.values(rows).reduce((sum, list) => sum + list.length, 0) + (change.retry ? 1 : 0) + (change.finalized ? 1 : 0);
+  if (!parts) return;
+  // One row, or one file replaced, is written as a whole by the host. More can stop part way, so it is journalled.
+  const whole = parts > 1;
+  // A journalled write needs a finalized row to show it is complete.
   const finalized = whole || change.finalized ? { op, ...change.finalized } : undefined;
 
   const added = (Object.entries({ ...rows, ...(finalized ? { finalized: [finalized] } : {}) }) as [Ledger, object[]][])
@@ -156,7 +194,10 @@ export function commit(scope: PluginWriteScope, records: Records, change: Change
   for (const { ledger, size } of added)
     if (records.size[ledger].rows + size.rows > LIMITS.rows || records.size[ledger].bytes + size.bytes > LIMITS.bytes) throw new RepositoryFull(path(ledger));
 
-  if (whole) scope.replaceText(PENDING, `${JSON.stringify({ version: FORMAT_VERSION, rows, finalized, retry: change.retry })}\n`);
+  const pending = whole ? `${JSON.stringify({ version: FORMAT_VERSION, rows, finalized, retry: change.retry })}\n` : undefined;
+  if (Buffer.byteLength(pending ?? "", "utf8") > MAX_WRITE_BYTES || added.some(({ size }) => size.bytes > MAX_WRITE_BYTES))
+    throw new Error("One write of language records is over 16 MiB, so nothing was written.");
+  if (pending) scope.replaceText(PENDING, pending);
   for (const [ledger, list] of Object.entries(rows) as [Ledger, object[]][]) scope.appendJsonl(path(ledger), json(list));
   if (change.retry) scope.replaceText(RETRY, `${JSON.stringify(change.retry)}\n`);
   if (finalized) scope.appendJsonl(path("finalized"), json([finalized]));

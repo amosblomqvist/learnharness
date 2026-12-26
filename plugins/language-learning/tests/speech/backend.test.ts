@@ -55,6 +55,7 @@ async function harness(t: { after(fn: () => Promise<unknown>): unknown }, dataDi
   const ctx = {
     dataDirectory: directory,
     signal: controller.signal,
+    learning: { getSession: (id: string) => ({ id }) },
     handle(name: string, handler: (input: unknown) => unknown) { handlers.set(name, handler); return () => { handlers.delete(name); }; },
     registerQuestionType(value: PluginQuestionTypeDefinition) {
       const name = value.id.startsWith("listening-dialogue") ? "dialogue" : "question";
@@ -277,6 +278,9 @@ test("answers are checked against the format, and grading reports observations",
   assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "answered", text: "hi", playbackRates: [1] })), { modality: "listening", format: "recall", playbackRates: [1], slowPlaybackUsed: false });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "audio_unavailable" })), { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" });
+  // A slow listen another window saved counts, though this answer doesn't know of it.
+  await h.call("save-playback", { questionId: "q", chatId: "c", rates: [0.75], lineReplays: [] });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [1, 0.75], slowPlaybackUsed: true });
   h.cleanup();
 });
 

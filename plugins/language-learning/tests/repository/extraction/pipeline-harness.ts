@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import type { ChatRecord, ModelCatalogResponse, PluginTaskOutcome } from "learnharness-plugin-api";
+import type { ChatRecord, ModelCatalogResponse, PluginStorage, PluginTaskOutcome } from "learnharness-plugin-api";
 import { Pipeline } from "../../../src/repository/extraction/pipeline.ts";
 import { validateExtract, type ExtractInput } from "../../../src/repository/extraction/workers/extract.ts";
 import { validateResolve, type ResolveInput } from "../../../src/repository/extraction/workers/resolve.ts";
 import { validateAssess, type AssessInput } from "../../../src/repository/extraction/workers/assess.ts";
 import { levelBounds, wordStates } from "../../../src/repository/ladder/abilities.ts";
-import type { Store } from "../../../src/repository/store/store.ts";
-import { tempStore } from "../helpers.ts";
+import { Store } from "../../../src/repository/store/store.ts";
+import { storageIn, tempDir } from "../helpers.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
 
 export type ErrorCode = Extract<PluginTaskOutcome, { status: "failed" | "cancelled" | "interrupted" }>["error"]["code"];
@@ -19,8 +19,24 @@ export type Script = (definitionId: string, input: any) => unknown;
 export const LESSON = "language-learning:es-lesson";
 export const PRACTICE = "language-learning:es-practice";
 
-export async function harness(messages: unknown[], script: Script, opts: { catalog?: () => Promise<ModelCatalogResponse>; languages?: string[] } = {}) {
-  const temp = await tempStore();
+/** The conclusions the host would name for these saved messages: each stamped close, with the submissions to its
+ * problem before it. The host's own checks on what it accepts are tested in the host. */
+export function acceptedConclusions(messages: readonly any[]) {
+  return messages.flatMap((message, resultMessageIndex) => {
+    const problemId = message.lhPracticeClose?.problemId;
+    if (problemId === undefined) return [];
+    const attempts = messages.slice(0, resultMessageIndex).flatMap((m, messageIndex) =>
+      (m.customType === "plugin-problem-submission" && m.details?.problemId === problemId ? [{ messageId: m.id, messageIndex }] : []));
+    return [{ problem: { problemId }, close: { resultMessageIndex, resultMessageId: message.id }, attempts }] as never[];
+  });
+}
+
+export async function harness(messages: unknown[], script: Script, opts: { catalog?: () => Promise<ModelCatalogResponse>; languages?: string[];
+  /** Wraps the host's storage, to make a write fail. */
+  storage?: (real: PluginStorage) => PluginStorage } = {}) {
+  const dir = tempDir();
+  const real = storageIn(dir.dir);
+  const temp = { dir: dir.dir, dispose: dir.dispose, store: await Store.open(opts.storage?.(real) ?? real) };
   // A language off the list is not extracted, so the test languages are listed.
   await temp.store.saveSettings({ ...temp.store.settings(), languages: opts.languages ?? ["es", "fr", "zh"] });
   const record = { id: "chat1", title: "Spanish", createdAt: "2026-11-15T00:00:00Z", updatedAt: "", kind: LESSON, messages } as unknown as ChatRecord;
@@ -52,11 +68,12 @@ export async function harness(messages: unknown[], script: Script, opts: { catal
   const pipeline = new Pipeline({ store: temp.store, workers, pluginId: "language-learning", catalog: opts.catalog ?? catalog(),
     signal: new AbortController().signal, changed() {}, now: () => new Date("2026-11-15T12:00:00Z") });
   /** Deliver one host batch: the messages with these ids (default: all of them), under a batchId made from the ids. */
-  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string; signal?: AbortSignal } = {}) => {
+  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string; signal?: AbortSignal; practiceConclusions?: never[] } = {}) => {
     const chosen = ids ?? record.messages.map(m => m.id);
     const messages = record.messages.filter(m => chosen.includes(m.id));
     return pipeline.extractBatch({ recordKindId: "language-learning:repository", chatId: "chat1", sessionKindId: (extra.sessionKindId ?? record.kind) as never,
-      batchId: extra.batchId ?? chosen.join(","), messages, context: { messages: record.messages, batchMessageIndexes: [], batchMessageFingerprints: [] },
+      batchId: extra.batchId ?? chosen.join(","), messages, context: { messages: record.messages, batchMessageIndexes: [], batchMessageFingerprints: [],
+        practiceConclusions: extra.practiceConclusions ?? acceptedConclusions(record.messages) },
       signal: extra.signal ?? new AbortController().signal });
   };
   return { ...temp, record, calls, pipeline, deliver };

@@ -87,6 +87,7 @@ const usedSlow = (rates: unknown) => Array.isArray(rates) && rates.includes(SLOW
  * answer's or a drill submission's playbackRates, a dialogue answer's whole-dialogue and line replays. */
 export function slowPlaybackUsed(answer: unknown): boolean {
   if (!answer || typeof answer !== "object" || Array.isArray(answer)) return false;
+  if ((answer as { slowPlaybackUsed?: unknown }).slowPlaybackUsed === true) return true;
   const { playbackRates, playback } = answer as { playbackRates?: unknown; playback?: { playbackRates?: unknown; lineReplays?: unknown } };
   if (usedSlow(playbackRates)) return true;
   if (!playback || typeof playback !== "object") return false;
@@ -118,7 +119,7 @@ const drillPracticeType: PracticeType<DrillPayload, DrillSubmission> = {
   },
   thinking: "evidence",
   dontKnow: submission => object(submission)?.dontKnow === true,
-  codeHelp: (_payload, submission) => slowPlaybackUsed(submission),
+  codeHelp: (_payload, submission, processed) => slowPlaybackUsed(submission) || slowPlaybackUsed(processed),
 };
 
 /** A story turn's one key: a turn judges its one word. */

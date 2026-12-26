@@ -197,7 +197,7 @@ The repository is saved on your device, in the plugin's data folder (`core-plugi
   - `settings.json`: the repository's settings.
   - `retry.json`: failed tries, and words waiting for a fresh level.
   - `format.json`: the format version and the date the repository was created.
-  - `pending.json`: a write in progress. An interrupted one is finished at the next start, with no new model call.
+  - `pending.json`: a write in progress. An interrupted one is finished at the next start, or before the next model call, without asking a model again.
 - `playback/` holds, per question with audio, the speed it was heard at.
 - `records/repository/coverage.jsonl` is the app's own note of which messages it has sent.
 - `tasks/` holds the app's record of each background model call. Each record includes the prompt, so it contains the chat lines that were sent to the extractor, auditor or strong model, and the model's reply.
@@ -205,13 +205,17 @@ The repository is saved on your device, in the plugin's data folder (`core-plugi
 
 Due dates and remembered spellings are not saved: they are worked out from the records.
 
+Sessions older than the repository, such as those made with a development build, are not read.
+
 `repository/` is at format version 1. The plugin refuses to read a newer version, or a file it can't understand, and changes nothing. A `settings.json` it can't read is never overwritten: the defaults apply until you fix or remove it. Each `.jsonl` file holds at most 64 MiB or 100,000 lines. At that point nothing new is recorded, the Words page says so, and lessons keep working.
 
 The transcript lines also go to the model provider you set for the extractor and auditor slots, and for the strong slot when it is set, like any other model call.
 
 A pronunciation click sends the word, its kind, its language, its saved meaning, the notation the learner's other words in that language use, and up to two of the learner's sentences from answers saved as right, to the model pinned as extractor. Its token counts go to `usage.jsonl`.
 
-Deleting a session keeps its observations and task records by default; the view shows it as a deleted chat. The delete dialog also offers **Also remove its Language repository traces**. With it checked, the plugin removes from the files the session's observations, the meanings it added, and every word it saved that no other session answered or used, with its pronunciations. The spellings only that session taught go with its observations. A word that loses a meaning loses its pronunciations too. Words the session had answered that stay lose their assessments, and are assessed again from what is left.
+Deleting a session keeps its observations and task records by default; the view shows it as a deleted chat. The delete dialog also offers **Also remove its Language repository traces**. With it checked, the plugin removes from the files the session's observations, the meanings it added, and every word it saved that no other session answered or used, with its pronunciations. The spellings only that session taught go with its observations. A word that loses a meaning loses its pronunciations too. Words the session had answered that stay lose their assessments, and are assessed again from what is left. A word that stays keeps the meaning it was first saved with, even if that session's question gave it. A removal that stops part way can be run again.
+
+Removing the traces does not remove the app's `tasks/` records, the token counts in `usage.jsonl`, or the generated audio in `cache/speech/`, which is not kept by session.
 
 ## Where the code is
 

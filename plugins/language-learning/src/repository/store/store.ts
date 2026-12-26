@@ -9,7 +9,7 @@ import type { Level } from "../ladder/weights.ts";
 import { applyRatings } from "../ladder/rating.ts";
 import type { Schedule, ScheduleState } from "../ladder/scheduler.ts";
 import { assessmentRow, derive, grown, observationRow, pair, type Alias, type Index, type ItemRow, type PronunciationRow } from "./derive.ts";
-import { commit, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
+import { RepositoryFull, commit, load, rewrite, writeRetry, writeSettings, type Change, type Records } from "./files.ts";
 import {
   HINGE_TAP_QUOTE, QUESTION_TYPES, observationError,
   type AssessmentRow, type Ids, type Kind, type ObservationRow, type Pronunciation, type Retry, type WordRecord,
@@ -65,6 +65,15 @@ function highestIds(records: Records): Ids {
   };
 }
 
+type Use = { itemId: number; messageId: string };
+
+interface StoreOptions {
+  /** Dates a new repository; tests pass their own. */
+  now?: () => number;
+  /** The real size of a file under the plugin's data folder, where it is known. */
+  bytesOnDisk?: (file: string) => number | undefined;
+}
+
 export class Store {
   private index!: Index;
   private schedules = new Map<number, ScheduleRow | undefined>();
@@ -72,19 +81,34 @@ export class Store {
   /** A write failed part way: the files are read again before the next one. */
   private stale = false;
   private writes: Promise<unknown> = Promise.resolve();
+  private fullError: RepositoryFull | null = null;
+  private removed = 0;
 
-  private constructor(private readonly storage: PluginStorage, private records: Records, private readonly now: () => number) {
+  private constructor(private readonly storage: PluginStorage, private records: Records, private readonly reload: (scope: PluginWriteScope) => Records) {
     this.refresh();
   }
 
-  /** Reads the repository, finishing an interrupted write first. `now` dates a new repository; tests pass their own. */
-  static async open(storage: PluginStorage, { now = Date.now, signal }: { now?: () => number; signal?: AbortSignal } = {}): Promise<Store> {
-    const records = await storage.withWriteScope(scope => load(scope, now), signal ? { signal } : undefined);
-    return new Store(storage, records, now);
+  /** Reads the repository, finishing an interrupted write first. */
+  static async open(storage: PluginStorage, { now = Date.now, bytesOnDisk, signal }: StoreOptions & { signal?: AbortSignal } = {}): Promise<Store> {
+    const reload = (scope: PluginWriteScope) => load(scope, now, bytesOnDisk);
+    const records = await storage.withWriteScope(reload, signal ? { signal } : undefined);
+    return new Store(storage, records, reload);
   }
 
   /** Resolves once every write asked for so far has ended. */
   async settled(): Promise<void> { await this.writes; }
+
+  /** Waits for the writes asked for so far and, when one stopped part way, finishes it. Called before a model is
+   * asked about anything, so what is already saved is not asked about again. */
+  async recover(): Promise<void> {
+    await this.settled();
+    if (this.stale) await this.write(() => undefined);
+  }
+
+  /** Why nothing more is recorded, once a write did not fit. Removing records lifts it. */
+  full(): RepositoryFull | null { return this.fullError; }
+  /** How many times records have been removed since the repository was read. */
+  removals(): number { return this.removed; }
 
   private refresh(): void {
     this.index = derive(this.records);
@@ -96,12 +120,14 @@ export class Store {
    * hook or handler that made it. */
   private write<T>(step: (scope: PluginWriteScope) => T, signal?: AbortSignal): Promise<T> {
     const run = this.storage.withWriteScope(scope => {
-      if (this.stale) { this.records = load(scope, this.now); this.stale = false; this.refresh(); }
-      try {
-        const result = step(scope);
-        this.refresh();
-        return result;
-      } catch (error) { this.stale = true; throw error; }
+      if (this.stale) { this.records = this.reload(scope); this.stale = false; this.refresh(); }
+      try { return step(scope); }
+      catch (error) {
+        // A write that does not fit is refused before anything is written.
+        if (error instanceof RepositoryFull) this.fullError = error;
+        else this.stale = true;
+        throw error;
+      } finally { this.refresh(); }
     }, signal ? { signal } : undefined);
     this.writes = Promise.allSettled([this.writes, run]);
     return run;
@@ -124,6 +150,14 @@ export class Store {
   saveSettings(settings: Settings): Promise<void> {
     const saved = cloneSettings(settings);
     return this.write(scope => writeSettings(scope, this.records, saved));
+  }
+  /** Change the settings as they are when the write runs, so two changes at once both hold. */
+  updateSettings(change: (current: Settings) => Settings): Promise<Settings> {
+    return this.write(scope => {
+      const next = change(this.settings());
+      writeSettings(scope, this.records, cloneSettings(next));
+      return next;
+    });
   }
   /** Every language with a saved item. */
   storedLanguages(): string[] { return this.languages().filter(code => languageError(code) === undefined); }
@@ -241,9 +275,11 @@ export class Store {
     return out;
   }
   /** A new fetch replaces the word's pronunciations. `meaning` is the meaning the fetch was asked for; when the saved
-   * meaning changed since, the rows are saved and the word stays out of date. */
-  replacePronunciations(itemId: number, rows: readonly Pronunciation[], fetchedAt: string, meaning?: string): Promise<void> {
+   * meaning changed since, the rows are saved and the word stays out of date. `removals` is the count when the fetch
+   * was asked for: after a removal the answer may rest on what was removed, so it is not saved. */
+  replacePronunciations(itemId: number, rows: readonly Pronunciation[], fetchedAt: string, meaning?: string, removals = this.removed): Promise<void> {
     return this.write(scope => {
+      if (removals !== this.removed) throw new Error("Records were removed while this was being fetched. Fetch it again.");
       const item = this.index.items.get(itemId);
       if (!item) throw new Error(`Unknown item ${itemId}.`);
       this.save(scope, { pronunciations: [{ item_id: itemId, fetched_at: fetchedAt, meaning: meaning ?? item.meaning,
@@ -292,7 +328,7 @@ export class Store {
           question_form: o.question_form ?? null, question_type: questionType };
         const invalid = observationError(row);
         if (invalid) throw new Error(invalid);
-        const at = pair(itemId, o.message_id);
+        const at = pair(pair(itemId, o.chat_id), o.message_id);
         if (this.index.answered.has(at) || answered.has(at)) continue; // this item already has an observation from this message
         answered.add(at);
         touched.add(itemId);
@@ -319,6 +355,17 @@ export class Store {
    * One word per letters per call, and a meaning is never overwritten. No observation: a word is due only
    * after its first rated answer. Returns the new items' ids. */
   saveBroughtWords(language: string, words: readonly BroughtWord[], chatId: string): Promise<number[]> {
+    return this.saveQuestions(language, words, chatId, () => []);
+  }
+
+  /** Records which saved words each question of a chat used, so a word stays while a chat that used it does. */
+  async recordUses(chatId: string, uses: readonly Use[]): Promise<void> {
+    await this.saveQuestions("", [], chatId, () => uses);
+  }
+
+  /** Saves what a turn's questions bring in one write: the new words (saveBroughtWords) and the saved words each
+   * question used. `uses` is asked once the new words are in the records it reads. */
+  saveQuestions(language: string, words: readonly BroughtWord[], chatId: string, uses: () => readonly Use[]): Promise<number[]> {
     return this.write(scope => {
       let id = highestIds(this.records).item;
       const inserted = new Set<string>();
@@ -333,23 +380,17 @@ export class Store {
           chat_id: chatId, message_id: messageId ?? null });
         inserted.add(letters);
       }
-      this.save(scope, { words: rows });
-      return rows.flatMap(row => (row.type === "word" ? [row.id] : []));
-    });
-  }
-
-  /** Records which saved words each question of a chat used, so a word stays while a chat that used it does. */
-  recordUses(chatId: string, uses: readonly { itemId: number; messageId: string }[]): Promise<void> {
-    return this.write(scope => {
+      const added = rows.flatMap(row => (row.type === "word" ? [row.id] : []));
+      this.index = derive({ ...this.records, words: [...this.records.words, ...rows.map(row => ({ op: "", ...row }))] });
       const known = new Set(this.records.words.flatMap(row => (row.type === "use" && row.chat_id === chatId ? [pair(row.item_id, row.message_id)] : [])));
-      const rows: NonNullable<Change["words"]> = [];
-      for (const { itemId, messageId } of uses) {
+      for (const { itemId, messageId } of uses()) {
         const at = pair(itemId, messageId);
         if (known.has(at) || !this.index.items.has(itemId)) continue;
         known.add(at);
         rows.push({ type: "use", item_id: itemId, chat_id: chatId, message_id: messageId });
       }
       this.save(scope, { words: rows });
+      return added;
     });
   }
 
@@ -361,19 +402,24 @@ export class Store {
 
   // ─── purge ──────────────────────────────────────────────────────────────
   /** Remove one chat's records from the files: its observations (and so the spellings only they taught), its question
-   * uses and meaning additions (with the pronunciations of a word that loses one, which may describe it), then every word the chat saved that no other chat answered or used. The words that keep
-   * observations from other chats lose their assessments (an assessment may rest on the removed ones; the next run
-   * assesses them again from what is left). Idempotent, also after a removal that stopped part way. Returns the ids of
-   * the words removed. */
+   * uses and meaning additions (with the pronunciations of a word that loses one, which may describe it), then every
+   * word the chat saved that no other chat answered or used. The words that keep observations from other chats lose
+   * their assessments (an assessment may rest on the removed ones; the next run assesses them again from what is left).
+   * Returns the ids of the words removed.
+   *
+   * A removal that stops part way can be run again: each file is rewritten before the records it is worked out from,
+   * so observations come after what depends on them and words come last but for the receipts. */
   purgeChat(chatId: string): Promise<number[]> {
     return this.write(scope => {
       const records = this.records;
+      this.removed++;
       // Ids already given out are kept first: removing records must not free them. Only the last such row is needed.
       const ids = { op: randomUUID(), ids: highestIds(records) };
       rewrite(scope, records, "finalized", [...records.finalized.filter(row => !row.ids), ids]);
 
       const observations = records.observations.filter(o => o.chat_id !== chatId);
-      const touched = new Set(records.observations.filter(o => o.chat_id === chatId).map(o => o.item_id));
+      const theirs = records.observations.filter(o => o.chat_id === chatId);
+      const touched = new Set(theirs.map(o => o.item_id)), gone = new Set(theirs.map(o => o.id));
       /** Another chat that answered or used the word, with the message that did. */
       const supporter = new Map<number, { chat_id: string; message_id: string }>();
       for (const row of records.words) if (row.type === "use" && row.chat_id !== chatId) supporter.set(row.item_id, row);
@@ -391,17 +437,17 @@ export class Store {
       }).filter(row => row.type === "word" || !removed.has(row.item_id));
       const reassess = (itemId: number) => touched.has(itemId) || removed.has(itemId);
 
-      // Assessments go before the observations that show which words they judged, so a second try finds them.
-      rewrite(scope, records, "assessments", records.assessments.filter(a => !reassess(a.item_id)));
-      rewrite(scope, records, "observations", observations);
+      rewrite(scope, records, "assessments", records.assessments.filter(a => !reassess(a.item_id) && !a.cited.some(id => gone.has(id))));
       rewrite(scope, records, "pronunciations", records.pronunciations.filter(p => !removed.has(p.item_id) && !shrunk.has(p.item_id)));
-      rewrite(scope, records, "words", words);
       writeRetry(scope, records, {
         batches: records.retry.batches.filter(b => b.chat_id !== chatId),
         assessments: records.retry.assessments.filter(a => !reassess(a.item_id)),
         review: records.retry.review.filter(itemId => !removed.has(itemId)),
       });
+      rewrite(scope, records, "observations", observations);
+      rewrite(scope, records, "words", words);
       rewrite(scope, records, "finalized", records.finalized.filter(row => row.chat_id !== chatId));
+      this.fullError = null;
       return [...removed];
     });
   }

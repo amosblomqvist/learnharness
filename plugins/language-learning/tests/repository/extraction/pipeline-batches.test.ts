@@ -1,3 +1,5 @@
+import { acceptedTranscript } from "../../../src/repository/extraction/transcript.ts";
+import { closed, posed } from "../practice-messages.ts";
 // Batch selection, the open tail, dedupe and the processed record.
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -5,7 +7,7 @@ import type { ChatRecord } from "learnharness-plugin-api";
 import { lookup, createTools } from "../../../src/repository/tools.ts";
 import { validateExtract, type ExtractInput } from "../../../src/repository/extraction/workers/extract.ts";
 import { tempStore } from "../helpers.ts";
-import { harness, resolveSame, user, teacher, freeRecall } from "./pipeline-harness.ts";
+import { harness, resolveSame, user, teacher, freeRecall, acceptedConclusions } from "./pipeline-harness.ts";
 
 it("extracts, saves and assesses on contradiction", async t => {
   const h = await harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), user("u2", "Y voy al mercado"), teacher("a2", "¡Bien!")], (def, input) => {
@@ -129,7 +131,7 @@ it("adds no second observation or rating when an edited message comes back under
   const schedule = { ...h.store.schedule(item!.id)! };
   await h.deliver(undefined, { batchId: "edited" });
   await h.deliver(); // and the first batch delivered again
-  assert.equal(h.calls.filter(c => c.definitionId === "extract-v1").length, 2, "the first batch is not extracted twice");
+  assert.equal(h.calls.filter(c => c.definitionId === "extract-v1").length, 1, "a message a saved batch read is not read again, whatever batch it comes back in");
   assert.equal(h.store.allObservations(item!.id).length, 1);
   assert.deepEqual({ ...h.store.schedule(item!.id)! }, schedule);
 });
@@ -224,4 +226,39 @@ it("records every message of a saved batch as processed", async t => {
   assert.equal(h.pipeline.status.lastError, null);
   assert.equal(h.store.itemSummaries("es").length, 1, "the batch is saved");
   for (const id of ["a1", "u1", "a2"]) assert.equal(h.store.processedMessage("chat1", id), true, id);
+});
+
+it("finishes a save that stopped part way before asking the extractor anything", async t => {
+  let fail = true;
+  const h = await harness([user("u1", "Es casa"), teacher("a1", "¡Bien!")], (def, given) => (def === "extract-v1"
+    ? { items: [{ kind: "word", form: "casa", meaning: "house", basis: "tested", observations: [freeRecall("u1", "casa", "Es casa")] }] }
+    : def === "resolve-v1" ? resolveSame(given) : { level: "produces", reason: "ok", cited_observation_ids: given.shownIds }), {
+    storage: real => ({ withWriteScope: (write, options) => real.withWriteScope(scope => write({ ...scope,
+      appendJsonl(target, rows) {
+        if (fail && target === "repository/observations.jsonl") { fail = false; throw new Error("disk trouble"); }
+        scope.appendJsonl(target, rows);
+      } }), options) }),
+  });
+  t.after(h.dispose);
+  await assert.rejects(h.deliver());
+  // The host sends it again, grown by what was said since, so under another batchId.
+  h.record.messages = [...h.record.messages, user("u2", "gracias") as never];
+  await h.deliver();
+  const extracts = h.calls.filter(c => c.definitionId === "extract-v1");
+  assert.equal(extracts.length, 1, "nothing left to ask about: u2 is an open tail");
+  const [item] = h.store.itemSummaries("es");
+  assert.equal(h.store.allObservations(item!.id).length, 1);
+});
+
+it("reads the end of a practice question only when the host accepted it", async t => {
+  const verdict = { outcome: "correct", rung: "none", missClass: "none" } as const;
+  const messages = [
+    { id: "p1", role: "toolResult", toolCallId: "p", toolName: "problem", content: [], isError: false, timestamp: 1, ...posed({ problemId: "g1", pluginId: "language-learning", typeId: "drill", input: {} }) },
+    { id: "c1", role: "toolResult", toolCallId: "c", toolName: "conclude_problem", content: [], isError: false, timestamp: 1, ...closed("g1", verdict) },
+    teacher("t1", "Bien."),
+  ];
+  const accepted = acceptedTranscript({ messages: messages as never, context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } });
+  assert.equal("lhPracticeClose" in accepted[1]!, false, "a close the host did not name is dropped");
+  const named = acceptedTranscript({ messages: messages as never, context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: acceptedConclusions(messages) } });
+  assert.equal("lhPracticeClose" in named[1]!, true);
 });

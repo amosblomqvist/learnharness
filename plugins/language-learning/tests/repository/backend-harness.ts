@@ -11,14 +11,14 @@ export const teacher = (id: string, text: string) => ({ id, role: "assistant", c
 export const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 /** A hand-built backend context with fake workers that record extract calls. */
-export async function harness(t: TestContext, chats: { id: string; updatedAt: string; messages: unknown[]; kind?: string }[], opts: { languages?: string[]; extractNow?: (chatId: string) => unknown;
+export async function harness(t: TestContext, chats: { id: string; updatedAt: string; messages: unknown[]; kind?: string; createdAt?: string }[], opts: { languages?: string[]; extractNow?: (chatId: string) => unknown;
   catalog?: () => Promise<unknown>; complete?: (request: any) => Promise<unknown>; seed?: (store: Store) => void | Promise<void>; worker?: (definitionId: string) => PluginTaskOutcome["status"] } = {}) {
   const temp = tempDir();
   t.after(temp.dispose);
   const pre = await Store.open(storageIn(temp.dir));
   if (opts.languages) await pre.saveSettings({ ...pre.settings(), languages: opts.languages });
   await opts.seed?.(pre);
-  const records = new Map(chats.map(c => [c.id, { id: c.id, title: c.id, createdAt: "2026-11-15T00:00:00Z", updatedAt: c.updatedAt, messages: c.messages, kind: c.kind } as unknown as ChatRecord]));
+  const records = new Map(chats.map(c => [c.id, { id: c.id, title: c.id, createdAt: c.createdAt ?? "2100-01-01T00:00:00Z", updatedAt: c.updatedAt, messages: c.messages, kind: c.kind } as unknown as ChatRecord]));
   const listeners: Listener[] = [];
   const starts: { definitionId: string; input: any }[] = [];
   const tools = new Map<string, PluginToolFactory>();

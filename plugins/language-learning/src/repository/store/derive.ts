@@ -58,7 +58,7 @@ export interface Index {
   items: Map<number, ItemRow>;
   /** Each word's observations, by id. */
   observations: Map<number, ObservationRow[]>;
-  /** "item\0message" of every observation: one per word and message. */
+  /** "item\0chat\0message" of every observation: one per word and message of a chat. */
   answered: Set<string>;
   observationIds: Set<number>;
   /** Remembered spellings, by the observation that first taught each. */
@@ -97,7 +97,7 @@ export function derive(records: Records): Index {
     const item = items.get(record.item_id);
     if (!item) continue;
     push(observations, record.item_id, observationRow(record));
-    answered.add(pair(record.item_id, record.message_id));
+    answered.add(pair(pair(record.item_id, record.chat_id), record.message_id));
     observationIds.add(record.id);
     if (!teaches(record)) continue;
     const key = formKey(record.used_form!, item.language);

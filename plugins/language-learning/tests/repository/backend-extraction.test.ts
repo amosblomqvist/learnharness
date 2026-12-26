@@ -269,3 +269,11 @@ it("still reads a dismissal when an extraction started before it finishes done",
   await flush();
   assert.deepEqual(h.extractNow, ["drill", "drill", "drill"]);
 });
+
+it("reads nothing from a chat older than the repository, as a development build's chats are", async t => {
+  const h = await harness(t, [{ id: "old", updatedAt: "2026-11-18T12:00:00Z", createdAt: "2026-11-15T00:00:00Z", messages: closedChat, kind: "language-learning:es-lesson" }], { languages: ["es"] });
+  const record = h.recordKinds.get("repository");
+  await record.extract({ recordKindId: "language-learning:repository", chatId: "old", sessionKindId: "language-learning:es-lesson", batchId: "b1", messages: closedChat, context: { messages: closedChat }, signal: new AbortController().signal });
+  assert.equal(h.starts.length, 0);
+  assert.equal(h.db().batchState("b1"), undefined);
+});

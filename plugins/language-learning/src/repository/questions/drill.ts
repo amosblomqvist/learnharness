@@ -226,14 +226,17 @@ export function drillSubmissionProblems(payload: DrillPayload, submission: Drill
 
 /** Observations for the practice agent, never a verdict: the form's modality and task, `correct` for pick forms,
  * `dontKnow` for a press of "I don't know", and how the learner listened. Named like the Listening question's grading. */
-export function processDrill(payload: DrillPayload, submission: DrillSubmission): JsonValue {
+export function processDrill(payload: DrillPayload, submission: DrillSubmission,
+  /** The saved playback of this problem holds a slow listen, which this window's submission may not know of yet. */
+  heardSlow = false): JsonValue {
   const { modality, task } = FORM_TESTS[payload.form];
   const base = { form: payload.form, modality, task };
   if (submission.status === "audio_unavailable") return { ...base, outcome: "audio_unavailable", assessment: "unassessed" };
   const out: Record<string, JsonValue> = { ...base };
   if ("choice" in submission) out.correct = submission.choice.trim() === payload.correctAnswer?.trim();
   if ("dontKnow" in submission) out.dontKnow = true;
-  const rates = submission.playbackRates;
+  const given = submission.playbackRates;
+  const rates = given && heardSlow && !given.includes(0.75) ? [...given, 0.75 as const] : given;
   if (rates) { out.playbackRates = [...rates]; out.slowPlaybackUsed = rates.includes(0.75); }
   return out;
 }

@@ -1,6 +1,6 @@
 /** Render saved chat messages into evidence lines and batch them. Plugins can't import host helpers at runtime, so
  * the host's rendering is repeated here. */
-import type { ChatRecord } from "learnharness-plugin-api";
+import type { ChatRecord, PluginRecordBatch } from "learnharness-plugin-api";
 import { hasContent } from "../words/normalize.ts";
 import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/contract.ts";
 import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
@@ -35,6 +35,8 @@ export interface RenderedMessage {
   /** Set on the messages after a practice problem's pose, up to and including its end: the index of the posing
    * message. A batch that starts among them reads from the pose, as context. */
   problemFrom?: number;
+  /** This message ends the open practice question. */
+  problemEnds?: true;
   /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
   declared: { callId: string; entries: unknown }[];
   /** The item ids a successful due_items call handed out. */
@@ -421,7 +423,8 @@ function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question
     if (confidence) out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence })}`);
   }
   out.processing(answer.grading);
-  if (listening !== null && !unavailable && slowPlaybackUsed(answer.answer)) out.slowPlayback = true;
+  // Slow listening saved by another window is in the grading, which read it when the answer was accepted.
+  if (listening !== null && !unavailable && (slowPlaybackUsed(answer.answer) || slowPlaybackUsed(answer.grading?.result))) out.slowPlayback = true;
 }
 
 /** The answer to a multiple-choice question, rendered as a host quiz answer is: each picked label, then whether it
@@ -572,6 +575,28 @@ function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown
   return earlier;
 }
 
+/** A batch's saved chat with only the ends of questions the host accepted. The host names the accepted conclusions of
+ * the batch's messages, each with the attempts it admitted: a batch message that carries another conclusion ends
+ * nothing, and a submission to a concluded problem that was not admitted is not read. */
+export function acceptedTranscript(batch: Pick<PluginRecordBatch, "messages" | "context">): LhMessage[] {
+  const members = new Set(batch.messages.map(m => m.id));
+  const conclusions = batch.context.practiceConclusions ?? [];
+  const accepted = new Set(conclusions.map(c => c.close.resultMessageIndex));
+  const admitted = new Map(conclusions.map(c => [c.problem.problemId, new Set(c.attempts.map(a => a.messageId))]));
+  return batch.context.messages.map((m, i) => {
+    if (m.role === "toolResult" && members.has(m.id) && !accepted.has(i) && "lhPracticeClose" in m) {
+      const { lhPracticeClose: _close, ...rest } = m as LhMessage & { lhPracticeClose?: unknown };
+      return rest as LhMessage;
+    }
+    if (m.role === "custom" && m.customType === "plugin-problem-submission") {
+      const attempts = admitted.get(String((m.details as { problemId?: unknown } | null)?.problemId));
+      // A custom message of a type nothing renders.
+      if (attempts && !attempts.has(m.id)) return { ...m, customType: "unadmitted-submission" } as unknown as LhMessage;
+    }
+    return m;
+  });
+}
+
 export function renderAll(messages: readonly LhMessage[]): RenderedMessage[] {
   const results = toolResults(messages);
   const pluginQuestions = new Map<string, PluginQuestion>();
@@ -603,7 +628,13 @@ function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMess
   messages.forEach((m, i) => {
     if (m.role === "assistant") tutor = i;
     if (open) rendered[i]!.problemFrom = open.from;
-    if (practiceClose(m)) { open = null; return; }
+    const close = practiceClose(m);
+    if (close) {
+      if (open && close.problemId === open.problemId) { rendered[i]!.problemEnds = true; open = null; }
+      // Another question's end says nothing about the open one.
+      else if (open) { rendered[i]!.lines = []; rendered[i]!.verdict = false; rendered[i]!.teacher = false; }
+      return;
+    }
     if (m.role === "toolResult") {
       const snapshot = m.isError ? undefined : problemSnapshot(m);
       const type = practiceType(snapshot?.typeId);
@@ -708,7 +739,7 @@ export interface Batch { messages: RenderedMessage[]; context: RenderedMessage[]
 function closedFlags(pending: RenderedMessage[]): boolean[] {
   let closed = true;
   return pending.map(m => {
-    if (m.problemFrom !== undefined && !m.verdict) closed = false;
+    if (m.problemFrom !== undefined && !m.problemEnds) closed = false;
     else if (m.lines.length > 0) closed = m.teacher;
     return closed;
   });

@@ -1,5 +1,7 @@
 /** The Language repository's backend. `activate` lists what it registers, in the order it registers it; each step below
  * gets what it shares with the others as the Repository it is given. */
+import fs from "node:fs";
+import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import { Store, type PronunciationRow } from "./store/store.ts";
 import { languageName } from "./sessions/languages.ts";
@@ -43,6 +45,8 @@ interface RepositoryBackendOptions {
   /** The speech part's checks of a hear drill's audio, and whether hear drills can be posed now. Without them, hear
    * drills are refused and due_items never suggests a heard step. */
   drillAudio?: SpeechChecks["drillAudio"];
+  /** See SpeechChecks. */
+  heardSlow?: SpeechChecks["heardSlow"];
   /** The speech part's check of a correction scene's speakers against the dialogue voices. Without it, the scene is
    * checked as text only. */
   sceneAudio?: SpeechChecks["sceneAudio"];
@@ -85,10 +89,13 @@ interface Repository extends QuestionsContext {
   changed(): void;
   /** A kind of a language that is listed now, or null. */
   kindOf(sessionKindId: string | undefined): LanguageKind | null;
+  /** Whether the chat is older than the repository: nothing is read or saved from a development build's chats. */
+  madeBefore(chatId: string): boolean;
 }
 
 export async function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): Promise<() => void> {
-  const store = await Store.open(ctx.storage, { signal: ctx.signal });
+  const bytesOnDisk = (file: string) => fs.statSync(path.join(ctx.dataDirectory, file), { throwIfNoEntry: false })?.size;
+  const store = await Store.open(ctx.storage, { signal: ctx.signal, bytesOnDisk });
   options.opened?.(store);
   let disposed = false;
   const offs: (() => void)[] = [];
@@ -98,7 +105,7 @@ export async function activate(ctx: PluginBackendContext, options: RepositoryBac
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
-  offs.push(registerRecordKind(ctx, pipeline, options.purged));
+  offs.push(registerRecordKind(ctx, pipeline, chatId => { removeLeftoverWrites(ctx.dataDirectory); options.purged?.(chatId); }));
   const memory = practiceMemory();
   offs.push(registerPracticeTypes(repo, options, memory));
   offs.push(choiceQuizType(repo), typedTaskType(repo), correctionSceneType(repo, options));
@@ -125,6 +132,10 @@ function repositoryOf(ctx: PluginBackendContext, options: RepositoryBackendOptio
   };
   return {
     ctx, options, store, live, kindOf,
+    madeBefore: chatId => {
+      const created = ctx.learning.getSession(chatId)?.createdAt;
+      return !!created && Date.parse(created) < Date.parse(store.reliableSince());
+    },
     changed: () => { if (live()) ctx.events.emit("changed", {}); },
     languageChat: chatId => kindOf(ctx.learning.getSession(chatId)?.kind),
   };
@@ -140,9 +151,9 @@ function connectionOf({ store, languageChat }: Repository): RepositoryConnection
   };
 }
 
-function pipelineOf({ ctx, store, changed }: Repository): Pipeline {
+function pipelineOf({ ctx, store, changed, madeBefore }: Repository): Pipeline {
   return new Pipeline({
-    store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed,
+    store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed, madeBefore,
     catalog: () => ctx.inference.catalog(),
   });
 }
@@ -180,6 +191,14 @@ function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline, purge
   return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
     extract: batch => pipeline.extractBatch(batch),
     purge: async (chatId, signal) => { await pipeline.purge(chatId, signal); purged?.(chatId); } });
+}
+
+/** A crash in the middle of a write can leave a copy of what was being written beside the file. Removing a session's
+ * traces removes those too. */
+function removeLeftoverWrites(dataDirectory: string): void {
+  const directory = path.join(dataDirectory, "repository");
+  if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return;
+  for (const name of fs.readdirSync(directory)) if (/\.tmp-[0-9a-f-]{36}$/i.test(name)) fs.rmSync(path.join(directory, name), { force: true });
 }
 
 const AGENTS = ["prober", "teacher", "practice"] as const;
@@ -345,6 +364,7 @@ async function getPronunciations({ ctx, store, changed }: Repository, input: unk
   const fail = (error: PronunciationError, message: string): GetPronunciationsOutput =>
     ({ error, message, results: ids.map(itemId => (present.has(itemId) ? { itemId, ok: false, reason: message } : goneResult(itemId))), saved: 0, failed: ids.length });
   if (language === undefined) return { error: null, results: ids.map(goneResult), saved: 0, failed: ids.length };
+  const removals = store.removals();
   try {
     const model = pinnedModel((await ctx.inference.catalog()).rolePins?.extractor);
     if (!model) return fail("no_model", "Set the extractor model (the Cheap model) in Settings → Agent first.");
@@ -368,7 +388,7 @@ async function getPronunciations({ ctx, store, changed }: Repository, input: unk
     const reasons = new Map(checked.failed.map(f => [f.id, f.reason]));
     for (const [id, rows] of checked.words) {
       // Saved for the meaning that was sent; a meaning that grew meanwhile leaves the word out of date.
-      try { await store.replacePronunciations(id, rows, fetchedAt, meanings.get(id)); }
+      try { await store.replacePronunciations(id, rows, fetchedAt, meanings.get(id), removals); }
       catch (error) { reasons.set(id, errorText(error)); }
     }
     const results = ids.map((itemId): PronunciationResult => {
@@ -408,8 +428,7 @@ function registerSettingsHandlers({ ctx, store, changed }: Repository, syncKinds
   return [
     ctx.handle("get-settings", () => ({ settings: store.settings(), defaults: DEFAULT_SETTINGS })),
     ctx.handle("save-repository-settings", async input => {
-      const next = applyChange(store.settings(), input);
-      await store.saveSettings(next);
+      const next = await store.updateSettings(current => applyChange(current, input));
       syncKinds();
       changed();
       return { settings: next, defaults: DEFAULT_SETTINGS };
@@ -417,8 +436,7 @@ function registerSettingsHandlers({ ctx, store, changed }: Repository, syncKinds
     ctx.handle("reset-settings", async () => {
       // The languages list is not a weight: resetting keeps it, so no language's sessions close. The regions are kept
       // with it.
-      const { languages, regions } = store.settings();
-      await store.saveSettings({ ...cloneSettings(DEFAULT_SETTINGS), languages, ...(regions ? { regions } : {}) });
+      await store.updateSettings(({ languages, regions }) => ({ ...cloneSettings(DEFAULT_SETTINGS), languages, ...(regions ? { regions } : {}) }));
       syncKinds();
       changed();
       return { settings: store.settings(), defaults: DEFAULT_SETTINGS };
@@ -479,12 +497,15 @@ function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extracti
  * lesson question brings only the entries marked "new" (the background check creates its other words). A word marked
  * "new" is saved beside the saved word with its letters, and this is the only place a "new" word is created. A pose the
  * host refused brings nothing. */
-async function saveQuestionWords({ store, changed }: Repository, kind: LanguageKind, chatId: string, turn: readonly LhMessage[] | null): Promise<void> {
+async function saveQuestionWords({ store, changed, madeBefore }: Repository, kind: LanguageKind, chatId: string, turn: readonly LhMessage[] | null): Promise<void> {
+  if (madeBefore(chatId)) return;
   const questions = kind.shape === "practice" ? practiceQuestions(turn ?? []) : lessonQuestions(turn ?? []);
   const words = questions.flatMap(q => q.brought.map(word => ({ ...word, messageId: q.messageId })));
-  if (words.length && (await store.saveBroughtWords(kind.language, words, chatId)).length) changed();
-  const uses = questions.flatMap(q => [...declaredIds(store, kind.language, q.declared).ids].map(itemId => ({ itemId, messageId: q.messageId })));
-  if (uses.length) await store.recordUses(chatId, uses);
+  if (!questions.length) return;
+  // One write, so no word is left without the question that used it.
+  const added = await store.saveQuestions(kind.language, words, chatId,
+    () => questions.flatMap(q => [...declaredIds(store, kind.language, q.declared).ids].map(itemId => ({ itemId, messageId: q.messageId }))));
+  if (added.length) changed();
 }
 
 interface PosedQuestion { messageId: string; declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }

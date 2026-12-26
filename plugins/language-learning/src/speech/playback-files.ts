@@ -8,6 +8,7 @@ import type { LineReplayRecord, SavedPlayback } from "./playback-state.ts";
 import { writeJson } from "./settings-store.ts";
 
 const VERSION = 1;
+const SLOW: PlaybackRate = 0.75;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_LINES = 64;
 
@@ -77,6 +78,15 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
     return JSON.parse(text) as { version?: unknown; chatId?: unknown };
   };
   return {
+    /** Whether any listen saved for this session's question was slow. False when nothing readable is saved. */
+    heardSlow(chatId: string, questionId: string): boolean {
+      try {
+        const value = stored(fileOf(identifier(questionId)));
+        if (!value || value.chatId !== chatId || value.version !== VERSION) return false;
+        const { rates, lineReplays } = readSaved(value);
+        return rates.includes(SLOW) || lineReplays.some(replay => replay.rates.includes(SLOW));
+      } catch { return false; }
+    },
     read(input: unknown): SavedPlayback | null {
       const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
       checkDirectory();
@@ -113,11 +123,17 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
         throw error;
       }
       for (const name of names) {
-        if (!name.endsWith(".json")) continue;
         const file = path.join(directory, name);
+        // A crash in the middle of a save can leave its temporary file; it holds only speeds.
+        if (/^\..*\.tmp$/.test(name)) { fs.rmSync(file, { force: true }); continue; }
+        if (!name.endsWith(".json")) continue;
         let owner: unknown;
         try { owner = stored(file)?.chatId; }
-        catch { continue; }
+        catch {
+          // A file that can't be read is left, unless it names this session.
+          if (fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8").includes(JSON.stringify(chatId))) fs.rmSync(file, { force: true });
+          continue;
+        }
         if (owner === chatId) fs.rmSync(file, { force: true });
       }
     },

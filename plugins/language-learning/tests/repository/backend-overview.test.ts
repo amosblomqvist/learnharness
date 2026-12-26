@@ -160,7 +160,7 @@ it("item-detail gives the ladder view, the unprompted count, dated claims, pronu
   assert.deepEqual(detail.pronunciations, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "house" }]);
   assert.deepEqual([detail.pronunciationsFetchedAt, detail.pronunciationsStale], ["2026-11-18T13:00:00.000Z", false]);
   const quote = detail.observations.find((o: any) => o.message_id === "u1");
-  assert.deepEqual([quote.chatTitle, quote.chatCreatedAt], ["c1", "2026-11-15T00:00:00Z"]);
+  assert.deepEqual([quote.chatTitle, quote.chatCreatedAt], ["c1", "2100-01-01T00:00:00Z"]);
   assert.equal(detail.extractorPinned, true);
   assert.deepEqual([detail.said_unknown, detail.dueNow], [false, true]);
   assert.ok(detail.item && detail.aliases && detail.assessments && "schedule" in detail, "the fields the current page reads stay");

@@ -895,3 +895,113 @@ it("purge leaves none of the removed chat's text in any file", async t => {
   assert.doesNotMatch(left, /secret|gone/);
   assert.equal(store.item(kept)!.meaning, "house");
 });
+
+const casa = { ref: "a", language: "es", kind: "word" as const, form: "casa", form_key: "casa", meaning: "house" };
+const perro = { ref: "b", language: "es", kind: "word" as const, form: "perro", form_key: "perro", meaning: "dog" };
+const two = [{ ...evidence, item_ref: "a" }, { ...evidence, message_id: "m2", used_form: "perro", item_ref: "b" }];
+
+/** The host's storage, writing only the first row of an append to the named file and then failing. */
+function shortAppend(dir: string, file: string): PluginStorage {
+  const real = storageIn(dir);
+  let failed = false;
+  return { withWriteScope: (write, options) => real.withWriteScope(scope => write({ ...scope,
+    appendJsonl(target, rows) {
+      if (!failed && target === `repository/${file}`) { failed = true; scope.appendJsonl(target, rows.slice(0, 1)); throw new Error("disk trouble"); }
+      scope.appendJsonl(target, rows);
+    } }), options) };
+}
+
+it("finishes an append that stopped between two rows, adding only the missing ones", async t => {
+  for (const file of ["words.jsonl", "observations.jsonl"]) {
+    const { dir, dispose } = tempDir(); t.after(dispose);
+    const store = await Store.open(shortAppend(dir, file));
+    await assert.rejects(store.saveBatch("c1", "b1", [casa, perro], two), /disk trouble/);
+    await store.recover();
+    assert.deepEqual(store.itemsIn("es").map(i => i.form), ["casa", "perro"], file);
+    assert.deepEqual(store.itemsIn("es").map(i => store.allObservations(i.id).length), [1, 1], file);
+    assert.equal(store.batchState("b1")?.outcome, "saved");
+  }
+});
+
+it("refuses an interrupted write the files disagree with, or damaged files, and changes nothing", async t => {
+  const broken = async (damage: (dir: string) => void, why: RegExp) => {
+    const { dir, dispose } = tempDir(); t.after(dispose);
+    const store = await Store.open(shortAppend(dir, "words.jsonl"));
+    await assert.rejects(store.saveBatch("c1", "b1", [casa, perro], two), /disk trouble/);
+    damage(dir);
+    const before = files(dir).map(name => read(dir, name));
+    await assert.rejects(Store.open(storageIn(dir)), why);
+    assert.deepEqual(files(dir).map(name => read(dir, name)), before);
+  };
+  const write = (dir: string, name: string, text: string) => fs.writeFileSync(path.join(dir, "repository", name), text);
+  await broken(dir => write(dir, "words.jsonl", read(dir, "words.jsonl").replace('"house"', '"home"')), /does not match/);
+  await broken(dir => write(dir, "pronunciations.jsonl", "not json\n"), /pronunciations\.jsonl/);
+  await broken(dir => write(dir, "pronunciations.jsonl", `${JSON.stringify({ op: "x", item_id: 99, pronunciation: "a", notation: "IPA", meaning: "b", fetched_at: "2026-11-28T10:00:00.000Z" })}\n`), /pronunciations\.jsonl/);
+});
+
+it("refuses a repository that uses a word id twice", async t => {
+  const { store, dir, dispose } = await tempStore(); t.after(dispose);
+  await withItem(store);
+  const file = path.join(dir, "repository", "words.jsonl");
+  fs.appendFileSync(file, fs.readFileSync(file, "utf8"));
+  await assert.rejects(Store.open(storageIn(dir)), /words\.jsonl.*uses an id twice/);
+});
+
+it("a removal stopped between any two files can be run again and leaves nothing of the chat", async t => {
+  const seed = async (dir: string) => {
+    const store = await Store.open(storageIn(dir));
+    const kept = await withItem(store);
+    await store.saveBatch("gone", "g1", [{ ...casa, form: "secretword", form_key: "secretword", meaning: "secret-meaning" }],
+      [{ ...evidence, chat_id: "gone", message_id: "g1", used_form: "secretword", quote: "secret-quote", item_ref: "a" },
+        { ...evidence, chat_id: "gone", message_id: "g2", quote: "secret-quote-two", item_id: kept }], [{ item_id: kept, addition: "secret-sense" }], ["g1", "g2"]);
+    const secret = store.itemsIn("es").find(i => i.form === "secretword")!.id;
+    await store.saveAssessment({ item_id: kept, level: "produces", reason: "secret-reason", weak_points: null, trigger: "threshold", model: "p/m", last_observation_id: 3, created_at: "2026-11-16T00:00:00.000Z" }, [], undefined);
+    await store.replacePronunciations(secret, [{ pronunciation: "secret-sound", notation: "IPA", meaning: "secret-meaning" }], "2026-11-28T10:00:00.000Z");
+    await store.replacePronunciations(kept, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "secret-sense" }], "2026-11-28T10:00:00.000Z");
+    await store.recordBatchFailure("gone", "g3", "g3", "rejected", 3);
+    await store.recordAssessmentFailure(secret, 2);
+    return kept;
+  };
+  let replaced = 0;
+  for (let stopAt = 1; stopAt === 1 || replaced >= stopAt; stopAt++) {
+    const { dir, dispose } = tempDir(); t.after(dispose);
+    const kept = await seed(dir);
+    const real = storageIn(dir);
+    replaced = 0;
+    const count = () => { if (++replaced === stopAt) throw new Error("stopped"); };
+    const stopping: PluginStorage = { withWriteScope: (write, options) => real.withWriteScope(scope => write({ ...scope,
+      replaceText(target, text) { count(); scope.replaceText(target, text); },
+      replaceJsonl(target, rows) { count(); scope.replaceJsonl(target, rows); } }), options) };
+    const store = await Store.open(stopping);
+    replaced = 0;
+    const stopped = await store.purgeChat("gone").then(() => false, () => true);
+    const reopened = await Store.open(storageIn(dir));
+    await reopened.purgeChat("gone");
+    assert.doesNotMatch(files(dir).map(name => read(dir, name)).join("\n"), /secret|gone/, `stopped before file ${stopAt}`);
+    assert.deepEqual(reopened.itemsIn("es").map(i => i.id), [kept]);
+    if (!stopped) break;
+  }
+});
+
+it("keeps both answers when two chats use one message id", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const item = await withItem(store);
+  await store.saveBatch("c2", "b2", [], [{ ...evidence, chat_id: "c2", item_id: item }]);
+  assert.equal(store.allObservations(item).length, 2);
+});
+
+it("applies two settings changes made at once, both", async t => {
+  const { store, dir, dispose } = await tempStore(); t.after(dispose);
+  await Promise.all([store.updateSettings(s => ({ ...s, languages: ["es"] })), store.updateSettings(s => ({ ...s, regions: { es: "MX" } }))]);
+  const reopened = await Store.open(storageIn(dir));
+  assert.deepEqual([reopened.settings().languages, reopened.settings().regions], [["es"], { es: "MX" }]);
+});
+
+it("does not save pronunciations asked for before records were removed", async t => {
+  const { store, dispose } = await tempStore(); t.after(dispose);
+  const item = await withItem(store);
+  const asked = store.removals();
+  await store.purgeChat("another");
+  await assert.rejects(store.replacePronunciations(item, [{ pronunciation: "ˈkasa", notation: "IPA", meaning: "house" }], "2026-11-28T10:00:00.000Z", "house", asked), /removed while/);
+  assert.equal(store.pronunciations(item).length, 0);
+});

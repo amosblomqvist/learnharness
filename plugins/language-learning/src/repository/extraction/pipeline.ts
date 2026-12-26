@@ -7,7 +7,7 @@ import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } fro
 import { languageName } from "../sessions/languages.ts";
 import { GAP, displayForm, formKey, markFold, romanized, spacedScript, trimEnds } from "../words/normalize.ts";
 import { holdsForm, holdsWord, itemOf, namedForm, wordKeys } from "../words/word-match.ts";
-import { parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
+import { acceptedTranscript, parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
 import { FORM_TESTS } from "../questions/drill.ts";
 import { languageKind } from "../sessions/kinds.ts";
 import { regionOf } from "../sessions/settings.ts";
@@ -27,10 +27,7 @@ class WorkerError extends Error {
 }
 /** The codes that mean the model had its turns and gave no answer the validator accepted. */
 const REJECTED = new Set<TaskErrorCode>(["max_turns", "no_result"]);
-/** True for an outage, a timeout, a storage error or a cancelled call. These say nothing about the batch or the
- * item, so they don't count as a failed try. */
-function isOutage(error: unknown): boolean { return (error instanceof WorkerError && !REJECTED.has(error.code)) || error instanceof NotReady; }
-/** What one failed try at a batch counts as. Only the model's rejected answers count
+/** What one failed try at a batch or an assessment counts as. Only the model's rejected answers count
  * toward the three failures. Anything else is retried and never counted: a failed model call (run_error, which is how
  * a provider or network outage arrives), a timeout, a cancelled call, and a local fault such as an unreadable chat or a
  * storage error. */
@@ -54,6 +51,8 @@ interface PipelineDeps {
   changed(): void;
   now?: () => Date;
   newId?: () => string;
+  /** Whether the chat is older than the repository: a development build's chat, never read. */
+  madeBefore?(chatId: string): boolean;
 }
 
 interface PipelineStatus {
@@ -110,9 +109,10 @@ export class Pipeline {
   extractBatch(batch: DeliveredBatch & { recordKindId?: string }): Promise<void> {
     return this.serial(async () => {
       batch.signal.throwIfAborted();
-      // Words the turn's questions brought may still be on their way to the files.
-      await this.deps.store.settled();
-      if (this.deps.store.batchState(batch.batchId)) return;
+      // Words the turn's questions brought may still be on their way to the files, and a write that stopped part way
+      // is finished first, so what is saved already is not asked about again.
+      await this.deps.store.recover();
+      if (this.deps.store.batchState(batch.batchId) || this.deps.madeBefore?.(batch.chatId)) return;
       const own = this.grouped === 0;
       if (own) this.begin();
       try { await this.foldBatch(batch); }
@@ -155,8 +155,12 @@ export class Pipeline {
       if (!kind) throw new Error(`${batch.sessionKindId} is not a language session kind.`);
       if (!store.settings().languages.includes(kind.language)) throw new NotListed(`${kind.language} is not on the languages list.`);
       // The host's captured transcript, which the batch's members and coverage belong to, not the chat as it is now.
-      const all = renderAll(batch.context.messages);
-      const selected = selectBatch(all, new Set(batch.messages.map(m => m.id)));
+      const all = renderAll(acceptedTranscript(batch));
+      // A batch can be delivered again cut differently (more was said before it was marked covered): messages a saved
+      // batch already read are not read again.
+      const done = (id: string) => store.processedMessage(chatId, id) || store.skippedMessage(chatId, id);
+      const selected = selectBatch(all, new Set(batch.messages.map(m => m.id).filter(id => !done(id))));
+      if (selected) selected.messages = selected.messages.filter(m => !done(m.id));
       // What the batch reads, the open tail carried from the batch before included. A tail left for a later
       // batch is not given up on with this one.
       read = selected?.messages.map(m => m.id) ?? [];
@@ -164,6 +168,8 @@ export class Pipeline {
         await store.saveBatch(chatId, batchId, [], [], [], [], batch.signal);
         return;
       }
+      const full = store.full();
+      if (full) throw full;
       const models = await this.models().catch(error => { throw new NotReady(errorText(error)); });
       if (!models) throw new NotReady("Set the extractor and auditor models first.");
       // In a practice session the extractor sees the items due_items handed out so far.
@@ -259,6 +265,9 @@ export class Pipeline {
    * assessment clears the mark. */
   private async assessDue(models: Models): Promise<void> {
     const { store } = this.deps;
+    await store.recover();
+    const full = store.full();
+    if (full) { this.fail(full.message); return; }
     const settings = store.settings();
     const marked = new Set(store.markedForReview());
     for (const itemId of new Set([...store.itemsWithUnassessedEvidence(), ...marked])) {
@@ -295,7 +304,7 @@ export class Pipeline {
         this.deps.changed();
       } catch (error) {
         if (this.deps.signal.aborted) return;
-        const waits = !isOutage(error) && await store.recordAssessmentFailure(itemId, newest) >= MAX_ASSESSMENT_FAILURES;
+        const waits = strikeOf(error) !== null && await store.recordAssessmentFailure(itemId, newest) >= MAX_ASSESSMENT_FAILURES;
         this.fail(`Assessing "${item.form}" failed ${waits ? "3 times and waits for new evidence" : "and will be retried"}: ${errorText(error)}`);
       }
     }
