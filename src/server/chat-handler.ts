@@ -20,6 +20,7 @@ import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
 	noteSteersDurable,
+	hasPostSkipUserSteer,
 	reconcileUserSteers,
 	registerLiveAgent,
 	restoreUncommittedAutomatic,
@@ -63,14 +64,14 @@ import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, 
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
-import { applyParkedDismissal } from "./dismissal-park.ts";
+import { applyParkedDismissal, type AppliedDismissal } from "./dismissal-park.ts";
 import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { savedSessionMemory } from "./session-query/evidence.ts";
 import { ANTIGRAVITY_SIDE_CONTEXT_BUDGET_ERROR, SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { clearForegroundTurnRequirement, registerTurn, rememberTurnFailure, requireForegroundTurn, settledTurnResponse, turnFailure, turnRequiresForeground, unregisterTurn } from "./turn-runs.ts";
 import { normalizePracticeAppend, persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
-import { hasUnresolvedQuestion, isNeutralTailMarker, nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, selectedPracticeHistoryOf } from "../core/native-messages.ts";
+import { hasUnresolvedQuestion, isNeutralTailMarker, isSideQuestionMarker, nativePoseSources, pendingPluginQuestionOf, pluginQuestionCallsOf, pluginQuestionResultMatches, questionCallsOf, selectedPracticeHistoryOf } from "../core/native-messages.ts";
 import { readPluginQuestionMessageAnnotation, samePluginQuestionOccurrence, type PluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions, composeSessionKindInstructions, type AgentSessionKind } from "../agent/teacher-agent.ts";
 import { ensureCompacted, kickCompaction, effectiveThresholdTokens, projectedContextTokens, compactionInFlight } from "./compaction.ts";
@@ -323,7 +324,15 @@ export async function handleChatInput(
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean; phase: ConversationPhase }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
 	canDeliverWake?: () => boolean,
+	// Internal only: a real learner steer accepted during this applied skip.
+	// A public continuation cannot acquire this authority from its body.
+	postSkip?: AppliedDismissal,
 ): Promise<Response> {
+	const postSkipStillOwed = (messages: readonly LhMessage[]) => !postSkip || (
+		postSkip.kind === "question" &&
+		messages.findLast(message => !isSideQuestionMarker(message) && !(message.role === "custom" && message.customType === "compaction"))?.id === postSkip.resultId &&
+		!hasUnresolvedQuestion(messages) && hasPostSkipUserSteer(chatId, postSkip.generation, messages)
+	);
 	// READ-ONLY SESSIONS (stage B, owner P5 2026-11-17): a plugin session kind
 	// whose plugin is disabled, missing or no longer registers it refuses ALL
 	// model work here, before any effect (no reconciliation write, no claim).
@@ -356,6 +365,7 @@ export async function handleChatInput(
 	const backgroundInput = input.type === "continue" || input.type === "steers";
 	const failedLearnerWake = () => Response.json({ error: ANTIGRAVITY_LEARNER_WRITE_FAILED }, { status: 403 });
 	if (backgroundInput && hasPendingAcpLearnerWriteFailure(record.messages)) return failedLearnerWake();
+	if (!postSkipStillOwed(record.messages)) return settledTurnResponse();
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
@@ -467,7 +477,7 @@ export async function handleChatInput(
 	// placement mirrors the BYOK/key gates — BEFORE appends and
 	// beginTurn, no liveness effects — and the record re-reads after
 	// because compaction appends the marker.
-	const callPurpose = { background: input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground") };
+	const callPurpose = { background: !postSkip && (input.type === "steers" || (input.type === "continue" && reconstructRequestCause(record.messages) !== "foreground")) };
 	let requestCycle: SubscriptionRequestCycle | undefined;
 	const tentativeSideIds = new Set<string>();
 	const admittedSideIds = new Set<string>();
@@ -552,7 +562,7 @@ export async function handleChatInput(
 		{
 			chatStore: stores.chatStore,
 			engine: compactionEngine,
-			canStart: () => !chatDeletionReserved(chatId) && !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider),
+			canStart: () => !chatDeletionReserved(chatId) && !isTurnRunning(chatId) && connectionBackgroundAllowed(conversation.provider) && (!postSkip || postSkipStillOwed(stores.chatStore.getChat(chatId)?.messages ?? [])),
 			...(sessionKind.status === "plugin" ? { canUseRecord: bindingCurrent } : {}),
 			modelId: modelIdForCompaction,
 			kind: turnPhaseOf(shape, record.messages),
@@ -633,6 +643,10 @@ export async function handleChatInput(
 		} catch { return false; }
 		return true;
 	};
+	// A competing submission may have delivered the queued learner words
+	// while this preflight awaited catalog, compaction or plugin readiness.
+	// Never run an empty continuation or cross a new question boundary.
+	if (!postSkipStillOwed(record.messages)) return settledTurnResponse();
 	if (!submissionIsCurrent()) return staleSubmission();
 	// Recompute Retry eligibility on current truth, still before beginTurn.
 	// A compaction marker or another writer may have landed during awaits.
@@ -1095,7 +1109,7 @@ export async function handleChatInput(
 		// run's first LLM call (the native replacement for continuation
 		// coalescing). Settlement still cannot beat the flow below: it needs
 		// a streamed response, which never happens inside the constructor.
-		registerLiveAgent(chatId, constructed, !automaticTurn,
+		registerLiveAgent(chatId, constructed, !!postSkip || !automaticTurn,
 			input.type === "steers" ? new Set(appends.map((message) => message.id)) : undefined,
 			canUseSession);
 		// Debug recorder run marker (owner, 2026-10-04): correlates the
@@ -1282,7 +1296,7 @@ export async function handleChatInput(
 				// real truth — BEFORE endTurn, so "turn-settled" guarantees a
 				// subsequent fetch reads the dismissal already in the record
 				// (the same ordering law as persistTurn itself).
-				settleDismissal();
+				const appliedDismissal = settleDismissal();
 				// A warm ACP session is only a cache of the canonical transcript.
 				// Publish its verified identity after every durable settlement write
 				// and before relinquishing turn ownership.
@@ -1321,7 +1335,26 @@ export async function handleChatInput(
 				// Composer steers (2026-10-03): delivered ids dropped, stranded
 				// ones stay parked for the chat's next run (the registry is the
 				// stranding safety net — the agent's undrained copy died above).
+				// The question stopper returns before that poll, so a message
+				// typed after Skip — while this turn was still the live agent —
+				// is parked here even though the learner already sent it.
 				reconcileUserSteers(chatId, [...stamped, ...localFailure]);
+				// A skip still waits when the learner has not spoken. A message
+				// accepted during THIS park is that next message: continue once,
+				// and the parked copy rides the new run's start poll. A steer
+				// from before the skip stays parked until an explicit send.
+				// Practice discards are not included; their conclude pair is
+				// still attached by the next explicit input.
+				if (appliedDismissal?.kind === "question" && hasPostSkipUserSteer(chatId, appliedDismissal.generation)) {
+					void handleChatInput(chatId, { type: "continue" }, buildAgent, sideContext, undefined, appliedDismissal)
+						.then(async (res) => {
+							if (!res.ok && res.status !== 409) console.error(`[chat ${chatId}] post-skip message was not delivered (${res.status})`);
+							await res.arrayBuffer().catch(() => undefined);
+						})
+						.catch((err: unknown) => {
+							console.error(`[chat ${chatId}] post-skip message was not delivered:`, err);
+						});
+				}
 				// THE SETTLE KICK (owner round 14): the turn settled — if the
 				// projection is now over threshold, the summary starts in the
 				// background, INSIDE the learner's reading/answering pause

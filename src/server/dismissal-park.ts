@@ -37,25 +37,46 @@ import type { SavedChatRecord } from "../core/contracts/chat.ts";
 export type ParkedDismissal = unknown;
 
 type SessionCheck = (record: SavedChatRecord) => boolean;
-interface ParkedIntent { input: ParkedDismissal; canUseSession?: SessionCheck }
-interface LhGlobal {
-	__lhParkedDismissals?: Map<string, ParkedIntent>;
+
+interface StoredPark {
+	input: ParkedDismissal;
+	/** Identifies this park. A composer steer accepted while it is waiting
+	 *  records the same number, so settlement can tell that message from a
+	 *  steer that was already queued. */
+	generation: number;
+	canUseSession?: SessionCheck;
 }
 
-function registry(): Map<string, ParkedIntent> {
+interface ParkState {
+	entries: Map<string, StoredPark>;
+	nextGeneration: number;
+}
+
+interface LhGlobal {
+	__lhParkedDismissalState?: ParkState;
+}
+
+function state(): ParkState {
 	const g = globalThis as typeof globalThis & LhGlobal;
-	return (g.__lhParkedDismissals ??= new Map<string, ParkedIntent>());
+	return (g.__lhParkedDismissalState ??= { entries: new Map(), nextGeneration: 1 });
 }
 
 /** Park (or overwrite) the chat's dismissal intent. Called by the dismiss
  *  route when a turn owns the chat. */
 export function parkDismissal(chatId: string, input: ParkedDismissal, canUseSession?: SessionCheck): void {
-	registry().set(chatId, { input, canUseSession });
+	const parks = state();
+	parks.entries.set(chatId, { input, generation: parks.nextGeneration++, canUseSession });
 }
 
-function takeIntent(chatId: string): ParkedIntent | undefined {
-	const parked = registry().get(chatId);
-	registry().delete(chatId);
+/** The generation of the chat's current park, or null when nothing is parked. */
+export function parkedDismissalGeneration(chatId: string): number | null {
+	return state().entries.get(chatId)?.generation ?? null;
+}
+
+function takeIntent(chatId: string): StoredPark | undefined {
+	const parked = state().entries.get(chatId);
+	if (parked === undefined) return undefined;
+	state().entries.delete(chatId);
 	return parked;
 }
 
@@ -70,16 +91,21 @@ export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
  *  record. The append path is the route's own (dismissAppends); a
  *  ChatInputError means the dismissed thing never materialized — the park
  *  is dropped, silence is the correct outcome. Emits "record-changed"
- *  exactly when something was written. */
-export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions, canSettle?: SessionCheck): void {
+ *  exactly when something was written.
+ *
+ *  Returns which park landed. "question" is a skipped check (builtin or
+ *  plugin). "problem" is a practice discard — its conclude pair still
+ *  waits for the next explicit input. Null means nothing was written. */
+export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions, canSettle?: SessionCheck): AppliedDismissal | null {
 	// Consume even on refusal; a replacement registration cannot revive it.
 	const intent = takeIntent(chatId);
-	if (!intent || intent.input === null) return;
+	if (!intent || intent.input === null) return null;
 	const record = chatStore.getChat(chatId);
-	if (!record || intent.canUseSession?.(record) === false || canSettle?.(record) === false) return;
+	if (!record || intent.canUseSession?.(record) === false || canSettle?.(record) === false) return null;
 	const { input } = intent;
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input as { type: string });
+		const problem = (input as { type?: string }).type === "dismiss-problem";
 		const appends = (input as { type?: string }).type === "dismiss-plugin-question"
 			? preparePluginQuestionDismissal(record, input as PluginQuestionDismissInput)
 			: dismissAppends(record, input as Parameters<typeof dismissAppends>[1]);
@@ -87,8 +113,15 @@ export function applyParkedDismissal(chatStore: ChatStore, chatId: string, optio
 		// side exchanges pending until that call's context-budget gate.
 		chatStore.saveMessages(chatId, [...record.messages, ...appends], options);
 		emit("record-changed", { chatId });
+		return { kind: problem ? "problem" : "question", generation: intent.generation, resultId: appends[appends.length - 1]!.id };
 	} catch (err) {
-		if (err instanceof ChatInputError) return; // never materialized — drop
+		if (err instanceof ChatInputError) return null; // never materialized — drop
 		throw err;
 	}
+}
+
+export interface AppliedDismissal {
+	kind: "question" | "problem";
+	generation: number;
+	resultId: string;
 }
