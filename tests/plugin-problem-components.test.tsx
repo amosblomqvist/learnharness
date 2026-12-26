@@ -8,6 +8,7 @@ import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
+import { clearFocusFlash } from "../components/arrival-flash.ts";
 import type { PluginProblemDraft } from "../components/session-core.ts";
 import type { ProblemRendererRegistration } from "../components/plugin-manager.ts";
 import type { PluginProblemSnapshot, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmission, PluginSubmissionTarget, PluginSurfaceTarget, PluginQuestionEditorKey } from "../src/core/index.ts";
@@ -23,7 +24,10 @@ async function dom() {
   const parsed = parseHTML("<html><body><div id='root'></div></body></html>");
   let active: Element = parsed.document.body;
   Object.defineProperty(parsed.document, "activeElement", { get: () => active });
-  parsed.window.HTMLElement.prototype.focus = function () { active = this; };
+  parsed.window.HTMLElement.prototype.focus = function () {
+		active = this;
+		this.dispatchEvent(new parsed.window.Event("focusin", { bubbles: true }));
+	};
   parsed.window.HTMLElement.prototype.blur = function () { if (active === this) active = parsed.document.body; };
   const previous = new Map<string, PropertyDescriptor | undefined>();
   for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, HTMLElement: parsed.window.HTMLElement,
@@ -110,6 +114,8 @@ async function preparingFixture() {
 
 test("practice reservation survives its own preparing re-render, captures after dictation and blocks duplicate submits", async () => {
   const f = await preparingFixture();
+  // The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+  assert.ok(document.querySelector("#prepared-code-editor")!.closest("[data-plugin-mount]"));
   await f.submit();
   assert.equal(f.runner.occupied, true);
   assert.ok(document.querySelector('[data-testid="practice-send"]')!.hasAttribute("disabled"));
@@ -167,8 +173,17 @@ test("native plugin problem editor composes choice widget focus and selection wi
   assert.equal((await press("Enter")).defaultPrevented, true); assert.equal(f.state.inputs.length, 0, "editor explicitly claimed Enter; no activation is synthesized");
   assert.equal((await press("Enter", { metaKey: true })).defaultPrevented, true); assert.equal(f.state.inputs.length, 1);
   assert.deepEqual(calls, ["Enter"]); assert.deepEqual(f.state.inputs[0], { type: "plugin-problem-submission", problemId: snapshot.problemId, occurrence, submission: "b", thinking: "original thinking" });
+  // Tab flashes the box it lands in; the boxes are told apart by their left edge.
+  const boxes = [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")];
+  assert.equal(boxes.length, 2, "the editor and the thinking field");
+  boxes.forEach((box, index) => { box.getBoundingClientRect = () => ({ left: index * 100, top: 0, right: index * 100 + 50, bottom: 20, width: 50, height: 20 }) as DOMRect; });
+  const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(outline => outline.style.left);
+  clearFocusFlash();
   await press("Tab"); assert.ok(document.activeElement === document.querySelector('[data-testid="practice-thinking-field"] [data-file-path-input]'));
+  assert.deepEqual(flashed(), ["100px"], "the thinking field flashes");
   await press("Tab"); assert.ok(document.activeElement === b);
+  assert.deepEqual(flashed(), ["0px"], "the editor flashes");
+  clearFocusFlash();
   f.state.ready = false; await f.render(); assert.ok(b.hasAttribute("disabled"));
   assert.equal((await press("Enter", { ctrlKey: true })).defaultPrevented, false); assert.equal(f.state.inputs.length, 1);
 });
@@ -241,6 +256,9 @@ test("submitted rendering owns generation-scoped header/body/footer slots and sa
   assert.deepEqual(contexts[0]?.processing, { result: true });
   const footer = contexts[0]!.footerContainer!;
   assert.equal(Object.isFrozen(footer), false);
+  // The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+  const card = footer.closest("[data-plugin-mount]");
+  assert.ok(card && contexts[0]!.headerContainer!.closest("[data-plugin-mount]") === card, "one owner for header, body and footer");
   assert.equal(footer.parentElement, document.querySelector('[data-testid="plugin-problem-submitted"]')!.lastElementChild);
   const elements = Array.from(document.querySelectorAll("*"));
   assert.ok(elements.indexOf(document.querySelector('[data-testid="your-thinking"]')!) < elements.indexOf(footer));

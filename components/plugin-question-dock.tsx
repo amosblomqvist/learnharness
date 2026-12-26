@@ -10,13 +10,14 @@ import { QuestionDockBar } from "./question-dock";
 import { PathInput } from "./path-input";
 import { finishDictation, joinDictation, usePluginQuestionDictationTarget } from "./dictation";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
 import { ownPluginQuestionKeys, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
 import { createQuestionEditorLease, type QuestionEditorLease } from "./plugin-question-editor";
 import { PluginQuestionPresentation, questionMountContext, questionRendererMatches } from "./plugin-question-slots";
 import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { Button } from "./ui/button";
+import { flashFocus } from "./arrival-flash";
 
 const keyOf = (snapshot: PluginSavedQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
 
@@ -86,12 +87,12 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	const submit = useCallback(async () => {
 		const before = current.current;
 		const handle = lease.current;
-		if (latch.current || before.reconciliation !== "ready" || !before.ready || !before.expanded || before.reveal || !before.available || !before.registration || leaseRegistration.current !== before.registration || leaseKey.current !== keyOf(before.snapshot) || before.failed || !handle?.ready || !isInteractionScopeEligible(root.current, controller)) return;
+		if (latch.current || before.reconciliation !== "ready" || !before.ready || !before.expanded || before.reveal || !before.available || !before.registration || leaseRegistration.current !== before.registration || leaseKey.current !== keyOf(before.snapshot) || before.failed || !handle?.ready || !isShownOnPage(root.current, controller)) return;
 		latch.current = true; setSubmitting(true);
 		try {
 			const valid = () => {
 				const now = current.current;
-				return lease.current === handle && handle.ready && keyOf(now.snapshot) === keyOf(before.snapshot) && now.snapshot.questionId === before.snapshot.questionId && now.reconciliation === "ready" && now.ready && now.expanded && !now.reveal && now.available && !!now.registration && leaseRegistration.current === now.registration && leaseKey.current === keyOf(now.snapshot) && !now.failed && isInteractionScopeEligible(root.current, controller) && now.draft.answer.status === "ready";
+				return lease.current === handle && handle.ready && keyOf(now.snapshot) === keyOf(before.snapshot) && now.snapshot.questionId === before.snapshot.questionId && now.reconciliation === "ready" && now.ready && now.expanded && !now.reveal && now.available && !!now.registration && leaseRegistration.current === now.registration && leaseKey.current === keyOf(now.snapshot) && !now.failed && isShownOnPage(root.current, controller) && now.draft.answer.status === "ready";
 			};
 			const capture = (): Extract<ChatInput, { type: "plugin-question-answer" }> => {
 				const now = current.current;
@@ -127,6 +128,8 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 			// chain must blur instead of wrapping straight back into the editor.
 			if (key === "Escape" && chain.length === 1) { if (active instanceof HTMLElement) active.blur(); return; }
 			const index = chain.findIndex(field => field.contains()); chain[(index + 1) % chain.length]!.focus();
+			const landed = document.activeElement;
+			if (landed && landed !== document.body) flashFocus(landed, controller);
 		},
 	}), [controller, readingRef]);
 
@@ -150,16 +153,16 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	return <div ref={root} data-testid="plugin-question-dock">
 		{!expanded && <QuestionDockBar toolName="explain" question={snapshot.input.question} toolLabel={snapshot.label} variant={reveal ? "reveal" : "collapsed"} onExpand={() => { void finishDictation().then(onExpand, () => {}); }} />}
 		<div className={expanded ? "dock-variant" : "invisible h-0 overflow-hidden"}>
-			<div className="space-y-3 px-4 py-3">
+			<div data-plugin-mount="" className="space-y-3 px-4 py-3">
 				<div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.input.type === "predict" ? "Prediction" : snapshot.label}</div>
 				<PluginQuestionPresentation snapshot={snapshot} chatId={chatId} registration={mountRegistration} failed={() => { setFailed(true); lease.current?.dispose(); }} />
 				{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
 				{showUnavailable && <p role="status" className="text-sm text-muted-foreground">Question unavailable</p>}
-				<div ref={editor} className={unavailable || failed ? "hidden" : "min-w-0"} />
+				<div ref={editor} data-lh-flash-box="" className={unavailable || failed ? "hidden" : "min-w-0"} />
 			</div>
 			{/* Plugin DOM is intentionally outside the footer's native form. */}
 			<form onSubmit={event => { event.preventDefault(); void submit(); }} className="border-t border-border/60 p-1.5">
-				<div data-testid={snapshot.showThinking && !dismissOnly ? "thinking-field" : undefined}
+				<div data-testid={snapshot.showThinking && !dismissOnly ? "thinking-field" : undefined} data-lh-flash-box={snapshot.showThinking && !dismissOnly ? "" : undefined}
 					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && !dismissOnly && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>

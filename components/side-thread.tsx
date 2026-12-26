@@ -1,5 +1,6 @@
 "use client";
 
+import { mouseFocusedControl } from "./enter-submits";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, CornerDownLeft, MessageCircleQuestion, Mic, Square } from "lucide-react";
 import { actionForBinding, collectCitations, eventBinding, focusKeepsKey, isAntigravitySideContinuationUnavailable, SIDE_QUOTE_MAX_CHARS, SIDE_QUESTION_MAX_CHARS, type TextSelector, type TutorCitation } from "@/src/core";
@@ -119,6 +120,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				} else if (event.key === "Enter") {
 					// This companion owns its controls even when docked. Preserve
 					// native button activation, but never submit the main question.
+					if (mouseFocusedControl(event.nativeEvent)) event.preventDefault();
 					event.stopPropagation();
 				}
 			}}>

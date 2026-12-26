@@ -1,10 +1,11 @@
 import React, { act, useCallback, useRef } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { KeyboardShortcuts } from "../components/keyboard-shortcuts.tsx";
-import { formatBinding } from "../src/core/keyboard.ts";
+import { formatBinding, saveOverrides } from "../src/core/keyboard.ts";
 import { parseHTML } from "linkedom";
 import {
 	InteractionLayersProvider, useInteractionLayers, type InteractionLayersController,
@@ -25,6 +26,7 @@ import { rightPanelState } from "../components/right-panel-state.ts";
 import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { bindPluginContentScope } from "../components/plugin-content-scope";
 import { ownPluginQuestionKeys } from "../components/plugin-question-keys";
+import { clearFocusFlash } from "../components/arrival-flash";
 
 let root: Root | undefined;
 let cleanup: (() => void) | undefined;
@@ -301,11 +303,22 @@ it("portaled plugin popup retains only its own model/thinking input profile, nev
 it("question's visible plain-Tab row/thinking cycle survives native Tab prevention, but does nothing behind a modal", async () => {
 	const f = fixture();
 	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} /><div data-testid="modal" tabIndex={-1} /></>);
+	// Each box gets its own left edge, so the one flashing can be told apart.
+	for (const [edge, box] of [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")].entries()) {
+		box.getBoundingClientRect = () => ({ left: edge + 1, top: 0, right: edge + 2, bottom: 1 }) as DOMRect;
+	}
+	const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(node =>
+		[...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")][parseInt(node.style.left) - 1]?.getAttribute("data-testid") ??
+		[...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")][parseInt(node.style.left) - 1]?.getAttribute("data-question-options"));
 	const first = await f.key(document.body, "Tab"); assert.equal(first.defaultPrevented, true);
 	assert.ok(f.focus().closest("[data-kbdrow]"));
+	assert.deepEqual(flashed(), [""], "the answer list flashes");
 	await f.key(f.focus(), "Tab"); assert.ok(f.focus().closest("[data-testid='thinking-field']"));
+	assert.deepEqual(flashed(), ["thinking-field"]);
+	clearFocusFlash();
 	const remove = f.addLayer("modal", "modal", get("modal")); get("modal").focus();
 	await f.key(get("modal"), "Tab"); assert.equal(f.focus(), get("modal"));
+	assert.deepEqual(flashed(), []);
 	remove();
 });
 
@@ -369,12 +382,22 @@ it("a walked native question coexists with focused plugin controls without steal
 		assert.equal(nativeRow.querySelector("kbd"), null);
 		assert.equal(get("plugin-options").querySelector("kbd"), null);
 		const beforeDigits = changes.length;
-		for (const id of ["options", "toggle", "select", "range", "confidence", "segments", "disclosure", "checkbox", "number", "textarea"]) {
-			const control = get(`plugin-${id}`).querySelector<HTMLElement>("button,input,select,textarea")!; control.focus();
-			for (const digit of ["1", "2"]) assert.equal((await f.key(control, digit)).defaultPrevented, false, `${id}: ${digit}`);
-			assert.equal(dock.querySelector('[data-kbdrow][aria-checked="true"]'), null, `native selection unchanged on ${id}`);
-			assert.equal(changes.length, beforeDigits, `no new number shortcut on ${id}`);
+		const control = (id: string) => get(`plugin-${id}`).querySelector<HTMLElement>("button,input,select,textarea")!;
+		const picked = () => dock.querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+		// Text and number fields, drop-downs and plugin answer lists use digits.
+		for (const id of ["options", "select", "number", "textarea"]) {
+			control(id).focus();
+			for (const digit of ["1", "2"]) assert.equal((await f.key(control(id), digit)).defaultPrevented, false, `${id}: ${digit}`);
+			assert.equal(picked(), null, `native selection unchanged on ${id}`);
 		}
+		// The other controls ignore digits, so those still reach the question.
+		for (const [index, id] of ["toggle", "range", "confidence", "segments", "disclosure", "checkbox"].entries()) {
+			const row = (index + 1) % 2; // ends on the first row, which the Space check below acts on
+			control(id).focus();
+			assert.equal((await f.key(control(id), String(row + 1))).defaultPrevented, true, id);
+			assert.equal(picked(), String(row), `${id} lets a digit pick an answer`);
+		}
+		assert.equal(changes.length, beforeDigits, "no digit changes a plugin control");
 		// Native keys remain global when no standalone control owns them.
 		document.body.focus(); assert.equal((await f.key(document.body, " ")).defaultPrevented, true);
 		assert.equal(nativeRow.getAttribute("aria-checked"), "true");
@@ -408,7 +431,7 @@ for (const [source, command] of [["SDK", "Enter"], ["schema", " "], ["schema", "
 			const selection = command === "Enter" ? "true" : "false";
 			assert.equal(nativeRow.getAttribute("aria-checked"), selection);
 			const trigger = target.querySelector<HTMLButtonElement>("button[data-thin-select]")!;
-			trigger.focus();
+			keyboardFocus(trigger);
 			const event = await f.key(trigger, command);
 			assert.equal(submits, 0, "the dock must not submit its draft");
 			assert.equal(nativeRow.getAttribute("aria-checked"), selection, "the dock must not select a walked row");
@@ -495,14 +518,15 @@ it("panel keys are local to the active companion; hidden origins never claim mai
 	for (const [event, listener] of Object.entries(listeners)) window.addEventListener(event, listener);
 	try {
 		get("second").focus();
+		// Enter and chat shortcuts reach the page from the companion; Tab does not.
 		await f.key(get("second"), "Enter"); await f.key(get("second"), "Tab"); await f.key(get("second"), "d", { ctrlKey: true });
-		assert.deepEqual(calls, { submits: 0, fields: 0, dictation: 0, plugin: 1, closes: 0, aborts: 0, sidebar: 0 });
+		assert.deepEqual(calls, { submits: 1, fields: 0, dictation: 0, plugin: 1, closes: 0, aborts: 0, sidebar: 0 });
 		await f.key(get("first"), "d", { ctrlKey: true }); await f.key(get("first"), "Escape");
 		assert.equal(calls.plugin, 1); assert.equal(calls.closes, 0);
 		await f.key(get("second"), "Escape"); assert.equal(calls.closes, 1); assert.equal(calls.aborts, 0);
 		await f.key(get("second"), "b", { ctrlKey: true }); assert.equal(calls.sidebar, 1, "global app navigation stays available");
 		get("main").focus(); await f.key(get("main"), "Enter"); await f.key(get("main"), "Tab"); await f.key(get("main"), "d", { ctrlKey: true });
-		assert.deepEqual(calls, { submits: 1, fields: 1, dictation: 1, plugin: 1, closes: 1, aborts: 0, sidebar: 1 });
+		assert.deepEqual(calls, { submits: 2, fields: 1, dictation: 1, plugin: 1, closes: 1, aborts: 0, sidebar: 1 });
 	} finally {
 		off(); for (const [event, listener] of Object.entries(listeners)) window.removeEventListener(event, listener);
 	}
@@ -682,4 +706,60 @@ it("Tab does not move panel focus; thinking and Ctrl+Tab switch only their exist
 		await f.key(get("outside"), "Tab"); assert.equal(fields, 1, "main field cycle remains unchanged");
 		assert.equal(focused(), "next-field", "Tab in a plain text field focuses the next field");
 	} finally { off(); window.removeEventListener("lh:kbd-cycle-fields", onFields); }
+});
+
+it("digits reach a visible question from the side panel; Space, arrows and a side question's keys stay put", async () => {
+	const f = fixture();
+	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
+		<aside data-right-panel="" data-testid="panel"><div data-testid="content" tabIndex={-1} /><div data-testid="side-thread"><button data-testid="side" /></div></aside></>);
+	const checked = () => get("question-dock").querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+	get("side").focus(); await f.key(get("side"), "1");
+	get("content").focus();
+	for (const key of [" ", "ArrowDown"]) assert.equal((await f.key(get("content"), key)).defaultPrevented, false, key);
+	assert.equal(checked(), null);
+	assert.equal((await f.key(get("content"), "2")).defaultPrevented, true);
+	assert.equal(checked(), "1");
+});
+
+it("digits type in a plugin's shadow-root field and a select, and answer past a checkbox, radio or slider", async () => {
+	const f = fixture();
+	await f.render(<><QuestionDock toolName="quiz" toolCallId="q" input={{ question: "Pick", options: [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }], correctAnswer: "yes", explanation: "Yes" }} expanded onExpand={() => {}} onSubmit={() => {}} dictationClaim={false} />
+		<div data-testid="host" /><input data-testid="checkbox" type="checkbox" /><input data-testid="radio" type="radio" /><input data-testid="range" type="range" /><select data-testid="select" /></>);
+	const checked = () => get("question-dock").querySelector('[data-kbdrow][aria-checked="true"]')?.getAttribute("data-kbdrow") ?? null;
+	// An open shadow root: the window sees the host as the target, the path holds the field.
+	const field = document.createElement("input");
+	const fromField = { composedPath: () => [field, get("host")] };
+	for (const key of ["2", " ", "ArrowDown"]) {
+		assert.equal((await f.key(get("host"), key, fromField)).defaultPrevented, false, key);
+	}
+	assert.equal(checked(), null, "the field keeps its keys");
+	await f.key(get("select"), "2");
+	assert.equal(checked(), null, "a select keeps digits");
+	for (const [id, digit, row] of [["checkbox", "2", "1"], ["radio", "1", "0"], ["range", "2", "1"]] as const) {
+		await f.key(get(id), digit);
+		assert.equal(checked(), row, id);
+	}
+});
+
+it("a dialog keeps Open Session Structure from the page under it", async () => {
+	const f = fixture();
+	const values = new Map<string, string>();
+	Object.defineProperty(window, "localStorage", { configurable: true, value: {
+		getItem: (name: string) => values.get(name) ?? null, setItem: (name: string, value: string) => values.set(name, value), removeItem: (name: string) => values.delete(name),
+	} });
+	saveOverrides({ "open-session-structure": "mod+alt+u" });
+	await f.render(<><Shortcuts /><div data-testid="dialog"><button data-testid="inside" /></div></>);
+	let opened = 0;
+	const onOpen = () => { opened++; };
+	window.addEventListener("lh:kbd-open-session-structure", onOpen);
+	try {
+		const press = () => f.key(get("inside"), "u", { code: "KeyU", metaKey: true, altKey: true });
+		let close!: () => void;
+		await act(async () => { close = f.addLayer("dialog", "modal", get("dialog")); });
+		await press();
+		assert.equal(opened, 0);
+		await act(async () => close());
+		await press();
+		assert.equal(opened, 1);
+	} finally { window.removeEventListener("lh:kbd-open-session-structure", onOpen); saveOverrides({}); }
 });
