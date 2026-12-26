@@ -1,4 +1,5 @@
 import React, { act, useState } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -102,8 +103,14 @@ test("the dictate chord in the side composer is consumed locally, not also sent 
 test("docked side-control Enter stays native and cannot submit the main question", async () => {
 	const f = await fixture(false, "panel");
 	const button = document.querySelector<HTMLButtonElement>('[data-testid="side-dictation-toggle"]')!;
-	const enter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
-	await act(async () => { button.dispatchEvent(enter); });
+	const press = async () => {
+		const enter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+		await act(async () => { button.dispatchEvent(enter); });
+		return enter;
+	};
+	assert.equal((await press()).defaultPrevented, true, "Enter never presses a mouse-focused control");
+	keyboardFocus(button, f.dom.window);
+	const enter = await press();
 	assert.equal(f.mainSubmits(), 0);
 	assert.equal(enter.defaultPrevented, false, "the browser still owns native button activation");
 	await act(async () => button.click());

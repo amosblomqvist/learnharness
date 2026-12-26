@@ -292,7 +292,7 @@ export function Home({
 
 	return (
 		<div ref={frameRef} data-page-frame="" className="flex h-dvh min-w-0">
-			<div className="relative min-w-0 flex-1">
+			<div data-lh-panel="main" className="relative min-w-0 flex-1">
 			{/* Window-drag strip (merged chrome, owner 2026-09-17): a dedicated
 			    mask element, deliberately FIRST in the DOM. Electron's app-region
 			    mask resolves by DOM order — a no-drag element subtracts only drag

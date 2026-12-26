@@ -53,7 +53,9 @@ function focusedPluginView(target: EventTarget | null, cover: HTMLElement | null
 }
 
 /** Window-bubble fallback only; never an independent low-level plugin listener. */
-export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: PluginFrontendManager | null, controller: InteractionLayersController | null): boolean {
+export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: PluginFrontendManager | null, controller: InteractionLayersController | null,
+	/** Only the focused view's own actions, which go before question and core keys. */
+	{ viewOnly = false } = {}): boolean {
 	if (!manager || !controller || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || event.getModifierState?.("AltGraph")) return false;
 	if (focusKeepsKey(event)) return false;
 	const binding = eventBinding(event), snapshot = manager.getSnapshot();
@@ -69,7 +71,12 @@ export function dispatchPluginActionShortcut(event: KeyboardEvent, manager: Plug
 	const view = focusedPluginView(event.target, foreground?.kind === "view" ? foreground.rootRef.current : null);
 	const inView = ({ pluginId, shortcut: { scope } }: PluginShortcutCandidate) =>
 		pluginId === view?.pluginId && scope !== "app" && !!scope.views?.includes(view.viewId);
+	// Over a question or core key, the view wins only while it holds focus, or
+	// covers the page while nothing does.
+	const target = event.target as Element | null;
+	const holdsKeys = !!target?.closest?.("[data-plugin-shortcut-view]") || target === target?.ownerDocument?.body;
 	const eligible = rows.filter(row => {
+		if ((viewOnly || row.priorityOver) && !(holdsKeys && inView(row))) return false;
 		if (!inView(row) && !pluginShortcutMatches(row, page)) return false;
 		if (!foreground) return true;
 		const root = foreground.rootRef.current;

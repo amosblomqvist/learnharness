@@ -1,4 +1,5 @@
 import React, { act, useRef, useState } from "react";
+import { clearFocusFlash } from "../components/arrival-flash";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -38,7 +39,10 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	let active: Element = dom.document.body;
 	Object.defineProperty(dom.document, "activeElement", { get: () => active });
-	dom.window.HTMLElement.prototype.focus = function () { active = this; };
+	dom.window.HTMLElement.prototype.focus = function () {
+		active = this;
+		this.dispatchEvent(new dom.window.Event("focusin", { bubbles: true }));
+	};
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
@@ -93,6 +97,8 @@ test("silent plugin preparation keeps its submit latch and current draft without
 	const f = await fixture({ prepareSubmission: async (capture, valid) => {
 		preparations++; await gate.promise; assert.equal(valid(), true); captured = capture(); return false;
 	} });
+	// The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+	assert.ok(document.getElementById("plugin-editor")!.closest("[data-plugin-mount]"));
 	await f.commandSubmit(); await f.commandSubmit();
 	assert.equal(preparations, 1); assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), true);
 	assert.doesNotMatch(document.body.textContent ?? "", /Preparing submission|Cancel/);
@@ -259,7 +265,9 @@ test("native plugin question editor uses controlled option UI without bypassing 
 	assert.equal((await pressQuestionKey("Enter")).defaultPrevented, true); assert.equal(f.state.sent.length, 1);
 	assert.equal((await pressQuestionKey("Enter", { ctrlKey: true })).defaultPrevented, true); assert.equal(f.state.sent.length, 2);
 	assert.deepEqual(calls, ["Escape", "Enter"], "reserved Mod+Enter never reaches the editor hook");
+	clearFocusFlash();
 	await pressQuestionKey("Tab"); assert.ok(document.activeElement === document.querySelector('[data-testid="thinking-field"] [data-file-path-input]'));
+	assert.equal(document.querySelectorAll(".lh-focus-flash").length, 1, "the field Tab lands in flashes");
 	await pressQuestionKey("Tab"); assert.ok(document.activeElement === b);
 	f.state.ready = false; await f.render(); assert.ok(b.hasAttribute("disabled"));
 	assert.equal((await pressQuestionKey("Enter", { ctrlKey: true })).defaultPrevented, false); assert.equal(f.state.sent.length, 2);

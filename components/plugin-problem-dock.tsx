@@ -9,7 +9,8 @@ import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { flashFocus } from "./arrival-flash";
+import { isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
@@ -79,7 +80,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       const now = current.current;
       return now.key === before.key && lease.current === handle && !!handle?.ready && owner.current === now.registration && ownerKey.current === now.key &&
         now.ready && now.available && now.reconciliation === "ready" && now.expanded && !now.compactionRunning && !!now.registration && !failed &&
-        now.draft.submission.status === "ready" && isInteractionScopeEligible(root.current, controller);
+        now.draft.submission.status === "ready" && isShownOnPage(root.current, controller);
     };
     // Preparation blocks admission, not the attempt that just reserved it.
     // The shared runner sets props.preparing before asynchronous capture resumes.
@@ -107,7 +108,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   useEffect(() => ownPluginQuestionKeys({
     eligible: () => {
       const now = current.current;
-      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
+      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isShownOnPage(root.current, controller);
     },
     contains: target => target instanceof Node && !!editor.current?.contains(target),
     key: key => lease.current?.key(key) ?? "pass",
@@ -115,6 +116,8 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     cycle() {
       const thinking = root.current?.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]');
       if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
+      const landed = document.activeElement;
+      if (landed && landed !== document.body) flashFocus(landed, controller);
     },
   }), [controller]);
   const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
@@ -126,7 +129,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
         editor: <div className="px-4 py-2">
           {reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing problem…</p>}
           {unavailable && <p role="status" className="text-sm text-muted-foreground">Problem unavailable</p>}
-          <div ref={editor} hidden={unavailable || failed} />
+          <div ref={editor} data-plugin-mount="" data-lh-flash-box="" hidden={unavailable || failed} />
         </div>,
         prepare: (captureThinking, clearThinking) => { void latestSubmit.current(captureThinking, clearThinking); },
       }} />
