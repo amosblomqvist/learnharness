@@ -150,6 +150,8 @@ describe("shared selection action registration", () => {
 			}
 			// The kind's plugin is off or gone: opted-in actions still work on the saved transcript.
 			assert.deepEqual(names("missing:lesson", "teaching"), ["Cite", "Ask", "owner-everywhere", "guest-everywhere"]);
+			// A malformed saved kind has no known owner, so it isn't treated as native.
+			assert.deepEqual(entriesFor("missing:retired_drill", "teaching"), f.core);
 			for (const kind of ["owner:chat", "guest:chat", "missing:chat"] as const) assert.deepEqual(entriesFor(kind, "free"), f.core);
 
 			assert.deepEqual(kinds, []);
