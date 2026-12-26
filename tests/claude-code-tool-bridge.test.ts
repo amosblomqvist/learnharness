@@ -158,7 +158,8 @@ test("individual MCP cancellation removes only that request and leaves the other
 	assert.deepEqual(cancellations, ["call-b"]);
 	const pending = bridge.getPendingToolCalls();
 	assert.deepEqual(pending.map((call) => call.id), ["call-a"]);
-	bridge.resolveToolCall(pending[0]!, toolResult([{ type: "text", text: "A" }]));
+	assert.equal(bridge.resolveToolCall({ id: "call-b", name: "read", arguments: { path: "b" } }, toolResult([{ type: "text", text: "B" }])), false);
+	assert.equal(bridge.resolveToolCall(pending[0]!, toolResult([{ type: "text", text: "A" }])), true);
 	assert.deepEqual((await first).content, [{ type: "text", text: "A" }]);
 	assert.deepEqual(bridge.getPendingToolCalls(), []);
 });

@@ -1838,3 +1838,76 @@ for (const sharedIdentity of [false, true]) test(`two concurrent stream owners k
 	assert.equal(one.calls.length, 1);
 	assert.equal(two.calls.length, 1);
 });
+
+test("PROV-3: MCP cancellation of an already-admitted tool call retires the parked process and replays real tool results cleanly", async (t) => {
+	const stdinDir = mkdtempSync(join(tmpdir(), "claude-prov3-stdin-"));
+	t.after(() => rmSync(stdinDir, { recursive: true, force: true }));
+	const stdinFile = join(stdinDir, "stdin.jsonl");
+
+	const callA: ToolUse = { id: "toolu_admitted_cancel_a", name: "read", arguments: { path: "a" } };
+	const callB: ToolUse = { id: "toolu_admitted_cancel_b", name: "read", arguments: { path: "b" } };
+	const batchLines = toToolUseMessage([callA, callB]);
+	const waiting = createFakeRun(t, [
+		...batchLines.slice(0, -1),
+		JSON.stringify({ fake: "start-call", ...callA }),
+		JSON.stringify({ fake: "start-call", ...callB }),
+		batchLines.at(-1)!,
+		JSON.stringify({ fake: "wait-for-message" }),
+		JSON.stringify({ fake: "cancel-call", id: callA.id }),
+		HOLD,
+	]);
+	const fresh = createFakeRun(t, readFixtureLines("text.jsonl"), { FAKE_CLAUDE_STDIN: stdinFile });
+	const stream = createClaudeCodeStreamFunction((args, options) => (waiting.calls.length === 0 ? waiting : fresh).runClaude(args, options));
+
+	const toolMessage = await runTurn(stream, [HI]);
+	assert.deepEqual(toolMessage.content.map((b) => (b.type === "toolCall" ? b.id : "")), [callA.id, callB.id]);
+
+	// Cancel callA over MCP while the process is parked waiting for Pi's tool results.
+	const parked = getOnlyCall(waiting.calls);
+	parked.child.send("cancel admitted callA");
+	await assertCleanedUp(parked);
+
+	// Continuation must NOT reuse the cancelled process or drop realResultA; it must replay cleanly.
+	const reply = await runTurn(stream, [HI, toolMessage, toToolResult(callA, "real result A"), toToolResult(callB, "real result B")]);
+	assert.equal(getText(reply), "hello there");
+	assert.equal(fresh.calls.length, 1, "cancelled admitted call must force a fresh replay process");
+	await assertCleanedUp(getOnlyCall(fresh.calls));
+
+	const stdin = readFileSync(stdinFile, "utf8");
+	assert.ok(stdin.includes("real result A"), `replayed stdin must contain real result A: ${stdin}`);
+	assert.ok(stdin.includes("real result B"), `replayed stdin must contain real result B: ${stdin}`);
+});
+
+for (const mismatch of ["changed model", "trailing user message", "changed history"] as const) {
+	test(`PROV-7: stale parked pendingError is discarded (not consumed) on ${mismatch}`, async (t) => {
+		const first: ToolUse = { id: `toolu_prov7_first_${mismatch.replace(/\s+/g, "_")}`, name: "read", arguments: { path: "a" } };
+		const second: ToolUse = { id: `toolu_prov7_second_${mismatch.replace(/\s+/g, "_")}`, name: "read", arguments: { path: "b" } };
+		const failing = createFakeRun(t, [
+			...toToolUseMessage([first, second]),
+			JSON.stringify({ fake: "start-call", ...first }),
+			JSON.stringify({ fake: "wait-for-message" }),
+			JSON.stringify({ fake: "call", name: second.name, arguments: second.arguments }),
+			HOLD,
+		]);
+		const fresh = createFakeRun(t, readFixtureLines("text.jsonl"));
+		const stream = createClaudeCodeStreamFunction((args, options) => (failing.calls.length === 0 ? failing : fresh).runClaude(args, options));
+
+		const toolMessage = await runTurn(stream, [HI]);
+		getOnlyCall(failing.calls).child.send("trigger parallel identity failure");
+		await waitForExit(getOnlyCall(failing.calls).child);
+
+		const messages: Message[] = mismatch === "changed history"
+			? [{ ...HI, content: "compacted replacement history" }, toolMessage, toToolResult(first, "A")]
+			: mismatch === "trailing user message"
+				? [HI, toolMessage, toToolResult(first, "A"), { role: "user", content: "new learner steer", timestamp: 0 }]
+				: [HI, toolMessage, toToolResult(first, "A")];
+		const model = mismatch === "changed model" ? CLAUDE_CODE_MODELS[1]! : getModel();
+		const events = await collectEvents(stream(model, normalizeContext({ systemPrompt: "You are a tutor.", messages, tools: [READ_TOOL] }), { sessionId: SESSION_ID }));
+		const done = getLastEvent(events);
+		assert.equal(done.type, "done", `expected fresh turn to succeed on ${mismatch}, got ${done.type === "error" ? done.error.errorMessage : done.type}`);
+		assert.equal(getText(done.message), "hello there");
+		assert.equal(fresh.calls.length, 1, "mismatched continuation must discard stale pendingError and start fresh");
+		await assertCleanedUp(getOnlyCall(failing.calls));
+		await assertCleanedUp(getOnlyCall(fresh.calls));
+	});
+}

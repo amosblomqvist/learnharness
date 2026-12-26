@@ -1,5 +1,5 @@
 import { getAntigravityBinary } from "../agent/antigravity/binary.ts";
-import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
+import { AntigravityCatalogRetirementError, antigravityModels, probeAntigravityModels, setAntigravityCatalogInvalidator, setAntigravityModels, setAntigravityRuntimeAdmission } from "../agent/antigravity/catalog.ts";
 import { inspectAntigravityInstallation } from "../agent/antigravity/installation.ts";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus } from "../core/contracts/antigravity.ts";
 import { settingsStore } from "../store/settings.ts";
@@ -25,6 +25,16 @@ function clearCache(): void {
 	setAntigravityModels([]);
 }
 
+/** Expire the cached Antigravity catalog immediately (e.g. after a fresh
+ * runtime session reports that a previously cached model is no longer
+ * advertised). Does not abort an already-running probe. */
+export function invalidateAntigravityCatalogCache(): void {
+	const cache = stateGlobal[STATE_KEY];
+	if (!cache || cache.inflight) return;
+	delete stateGlobal[STATE_KEY];
+	setAntigravityModels([]);
+}
+
 /** Explicit opt-in, supported installation and discovered metadata, not
  * proof of quota, inference success or native tool confinement. */
 export function antigravityAvailable(): boolean {
@@ -33,6 +43,7 @@ export function antigravityAvailable(): boolean {
 		&& cache.status?.state === "meets-minimum" && cache.status.minimumVersion === ANTIGRAVITY_MINIMUM_VERSION && antigravityModels().length > 0;
 }
 setAntigravityRuntimeAdmission(antigravityAvailable);
+setAntigravityCatalogInvalidator(invalidateAntigravityCatalogCache);
 
 /** Cold start only. Clients may request the dedicated status route without
  * delaying or repeatedly probing through the shared catalog GET. */

@@ -18,8 +18,9 @@ import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, newGraphContextMessage, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { buildJobFailureSteer } from "../src/core/contracts/jobs.ts";
-import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
-import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
+import { ACP_ARGS, acpUsage, createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { modelFromAntigravityOffer, probeAntigravityModels, setAntigravityCatalogInvalidator } from "../src/agent/antigravity/catalog.ts";
+import { AntigravityModelNotAdvertisedError, selectAntigravityModel } from "../src/agent/antigravity/model-selection.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
@@ -2201,4 +2202,318 @@ test("tool-free native agent preserves native occupancy and actual usage; ignore
 	assert.equal((result as { cliContextUsed?: number }).cliContextUsed, 700);
 	assert.equal(result.usage.input, 10);
 	assert.equal(result.usage.output, 5);
+});
+
+test("PROV-1: steer racing onToolStart across prepareRequest releases permit for MCP tool and records toolCall before steer", { timeout: 5000 }, async () => {
+	const prepEntered = Promise.withResolvers<void>();
+	const prepRelease = Promise.withResolvers<void>();
+	const permitReleased = Promise.withResolvers<void>();
+	const triggerTool = Promise.withResolvers<void>();
+	let heldPermits = 0;
+	let permitHeldDuringTool: boolean | undefined;
+	let promptsDuringTool: number | undefined;
+	let originalPromptId: number | undefined;
+	let firstPromptStarted = Promise.withResolvers<void>();
+	let secondPromptReceived = Promise.withResolvers<void>();
+
+	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		if (originalPromptId === undefined) {
+			originalPromptId = message.id;
+			firstPromptStarted.resolve();
+			await triggerTool.promise;
+			const servers = fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+			const server = servers[0]!;
+			const mcpResponse = await fetch(server.url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } }),
+			});
+			const body = await mcpResponse.json() as { result?: { content?: Array<{ text?: string }> } };
+			assert.equal(body.result?.content?.[0]?.text, "tool output");
+			await secondPromptReceived.promise;
+			return;
+		}
+		secondPromptReceived.resolve();
+		respond({ stopReason: "cancelled" }, originalPromptId);
+		update(text("after steer"));
+		respond({ stopReason: "end_turn" });
+	});
+
+	const tool = {
+		name: "fixture", label: "Fixture", description: "Fixture", parameters: Type.Object({}),
+		execute: async () => {
+			permitHeldDuringTool = heldPermits > 0;
+			promptsDuringTool = prompts(fixture).length;
+			return { content: [{ type: "text" as const, text: "tool output" }], details: {} };
+		},
+	};
+	let prepareCalls = 0;
+	const chatId = "runtime-prov1-steer-vs-tool";
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		prepareRequest: async () => {
+			if (++prepareCalls === 2) {
+				prepEntered.resolve();
+				await prepRelease.promise;
+			}
+		},
+	}), {
+		chatId,
+		runAcp: fixture.run,
+		acquireRequest: async () => {
+			heldPermits++;
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				heldPermits--;
+				if (prepareCalls === 2) permitReleased.resolve();
+			};
+		},
+	});
+
+	try {
+		const running = wrapped.prompt("initial");
+		await firstPromptStarted.promise;
+		wrapped.steer(user("raced steer"));
+		await prepEntered.promise;
+		triggerTool.resolve();
+		await permitReleased.promise;
+		prepRelease.resolve();
+		await running;
+
+		assert.equal(permitHeldDuringTool, false, "local MCP execution must never hold releasePermit");
+		assert.equal(promptsDuringTool, 1, "Prompt 2 must not dispatch while Prompt 1's MCP tool runs");
+		assert.equal(heldPermits, 0, "all permits released on completion");
+		assert.equal(prompts(fixture).length, 2);
+
+		const messages = transcript(wrapped.state.messages);
+		const toolCallIdx = messages.findIndex(m => m.role === "assistant" && m.content.some(b => b.type === "toolCall"));
+		const toolResultIdx = messages.findIndex(m => m.role === "toolResult");
+		const steerIdx = messages.findIndex(m => m.role === "user" && m.content === "raced steer");
+		assert.ok(toolCallIdx >= 0 && toolResultIdx > toolCallIdx && steerIdx > toolResultIdx,
+			`Prompt 1 toolCall/toolResult must precede Prompt 2 steer (roles=${JSON.stringify(messages.map(m => m.role))})`);
+		const last = messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+		assert.deepEqual(last.content, [{ type: "text", text: "after steer" }]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		prepRelease.resolve();
+		triggerTool.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("PROV-2: steer arriving during run() updateTail settlement flushes current once and dispatches before terminal", { timeout: 5000 }, async () => {
+	const chunkEntered = Promise.withResolvers<void>();
+	const chunkRelease = Promise.withResolvers<void>();
+	let promptCount = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method !== "session/prompt") return;
+		promptCount++;
+		if (promptCount === 1) {
+			update(text("chunk 1"));
+			respond({ stopReason: "end_turn" });
+		} else {
+			update(text("chunk 2"));
+			respond({ stopReason: "end_turn" });
+		}
+	});
+	const chatId = "runtime-prov2-updatetail-steer";
+	const wrapped = agent({ chatId, runAcp: fixture.run });
+	let turnEnds = 0;
+	wrapped.subscribe(async event => {
+		if (event.type === "turn_end") turnEnds++;
+		if (event.type === "message_update" && event.assistantMessageEvent.type === "text_delta" && event.assistantMessageEvent.delta === "chunk 1") {
+			chunkEntered.resolve();
+			await chunkRelease.promise;
+		}
+	});
+	try {
+		const running = wrapped.prompt("initial");
+		await chunkEntered.promise;
+		// Yield so run() wakes from prompt 1's response and awaits updateTail in "settling" phase.
+		for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+		wrapped.steer(user("during updateTail"));
+		chunkRelease.resolve();
+		await running;
+
+		assert.equal(prompts(fixture).length, 2);
+		assert.equal(turnEnds, 2, "current assistant snapshot must never be flushed twice");
+		const messages = transcript(wrapped.state.messages);
+		const assistantTexts = messages
+			.filter((m): m is Extract<AgentMessage, { role: "assistant" }> => m.role === "assistant")
+			.map(m => m.content.filter(b => b.type === "text").map(b => b.text).join(""));
+		assert.deepEqual(assistantTexts, ["chunk 1", "chunk 2"]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		chunkRelease.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("PROV-2: steer arriving during settlement finishTurn returning end never dispatches a post-terminal prompt", { timeout: 5000 }, async () => {
+	const finishEntered = Promise.withResolvers<void>();
+	const finishRelease = Promise.withResolvers<void>();
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") {
+			update(text("first reply"));
+			respond({ stopReason: "end_turn" });
+		}
+	});
+	const chatId = "runtime-prov2-finishturn-end";
+	const wrapped = createAcpFrontendAgent(new Agent({
+		initialState: { model, systemPrompt: "Tutor", thinkingLevel: "off" },
+		streamFn: rejectAntigravityStream,
+		finishTurn: async () => {
+			finishEntered.resolve();
+			await finishRelease.promise;
+			return { action: "end" };
+		},
+	}), { chatId, runAcp: fixture.run });
+	let turnEnds = 0;
+	wrapped.subscribe(event => { if (event.type === "turn_end") turnEnds++; });
+	try {
+		wrapped.followUp(user("queued follow-up"));
+		const running = wrapped.prompt("initial");
+		await finishEntered.promise;
+		wrapped.steer(user("late steer during finishTurn"));
+		finishRelease.resolve();
+		await running;
+
+		assert.equal(prompts(fixture).length, 1, "no prompt may be dispatched after finishTurn decides end");
+		assert.equal(turnEnds, 1);
+		const messages = transcript(wrapped.state.messages);
+		const last = messages.at(-1);
+		assert.ok(last?.role === "assistant" && last.stopReason === "stop");
+		assert.deepEqual(last.content, [{ type: "text", text: "first reply" }]);
+		assert.ok(commitLiveAcpSession(chatId, messages));
+	} finally {
+		finishRelease.resolve();
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("session/resume omitting configOptions/models falls back cleanly to session/new without invalidating the catalog", { timeout: 5000 }, async () => {
+	let catalogInvalidations = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond({});
+		if (message.method === "session/prompt") { update(text("fallback output")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = "runtime-resume-omitted-model-options";
+	const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
+	setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("first turn");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+
+		const second = agent({
+			chatId,
+			runAcp: fixture.run,
+			resume: reference,
+			historyHandoff: { inputStart: saved.length, tutoringReplay: true },
+			invalidateResume() {},
+		}, [...saved, user("second turn")]);
+		await second.continue();
+		const final = second.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "stop");
+		assert.deepEqual(final.content, [{ type: "text", text: "fallback output" }]);
+		assert.equal(catalogInvalidations, 0, "missing model options on resume must fall back without invalidating the catalog");
+		assert.deepEqual(fixture.observed.map(request => request.method), [
+			"initialize", "session/new", "session/prompt", "session/close",
+			"initialize", "session/resume", "initialize", "session/new", "session/prompt", "session/close",
+		]);
+	} finally {
+		setAntigravityCatalogInvalidator(prevInvalidator);
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("fresh session/new rejecting an unadvertised model throws AntigravityModelNotAdvertisedError and invalidates the catalog cache", { timeout: 5000 }, async () => {
+	await assert.rejects(
+		selectAntigravityModel(
+			{ request: async <T>() => ({}) as T },
+			{ sessionId: "fresh", configOptions: [{ id: "model", type: "select", currentValue: "other-model", options: [{ value: "other-model", name: "Other" }] }] },
+			model.id,
+		),
+		(error: unknown) => error instanceof AntigravityModelNotAdvertisedError && error.modelId === model.id && /not advertised/.test(error.message),
+	);
+
+	let catalogInvalidations = 0;
+	const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", {
+		initialConfigOptions: [{ id: "model", type: "select", currentValue: "other-model", options: [{ value: "other-model", name: "Other" }] }],
+	});
+	const chatId = "runtime-fresh-unadvertised-model";
+	const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
+	setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
+	try {
+		const wrapped = agent({ chatId, runAcp: fixture.run });
+		await wrapped.prompt("hello");
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /not advertised by Antigravity/);
+		assert.equal(catalogInvalidations, 1, "fresh session unadvertised model must invalidate the catalog cache immediately");
+	} finally {
+		setAntigravityCatalogInvalidator(prevInvalidator);
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("probeAntigravityModels passes --process-per-session matching runtime ACP_ARGS", { timeout: 5000 }, async () => {
+	let observedArgs: string[] | undefined;
+	const models = await probeAntigravityModels("fixture", (_binary, args) => {
+		observedArgs = args;
+		const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+		const rl = createInterface({ input: stdin, crlfDelay: Infinity });
+		const child = Object.assign(new EventEmitter(), {
+			stdin, stdout, stderr, exitCode: null, signalCode: null,
+			kill: () => { child.exitCode = 0 as never; rl.close(); stdout.end(); stderr.end(); child.emit("close", 0, null); return true; },
+		});
+		rl.on("line", (line) => {
+			const { id, method } = JSON.parse(line) as { id: number; method: string };
+			const result = method === "initialize"
+				? { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { close: {} } } }
+				: method === "session/new"
+					? { sessionId: "probe", configOptions: offer.configOptions }
+					: {};
+			stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+		});
+		return child as unknown as ChildProcessWithoutNullStreams;
+	});
+	assert.deepEqual(observedArgs, ACP_ARGS);
+	assert.equal(models.length, 1);
+	assert.equal(models[0]!.id, model.id);
+});
+
+test("invalidateAntigravityCatalogCache clears cached catalog state without aborting inflight probes", async () => {
+	const { invalidateAntigravityCatalogCache } = await import("../src/server/antigravity-config.ts");
+	const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
+	const stateKey = Symbol.for("lh.antigravity.catalog-state");
+	const g = globalThis as Record<symbol, unknown>;
+	const prevState = g[stateKey];
+	const prevModels = antigravityModels();
+	try {
+		setAntigravityModels([model]);
+		g[stateKey] = { binary: "/synthetic/agy", checkedAt: Date.now(), status: { state: "meets-minimum", minimumVersion: "1.5.28", version: "1.5.28", modelCount: 1 } };
+		invalidateAntigravityCatalogCache();
+		assert.equal(g[stateKey], undefined, "invalidateAntigravityCatalogCache must clear cached state");
+		assert.deepEqual(antigravityModels(), [], "invalidateAntigravityCatalogCache must clear stale advertised models");
+
+		// An inflight probe must not be aborted or cleared by invalidation.
+		const controller = new AbortController();
+		setAntigravityModels([model]);
+		g[stateKey] = { binary: "/synthetic/agy", checkedAt: Date.now(), inflight: Promise.resolve({}), controller };
+		invalidateAntigravityCatalogCache();
+		assert.equal(controller.signal.aborted, false, "inflight probe must remain un-aborted");
+		assert.ok(g[stateKey], "inflight cache entry must remain intact");
+	} finally {
+		if (prevState === undefined) delete g[stateKey];
+		else g[stateKey] = prevState;
+		setAntigravityModels(prevModels);
+	}
 });
