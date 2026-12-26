@@ -548,6 +548,14 @@ function activate(ctx) {
     const previews = scheduler.preview(p.schedule, now, s.settings);
     return { answer: c.answer, intervals: Object.fromEntries([1, 2, 3, 4].map(r => [r, previews[r].state === 2 ? previews[r].scheduled_days * 86400000 : previews[r].due - now])) };
   });
+  register('edit-review', ({ ticketId, question, answer }) => {
+    requiredText(question, 'Question'); requiredText(answer, 'Answer');
+    const { t } = validTicket(ticketId, true);
+    // Only our own edit advances this ticket; any other change still invalidates it.
+    change(s => { const p = prop(s, t.propositionId), c = p.cues.find(c => c.id === t.cueId); c.question = question; c.answer = answer; p.version++; });
+    t.version = prop(store.get(), t.propositionId).version;
+    return view();
+  });
   register('rate-review', ({ ticketId, rating, requestId }) => {
     requiredText(requestId, 'Request ID');
     const previous = store.get().reviews.find(r => r.requestId === requestId);

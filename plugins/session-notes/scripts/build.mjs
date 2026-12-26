@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { thirdPartyLicenses } from "./licenses.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = path.join(root, "dist");
@@ -18,16 +19,5 @@ await build({ ...common, entryPoints: ["src/backend.ts"], outfile: path.join(out
 for (const file of ["manifest.json", "README.md", "LICENSE", "THIRD-PARTY.md"]) fs.copyFileSync(path.join(root, file), path.join(output, file));
 fs.copyFileSync(path.join(root, "src/styles.css"), path.join(output, "styles.css"));
 
-// Include the full license of each bundled runtime dependency, no SDK or npm required at enable.
-const notices = new Map();
-for (const input of Object.keys(frontend.metafile.inputs)) {
-  const match = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//);
-  if (!match) continue;
-  const folder = path.resolve(root, match[1]);
-  if (notices.has(folder)) continue;
-  const pkg = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
-  const licenseFiles = fs.readdirSync(folder).filter(file => /^(licen[sc]e|copying)(\.|$)/i.test(file));
-  notices.set(folder, `${pkg.name}@${pkg.version} (${pkg.license})\n${licenseFiles.map(file => fs.readFileSync(path.join(folder, file), "utf8")).join("\n")}`);
-}
-fs.writeFileSync(path.join(output, "THIRD-PARTY-LICENSES.txt"), [...notices.values()].join("\n\n----------------------------------------\n\n") + "\n");
+fs.writeFileSync(path.join(output, "THIRD-PARTY-LICENSES.txt"), thirdPartyLicenses(root, frontend.metafile));
 for (const entry of ["main.js", "backend.cjs", "styles.css"]) console.log(`${entry}: ${fs.statSync(path.join(output, entry)).size} bytes`);
