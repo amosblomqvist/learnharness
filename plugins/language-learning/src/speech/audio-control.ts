@@ -4,6 +4,7 @@
 import { decodeInBrowser, type PcmAudio } from "./dialogue-audio.ts";
 import { createSpeechPlayer, type LineRange, type LoadedAudio, type LoadOptions, type PlaybackSlot, type PlayerMedia } from "./player.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
+import type { SpeedMemory } from "./playback-state.ts";
 import { changesSpeedNow, INITIAL_CONTROL, isNewFailure, playerChanged, playerStatus, playPressed, rateChosen, regenerateStarted, shownRate, takeAfter, type ControlMode, type ControlSubject } from "./audio-control-state.ts";
 import { compactButtons, fullPlayer, lineRows, statusLine } from "./audio-control-parts.ts";
 import { mountWaveform } from "./waveform-view.ts";
@@ -37,6 +38,8 @@ export interface AudioControlOptions {
   lines?: LineControls;
   mode: ControlMode;
   completed?(): boolean;
+  /** Where the speed switch is kept; without it the card starts at 1× each time. */
+  speed?: SpeedMemory;
   /** The learner chose Continue another way. */
   unavailable?(): boolean;
   /** The status while Submit waits for one full playback; the default is about a single clip. */
@@ -93,7 +96,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const document = container.ownerDocument;
   const view = document.defaultView;
   const env = options.environment ?? browserEnvironment(view as (Window & typeof globalThis) | null);
-  let control = INITIAL_CONTROL;
+  let control = rateChosen(INITIAL_CONTROL, options.speed?.current() ?? INITIAL_CONTROL.chosen);
   let disposed = false;
   /** The dialogue line being heard, as the speech player last said. */
   let speakingLine: number | undefined;
@@ -107,6 +110,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const choose = (rate: PlaybackRate) => {
     control = rateChosen(control, rate);
     if (changesSpeedNow(control.player)) player.setRate(rate);
+    options.speed?.choose(rate);
     render();
   };
   // A new take of the same text. It never plays on its own: the learner presses Play.
@@ -178,6 +182,11 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     rateUsed: rate => options.onStarted?.(rate),
     ended: rate => { options.onEnded?.(rate); render(); },
   });
+  // The saved speed arrives after the card is shown.
+  const unsubscribeSpeed = options.speed?.subscribe(() => {
+    const rate = options.speed!.current();
+    if (rate !== control.chosen) choose(rate);
+  });
   // Space/Enter on these buttons must not reach the host's submit shortcut.
   root.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); });
   const onPageHide = () => { player.stop(); };
@@ -191,6 +200,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     disposed = true;
     options.signal.removeEventListener("abort", dispose);
     view?.removeEventListener("pagehide", onPageHide);
+    unsubscribeSpeed?.();
     wave?.dispose();
     player.dispose();
     root.remove();

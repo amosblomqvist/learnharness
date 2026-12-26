@@ -12,6 +12,7 @@ import { baseLanguage } from "../../speech/engine/provider.ts";
 import { isDontKnow } from "../questions/typed-task.ts";
 import { answeredParts, appendCommitted, mountTypedEditor } from "./typed-views.ts";
 import { learnerPlace, type SceneAnswer, type ScenePayload } from "../questions/correction-scene.ts";
+import type { SpeedMemory } from "../../speech/playback-state.ts";
 import { mountSceneAudio, sceneVoicing, type SceneAudioOptions, type SceneBubble, type SceneSetup } from "./scene-audio.ts";
 import { inLanguage } from "../page/words-nodes.ts";
 
@@ -24,7 +25,11 @@ const YOUR_REPLY = "Your reply";
 const YOUR_TURN = "Your turn";
 
 /** What the card needs to play the scene. `setup` reads the speech settings when the card mounts. */
-export type SceneAudioDeps = Omit<SceneAudioOptions, "signal" | "ui"> & { setup(): Promise<SceneSetup> };
+export type SceneAudioDeps = Omit<SceneAudioOptions, "signal" | "ui" | "speed"> & {
+  setup(): Promise<SceneSetup>;
+  /** Where a scene's speed switch is kept. */
+  speedFor?(questionId: string, chatId: string): SpeedMemory;
+};
 
 /** The line's words, with `part` (its first place) in a mark. */
 function words(document: Document, text: string, language: string, part: string | undefined, markClass: string): { node: HTMLElement; mark?: HTMLElement } {
@@ -45,7 +50,7 @@ function bubble(document: Document, who: string, mine: boolean): HTMLElement {
 }
 
 /** The title and the bubbles, with the reply last when given. */
-function renderScene(container: HTMLElement, props: { input: { question: string; payload: ScenePayload }; signal: AbortSignal }, ui: SceneUi, reply?: SceneAnswer, audio?: SceneAudioDeps): { bubbles: SceneBubble[]; root: HTMLElement; dispose(): void } {
+function renderScene(container: HTMLElement, props: { input: { question: string; payload: ScenePayload }; chatId: string; questionId: string; signal: AbortSignal }, ui: SceneUi, reply?: SceneAnswer, audio?: SceneAudioDeps): { bubbles: SceneBubble[]; root: HTMLElement; dispose(): void } {
   const document = container.ownerDocument;
   const { payload, question } = props.input;
   const cleanups: (() => void)[] = [];
@@ -101,7 +106,7 @@ function renderScene(container: HTMLElement, props: { input: { question: string;
         // The reply is spoken by the single-clip path, so only while its model speaks the scene's language.
         const single = setup.single;
         const spoken = reply && !isDontKnow(reply) && single?.ready && single.languages.includes(baseLanguage(payload.language)) ? { text: (reply as { text: string }).text } : null;
-        release = mountSceneAudio(audioSlot, bubbles, payload, sceneVoicing(payload, setup), { ...audio, ui, signal: props.signal }, spoken);
+        release = mountSceneAudio(audioSlot, bubbles, payload, sceneVoicing(payload, setup), { ...audio, ui, signal: props.signal, ...(audio.speedFor ? { speed: audio.speedFor(props.questionId, props.chatId) } : {}) }, spoken);
       }, () => undefined);
     }
   } catch (error) { dispose(); throw error; }

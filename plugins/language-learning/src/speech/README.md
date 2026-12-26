@@ -272,6 +272,15 @@ the teacher. A choice answer also
 saves `confidence`, the slider's value (0, 30, 50, 70, 90 or 100). The agent's instructions say
 how to read it.
 
+### Saved playback
+
+A question or practice problem with audio keeps its speed switch and the speeds it was heard at,
+so a reload doesn't turn a slowed answer into an unaided one. Each has one file,
+`playback/<questionId>.json` in the plugin's data folder:
+`{version: 1, chatId, speed, rates, lineReplays}`. New questions start at 1×. The full-playback
+gate is not saved: after a reload, an open question needs one more full playback. A file that
+can't be read is left unchanged. Deleting a session with its traces deletes its files.
+
 ### Dialogue question contract
 
 The plugin contributes `dialogue_probe` to the **prober** and `dialogue_question` to the

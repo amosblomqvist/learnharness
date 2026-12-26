@@ -125,7 +125,7 @@ export function mountDialogueQuestion(container: HTMLElement, props: PluginQuest
     apply();
     cleanups.push(deps.display.subscribe(apply));
     cleanups.push(mountGatedAudio(card, {
-      load: audio.load, subject: "dialogue", id: questionId, store: deps.store, kind: DIALOGUE_CLIPS,
+      load: audio.load, subject: "dialogue", id: questionId, chatId: props.chatId, store: deps.store, kind: DIALOGUE_CLIPS,
       ...(deps.environment ? { environment: deps.environment } : {}),
       lockedText: "Submit unlocks after you listen to the whole dialogue once.",
       lines: {
@@ -212,7 +212,7 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
     cleanups.push(() => transcript.remove());
     const audio = dialogueLoader(payload, deps.load);
     cleanups.push(mountGatedAudio(transcript, {
-      load: audio.load, subject: "dialogue", id: props.questionId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}),
+      load: audio.load, subject: "dialogue", id: props.questionId, chatId: props.chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}),
       lines: { labels: lineLabels(payload), speakers: lineSpeakerNames(payload), available: () => true, range: audio.range },
     }, "replay", signal));
   } catch (error) { dispose(); throw error; }

@@ -64,11 +64,11 @@ export function drillState(payload: DrillPayload, draft: Draft, record: Playback
 
 /** The player for a hear drill: gated while open, a plain replay on the submitted card, which lets the open drill's
  * kept clip go. */
-function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSource, null>, problemId: string, mode: "pending" | "replay", signal: AbortSignal, deps: DrillDeps): () => void {
+function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSource, null>, problemId: string, chatId: string, mode: "pending" | "replay", signal: AbortSignal, deps: DrillDeps): () => void {
   const load = (options?: LoadOptions): Promise<LoadedAudio> => source.kind === "voice" ? deps.load(source.text, source.language, options) : deps.loadDialogue(source.lines, source.language, options);
   const subject = source.kind === "dialogue" ? "dialogue" as const : "listening" as const;
   if (mode === "replay") deps.store.forgetClip(problemId);
-  return mountGatedAudio(container, { load, subject, id: problemId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}) }, mode, signal);
+  return mountGatedAudio(container, { load, subject, id: problemId, chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}) }, mode, signal);
 }
 
 export function mountDrillEditor(container: HTMLElement, props: PluginProblemEditorProps<DrillPayload>, deps: DrillDeps): PluginProblemEditorHandle {
@@ -93,7 +93,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginProblemEdi
     props.onChange(drillState(payload, draft, record()));
   };
 
-  if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, "pending", props.signal, deps));
+  if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, props.chatId, "pending", props.signal, deps));
   if (test.answer === "pick") {
     const group = element(document, "div", "lh-listening-options");
     group.setAttribute("role", "radiogroup");
@@ -189,7 +189,7 @@ export function mountDrillSubmitted(container: HTMLElement, props: Parameters<No
       const replay = element(document, "div", "lh-listening-transcript");
       footer.append(replay);
       cleanups.push(() => replay.remove());
-      cleanups.push(mountDrillAudio(replay, source, props.problemId, "replay", signal, deps));
+      cleanups.push(mountDrillAudio(replay, source, props.problemId, props.chatId, "replay", signal, deps));
     }
   } catch (error) { dispose(); throw error; }
   return dispose;

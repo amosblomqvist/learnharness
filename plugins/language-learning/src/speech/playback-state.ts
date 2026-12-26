@@ -16,6 +16,16 @@ export interface PlaybackRecord {
   readonly audioUnavailable: boolean;
   /** Dialogue lines played on their own, by 1-based line number, in order of first replay. */
   readonly lineReplays: readonly LineReplayRecord[];
+  /** The speed switch; absent is 1×. */
+  readonly speed?: PlaybackRate;
+}
+/** What is kept of a question's playback across reloads: its speed, and the speeds it was heard at, so that slow
+ * playback still counts as help. The full-playback gate is not kept. */
+export type SavedPlayback = Pick<PlaybackRecord, "rates" | "lineReplays"> & { readonly speed: PlaybackRate };
+/** Where `SavedPlayback` is kept. */
+export interface PlaybackSaver {
+  load(questionId: string): Promise<SavedPlayback | null>;
+  save(questionId: string, chatId: string, saved: SavedPlayback): Promise<unknown>;
 }
 export interface LineReplayRecord { readonly line: number; readonly count: number; readonly rates: readonly PlaybackRate[] }
 
@@ -27,11 +37,12 @@ export const KEPT_CLIPS = 4;
 const EMPTY: PlaybackRecord = { completed: false, listenedOnce: false, rates: [], failures: 0, audioUnavailable: false, lineReplays: [] };
 
 /**
- * In-memory, keyed by question ID. The question mount (audio) and the answer editor mount
- * separately, so they share state here. It survives remounts while this activation lives,
- * not reloads; nothing is persisted. It also holds the one active player of this activation.
+ * In memory, keyed by question ID. The question mount (audio) and the answer editor mount
+ * separately, so they share state here. It survives remounts while this activation lives;
+ * after a reload, `open` brings back what `SavedPlayback` keeps. It also holds the one active
+ * player of this activation.
  */
-export function createPlaybackStore() {
+export function createPlaybackStore(saver?: PlaybackSaver) {
   const records = new Map<string, PlaybackRecord>();
   /** Open cards' clips by question ID: a remount of the same card plays what was already asked for. At most
    * `KEPT_CLIPS`, least recently used out. A kind lets a group of them go at once (dialogue clips, when the pause
@@ -41,12 +52,45 @@ export function createPlaybackStore() {
   const listeners = new Map<string, Set<(record: PlaybackRecord) => void>>();
   let stopActive: (() => boolean) | undefined;
   const stopPlayback = () => stopActive?.() ?? false;
+  /** Opened questions: their chat, what is on disk, and the load or save under way. */
+  const opened = new Map<string, { chatId: string; written: string; queue: Promise<void> }>();
+  const set = (questionId: string, next: PlaybackRecord) => {
+    records.set(questionId, next);
+    for (const listener of [...(listeners.get(questionId) ?? [])]) listener(next);
+  };
+  /** Saves after whatever is under way, so a save never overtakes the load it would overwrite. */
+  const persist = (questionId: string) => {
+    const entry = opened.get(questionId);
+    if (!saver || !entry) return;
+    entry.queue = entry.queue.then(async () => {
+      if (opened.get(questionId) !== entry) return;
+      const saved = savedPart(records.get(questionId) ?? EMPTY);
+      const text = JSON.stringify(saved);
+      if (text === entry.written) return;
+      await saver.save(questionId, entry.chatId, saved);
+      entry.written = text;
+    }).catch(error => console.warn("Language Learning couldn't save the audio speed.", error));
+  };
   return {
     get(questionId: string): PlaybackRecord { return records.get(questionId) ?? EMPTY; },
     update(questionId: string, change: (record: PlaybackRecord) => PlaybackRecord): void {
-      const next = change(records.get(questionId) ?? EMPTY);
-      records.set(questionId, next);
-      for (const listener of [...(listeners.get(questionId) ?? [])]) listener(next);
+      set(questionId, change(records.get(questionId) ?? EMPTY));
+      persist(questionId);
+    },
+    /** A card with audio is shown: bring back its saved playback, once. Nothing is saved for a question whose
+     * saved playback couldn't be read, so it is never overwritten; the next card tries again. */
+    open(questionId: string, chatId: string): void {
+      if (!saver || opened.has(questionId)) return;
+      const entry = { chatId, written: JSON.stringify(savedPart(EMPTY)), queue: Promise.resolve() };
+      opened.set(questionId, entry);
+      entry.queue = saver.load(questionId).then(saved => {
+        if (!saved || opened.get(questionId) !== entry) return;
+        entry.written = JSON.stringify(saved);
+        set(questionId, restored(records.get(questionId) ?? EMPTY, saved));
+      }).catch(error => {
+        if (opened.get(questionId) === entry) opened.delete(questionId);
+        console.warn("Language Learning couldn't read the saved audio speed.", error);
+      });
     },
     subscribe(questionId: string, listener: (record: PlaybackRecord) => void): () => void {
       const set = listeners.get(questionId) ?? new Set();
@@ -86,10 +130,41 @@ export function createPlaybackStore() {
     forgetClip(questionId: string): void { clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },
-    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); clips.clear(); },
+    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); clips.clear(); opened.clear(); },
   };
 }
 export type PlaybackStore = ReturnType<typeof createPlaybackStore>;
+
+/** The part of a record that is saved, in a fixed key order so two can be compared as text. */
+function savedPart(record: PlaybackRecord): SavedPlayback {
+  return { speed: record.speed ?? 1, rates: record.rates, lineReplays: record.lineReplays };
+}
+/** The saved playback joined with what happened since the card was shown. A speed chosen meanwhile wins. */
+function restored(record: PlaybackRecord, saved: SavedPlayback): PlaybackRecord {
+  const joined = (first: readonly PlaybackRate[], second: readonly PlaybackRate[]) => [...new Set([...first, ...second])];
+  const lineReplays = [...saved.lineReplays];
+  for (const replay of record.lineReplays) {
+    const at = lineReplays.findIndex(kept => kept.line === replay.line);
+    if (at < 0) lineReplays.push(replay);
+    else lineReplays[at] = { line: replay.line, count: lineReplays[at]!.count + replay.count, rates: joined(lineReplays[at]!.rates, replay.rates) };
+  }
+  return { ...record, speed: record.speed ?? saved.speed, rates: joined(saved.rates, record.rates), lineReplays };
+}
+
+/** A card's speed switch, kept with its question. */
+export interface SpeedMemory {
+  current(): PlaybackRate;
+  choose(rate: PlaybackRate): void;
+  subscribe(listener: () => void): () => void;
+}
+export function speedMemory(store: PlaybackStore, questionId: string, chatId: string): SpeedMemory {
+  store.open(questionId, chatId);
+  return {
+    current: () => store.get(questionId).speed ?? 1,
+    choose: speed => store.update(questionId, record => ({ ...record, speed })),
+    subscribe: listener => store.subscribe(questionId, () => listener()),
+  };
+}
 
 /** The kind of the open dialogue cards' clips: they are spaced with the pause between lines, so a new pause lets them go. */
 export const DIALOGUE_CLIPS = "dialogue";

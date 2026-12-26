@@ -3,6 +3,7 @@ import type { PluginBackendContext } from "learnharness-plugin-api";
 import { activate as activateRepository, type RepositoryConnection } from "./repository/backend.ts";
 import { HEAR_DRILL_UNAVAILABLE } from "./repository/questions/drill.ts";
 import { lessonKindId, practiceKindId } from "./repository/sessions/kinds.ts";
+import { createPlaybackFiles } from "./speech/playback-files.ts";
 import { activate as activateSpeech, type AudioField, type ListeningBackendOptions, type SessionKindId, type SessionKindScope, type SpeechConnection } from "./speech/backend.ts";
 
 /** The language session kinds, kept in step with the repository's languages list. */
@@ -34,7 +35,8 @@ export function activate(ctx: PluginBackendContext, options: Omit<ListeningBacke
   };
   // A correction scene's voices are checked by the speech part too; without it the scene is checked as text only.
   const sceneAudio = { problems: (payload: Parameters<SpeechConnection["sceneProblems"]>[0]) => speechConnection?.sceneProblems(payload) ?? [] };
-  const repository = activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio });
+  const repository = activateRepository(ctx, { languagesChanged: languages.set, connect: value => { connection = value; }, drillAudio, sceneAudio,
+    purged: createPlaybackFiles(ctx.dataDirectory).purge });
   let speech: () => void;
   // Listening poses declare their items in payload.target, checked like the host question tools' target.
   const targetProblems = (chatId: string, target: unknown) => connection?.targetProblems(chatId, target) ?? [];

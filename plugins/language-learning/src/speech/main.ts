@@ -12,7 +12,7 @@ import type { ResultEvents } from "../repository/cards/result-view.ts";
 import { drillRenderer } from "./drill-editor.ts";
 import { dictoglossRenderer } from "./dictogloss-card.ts";
 import { mountAnswerEditor } from "./editor.ts";
-import { createPlaybackStore, DIALOGUE_CLIPS } from "./playback-state.ts";
+import { createPlaybackStore, DIALOGUE_CLIPS, speedMemory, type SavedPlayback } from "./playback-state.ts";
 import { createReadAloud } from "./read-aloud.ts";
 import { LINE_PAUSE, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, type ShowQuestions } from "./settings-shape.ts";
 import type { LineTimings } from "./engine/provider.ts";
@@ -84,7 +84,10 @@ export interface SharedSound {
 }
 
 export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound) => void): () => void {
-  const store = createPlaybackStore();
+  const store = createPlaybackStore({
+    load: questionId => ctx.call<SavedPlayback | null>("get-playback", { questionId }),
+    save: (questionId, chatId, saved) => ctx.call("save-playback", { questionId, chatId, ...saved }),
+  });
   const display = createDisplaySettings(ctx, () => store.forgetClips(DIALOGUE_CLIPS));
   // The key stays in the backend; audio comes back as base64 over the JSON bridge.
   const flag = (options?: LoadOptions) => options?.regenerate ? { regenerate: true } : {};
@@ -130,6 +133,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
         single: { ready: status?.ready === true, languages } };
     },
     load: loadDialogue, slot: store,
+    speedFor: (questionId: string, chatId: string) => speedMemory(store, questionId, chatId),
     loadReply: async (text: string, language: string, voiceId: string) => decodeAudio(await ctx.call("synthesize", { text, language, voiceId })),
   };
   const unregisterScene = ctx.registerQuestionRenderer({

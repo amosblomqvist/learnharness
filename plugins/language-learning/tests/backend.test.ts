@@ -10,8 +10,8 @@ import { harness, ID, KEY, speechReady } from "./harness.ts";
 test("one activation registers the speech and repository parts once each", t => {
   const h = harness(t, undefined, { languages: ["es"] });
   assert.deepEqual(h.names("handler"), [
-    "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "get-pronunciations", "get-settings", "get-status", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
-    "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
+    "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "get-playback", "get-pronunciations", "get-settings", "get-status", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
+    "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-playback", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
     "synthesize", "synthesize-dialogue", "word-meanings",
   ]);
   assert.deepEqual(h.names("question"), ["correction-scene", "listening", "listening-dialogue", "typed"], "the Listening questions, the typed task and the correction scene (no word checklist)");

@@ -4,15 +4,16 @@
  * button, and the rest still plays. One control row: "Play all", which becomes Pause while the scene plays and Resume
  * after, and at its right end a speed switch that stays on for every playback. Each voiced bubble has a small Play
  * button in its top corner; the reply's speaks the reply as written, in the learner's voice, made on the first press.
- * "Play all" marks the line being spoken (its mark pulses) and plays the scene's lines only, never the reply. Nothing
- * about playback is saved: slow playback is not recorded for a scene. Without speech, or when the audio fails, the card
- * stays a text card that can be answered. */
+ * "Play all" marks the line being spoken (its mark pulses) and plays the scene's lines only, never the reply. The
+ * chosen speed is kept with the question; slow playback is not recorded for a scene's answer. Without speech, or when
+ * the audio fails, the card stays a text card that can be answered. */
 import type { PluginFrontendContext, PluginWidgetHandle } from "learnharness-plugin-api";
 import { createSpeechPlayer, type LineRange, type LoadedAudio, type PlaybackSlot, type PlayerMedia, type PlayerState } from "../../speech/player.ts";
 import { element } from "../../speech/dom.ts";
 import type { LoadDialogue } from "../../speech/dialogue-views.ts";
 import { roleKey } from "../../speech/dialogue-contract.ts";
 import type { PlaybackRate } from "../../speech/engine/limits.ts";
+import type { SpeedMemory } from "../../speech/playback-state.ts";
 import { learnerPlace, learnerVoice, type ScenePayload } from "../questions/correction-scene.ts";
 
 /** One bubble of the scene: a speaker's line (by its place in lines), the learner's line, or the reply. */
@@ -82,6 +83,8 @@ export interface SceneAudioOptions {
   loadReply?: LoadReply;
   slot: PlaybackSlot;
   signal: AbortSignal;
+  /** Where the speed switch is kept; without it the card starts at 1× each time. */
+  speed?: SpeedMemory;
   /** The host's buttons. */
   ui: Pick<PluginFrontendContext["ui"], "mountButton">;
   /** Test seams; the browser's Audio and object URLs by default. */
@@ -120,7 +123,7 @@ export function mountSceneAudio(slot: HTMLElement, bubbles: readonly SceneBubble
     handles.push(handle);
     return handle;
   };
-  let rate: PlaybackRate = 1;
+  let rate: PlaybackRate = options.speed?.current() ?? 1;
   const row = element(document, "div", "lh-scene-audio");
   const controls = element(document, "div", "lh-scene-audio__row");
   const mainSlot = element(document, "span", "lh-scene-audio__main");
@@ -195,6 +198,7 @@ export function mountSceneAudio(slot: HTMLElement, bubbles: readonly SceneBubble
     rate = next;
     player.setRate(next);
     replyPlayer?.setRate(next);
+    options.speed?.choose(next);
     render();
   };
   normal.addEventListener("click", () => setRate(1));
@@ -218,10 +222,16 @@ export function mountSceneAudio(slot: HTMLElement, bubbles: readonly SceneBubble
   row.addEventListener("keydown", keys);
   for (const bubble of bubbles) bubble.element.addEventListener("keydown", keys);
   render();
+  // The saved speed arrives after the card is shown.
+  const unsubscribeSpeed = options.speed?.subscribe(() => {
+    const next = options.speed!.current();
+    if (next !== rate) setRate(next);
+  });
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    unsubscribeSpeed?.();
     options.signal.removeEventListener("abort", dispose);
     player.dispose();
     replyPlayer?.dispose();

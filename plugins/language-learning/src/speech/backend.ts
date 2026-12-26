@@ -4,6 +4,7 @@ import { answerProblems, definition, gradeListening, listeningInstructions, ques
 import { describeVoice, dialogueAnswerProblems, dialogueDefinition, dialogueInstructions, dialogueProblems, gradeDialogue, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import { DRILL_AUDIO_MAX, DRILL_DIALOGUE_UNAVAILABLE, DRILL_TOOL, HEAR_DRILL_UNAVAILABLE, type DrillAudio, type DrillDialogue } from "../repository/questions/drill.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
+import { createPlaybackFiles } from "./playback-files.ts";
 import { createSettingsStore, isBaseCode, isRecord, readVoiceRef, type ListeningSettings } from "./settings-store.ts";
 import { createSpeechCache, type SpeechCache } from "./engine/cache.ts";
 import { createElevenLabsProvider } from "./engine/elevenlabs.ts";
@@ -387,6 +388,7 @@ function runAll(cleanups: (() => void)[]): void {
 export function activate(ctx: PluginBackendContext, options: ListeningBackendOptions = {}): () => void {
   const providers = new Map((options.providers ?? [createElevenLabsProvider()]).map(provider => [provider.id, provider]));
   const store = createSettingsStore(ctx.dataDirectory);
+  const playback = createPlaybackFiles(ctx.dataDirectory);
   const cache = options.cache ?? createSpeechCache({ directory: path.join(ctx.dataDirectory, "cache", "speech") });
   let disposed = false;
   // Ends when the host disables the plugin or the returned cleanup runs, always with the same
@@ -530,6 +532,8 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   };
   const handlers = [
     ctx.handle("get-status", () => { assertActive(); return status(); }),
+    ctx.handle("get-playback", input => { assertActive(); return playback.read(input); }),
+    ctx.handle("save-playback", input => { assertActive(); playback.save(input); return null; }),
     ctx.handle("save-key", input => {
       assertActive();
       const { apiKey } = record(input);

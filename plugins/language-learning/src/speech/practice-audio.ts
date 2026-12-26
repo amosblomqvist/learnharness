@@ -3,7 +3,7 @@
  * card's id; once answered, a plain replay. The dictogloss card has a player of its own; the lesson summary uses the
  * plain control. */
 import { mountAudioControl, type AudioControlOptions, type LineControls, type PlayerEnvironment } from "./audio-control.ts";
-import { cardLoader, failed, finished, regenerated, startedAt, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
+import { cardLoader, failed, finished, regenerated, speedMemory, startedAt, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 
@@ -38,8 +38,9 @@ function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOpti
 export type GatedAudio = {
   load(options?: LoadOptions): Promise<LoadedAudio>;
   subject: "listening" | "dialogue";
-  /** The question or problem id its playback is recorded under. */
+  /** The question or problem id its playback is recorded under, and its chat. */
   id: string;
+  chatId: string;
   store: PlaybackStore;
   environment?: PlayerEnvironment;
   /** The open card's kept clip belongs to this group (see `cardLoader`). */
@@ -56,6 +57,7 @@ export function mountGatedAudio(container: HTMLElement, audio: GatedAudio, mode:
   const { load, subject, id, store } = audio;
   // What the player shows and plays with, open or answered.
   const common = {
+    speed: speedMemory(store, id, audio.chatId),
     ...(audio.environment ? { environment: audio.environment } : {}),
     ...(audio.lockedText ? { lockedText: audio.lockedText } : {}),
     ...(audio.lines ? { lines: audio.lines } : {}),

@@ -474,3 +474,19 @@ test("a new take replaces only a kept clip: a card whose clip was let go asks ag
   assert.equal(await open("never-open"), take, "the kept clip is now the new take");
   assert.deepEqual(asked, ["never-open"]);
 });
+
+test("a card shows the question's saved speed once it arrives and plays at it; a switch is saved", async () => {
+  const saved: unknown[] = [];
+  const store = createPlaybackStore({ load: async () => ({ speed: 0.75, rates: [0.75], lineReplays: [] }), save: async (...args) => { saved.push(args); } });
+  const { env, medias } = environment();
+  const container = document.createElement("div");
+  mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  assert.equal(parts(container).slow.getAttribute("aria-pressed"), "true");
+  click(parts(container).play);
+  await flush();
+  assert.equal(medias[0]!.playbackRate, 0.75);
+  click(parts(container).normal);
+  await flush();
+  assert.deepEqual(saved.at(-1), ["q1", "c", { speed: 1, rates: [0.75, 1], lineReplays: [] }]);
+});

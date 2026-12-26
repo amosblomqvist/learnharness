@@ -136,7 +136,7 @@ function readJson<T>(file: string, parse: (value: unknown) => T, fallback: T): {
 }
 
 /** Owner-only atomic write: a crash leaves either the old or the new file. */
-function writeJson(directory: string, file: string, value: unknown): void {
+export function writeJson(directory: string, file: string, value: unknown): void {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const temporary = path.join(directory, `.${path.basename(file)}-${randomUUID()}.tmp`);
   try {

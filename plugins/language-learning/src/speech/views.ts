@@ -73,7 +73,7 @@ export function mountQuestion(container: HTMLElement, props: PluginQuestionMount
   const dispose = combine(cleanups);
   try {
     cleanups.push(mountGatedAudio(container, {
-      load: options => deps.load(text, language, options), subject: "listening", id: questionId, store: deps.store,
+      load: options => deps.load(text, language, options), subject: "listening", id: questionId, chatId: props.chatId, store: deps.store,
       ...(deps.environment ? { environment: deps.environment } : {}),
     }, "pending", signal));
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
@@ -183,7 +183,7 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     footer.append(transcript);
     cleanups.push(() => transcript.remove());
     cleanups.push(mountGatedAudio(transcript, {
-      load: options => deps.load(payload.audio.text, payload.audio.language, options), subject: "listening", id: props.questionId, store: deps.store,
+      load: options => deps.load(payload.audio.text, payload.audio.language, options), subject: "listening", id: props.questionId, chatId: props.chatId, store: deps.store,
       ...(deps.environment ? { environment: deps.environment } : {}),
     }, "replay", signal));
   } catch (error) { dispose(); throw error; }

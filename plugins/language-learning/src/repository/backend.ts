@@ -38,6 +38,8 @@ interface RepositoryBackendOptions {
   languagesChanged?(languages: string[]): void;
   /** Receives what the repository offers the plugin's other part. */
   connect?(repository: RepositoryConnection): void;
+  /** Called once a deleted session's traces are removed from the repository. */
+  purged?(chatId: string): void;
   /** The speech part's checks of a hear drill's audio, and whether hear drills can be posed now. Without them, hear
    * drills are refused and due_items never suggests a heard step. */
   drillAudio?: SpeechChecks["drillAudio"];
@@ -98,7 +100,7 @@ export function activate(ctx: PluginBackendContext, options: RepositoryBackendOp
   const extraction = quietExtraction(repo);
   offs.push(() => extraction.quiet.dispose());
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
-  offs.push(registerRecordKind(ctx, pipeline));
+  offs.push(registerRecordKind(ctx, pipeline, options.purged));
   const memory = practiceMemory();
   const practice = registerPracticeTypes(repo, options, memory);
   offs.push(() => practice.dispose());
@@ -188,9 +190,10 @@ type Extraction = ReturnType<typeof quietExtraction>;
 
 /** The record kind: its batches go to the pipeline. "Also remove their traces" removes the chat's observations and
  * the items left with none; a plain delete keeps everything. */
-function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline): () => void {
+function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline, purged?: (chatId: string) => void): () => void {
   return ctx.registerRecordKind({ id: RECORD_KIND, label: RECORD_LABEL, chunkTokens: CHUNK_TOKENS,
-    extract: batch => pipeline.extractBatch(batch), purge: (chatId, signal) => pipeline.purge(chatId, signal) });
+    extract: batch => pipeline.extractBatch(batch),
+    purge: async (chatId, signal) => { await pipeline.purge(chatId, signal); purged?.(chatId); } });
 }
 
 const AGENTS = ["prober", "teacher", "practice"] as const;
