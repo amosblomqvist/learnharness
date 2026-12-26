@@ -137,9 +137,9 @@ export function KeyboardShortcuts() {
 			// ── Registry dispatch. Leaf editors/rebinding keep their claims.
 			if (e.defaultPrevented) return;
 			// A focused plugin view's own action goes before the core one.
-			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) { claimHeldKey(e); return; }
+			if (dispatchPluginActionShortcut(e, manager, controller, { viewOnly: true })) return;
 			const action = actionForBinding(eventBinding(e));
-			if (!action) { if (dispatchPluginActionShortcut(e, manager, controller)) claimHeldKey(e); return; }
+			if (!action) { dispatchPluginActionShortcut(e, manager, controller); return; }
 
 			// Over a dialog the recording sign shows, the dictation shortcut is
 			// its Stop, for whichever recording that is. It never starts one.

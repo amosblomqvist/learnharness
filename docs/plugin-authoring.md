@@ -651,8 +651,19 @@ Whatever is focused goes first. A key without Mod or Alt types its character in 
 field or select and does not invoke the action there, and Space activates a focused
 button instead. Leaf editors and controls get first refusal. Apps released before
 one-key support reject `registerAction` for a one-key `defaultBinding`, so set
-`minAppVersion` accordingly. Repeats, handled events and composition do not invoke
-plugin actions. Invocation uses the existing disabled/busy/error-handled action runner.
+`minAppVersion` accordingly. Handled events and composition do not invoke plugin
+actions, and neither do key repeats unless the shortcut asks for them. Invocation uses
+the existing disabled/busy/error-handled action runner.
+
+Set `repeat: true` to also run the action while the key is held, at the keyboard's
+repeat rate, for steps such as zooming. Leave it off for toggles. It works with whatever
+binding the learner gives the action, one key or a chord. A repeat that arrives while
+`run` is still going, or while the action is disabled, is skipped, not queued. Repeats
+stop for that press, and reach nothing else, once focus moves, the foreground or page
+changes, the action is unregistered or rebound, the window loses focus or a modifier is
+pressed or released. If `run` moves focus or replaces the focused element, that ends
+them too. Apps released before `repeat` accept it and run the action once per press, so
+raise `minAppVersion` only if the action is no use without repeats.
 
 App-wide means across pages, not through blocking UI. Dialogs, menus, native expanded
 viewers and another plugin's foreground surface block shortcuts. An action remains

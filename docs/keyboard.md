@@ -56,7 +56,8 @@ dictation, and an editor that uses **Shift+Tab** keeps it. Shortcuts without Mod
 or Alt, such as **?** and **F2**, do not fire while typing. Space stays with a
 focused button or checkbox, and arrows, Home, End, Page Up and Page Down stay
 with a focused slider. After a shortcut handles a press, holding the key does
-nothing more until it is released.
+nothing more until it is released, except for the scroll shortcuts and plugin
+actions that repeat.
 
 A plugin view's own shortcut goes before an open question, and before an app
 shortcut on the same key, while focus is inside that view (or on nothing while
