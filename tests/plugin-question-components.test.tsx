@@ -293,7 +293,7 @@ for (const hook of ["absent", "pass"] as const) for (const field of ["thinking",
 	if (field !== "none") Object.defineProperty(next, "isContentEditable", { configurable: true, value: true });
 	await pressQuestionKey("Enter");
 	assert.equal(f.state.sent.length, field === "reading" ? 0 : 1, "the next Enter preserves the existing host field default (reading keeps its newline)");
-	if (field === "reading") { await pressQuestionKey("Enter", { ctrlKey: true }); assert.equal(f.state.sent.length, 1, "the reserved host chord still submits from reading"); }
+	if (field === "reading") { await pressQuestionKey("Enter", { ctrlKey: true }); assert.equal(f.state.sent.length, 0, "Mod+Enter in Thinking while reading leaves the field, as with a built-in question"); assert.notEqual(document.activeElement, next); }
 	assert.deepEqual(calls, hook === "pass" ? ["Escape"] : []);
 	if (field === "none") {
 		await pressQuestionKey("Tab"); assert.equal(document.activeElement, editor, "Tab re-enters the existing local editor chain");

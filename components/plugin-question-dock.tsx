@@ -112,6 +112,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	useEffect(() => ownPluginQuestionKeys({
 		eligible: key => current.current.expanded && !current.current.reveal && current.current.reconciliation === "ready" && current.current.ready && isInteractionScopeEligible(root.current, controller)
 			&& (key !== "Escape" || (current.current.available && !current.current.failed && !!current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && !!lease.current?.mounted && isInteractionScopeEligible(editor.current, controller))),
+		card: target => target instanceof Node && !!root.current?.contains(target),
 		contains: target => target instanceof Node && !!editor.current?.contains(target),
 		key: key => current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) ? lease.current?.key(key) ?? "pass" : "pass",
 		submit: () => { void latestSubmit.current(); },
