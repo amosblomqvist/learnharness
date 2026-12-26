@@ -26,7 +26,10 @@ color overrides, in all three families. This includes the chemistry renderer's
 neutral carbon/hydrogen ink. There is no separate Ink color setting.
 Colored atoms and explicitly colored diagram elements retain their colors, except
 visible TikZ `blue!70!black` (`#0000b3` fill/stroke), which becomes `#82baff` in dark
-themes for legibility and keeps its original blue in light themes. Intentional
+themes for legibility and keeps its original blue in light themes. Neutral black
+TikZ text and stroke-less filled shapes (such as fraction bars) positioned over
+opaque light fills stay dark (`#000000`) in dark themes and follow theme **Text**
+in light themes. Intentional
 white fills, authored gradients/patterns and functional masks are preserved, not
 blanket-erased or inverted. A background deliberately drawn inside a TikZ diagram
 is still part of that diagram; the plugin does not guess which shapes to delete.
