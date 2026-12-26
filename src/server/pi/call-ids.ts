@@ -1,4 +1,7 @@
 import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import { callBlocksOf, collectToolCallIds, remapAssistantToolCalls } from "../../core/call-ids.ts";
+
+export { collectToolCallIds };
 
 /**
  * TOOL-CALL ID UNIQUIFICATION (owner-approved fix, 2026-10-04 — the Lacan
@@ -33,33 +36,6 @@ import type { AgentEvent } from "@earendil-works/pi-agent-core";
  * mint. Colliding ids become `${orig}~2`, `~3`, … skipping used ones.
  */
 
-/** Structurally walk any message's content for tool-call blocks. */
-function callBlocks(message: unknown): Array<{ id: string } & Record<string, unknown>> {
-	const content = (message as { content?: unknown } | undefined)?.content;
-	if (!Array.isArray(content)) return [];
-	return content.filter(
-		(b): b is { id: string } & Record<string, unknown> =>
-			(b as { type?: string } | null)?.type === "toolCall" && typeof (b as { id?: unknown }).id === "string",
-	);
-}
-
-/** The ids every consumer may already have seen: all call ids and result
- *  ids in a message list (the chat record — including its legacy dupes,
- *  which is the point: membership is what drives minting). */
-export function collectToolCallIds(messages: readonly unknown[]): string[] {
-	const ids: string[] = [];
-	for (const m of messages) {
-		const role = (m as { role?: string }).role;
-		if (role === "assistant") {
-			for (const b of callBlocks(m)) ids.push(b.id);
-		} else if (role === "toolResult") {
-			const id = (m as { toolCallId?: unknown }).toolCallId;
-			if (typeof id === "string") ids.push(id);
-		}
-	}
-	return ids;
-}
-
 export class ToolCallIdUniquifier {
 	private readonly seen = new Set<string>();
 	/** assistant message object → its (origId → uniqueId) table. Weak: the
@@ -75,27 +51,12 @@ export class ToolCallIdUniquifier {
 		for (const id of usedIds) this.seen.add(id);
 	}
 
-	/** Keep `orig` if never used; otherwise mint an unused `${orig}~n`. */
-	private claim(orig: string): string {
-		if (!this.seen.has(orig)) {
-			this.seen.add(orig);
-			return orig;
-		}
-		for (let n = 2; ; n++) {
-			const candidate = `${orig}~${n}`;
-			if (!this.seen.has(candidate)) {
-				this.seen.add(candidate);
-				return candidate;
-			}
-		}
-	}
-
 	/** Register + rewrite one message's tool-call blocks (idempotent across
 	 *  the repeated partials of message_update). Returns a cloned message
 	 *  when any id changed, else the original object. */
 	private remapMessageContent(message: unknown): unknown {
 		if ((message as { role?: string }).role !== "assistant") return message;
-		const blocks = callBlocks(message);
+		const blocks = callBlocksOf(message);
 		if (blocks.length === 0) return message;
 
 		// Attach to the current epoch unless this object already has a table
@@ -110,21 +71,7 @@ export class ToolCallIdUniquifier {
 			this.epoch = table;
 		}
 
-		let changed = false;
-		const content = (message as { content: unknown[] }).content.map((block) => {
-			if ((block as { type?: string }).type !== "toolCall") return block;
-			const orig = (block as { id?: unknown }).id;
-			if (typeof orig !== "string") return block;
-			let mapped = table!.get(orig);
-			if (mapped === undefined) {
-				mapped = this.claim(orig);
-				table!.set(orig, mapped);
-			}
-			if (mapped === orig) return block;
-			changed = true;
-			return { ...(block as object), id: mapped };
-		});
-		return changed ? { ...(message as object), content } : message;
+		return remapAssistantToolCalls(message, table, this.seen);
 	}
 
 	/** Every AgentEvent, ids uniquified. Structural and total: unknown

@@ -15,7 +15,7 @@ const scratch = mkdtempSync(join(tmpdir(), "lh-agy-app-contracts-"));
 process.env.LH_DATA_DIR = scratch;
 process.env.LH_AUTH_FILE = join(scratch, "auth.json");
 after(() => rmSync(scratch, { recursive: true, force: true }));
-const { createProberAgent, createPracticeAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createPracticeAgent, createTeacherAgent, probeHandoffDelivererFor } = await import("../src/agent/teacher-agent.ts");
 const { runSubagent } = await import("../src/agent/subagents/pi-run.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { runPdfReaderAgent } = await import("../src/agent/subagents/pdf-reader.ts");
@@ -275,7 +275,8 @@ test("successful native probe_done queues a single handoff and closes host tool 
 	});
 	try {
 		await agent.prompt("Here is my answer.");
-		assert.equal(handoffs, 1);
+		assert.equal(handoffs, 0, "probe_done.execute defers handoff to chat-handler post-persistTurn");
+		assert.equal(typeof probeHandoffDelivererFor(agent), "function");
 		assert.equal(ordinary, 0);
 		const result = agent.state.messages.find(message => message.role === "toolResult" && message.toolName === "probe_done");
 		assert(result?.role === "toolResult" && !result.isError);

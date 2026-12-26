@@ -90,7 +90,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 		},
 	};
 
-	if (!beginTurn(chatId, owner)) return null;
+	if (!beginTurn(chatId, owner, { preparing: true })) return null;
 	registerTurn(chatId, outer);
 
 	const isCurrent = () => !finished && isTurnOwner(chatId, owner) && runningTurn(chatId) === outer;

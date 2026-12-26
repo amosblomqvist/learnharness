@@ -23,7 +23,8 @@ import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
-import type { ChatStore, ChatWriteOptions, CoverageLedger } from "../core/ports.ts";
+import type { PlanTree } from "../core/contracts.ts";
+import type { ChatStore, ChatWriteOptions, CoverageLedger, GraphStore } from "../core/ports.ts";
 import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
@@ -77,6 +78,7 @@ export function persistTurn(
 		const record = chatStore.getChat(chatId);
 		if (!record) throw new Error(`Chat not found: ${chatId}`);
 		const stamped: LhMessage[] = [];
+		let updatedTree: PlanTree | undefined;
 		for (const m of turnMessages.slice(baseCount)) {
 			const message = m as LhMessage;
 			// The placeholder question result: loop device, never a record fact.
@@ -87,14 +89,23 @@ export function persistTurn(
 			) {
 				continue;
 			}
-			stamped.push(message.id ? message : ({ ...message, id: newMessageId() } as LhMessage));
+			const entry = message.id ? message : ({ ...message, id: newMessageId() } as LhMessage);
+			stamped.push(entry);
+			if (entry.role === "toolResult" && entry.toolName === "plan_init" && !entry.isError) {
+				const details = entry.details as { ok?: unknown; tree?: PlanTree } | null | undefined;
+				if (details?.ok === true && details.tree) updatedTree = details.tree;
+			}
 		}
-		const tree = record.tree;
+		const tree = updatedTree ?? record.tree;
 		const blocks = planBlocksFor(record.messages, stamped, tree, [
 			...record.messages,
 			...stamped,
 		]);
-		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks], options);
+		chatStore.saveMessages(
+			chatId,
+			[...record.messages, ...stamped, ...blocks],
+			updatedTree ? { ...options, tree: updatedTree } : options,
+		);
 		return stamped;
 	} catch (err) {
 		console.error(`[chat ${chatId}] persist failed:`, err, { isAborted });
