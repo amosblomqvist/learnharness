@@ -198,17 +198,20 @@ describe("PROV-1 & PROV-2: Antigravity ACP turn-phase state machine edge cases",
 		return { run, observed };
 	}
 
-	it("PROV-1: onToolStart arriving during steer message append rolls back steer and releases permit", { timeout: 5000 }, async () => {
+	it("PROV-1: onToolStart arriving during steer preparation rolls back steer without emitting duplicate wire events", { timeout: 5000 }, async () => {
 		const firstStarted = Promise.withResolvers<void>();
-		const appendEntered = Promise.withResolvers<void>();
-		const appendRelease = Promise.withResolvers<void>();
+		const prepEntered = Promise.withResolvers<void>();
+		const prepRelease = Promise.withResolvers<void>();
 		const triggerTool = Promise.withResolvers<void>();
 		const toolStartObserved = Promise.withResolvers<void>();
 		const secondPromptSeen = Promise.withResolvers<void>();
 		let heldPermits = 0;
+		let prepareCalls = 0;
 		let permitHeldDuringTool: boolean | undefined;
 		let originalId: number | undefined;
-		let steerAppendPaused = false;
+		let steerPrepPaused = false;
+		const wireStarts: string[] = [];
+		const wireEnds: string[] = [];
 
 		const fake = makeFakeAgy(async (message, respond, update) => {
 			if (message.method !== "session/prompt") return;
@@ -239,10 +242,17 @@ describe("PROV-1 & PROV-2: Antigravity ACP turn-phase state machine edge cases",
 				return { content: [{ type: "text" as const, text: "mcp done" }], details: {} };
 			},
 		};
-		const chatId = "fsm-prov1-append-rollback";
+		const chatId = "fsm-prov1-prepare-rollback";
 		const wrapped = createAcpFrontendAgent(new Agent({
 			initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" },
 			streamFn: rejectAntigravityStream,
+			prepareRequest: async () => {
+				if (++prepareCalls === 2) {
+					steerPrepPaused = true;
+					prepEntered.resolve();
+					await prepRelease.promise;
+				}
+			},
 		}), {
 			chatId,
 			runAcp: fake.run,
@@ -253,37 +263,149 @@ describe("PROV-1 & PROV-2: Antigravity ACP turn-phase state machine edge cases",
 					if (released) return;
 					released = true;
 					heldPermits--;
-					if (steerAppendPaused) toolStartObserved.resolve();
+					if (steerPrepPaused) toolStartObserved.resolve();
 				};
 			},
 		});
-		wrapped.subscribe(async (event) => {
-			if (!steerAppendPaused && event.type === "message_start" && event.message.role === "user" && event.message.content === "mid-append steer") {
-				steerAppendPaused = true;
-				appendEntered.resolve();
-				await appendRelease.promise;
+		wrapped.subscribe((event) => {
+			if (event.type === "message_start" && event.message.role === "user" && typeof event.message.content === "string") {
+				wireStarts.push(event.message.content);
+			}
+			if (event.type === "message_end" && event.message.role === "user" && typeof event.message.content === "string") {
+				wireEnds.push(event.message.content);
 			}
 		});
 		try {
 			const run = wrapped.prompt("initial");
 			await firstStarted.promise;
-			wrapped.steer({ role: "user", content: "mid-append steer", timestamp: Date.now() });
-			await appendEntered.promise;
+			wrapped.steer({ role: "user", content: "mid-prepare steer", timestamp: Date.now() });
+			await prepEntered.promise;
 			triggerTool.resolve();
 			await toolStartObserved.promise;
-			appendRelease.resolve();
+			prepRelease.resolve();
 			await run;
 
 			assert.equal(permitHeldDuringTool, false);
 			assert.equal(heldPermits, 0);
+			assert.deepEqual(wireStarts.filter((c) => c === "mid-prepare steer"), ["mid-prepare steer"]);
+			assert.deepEqual(wireEnds.filter((c) => c === "mid-prepare steer"), ["mid-prepare steer"]);
 			const messages = wrapped.state.messages.filter((m) => m.role !== "system");
 			const toolIdx = messages.findIndex((m) => m.role === "toolResult");
-			const steerIdx = messages.findIndex((m) => m.role === "user" && m.content === "mid-append steer");
+			const steerIdx = messages.findIndex((m) => m.role === "user" && m.content === "mid-prepare steer");
 			assert.ok(toolIdx >= 0 && steerIdx > toolIdx, "Prompt 1 toolResult must precede rolled-back steer in transcript");
 			assert.ok(commitLiveAcpSession(chatId, messages));
 		} finally {
-			appendRelease.resolve();
+			prepRelease.resolve();
 			triggerTool.resolve();
+			await closeLiveAcpSession(chatId);
+		}
+	});
+
+	it("R2: onToolStart arriving mid-batch during steer emission never duplicates message_start/message_end and keeps state.messages 1-to-1 with wire events", { timeout: 5000 }, async () => {
+		const firstStarted = Promise.withResolvers<void>();
+		const emitEntered = Promise.withResolvers<void>();
+		const emitRelease = Promise.withResolvers<void>();
+		const triggerTool = Promise.withResolvers<void>();
+		const toolStartObserved = Promise.withResolvers<void>();
+		const toolFinished = Promise.withResolvers<void>();
+		let heldPermits = 0;
+		let permitHeldDuringTool: boolean | undefined;
+		let originalId: number | undefined;
+		let pausedOnFirstSteer = false;
+		const wireStartEvents: AgentMessage[] = [];
+		const wireEndEvents: AgentMessage[] = [];
+
+		const fake = makeFakeAgy(async (message, respond, update) => {
+			if (message.method !== "session/prompt") return;
+			if (originalId === undefined) {
+				originalId = message.id;
+				firstStarted.resolve();
+				await triggerTool.promise;
+				const servers = fake.observed.find((r) => r.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>;
+				const server = servers[0]!;
+				await fetch(server.url, {
+					method: "POST",
+					headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map((h) => [h.name, h.value])) },
+					body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fixture", arguments: {} } }),
+				});
+				toolFinished.resolve();
+				return;
+			}
+			await toolFinished.promise;
+			respond({ stopReason: "cancelled" }, originalId);
+			update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "steer batch reply" } });
+			respond({ stopReason: "end_turn" });
+		});
+
+		const tool = {
+			name: "fixture", label: "Fixture", description: "Fixture", parameters: Type.Object({}),
+			execute: async () => {
+				permitHeldDuringTool = heldPermits > 0;
+				return { content: [{ type: "text" as const, text: "mcp done" }], details: {} };
+			},
+		};
+		const chatId = "fsm-r2-no-duplicate-steer-events";
+		const wrapped = createAcpFrontendAgent(new Agent({
+			initialState: { model, systemPrompt: "Tutor", tools: [tool], thinkingLevel: "off" },
+			streamFn: rejectAntigravityStream,
+			steeringMode: "all",
+		}), {
+			chatId,
+			runAcp: fake.run,
+			acquireRequest: async () => {
+				heldPermits++;
+				let released = false;
+				return () => {
+					if (released) return;
+					released = true;
+					heldPermits--;
+					if (pausedOnFirstSteer) toolStartObserved.resolve();
+				};
+			},
+		});
+		wrapped.subscribe(async (event) => {
+			if (event.type === "message_start") {
+				wireStartEvents.push(event.message);
+				if (!pausedOnFirstSteer && event.message.role === "user" && event.message.content === "batch steer 1") {
+					pausedOnFirstSteer = true;
+					emitEntered.resolve();
+					await emitRelease.promise;
+				}
+			} else if (event.type === "message_end") {
+				wireEndEvents.push(event.message);
+			}
+		});
+		try {
+			const run = wrapped.prompt("initial");
+			await firstStarted.promise;
+			// Queue a 2-message steer batch so steeringMode:"all" drains both together.
+			wrapped.steer({ role: "user", content: "batch steer 1", timestamp: Date.now() });
+			// Second message joins the same drain when queued before serialize runs.
+			wrapped.steer({ role: "user", content: "batch steer 2", timestamp: Date.now() });
+			await emitEntered.promise;
+			triggerTool.resolve();
+			await toolStartObserved.promise;
+			emitRelease.resolve();
+			await run;
+
+			assert.equal(permitHeldDuringTool, false, "MCP tool must run without holding request permit");
+			assert.equal(heldPermits, 0, "all request permits must be released");
+			assert.equal(wireStartEvents.filter((m) => m.role === "user" && m.content === "batch steer 1").length, 1, "batch steer 1 message_start must fire exactly once");
+			assert.equal(wireEndEvents.filter((m) => m.role === "user" && m.content === "batch steer 1").length, 1, "batch steer 1 message_end must fire exactly once");
+			assert.equal(wireStartEvents.filter((m) => m.role === "user" && m.content === "batch steer 2").length, 1, "batch steer 2 message_start must fire exactly once");
+			assert.equal(wireEndEvents.filter((m) => m.role === "user" && m.content === "batch steer 2").length, 1, "batch steer 2 message_end must fire exactly once");
+			const messages = wrapped.state.messages.filter((m) => m.role !== "system");
+			assert.equal(wireEndEvents.length, messages.length, "wire message_end count must match non-system state.messages 1-to-1");
+			assert.deepEqual(
+				wireEndEvents.map((m) => (m.role === "user" ? `user:${String(m.content)}` : m.role)),
+				messages.map((m) => (m.role === "user" ? `user:${String(m.content)}` : m.role)),
+				"wire message_end order must match state.messages strictly 1-to-1",
+			);
+			assert.ok(commitLiveAcpSession(chatId, messages));
+		} finally {
+			emitRelease.resolve();
+			triggerTool.resolve();
+			toolFinished.resolve();
 			await closeLiveAcpSession(chatId);
 		}
 	});

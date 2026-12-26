@@ -18,8 +18,9 @@ import { questionResult } from "../src/agent/tool-execute.ts";
 import { newAnswerResult, newGraphContextMessage, toLlmMessages } from "../src/core/native-messages.ts";
 import { newCompactionMarker } from "../src/core/compaction.ts";
 import { buildJobFailureSteer } from "../src/core/contracts/jobs.ts";
-import { createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
-import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
+import { ACP_ARGS, acpUsage, createAcpFrontendAgent, closeLiveAcpSession, commitLiveAcpSession, hasEphemeralAcpResume, verifyAcpResumePrefix, type AcpFrontendOptions, type RunAcpBinary } from "../src/agent/antigravity/acp-agent.ts";
+import { modelFromAntigravityOffer, probeAntigravityModels, setAntigravityCatalogInvalidator } from "../src/agent/antigravity/catalog.ts";
+import { AntigravityModelNotAdvertisedError, selectAntigravityModel } from "../src/agent/antigravity/model-selection.ts";
 import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { ANTIGRAVITY_MAX_PROMPT_BYTES } from "../src/agent/antigravity/prompt-budget.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
@@ -2392,5 +2393,127 @@ test("PROV-2: steer arriving during settlement finishTurn returning end never di
 	} finally {
 		finishRelease.resolve();
 		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("session/resume omitting configOptions/models falls back cleanly to session/new without invalidating the catalog", { timeout: 5000 }, async () => {
+	let catalogInvalidations = 0;
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/resume") respond({});
+		if (message.method === "session/prompt") { update(text("fallback output")); respond({ stopReason: "end_turn" }); }
+	});
+	const chatId = "runtime-resume-omitted-model-options";
+	const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
+	setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
+	try {
+		const first = agent({ chatId, runAcp: fixture.run, invalidateResume() {} });
+		await first.prompt("first turn");
+		const saved = transcript(first.state.messages);
+		const reference = commitLiveAcpSession(chatId, saved);
+		assert.ok(reference);
+
+		const second = agent({
+			chatId,
+			runAcp: fixture.run,
+			resume: reference,
+			historyHandoff: { inputStart: saved.length, tutoringReplay: true },
+			invalidateResume() {},
+		}, [...saved, user("second turn")]);
+		await second.continue();
+		const final = second.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "stop");
+		assert.deepEqual(final.content, [{ type: "text", text: "fallback output" }]);
+		assert.equal(catalogInvalidations, 0, "missing model options on resume must fall back without invalidating the catalog");
+		assert.deepEqual(fixture.observed.map(request => request.method), [
+			"initialize", "session/new", "session/prompt", "session/close",
+			"initialize", "session/resume", "initialize", "session/new", "session/prompt", "session/close",
+		]);
+	} finally {
+		setAntigravityCatalogInvalidator(prevInvalidator);
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("fresh session/new rejecting an unadvertised model throws AntigravityModelNotAdvertisedError and invalidates the catalog cache", { timeout: 5000 }, async () => {
+	await assert.rejects(
+		selectAntigravityModel(
+			{ request: async <T>() => ({}) as T },
+			{ sessionId: "fresh", configOptions: [{ id: "model", type: "select", currentValue: "other-model", options: [{ value: "other-model", name: "Other" }] }] },
+			model.id,
+		),
+		(error: unknown) => error instanceof AntigravityModelNotAdvertisedError && error.modelId === model.id && /not advertised/.test(error.message),
+	);
+
+	let catalogInvalidations = 0;
+	const fixture = fakeAgy(() => {}, "native-session", true, { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, true, "1.5.28", {
+		initialConfigOptions: [{ id: "model", type: "select", currentValue: "other-model", options: [{ value: "other-model", name: "Other" }] }],
+	});
+	const chatId = "runtime-fresh-unadvertised-model";
+	const prevInvalidator = (globalThis as Record<symbol, (() => void) | undefined>)[Symbol.for("lh.antigravity.catalog-invalidate")];
+	setAntigravityCatalogInvalidator(() => { catalogInvalidations++; });
+	try {
+		const wrapped = agent({ chatId, runAcp: fixture.run });
+		await wrapped.prompt("hello");
+		const final = wrapped.state.messages.at(-1);
+		assert.ok(final?.role === "assistant" && final.stopReason === "error");
+		assert.match(final.errorMessage ?? "", /not advertised by Antigravity/);
+		assert.equal(catalogInvalidations, 1, "fresh session unadvertised model must invalidate the catalog cache immediately");
+	} finally {
+		setAntigravityCatalogInvalidator(prevInvalidator);
+		await closeLiveAcpSession(chatId);
+	}
+});
+
+test("probeAntigravityModels passes --process-per-session matching runtime ACP_ARGS", { timeout: 5000 }, async () => {
+	let observedArgs: string[] | undefined;
+	const models = await probeAntigravityModels("fixture", (_binary, args) => {
+		observedArgs = args;
+		const stdin = new PassThrough(), stdout = new PassThrough(), stderr = new PassThrough();
+		const rl = createInterface({ input: stdin, crlfDelay: Infinity });
+		const child = Object.assign(new EventEmitter(), {
+			stdin, stdout, stderr, exitCode: null, signalCode: null,
+			kill: () => { child.exitCode = 0 as never; rl.close(); stdout.end(); stderr.end(); child.emit("close", 0, null); return true; },
+		});
+		rl.on("line", (line) => {
+			const { id, method } = JSON.parse(line) as { id: number; method: string };
+			const result = method === "initialize"
+				? { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.28" }, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { close: {} } } }
+				: method === "session/new"
+					? { sessionId: "probe", configOptions: offer.configOptions }
+					: {};
+			stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`);
+		});
+		return child as unknown as ChildProcessWithoutNullStreams;
+	});
+	assert.deepEqual(observedArgs, ACP_ARGS);
+	assert.equal(models.length, 1);
+	assert.equal(models[0]!.id, model.id);
+});
+
+test("invalidateAntigravityCatalogCache clears cached catalog state without aborting inflight probes", async () => {
+	const { invalidateAntigravityCatalogCache } = await import("../src/server/antigravity-config.ts");
+	const { antigravityModels, setAntigravityModels } = await import("../src/agent/antigravity/catalog.ts");
+	const stateKey = Symbol.for("lh.antigravity.catalog-state");
+	const g = globalThis as Record<symbol, unknown>;
+	const prevState = g[stateKey];
+	const prevModels = antigravityModels();
+	try {
+		setAntigravityModels([model]);
+		g[stateKey] = { binary: "/synthetic/agy", checkedAt: Date.now(), status: { state: "meets-minimum", minimumVersion: "1.5.28", version: "1.5.28", modelCount: 1 } };
+		invalidateAntigravityCatalogCache();
+		assert.equal(g[stateKey], undefined, "invalidateAntigravityCatalogCache must clear cached state");
+		assert.deepEqual(antigravityModels(), [], "invalidateAntigravityCatalogCache must clear stale advertised models");
+
+		// An inflight probe must not be aborted or cleared by invalidation.
+		const controller = new AbortController();
+		setAntigravityModels([model]);
+		g[stateKey] = { binary: "/synthetic/agy", checkedAt: Date.now(), inflight: Promise.resolve({}), controller };
+		invalidateAntigravityCatalogCache();
+		assert.equal(controller.signal.aborted, false, "inflight probe must remain un-aborted");
+		assert.ok(g[stateKey], "inflight cache entry must remain intact");
+	} finally {
+		if (prevState === undefined) delete g[stateKey];
+		else g[stateKey] = prevState;
+		setAntigravityModels(prevModels);
 	}
 });

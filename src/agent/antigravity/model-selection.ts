@@ -88,11 +88,20 @@ export function acpSessionId(session: unknown): string {
 	return id;
 }
 
+export class AntigravityModelNotAdvertisedError extends Error {
+	readonly modelId: string;
+	constructor(modelId: string) {
+		super("The selected model is not advertised by Antigravity. Refresh the model catalog.");
+		this.name = "AntigravityModelNotAdvertisedError";
+		this.modelId = modelId;
+	}
+}
+
 /** Shared by discovery and runtime. Verify the model change before trusting
  * its effort choices (those in session/new describe the initial model only). */
 export async function setAdvertisedModel(client: AcpSelectionClient, session: unknown, modelId: string, options?: AcpRequestOptions): Promise<unknown> {
 	const selector = acpModelOption(session);
-	if (!selector?.values.some((model) => model.id === modelId)) throw new Error("The selected model is not advertised by Antigravity. Refresh the model catalog.");
+	if (!selector?.values.some((model) => model.id === modelId)) throw new AntigravityModelNotAdvertisedError(modelId);
 	if (selector.currentValue === modelId) return session;
 	const sessionId = acpSessionId(session);
 	if (!selector.configId) {
