@@ -66,7 +66,10 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
   /** The file's contents, or null when there is no file. */
   const stored = (file: string): { version?: unknown; chatId?: unknown } | null => {
     let text: string;
-    try { text = fs.readFileSync(file, "utf8"); }
+    try {
+      if (!fs.lstatSync(file).isFile()) throw new Error("The saved playback is not a file.");
+      text = fs.readFileSync(file, "utf8");
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

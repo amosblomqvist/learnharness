@@ -209,3 +209,15 @@ it("assesses a word marked for a fresh assessment once with no new evidence, as 
   assert.equal(assessed("perro"), 4, "three rejected tries, then it waits");
   assert.deepEqual(h.store.markedForReview(), [id("perro")], "a mark stays until an assessment is saved");
 });
+
+it("commits nothing from a batch the host revoked while the extractor was at work", async t => {
+  const revoke = new AbortController();
+  const h = harness([user("u1", "Bebo té."), teacher("a1", "Bien.")], () => {
+    revoke.abort();
+    return { items: [{ kind: "word", form: "beber", meaning: "to drink", basis: "tested", observations: [freeRecall("u1", "Bebo")] }] };
+  });
+  t.after(h.dispose);
+  await assert.rejects(h.deliver(undefined, { signal: revoke.signal }), { name: "AbortError" });
+  assert.equal(h.store.batchState("u1,a1"), undefined);
+  assert.deepEqual(h.store.itemsIn("es"), []);
+});

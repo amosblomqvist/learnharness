@@ -47,16 +47,17 @@ export function harness(messages: unknown[], script: Script, opts: { catalog?: (
       return { id } as never;
     },
     async wait(id: string) { return outcomes.get(id)!; },
+    cancel() {},
   };
   const pipeline = new Pipeline({ store: temp.store, workers, pluginId: "language-learning", catalog: opts.catalog ?? catalog(),
     signal: new AbortController().signal, changed() {}, now: () => new Date("2026-11-15T12:00:00Z") });
   /** Deliver one host batch: the messages with these ids (default: all of them), under a batchId made from the ids. */
-  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string } = {}) => {
+  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string; signal?: AbortSignal } = {}) => {
     const chosen = ids ?? record.messages.map(m => m.id);
     const messages = record.messages.filter(m => chosen.includes(m.id));
     return pipeline.extractBatch({ recordKindId: "language-learning:repository", chatId: "chat1", sessionKindId: (extra.sessionKindId ?? record.kind) as never,
       batchId: extra.batchId ?? chosen.join(","), messages, context: { messages: record.messages, batchMessageIndexes: [], batchMessageFingerprints: [] },
-      signal: new AbortController().signal });
+      signal: extra.signal ?? new AbortController().signal });
   };
   return { ...temp, record, calls, pipeline, deliver };
 }

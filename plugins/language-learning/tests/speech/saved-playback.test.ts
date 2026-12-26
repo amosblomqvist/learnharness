@@ -105,3 +105,21 @@ test("a save that arrives after its session was deleted writes nothing, and a li
   assert.throws(() => files.save({ ...late, chatId: "c4" }), /not a folder/);
   assert.deepEqual(fs.readdirSync(elsewhere), []);
 });
+
+test("an open card takes in the slow speed another window saved", async t => {
+  const { files } = filesIn(t);
+  const here = createPlaybackStore(saverOf(files)), there = createPlaybackStore(saverOf(files));
+  here.open("q1", "c1");
+  there.open("q1", "c1");
+  await settle();
+  there.update("q1", record => lineStarted(startedAt(record, 1), 1, 1));
+  here.update("q1", record => lineStarted(startedAt(record, 0.75), 1, 0.75));
+  await settle();
+  await settle();
+  there.refresh("q1");
+  await settle();
+  await settle();
+  assert.deepEqual(there.get("q1").rates, [1, 0.75]);
+  assert.deepEqual(there.get("q1").lineReplays, [{ line: 1, count: 1, rates: [1, 0.75] }]);
+  assert.equal(there.get("q1").speed, undefined, "the other window's speed switch stays its own");
+});

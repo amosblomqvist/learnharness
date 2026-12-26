@@ -47,7 +47,7 @@ interface PipelineDeps {
   store: Store;
   /** This plugin's id: session kind ids start with it. */
   pluginId: string;
-  workers: Pick<PluginWorkerService, "start" | "wait">;
+  workers: Pick<PluginWorkerService, "start" | "wait" | "cancel">;
   catalog(): Promise<ModelCatalogResponse>;
   signal: AbortSignal;
   /** Called after anything the view shows has changed. */
@@ -168,7 +168,7 @@ export class Pipeline {
       const end = all.indexOf(selected.messages.at(-1)!);
       const drill = kind.shape === "practice" ? { handedOut: [...new Set(all.slice(0, end + 1).flatMap(m => m.handedOut))] } : null;
       batch.signal.throwIfAborted();
-      await this.processBatch(chatId, kind.language, selected, drill, models, batchId);
+      await this.processBatch(chatId, kind.language, selected, drill, models, batchId, batch.signal);
       this.deps.changed();
       await this.assessDue(models);
     } catch (error) {
@@ -202,11 +202,17 @@ export class Pipeline {
     return extractor && auditor ? { extractor, auditor, resolver: pinnedModel(catalog.slots?.strong) ?? auditor } : null;
   }
 
-  private async worker<T>(definitionId: string, requestId: string, input: unknown, prompt: string, model: PluginModelSpec, maxTurns: number): Promise<T> {
+  private async worker<T>(definitionId: string, requestId: string, input: unknown, prompt: string, model: PluginModelSpec, maxTurns: number, lease?: AbortSignal): Promise<T> {
     const task = this.deps.workers.start(definitionId, {
       requestId: `${requestId}:${this.newId()}`, input, prompt, model, purpose: "background", maxTurns, timeoutMs: TIMEOUT_MS,
     });
-    const outcome = await this.deps.workers.wait(task.id, this.deps.signal);
+    let outcome;
+    try { outcome = await this.deps.workers.wait(task.id, lease ? AbortSignal.any([this.deps.signal, lease]) : this.deps.signal); }
+    catch (error) {
+      if (lease?.aborted) this.deps.workers.cancel(task.id);
+      throw error;
+    }
+    lease?.throwIfAborted();
     if (outcome.status !== "succeeded") throw new WorkerError(`${definitionId} ${outcome.status}: ${outcome.error.message}`, outcome.error.code);
     return outcome.result as T;
   }
@@ -214,17 +220,17 @@ export class Pipeline {
   /** One batch: the extractor reads the batch, the code matches each of its entries to a word (asking the resolver about
    * saved words with the same letters and look-alikes), turns the extractor's observations and the code's own into rows,
    * and saves them in one transaction. */
-  private async processBatch(chatId: string, language: string, batch: Batch, drill: Drill | null, models: Models, batchId: string): Promise<void> {
+  private async processBatch(chatId: string, language: string, batch: Batch, drill: Drill | null, models: Models, batchId: string, lease: AbortSignal): Promise<void> {
     const { store } = this.deps;
     const candidates = findCandidates(store, language, batch, drill);
     const input = extractInput(store, language, batch, candidates);
     const extracted = await this.worker<ExtractResult>(EXTRACT_ID, `extract:${chatId}:${batchId}`, input,
-      extractPrompt(input, candidates, batch.messages.flatMap(m => m.lines), batch.context.flatMap(m => m.lines)), models.extractor, 4);
+      extractPrompt(input, candidates, batch.messages.flatMap(m => m.lines), batch.context.flatMap(m => m.lines)), models.extractor, 4, lease);
     const match = matchEntries(store, language, extracted);
     if (match.toResolve.length) {
       // The resolver is also shown the batch's declared and listed words, so a plural can go on its word.
       const resolveInput: ResolveInput = { language, items: match.toResolve, listed: resolverListed(store, candidates) };
-      const resolved = await this.worker<ResolveResult>(RESOLVE_ID, `resolve:${chatId}:${batchId}`, resolveInput, resolvePrompt(resolveInput), models.resolver, 3);
+      const resolved = await this.worker<ResolveResult>(RESOLVE_ID, `resolve:${chatId}:${batchId}`, resolveInput, resolvePrompt(resolveInput), models.resolver, 3, lease);
       // An id links to that word; "new" keeps the new item, or saves nothing for an unprompted use.
       for (const d of resolved.decisions) if (d.match !== "new") match.targets[d.index] = { itemId: d.match };
     }
@@ -235,6 +241,7 @@ export class Pipeline {
     addCodeRows(rows, read);
     // New items take the extractor's meaning; a saved item's meaning only grows.
     const additions = extracted.items.flatMap(item => item.id !== undefined && item.meaning_addition?.trim() ? [{ item_id: item.id, addition: item.meaning_addition }] : []);
+    lease.throwIfAborted();
     const { itemIds } = store.saveBatch(chatId, batchId, [...match.newItems.values()].filter(i => rows.usedRefs.has(i.ref)), rows.observations, additions, batch.messages.map(m => m.id));
     // New answers can put a stored level outside its bounds; correctLevels moves it into range.
     correctLevels(store, this.now().toISOString(), itemIds);

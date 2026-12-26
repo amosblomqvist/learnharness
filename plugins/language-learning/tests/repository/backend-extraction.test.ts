@@ -212,14 +212,33 @@ it("the repository record declares purge, and purging one chat leaves the others
 });
 
 it("asks the host to extract a practice chat when the learner dismisses a question with no turn running", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
   const h = harness(t, [
     { id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x1", "pp1")], kind: PRACTICE },
     { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x2", "pp2")], kind: LESSON },
     { id: "other", updatedAt: "2026-11-18T12:00:00Z", messages: [user("u1", "Hola")], kind: PRACTICE },
   ], { languages: ["es"] });
+  t.mock.timers.tick(0);
   await flush();
   h.extractNow.length = 0; // the start's own run over old chats
   for (const chatId of ["drill", "lesson", "other"]) h.emit("record-changed", chatId);
   await flush();
   assert.deepEqual(h.extractNow, ["drill"]);
+});
+
+it("asks again after a quiet wait when a dismissal finds an extraction already running", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
+  let busy = false;
+  const h = harness(t, [{ id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [dismissed("x1", "pp1")], kind: PRACTICE }],
+    { languages: ["es"], extractNow: () => ({ status: busy ? "busy" : "done" }) });
+  t.mock.timers.tick(60 * 60_000);
+  await flush();
+  h.extractNow.length = 0;
+  busy = true;
+  h.emit("record-changed", "drill");
+  await flush();
+  busy = false;
+  t.mock.timers.tick(10 * 60_000);
+  await flush();
+  assert.deepEqual(h.extractNow, ["drill", "drill"]);
 });

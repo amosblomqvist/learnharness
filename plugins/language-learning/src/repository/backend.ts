@@ -476,7 +476,11 @@ function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => 
     } else if (event.type === "record-changed") {
       // The learner dismissing a practice question ends it with no turn, so it is extracted as a conclusion is.
       const last = ctx.learning.getSession(event.chatId)?.messages.at(-1);
-      if (languageChat(event.chatId)?.shape === "practice" && last && practiceClose(last)) void extractNow(event.chatId);
+      if (languageChat(event.chatId)?.shape !== "practice" || !last || !practiceClose(last)) return;
+      // An extraction already running captured the chat before the dismissal: try again after a quiet wait.
+      void extractNow(event.chatId).then(result => {
+        if (!result || result.status === "busy" || result.status === "failed" || result.status === "aborted") quiet.retry(event.chatId);
+      });
     }
   });
 }

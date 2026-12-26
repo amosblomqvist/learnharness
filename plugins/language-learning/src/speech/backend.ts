@@ -523,7 +523,12 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   const handlers = [
     ctx.handle("get-status", () => { assertActive(); return status(); }),
     ctx.handle("get-playback", input => { assertActive(); return playback.read(input); }),
-    ctx.handle("save-playback", input => { assertActive(); playback.save(input); return null; }),
+    ctx.handle("save-playback", input => {
+      assertActive();
+      playback.save(input);
+      ctx.events.emit("playback-saved", { questionId: (input as { questionId: string }).questionId });
+      return null;
+    }),
     ctx.handle("save-key", input => {
       assertActive();
       const { apiKey } = record(input);

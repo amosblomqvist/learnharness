@@ -92,6 +92,9 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     load: (questionId, chatId) => ctx.call<SavedPlayback | null>("get-playback", { questionId, chatId }),
     save: (questionId, chatId, saved) => ctx.call("save-playback", { questionId, chatId, ...saved }),
   });
+  const offPlayback = ctx.onNotification(event => {
+    if (event.topic === "playback-saved") store.refresh((event.data as { questionId: string }).questionId);
+  });
   const display = createDisplaySettings(ctx, () => store.forgetClips(DIALOGUE_CLIPS));
   // The key stays in the backend; audio comes back as base64 over the JSON bridge.
   const flag = (options?: LoadOptions) => options?.regenerate ? { regenerate: true } : {};
@@ -206,7 +209,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
           try { readAloud.dispose(); }
           finally {
             try { try { try { try { unregisterSummary(); } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
-            finally { try { unregisterAllProblems(); } finally { try { try { unregisterQuestion(); } finally { unregisterChoice(); } } finally { display.dispose(); store.clear(); } } }
+            finally { try { unregisterAllProblems(); } finally { try { try { unregisterQuestion(); } finally { unregisterChoice(); } } finally { offPlayback(); display.dispose(); store.clear(); } } }
           }
         }
       }

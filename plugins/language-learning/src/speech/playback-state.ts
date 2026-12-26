@@ -92,6 +92,19 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
         console.warn("Language Learning couldn't read the saved audio speed.", error);
       });
     },
+    /** Another window saved this question's playback: add what it heard to this card. */
+    refresh(questionId: string): void {
+      const entry = opened.get(questionId);
+      if (!saver || !entry) return;
+      entry.queue = entry.queue.then(async () => {
+        const saved = await saver.load(questionId, entry.chatId);
+        if (!saved || opened.get(questionId) !== entry) return;
+        const record = records.get(questionId) ?? EMPTY;
+        const next = heardElsewhere(record, saved);
+        entry.written = JSON.stringify(saved);
+        if (JSON.stringify(savedPart(next)) !== JSON.stringify(savedPart(record))) set(questionId, next);
+      }).catch(error => console.warn("Language Learning couldn't read the saved audio speed.", error));
+    },
     subscribe(questionId: string, listener: (record: PlaybackRecord) => void): () => void {
       const set = listeners.get(questionId) ?? new Set();
       set.add(listener);
@@ -149,6 +162,18 @@ function restored(record: PlaybackRecord, saved: SavedPlayback): PlaybackRecord 
     else lineReplays[at] = { line: replay.line, count: lineReplays[at]!.count + replay.count, rates: joined(lineReplays[at]!.rates, replay.rates) };
   }
   return { ...record, speed: record.speed ?? saved.speed, rates: joined(saved.rates, record.rates), lineReplays };
+}
+
+/** This card joined with a later save. Unlike `restored`, the save may already count this card's own replays. */
+function heardElsewhere(record: PlaybackRecord, saved: SavedPlayback): PlaybackRecord {
+  const union = (first: readonly PlaybackRate[], second: readonly PlaybackRate[]) => [...new Set([...first, ...second])];
+  const lineReplays = [...record.lineReplays];
+  for (const replay of saved.lineReplays) {
+    const at = lineReplays.findIndex(kept => kept.line === replay.line);
+    if (at < 0) lineReplays.push(replay);
+    else lineReplays[at] = { line: replay.line, count: Math.max(lineReplays[at]!.count, replay.count), rates: union(lineReplays[at]!.rates, replay.rates) };
+  }
+  return { ...record, rates: union(record.rates, saved.rates), lineReplays };
 }
 
 /** A card's speed switch, kept with its question. */
