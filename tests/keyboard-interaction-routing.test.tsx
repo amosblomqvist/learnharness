@@ -171,7 +171,7 @@ it("a focused editor claim consumes Tab before capture and bubble host actions",
 		event.preventDefault();
 		return result;
 	}, { signal: mount.signal });
-	const release = ownPluginQuestionKeys({ eligible: key => key === "Tab", contains: () => false, key: () => "pass", submit() {}, cycle() { questionActions++; } });
+	const release = ownPluginQuestionKeys({ eligible: key => key === "Tab", card: () => false, contains: () => false, key: () => "pass", submit() {}, cycle() { questionActions++; } });
 	const countThinking = () => { thinking++; }, countFields = () => { fields++; };
 	window.addEventListener("lh:kbd-cycle-thinking", countThinking);
 	window.addEventListener("lh:kbd-cycle-fields", countFields);

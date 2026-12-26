@@ -7,7 +7,7 @@ import {
 
 import { closestThroughShadow, containsThroughShadow, parentThroughShadow } from "./focus-origin";
 import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
-import { claimEditorTab } from "./plugin-editor-tab";
+import { claimEditorTab, claimToolbarTab } from "./plugin-editor-tab";
 
 export type LayerKind = "modal" | "popup" | "view";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
@@ -445,7 +445,7 @@ export function createInteractionLayers() {
 			try {
 				// One gate before any host Tab action, including capture and
 				// delegated handlers. A claim consumes this physical keydown.
-				if (!event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event) && claimEditorTab(event)) {
+				if (!event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event) && (claimEditorTab(event) || claimToolbarTab(event))) {
 					event.stopImmediatePropagation();
 					return;
 				}

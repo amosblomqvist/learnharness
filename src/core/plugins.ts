@@ -599,6 +599,7 @@ export interface PluginSelection {
 	 * up to 32 normalized units of context on each side. */
 	readonly selector: Readonly<{ start: number; end: number; prefix: string; suffix: string }>;
 	readonly sessionId: string;
+	/** The session's shape, for native and plugin session kinds alike. */
 	readonly kind: "teaching" | "practice";
 	/** Exact invocation page for page-owned surfaces and companion entries. */
 	readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
@@ -606,7 +607,9 @@ export interface PluginSelection {
 	 * not selection dismissal, action settlement or temporary page coverage. */
 	readonly signal: AbortSignal;
 }
-/** A button alongside native Cite and Ask on selected tutor text. */
+/** A button alongside native Cite and Ask on selected tutor text. Offered in
+ * native sessions and this plugin's own teaching and practice session kinds;
+ * never in free sessions. */
 export interface PluginSelectionAction {
 	id: string;
 	name: string;
@@ -614,6 +617,9 @@ export interface PluginSelectionAction {
 	ariaLabel?: string;
 	/** Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle. */
 	icon?: string;
+	/** Also offer this action in other plugins' teaching and practice session
+	 * kinds. Defaults to false. Older hosts ignore it. */
+	otherPluginSessions?: boolean;
 	/** Pure synchronous availability predicate; defaults to true. */
 	visible?: (selection: PluginSelection) => boolean;
 	/** Pure synchronous predicate; a nonblank reason replaces the label and

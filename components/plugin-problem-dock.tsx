@@ -10,7 +10,7 @@ import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-ques
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { flashFocus } from "./arrival-flash";
-import { isShownOnPage } from "./plugin-input-focus";
+import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
@@ -108,8 +108,9 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   useEffect(() => ownPluginQuestionKeys({
     eligible: () => {
       const now = current.current;
-      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isShownOnPage(root.current, controller);
+      return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
     },
+    card: target => target instanceof Node && !!root.current?.contains(target),
     contains: target => target instanceof Node && !!editor.current?.contains(target),
     key: key => lease.current?.key(key) ?? "pass",
     submit: () => { void latestSubmit.current(); },

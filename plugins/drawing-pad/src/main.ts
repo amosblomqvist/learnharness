@@ -70,7 +70,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     pageSessions.set(path, sessionId);
     sheets.observePoses(state, acceptedPoseKeys(view.messages), !hadState);
     sheets.dropUntouched(state);
-    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal, toggleQuestion);
+    const mounted = mountSheet(container, ctx, sheets, state, view.input, signal);
     if (signal.aborted || disposed) { mounted.dispose(); return; }
     const pad: PagePad = { session: state, signal, mounted };
     pagePads.set(target, pad);
@@ -125,7 +125,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
         title: "Drawing pad", background: "opaque",
         content(container, signal) {
           if (pad.closed || signal.aborted) return;
-          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal, toggleQuestion);
+          const mounted = mountSheet(container, ctx, sheets, state, context.view.input, signal);
           pad.mounted = mounted;
           return () => {
             mounted.dispose();
@@ -179,6 +179,18 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectHand(); },
   };
+  // One-key shortcuts, so they are limited to the pad itself.
+  const zoomActions: PluginAction[] = ([
+    ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
+    ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
+    ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
+  ] as const).map(([id, name, defaultBinding, method]) => ({
+    id, name,
+    // Holding a step key keeps stepping.
+    shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding, repeat: method !== "resetZoom" },
+    disabled: context => !editingPad(context),
+    run(context) { editingPad(context)?.[method](); },
+  }));
   const rows = (value: Settings): PluginSettingsSchema["rows"] => [...([
     { key: "darkInkColor", label: "Dark mode ink color" },
     { key: "lightInkColor", label: "Light mode ink color" },
@@ -199,7 +211,6 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   async function setShowQuestion(showQuestion: boolean): Promise<void> {
     applySettings(await ctx.call("set-show-question", { showQuestion }));
   }
-  function toggleQuestion(): Promise<void> { return setShowQuestion(!current!.showQuestion); }
   function applySettings(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
     const next = parseSettings(value);
@@ -300,6 +311,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     cleanups.push(ctx.registerAction(undoAction));
     cleanups.push(ctx.registerAction(toggleToolsAction));
     cleanups.push(ctx.registerAction(handAction));
+    for (const zoomAction of zoomActions) cleanups.push(ctx.registerAction(zoomAction));
     cleanups.push(ctx.placeAction({ id: "session-draw", actionId: "draw", location: "top-bar", sessions: ["teaching", "practice"], iconOnly: true }));
     cleanups.push(ctx.registerSubmissionInterceptor({
       id: "drawing", priority: 0,

@@ -497,7 +497,16 @@ const unregister = ctx.registerSelectionAction({
 });
 ```
 
-The toolbar is for persisted tutor text in native teaching and practice transcripts,
+A plugin's selection actions appear in native Teach and Practice and in that plugin's own
+teaching and practice session kinds. To also offer one in other plugins' teaching and
+practice session kinds, set `otherPluginSessions: true` on the action (optional, default
+`false`; anything but a boolean fails registration). Free sessions never show them.
+`selection.kind` is the session's shape, so a plugin's practice session gives `"practice"`.
+
+The field alone does not require a higher `minAppVersion`: 0.9.3 ignores it and has no
+plugin session kinds.
+
+The toolbar is for persisted tutor text in teaching and practice transcripts,
 not learner inputs, arbitrary page text, side replies, other views or in-progress
 streamed text. One source is one native message; selections spanning messages are
 ineligible. `PluginSelection` contains the exact projected selected text, source
@@ -651,8 +660,19 @@ Whatever is focused goes first. A key without Mod or Alt types its character in 
 field or select and does not invoke the action there, and Space activates a focused
 button instead. Leaf editors and controls get first refusal. Apps released before
 one-key support reject `registerAction` for a one-key `defaultBinding`, so set
-`minAppVersion` accordingly. Repeats, handled events and composition do not invoke
-plugin actions. Invocation uses the existing disabled/busy/error-handled action runner.
+`minAppVersion` accordingly. Handled events and composition do not invoke plugin
+actions, and neither do key repeats unless the shortcut asks for them. Invocation uses
+the existing disabled/busy/error-handled action runner.
+
+Set `repeat: true` to also run the action while the key is held, at the keyboard's
+repeat rate, for steps such as zooming. Leave it off for toggles. It works with whatever
+binding the learner gives the action, one key or a chord. A repeat that arrives while
+`run` is still going, or while the action is disabled, is skipped, not queued. Repeats
+stop for that press, and reach nothing else, once focus moves, the foreground or page
+changes, the action is unregistered or rebound, the window loses focus or a modifier is
+pressed or released. If `run` moves focus or replaces the focused element, that ends
+them too. Apps released before `repeat` accept it and run the action once per press, so
+raise `minAppVersion` only if the action is no use without repeats.
 
 App-wide means across pages, not through blocking UI. Dialogs, menus, native expanded
 viewers and another plugin's foreground surface block shortcuts. An action remains
@@ -1627,9 +1647,9 @@ not affected by the type change and keep running. Their own panel or window coul
 behave wrongly in a free session if it only expects teaching or practice. This is the one
 exception to API v1 only gaining capabilities, approved by the project owner.
 
-Selection actions are unaffected. The host offers plugin selection actions only in the
-native `teach` and `practice` session kinds, so they are missing from every plugin session
-kind, not just free ones. `PluginSelection.kind` is still `"teaching"` or `"practice"`.
+[Selection actions](#selection-actions) are unaffected. The host never offers plugin
+selection actions in a free session, not even the plugin's own, so `PluginSelection.kind`
+is still `"teaching"` or `"practice"`.
 
 **`minAppVersion`:** declaring `freeSessions` alone does not require raising it, because
 0.9.3 ignores the field and has no free sessions. A plugin that registers a free session

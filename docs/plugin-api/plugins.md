@@ -3444,6 +3444,8 @@ readonly sessionId: string;
 
 ### PluginSelection kind
 
+The session's shape, for native and plugin session kinds alike.
+
 ```ts
 readonly kind: "teaching" | "practice";
 ```
@@ -3469,7 +3471,9 @@ readonly signal: AbortSignal;
 
 Public SDK type, exported as `PluginSelectionAction`. Import with `import type`; the SDK has no runtime exports.
 
-A button alongside native Cite and Ask on selected tutor text.
+A button alongside native Cite and Ask on selected tutor text. Offered in
+native sessions and this plugin's own teaching and practice session kinds;
+never in free sessions.
 
 ```ts
 export interface PluginSelectionAction {
@@ -3477,6 +3481,7 @@ export interface PluginSelectionAction {
     name: string;
     ariaLabel?: string;
     icon?: string;
+    otherPluginSessions?: boolean;
     visible?: (selection: PluginSelection) => boolean;
     disabledLabel?: (selection: PluginSelection) => string | null;
     run(selection: PluginSelection): void | Promise<void>;
@@ -3491,6 +3496,7 @@ export interface PluginSelectionAction {
 - [name](#pluginselectionaction-name)
 - [ariaLabel](#pluginselectionaction-arialabel)
 - [icon](#pluginselectionaction-icon)
+- [otherPluginSessions](#pluginselectionaction-otherpluginsessions)
 - [visible](#pluginselectionaction-visible)
 - [disabledLabel](#pluginselectionaction-disabledlabel)
 - [run](#pluginselectionaction-run)
@@ -3521,6 +3527,15 @@ Trusted plugin SVG markup. If absent, the host uses the manifest icon or Puzzle.
 
 ```ts
 icon?: string;
+```
+
+### PluginSelectionAction otherPluginSessions
+
+Also offer this action in other plugins' teaching and practice session
+kinds. Defaults to false. Older hosts ignore it.
+
+```ts
+otherPluginSessions?: boolean;
 ```
 
 ### PluginSelectionAction visible

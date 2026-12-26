@@ -11,8 +11,10 @@ import type { PluginSelectedQuestionSnapshot } from "../src/core/plugin-question
 import type { PluginSelectedProblemSnapshot } from "../src/core/plugin-problems.ts";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+import { keyDom } from "./helpers/key-dom.ts";
+import { selectionDom } from "./helpers/selection-dom.ts";
 import { PluginWidgets } from "../components/plugins.tsx";
-import type { PluginFrontendContext, PluginPageWindowRegistration, PluginSidePanelRegistration, PluginTranscriptEntry, PluginTranscriptEntryActionContext } from "../src/core/plugins.ts";
+import type { ChatKind, PluginFrontendContext, PluginPageWindowRegistration, PluginSelection, PluginSessionShape, PluginSidePanelRegistration, PluginTranscriptEntry, PluginTranscriptEntryActionContext } from "../src/core/plugins.ts";
 import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { activeProblemOf, newSelectedPracticeDismissedMarker, pendingQuestionOf } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
@@ -1068,5 +1070,139 @@ test("free shape: saved unavailable conversation stays readable and refuses main
     }
     assert.ok(f.document.querySelector('[data-testid="composer"] [data-placeholder="Ask anything…"]'));
     assert.deepEqual(posts, []);
+  } finally { await f.close(); }
+});
+
+// Two plugins each register an ordinary button and one that opts into other
+// plugins' sessions. The first saved kind belongs to the plugin named "owner".
+const everySelectionButton = ["owner plain", "owner opted", "guest plain", "guest opted"];
+for (const { name, kind, shape, readOnly = false, shown } of [
+  { name: "an old native chat", kind: undefined, shape: "teaching", shown: everySelectionButton },
+  { name: "native practice", kind: "practice", shape: "practice", shown: everySelectionButton },
+  { name: "a plugin's own drill", kind: "owner:drill", shape: "practice", shown: ["owner plain", "owner opted", "guest opted"] },
+  { name: "a missing plugin's drill", kind: "missing:drill", shape: "practice", readOnly: true, shown: ["owner opted", "guest opted"] },
+  { name: "a malformed saved kind", kind: "missing:retired_drill", shape: "teaching", readOnly: true, shown: [] },
+] satisfies { name: string; kind?: string; shape: PluginSessionShape; readOnly?: boolean; shown: string[] }[]) test(`Chat offers the right plugin selection buttons in ${name}`, async () => {
+  const calls: { button: string; selection: PluginSelection }[] = [];
+  const handlers = new Map<string, (data: string) => void>();
+  const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent(event, fn) { handlers.set(event, fn); } });
+  const record = { id: "one", messages: savedReply, sessionKind: { available: !readOnly, shape: shape as PluginSessionShape, reason: "The kind is missing" } };
+  let dom!: ReturnType<typeof selectionDom>;
+  const fixture = await mountPluginChrome({ activate(ctx) {
+    for (const [id, otherPluginSessions] of [["plain", undefined], ["opted", true]] as const) {
+      const button = `${ctx.manifest.id} ${id}`;
+      ctx.registerSelectionAction({ id, name: button, otherPluginSessions, run(selection) { calls.push({ button, selection }); } });
+    }
+  } }, <ServerEventsProvider connect={connect}><Chat chatId="one" title="Selection" kind={kind as ChatKind | undefined} initialShape={shape} initialConfigured
+    initialKindUnavailable={readOnly ? record.sessionKind.reason : undefined} initialMessages={savedReply} /></ServerEventsProvider>, {
+    pathname: "/chat/one", prepareDom(value) { const restore = prepareDom(value); dom = selectionDom(value); return restore; },
+    fetch: fixtureFetch(record), catalogFetch: async () => Response.json({ plugins: [pluginInfo("owner"), pluginInfo("guest")], directory: "/in-memory-plugins" }),
+  });
+  try {
+    const buttons = () => [...fixture.document.querySelectorAll<HTMLButtonElement>('[data-testid="selection-toolbar"] button')];
+    const pluginButtons = () => buttons().map(button => button.textContent ?? "").filter(label => everySelectionButton.includes(label));
+    const select = () => act(async () => {
+      dom.select(fixture.document.querySelector('[data-source-message-id="hello"] p')!.firstChild!, 0, 5);
+      fixture.document.dispatchEvent(new window.Event("selectionchange"));
+      await new Promise(resolve => setTimeout(resolve, 30));
+    });
+    await select();
+    assert.ok(buttons().some(button => button.textContent === "Ask"), "the toolbar is open");
+    assert.deepEqual(pluginButtons(), shown);
+    if (shown.length) {
+      await fixture.click(buttons().find(button => button.textContent === "owner opted")!);
+      assert.deepEqual(calls.map(({ button, selection }) => [button, selection.kind, selection.text]), [["owner opted", shape, "Saved"]]);
+    }
+    if (kind === "owner:drill") {
+      // The open toolbar follows a re-read shape. This reply is forced: the server keeps a valid saved chat's shape.
+      await select();
+      await act(async () => { record.sessionKind.shape = "free"; handlers.get("plugins-changed")!("{}"); });
+      assert.deepEqual(buttons().map(button => button.textContent), ["Cite", "Ask"]);
+    }
+  } finally { await fixture.close(); }
+});
+
+function selectedQuestionFixture() {
+  const occurrence = { messageId: "question-pose", contentIndex: 1, toolCallId: "question-call", toolName: "selected_probe" };
+  const snapshot: PluginSelectedQuestionSnapshot = { protocolVersion: 3, occurrence, input: { question: "Selected stem", payload: { starter: "visible" } },
+    questionId: "keys-question", pluginId: "fixture", typeId: "selected", label: "Selected quiz", variant: "probe", contractVersion: 1,
+    questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: true, requiresAnswerRefinement: false };
+  const messages: LhMessage[] = [{ ...fauxAssistantMessage([{ type: "text", text: "Selected lesson" }, fauxToolCall(occurrence.toolName,
+    { question: snapshot.input.question, payload: snapshot.input.payload }, { id: occurrence.toolCallId })], { stopReason: "toolUse" }), id: occurrence.messageId, lhQuestions: { [occurrence.contentIndex]: snapshot } }];
+  return { messages, occurrence, snapshot };
+}
+
+// One ready answer, and every place on the page a learner might press these keys.
+for (const dock of ["question", "problem"] as const) test(`Mod+Enter submits a plugin ${dock} only from its card, and Tab reaches the selection toolbar first`, async () => {
+  const question = selectedQuestionFixture(), problem = selectedPracticeFixture();
+  const messages = [...savedReply, ...(dock === "question" ? question : problem).messages];
+  const thread = { id: "side_hello", anchor: { messageId: "hello", partId: "hello-t0", blockIndex: 0, blockText: "Saved." }, open: true, createdAt: "2026-11-06T00:00:00Z",
+    messages: [{ id: "ask", role: "user", text: "Why?", at: "2026-11-06T00:00:01Z" }] };
+  const posts: string[] = [];
+  let ui!: PluginFrontendContext["ui"], signal!: AbortSignal;
+  let keys!: ReturnType<typeof keyDom>, dom!: ReturnType<typeof selectionDom>;
+  const mount = (container: HTMLElement, publish: () => void) => {
+    const editor = container.ownerDocument.createElement("textarea"); editor.id = "plugin-editor"; container.append(editor);
+    publish();
+    return { update() {}, focus() { editor.focus(); }, dispose() { editor.remove(); } };
+  };
+  const f = await mountPluginChrome({ activate(ctx) {
+    ui = ctx.ui; signal = ctx.signal;
+    ctx.registerQuestionRenderer({ id: "selected", availability: "selected", supportedContractVersions: [1],
+      mountAnswerEditor: (container, props) => mount(container, () => props.onChange({ status: "ready", value: "fixture" })) });
+    ctx.registerProblemRenderer({ id: "selected", availability: "selected", supportedContractVersions: [1],
+      mountSubmissionEditor: (container, props) => mount(container, () => props.onChange({ status: "ready", value: "fixture" })) });
+  } }, <><KeyboardShortcuts /><Chat chatId="one" title="Keys" kind={dock === "question" ? "fixture:lesson" : "fixture:drill"} initialShape={dock === "question" ? "teaching" : "practice"} initialConfigured initialMessages={messages} /><PluginWidgets /></>, {
+    pathname: "/chat/one",
+    prepareDom(value) { const restore = prepareDom(value); dom = selectionDom(value); keys = keyDom(value); return () => { keys.restore(); restore?.(); }; },
+    async fetch(input, init) {
+      const url = String(input);
+      // A refused submission keeps the same draft ready for the next key.
+      if (init?.method === "POST") { posts.push(url.endsWith("/side-chats") ? "side question" : JSON.parse(String(init.body)).input.type); return Response.json({ error: "Synthetic refusal" }, { status: 400 }); }
+      if (url === "/api/chats/one/side-chats") return Response.json({ threads: [thread], answering: {} });
+      if (url === "/api/chats/one") return Response.json({ id: "one", messages, ...(dock === "question"
+        ? { pluginQuestionAvailability: { status: "available", questionId: question.snapshot.questionId, occurrence: question.occurrence } }
+        : { pluginProblemAvailability: { status: "available", problemId: problem.snapshot.problemId } }) });
+      return fixtureFetch({ id: "one", messages })(input, init);
+    },
+  });
+  const get = (selector: string) => { const found = f.document.querySelector<HTMLElement>(selector); assert.ok(found, selector); return found; };
+  const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const press = async (target: HTMLElement, key: string, extra?: object) => {
+    const before = posts.length;
+    await act(async () => { if (target !== f.document.body && target.matches("button, textarea, [data-file-path-input]")) target.focus(); keys.press(target, key, extra); await wait(10); });
+    return posts.slice(before);
+  };
+  const chord = (target: HTMLElement) => press(target, "Enter", { ctrlKey: true });
+  try {
+    const submission = dock === "question" ? "plugin-question-answer" : "plugin-problem-submission";
+    const card = get(`[data-testid="plugin-${dock}-dock"]`);
+    const saved = get('[data-source-message-id="hello"] p');
+    for (const [name, inside] of [["editor", get("#plugin-editor")], ["thinking", card.querySelector<HTMLElement>("[data-file-path-input]")!]] as const)
+      assert.deepEqual(await chord(inside), [submission], name);
+    assert.deepEqual(await chord(f.document.body), [], "nothing focused");
+    assert.deepEqual(await chord(saved), [], "transcript");
+    assert.deepEqual(await press(f.document.body, "Enter"), [submission], "plain Enter still submits from the page");
+
+    await press(saved, "Tab");
+    assert.equal(f.document.activeElement?.id, "plugin-editor", "Tab without a selection enters the editor");
+    await act(async () => { (f.document.activeElement as HTMLElement).blur(); dom.select(saved.firstChild!, 0, 5); f.document.dispatchEvent(new window.Event("selectionchange")); await wait(30); });
+    await press(saved, "Tab");
+    const toolbar = get('[data-testid="selection-toolbar"]');
+    assert.equal(f.document.activeElement, toolbar.querySelector("button"), "Tab from selected text enters its toolbar");
+    assert.deepEqual(await chord(f.document.activeElement as HTMLElement), [], "selection toolbar");
+
+    // A floating plugin window owns its own Tab and Mod+Enter.
+    let handle!: { dispose(): void };
+    await act(async () => { handle = ui.openFloatingWindow({ title: "Tool", content(container) { const field = container.ownerDocument.createElement("textarea"); field.id = "window-field"; container.append(field); } }, { signal }); await wait(30); });
+    assert.deepEqual(await chord(get("#window-field")), [], "floating plugin window");
+    await press(get("#window-field"), "Tab");
+    assert.equal(f.document.activeElement?.id, "window-field", "Tab stays in the floating window");
+    await act(async () => { handle.dispose(); });
+
+    await f.click(get('[data-side-segment-id="hello"]'));
+    const side = get('[data-testid="side-thread-input"]') as HTMLTextAreaElement;
+    await act(async () => { side.focus(); Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")!.set!.call(side, "Side draft"); side.dispatchEvent(new window.Event("keyup", { bubbles: true })); });
+    assert.deepEqual(await chord(side), ["side question"], "a side question sends only itself");
   } finally { await f.close(); }
 });
