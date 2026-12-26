@@ -99,7 +99,7 @@ const DIALOGUE_VOICES = async (h: ReturnType<typeof harness>, extra: string[] = 
 test("hear drills are refused until Text-to-speech is set up; read and write drills are always available", async t => {
   const h = harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
   const drill = h.problemTypes.get("drill") as unknown as { validateProblem(context: object): string[] | undefined };
-  const pose = (payload: object, modelSolution: string) => drill.validateProblem({ chatId: "p1", contractVersion: 1, input: { statement: "?", mode: "recall", modelSolution, payload } }) ?? [];
+  const pose = (payload: object, modelSolution: string) => drill.validateProblem({ chatId: "p1", contractVersion: 1, input: { statement: "?", payload: { ...payload, modelSolution } } }) ?? [];
   const write = { form: "write_cued", target: [{ form: "casa", meaning: "house" }] };
   const hear = { form: "hear_type", target: [{ form: "casa", meaning: "house" }], audio: { text: "Mi casa.", language: "es" } };
   const dialogue = { form: "hear_type", target: [{ form: "casa", meaning: "house" }], dialogue: { language: "es", speakers: [{ role: "Friend 1", voiceId: "voice-a" }, { role: "Friend 2", voiceId: "voice-b" }],
@@ -133,7 +133,7 @@ test("a dictogloss is refused until speech is set up, then checked against the v
   const h = harness(t, undefined, { languages: ["es"], sessions: { p1: `${ID}:es-practice` } });
   const dictogloss = h.problemTypes.get("dictogloss") as unknown as { validateProblem(context: object): string[] | undefined };
   const pose = (text: string, language = "es") => dictogloss.validateProblem({ chatId: "p1", contractVersion: 1,
-    input: { statement: "?", mode: "recall", modelSolution: text, payload: { target: [{ form: "casa", meaning: "house" }], passage: { text, language } } } }) ?? [];
+    input: { statement: "?", payload: { target: [{ form: "casa", meaning: "house" }], passage: { text, language }, modelSolution: text } } }) ?? [];
   assert.deepEqual(pose("Mi casa."), ["Text-to-speech isn't set up, so dictogloss is unavailable. Use a drill in writing."]);
   await speechReady(h);
   assert.deepEqual(pose("Mi casa."), []);

@@ -66,10 +66,10 @@ In a dictogloss the learner hears a short passage twice, with no text, and then 
 - Name in `payload.target` every word you judge, as many as fit what you practise. Particles and grammar words can be judged too. The other words of the passage carry it and are never judged.
 - Fit the length to the learner's level and to what you practise. The learner can ask for a longer or a shorter one. The app refuses more than 2,000 characters.
 - Keep the other words easier than the words you judge. A judged word may stand in any form inside the learner's range; name each form that is not its saved one in `appears_as` ("esse" for essen, "kaufe … ein" for einkaufen).
-- Never print the passage, a sentence of it or its translation before the dictogloss is concluded. Quote it exactly in `modelSolution`.
+- Never print the passage, a sentence of it or its translation before the dictogloss is concluded. Quote it exactly in `payload.modelSolution`.
 - The learner can take notes in "Your thinking" while it plays. Notes are never judged.
 - The card lists each judged word with its result once the rebuild is checked. After the rebuild, do not list the words or say which were right. Comment on one or two things worth fixing, then conclude. A word said another way is neither right nor a miss: it comes back later.
-- Comment and conclude in the same reply. A reply with no conclude leaves the card waiting.
+- Comment and conclude in the same reply. A reply with no `conclude_question` leaves the card waiting.
 - Every missed word comes back later, in plain drills of up to three words.
 
 ## A miss

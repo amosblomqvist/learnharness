@@ -10,6 +10,11 @@ import { QUESTION_TYPE_ID } from "../../speech/contract.ts";
 import { SCENE_TYPE_ID } from "../questions/correction-scene.ts";
 import { CHOICE_TYPE_ID } from "../questions/lesson-choice.ts";
 import { TYPED_TYPE_ID } from "../questions/typed-task.ts";
+import { CONCLUDE_TYPE_ID } from "../questions/conclude.ts";
+import { DRILL_TYPE_ID } from "../questions/drill.ts";
+import { STORY_TYPE_ID } from "../questions/story-relay.ts";
+import { HINGE_TYPE_ID } from "../questions/hinge-reading.ts";
+import { DICTOGLOSS_TYPE_ID } from "../questions/dictogloss.ts";
 import { predictTypeId } from "../questions/variants.ts";
 
 export type KindShape = "lesson" | "practice";
@@ -39,7 +44,7 @@ const MAP_READERS_OFF = { list_sessions: false, list_propositions: false } as co
 const LESSON_QUIZ_TYPES = [...[CHOICE_TYPE_ID, TYPED_TYPE_ID, QUESTION_TYPE_ID, DIALOGUE_TYPE_ID].flatMap(id => [id, predictTypeId(id)]), SCENE_TYPE_ID];
 const PROBER_TOOLS_OFF = { ...MAP_READERS_OFF, probe: false, recall: false } as const;
 const TEACHER_TOOLS_OFF = { ...MAP_READERS_OFF, quiz: false, explain: false } as const;
-/** Practice poses every drill with the plugin's drill tool, so the host's problem tool is off. conclude stays. */
+/** Practice poses and concludes with the plugin's own tools, so the host's problem tool is off, and its conclude with it. */
 const PRACTICE_TOOLS_OFF = { ...MAP_READERS_OFF, problem: false } as const;
 
 /** The session kinds of one language: the lesson kind, then the practice kind. A region changes the
@@ -54,6 +59,7 @@ export function languageKinds(pluginId: string, code: string, region?: string): 
       tools: { prober: { ...PROBER_TOOLS_OFF }, teacher: { ...TEACHER_TOOLS_OFF } } },
     { id: practiceKindId(code), label: `${name} practice`, shape: "practice", record, icon: LANGUAGE_ICON,
       prompts: { practice: phasePrompt("practice", name, block) },
+      practiceLifecycle: { problems: [DRILL_TYPE_ID, STORY_TYPE_ID, HINGE_TYPE_ID, DICTOGLOSS_TYPE_ID].map(problemTypeId => ({ problemTypeId, concludeTypeId: CONCLUDE_TYPE_ID })) },
       tools: { practice: { ...PRACTICE_TOOLS_OFF } } },
   ];
 }

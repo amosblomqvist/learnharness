@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LESSON, PRACTICE, flush, harness } from "./backend-harness.ts";
+import { posed, dismissed } from "./practice-messages.ts";
 
 it("saves the words a practice question brings, with their meanings, when the turn that posed it settles, even if the learner then dismisses it; a word saved by known spelling or mark variant saves nothing", async t => {
   const h = harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }, { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: LESSON }], { languages: ["es"] });
@@ -11,12 +12,12 @@ it("saves the words a practice question brings, with their meanings, when the tu
     [{ ...answer, message_id: "m1", used_form: "fui", quote: "fui", item_ref: "ir" }, { ...answer, message_id: "m2", used_form: "café", quote: "café", item_ref: "cafe" }]);
   const before = store.itemsIn("es").length;
   const turn = (chatId: string, n: number, target: object[], isError = false) => {
-    const input = { statement: "?", mode: "recall", modelSolution: "x", payload: { form: "write_cued", target } };
+    const input = { statement: "?", payload: { form: "write_cued", target, modelSolution: "x" } };
     h.emit("turn-started", chatId);
     (h.records.get(chatId) as unknown as { messages: unknown[] }).messages.push(
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `d${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: `r${n}`, role: "toolResult", toolCallId: `d${n}`, toolName: "drill", content: [], isError, timestamp: 1,
-        details: isError ? null : { pluginProblem: { problemId: `p${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, input } } },
+        ...(isError ? { details: null } : posed({ problemId: `p${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, input })) },
     );
     h.emit("turn-settled", chatId);
   };
@@ -30,8 +31,7 @@ it("saves the words a practice question brings, with their meanings, when the tu
   assert.ok(!store.scheduledItems("es").some(item => item.id === vecino.id), "not due before its first rated answer");
   h.emit("turn-started", "practice");
   (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
-    { id: "k1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "conclude", arguments: { outcome: "dismissed" } }], stopReason: "toolUse", timestamp: 1 },
-    { id: "kr1", role: "toolResult", toolCallId: "c1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 1 });
+    dismissed("k1", "p1"));
   h.emit("turn-settled", "practice");
   await flush();
   assert.ok(store.itemByKey("es", "vecino"), "it stays saved after a dismissal");
@@ -49,12 +49,12 @@ it("when the posing turn settles, a target entry and a hinge token marked new ar
   store.saveBatch("old", "b1", [{ ref: "went", language: "ar", kind: "word", form: "ذهب", form_key: "ذهب", meaning: "went" }, { ref: "ring", language: "ar", kind: "word", form: "خاتم", form_key: "خاتم", meaning: "ring" }], []);
   let n = 0;
   const pose = (typeId: string, toolName: string, payload: object) => {
-    const input = { statement: "?", mode: "recall", modelSolution: "x", payload };
+    const input = { statement: "?", payload: { ...payload, modelSolution: "x" } };
     n++;
     (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `d${n}`, name: toolName, arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: `r${n}`, role: "toolResult", toolCallId: `d${n}`, toolName, content: [], isError: false, timestamp: 1,
-        details: { pluginProblem: { problemId: `p${n}`, pluginId: "language-learning", typeId, contractVersion: 1, input } } });
+        ...posed({ problemId: `p${n}`, pluginId: "language-learning", typeId, contractVersion: 1, input }) });
   };
   const gold = { form: "ذهب", meaning: "gold", new: true };
   const hinge = { target: [{ id: 2 }], language: "ar", questions: [], text: [[{ w: "اشترى", meaning: "bought" }, { w: "خاتم", meaning: "ring" }, { w: "ذهب", meaning: "gold", new: true }, { w: "." }]] };
@@ -117,12 +117,12 @@ it("a drill entry marked new saves Schloss \"lock\" beside Schloss \"castle\", a
   const store = h.db();
   store.saveBatch("old", "b1", [{ ref: "s", language: "de", kind: "word", form: "Schloss", form_key: "schloss", meaning: "castle" }, { ref: "z", language: "ru", kind: "word", form: "за́мок", form_key: "за́мок", meaning: "castle" }], []);
   const turn = (chatId: string, target: object[]) => {
-    const input = { statement: "?", mode: "recall", modelSolution: "x", payload: { form: "write_cued", target } };
+    const input = { statement: "?", payload: { form: "write_cued", target, modelSolution: "x" } };
     h.emit("turn-started", chatId);
     (h.records.get(chatId) as unknown as { messages: unknown[] }).messages.push(
       { id: `a-${chatId}`, role: "assistant", content: [{ type: "toolCall", id: `d-${chatId}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: `r-${chatId}`, role: "toolResult", toolCallId: `d-${chatId}`, toolName: "drill", content: [], isError: false, timestamp: 1,
-        details: { pluginProblem: { problemId: `p-${chatId}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, input } } });
+        ...posed({ problemId: `p-${chatId}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) });
     h.emit("turn-settled", chatId);
   };
   turn("de", [{ form: "Schloss", meaning: "lock", new: true }]);

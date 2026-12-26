@@ -30,6 +30,7 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
   const recordKinds = new Map<string, any>();
   const questionTypes = new Map<string, any>();
   const problemTypes = new Map<string, any>();
+  const concludeTypes = new Map<string, unknown>();
   const extractNow: string[] = [];
   const outcomes = new Map<string, PluginTaskOutcome>();
   const controller = new AbortController();
@@ -71,6 +72,11 @@ export function harness(t: TestContext, chats: { id: string; updatedAt: string; 
       if (questionTypes.has(definition.id)) throw new Error(`Duplicate question type: ${definition.id}`);
       questionTypes.set(definition.id, definition);
       return () => { if (questionTypes.get(definition.id) === definition) questionTypes.delete(definition.id); };
+    },
+    registerConcludeType(definition: { id: string }) {
+      if (concludeTypes.has(definition.id)) throw new Error(`Duplicate conclude type: ${definition.id}`);
+      concludeTypes.set(definition.id, definition);
+      return () => { if (concludeTypes.get(definition.id) === definition) concludeTypes.delete(definition.id); };
     },
     registerProblemType(definition: { id: string }) {
       if (problemTypes.has(definition.id)) throw new Error(`Duplicate problem type: ${definition.id}`);

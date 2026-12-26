@@ -102,7 +102,7 @@ it("refuses a passage over 2,000 characters, a judged word that is not in it, a 
   assert.deepEqual(dictoglossProblems(input(zhPayload(target), "Listen, then write: 我们参观了博物馆 and the rest."), zh),
     ['statement must not hold the passage: "我们参观了博物馆。" is in it.']);
   assert.deepEqual(dictoglossProblems(input(zhPayload(target), "Listen.", "上周我和朋友去了上海。我们参观了博物馆。"), zh),
-    ["modelSolution must quote the passage exactly; the learner sees it only when the dictogloss concludes."]);
+    ["payload.modelSolution must quote the passage exactly; the learner sees it only when the dictogloss concludes."]);
   assert.deepEqual(dictoglossProblems(input(zhPayload([{ form: "电影" }])), zh), ['target entry 1 is a word that isn\'t saved, so it needs a short meaning: {"form": "电影", "meaning": "…"}.'],
     "the shared target checks come first");
 });

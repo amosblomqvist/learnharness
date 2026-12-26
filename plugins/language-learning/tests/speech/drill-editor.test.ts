@@ -102,7 +102,7 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
     const container = document.createElement("div");
     const states: unknown[] = [];
     const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-      input: { statement: "?", mode: "recall", modelSolution: "碗", payload }, onChange: (state: unknown) => states.push(state) } as never, deps);
+      input: { statement: "?", payload: { ...payload, modelSolution: "碗" } }, onChange: (state: unknown) => states.push(state) } as never, deps);
     return { container, states, handle, button: container.querySelector("button.lh-dont-know") as HTMLButtonElement };
   };
   const picked = mount(read);
@@ -132,6 +132,6 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
 
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,
-    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: write }, submission: { status: "answered", dontKnow: true } } as never, deps);
+    input: { statement: "?", payload: { ...write, modelSolution: "碗" } }, submission: { status: "answered", dontKnow: true } } as never, deps);
   assert.equal(submitted.textContent, "I don't know");
 });

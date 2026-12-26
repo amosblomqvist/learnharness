@@ -72,7 +72,7 @@ test("pick forms need distinct options and a correctAnswer among them; type form
     'options[1] has the same label "bowl" as an earlier option; options must be distinct.',
     'correctAnswer "cup" does not match any option label. Valid labels: "bowl".',
   ]);
-  assert.deepEqual(drillProblems({ form: "write_cued", target: [{ id: 1 }], ...pick }, "x", open), ["write_cued drills take no options or correctAnswer; modelSolution is the committed answer."]);
+  assert.deepEqual(drillProblems({ form: "write_cued", target: [{ id: 1 }], ...pick }, "x", open), ["write_cued drills take no options or correctAnswer; payload.modelSolution is the committed answer."]);
 });
 
 test("hear forms need exactly one of audio and dialogue; the others take neither", () => {
@@ -97,11 +97,11 @@ test("the spoken text of a hear drill is capped, checked by the speech part, and
   assert.deepEqual(drillProblems(POSES.hear_pick!.payload, POSES.hear_pick!.modelSolution, checks), ["audio zh"]);
   assert.deepEqual(drillProblems(POSES.hear_type!.payload, POSES.hear_type!.modelSolution, checks), ["dialogue 2"]);
   assert.deepEqual(drillProblems(POSES.hear_pick!.payload, "碗 is bowl.", open),
-    ['modelSolution must quote the spoken text exactly; the learner sees it only when the drill concludes. Missing: "一碗米饭".']);
+    ['payload.modelSolution must quote the spoken text exactly; the learner sees it only when the drill concludes. Missing: "一碗米饭".']);
   // Whitespace may differ; audio tags are not spoken words and need not be quoted.
   assert.deepEqual(drillProblems(POSES.hear_type!.payload, "您要什么？\n我要一碗米饭。", open), []);
   assert.deepEqual(drillProblems(POSES.hear_type!.payload, "您要什么？", open),
-    ['modelSolution must quote the spoken text exactly; the learner sees it only when the drill concludes. Missing: "我要一碗米饭。".']);
+    ['payload.modelSolution must quote the spoken text exactly; the learner sees it only when the drill concludes. Missing: "我要一碗米饭。".']);
 });
 
 test("the declared target is checked by the repository", () => {

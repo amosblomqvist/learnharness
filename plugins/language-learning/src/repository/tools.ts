@@ -8,8 +8,8 @@ import { DUE_DESCRIPTION, LOOKUP_DESCRIPTION } from "./sessions/instructions.ts"
 import { isDue, studyDay } from "./ladder/scheduler.ts";
 import { LEVELS } from "./ladder/weights.ts";
 import type { DrillForm } from "./questions/drill.ts";
-import { parseDeclared, posedProblems, problemSnapshot, toolResults, type LhMessage } from "./extraction/transcript.ts";
-import { practiceType } from "./questions/practice-types.ts";
+import { parseDeclared, posedProblems, type LhMessage } from "./extraction/transcript.ts";
+import { practiceClose } from "./questions/practice-records.ts";
 import { itemOf } from "./words/word-match.ts";
 import { tokenSiblings } from "./extraction/candidates.ts";
 import { DAY_START, HEARD, STATE_VALUE, WRITTEN, abilityStates, stepOf, trackStep, wordStates, type Ability, type AbilityAnswer, type AbilityState, type Attempt, type Step } from "./ladder/abilities.ts";
@@ -216,8 +216,6 @@ export function dueState(s: { due: string; due_day: string | null; state: number
 type ProgressEntry = { id: number; form: string } | { form: string };
 type SessionProgress = { done: ProgressEntry[]; retest: ProgressEntry[]; to_do: ProgressEntry[] };
 
-type Block = { type?: string; id?: unknown; name?: unknown; arguments?: unknown };
-
 /** A practice chat: its id and its saved messages. */
 type PracticeSession = { chatId: string; messages: readonly LhMessage[] };
 
@@ -256,7 +254,6 @@ export function firstAnswers(messages: readonly LhMessage[]): Map<string, Map<st
  * its items stay as they were (still to do, if nothing else tested them). Items due_items handed out that no concluded drill has tested yet are still to do. */
 export function sessionProgress(store: Store, language: string, { chatId, messages }: PracticeSession): SessionProgress {
   const handedOut: number[] = [];
-  const results = toolResults(messages);
   const answers = firstAnswers(messages);
   const state = new Map<string, { entry: { id?: number; form?: string }; done: boolean }>();
   const keyOf = (entry: { id?: number; form?: string }) => (entry.id !== undefined ? `id:${entry.id}` : `form:${formKey(entry.form!, language)}`);
@@ -268,34 +265,22 @@ export function sessionProgress(store: Store, language: string, { chatId, messag
     const { ids, forms } = parseDeclared(target);
     return [...ids.map(id => ({ id })), ...forms.map(form => { const saved = itemOf(store, language, { form }); return saved !== null ? { id: saved } : { form }; })];
   };
-  let open: { problemId: string | null } | null = null;
   for (const m of messages) {
     if (m.role === "toolResult" && m.toolName === "due_items" && !m.isError) {
       const items = (m.details as { items?: unknown } | null)?.items;
       if (Array.isArray(items)) for (const item of items as { id?: unknown }[]) if (typeof item?.id === "number" && !handedOut.includes(item.id)) handedOut.push(item.id);
     }
-    if (m.role !== "assistant") continue;
-    for (const b of m.content as Block[]) {
-      if (b.type !== "toolCall" || typeof b.id !== "string") continue;
-      const result = results.get(b.id);
-      if (!result || result.isError) continue;
-      const snapshot = problemSnapshot(result.details);
-      if (practiceType(snapshot?.typeId)) {
-        open = { problemId: typeof snapshot!.problemId === "string" ? snapshot!.problemId : null };
-      } else if (b.name === "conclude" && open) {
-        const outcome = (b.arguments as { outcome?: unknown } | undefined)?.outcome;
-        const keys = open.problemId === null ? undefined : answers.get(open.problemId);
-        // Each judged word is decided by its key's first answer; a word whose key has none changes nothing.
-        // An "I don't know" first answer owes a retest whether or not it is read yet.
-        if (outcome !== "dismissed" && keys) for (const first of keys.values()) {
-          const read = !first.dontKnow && store.processedMessage(chatId, first.messageId);
-          for (const entry of entriesOf(first.target)) {
-            const key = keyOf(entry);
-            state.delete(key);
-            state.set(key, { entry, done: read && entry.id !== undefined && rightFirst(entry.id, first.messageId) });
-          }
-        }
-        open = null;
+    const close = practiceClose(m);
+    if (!close || close.outcome === "dismissed") continue;
+    const keys = answers.get(close.problemId);
+    // Each judged word is decided by its key's first answer; a word whose key has none changes nothing.
+    // An "I don't know" first answer owes a retest whether or not it is read yet.
+    if (keys) for (const first of keys.values()) {
+      const read = !first.dontKnow && store.processedMessage(chatId, first.messageId);
+      for (const entry of entriesOf(first.target)) {
+        const key = keyOf(entry);
+        state.delete(key);
+        state.set(key, { entry, done: read && entry.id !== undefined && rightFirst(entry.id, first.messageId) });
       }
     }
   }

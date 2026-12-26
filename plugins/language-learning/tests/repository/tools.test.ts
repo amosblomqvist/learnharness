@@ -15,6 +15,7 @@ import { storyConclude, storyPayload, storyPose, storySubmit } from "./questions
 import { hingeConclude, hingePayload, hingePose, hingeSubmit } from "./questions/hinge-fixtures.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "./questions/dictogloss-fixtures.ts";
 import { BILL_RELIABLE_SINCE, BILL_TWO_TYPES_SINCE, billDetail } from "./page/word-panel-fixtures.ts";
+import { concluded, posed } from "./practice-messages.ts";
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
 let message = 0;
@@ -306,10 +307,13 @@ it("the notes and the target field never name known_items", () => {
 const progressCall = (id: string, callId: string, name: string, args: object) => ({ id, role: "assistant", content: [{ type: "toolCall", id: callId, name, arguments: args }], stopReason: "toolUse", timestamp: 1 });
 const progressResult = (id: string, callId: string, name: string, details: unknown, isError = false) => ({ id, role: "toolResult", toolCallId: callId, toolName: name, content: [], details, isError, timestamp: 1 });
 const progressDrill = (n: number, target: object[]) => {
-  const input = { statement: "?", mode: "recall", modelSolution: "x", payload: { form: "write_free", target } };
-  return [progressCall(`a${n}`, `d${n}`, "drill", input), progressResult(`r${n}`, `d${n}`, "drill", { pluginProblem: { problemId: `p${n}`, typeId: "drill", input } })];
+  const input = { statement: "?", payload: { form: "write_free", target, modelSolution: "x" } };
+  return [progressCall(`a${n}`, `d${n}`, "drill", input), { ...progressResult(`r${n}`, `d${n}`, "drill", null), ...posed({ problemId: `p${n}`, typeId: "drill", input }) }];
 };
-const progressConclude = (n: number, outcome: string, isError = false) => [progressCall(`c${n}`, `k${n}`, "conclude", { outcome, verdict: "v", rung: null, missClass: null }), progressResult(`cr${n}`, `k${n}`, "conclude", null, isError)];
+const progressConclude = (n: number, outcome: string, isError = false) => {
+  const messages = concluded(`p${n}`, { outcome }, { call: `c${n}`, result: `cr${n}`, toolCall: `k${n}` });
+  return isError ? [messages[0]!, { ...progressResult(`cr${n}`, `k${n}`, "conclude_question", null, true) }] : messages;
+};
 const handedOut = (ids: number[]) => [progressCall("a0", "due", "due_items", {}), progressResult("r0", "due", "due_items", { items: ids.map(id => ({ id })) })];
 /** The learner's submission in drill `n`, message `s<n>` (a later one in the same drill: `s<n>b`). */
 const progressSubmit = (n: number, submission: object = { status: "answered", text: "x" }, id = `s${n}`) => ({ id, role: "custom", customType: "plugin-problem-submission", display: true, content: "", timestamp: 1,
@@ -398,7 +402,7 @@ it("describes due_items with its two tracks and the ability states, in the draft
 });
 
 it("the practice note sends every question through its tool, the words a question tests in payload.target and a brought word by form and meaning, and names the session's retests as plain drills", () => {
-  assert.equal(PRACTICE_NOTE, "If you have the `due_items` tool, this is a tracked language practice session. Call it before the first question and again when you run out of items. Pose every question with its tool: `drill`, `story_relay`, `hinge_reading` or `dictogloss`; the `problem` tool is not available here. Put the words a question tests in `payload.target`, and leave the top-level `target` out: a due item by its id, a word the learner brings by its form and meaning, and a second word with the letters of a saved one by its form, its meaning and \"new\": true. Test each item with the form in its `next_test` or `next_heard` (a hinge reading tests `read_pick`), and use a new context every time. `due_items` also reports the items of this session that still owe a retest: bring each one back later in a new sentence, as a plain drill. If nothing is due, say so. Offer early practice only if the learner asks for it. Don't mention the tools or their records unless the learner asks.");
+  assert.equal(PRACTICE_NOTE, "If you have the `due_items` tool, this is a tracked language practice session. Call it before the first question and again when you run out of items. Pose every question with its tool: `drill`, `story_relay`, `hinge_reading` or `dictogloss`; the `problem` tool is not available here. Commit each question's solution in `payload.modelSolution`, and close the question with `conclude_question`. Put the words a question tests in `payload.target`: a due item by its id, a word the learner brings by its form and meaning, and a second word with the letters of a saved one by its form, its meaning and \"new\": true. Test each item with the form in its `next_test` or `next_heard` (a hinge reading tests `read_pick`), and use a new context every time. `due_items` also reports the items of this session that still owe a retest: bring each one back later in a new sentence, as a plain drill. If nothing is due, say so. Offer early practice only if the learner asks for it. Don't mention the tools or their records unless the learner asks.");
   assert.doesNotMatch(PRACTICE_NOTE, /usual `problem` tool/);
 });
 
@@ -508,8 +512,8 @@ it("a drill's \"I don't know\" first answer owes a retest for every word it test
   const [wan, bei, mifan, dangdi] = ["碗", "杯", "米饭", "当地"].map(form => addItem(store, form, { due: "2026-11-10T00:00:00.000Z" }));
   const press = { status: "answered", dontKnow: true, playbackRates: [1] };
   const heard = (n: number, target: object[]) => {
-    const input = { statement: "?", mode: "recall", modelSolution: "当地", payload: { form: "hear_type", target, audio: { text: "当地", language: "zh" } } };
-    return [progressCall(`a${n}`, `d${n}`, "drill", input), progressResult(`r${n}`, `d${n}`, "drill", { pluginProblem: { problemId: `p${n}`, typeId: "drill", input } })];
+    const input = { statement: "?", payload: { form: "hear_type", target, audio: { text: "当地", language: "zh" }, modelSolution: "当地" } };
+    return [progressCall(`a${n}`, `d${n}`, "drill", input), { ...progressResult(`r${n}`, `d${n}`, "drill", null), ...posed({ problemId: `p${n}`, typeId: "drill", input }) }];
   };
   const messages = [...handedOut([wan!, bei!, mifan!, dangdi!]),
     ...progressDrill(1, [{ id: wan! }, { id: bei! }, { id: mifan! }]), progressSubmit(1, { status: "answered", dontKnow: true }), ...progressConclude(1, "movedOn"),

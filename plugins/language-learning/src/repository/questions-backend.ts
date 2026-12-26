@@ -1,10 +1,10 @@
 /** The backend side of the plugin's own questions: the lesson question types (multiple choice, typed task, correction
- * scene), the practice problem types (drill, story relay, hinge reading, dictogloss), and the handlers their cards
- * call. A practice type is registered for the practice kinds of the listed languages only, and again when that list
- * changes. */
+ * scene), the practice problem types (drill, story relay, hinge reading, dictogloss) with their conclusion, and the
+ * handlers their cards call. Each kind lists the ones it offers (see sessions/kinds.ts). */
 import type { JsonValue, PluginBackendContext } from "learnharness-plugin-api";
 import type { Store } from "./db/store.ts";
-import { languageKind, practiceKindId, type LanguageKind } from "./sessions/kinds.ts";
+import { languageKind, type LanguageKind } from "./sessions/kinds.ts";
+import { concludeDefinition } from "./questions/conclude.ts";
 import { lessonTargetProblems, newEntryProblems } from "./questions/declare.ts";
 import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_LABEL, CHOICE_PREDICT_TOOL, choiceDefinition, gradeLessonChoice, lessonChoiceAnswerProblems, lessonChoiceProblems, type LessonChoiceAnswer, type LessonChoicePayload } from "./questions/lesson-choice.ts";
 import { checkAndPredict } from "./questions/variants.ts";
@@ -34,9 +34,6 @@ export interface SpeechChecks {
   drillAudio?: { audioProblems(audio: DrillAudio, as?: { field: string; unavailable: string }): string[]; dialogueProblems(dialogue: DrillDialogue): string[]; ready(language: string): boolean };
   sceneAudio?: { problems(payload: ScenePayload): string[] };
 }
-
-/** A registration that follows the languages list. */
-export interface LanguagesFollower { sync(languages: readonly string[]): void; dispose(): void }
 
 /** A typed task's or a scene's target: declaredOnce, then its meanings and "new". */
 function questionTargetProblems(store: Store, language: string, target: unknown): string[] {
@@ -104,9 +101,9 @@ type PracticeProblemDefinition = Pick<Parameters<PluginBackendContext["registerP
 interface PracticeProblemChecks<Payload, Submission> {
   /** The refusal of a pose outside a language practice session. */
   practiceOnly: string;
-  /** Authoring problems of a pose in a practice chat of `language`; `target` checks a declared target like target, each
-   * entry at most once. */
-  problems(input: { statement: string; mode: string; payload: Payload; modelSolution: string }, context: { chatId: string; language: string; target(target: unknown): string[] }): string[];
+  /** Authoring problems of a pose in a practice chat of `language`; `modelSolution` is the payload's, and `target`
+   * checks a declared target like target, each entry at most once. */
+  problems(input: { statement: string; payload: Payload; modelSolution: string }, context: { chatId: string; language: string; target(target: unknown): string[] }): string[];
   /** Problems of a submission against its pose. */
   submissionProblems(payload: Payload, submission: Submission, context: { chatId: string; problemId: string }): string[];
   /** The observations a submission returns to the practice agent. `language` is the chat's practice language, or null
@@ -114,45 +111,42 @@ interface PracticeProblemChecks<Payload, Submission> {
   process(payload: Payload, submission: Submission, context: { chatId: string; problemId: string; language: string | null }): JsonValue;
 }
 
-/** One registration for every practice problem type: offered to the practice agent of the listed languages'
- * practice kinds only, refused in any other chat, its target checked like target, and registered again when the
- * languages change. `practiceLanguage` gives a chat's language when it is a practice chat of a listed language. */
-export function createPracticeProblems(ctx: Pick<PluginBackendContext, "manifest" | "registerProblemType">,
+export const MODEL_SOLUTION_DESCRIPTION = "REQUIRED: the full solution, committed BEFORE the learner sees the question. This IS the reveal: the learner sees it verbatim when the question is concluded; never re-author it.";
+
+/** A practice payload with the solution the tutor commits before posing. */
+function withSolution(schema: unknown): unknown {
+  const object = schema as { properties: Record<string, unknown>; required?: readonly string[] };
+  return { ...object, properties: { ...object.properties, modelSolution: { type: "string", pattern: "\\S", description: MODEL_SOLUTION_DESCRIPTION } },
+    required: [...(object.required ?? []), "modelSolution"] };
+}
+
+/** One registration for every practice problem type: selected by the practice kinds that list it, refused in any
+ * other chat, its payload carrying the committed solution and its target checked like target. `practiceLanguage`
+ * gives a chat's language when it is a practice chat of a listed language. */
+export function createPracticeProblems(ctx: Pick<PluginBackendContext, "registerProblemType">,
   check: { practiceLanguage(chatId: string): string | null; declaredOnce(language: string, target: unknown): string[] }) {
-  type Entry = { make(sessionKinds: `${string}:${string}`[]): Parameters<PluginBackendContext["registerProblemType"]>[0]; off?: () => void };
-  const entries: Entry[] = [];
-  let kinds: `${string}:${string}`[] = [];
-  let key = JSON.stringify(kinds);
-  const place = (entry: Entry) => { entry.off?.(); entry.off = undefined; if (kinds.length) entry.off = ctx.registerProblemType(entry.make(kinds)); };
+  const offs: (() => void)[] = [];
   return {
     registerPracticeProblem<Payload, Submission>(definition: PracticeProblemDefinition, checks: PracticeProblemChecks<Payload, Submission>): void {
-      const entry: Entry = { make: sessionKinds => ({
+      offs.push(ctx.registerProblemType({
         ...definition,
-        sessionKinds,
-        validateProblem: context => {
+        problemSchema: withSolution(definition.problemSchema),
+        availability: "selected",
+        validateProblem: (context: { chatId: string; input: unknown }) => {
           const language = check.practiceLanguage(context.chatId);
           if (language === null) return [checks.practiceOnly];
-          const input = context.input as { statement: string; mode: string; payload: Payload; modelSolution: string };
-          return checks.problems(input, { chatId: context.chatId, language, target: target => check.declaredOnce(language, target) });
+          const { statement, payload } = context.input as { statement: string; payload: Payload & { modelSolution: string } };
+          return checks.problems({ statement, payload, modelSolution: payload.modelSolution }, { chatId: context.chatId, language, target: target => check.declaredOnce(language, target) });
         },
-        validateSubmission: context => checks.submissionProblems(context.input.payload as Payload, context.submission as Submission, { chatId: context.chatId, problemId: context.problemId }),
-        processSubmission: context => {
+        validateSubmission: (context: { input: { payload: unknown }; submission: unknown; chatId: string; problemId: string }) =>
+          checks.submissionProblems(context.input.payload as Payload, context.submission as Submission, { chatId: context.chatId, problemId: context.problemId }),
+        processSubmission: (context: { input: { payload: unknown }; submission: unknown; chatId: string; problemId: string; signal: AbortSignal }) => {
           context.signal.throwIfAborted();
           return checks.process(context.input.payload as Payload, context.submission as Submission, { chatId: context.chatId, problemId: context.problemId, language: check.practiceLanguage(context.chatId) });
         },
-      } as Parameters<PluginBackendContext["registerProblemType"]>[0]) };
-      entries.push(entry);
-      place(entry);
+      } as unknown as Parameters<PluginBackendContext["registerProblemType"]>[0]));
     },
-    /** Registers every practice problem type for the practice kinds of these languages, when they changed. */
-    sync(languages: readonly string[]): void {
-      const next = languages.map(code => `${ctx.manifest.id}:${practiceKindId(code)}` as const);
-      if (JSON.stringify(next) === key) return;
-      kinds = next;
-      key = JSON.stringify(next);
-      for (const entry of entries) place(entry);
-    },
-    dispose(): void { for (const entry of entries) { entry.off?.(); entry.off = undefined; } kinds = []; key = JSON.stringify(kinds); },
+    dispose(): void { for (const off of offs.splice(0).reverse()) off(); },
   };
 }
 
@@ -163,7 +157,7 @@ export function practiceMemory() {
 }
 export type PracticeMemory = ReturnType<typeof practiceMemory>;
 
-/** The four practice problem types, for the practice agent of the practice kinds. */
+/** The four practice problem types and the tool that concludes them, for the practice kinds. */
 export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks, { listens, storyStarts }: PracticeMemory) {
   /** A dictogloss submission with the listens the backend counted in place of the ones it claims. */
   const counted = (submission: DictoglossSubmission, problemId: string): DictoglossSubmission =>
@@ -173,6 +167,7 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
     // A practice question's target is checked like target, each entry once, and a word that isn't saved needs a meaning.
     declaredOnce: (language, target) => practiceTargetProblems(store, language, target),
   });
+  const offConclude = ctx.registerConcludeType(concludeDefinition);
   practice.registerPracticeProblem<DrillPayload, DrillSubmission>(drillDefinition, {
     practiceOnly: DRILL_PRACTICE_ONLY,
     problems: (input, { target }) => drillProblems(input.payload, input.modelSolution, {
@@ -219,7 +214,7 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       dictoglossSubmissionProblems(counted(submission, problemId), submission.status === "answered" && (listens.textShown(problemId) || textWasShown(ctx.learning.getSession(chatId)?.messages ?? [], problemId))),
     process: (_payload, submission, { problemId }) => processDictogloss(counted(submission, problemId)),
   });
-  return practice;
+  return () => { practice.dispose(); offConclude(); };
 }
 
 /** A card's chat and problem, from its handler input. */

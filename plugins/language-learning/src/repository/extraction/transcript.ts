@@ -11,6 +11,7 @@ import { baseTypeId, isPredictTypeId } from "../questions/variants.ts";
 import { SUMMARY_TOOL } from "../questions/lesson-summary.ts";
 import { SCENE_TYPE_ID, type LastAnswer } from "../questions/correction-scene.ts";
 import type { QuestionType } from "../db/schema.ts";
+import { practiceClose, problemSnapshot, type PracticeClose, type ProblemSnapshot } from "../questions/practice-records.ts";
 import { DONT_KNOW_MARKER, practiceType, slowPlaybackUsed, type CodeAnswer, type CodeObservation, type JudgedEntry, type PracticeType } from "../questions/practice-types.ts";
 
 export type LhMessage = ChatRecord["messages"][number];
@@ -29,7 +30,7 @@ export interface RenderedMessage {
   evidenceText: string;
   /** A teacher message: no evidence and at least one TEACHER or VERDICT line. A batch may end after it. */
   teacher: boolean;
-  /** Carries a successful conclude. */
+  /** Carries the end of a practice question. */
   verdict: boolean;
   /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
   declared: { callId: string; entries: unknown }[];
@@ -124,13 +125,13 @@ export function tokensOf(lines: string[]): number {
   return cjk + Math.ceil((text.length - cjk) / 4);
 }
 
-/** A tool call's saved result, as the readers of a chat need it. */
-export type ToolResult = { isError: boolean; details: unknown };
+/** A tool call's saved result, as the readers of a chat need it, with the practice pose the host saved on it. */
+export type ToolResult = { isError: boolean; details: unknown; pose?: ProblemSnapshot };
 
 /** Each tool call's result in a chat, by tool call id. */
 export function toolResults(messages: readonly LhMessage[]): Map<string, ToolResult> {
   const results = new Map<string, ToolResult>();
-  for (const m of messages) if (m.role === "toolResult") results.set(m.toolCallId, { isError: !!m.isError, details: m.details });
+  for (const m of messages) if (m.role === "toolResult") results.set(m.toolCallId, { isError: !!m.isError, details: m.details, pose: problemSnapshot(m) });
   return results;
 }
 
@@ -215,12 +216,8 @@ type NativeAnswer = { kind?: unknown; dismissed?: unknown; dontKnow?: unknown; a
 type PluginAnswer = { kind?: unknown; questionId?: unknown; typeId?: unknown; dismissed?: unknown; answer?: unknown; thinking?: unknown;
   readingThinking?: unknown; grading?: { result?: unknown } };
 
-const CONCLUDE = "conclude";
 const VERDICT_FIELDS = ["outcome", "verdict", "rung", "missClass"] as const;
 
-type ProblemInput = { statement?: unknown; mode?: unknown; payload?: unknown; modelSolution?: unknown };
-/** The pose of a plugin problem as the host saves it with the pose's acknowledgment (`details.pluginProblem`). */
-type ProblemSnapshot = { problemId?: unknown; typeId?: unknown; input?: ProblemInput };
 /** The details of a learner's submission to a plugin problem. */
 type SubmissionEnvelope = { kind?: unknown; problemId?: unknown; typeId?: unknown; submission?: unknown; thinking?: unknown; processing?: { result?: unknown } };
 /** One exchange of a side question. */
@@ -231,11 +228,6 @@ type TutorMessage = Extract<LhMessage, { role: "assistant" }>;
 type ToolResultMessage = Extract<LhMessage, { role: "toolResult" }>;
 type CustomMessage = Extract<LhMessage, { role: "custom" }>;
 type ToolCall = Block & { name: string };
-
-/** The plugin problem pose saved in a tool result's details, if any. */
-export function problemSnapshot(details: unknown): ProblemSnapshot | undefined {
-  return (details as { pluginProblem?: ProblemSnapshot } | null)?.pluginProblem;
-}
 
 /** What one message renders to, filled in by the renderer of its shape. */
 class Rendering {
@@ -290,7 +282,9 @@ function renderMessage(m: LhMessage, context: RenderContext): RenderedMessage {
   else if (m.role === "assistant") renderTutorMessage(m, out, context);
   else if (m.role === "toolResult") renderToolResult(m, out, context);
   else if (m.role === "custom") {
-    if (m.customType === "practice-thinking") renderPracticeThinking(m, out);
+    const dismissal = practiceClose(m);
+    if (dismissal) renderVerdict(m.id, dismissal, out);
+    else if (m.customType === "practice-thinking") renderPracticeThinking(m, out);
     else if (m.customType === "plugin-problem-submission") renderSubmission(m, out, context);
     else if (m.customType === "side-question") renderSideQuestion(m, out);
   }
@@ -320,8 +314,7 @@ function renderToolCall(m: TutorMessage, index: number, b: ToolCall, out: Render
   // Any other call counts only once its result came back without an error.
   const result = results.get(String(b.id));
   if (!result || result.isError) return;
-  if (b.name === CONCLUDE) renderConclude(b, out);
-  else renderProblemPose(b, result, out);
+  renderProblemPose(b, result, out);
 }
 
 /** A message the tutor sent with send_to_user; a failed send was never shown. */
@@ -348,19 +341,18 @@ function renderPluginQuestion(b: ToolCall, q: PluginQuestion & { typeId?: unknow
   if (payload && typeof payload === "object" && !Array.isArray(payload) && "target" in payload) out.declared.push({ callId: String(b.id), entries: (payload as { target?: unknown }).target });
 }
 
-/** A conclude that went through. A dismissal is a synthetic conclude with outcome "dismissed"; it renders the same way. */
-function renderConclude(b: ToolCall, out: Rendering): void {
-  const args = (b.arguments ?? {}) as Record<string, unknown>;
-  out.lines.push(`VERDICT [${String(b.id)}] ${JSON.stringify(Object.fromEntries(VERDICT_FIELDS.filter(k => args[k] !== undefined).map(k => [k, args[k]])))}`);
+/** How a practice question ended: the tutor's accepted conclusion, or the learner's dismissal (outcome "dismissed"). */
+function renderVerdict(id: string, close: PracticeClose, out: Rendering): void {
+  out.lines.push(`VERDICT [${id}] ${JSON.stringify(Object.fromEntries(VERDICT_FIELDS.filter(k => close[k] !== undefined).map(k => [k, close[k]])))}`);
   out.verdict = true;
 }
 
-/** A plugin problem the host accepted, as its acknowledgment saved it. A practice problem declares its items as its type
+/** A plugin problem the host accepted, as it saved it on the pose's result. A practice problem declares its items as its type
  * says (a drill in payload.target), like a plugin question. */
 function renderProblemPose(b: ToolCall, result: ToolResult, out: Rendering): void {
-  const snapshot = problemSnapshot(result.details);
+  const snapshot = result.pose;
   const input = snapshot?.input;
-  if (input) out.lines.push(`PROBLEM [${String(b.id)}] ${JSON.stringify({ statement: input.statement, mode: input.mode, payload: input.payload, modelSolution: input.modelSolution })}`);
+  if (input) out.lines.push(`PROBLEM [${String(b.id)}] ${JSON.stringify({ statement: input.statement, payload: input.payload })}`);
   const type = practiceType(snapshot?.typeId);
   const entries = type ? type.declared(input?.payload) : undefined;
   if (entries !== undefined) out.declared.push({ callId: String(b.id), entries });
@@ -368,6 +360,8 @@ function renderProblemPose(b: ToolCall, result: ToolResult, out: Rendering): voi
 
 /** A tool's result: the items a due_items call handed out, and the learner's answer to a host or plugin question. */
 function renderToolResult(m: ToolResultMessage, out: Rendering, { pluginQuestions }: RenderContext): void {
+  const close = practiceClose(m);
+  if (close) return renderVerdict(m.toolCallId, close, out);
   if (m.toolName === DUE_ITEMS && !m.isError) {
     const items = (m.details as { items?: unknown } | null)?.items;
     if (Array.isArray(items)) for (const item of items as { id?: unknown }[]) if (typeof item?.id === "number") out.handedOut.push(item.id);
@@ -552,7 +546,7 @@ export function posedProblems(messages: readonly LhMessage[]): Map<string, Posed
   const problems = new Map<string, PosedProblem>();
   for (const m of messages) {
     if (m.role !== "toolResult" || m.isError) continue;
-    const snapshot = problemSnapshot(m.details);
+    const snapshot = problemSnapshot(m);
     const type = practiceType(snapshot?.typeId);
     const payload = type?.read(snapshot?.input?.payload) ?? null;
     if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload });
@@ -584,7 +578,7 @@ export function renderAll(messages: readonly LhMessage[]): RenderedMessage[] {
   });
   const context: RenderContext = { failed: failedSends(messages), results, pluginQuestions, problems: posedProblems(messages), earlier: earlierSubmissions(messages) };
   const rendered = messages.map(m => renderMessage(m, context));
-  markLaterAnswers(messages, rendered, results, context.problems);
+  markLaterAnswers(messages, rendered, context.problems);
   return rendered;
 }
 
@@ -595,27 +589,22 @@ function openEntries(declared: unknown, answered: readonly unknown[]): unknown[]
   return declared.filter(entry => !taken.has(JSON.stringify(entry)));
 }
 
-/** A practice problem is open from the call that poses it until its conclude (a dismissal is a conclude
- * too). Inside it, only the first submission that judges a key is that key's answer that counts; a later submission on
+/** A practice problem is open from its accepted pose until its conclusion or dismissal. Inside it, only the first submission that judges a key is that key's answer that counts; a later submission on
  * the same key is marked. A drill has one key, so after its first answer every later message with evidence, submission
  * or chat, is marked. A chat message before a key's first answer is no answer for that key's words: it is marked with
  * them; one after it is helped on that key's words. */
-function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[], results: ReadonlyMap<string, ToolResult>,
+function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[],
   problems: ReadonlyMap<string, PosedProblem>): void {
   let open: { problemId: unknown; declared: unknown; answered: Map<string, unknown>; all: boolean } | null = null;
   messages.forEach((m, i) => {
-    if (m.role === "assistant") {
-      for (const b of m.content as Block[]) {
-        if (b.type !== "toolCall" || typeof b.id !== "string") continue;
-        const result = results.get(b.id);
-        if (!result || result.isError) continue;
-        const snapshot = problemSnapshot(result.details);
-        const type = practiceType(snapshot?.typeId);
-        if (b.name === CONCLUDE) open = null;
-        else if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false };
-      }
+    if (practiceClose(m)) { open = null; return; }
+    if (m.role === "toolResult") {
+      const snapshot = m.isError ? undefined : problemSnapshot(m);
+      const type = practiceType(snapshot?.typeId);
+      if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false };
       return;
     }
+    if (m.role === "assistant") return;
     // The learner's thinking about an answer belongs to that answer, so it is never the answer that counts.
     if (!open || (m.role === "custom" && m.customType === "practice-thinking")) return;
     const submission = m.role === "custom" && m.customType === "plugin-problem-submission";

@@ -88,14 +88,14 @@ it("the dictogloss, hinge and story target entries take appears_as, the drill's 
   assert.equal(drill.Check({ form: "write_cued", target: [{ id: 1, appears_as: "esse" }] }), false, "the drill refuses the field");
   assert.equal(APPEARS_AS_DESCRIPTION, 'The word exactly as it stands in the text, when that is not its saved form: with its endings or attached words ("esse" for essen, "Haus" for das Haus, "öğrenciyim" for öğrenci), as several words ("जाती हैं"), or in another script of the language (ねこ for 猫). For a word split inside a sentence, write its parts with … between them ("kaufe … ein"). Leave it out when the word stands in its saved form.');
   assert.equal(APPEARS_AS_ASK, 'When a word stands in another form, name that form in "appears_as".');
-  assert.equal(STORY_APPEARS_AS_DESCRIPTION, 'The form the word takes in modelSolution, when that is not its saved form ("aime" for aimer). The cue, your line and the start must not hold it.');
+  assert.equal(STORY_APPEARS_AS_DESCRIPTION, 'The form the word takes in payload.modelSolution, when that is not its saved form ("aime" for aimer). The cue, your line and the start must not hold it.');
   const items = (schema: { properties: { target: { items: { properties: Record<string, { description?: string }> } } } }) => schema.properties.target.items.properties;
   assert.equal(items(dictoglossDefinition.problemSchema as never).appears_as!.description, APPEARS_AS_DESCRIPTION);
   assert.equal(items(hingeDefinition.problemSchema as never).appears_as!.description, APPEARS_AS_DESCRIPTION);
   assert.equal(items(storyDefinition.problemSchema as never).appears_as!.description, STORY_APPEARS_AS_DESCRIPTION);
   assert.ok(DICTOGLOSS_TARGET_DESCRIPTION.endsWith(' Add "pronunciation" to each entry. When a word stands in another form, name that form in "appears_as".'));
   assert.ok(HINGE_TARGET_DESCRIPTION.endsWith(' To test a pattern, put its closest fixed word. When a word stands in another form, name that form in "appears_as".'));
-  assert.ok(STORY_TARGET_DESCRIPTION.endsWith(' Add "pronunciation" to each entry. Name in "appears_as" the form the word takes in modelSolution when it is not its saved form.'));
+  assert.ok(STORY_TARGET_DESCRIPTION.endsWith(' Add "pronunciation" to each entry. Name in "appears_as" the form the word takes in payload.modelSolution when it is not its saved form.'));
   assert.deepEqual(practiceTargetProblems(store, "de", [{ ...named, appears_as: " " }]), ["target entry 1: appears_as is empty. Leave it out, or give it."]);
   assert.deepEqual(practiceTargetProblems(store, "de", [{ form: "gehen", meaning: "to go" }, { ...named, appears_as: "" }]), ["target entry 2: appears_as is empty. Leave it out, or give it."]);
   assert.deepEqual(practiceTargetProblems(store, "de", [named]), []);

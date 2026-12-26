@@ -4,7 +4,7 @@
  * chat has answered when it mounts and each time it turns active again, so a reload or a new turn shows the next open
  * question (taps live in the open card and go out with each answer). The submitted card shows the pick and no
  * verdict: the practice agent replies. */
-import type { JsonValue, PluginProblemEditorHandle, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
+import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
 import { dontKnowButton } from "../../speech/dont-know.ts";
 import { shuffleOptions } from "../../speech/editor.ts";
@@ -185,7 +185,7 @@ function readProgress(result: unknown): { list: number[]; where: { sentence: num
   return { list, where };
 }
 
-export function mountHingeEditor(container: HTMLElement, props: PluginProblemEditorProps<HingePayload>, deps: HingeDeps): PluginProblemEditorHandle {
+export function mountHingeEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<HingePayload>, deps: HingeDeps): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-hinge");
@@ -482,7 +482,7 @@ function readHingeResult(processing: unknown, submission: HingeSubmission): Hing
  * the question's sentence with its word lit and the word's pronunciation and meaning, and "comes back later" while a
  * retest is owed (never on a dismissed problem). A failed processing shows the pick and "Not checked.". The
  * badge "looked up" stays. */
-export function mountHingeSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps): () => void {
+export function mountHingeSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { submission, signal } = props;
@@ -535,7 +535,7 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
 
 /** The question's sentence with its word lit (where the backend says it sits), the word's pronunciation from its tokens
  * and its meaning (the repository's for a saved word, else the tutor's), and "comes back later" while a retest is owed. */
-function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps,
+function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<HingePayload, HingeSubmission>["mountSubmitted"]>>[1], deps: HingeDeps,
   result: HingeResult, gone: () => boolean): void {
   const document = body.ownerDocument;
   const payload = props.input.payload;
@@ -587,10 +587,11 @@ function mountHingeBox(body: HTMLElement, props: Parameters<NonNullable<PluginPr
   });
 }
 
-export function hingeRenderer(deps: HingeDeps): PluginProblemRenderer<HingePayload, HingeSubmission> {
+export function hingeRenderer(deps: HingeDeps): PluginSelectedProblemRenderer<HingePayload, HingeSubmission> {
   return {
     id: HINGE_TYPE_ID,
     supportedContractVersions: [1],
+    availability: "selected",
     mountSubmissionEditor: (container, props) => mountHingeEditor(container, props, deps),
     mountSubmitted: (container, props) => mountHingeSubmitted(container, props, deps),
   };

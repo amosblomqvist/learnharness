@@ -2,7 +2,7 @@
  * learner's lines marked, the tutor's new line, the cue above the box, "Give me a start" and "I don't know". The start
  * stays out of the page until the press, which makes the turn helped. The submitted card shows the sentence and,
  * once the background check has saved it, the turn's result. */
-import type { JsonValue, PluginProblemEditorHandle, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
+import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, mountBadge, type Ui } from "../../speech/views.ts";
@@ -117,7 +117,7 @@ export function readStoryDraft(submission: PluginProblemSubmissionState, current
   return current;
 }
 
-export function mountStoryEditor(container: HTMLElement, props: PluginProblemEditorProps<StoryPayload>, deps: Pick<StoryDeps, "call"> = {}): PluginProblemEditorHandle {
+export function mountStoryEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<StoryPayload>, deps: Pick<StoryDeps, "call"> = {}): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-story");
@@ -282,7 +282,7 @@ export function mountStoryEditor(container: HTMLElement, props: PluginProblemEdi
  * "Didn't know" at once after "I don't know"; "Not checked." for a dismissed turn or a checked
  * turn with no row on its word. The card looks once when it mounts and again by watchResults, and ignores a
  * reply older than its latest look. */
-export function mountStorySubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<StoryPayload, StorySubmission>["mountSubmitted"]>>[1], deps: StoryDeps): () => void {
+export function mountStorySubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<StoryPayload, StorySubmission>["mountSubmitted"]>>[1], deps: StoryDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { submission, signal } = props;
@@ -356,10 +356,11 @@ export function mountStorySubmitted(container: HTMLElement, props: Parameters<No
   return dispose;
 }
 
-export function storyRenderer(deps: StoryDeps): PluginProblemRenderer<StoryPayload, StorySubmission> {
+export function storyRenderer(deps: StoryDeps): PluginSelectedProblemRenderer<StoryPayload, StorySubmission> {
   return {
     id: STORY_TYPE_ID,
     supportedContractVersions: [1],
+    availability: "selected",
     mountSubmissionEditor: (container, props) => mountStoryEditor(container, props, deps),
     mountSubmitted: (container, props) => mountStorySubmitted(container, props, deps),
   };

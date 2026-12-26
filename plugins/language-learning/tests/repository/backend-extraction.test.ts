@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { LESSON, PRACTICE, closedChat, flush, harness, teacher, user } from "./backend-harness.ts";
+import { concluded, posed } from "./practice-messages.ts";
 
 it("asks the host to extract language chats at startup that have been quiet longer than the quiet period", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
@@ -85,19 +86,20 @@ it("asks the host to extract a language chat once it has been quiet, and waits a
 
 it("asks the host to extract a practice chat right after a turn that concluded a problem", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-18T12:00:00Z") });
-  const posed = [
-    { id: "a0", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: "Say: I went" } }], stopReason: "toolUse", timestamp: 1 },
-    { id: "r0", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [], details: null, isError: false, timestamp: 1 },
+  const input = { statement: "Say: I went", payload: { form: "write_free", target: [{ form: "ir", meaning: "to go" }], modelSolution: "Fui" } };
+  const pose = [
+    { id: "a0", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r0", role: "toolResult", toolCallId: "p1", toolName: "drill", content: [], isError: false, timestamp: 1,
+      ...posed({ problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, input }) },
   ];
-  const concluded = [
+  const conclusionTurn = [
     user("u1", "Yo fui"),
-    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "k1", name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null, retest: false } }], stopReason: "toolUse", timestamp: 1 },
-    { id: "r1", role: "toolResult", toolCallId: "k1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 1 },
+    ...concluded("pp1", { outcome: "solved", verdict: "Right." }, { call: "a1", result: "r1", toolCall: "k1" }),
     teacher("a2", "¡Bien!"),
   ];
   const h = harness(t, [
-    { id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [...posed], kind: PRACTICE },
-    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [...posed, ...concluded], kind: LESSON },
+    { id: "drill", updatedAt: "2026-11-18T12:00:00Z", messages: [...pose], kind: PRACTICE },
+    { id: "lesson", updatedAt: "2026-11-18T12:00:00Z", messages: [...pose, ...conclusionTurn], kind: LESSON },
   ], { languages: ["es"] });
   t.mock.timers.tick(0);
   await flush();
@@ -109,7 +111,7 @@ it("asks the host to extract a practice chat right after a turn that concluded a
   assert.deepEqual(h.extractNow, []);
   // A turn that concludes it: flushed at once, below the record's chunkTokens.
   h.emit("turn-started", "drill");
-  (drill as { messages: unknown[] }).messages = [...posed, ...concluded];
+  (drill as { messages: unknown[] }).messages = [...pose, ...conclusionTurn];
   h.emit("turn-settled", "drill");
   await flush();
   assert.deepEqual(h.extractNow, ["drill"]);

@@ -11,6 +11,7 @@ import { TARGET_PRONUNCIATION_DESCRIPTION, practiceTargetProblems } from "../../
 import type { Store } from "../../../src/repository/db/store.ts";
 import { tempStore } from "../helpers.ts";
 import { formKey, spacedScript } from "../../../src/repository/words/normalize.ts";
+import { posed as stamped } from "../practice-messages.ts";
 
 /** A new turn in a language written without spaces gives the words of its line, its start and its story
  * lines. These tests split them per character, which finds a short word where the character search found it. */
@@ -51,10 +52,10 @@ const context = (store: Store, language: string, messages: unknown[] = []): Stor
 
 /** A story turn posed and acknowledged earlier in the chat. */
 const posed = (n: number, payload: object, isError = false) => [
-  { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: STORY_TOOL, arguments: { statement: "?", mode: "recall", modelSolution: "x", payload } }], stopReason: "toolUse", timestamp: 1 },
+  { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: STORY_TOOL, arguments: { statement: "?", payload: { ...payload, modelSolution: "x" } } }], stopReason: "toolUse", timestamp: 1 },
   { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: STORY_TOOL, content: [], isError, timestamp: 1,
-    details: isError ? null : { pluginProblem: { protocolVersion: 1, problemId: `p${n}`, pluginId: "language-learning", typeId: STORY_TYPE_ID, label: STORY_LABEL, contractVersion: 1,
-      input: { statement: "?", mode: "recall", modelSolution: "x", payload } } } },
+    ...(isError ? { details: null } : stamped({ protocolVersion: 1, problemId: `p${n}`, pluginId: "language-learning", typeId: STORY_TYPE_ID, label: STORY_LABEL, contractVersion: 1,
+      input: { statement: "?", payload: { ...payload, modelSolution: "x" } } })) },
 ];
 
 /** The learner's answer to story turn `n` (problem `p<n>`): their sentence, or "I don't know". */
@@ -276,7 +277,7 @@ it("reads the last story turn posed in the chat, skipping refused poses and othe
   const { guang } = setup(t);
   assert.equal(lastStoryTurn([]), null);
   const one = first(guang), two = { ...first(guang), line: "two" };
-  assert.deepEqual(lastStoryTurn([...posed(1, one), ...posed(2, two), ...posed(3, { ...one, line: "refused" }, true)]), two);
+  assert.deepEqual(lastStoryTurn([...posed(1, one), ...posed(2, two), ...posed(3, { ...one, line: "refused" }, true)]), { ...two, modelSolution: "x" });
 });
 
 it("submission: the learner's sentence or \"I don't know\", each saying whether the start was shown; a blank sentence is refused with the learner's message; processing gives no verdict", () => {

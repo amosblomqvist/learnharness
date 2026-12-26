@@ -2,6 +2,7 @@
  * answered by its own submission (the shape of a hinge reading card). It proves the readers go through the descriptor
  * and not through the drill's type id. */
 import { registerPracticeType, type PracticeType } from "../../../src/repository/questions/practice-types.ts";
+import { posed, concluded } from "../practice-messages.ts";
 
 export const FAKE_TYPE_ID = "fake_questions";
 
@@ -37,11 +38,11 @@ export function withFakeType(t: { after(fn: () => void): void }): void {
 const t0 = 1_763_200_000_000;
 /** The pose of a fake card and its acknowledgment, as the host saves them. */
 export function fakePose(n: number, payload: FakePayload, problemId = `fp${n}`) {
-  const input = { statement: "Read and answer.", mode: "recall", modelSolution: "x", payload };
+  const input = { statement: "Read and answer.", payload: { ...payload, modelSolution: "x" } };
   return [
     { id: `fa${n}`, role: "assistant", content: [{ type: "toolCall", id: `fc${n}`, name: "fake_questions", arguments: input }], stopReason: "toolUse", timestamp: t0 },
     { id: `fr${n}`, role: "toolResult", toolCallId: `fc${n}`, toolName: "fake_questions", content: [], isError: false, timestamp: t0,
-      details: { pluginProblem: { protocolVersion: 1, problemId, pluginId: "language-learning", typeId: FAKE_TYPE_ID, label: "Fake", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId, pluginId: "language-learning", typeId: FAKE_TYPE_ID, label: "Fake", contractVersion: 1, input }) },
   ];
 }
 
@@ -52,10 +53,7 @@ export function fakeSubmit(id: string, problemId: string, submission: FakeSubmis
   return { id, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: t0 };
 }
 
-/** A conclude (or a dismissal) and its result. */
+/** The tutor's conclusion of fake card `n` (problem `fp<n>`). */
 export function fakeConclude(n: number, outcome = "movedOn") {
-  return [
-    { id: `fk${n}`, role: "assistant", content: [{ type: "toolCall", id: `fkc${n}`, name: "conclude", arguments: { outcome, verdict: "v", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: t0 },
-    { id: `fkr${n}`, role: "toolResult", toolCallId: `fkc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: t0 },
-  ];
+  return concluded(`fp${n}`, { outcome }, { call: `fk${n}`, result: `fkr${n}`, toolCall: `fkc${n}` }, t0);
 }

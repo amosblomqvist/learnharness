@@ -1,5 +1,7 @@
 /** Saved dictogloss passages as the host saves them, for the dictogloss, transcript, pipeline and tools tests. Synthetic
  * data only: a passage of three sentences that judges 博物馆, 参观 and 香菜. */
+import { posed, concluded } from "../practice-messages.ts";
+
 const t0 = 1_763_200_000_000;
 
 export const PASSAGE = "上周我和朋友去了上海。我们参观了博物馆。我要了一碗羊肉面，不要香菜。";
@@ -14,11 +16,11 @@ export const dictoglossPayload = (target: object[], text = PASSAGE, language = "
 
 /** The pose of dictogloss `n` (problem `gp<n>`, call `gt<n>`) and its acknowledgment. */
 export function dictoglossPose(n: number, payload: object, ts = t0) {
-  const input = { statement: "Listen twice, then write the passage from memory.", mode: "recall", modelSolution: PASSAGE, payload };
+  const input = { statement: "Listen twice, then write the passage from memory.", payload: { ...payload, modelSolution: PASSAGE } };
   return [
     { id: `ga${n}`, role: "assistant", content: [{ type: "toolCall", id: `gt${n}`, name: "dictogloss", arguments: input }], stopReason: "toolUse", timestamp: ts },
     { id: `gr${n}`, role: "toolResult", toolCallId: `gt${n}`, toolName: "dictogloss", content: [], isError: false, timestamp: ts,
-      details: { pluginProblem: { protocolVersion: 1, problemId: `gp${n}`, pluginId: "language-learning", typeId: "dictogloss", label: "Listen and write it down", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: `gp${n}`, pluginId: "language-learning", typeId: "dictogloss", label: "Listen and write it down", contractVersion: 1, input }) },
   ];
 }
 
@@ -31,8 +33,5 @@ export function dictoglossSubmit(id: string, n: number, submission: object, thin
 
 /** The tutor's conclude of dictogloss `n` and its result. */
 export function dictoglossConclude(n: number, outcome = "solved", ts = t0) {
-  return [
-    { id: `gk${n}`, role: "assistant", content: [{ type: "toolCall", id: `gkc${n}`, name: "conclude", arguments: { outcome, verdict: "v", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: ts },
-    { id: `gkr${n}`, role: "toolResult", toolCallId: `gkc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: ts },
-  ];
+  return concluded(`gp${n}`, { outcome }, { call: `gk${n}`, result: `gkr${n}`, toolCall: `gkc${n}` }, ts);
 }

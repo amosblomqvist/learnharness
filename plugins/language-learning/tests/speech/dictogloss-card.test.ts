@@ -65,7 +65,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   };
   const states: unknown[] = [];
   const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-    input: { statement: "Listen twice, then write it down.", mode: "recall", modelSolution: PASSAGE, payload }, onChange: (state: unknown) => states.push(state) } as never, deps);
+    input: { statement: "Listen twice, then write it down.", payload: { ...payload, modelSolution: PASSAGE } }, onChange: (state: unknown) => states.push(state) } as never, deps);
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
   const button = (text: string) => [...container.querySelectorAll("button")].find(b => b.textContent === text) as HTMLButtonElement | undefined;
   const end = () => media!.onended!.call(media as never, new Event("ended"));
@@ -316,7 +316,7 @@ function submitted(submission: object, replies: unknown[] = []) {
   };
   const page = new AbortController();
   const dispose = mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: page.signal, headerContainer: header,
-    input: { statement: "?", mode: "recall", modelSolution: PASSAGE, payload }, submission } as never, deps);
+    input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission } as never, deps);
   const looks = () => calls.filter(call => call.operation === "practice-results").length;
   return { container, badges, calls, looks, listeners, dispose, page, setReply: (next: unknown) => { reply = next; }, $: (selector: string) => container.querySelector(selector) as HTMLElement | null,
     marks: (side: string) => [...container.querySelectorAll(`${side} .lh-dictogloss__mark`)].map(node => [node.textContent, node.getAttribute("data-result")]) };
@@ -416,7 +416,7 @@ test("the card looks again on a settled turn of its own chat and after a reconne
   const pending: ((value: unknown) => void)[] = [];
   let notify!: (event: { topic: string }) => void;
   mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
-    input: { statement: "?", mode: "recall", modelSolution: PASSAGE, payload }, submission: REBUILD } as never,
+    input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
   { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise(done => pending.push(done)), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[1]!(checked);
@@ -451,7 +451,7 @@ test("a look that fails changes nothing on the card, so the checked result an ea
   const pending: { done(value: unknown): void; fail(error: unknown): void }[] = [];
   let notify!: (event: { topic: string }) => void;
   mountDictoglossSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
-    input: { statement: "?", mode: "recall", modelSolution: PASSAGE, payload }, submission: REBUILD } as never,
+    input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
   { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => pending.push({ done, fail })),
     onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
@@ -464,7 +464,7 @@ test("a look that fails changes nothing on the card, so the checked result an ea
   const again = document.createElement("div");
   const later: typeof pending = [];
   mountDictoglossSubmitted(again, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
-    input: { statement: "?", mode: "recall", modelSolution: PASSAGE, payload }, submission: REBUILD } as never,
+    input: { statement: "?", payload: { ...payload, modelSolution: PASSAGE } }, submission: REBUILD } as never,
   { ui: {} as never, load: async () => { throw new Error("x"); }, store: createPlaybackStore(), call: () => new Promise((done, fail) => later.push({ done, fail })),
     onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });

@@ -1,6 +1,7 @@
 /** Story relay, its own practice problem type. The tutor and the learner write one short story
  * together, one sentence each, and each of the learner's sentences carries one word. One problem is one turn: it
  * carries the whole story so far, the tutor's new line, the cue the learner writes from and a hidden start. */
+import { problemSnapshot } from "./practice-records.ts";
 import type { Store } from "../db/store.ts";
 import { PRACTICE_TARGET_DESCRIPTION, PRACTICE_TARGET_WITH_PRONUNCIATION_SCHEMA, TARGET_PRONUNCIATION_ASK } from "./practice-target.ts";
 import { spacedScript, squash } from "../words/normalize.ts";
@@ -40,9 +41,9 @@ export const storyByRefusal = (by: string, expected: string) =>
   `The line you added is marked ${by}, but it must be marked ${expected}: learner only for the learner's sentence as they wrote it, tutor for a fix or for your sentence after "I don't know".`;
 
 /** The field descriptions. */
-export const STORY_TARGET_DESCRIPTION = `REQUIRED. Exactly one entry: the word this turn's sentence must carry. ${PRACTICE_TARGET_DESCRIPTION} ${TARGET_PRONUNCIATION_ASK} Name in "appears_as" the form the word takes in modelSolution when it is not its saved form.`;
-/** The story's named form is the form the word takes in modelSolution. */
-export const STORY_APPEARS_AS_DESCRIPTION = 'The form the word takes in modelSolution, when that is not its saved form ("aime" for aimer). The cue, your line and the start must not hold it.';
+export const STORY_TARGET_DESCRIPTION = `REQUIRED. Exactly one entry: the word this turn's sentence must carry. ${PRACTICE_TARGET_DESCRIPTION} ${TARGET_PRONUNCIATION_ASK} Name in "appears_as" the form the word takes in payload.modelSolution when it is not its saved form.`;
+/** The story's named form is the form the word takes in payload.modelSolution. */
+export const STORY_APPEARS_AS_DESCRIPTION = 'The form the word takes in payload.modelSolution, when that is not its saved form ("aime" for aimer). The cue, your line and the start must not hold it.';
 export const STORY_FORM_DESCRIPTION = "The word's next_test: own_sentence (the cue is the word itself) or write_cued (the cue is its meaning).";
 export const STORY_CUE_DESCRIPTION = "What the learner sees above the box: the word itself for own_sentence, its meaning for write_cued, with no form of the word.";
 export const STORY_STORY_DESCRIPTION = 'The story so far, oldest line first. Empty for a new story. Keep every earlier line as it was, then add the last turn\'s sentence: the learner\'s sentence as theirs; after a miss, your fix as yours; after "I don\'t know", your sentence as yours. After a turn with no answer, add nothing.';
@@ -109,7 +110,7 @@ function lastStoryPose(messages: readonly unknown[]): { payload: StoryPayload; p
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = object(messages[i]);
     if (m?.role !== "toolResult" || m.isError) continue;
-    const snapshot = object(object(m.details)?.pluginProblem);
+    const snapshot = object(problemSnapshot(messages[i] as Parameters<typeof problemSnapshot>[0]));
     if (snapshot?.typeId !== STORY_TYPE_ID) continue;
     const payload = object(object(snapshot.input)?.payload);
     if (payload && Array.isArray(payload.story) && typeof payload.line === "string")
@@ -223,7 +224,7 @@ export function storyProblems(payload: StoryPayload, context: StoryContext): str
 }
 
 /** The tool description. */
-const DESCRIPTION = 'Pose one turn of a story relay: you and the learner write one short story together, one sentence each, and the learner\'s sentence must carry one word. Put that word in payload.target and leave the top-level target out. payload.form is the word\'s next_test: own_sentence or write_cued. payload.cue is what the learner sees above the box: for own_sentence, the word itself; for write_cued, its meaning. The cue, payload.line and payload.start hold no form of the word. Name in appears_as the form the word takes in modelSolution when it is not its saved form. payload.story is the whole story so far, oldest line first, each line with who wrote it: the learner\'s own sentences as learner, every other line as tutor, your fixes included; it is empty for a new story. payload.line is your next sentence, which the learner continues. payload.start is the first few words of a sentence that would carry the word, without the word; the learner sees them only after pressing "Give me a start", and the turn is then helped. Commit modelSolution: a sentence that carries the word and follows the story. Each submission returns startShown, or dontKnow when the learner pressed "I don\'t know", not a verdict. The card shows the learner whether the word was right once the app has checked it: do not say it. Conclude each turn after the learner\'s sentence, with the fix after a miss; the next turn is a new call.';
+const DESCRIPTION = 'Pose one turn of a story relay: you and the learner write one short story together, one sentence each, and the learner\'s sentence must carry one word. Put that word in payload.target. payload.form is the word\'s next_test: own_sentence or write_cued. payload.cue is what the learner sees above the box: for own_sentence, the word itself; for write_cued, its meaning. The cue, payload.line and payload.start hold no form of the word. Name in appears_as the form the word takes in payload.modelSolution when it is not its saved form. payload.story is the whole story so far, oldest line first, each line with who wrote it: the learner\'s own sentences as learner, every other line as tutor, your fixes included; it is empty for a new story. payload.line is your next sentence, which the learner continues. payload.start is the first few words of a sentence that would carry the word, without the word; the learner sees them only after pressing "Give me a start", and the turn is then helped. Commit payload.modelSolution: a sentence that carries the word and follows the story. Each submission returns startShown, or dontKnow when the learner pressed "I don\'t know", not a verdict. The card shows the learner whether the word was right once the app has checked it: do not say it. Conclude each turn after the learner\'s sentence, with the fix after a miss; the next turn is a new call.';
 
 /** The submission's field descriptions. */
 export const STORY_SUBMISSION_TEXT = "The learner's sentence.";

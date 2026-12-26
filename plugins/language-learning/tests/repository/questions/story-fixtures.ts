@@ -1,13 +1,14 @@
 /** Saved story relay turns as the host saves them, for the transcript, pipeline and tools tests. Synthetic data only. */
+import { posed, concluded } from "../practice-messages.ts";
 const t0 = 1_763_200_000_000;
 
 /** The pose of story turn `n` (problem `sp<n>`, call `st<n>`) and its acknowledgment. */
 export function storyPose(n: number, payload: object, ts = t0) {
-  const input = { statement: "Continue the story.", mode: "recall", modelSolution: "下午他去逛了公园。", payload };
+  const input = { statement: "Continue the story.", payload: { ...payload, modelSolution: "下午他去逛了公园。" } };
   return [
     { id: `sa${n}`, role: "assistant", content: [{ type: "toolCall", id: `st${n}`, name: "story_relay", arguments: input }], stopReason: "toolUse", timestamp: ts },
     { id: `sr${n}`, role: "toolResult", toolCallId: `st${n}`, toolName: "story_relay", content: [], isError: false, timestamp: ts,
-      details: { pluginProblem: { protocolVersion: 1, problemId: `sp${n}`, pluginId: "language-learning", typeId: "story_relay", label: "Story", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: `sp${n}`, pluginId: "language-learning", typeId: "story_relay", label: "Story", contractVersion: 1, input }) },
   ];
 }
 
@@ -19,10 +20,7 @@ export function storySubmit(id: string, n: number, submission: object, thinking 
 
 /** The tutor's conclude of turn `n` and its result. */
 export function storyConclude(n: number, outcome = "solved", ts = t0) {
-  return [
-    { id: `sk${n}`, role: "assistant", content: [{ type: "toolCall", id: `skc${n}`, name: "conclude", arguments: { outcome, verdict: "v", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: ts },
-    { id: `skr${n}`, role: "toolResult", toolCallId: `skc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: ts },
-  ];
+  return concluded(`sp${n}`, { outcome }, { call: `sk${n}`, result: `skr${n}`, toolCall: `skc${n}` }, ts);
 }
 
 /** A turn's payload on one word. */

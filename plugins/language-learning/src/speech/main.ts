@@ -1,4 +1,5 @@
-import type { PluginFrontendContext, PluginSelectedQuestionRenderer } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginSelectedQuestionRenderer, PluginSelectedProblemRenderer } from "learnharness-plugin-api";
+import { concludeRenderer } from "../repository/cards/conclusion-view.ts";
 import { decodeAudio } from "./bridge-audio.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import { QUESTION_TYPE_ID, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
@@ -179,7 +180,8 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   const problemRenderers = [drillRenderer({ ui: ctx.ui, load, loadDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     hingeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events })];
-  const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer));
+  const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer as PluginSelectedProblemRenderer));
+  unregisterProblems.push(ctx.registerConcludeRenderer(concludeRenderer({ ui: ctx.ui })));
   const unregisterAllProblems = () => { for (const off of [...unregisterProblems].reverse()) off(); };
   const readAloud = createReadAloud({
     call: (method, input) => ctx.call(method, input),

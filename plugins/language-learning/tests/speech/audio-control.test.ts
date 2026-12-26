@@ -243,7 +243,7 @@ test("the hear drill gets the new player, preloaded on the open drill and small 
   const deps = { ui, load: load.load, loadDialogue: async () => { throw new Error("no dialogue"); }, store, environment: env } as never;
   const container = document.createElement("div");
   mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: hear }, onChange() {} } as never, deps);
+    input: { statement: "?", payload: { ...hear, modelSolution: "碗" } }, onChange() {} } as never, deps);
   await flush();
   assert.equal(load.calls(), 1);
   assert.ok(container.querySelector(".lh-player:not(.lh-player--small)"));
@@ -251,7 +251,7 @@ test("the hear drill gets the new player, preloaded on the open drill and small 
   assert.equal(container.querySelector(".lh-listening-editor__hint"), null, "the status line holds the gate");
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal,
-    input: { statement: "?", mode: "recall", modelSolution: "碗", payload: hear }, submission: { status: "answered", choice: "bowl", playbackRates: [1] } } as never, deps);
+    input: { statement: "?", payload: { ...hear, modelSolution: "碗" } }, submission: { status: "answered", choice: "bowl", playbackRates: [1] } } as never, deps);
   await flush();
   assert.equal(load.calls(), 1, "the submitted card loads on Play");
   assert.ok(submitted.querySelector(".lh-player--small"));

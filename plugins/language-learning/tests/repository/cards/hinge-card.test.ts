@@ -52,7 +52,7 @@ function mount(options: { answered?: string[] | Error; active?: boolean; payload
     throw new Error(op);
   };
   const handle = mountHingeEditor(container, { chatId: "c1", problemId: options.problemId ?? "p1", contractVersion: 1, signal: new AbortController().signal, active: options.active ?? true, submission: { status: "empty" },
-    input: { statement: "Read the text.", mode: "recall", modelSolution: "x", payload: options.payload ?? payload }, onChange: (state: unknown) => states.push(state) } as never, { ui: {} as never, call });
+    input: { statement: "Read the text.", payload: { ...options.payload ?? payload, modelSolution: "x" } }, onChange: (state: unknown) => states.push(state) } as never, { ui: {} as never, call });
   const click = (node: Element) => node.dispatchEvent(new document.defaultView!.Event("click"));
   const word = (w: string) => [...container.querySelectorAll<HTMLButtonElement>("button.lh-hinge__word")].find(b => b.dataset.word === w)!;
   const radios = () => [...container.querySelectorAll<HTMLInputElement>("input[type=radio]")];
@@ -286,7 +286,7 @@ async function submitted(submission: object, processing?: object, options: { dis
     throw new Error(op);
   };
   const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: options.problemId ?? "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission, ...(processing ? { processing } : {}) } as never, { ui: ui as never, call });
+    input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission, ...(processing ? { processing } : {}) } as never, { ui: ui as never, call });
   const at = { result: container.querySelector(".lh-hinge__result")?.textContent ?? null };
   await flush();
   const options_ = [...container.querySelectorAll<HTMLElement>(".lh-hinge__option")];
@@ -430,7 +430,7 @@ it("lights a question's word at once when its submitted card says it is answered
   card.handle.update({ active: false, submission: { status: "empty" } });
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-b4", contractVersion: 1, signal: new AbortController().signal,
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
+    input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
     processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: {} as never, call: async () => ({}) });
   const lit = [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")];
   assert.deepEqual(lit.map(node => node.querySelector(".lh-hinge__w")!.textContent), ["博物馆"], "lit while the card is still inactive");
@@ -442,7 +442,7 @@ it("a word its submitted card lit stays lit after a refresh whose answers do not
   const card = mount({ answered: [], problemId: "p-g5" });
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-g5", contractVersion: 1, signal: new AbortController().signal,
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
+    input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
     processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: {} as never, call: async () => ({}) });
   await flush();
   const lit = () => [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")].map(node => node.querySelector(".lh-hinge__w")!.textContent);
@@ -562,7 +562,7 @@ it("the result card of a question on a word named by id shows that word's own me
   };
   const submission = { status: "answered", question: 1, choice: "Gold", tapped: [] };
   const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: DHAHAB }, submission, processing: { result: { question: 1, word: "ذهب", correct: true, lookedUp: false } } } as never,
+    input: { statement: "?", payload: { ...DHAHAB, modelSolution: "x" } }, submission, processing: { result: { question: 1, word: "ذهب", correct: true, lookedUp: false } } } as never,
     { ui: { mountBadge: () => ({ update() {}, dispose() {} }) } as never, call });
   await flush();
   assert.deepEqual(asked, [{ language: "ar", forms: ["ذهب"], itemIds: [2] }]);

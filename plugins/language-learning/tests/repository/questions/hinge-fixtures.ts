@@ -1,5 +1,6 @@
 /** A hinge reading as the host saves it, for the hinge, transcript, pipeline and tools tests. Synthetic data only: a
  * text of seven sentences, with questions on 博物馆, 菜单, 卖完, 羊肉面 and 香菜. */
+import { posed, concluded } from "../practice-messages.ts";
 const t0 = 1_763_200_000_000;
 
 /** Every word of the text with its pinyin and meaning; a token with no pinyin is punctuation. */
@@ -35,11 +36,11 @@ export const hingePayload = (target: object[]) => ({ target, language: "zh", tex
 
 /** The pose of hinge reading `n` (problem `hp<n>`, call `ht<n>`) and its acknowledgment. */
 export function hingePose(n: number, payload: object, ts = t0) {
-  const input = { statement: "Read the text and answer the questions.", mode: "recall", modelSolution: "1 A museum (博物馆); 2 The menu (菜单); 3 sold out (卖完); 4 lamb noodles (羊肉面); 5 cilantro (香菜)", payload };
+  const input = { statement: "Read the text and answer the questions.", payload: { ...payload, modelSolution: "1 A museum (博物馆); 2 The menu (菜单); 3 sold out (卖完); 4 lamb noodles (羊肉面); 5 cilantro (香菜)" } };
   return [
     { id: `ha${n}`, role: "assistant", content: [{ type: "toolCall", id: `ht${n}`, name: "hinge_reading", arguments: input }], stopReason: "toolUse", timestamp: ts },
     { id: `hr${n}`, role: "toolResult", toolCallId: `ht${n}`, toolName: "hinge_reading", content: [], isError: false, timestamp: ts,
-      details: { pluginProblem: { protocolVersion: 1, problemId: `hp${n}`, pluginId: "language-learning", typeId: "hinge_reading", label: "Read and answer", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: `hp${n}`, pluginId: "language-learning", typeId: "hinge_reading", label: "Read and answer", contractVersion: 1, input }) },
   ];
 }
 
@@ -52,8 +53,5 @@ export function hingeSubmit(id: string, n: number, submission: object, processin
 
 /** The tutor's conclude of hinge reading `n` and its result. */
 export function hingeConclude(n: number, outcome = "solved", ts = t0) {
-  return [
-    { id: `hk${n}`, role: "assistant", content: [{ type: "toolCall", id: `hkc${n}`, name: "conclude", arguments: { outcome, verdict: "v", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: ts },
-    { id: `hkr${n}`, role: "toolResult", toolCallId: `hkc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: ts },
-  ];
+  return concluded(`hp${n}`, { outcome }, { call: `hk${n}`, result: `hkr${n}`, toolCall: `hkc${n}` }, ts);
 }

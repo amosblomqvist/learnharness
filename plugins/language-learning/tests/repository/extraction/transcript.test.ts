@@ -7,6 +7,7 @@ import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "../questions/f
 import { storyConclude, storyPayload, storyPose, storySubmit } from "../questions/story-fixtures.ts";
 import { hingeConclude, hingePayload, hingePose, hingeSubmit } from "../questions/hinge-fixtures.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
+import { concluded, dismissed, posed as stamped } from "../practice-messages.ts";
 
 const t = 1_700_000_000_000;
 /** What a host batch of these messages extracts (null: nothing yet). */
@@ -97,46 +98,50 @@ it("never cuts between a quiz answer and the reply, even across empty messages",
 });
 
 // ─── Practice: verdicts, plugin-posed problems, processing ─────────────
-const concludeCall = (msgId: string, callId: string, args: object) =>
-  ({ id: msgId, role: "assistant", content: [{ type: "toolCall", id: callId, name: "conclude", arguments: args }], stopReason: "toolUse", timestamp: t });
-const concludeResult = (msgId: string, callId: string, isError = false, details: unknown = null) =>
-  ({ id: msgId, role: "toolResult", toolCallId: callId, toolName: "conclude", content: [{ type: "text", text: "Problem concluded." }], details, isError, timestamp: t });
 const verdict = { outcome: "solvedWithHints", verdict: "Right after one hint on the person.", rung: "R1", missClass: "execution", retest: true };
+const drillPose = () => {
+  const input = { statement: "Translate: I went", payload: { form: "write_free", target: [{ form: "ir" }], modelSolution: "Fui" } };
+  return [
+    { id: "a0", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
+    { id: "r0", role: "toolResult", toolCallId: "p1", toolName: "drill", content: [], isError: false, timestamp: t, ...stamped({ problemId: "pp1", typeId: "drill", input }) },
+  ];
+};
 
-it("renders a successful conclude as a VERDICT context line that closes a batch", () => {
+it("renders an accepted conclusion and a dismissal as VERDICT context lines that close a batch", () => {
+  const refused = concluded("pp1", verdict, { call: "a2", result: "r2", toolCall: "k2" }, t);
   const r = renderAll([
-    { id: "a0", role: "assistant", content: [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: "Translate: I went" } }], stopReason: "toolUse", timestamp: t },
-    { id: "r0", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [{ type: "text", text: "Problem posed" }], details: null, isError: false, timestamp: t },
+    ...drillPose(),
     L("u1", "Yo fui"),
-    concludeCall("a1", "k1", verdict), concludeResult("r1", "k1"),
-    concludeCall("a2", "k2", verdict), concludeResult("r2", "k2", true),
-    concludeCall("a3", "k3", { outcome: "dismissed" }), concludeResult("r3", "k3", false, { outcome: "dismissed", problemCallId: "p2" }),
-    concludeCall("a4", "k4", verdict),
+    ...concluded("pp1", verdict, { call: "a1", result: "r1", toolCall: "k1" }, t),
+    refused[0]!, { ...refused[1]!, isError: true, details: {}, lhPracticeClose: undefined },
+    dismissed("d1", "pp2", t),
+    concluded("pp1", verdict, { call: "a4", result: "r4", toolCall: "k4" }, t)[0]!,
   ] as unknown as LhMessage[]);
   const byId = Object.fromEntries(r.map(m => [m.id, m]));
-  assert.deepEqual(byId.a1!.lines, ['VERDICT [k1] {"outcome":"solvedWithHints","verdict":"Right after one hint on the person.","rung":"R1","missClass":"execution"}']);
-  assert.equal(byId.a1!.evidenceText, "");
-  assert.equal(byId.a1!.teacher, true);
-  assert.equal(byId.a1!.verdict, true);
-  assert.deepEqual(byId.a2!.lines, []); // errored conclude
-  assert.deepEqual(byId.a3!.lines, ['VERDICT [k3] {"outcome":"dismissed"}']);
+  assert.deepEqual(byId.r1!.lines, ['VERDICT [k1] {"outcome":"solvedWithHints","verdict":"Right after one hint on the person.","rung":"R1","missClass":"execution"}']);
+  assert.equal(byId.r1!.evidenceText, "");
+  assert.equal(byId.r1!.teacher, true);
+  assert.equal(byId.r1!.verdict, true);
+  assert.deepEqual(byId.a1!.lines, []); // the call itself says nothing
+  assert.deepEqual(byId.r2!.lines, []); // refused conclusion
+  assert.deepEqual(byId.d1!.lines, ['VERDICT [d1] {"outcome":"dismissed"}']);
   assert.deepEqual(byId.a4!.lines, []); // no result yet
-  assert.equal(r[3]!.verdict, true);
+  assert.equal(byId.d1!.verdict, true);
   assert.deepEqual(select(r, r.slice(0, 5))!.messages.at(-1)!.id, "r1");
 });
 
 it("renders plugin-posed problems and processing results as context only", () => {
-  const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "Voy al mercado", payload: { audio: "PAYLOAD-SECRET" } };
+  const input = { statement: "Listen and type what you hear.", payload: { audio: "PAYLOAD-SECRET", modelSolution: "Voy al mercado" } };
   const snapshot = { protocolVersion: 1, problemId: "pp1", pluginId: "some-plugin", typeId: "dictation", label: "Dictation", contractVersion: 1, input,
     problemSchema: {}, submissionSchema: {}, requiresSubmissionRefinement: false, requiresProcessing: true };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "some-plugin", typeId: "dictation", contractVersion: 1,
     submission: "voy al mercado", thinking: "creo que es mercado", processing: { result: { score: "PROCESSING-SECRET" } }, submittedAt: "2026-11-18T00:00:00Z" };
   const r = renderAll([
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "dictation_problem", arguments: { anything: "MODEL-ARGS" } }], stopReason: "toolUse", timestamp: t },
-    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "dictation_problem", content: [{ type: "text", text: "Problem posed" }], details: { pluginProblem: snapshot }, isError: false, timestamp: t },
+    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "dictation_problem", content: [{ type: "text", text: "Problem posed" }], ...stamped(snapshot), isError: false, timestamp: t },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: t },
   ] as unknown as LhMessage[]);
-  assert.deepEqual(r[0]!.lines, [`PROBLEM [c1] ${JSON.stringify({ statement: input.statement, mode: "recall", payload: input.payload, modelSolution: input.modelSolution })}`]);
+  assert.deepEqual(r[0]!.lines, [`PROBLEM [c1] ${JSON.stringify({ statement: input.statement, payload: input.payload })}`]);
   assert.deepEqual(r[2]!.lines, ["SUBMISSION [s1] voy al mercado", "LEARNER-THINKING [s1] creo que es mercado", 'PROCESSING [s1] {"score":"PROCESSING-SECRET"}']);
   assert.equal(r[2]!.evidenceText, "voy al mercado\ncreo que es mercado");
   // Plugin-supplied text can never be quoted as evidence.
@@ -287,7 +292,7 @@ it("lists the ids a successful due_items call handed out, and nothing from a plu
     due("r2", true, [{ id: 5 }]),
     due("r3", false, "broken"),
     call("a1", "c1", "dictation_problem", { target: [{ id: 4 }] }),
-    { id: "r4", role: "toolResult", toolCallId: "c1", toolName: "dictation_problem", content: [], details: { pluginProblem: { input: { statement: "s" } } }, isError: false, timestamp: t },
+    { id: "r4", role: "toolResult", toolCallId: "c1", toolName: "dictation_problem", content: [], ...stamped({ input: { statement: "s" } }), isError: false, timestamp: t },
   ] as unknown as LhMessage[]);
   assert.deepEqual(r.map(m => m.handedOut), [[4, 9], [], [], [], []]);
   assert.deepEqual(r.map(m => m.lines.length), [0, 0, 0, 1, 0]);
@@ -383,14 +388,14 @@ it("marks an answer given after slow playback, from the speeds the card saved wi
   const answer = (id: string, rates: number[]) => ({ id: `r-${id}`, role: "toolResult", toolCallId: id, toolName: "listening_probe", content: [], isError: false, timestamp: t,
     details: { kind: "plugin-question", questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", contractVersion: 1, answer: { status: "answered", text: "un café", playbackRates: rates },
       grading: { result: { modality: "listening", format: "recall", playbackRates: rates, slowPlaybackUsed: rates.includes(0.75) } } } });
-  const input = { statement: "Listen.", mode: "recall", modelSolution: "taza", payload: { form: "hear_type", target: [{ form: "taza" }], audio: { text: "taza", language: "es" } } };
+  const input = { statement: "Listen.", payload: { form: "hear_type", target: [{ form: "taza" }], audio: { text: "taza", language: "es" }, modelSolution: "taza" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission: { status: "answered", text: "taza", playbackRates: [0.75] }, thinking: "",
     processing: { result: { form: "hear_type", modality: "heard", task: "cued_recall", playbackRates: [0.75], slowPlaybackUsed: true } }, submittedAt: "2026-11-18T00:00:00Z" };
   const r = renderAll([
     pose("c1"), answer("c1", [1, 0.75]), pose("c2"), answer("c2", [1]),
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
     { id: "r1", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: t,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...stamped({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: "", display: true, details: envelope, timestamp: t },
   ] as unknown as LhMessage[]);
   const byId = new Map(r.map(m => [m.id, m]));
@@ -416,11 +421,11 @@ it("passes a plugin answer's saved confidence on as a RESULT line, as for a quiz
 
 it("renders a drill's pose, submission and processing, declares its payload.target, and carries its form's modality and task", () => {
   const drill = (problemId: string, callId: string, payload: object) => {
-    const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "我要一碗米饭", payload };
+    const input = { statement: "Listen and type what you hear.", payload: { ...payload, modelSolution: "我要一碗米饭" } };
     return [
       { id: `a-${callId}`, role: "assistant", content: [{ type: "toolCall", id: callId, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
       { id: `r-${callId}`, role: "toolResult", toolCallId: callId, toolName: "drill", content: [{ type: "text", text: "Problem posed" }], isError: false, timestamp: t,
-        details: { pluginProblem: { protocolVersion: 1, problemId, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input, problemSchema: {}, submissionSchema: {}, requiresSubmissionRefinement: true, requiresProcessing: true } } },
+        ...stamped({ protocolVersion: 1, problemId, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input, problemSchema: {}, submissionSchema: {}, requiresSubmissionRefinement: true, requiresProcessing: true }) },
     ];
   };
   const submitted = (id: string, problemId: string, submission: object, processing: object) => {
@@ -437,7 +442,7 @@ it("renders a drill's pose, submission and processing, declares its payload.targ
     submitted("s3", "pp1", { status: "audio_unavailable" }, { outcome: "audio_unavailable" }),
   ] as unknown as LhMessage[]);
   const byId = new Map(r.map(m => [m.id, m]));
-  assert.deepEqual(byId.get("a-c1")!.lines, [`PROBLEM [c1] ${JSON.stringify({ statement: "Listen and type what you hear.", mode: "recall", payload: heard, modelSolution: "我要一碗米饭" })}`]);
+  assert.deepEqual(byId.get("a-c1")!.lines, [`PROBLEM [c1] ${JSON.stringify({ statement: "Listen and type what you hear.", payload: { ...heard, modelSolution: "我要一碗米饭" } })}`]);
   assert.deepEqual(r.flatMap(m => m.declared), [{ callId: "c1", entries: [{ id: 7 }] }, { callId: "c2", entries: [{ form: "碗" }, { id: 8 }] }]);
   assert.deepEqual(byId.get("s1")!.lines, ["SUBMISSION [s1] 我要一碗米饭", 'PROCESSING [s1] {"form":"hear_type","modality":"heard","task":"cued_recall","playbackRates":[1],"slowPlaybackUsed":false}']);
   // On hear_type the extractor decides the modality (wrote for the language, heard for a meaning).
@@ -452,11 +457,11 @@ it("renders a drill's pose, submission and processing, declares its payload.targ
 it("labels a drill that plays a dialogue with the question type dialogue, and a drill with one voice drill", () => {
   const dialogue = { language: "zh", speakers: [{ role: "Waiter", voiceId: "v1" }, { role: "Guest", voiceId: "v2" }], lines: [{ speaker: "Waiter", text: "您要什么？" }, { speaker: "Guest", text: "一碗米饭。" }] };
   const pose = (n: number, payload: object) => {
-    const input = { statement: "Listen. What does the guest want?", mode: "recall", modelSolution: "一碗米饭", payload };
+    const input = { statement: "Listen. What does the guest want?", payload: { ...payload, modelSolution: "一碗米饭" } };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: t,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...stamped({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     ];
   };
   const submit = (n: number, problemId: string) => {
@@ -475,11 +480,11 @@ it("labels a drill that plays a dialogue with the question type dialogue, and a 
 
 it("reads a drill's \"I don't know\" on one word as the press marker with its test, and on several words as no evidence and no test, which is still the drill's first answer", () => {
   const pose = (n: number, payload: object) => {
-    const input = { statement: "Write: bowl", mode: "recall", modelSolution: "碗", payload };
+    const input = { statement: "Write: bowl", payload: { ...payload, modelSolution: "碗" } };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: t,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...stamped({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     ];
   };
   const submit = (id: string, problemId: string, submission: object, thinking = "") => {
@@ -489,8 +494,7 @@ it("reads a drill's \"I don't know\" on one word as the press marker with its te
   };
   const r = renderAll([
     ...pose(1, { form: "write_cued", target: [{ form: "当地" }] }), submit("s1", "pp1", { status: "answered", dontKnow: true }, "当地?"),
-    { id: "v1", role: "assistant", content: [{ type: "toolCall", id: "k1", name: "conclude", arguments: { outcome: "movedOn" } }], stopReason: "toolUse", timestamp: t },
-    { id: "w1", role: "toolResult", toolCallId: "k1", toolName: "conclude", content: [], isError: false, details: {}, timestamp: t },
+    ...concluded("pp1", { outcome: "movedOn" }, { call: "v1", result: "w1", toolCall: "k1" }, t),
     ...pose(2, { form: "write_cued", target: [{ id: 1 }, { id: 2 }, { id: 3 }] }), submit("s2", "pp2", { status: "answered", dontKnow: true }, "碗 杯 米饭"),
     { id: "u2", role: "user", content: "一碗米饭", timestamp: t },
     submit("s3", "pp2", { status: "answered", text: "一碗米饭" }),
@@ -506,14 +510,14 @@ it("reads a drill's \"I don't know\" on one word as the press marker with its te
 });
 
 it("gives no evidence and no heard test for a drill or Listening answer whose audio was unavailable, even with thinking", () => {
-  const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "我要一碗米饭", payload: { form: "hear_type", target: [{ id: 7 }], audio: { text: "我要一碗米饭", language: "zh" } } };
+  const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: 7 }], audio: { text: "我要一碗米饭", language: "zh" }, modelSolution: "我要一碗米饭" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
     submission: { status: "audio_unavailable" }, thinking: "I think it said 米饭", processing: { result: { outcome: "audio_unavailable" } }, submittedAt: "2026-11-18T00:00:00Z" };
   const choice = { target: [{ id: 7 }], audio: { text: "Quiero un café.", language: "es" }, format: "choice", options: [{ label: "Un café", value: "coffee" }, { label: "Un té" }], correctAnswer: "coffee" };
   const r = renderAll([
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: t,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...stamped({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: t },
     { id: "a2", role: "assistant", stopReason: "toolUse", timestamp: t, content: [{ type: "toolCall", id: "c2", name: "listening_probe", arguments: {} }],
       lhQuestions: { "0": { questionId: "q2", pluginId: "language-learning", typeId: "listening", label: "Listening", input: { question: "What did you hear?", payload: choice } } } },
@@ -540,13 +544,13 @@ it("renders nothing of the lesson summary card: it is the tutor's account, never
 });
 
 it("never takes the learner's thinking inside an open drill as the drill's first answer", () => {
-  const input = { statement: "Write: cup", mode: "recall", modelSolution: "taza", payload: { form: "write_free", target: [{ form: "taza" }] } };
+  const input = { statement: "Write: cup", payload: { form: "write_free", target: [{ form: "taza" }], modelSolution: "taza" } };
   const envelope = (text: string) => ({ kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission: { status: "answered", text }, thinking: "", submittedAt: "2026-11-18T00:00:00Z" });
   const submit = (id: string, text: string) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, details: envelope(text), timestamp: t });
   const r = renderAll([
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: t,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...stamped({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "p1", role: "custom", customType: "practice-thinking", content: "Your thinking:\nIs it vaso?", display: true, details: { text: "Is it vaso?" }, timestamp: t },
     submit("s1", "taza"),
     submit("s2", "una taza"),
@@ -557,14 +561,14 @@ it("never takes the learner's thinking inside an open drill as the drill's first
 });
 
 it("takes only a submission in the drill's answer box as its first answer: a chat message before it spends no attempt", () => {
-  const input = { statement: "Write: cup", mode: "recall", modelSolution: "taza", payload: { form: "write_free", target: [{ form: "taza" }] } };
+  const input = { statement: "Write: cup", payload: { form: "write_free", target: [{ form: "taza" }], modelSolution: "taza" } };
   const envelope = (text: string) => ({ kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission: { status: "answered", text }, thinking: "", submittedAt: "2026-11-18T00:00:00Z" });
   const submit = (id: string, text: string) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, details: envelope(text), timestamp: t });
   const user = (id: string, text: string) => ({ id, role: "user", content: text, timestamp: t });
   const r = renderAll([
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: t },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: t,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...stamped({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     user("u1", "is it taza?"),
     submit("s1", "taza"),
     user("u2", "una taza"),

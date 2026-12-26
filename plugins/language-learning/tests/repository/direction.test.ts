@@ -42,7 +42,7 @@ it("the hinge card: the text runs in the text's direction with its language, the
   const container = document.createElement("div");
   document.body.append(container);
   const call = async (op: string) => (op === "practice-progress" ? { answered: [], spans: [{ sentence: 1, tokens: [1] }] } : op === "word-meanings" ? { words: {} } : {});
-  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", mode: "recall", modelSolution: "x", payload: HINGE }, onChange() {} } as never, { ui: {} as never, call });
+  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", payload: { ...HINGE, modelSolution: "x" } }, onChange() {} } as never, { ui: {} as never, call });
   await flush();
   const text = container.querySelector(".lh-hinge__text")!;
   assert.deepEqual([text.getAttribute("lang"), text.getAttribute("dir")], ["ar", "rtl"]);
@@ -55,7 +55,7 @@ it("the hinge card: the text runs in the text's direction with its language, the
   assert.deepEqual([meaning.getAttribute("lang"), meaning.getAttribute("dir")], ["ar", "auto"]);
 
   const done = newDocument().createElement("div");
-  mountHingeSubmitted(done, { ...base, input: { statement: "?", mode: "recall", modelSolution: "x", payload: HINGE }, submission: { status: "answered", question: 1, choice: "A book", tapped: [] },
+  mountHingeSubmitted(done, { ...base, input: { statement: "?", payload: { ...HINGE, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A book", tapped: [] },
     processing: { result: { question: 1, word: "كتاب", correct: true, lookedUp: false } } } as never, { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call });
   await flush();
   const shown = done.querySelector(".lh-hinge__shown")!;
@@ -70,7 +70,7 @@ it("the story card: the story runs in its own direction, and so does every line 
   document.body.append(container);
   const payload = { target: [{ form: "كتاب", meaning: "book" }], form: "own_sentence", cue: "كتاب", story: [{ by: "tutor", text: "ذهب أحمد إلى السوق." }, { by: "learner", text: "اشترى قلما." }],
     line: "ثم عاد إلى البيت.", start: "قرأ" };
-  mountStoryEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Go on.", mode: "recall", modelSolution: "x", payload }, onChange() {} } as never);
+  mountStoryEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Go on.", payload: { ...payload, modelSolution: "x" } }, onChange() {} } as never);
   assert.equal(container.querySelector(".lh-story__text")!.getAttribute("dir"), "rtl");
   assert.deepEqual([...container.querySelectorAll(".lh-story__said")].map(node => node.getAttribute("dir")), ["rtl", "rtl", "rtl"]);
   assert.equal(container.querySelector(".lh-story__chip")!.getAttribute("dir"), "auto");
@@ -78,7 +78,7 @@ it("the story card: the story runs in its own direction, and so does every line 
   assert.deepEqual(unmarked(container.querySelector(".lh-story__task")), [null, null]);
   assert.deepEqual(unmarked(container.querySelector(".lh-story__who")), [null, null]);
   const done = newDocument().createElement("div");
-  mountStorySubmitted(done, { ...base, input: { statement: "?", mode: "recall", modelSolution: "x", payload }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: {} as never });
+  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: {} as never });
   assert.equal(done.querySelector(".lh-listening-recall-answer")!.getAttribute("dir"), "auto");
 });
 
@@ -87,7 +87,7 @@ it("the story card learns the chat's language from the backend: the lines and an
     const container = newDocument().createElement("div");
     const calls: [string, unknown][] = [];
     const call = async (op: string, input?: unknown) => { calls.push([op, input]); return op === "chat-language" ? { language } : op === "story-lines" ? { lines: [] } : {}; };
-    mountStoryEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Go on.", mode: "recall", modelSolution: "x", payload }, onChange() {} } as never, { call });
+    mountStoryEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Go on.", payload: { ...payload, modelSolution: "x" } }, onChange() {} } as never, { call });
     return { container, calls };
   };
   const arabic = { target: [{ form: "كتاب", meaning: "book" }], form: "own_sentence", cue: "كتاب", story: [{ by: "tutor", text: "ذهب أحمد إلى السوق." }, { by: "learner", text: "Tom اشترى قلما." }],
@@ -108,7 +108,7 @@ it("the story card learns the chat's language from the backend: the lines and an
   assert.deepEqual([...german.container.querySelectorAll(".lh-story__said")].map(node => [node.getAttribute("lang"), node.getAttribute("dir")]), [["de", "auto"], ["de", "auto"]], "a left-to-right story: unchanged directions");
   const done = newDocument().createElement("div");
   const reply = { answers: [{ submission: { status: "answered", text: "عندي كتاب.", startShown: false }, state: "checked", dismissed: false, words: [{ form: "كتاب", pronunciation: "kitāb", meaning: "book", result: "right", owes: false }] }] };
-  mountStorySubmitted(done, { ...base, input: { statement: "?", mode: "recall", modelSolution: "x", payload: arabic }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never,
+  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...arabic, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never,
     { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
   await flush();
   await flush();
@@ -127,7 +127,7 @@ it("the dictogloss card: the passage, the rebuild and the word rows carry the pa
     call: async () => ({ answers: [{ submission: { status: "answered", rebuild: passage, listens: 2 }, state: "checked", words: [{ form: "كتاب", result: "right", owes: false }], passageSpans: [[{ start: 5, end: 9 }]], rebuildSpans: [[{ start: 5, end: 9 }]] }] }),
     onNotification: () => () => {}, onAppEvent: () => () => {}, onResync: () => () => {},
   };
-  mountDictoglossSubmitted(container, { ...base, input: { statement: "?", mode: "recall", modelSolution: passage, payload: { target: [{ form: "كتاب" }], passage: { text: passage, language: "ar" } } },
+  mountDictoglossSubmitted(container, { ...base, input: { statement: "?", payload: { target: [{ form: "كتاب" }], passage: { text: passage, language: "ar" }, modelSolution: passage } },
     submission: { status: "answered", rebuild: passage, listens: 2 } } as never, deps);
   await flush();
   const texts = [...container.querySelectorAll(".lh-dictogloss__text")];
@@ -201,7 +201,7 @@ async function hingeEditor(payload: HingePayload, answered: string[] = []) {
   const container = document.createElement("div");
   document.body.append(container);
   const call = async (op: string) => (op === "practice-progress" ? { answered, spans: [{ sentence: 1, tokens: [payload.language === "ar" ? 1 : 3] }] } : op === "word-meanings" ? { words: {} } : {});
-  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", mode: "recall", modelSolution: "x", payload }, onChange() {} } as never, { ui: {} as never, call });
+  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", payload: { ...payload, modelSolution: "x" } }, onChange() {} } as never, { ui: {} as never, call });
   await flush();
   const words = () => [...container.querySelectorAll<HTMLButtonElement>("button.lh-hinge__word")];
   const key = (node: HTMLElement, name: string) => node.dispatchEvent(Object.assign(new document.defaultView!.Event("keydown", { bubbles: true, cancelable: true }), { key: name }));
@@ -291,7 +291,7 @@ it("the drill card: the option labels, the answer box and the submitted answer t
   const deps = { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) }, load: noAudio, loadDialogue: noAudio, store: createPlaybackStore() } as never;
   const mount = (payload: DrillPayload) => {
     const container = document.createElement("div");
-    mountDrillEditor(container, { ...base, problemId: `p-${payload.form}`, active: true, submission: { status: "empty" }, input: { statement: "?", mode: "recall", modelSolution: "كتاب", payload }, onChange() {} } as never, deps);
+    mountDrillEditor(container, { ...base, problemId: `p-${payload.form}`, active: true, submission: { status: "empty" }, input: { statement: "?", payload: { ...payload, modelSolution: "كتاب" } }, onChange() {} } as never, deps);
     return container;
   };
   const picked = mount({ form: "read_pick", target: [{ id: 1 }], options: [{ label: "كتاب" }, { label: "قلم" }], correctAnswer: "كتاب" } as DrillPayload);
@@ -299,7 +299,7 @@ it("the drill card: the option labels, the answer box and the submitted answer t
   const typed = mount({ form: "write_cued", target: [{ id: 1 }] } as DrillPayload);
   assert.deepEqual(unmarked(typed.querySelector("textarea")), [null, "auto"]);
   const submitted = document.createElement("div");
-  mountDrillSubmitted(submitted, { ...base, problemId: "p9", input: { statement: "?", mode: "recall", modelSolution: "كتاب", payload: { form: "write_cued", target: [{ id: 1 }] } }, submission: { status: "answered", text: "كتاب" } } as never, deps);
+  mountDrillSubmitted(submitted, { ...base, problemId: "p9", input: { statement: "?", payload: { form: "write_cued", target: [{ id: 1 }], modelSolution: "كتاب" } }, submission: { status: "answered", text: "كتاب" } } as never, deps);
   assert.deepEqual(unmarked(submitted.querySelector(".lh-listening-recall-answer")), [null, "auto"]);
 });
 
@@ -393,7 +393,7 @@ it("the hinge card's option labels carry the text's language when they are writt
   document.body.append(container);
   const payload = { ...HINGE, questions: [{ sentence: 1, question: "What is new?", options: [{ label: "كتاب" }, { label: "A pen" }], correctAnswer: "كتاب" }] };
   const call = async (op: string) => (op === "practice-progress" ? { answered: [], spans: [{ sentence: 1, tokens: [1] }] } : op === "word-meanings" ? { words: {} } : {});
-  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", mode: "recall", modelSolution: "x", payload }, onChange() {} } as never, { ui: {} as never, call });
+  mountHingeEditor(container, { ...base, active: true, submission: { status: "empty" }, input: { statement: "Read.", payload: { ...payload, modelSolution: "x" } }, onChange() {} } as never, { ui: {} as never, call });
   await flush();
   assert.deepEqual([...container.querySelectorAll(".lh-listening-option span")].map(node => [node.textContent, ...unmarked(node)]).sort(), [["A pen", null, "auto"], ["كتاب", "ar", "auto"]]);
 });

@@ -22,12 +22,15 @@ import { drillAudioInstructions } from "../src/speech/backend.ts";
 import { LEARNER_LINE_AT_DESCRIPTION, LINES_DESCRIPTION, MARKED_CUE, MOMENT_KIND, NO_LAST_ANSWER, NO_TYPED_TEXT, ONE_NATURAL_LINE, SCENE_LESSON_ONLY, SECOND_SCENE, SETTING_DESCRIPTION, SPEAKERS_DESCRIPTION, UNKNOWN_WORD_CASE, UNKNOWN_WORD_DESCRIPTION, awkwardRefusal, cueAnswerRefusal, fewLinesRefusal, lateBubbleRefusal, misquoteRefusal, naturalRefusal, noLearnerVoiceRefusal, sceneDefinition, sceneInstructions, sceneQuestionSchema, unusedWordRefusal } from "../src/repository/questions/correction-scene.ts";
 import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_TOOL, choiceDefinition } from "../src/repository/questions/lesson-choice.ts";
 import { checkAndPredict } from "../src/repository/questions/variants.ts";
+import { concludeDefinition } from "../src/repository/questions/conclude.ts";
+import { MODEL_SOLUTION_DESCRIPTION } from "../src/repository/questions-backend.ts";
 const MODEL = { id: "m", label: "Voice model", maxTextLength: 1000, languages: ["es", "zh"] };
 const VOICES = [{ voiceId: "v1", name: "One" }, { voiceId: "v2", name: "Two" }];
 /** Every model-facing code string, filled with a fixed model and voices where the code fills in values.
  * Replacing a text means replacing it in the code and its hash here. */
 const CODE_STRINGS: Record<string, string> = {
   TOOL_NOTE, LOOKUP_DESCRIPTION, DUE_DESCRIPTION, PRACTICE_NOTE, PROBER_NOTE, TARGET_DESCRIPTION,
+  conclude_question: concludeDefinition.tool.description, MODEL_SOLUTION_DESCRIPTION,
   drill: drillDefinition.tool.description, HEAR_DRILL_UNAVAILABLE, DRILL_DIALOGUE_UNAVAILABLE,
   drillAudioInstructions: drillAudioInstructions(MODEL, VOICES),
   listening_probe: listeningDefinition.probe.description, listening_question: listeningDefinition.teach.description,
@@ -134,10 +137,11 @@ const HASHES: Record<string, string> = {
   TOOL_NOTE: "d39699335847cba8d66b32e3c4ac6897e81db38472b7032e626b3f79a20a473b",
   LOOKUP_DESCRIPTION: "3e3740f9f7b300e6e4d42a84e50b1755ddedec2d67eeef62060548f48b6fd557",
   DUE_DESCRIPTION: "65c93d45ba1b85ac1dce0053767cfcb3ef9b43e7202639c90d0cee5f757c0ef4",
-  PRACTICE_NOTE: "1434ae1db053d6d28ad40e386dc5118a6778ecdae163c4e00b1d2b33fec60877",
+  conclude_question: "e02dbf586d72b9a3c95d7c1bd2ffefb57cbcec5a78469ceeadcb2ba049d2f713", MODEL_SOLUTION_DESCRIPTION: "4935b129910fc5c5663f3c8b6df1cbe9ef24009022092ef0a5f00e405603eb51",
+  PRACTICE_NOTE: "903c4156c6de5c3b4c15fb54c49d7de393c7c27b6e56fa69e6c7540f942b9b23",
   PROBER_NOTE: "2708141b2dbcad8b8c83821323cc98435784049d4e98ffa064c83be82b465cb5",
   TARGET_DESCRIPTION: "8ff1eecdba099a27593e92e9fd839c8b3bef18ad9fa73488402bdd32e85a2893",
-  drill: "6576594896cbfe2da4b35c199b0910fe83750407ebeb40b050026abb90c88422",
+  drill: "70045bad57611610a6d3b41b75076fd5935d0ae7f66a393599e511daf692c1b4",
   HEAR_DRILL_UNAVAILABLE: "12a3c185bd845f8eb0bad5f604b3e9610d4db17834c0b8ba90a9f5c9858b3ac4",
   DRILL_DIALOGUE_UNAVAILABLE: "3dcdc3b0028f1b03a021f7f6040b8cf63e2fc1fe51bedc48c9fe38b4d5485284",
   drillAudioInstructions: "c287aa021a1be50ade3e27c1dd1a48754a45728af948cbfeafd731f97a47f911",
@@ -183,8 +187,8 @@ const HASHES: Record<string, string> = {
   needsMeaningRefusal: "77c4bd58dd464003e2bb66b107d45d97c34178dd6ac17047f7fd1e634f6396c7",
   meaningOnlyWithFormRefusal: "4c79473673b0cebcb3a6b64e4a0da369e5a951d40969929a49aba68b79648797",
   dialogueTooLong: "a42399dc2c305316f97a92179f9b552d4da6452ec1ecc989c6908fe26dfa2152",
-  story_relay: "b4392936ebb82c17f4dd7dd66a948adf369bc76722959cd92e488ed5a74f55b0",
-  STORY_TARGET_DESCRIPTION: "827e8ce5c524cdbdc91dfecede1abcc523a022bd4083d727ccad06cd5226146a",
+  story_relay: "de4f31b49ad6e52fb0850a8b1373883eac50b1585655351d1c0fc2b353b7039f",
+  STORY_TARGET_DESCRIPTION: "ba38653395180f120cd68ac162c6a4ecd9fd99bdab2e0f41ba529a4620913b1d",
   STORY_FORM_DESCRIPTION: "f6958ed5c510964102f79bfda7a45c1df53b9d0690ef5f08683fa503e2ba7fe8",
   STORY_CUE_DESCRIPTION: "b72a7270fdcbaa61bd812ff5242caf88b5029c9a0bc21182fd34cca034b4e810",
   STORY_STORY_DESCRIPTION: "5a1cc40547ad3762eb69aaa7af0c06aef2c9a0d76c59ce79465f0d4c23572349",
@@ -206,7 +210,7 @@ const HASHES: Record<string, string> = {
   STORY_BROKEN: "27e370131af39eec77c0c91999c2a854e47adfc233fa562b52267b378b6d36ad",
   storyByRefusal: "c6e9f5c826108e2340a6d3ac027a3176b4b931aa4b66e3ff48ccf4e05f0c5cfc",
   STORY_WRITE_SENTENCE: "34e5ac6b9953f1da6c4e41187fb500e9c8bc94e8c19779d770cf746ce77f21d8",
-  hinge_reading: "d1403a87d9acbb27fbc86a0823b05fd63cb97b19d6fab3953d13444ad790f037",
+  hinge_reading: "4b0f4e606e6bd0f41d73362af7af144161ea1589876490fdf5e0f46ee2a2e2ad",
   HINGE_TARGET_DESCRIPTION: "6f980d7cfebef71fd4588902287c6ec510c8dffb3fc119bd229d3420e328134f",
   HINGE_LANGUAGE_DESCRIPTION: "fa26b92f355496dd3223260bc472eaf4f3c7d64b128f9261959d1cbc6db8d56a",
   HINGE_TEXT_DESCRIPTION: "7af7b7399df0929993a52fde85ab0425f41073dd114e4f9f4e84d201d4343e6b",
@@ -240,7 +244,7 @@ const HASHES: Record<string, string> = {
   HINGE_NOT_QUESTION: "92d257f24b8b6f2b99ac48722f0cd60e6b188c9848c388e31a54bfbf1ed8c0d4",
   HINGE_NOT_OPTION: "d7bce2b0229be32726d532210dfa7e60f22f1740dec89aacce884c26bea3a3ed",
   HINGE_TAP_QUOTE: "e3e638c54979eb53521536299edeb28edb49e99c5ff03e917c475fa60ab33841",
-  dictogloss: "3f6e6e739e651193b32f5e32db8f853ebfac9a5fc097d0252159ba268114c10d",
+  dictogloss: "2a2f29ba920f2970cc24d9337a3050e1dfc18cf91c72e043511ad45136a7907f",
   DICTOGLOSS_TARGET_DESCRIPTION: "c30757f0287753152d7a20cecd8f4e4c54fac06a9fa7689739535da6eb1d09ed",
   DICTOGLOSS_PASSAGE_DESCRIPTION: "1894972a4dbedb58d9ca502e3a10ddbcdc2c0c028e1a2c70c712b8e74bbbf699",
   DICTOGLOSS_PASSAGE_TEXT_DESCRIPTION: "e5b5263667f259639086a1da69e74dca174c4db7a4ca1600d4fc3a67d0f5b3aa",
@@ -253,7 +257,7 @@ const HASHES: Record<string, string> = {
   passageTooLong: "df63873a63c3067d75480b4d03cf580a268dc6565415249d1b08c73f332df9c7",
   notInPassageRefusal: "16f77ce2b26f6ed1dae50b9517aa3934d03f62b16b795f71dd48b14524007c4a",
   statementHoldsRefusal: "faf92f97d2453461dab08ec526732b272042c004c957929c250396919328dbff",
-  DICTOGLOSS_SOLUTION: "e9be4f7057473346b0de642b017c0b0572b42e22a876a1f28a37d6c87cdf1044",
+  DICTOGLOSS_SOLUTION: "d3cf1725104312bae3bfab27b82d21472ddd19d81f9d3f879494ec41d6c9e6ba",
   DICTOGLOSS_AFTER_SECOND: "eec189e34cced63948bb1858537db129df231e36d04fc8d7395b69dacffe3f9c",
   DICTOGLOSS_TEXT_SHOWN: "33b009175192ac22c160a77fdd0232f3841d08a86bff3365490b0ca1e449d552",
   DICTOGLOSS_WRITE: "cc3481aa92cda6fe2034acc1f756a0637821072f8ad4082bac0f941dd7474bca",
@@ -267,7 +271,7 @@ const HASHES: Record<string, string> = {
   emptyPronunciationRefusal: "d2d83abc6e5a66b88bf7a15381bd6da58c4257aee5917c41622880fe9f60f8a3",
   APPEARS_AS_DESCRIPTION: "53b15d41a9436e5264f6f2c11a9dc7a267479fdf0d4b323cc8af807f0c0cd613",
   APPEARS_AS_ASK: "4ec1e2da393d09c7332433b7f0502755bbc83caa2bf488d91ca5f7224f6220af",
-  STORY_APPEARS_AS_DESCRIPTION: "7a44db3222b4d16bf8b9bf0a7bad224f55a75ba1af33efc6cb99e42d0fe9303d",
+  STORY_APPEARS_AS_DESCRIPTION: "71d29760752089cce407159aae1933600d46f24b1a974d03bdf43394874474a5",
   emptyAppearsAsRefusal: "1b65688dd6f2b5e83aecaa702bac4d4be3544e408265bb185ce51ae56de341a9",
   notInPassageAsRefusal: "8704622928c378491a48e46213fa713cdab9c4876981d62b932b91dff2b27c69",
   hingeAsNotInSentenceRefusal: "0d50f8d69aa1aa8ca26bbdbbd378ef2ccb248e5bd62a10107aa776b81f8c3d4c",

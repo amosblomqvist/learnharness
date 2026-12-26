@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { lastAnswer, renderAll, type LhMessage } from "../../../src/repository/extraction/transcript.ts";
+import { posed as stamped } from "../practice-messages.ts";
 
 const t = 1_763_200_000_000;
 const user = (id: string, content: unknown) => ({ id, role: "user", content, timestamp: t });
 const tutor = (id: string, content: unknown[], extra: object = {}) => ({ id, role: "assistant", content, stopReason: "toolUse", timestamp: t, ...extra });
 const call = (id: string, name: string, args?: unknown) => ({ type: "toolCall", id, name, ...(args === undefined ? {} : { arguments: args }) });
 const result = (id: string, callId: string, toolName: string, details: unknown, isError = false) => ({ id, role: "toolResult", toolCallId: callId, toolName, content: [], details, isError, timestamp: t });
+const posedResult = (id: string, callId: string, toolName: string, snapshot: object) => ({ ...result(id, callId, toolName, null), ...stamped(snapshot) });
 const posed = (callId: string, typeId: string, payload: unknown) => ({ lhQuestions: { 0: { questionId: `q-${callId}`, typeId, label: "Q", input: { question: "?", payload } } } });
 const answer = (callId: string, typeId: string, given: unknown, extra: object = {}) => ({ kind: "plugin-question", questionId: `q-${callId}`, typeId, answer: given, ...extra });
 const render = (messages: object[]) => renderAll(messages as unknown as LhMessage[]);
@@ -28,11 +30,10 @@ it("a send_to_user from an aborted turn, or with no message, is never shown", ()
   ]), [[], []]);
 });
 
-it("a host question, a problem or a conclude saved without arguments renders as an empty object", () => {
-  const [rendered] = render([tutor("a1", [call("q1", "problem"), call("q2", "quiz"), call("k1", "conclude")]), result("r1", "k1", "conclude", null)]);
-  assert.deepEqual(rendered!.lines, ["PROBLEM [q1] {}", "QUESTION [q2] (quiz) {}", "VERDICT [k1] {}"]);
-  assert.equal(rendered!.verdict, true);
-  assert.equal(rendered!.teacher, true);
+it("a host question or a problem saved without arguments renders as an empty object", () => {
+  const [rendered] = render([tutor("a1", [call("q1", "problem"), call("q2", "quiz")])]);
+  assert.deepEqual(rendered!.lines, ["PROBLEM [q1] {}", "QUESTION [q2] (quiz) {}"]);
+  assert.equal(rendered!.teacher, false);
 });
 
 it("a host answer's thinking falls back to its note only when thinking is missing, and odd fields are left out", () => {
@@ -108,7 +109,7 @@ it("a hinge answer decided by the code goes on its judged entry; an entry with n
   const envelope = (submission: object, processing: object) => ({ kind: "plugin-problem-submission", problemId: "hp1", typeId: "hinge_reading", submission, thinking: "", processing: { result: processing } });
   const rendered = render([
     tutor("a1", [call("ht1", "hinge_reading", {})]),
-    result("r1", "ht1", "hinge_reading", { pluginProblem: { problemId: "hp1", typeId: "hinge_reading", input: { statement: "S", mode: "recall", payload, modelSolution: "M" } } }),
+    posedResult("r1", "ht1", "hinge_reading", { problemId: "hp1", typeId: "hinge_reading", input: { statement: "S", payload: { ...payload, modelSolution: "M" } } }),
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: "c", display: true, timestamp: t, details: envelope({ status: "answered", question: 1, dontKnow: true }, { question: 1, dontKnow: true, lookedUp: false }) },
     { id: "s2", role: "custom", customType: "plugin-problem-submission", content: "c", display: true, timestamp: t, details: envelope({ status: "answered", question: 2, choice: "B" }, { question: 2, correct: true, lookedUp: true }) },
   ]);

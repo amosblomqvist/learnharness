@@ -6,6 +6,7 @@ import { dueItems, ladderPlace, nextHeard } from "../../../src/repository/tools.
 import { EXTRACT_INSTRUCTIONS } from "../../../src/repository/extraction/workers/extract.ts";
 import { fakeConclude, fakePose, fakeSubmit, withFakeType } from "../questions/fake-practice-type.ts";
 import { PRACTICE, harness, user, teacher, freeRecall, bounds } from "./pipeline-harness.ts";
+import { posed, concluded, dismissed } from "../practice-messages.ts";
 
 it("takes modality and task of a drill's items from the drill's form, not from the extractor", async t => {
   const h = harness([], (def, given) => {
@@ -23,17 +24,16 @@ it("takes modality and task of a drill's items from the drill's form, not from t
   const { itemIds: [rice] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
-  const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "我要一碗米饭", payload: { form: "hear_type", target: [{ id: rice }, { form: "碗" }], audio: { text: "我要一碗米饭", language: "zh" } } };
+  const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: rice }, { form: "碗" }], audio: { text: "我要一碗米饭", language: "zh" }, modelSolution: "我要一碗米饭" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
     submission: { status: "answered", text: "我要一碗米饭", playbackRates: [1] }, thinking: "", processing: { result: { form: "hear_type", modality: "heard", task: "cued_recall" } }, submittedAt: "2026-11-18T00:00:00Z" };
   h.record.kind = PRACTICE as never;
   h.record.messages = [
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
-    { id: "a2", role: "assistant", content: [{ type: "toolCall", id: "k1", name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: 2 },
-    { id: "r2", role: "toolResult", toolCallId: "k1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 2 },
+    ...concluded("pp1", { outcome: "solved", verdict: "Right.", rung: null, missClass: null }, { call: "a2", result: "r2", toolCall: "k1" }, 2),
     teacher("a3", "对。"),
   ] as unknown as ChatRecord["messages"];
   await h.deliver();
@@ -61,16 +61,15 @@ it("takes a hear_type drill's modality from the extractor: written in the langua
     { ...freeRecall("x1", "我要一碗面"), modality: "read", task: "options", claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, text: string) => {
-    const input = { statement: "Listen and type what you hear, or what it means.", mode: "recall", modelSolution: "我要一碗面", payload: { form: "hear_type", target: [{ id: mian }], audio: { text: "我要一碗面", language: "zh" } } };
+    const input = { statement: "Listen and type what you hear, or what it means.", payload: { form: "hear_type", target: [{ id: mian }], audio: { text: "我要一碗面", language: "zh" }, modelSolution: "我要一碗面" } };
     const envelope = { kind: "plugin-problem-submission", problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1,
       submission: { status: "answered", text, playbackRates: [1] }, thinking: "", processing: { result: { form: "hear_type", modality: "heard", task: "cued_recall" } }, submittedAt: "2026-11-18T00:00:00Z" };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: n },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: n,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       { id: `s${n}`, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 + n },
-      { id: `k${n}`, role: "assistant", content: [{ type: "toolCall", id: `kc${n}`, name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: n },
-      { id: `kr${n}`, role: "toolResult", toolCallId: `kc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: n },
+      ...concluded(`pp${n}`, { outcome: "solved", verdict: "Right.", rung: null, missClass: null }, { call: `k${n}`, result: `kr${n}`, toolCall: `kc${n}` }, n),
       teacher(`t${n}`, "对。"),
     ];
   };
@@ -99,16 +98,15 @@ it("saves an answer given after slow playback as hinted where the extractor says
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, rates: number[]) => {
-    const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "米饭", payload: { form: "hear_type", target: [{ id: rice }], audio: { text: "米饭", language: "zh" } } };
+    const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: rice }], audio: { text: "米饭", language: "zh" }, modelSolution: "米饭" } };
     const envelope = { kind: "plugin-problem-submission", problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1,
       submission: { status: "answered", text: "米饭", playbackRates: rates }, thinking: "", processing: { result: { form: "hear_type", modality: "heard", task: "cued_recall", playbackRates: rates, slowPlaybackUsed: rates.includes(0.75) } }, submittedAt: "2026-11-18T00:00:00Z" };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: n },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: n,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       { id: `s${n}`, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 + n },
-      { id: `k${n}`, role: "assistant", content: [{ type: "toolCall", id: `kc${n}`, name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: n },
-      { id: `kr${n}`, role: "toolResult", toolCallId: `kc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: n },
+      ...concluded(`pp${n}`, { outcome: "solved", verdict: "Right.", rung: null, missClass: null }, { call: `k${n}`, result: `kr${n}`, toolCall: `kc${n}` }, n),
       teacher(`t${n}`, "对。"),
     ];
   };
@@ -130,17 +128,16 @@ it("records nothing from a drill whose audio was unavailable, even when the lear
   const { itemIds: [rice] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "米饭", form_key: "米饭", meaning: "rice" }], [
     { ...freeRecall("x1", "米饭"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
-  const input = { statement: "Listen and type what you hear.", mode: "recall", modelSolution: "我要一碗米饭", payload: { form: "hear_type", target: [{ id: rice }], audio: { text: "我要一碗米饭", language: "zh" } } };
+  const input = { statement: "Listen and type what you hear.", payload: { form: "hear_type", target: [{ id: rice }], audio: { text: "我要一碗米饭", language: "zh" }, modelSolution: "我要一碗米饭" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
     submission: { status: "audio_unavailable" }, thinking: "I think it said 米饭", processing: { result: { outcome: "audio_unavailable" } }, submittedAt: "2026-11-18T00:00:00Z" };
   h.record.kind = PRACTICE as never;
   h.record.messages = [
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
-    { id: "a2", role: "assistant", content: [{ type: "toolCall", id: "k1", name: "conclude", arguments: { outcome: "dismissed", verdict: "Audio failed.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: 2 },
-    { id: "r2", role: "toolResult", toolCallId: "k1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 2 },
+    dismissed("r2", "pp1", 2),
     teacher("a3", "Audio failed; let's move on."),
   ] as unknown as ChatRecord["messages"];
   await h.deliver();
@@ -203,13 +200,13 @@ it("saves a drill's \"I don't know\" on one word as that word's dont_know claim 
     ["当地", "碗", "杯", "米饭"].map((form, i) => ({ ...freeRecall(`x${i}`, form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: `i${i}` }) as never));
   const [dangdi, ...three] = itemIds;
   const drill = (n: number, target: object[], ts: number) => {
-    const input = { statement: "Write the word for: local", mode: "recall", modelSolution: "当地", payload: { form: "write_cued", target } };
+    const input = { statement: "Write the word for: local", payload: { form: "write_cued", target, modelSolution: "当地" } };
     const envelope = { kind: "plugin-problem-submission", problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1,
       submission: { status: "answered", dontKnow: true }, thinking: "", processing: { result: { form: "write_cued", modality: "wrote", task: "cued_recall", dontKnow: true } }, submittedAt: "2026-11-18T00:00:00Z" };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: ts },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: ts,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       { id: `s${n}`, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: ts },
       teacher(`t${n}`, "当地 means local."),
     ];
@@ -256,7 +253,7 @@ it("saves a Listening or drill answer with the form and question type the code s
       details: { kind: "plugin-question", questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", contractVersion: 1, answer } },
     teacher(`t${id.slice(1)}`, "Bien."),
   ];
-  const input = { statement: "Pick the meaning.", mode: "choice", modelSolution: "coffee", payload: { form: "read_pick", target: [{ id: cafe }], options: [{ label: "coffee" }, { label: "tea" }], correctAnswer: "coffee" } };
+  const input = { statement: "Pick the meaning.", payload: { form: "read_pick", target: [{ id: cafe }], options: [{ label: "coffee" }, { label: "tea" }], correctAnswer: "coffee", modelSolution: "coffee" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
     submission: { status: "answered", choice: "coffee" }, thinking: "", processing: { result: { form: "read_pick", modality: "read", task: "options", correct: true } }, submittedAt: "2026-11-18T00:00:00Z" };
   h.record.messages = [
@@ -266,7 +263,7 @@ it("saves a Listening or drill answer with the form and question type the code s
     ...listen("c3", { target: [{ id: te }], audio, format: "recall", correctAnswer: "Tea." }, { status: "answered", dontKnow: true, playbackRates: [1] }, 1_763_200_000_200),
     { id: "a4", role: "assistant", content: [{ type: "toolCall", id: "d1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1_763_200_000_300 },
     { id: "r4", role: "toolResult", toolCallId: "d1", toolName: "drill", content: [], isError: false, timestamp: 1_763_200_000_300,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_400 },
     teacher("t4", "Bien."),
   ] as unknown as ChatRecord["messages"];
@@ -300,17 +297,16 @@ it("saves a word that a code-labelled answer did not declare as unprompted use w
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
   });
   t.after(h.dispose);
-  const input = { statement: "Type the word for bowl.", mode: "recall", modelSolution: "碗", payload: { form: "write_cued", target: [{ form: "碗" }] } };
+  const input = { statement: "Type the word for bowl.", payload: { form: "write_cued", target: [{ form: "碗" }], modelSolution: "碗" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
     submission: { status: "answered", text: "一碗，菜单，汤?" }, thinking: "", processing: { result: { form: "write_cued", modality: "wrote", task: "cued_recall" } }, submittedAt: "2026-11-18T00:00:00Z" };
   h.record.kind = PRACTICE as never;
   h.record.messages = [
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
-    { id: "a2", role: "assistant", content: [{ type: "toolCall", id: "k1", name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: 2 },
-    { id: "r2", role: "toolResult", toolCallId: "k1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 2 },
+    ...concluded("pp1", { outcome: "solved", verdict: "Right.", rung: null, missClass: null }, { call: "a2", result: "r2", toolCall: "k1" }, 2),
     teacher("a3", "对。"),
     user("u1", "我要汤", 1_763_200_000_100),
     teacher("a4", "好。"),
@@ -396,18 +392,17 @@ it("a chat message before the drill's first submission is never an unaided pass 
   const { itemIds: [cup] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "taza", form_key: "taza", meaning: "cup" }], [
     { ...freeRecall("x1", "taza"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
-  const input = { statement: "Write: cup", mode: "recall", modelSolution: "taza", payload: { form: "write_free", target: [{ id: cup }, { form: "vaso" }] } };
+  const input = { statement: "Write: cup", payload: { form: "write_free", target: [{ id: cup }, { form: "vaso" }], modelSolution: "taza" } };
   const envelope = { kind: "plugin-problem-submission", problemId: "pp1", pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission: { status: "answered", text: "taza" }, thinking: "", submittedAt: "2026-11-18T00:00:00Z" };
   h.record.kind = PRACTICE as never;
   h.record.messages = [
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-      details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+      ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     user("u0", "vaso?"), teacher("h0", "Ask me anything."),
     user("u1", "taza, like in café?"), teacher("h1", "Answer in the box."),
     { id: "s1", role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 },
-    { id: "k1", role: "assistant", content: [{ type: "toolCall", id: "kc1", name: "conclude", arguments: { outcome: "solved", verdict: "taza", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: 2 },
-    { id: "kr1", role: "toolResult", toolCallId: "kc1", toolName: "conclude", content: [], details: null, isError: false, timestamp: 2 },
+    ...concluded("pp1", { outcome: "solved", verdict: "taza", rung: null, missClass: null }, { call: "k1", result: "kr1", toolCall: "kc1" }, 2),
     teacher("t1", "Taza."),
   ] as unknown as ChatRecord["messages"];
   await h.deliver();
@@ -439,7 +434,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
     const { itemIds: [cafe] } = h.store.saveBatch("old", "x1", [{ ref: "a", language: "es", kind: "word", form: "café", form_key: "café", meaning: "coffee" }], [
       { ...freeRecall("x1", "caffe"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
     ]);
-    const input = { statement: "Write: coffee", mode: "recall", modelSolution: "café", payload: { form: "write_free", target: [{ form: declared }] } };
+    const input = { statement: "Write: coffee", payload: { form: "write_free", target: [{ form: declared }], modelSolution: "café" } };
     h.record.kind = PRACTICE as never;
     h.record.messages = [
       // due_items handed café out, so it is on the extractor's candidate list.
@@ -447,7 +442,7 @@ for (const path of ["the resolver's look-alike match", "the extractor's candidat
       { id: "r0", role: "toolResult", toolCallId: "d0", toolName: "due_items", content: [], isError: false, timestamp: 1, details: { items: [{ id: cafe }] } },
       { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
       { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "drill", content: [], isError: false, timestamp: 1,
-        details: { pluginProblem: { protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: "pp1", pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       user("u1", `${typed}?`), teacher("h1", "Answer in the box."),
     ] as unknown as ChatRecord["messages"];
     await h.deliver();
@@ -473,11 +468,11 @@ it("inside an open drill only the first answer counts: the code saves every late
     { ...freeRecall("x1", "taza"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const pose = (n: number) => {
-    const input = { statement: "Write: cup", mode: "recall", modelSolution: "taza", payload: { form: "write_free", target: [{ id: cup }] } };
+    const input = { statement: "Write: cup", payload: { form: "write_free", target: [{ id: cup }], modelSolution: "taza" } };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: n },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: n,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
     ];
   };
   const submit = (id: string, problem: string, text: string) => {
@@ -485,8 +480,7 @@ it("inside an open drill only the first answer counts: the code saves every late
     return { id, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 };
   };
   const conclude = (n: number) => [
-    { id: `k${n}`, role: "assistant", content: [{ type: "toolCall", id: `kc${n}`, name: "conclude", arguments: { outcome: "solvedWithHints", verdict: "taza", rung: "R1", missClass: null } }], stopReason: "toolUse", timestamp: n },
-    { id: `kr${n}`, role: "toolResult", toolCallId: `kc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: n },
+    ...concluded(`pp${n}`, { outcome: "solvedWithHints", verdict: "taza", rung: "R1", missClass: null }, { call: `k${n}`, result: `kr${n}`, toolCall: `kc${n}` }, n),
     teacher(`t${n}`, "Taza."),
   ];
   h.record.kind = PRACTICE as never;
@@ -512,15 +506,14 @@ it("a read drill answer decides the word's retest: an extracted right answer is 
     { ...freeRecall("x1", "café"), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never,
   ]);
   const drill = (n: number, submission: object) => {
-    const input = { statement: "Type the word for coffee.", mode: "recall", modelSolution: "café", payload: { form: "write_cued", target: [{ id: cafe }] } };
+    const input = { statement: "Type the word for coffee.", payload: { form: "write_cued", target: [{ id: cafe }], modelSolution: "café" } };
     const envelope = { kind: "plugin-problem-submission", problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", contractVersion: 1, submission, thinking: "", submittedAt: "2026-11-18T00:00:00Z" };
     return [
       { id: `a${n}`, role: "assistant", content: [{ type: "toolCall", id: `c${n}`, name: "drill", arguments: input }], stopReason: "toolUse", timestamp: n },
       { id: `r${n}`, role: "toolResult", toolCallId: `c${n}`, toolName: "drill", content: [], isError: false, timestamp: n,
-        details: { pluginProblem: { protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input } } },
+        ...posed({ protocolVersion: 1, problemId: `pp${n}`, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
       { id: `s${n}`, role: "custom", customType: "plugin-problem-submission", content: JSON.stringify(envelope), display: true, details: envelope, timestamp: 1_763_200_000_000 + n },
-      { id: `k${n}`, role: "assistant", content: [{ type: "toolCall", id: `kc${n}`, name: "conclude", arguments: { outcome: "solved", verdict: "Right.", rung: null, missClass: null } }], stopReason: "toolUse", timestamp: n },
-      { id: `kr${n}`, role: "toolResult", toolCallId: `kc${n}`, toolName: "conclude", content: [], details: null, isError: false, timestamp: n },
+      ...concluded(`pp${n}`, { outcome: "solved", verdict: "Right.", rung: null, missClass: null }, { call: `k${n}`, result: `kr${n}`, toolCall: `kc${n}` }, n),
       teacher(`t${n}`, "Bien."),
     ];
   };

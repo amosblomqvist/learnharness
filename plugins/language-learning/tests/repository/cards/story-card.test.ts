@@ -38,7 +38,7 @@ function mount(payload: StoryPayload, active = true) {
   document.body.append(container);
   const states: unknown[] = [];
   const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active, submission: { status: "empty" },
-    input: { statement: "Continue the story.", mode: "recall", modelSolution: "下午他去逛了公园。", payload }, onChange: (state: unknown) => states.push(state) } as never);
+    input: { statement: "Continue the story.", payload: { ...payload, modelSolution: "下午他去逛了公园。" } }, onChange: (state: unknown) => states.push(state) } as never);
   const buttons = [...container.querySelectorAll("button")] as HTMLButtonElement[];
   const click = (node: HTMLElement) => node.dispatchEvent(new document.defaultView!.Event("click"));
   return { document, container, states, handle, click, box: container.querySelector("textarea")!,
@@ -60,7 +60,7 @@ it("\"Give me a start\" is remembered in the backend, so a card mounted again af
       throw new Error(`unexpected ${operation}`);
     };
     const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-      input: { statement: "Continue the story.", mode: "recall", modelSolution: "下午他去逛了公园。", payload: story }, onChange: (state: unknown) => states.push(state) } as never, { call });
+      input: { statement: "Continue the story.", payload: { ...story, modelSolution: "下午他去逛了公园。" } }, onChange: (state: unknown) => states.push(state) } as never, { call });
     const start = [...container.querySelectorAll("button")].find(b => b.textContent === "Give me a start") as HTMLButtonElement;
     return { container, states, calls, handle, start, click: () => start.dispatchEvent(new document.defaultView!.Event("click")) };
   };
@@ -125,7 +125,7 @@ it("the story's marks come from the payload, then from story-lines: a struck lin
     return operation === "story-lines" ? new Promise(done => { reply = done; }) : Promise.resolve({});
   };
   const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p3", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-    input: { statement: "Continue the story.", mode: "recall", modelSolution: "x", payload: three }, onChange: () => {} } as never, { call });
+    input: { statement: "Continue the story.", payload: { ...three, modelSolution: "x" } }, onChange: () => {} } as never, { call });
   const lines = () => [...container.querySelectorAll("ol li")];
   assert.deepEqual(lines().map(li => li.getAttribute("data-by")), ["tutor", "learner", "tutor", "learner", "tutor"], "the payload's marks first");
   assert.deepEqual(calls.find(c => c.operation === "story-lines")?.input, { chatId: "c1", problemId: "p3" });
@@ -149,7 +149,7 @@ it("the story's marks come from the payload, then from story-lines: a struck lin
   plain.handle.dispose();
   const other = document.createElement("div");
   const kept = mountStoryEditor(other, { chatId: "c1", problemId: "p3", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: story }, onChange: () => {} } as never, { call: async operation => (operation === "story-lines" ? { lines: [{ by: "learner", bold: [] }] } : {}) });
+    input: { statement: "?", payload: { ...story, modelSolution: "x" } }, onChange: () => {} } as never, { call: async operation => (operation === "story-lines" ? { lines: [{ by: "learner", bold: [] }] } : {}) });
   await flush();
   assert.deepEqual([...other.querySelectorAll("ol li")].map(li => li.getAttribute("data-by")), ["tutor", "learner", "tutor"], "a reply of another length is ignored");
   kept.dispose();
@@ -157,7 +157,7 @@ it("the story's marks come from the payload, then from story-lines: a struck lin
   // After "I don't know" the tutor's sentence is the tutor's, with nothing struck, and only tutor lines remain.
   const after = document.createElement("div");
   const dk = mountStoryEditor(after, { chatId: "c1", problemId: "p2", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: { ...story, story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: "他先去吃了早饭。" }] } }, onChange: () => {} } as never,
+    input: { statement: "?", payload: { ...story, story: [{ by: "tutor", text: "周六早上，小明去了北京。" }, { by: "learner", text: "他先去吃了早饭。" }], modelSolution: "x" } }, onChange: () => {} } as never,
   { call: async operation => (operation === "story-lines" ? { lines: [{ by: "tutor", bold: [] }, { by: "tutor", bold: [] }] } : {}) });
   await flush();
   assert.deepEqual([...after.querySelectorAll("ol li")].map(li => li.getAttribute("data-by")), ["tutor", "tutor", "tutor"]);
@@ -223,7 +223,7 @@ it("the submitted card shows the sentence in quotes, with the badge \"start give
     const container = document.createElement("div"), header = document.createElement("div");
     const { ui: host, badges } = ui();
     mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
-      input: { statement: "?", mode: "recall", modelSolution: "x", payload: story }, submission } as never, { ui: host as never });
+      input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never, { ui: host as never });
     return { text: container.textContent, badges };
   };
   assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "“下午他去逛了公园。”Checking…", badges: [] }, "Checking… below the sentence");
@@ -244,7 +244,7 @@ function submittedCard(submission: object, replies: unknown[]) {
   const queue = [...replies];
   let last: unknown = { answers: [] };
   const dispose = mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: story }, submission } as never,
+    input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never,
   { ui: host as never, call: async operation => { if (operation === "practice-results") { looks++; if (queue.length) last = queue.shift(); return last; } return {}; },
     onNotification: listener => { notify = listener; return () => { notify = () => {}; }; }, onAppEvent: () => () => {}, onResync: () => () => {} });
   const result = () => container.querySelector(".lh-story-result .lh-result");
@@ -316,7 +316,7 @@ it("a look that fails changes nothing on the turn's card, so the checked result 
   const pending: { done(value: unknown): void; fail(error: unknown): void }[] = [];
   let notify!: (event: { topic: string }) => void;
   mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: story }, submission: SENTENCE } as never,
+    input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
   { ui: ui().ui as never, call: () => new Promise((done, fail) => pending.push({ done, fail })), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[0]!.done(turn("checked", "right"));
@@ -333,7 +333,7 @@ it("with two looks in flight, the older reply settling last does not undo the ne
   const pending: ((value: unknown) => void)[] = [];
   let notify!: (event: { topic: string }) => void;
   mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
-    input: { statement: "?", mode: "recall", modelSolution: "x", payload: story }, submission: SENTENCE } as never,
+    input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
   { ui: ui().ui as never, call: () => new Promise(done => pending.push(done)), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[1]!(turn("checked", "right"));

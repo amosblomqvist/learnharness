@@ -2,7 +2,8 @@
  * submission that judges words. Read-only: it reads the chat and the saved rows, and saves nothing. */
 import type { ObservationRow, Store } from "../db/store.ts";
 import { declaredIds } from "../extraction/pipeline.ts";
-import { posedProblems, problemSnapshot, toolResults, type LhMessage } from "../extraction/transcript.ts";
+import { posedProblems, type LhMessage } from "../extraction/transcript.ts";
+import { practiceClose } from "../questions/practice-records.ts";
 import { formRunSpans, formSpans, itemOf, namedForm, wordKeys, wordRunSpans, wordSpans, type TextSpan } from "../words/word-match.ts";
 import { DICTOGLOSS_TYPE_ID, passageWords } from "../questions/dictogloss.ts";
 import { formKey } from "../words/normalize.ts";
@@ -36,25 +37,14 @@ export type AnswerResult = {
 };
 export type PracticeResults = { answers: AnswerResult[] };
 
-type Block = { type?: string; id?: unknown; name?: unknown; arguments?: unknown };
 type Entry = { id?: number; form?: string; meaning?: string; pronunciation?: string; appears_as?: string };
 
-/** The outcome of each concluded practice problem, by problem id: a conclude closes the problem posed before it, as
- * sessionProgress reads it. A dismissal is a conclude with outcome "dismissed". */
+/** The outcome of each ended practice problem, by problem id: the tutor's, or "dismissed". */
 function concludedOutcomes(messages: readonly LhMessage[]): Map<string, unknown> {
-  const results = toolResults(messages);
   const outcomes = new Map<string, unknown>();
-  let open: string | null = null;
   for (const m of messages) {
-    if (m.role !== "assistant") continue;
-    for (const b of m.content as Block[]) {
-      if (b.type !== "toolCall" || typeof b.id !== "string") continue;
-      const result = results.get(b.id);
-      if (!result || result.isError) continue;
-      const snapshot = problemSnapshot(result.details);
-      if (typeof snapshot?.problemId === "string") open = snapshot.problemId;
-      else if (b.name === "conclude" && open !== null) { outcomes.set(open, (b.arguments as { outcome?: unknown } | undefined)?.outcome); open = null; }
-    }
+    const close = practiceClose(m);
+    if (close) outcomes.set(close.problemId, close.outcome);
   }
   return outcomes;
 }

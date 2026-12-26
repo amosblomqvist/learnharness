@@ -11,8 +11,8 @@ import { languageKinds } from "../src/repository/sessions/kinds.ts";
 const HASHES: Record<string, string> = {
   "base.md": "75481040ed1bb1e67b6132fcf7b2515f945e21aca9a3aa18d947ea97e7fd0255",
   "formatting.md": "c4e9d0b4030ede0301d615725d2d474a52efd776cbca86bb1a2b0ad6d032879a",
-  "practice-base.md": "1b513dee81d94ade403740d1308cfef5c2a09515fbeaa6827dc04e9d2c9a6aef",
-  "practice-session.md": "119c5ac3d8f4b515bd0bdfcb4737256a76e6ad0e6cf6f0edfa47c5e48229d552",
+  "practice-base.md": "f879733417270695856557c56d4146250c5156d4eec4545c8535c1f80354636c",
+  "practice-session.md": "d7e4b6ff9b410d4015c9086631ab6a8178980f7a47c8226b314a9513ae525b32",
   "prober.md": "5ecff68b0c44b82ec74a6eb16c33ff43cd18cc550768513e9c8c96ea9c7dddd1",
   "question-tools.md": "5df38b488d04c4b71b08b149683f9dd85bca4a4cf554c199897862a6e01257c4",
   "teacher-grammar.md": "1f98722e1175c7eedf2e29fd5749487ae8e2917b2d7f17f813840ee290ab89bf",

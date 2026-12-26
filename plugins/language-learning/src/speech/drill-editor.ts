@@ -1,7 +1,7 @@
 /** The drill's editor and submitted card. Hear drills carry the player in the editor, as plugin problems have no
  * problem mount of their own. The spoken text is never shown here: the learner sees it when the drill concludes, in
  * the host's conclusion, which shows modelSolution. A dialogue plays with two voices. */
-import type { JsonValue, PluginProblemEditorHandle, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
+import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
 import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
 import type { LoadDialogue } from "./dialogue-views.ts";
 import { element } from "./dom.ts";
@@ -71,7 +71,7 @@ function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSourc
   return mountGatedAudio(container, { load, subject, id: problemId, chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}) }, mode, signal);
 }
 
-export function mountDrillEditor(container: HTMLElement, props: PluginProblemEditorProps<DrillPayload>, deps: DrillDeps): PluginProblemEditorHandle {
+export function mountDrillEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<DrillPayload>, deps: DrillDeps): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const test = FORM_TESTS[payload.form];
@@ -168,7 +168,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginProblemEdi
 
 /** A submitted answer: the picked option, the typed text or "I don't know", and for hear drills a replay. No verdict
  * and no transcript: the practice agent concludes the drill. */
-export function mountDrillSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<DrillPayload, DrillSubmission>["mountSubmitted"]>>[1], deps: DrillDeps): () => void {
+export function mountDrillSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<DrillPayload, DrillSubmission>["mountSubmitted"]>>[1], deps: DrillDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { submission, signal } = props;
@@ -195,10 +195,11 @@ export function mountDrillSubmitted(container: HTMLElement, props: Parameters<No
   return dispose;
 }
 
-export function drillRenderer(deps: DrillDeps): PluginProblemRenderer<DrillPayload, DrillSubmission> {
+export function drillRenderer(deps: DrillDeps): PluginSelectedProblemRenderer<DrillPayload, DrillSubmission> {
   return {
     id: DRILL_TYPE_ID,
     supportedContractVersions: [1],
+    availability: "selected",
     mountSubmissionEditor: (container, props) => mountDrillEditor(container, props, deps),
     mountSubmitted: (container, props) => mountDrillSubmitted(container, props, deps),
   };

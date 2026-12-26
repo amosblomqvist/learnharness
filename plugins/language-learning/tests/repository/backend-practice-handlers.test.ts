@@ -6,6 +6,7 @@ import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit
 import { storyConclude, storyPayload, storyPose, storySubmit } from "./questions/story-fixtures.ts";
 import { hingePayload, hingePose, hingeSubmit } from "./questions/hinge-fixtures.ts";
 import { PRACTICE, flush, harness, spanishHinge } from "./backend-harness.ts";
+import { posed } from "./practice-messages.ts";
 
 const ZH_PRACTICE = "language-learning:zh-practice";
 /** A saved row on one word from one message: an answer, or a claim. */
@@ -33,7 +34,7 @@ it("tells the hinge card which questions the chat has answered, and gives the re
   h.db().saveBatch("old", "b1", [], [{ modality: "wrote", task: "free_recall", help: "none", outcome: "right", claim: null, used_form: "fui", quote: "fui", fix: null,
     chat_id: "old", message_id: "m1", occurred_at: "2026-11-01T00:00:00.000Z", item_id: ir }], [], ["m1"]);
   const payload = spanishHinge(ids);
-  const input = { statement: "?", mode: "recall", modelSolution: "x", payload };
+  const input = { statement: "?", payload: { ...payload, modelSolution: "x" } };
   const envelope = (id: string, submission: object, problemId = "p1") => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 2,
     details: { kind: "plugin-problem-submission", problemId, pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, submission, thinking: "" } });
   const progress = (given: object) => h.handlers.get("practice-progress")!(given);
@@ -41,7 +42,7 @@ it("tells the hinge card which questions the chat has answered, and gives the re
   (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(
     { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "hinge_reading", arguments: input }], stopReason: "toolUse", timestamp: 1 },
     { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "hinge_reading", content: [], isError: false, timestamp: 1,
-      details: { pluginProblem: { problemId: "p1", pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, input } } },
+      ...posed({ problemId: "p1", pluginId: "language-learning", typeId: "hinge_reading", contractVersion: 1, input }) },
     envelope("s1", { status: "answered", question: 1, choice: "A coffee", tapped: [] }),
     envelope("s3", { status: "answered", question: 3, dontKnow: true, tapped: [] }));
   // Where each question's word sits in the text, so the card lights an answered question's word.

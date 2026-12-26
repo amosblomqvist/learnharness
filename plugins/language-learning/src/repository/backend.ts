@@ -12,7 +12,8 @@ import { createTools, dueState, fixedSince, ladderPlace, ladderView, type Ladder
 import { DAY_START, startTwoTypesOnce, type AbilityState } from "./ladder/abilities.ts";
 import type { DrillForm } from "./questions/drill.ts";
 import { isDue } from "./ladder/scheduler.ts";
-import { problemSnapshot, renderAll, type LhMessage } from "./extraction/transcript.ts";
+import { renderAll, type LhMessage } from "./extraction/transcript.ts";
+import { problemSnapshot } from "./questions/practice-records.ts";
 import { PRACTICE_NOTE, PROBER_NOTE, TOOL_NOTE } from "./sessions/instructions.ts";
 import { lessonTargetProblems } from "./questions/declare.ts";
 import { CHUNK_TOKENS, RECORD_KIND, RECORD_LABEL, languageKind, languageKinds, type LanguageKind } from "./sessions/kinds.ts";
@@ -23,7 +24,7 @@ import { SUMMARY_TOOL, summaryTool } from "./questions/lesson-summary.ts";
 import { extractDefinition } from "./extraction/workers/extract.ts";
 import { resolveDefinition } from "./extraction/workers/resolve.ts";
 import { assessDefinition } from "./extraction/workers/assess.ts";
-import { choiceQuizType, correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type LanguagesFollower, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
+import { choiceQuizType, correctionSceneType, practiceMemory, registerCardHandlers, registerPracticeTypes, typedTaskType, type QuestionsContext, type SpeechChecks } from "./questions-backend.ts";
 
 export const DB_FILE = "language-repository.sqlite";
 
@@ -102,10 +103,9 @@ export function activate(ctx: PluginBackendContext, options: RepositoryBackendOp
   offs.push(ctx.workers.register(extractDefinition()), ctx.workers.register(resolveDefinition()), ctx.workers.register(assessDefinition()));
   offs.push(registerRecordKind(ctx, pipeline, options.purged));
   const memory = practiceMemory();
-  const practice = registerPracticeTypes(repo, options, memory);
-  offs.push(() => practice.dispose());
+  offs.push(registerPracticeTypes(repo, options, memory));
   offs.push(choiceQuizType(repo), typedTaskType(repo), correctionSceneType(repo, options));
-  const kinds = languageKindsSync(repo, [practice]);
+  const kinds = languageKindsSync(repo);
   kinds.sync();
   offs.push(() => kinds.dispose());
   offs.push(...registerPageHandlers(repo, pipeline));
@@ -194,9 +194,9 @@ function registerRecordKind(ctx: PluginBackendContext, pipeline: Pipeline, purge
 
 const AGENTS = ["prober", "teacher", "practice"] as const;
 
-/** Per listed language, one lesson kind and one practice kind, kept in step with the settings, together with the
- * registrations that follow the languages list. Each new list is announced to languagesChanged. */
-function languageKindsSync(repo: Repository, followers: readonly LanguagesFollower[]) {
+/** Per listed language, one lesson kind and one practice kind, kept in step with the settings. Each new list is
+ * announced to languagesChanged. */
+function languageKindsSync(repo: Repository) {
   const { store, options } = repo;
   const kinds = new Map<string, { key: string; offs: (() => void)[] }>();
   let announced: string | undefined;
@@ -214,7 +214,6 @@ function languageKindsSync(repo: Repository, followers: readonly LanguagesFollow
       const inOrder = kept.findIndex((code, i) => code !== wanted[i]);
       if (inOrder !== -1) for (const code of kept.slice(inOrder)) drop(code);
       for (const code of wanted) if (!kinds.has(code)) kinds.set(code, { key: keyOf(code), offs: registerLanguage(repo, code, regionOf(settings, code)) });
-      for (const follower of followers) follower.sync(wanted);
       const announce = JSON.stringify(wanted);
       if (announce !== announced) { announced = announce; options.languagesChanged?.([...wanted]); }
     },
@@ -486,7 +485,7 @@ function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => 
 function saveBrought({ store, changed }: Repository, language: string, turn: readonly LhMessage[] | null): void {
   const words = (turn ?? []).flatMap(m => {
     if (m.role !== "toolResult" || m.isError) return [];
-    const snapshot = problemSnapshot(m.details);
+    const snapshot = problemSnapshot(m);
     const type = practiceType(snapshot?.typeId);
     if (!type) return [];
     const payload = snapshot?.input?.payload;

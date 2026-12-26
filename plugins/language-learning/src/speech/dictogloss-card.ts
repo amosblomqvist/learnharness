@@ -5,7 +5,7 @@
  * box, which opens after the second listen, with "I don't know" beside it; and "Show text", which ends the passage. The
  * passage is never on the page before "Show text". The submitted card shows the passage beside the rebuild and, once the
  * background check has saved it, each judged word's result, with no replay. */
-import type { JsonValue, PluginProblemEditorHandle, PluginProblemEditorProps, PluginProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
+import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
@@ -104,7 +104,7 @@ export function readDictoglossDraft(submission: PluginProblemSubmissionState, cu
 
 const busy = (phase: PlayerState["phase"]) => phase === "loading" || phase === "playing" || phase === "paused";
 
-export function mountDictoglossEditor(container: HTMLElement, props: PluginProblemEditorProps<DictoglossPayload>, deps: DictoglossDeps): PluginProblemEditorHandle {
+export function mountDictoglossEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<DictoglossPayload>, deps: DictoglossDeps): PluginProblemEditorHandle {
   const document = container.ownerDocument;
   const { passage } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-dictogloss");
@@ -483,7 +483,7 @@ function resultParts(document: Document, answer: AnswerResult | null, card: { su
  * dismissed problem or a skipped batch. "I don't know" is Didn't know at once. The text shown and audio
  * unavailable stay a badge and a note. The card looks once when it mounts and again by watchResults, and
  * ignores a reply older than its latest look. */
-export function mountDictoglossSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginProblemRenderer<DictoglossPayload, DictoglossSubmission>["mountSubmitted"]>>[1], deps: DictoglossDeps): () => void {
+export function mountDictoglossSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<DictoglossPayload, DictoglossSubmission>["mountSubmitted"]>>[1], deps: DictoglossDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
   const { submission, signal } = props;
@@ -537,10 +537,11 @@ export function mountDictoglossSubmitted(container: HTMLElement, props: Paramete
   return dispose;
 }
 
-export function dictoglossRenderer(deps: DictoglossDeps): PluginProblemRenderer<DictoglossPayload, DictoglossSubmission> {
+export function dictoglossRenderer(deps: DictoglossDeps): PluginSelectedProblemRenderer<DictoglossPayload, DictoglossSubmission> {
   return {
     id: DICTOGLOSS_TYPE_ID,
     supportedContractVersions: [1],
+    availability: "selected",
     mountSubmissionEditor: (container, props) => mountDictoglossEditor(container, props, deps),
     mountSubmitted: (container, props) => mountDictoglossSubmitted(container, props, deps),
   };
