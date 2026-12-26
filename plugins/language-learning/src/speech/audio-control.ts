@@ -187,8 +187,9 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     const rate = options.speed!.current();
     if (rate !== control.chosen) choose(rate);
   });
-  // Space/Enter on these buttons must not reach the host's submit shortcut.
-  root.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") event.stopPropagation(); });
+  // Space presses these buttons, so it stays with them. Enter follows the host: it presses a button the keyboard
+  // focused, and after a click it does what the page's Enter does.
+  root.addEventListener("keydown", event => { if (event.key === " ") event.stopPropagation(); });
   const onPageHide = () => { player.stop(); };
   view?.addEventListener("pagehide", onPageHide);
   render();

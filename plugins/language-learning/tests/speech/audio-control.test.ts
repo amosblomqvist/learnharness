@@ -323,7 +323,7 @@ test("the dialogue keeps its per-line Play and Slower rows; a line plays at its 
   controller.abort();
 });
 
-test("the player's buttons keep Space and Enter from the host's submit shortcut; Play is kept focusable while it waits", async () => {
+test("the player's buttons keep Space from the host and leave Enter to it; Play is kept focusable while it waits", async () => {
   let finish!: (value: LoadedAudio) => void;
   const { env } = environment();
   const container = document.createElement("div");
@@ -335,8 +335,11 @@ test("the player's buttons keep Space and Enter from the host's submit shortcut;
   let reached = false;
   container.addEventListener("keydown", () => { reached = true; });
   const KeyboardEvent = document.defaultView!.KeyboardEvent ?? Event;
-  parts(container).slow.dispatchEvent(Object.assign(new KeyboardEvent("keydown", { bubbles: true }), { key: "Enter" }));
+  const press = (key: string) => parts(container).slow.dispatchEvent(Object.assign(new KeyboardEvent("keydown", { bubbles: true }), { key }));
+  press(" ");
   assert.equal(reached, false);
+  press("Enter");
+  assert.equal(reached, true);
   finish(clip());
   await flush();
 });

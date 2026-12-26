@@ -217,8 +217,9 @@ export function mountSceneAudio(slot: HTMLElement, bubbles: readonly SceneBubble
     const current = shown === "reply" ? replyState : state;
     status.textContent = current.phase === "error" ? `${current.message ?? AUDIO_FAILED} ${STILL_ANSWERABLE}` : current.message ?? "";
   };
-  // Space/Enter on these buttons must not reach the host's submit shortcut.
-  const keys = (event: Event) => { const { key } = event as KeyboardEvent; if (key === "Enter" || key === " ") event.stopPropagation(); };
+  // Space presses these buttons, so it stays with them. Enter follows the host: it presses a button the keyboard
+  // focused, and after a click it does what the page's Enter does.
+  const keys = (event: Event) => { if ((event as KeyboardEvent).key === " ") event.stopPropagation(); };
   row.addEventListener("keydown", keys);
   for (const bubble of bubbles) bubble.element.addEventListener("keydown", keys);
   render();

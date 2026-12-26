@@ -352,8 +352,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginProbl
     }).then(() => { if (!disposed) { apply(); publish(); } });
   }
 
-  // Enter and Space on the card's buttons are theirs, not the host's submit.
-  root.addEventListener("keydown", event => { if (event.target !== box && (event.key === "Enter" || event.key === " ")) event.stopPropagation(); });
+  // Space on the card's buttons is theirs. Enter is the host's to route, so a clicked button isn't pressed by it.
+  root.addEventListener("keydown", event => { if (event.target !== box && event.key === " ") event.stopPropagation(); });
 
   const dispose = () => {
     if (disposed) return;
