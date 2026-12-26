@@ -19,6 +19,7 @@ import { createExtractionPipeline } from "../agent/subagents/extraction.ts";
 import type { ModelRole } from "../../config.ts";
 import {
 	deliverJobResult,
+	handOffLiveSteers,
 	noteSteersDurable,
 	reconcileUserSteers,
 	registerLiveAgent,
@@ -1005,6 +1006,7 @@ export async function handleChatInput(
 		// The session's kind (stage B): plugin kinds bring their phase prompts
 		// and native tool delta; every plugin contribution sees the exact id.
 		sessionKind: agentSessionKind(sessionKind),
+		ensureAutomaticDelivery: () => handOffLiveSteers(chatId),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a practice-shaped
 	// session (native practice or a practice-shaped plugin kind) builds
