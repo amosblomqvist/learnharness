@@ -1,26 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey,
-  type ChatInput, type PluginProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
+import { clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionOccurrenceKey, matchesPluginProblemAvailability,
+  type ChatInput, type PluginSavedProblemSnapshot, type PluginProblemMountContext, type PluginSubmissionOccurrence } from "@/src/core";
 import { PracticeDock } from "./practice-dock";
 import type { PluginProblemDraft } from "./session-core";
 import type { ProblemRendererRegistration } from "./plugin-manager";
 import { createProblemEditorLease, type ProblemEditorLease } from "./plugin-question-editor";
 import { ownPluginQuestionKeys } from "./plugin-question-keys";
 import { useOptionalInteractionLayers } from "./interaction-layers";
-import { isInteractionScopeEligible } from "./plugin-input-focus";
+import { flashFocus } from "./arrival-flash";
+import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 
-export function problemMountContext(snapshot: PluginProblemSnapshot, chatId: string, signal: AbortSignal): PluginProblemMountContext {
+export function problemRendererMatches(snapshot: PluginSavedProblemSnapshot, registration: ProblemRendererRegistration): boolean {
+  return registration.pluginId === snapshot.pluginId && registration.renderer.id === snapshot.typeId &&
+    registration.renderer.supportedContractVersions.includes(snapshot.contractVersion) && matchesPluginProblemAvailability(snapshot, registration.renderer);
+}
+export function problemMountContext(snapshot: PluginSavedProblemSnapshot, chatId: string, signal: AbortSignal): Omit<PluginProblemMountContext, "input"> & { readonly input: PluginSavedProblemSnapshot["input"] } {
   return Object.freeze({ chatId, problemId: snapshot.problemId, contractVersion: snapshot.contractVersion,
-    input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginProblemSnapshot["input"], signal });
+    input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginSavedProblemSnapshot["input"], signal });
 }
 export interface PluginProblemDockProps {
   viewReader?: import("./session-view-readers").ViewReaderRef<{ available: boolean }>;
-  snapshot: PluginProblemSnapshot; occurrence: PluginSubmissionOccurrence; chatId: string; draft: PluginProblemDraft;
+  snapshot: PluginSavedProblemSnapshot; occurrence: PluginSubmissionOccurrence; chatId: string; draft: PluginProblemDraft;
   expanded: boolean; onExpand(): void; ready: boolean; available: boolean;
   reconciliation: "ready" | "syncing" | "failed";
   preparing?: boolean; compactionRunning?: boolean; onEscape?: () => void;
@@ -29,12 +34,13 @@ export interface PluginProblemDockProps {
 }
 /** Native practice chrome with one alternative editor; no second problem lifecycle. */
 export function PluginProblemDockContent(props: PluginProblemDockProps & { registration?: ProblemRendererRegistration; widthPreference?: EditorWidthPreference }) {
-  const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation, registration } = props;
+  const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation } = props;
+  const registration = props.registration && problemRendererMatches(snapshot, props.registration) ? props.registration : undefined;
   const controller = useOptionalInteractionLayers();
   const root = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null);
   const lease = useRef<ProblemEditorLease | null>(null), owner = useRef(registration);
   const key = `${snapshot.problemId}:${pluginQuestionOccurrenceKey(occurrence)}`, ownerKey = useRef(key);
-  const current = useRef({ ...props, key }); current.current = { ...props, key };
+  const current = useRef({ ...props, registration, key }); current.current = { ...props, registration, key };
   const [failed, setFailed] = useState(false), [submitting, setSubmitting] = useState(false);
   const [, render] = useReducer(value => value + 1, 0);
   const latch = useRef(false), thinkingRevision = useRef(0);
@@ -74,7 +80,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       const now = current.current;
       return now.key === before.key && lease.current === handle && !!handle?.ready && owner.current === now.registration && ownerKey.current === now.key &&
         now.ready && now.available && now.reconciliation === "ready" && now.expanded && !now.compactionRunning && !!now.registration && !failed &&
-        now.draft.submission.status === "ready" && isInteractionScopeEligible(root.current, controller);
+        now.draft.submission.status === "ready" && isShownOnPage(root.current, controller);
     };
     // Preparation blocks admission, not the attempt that just reserved it.
     // The shared runner sets props.preparing before asynchronous capture resumes.
@@ -104,12 +110,15 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       const now = current.current;
       return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
     },
+    card: target => target instanceof Node && !!root.current?.contains(target),
     contains: target => target instanceof Node && !!editor.current?.contains(target),
     key: key => lease.current?.key(key) ?? "pass",
     submit: () => { void latestSubmit.current(); },
     cycle() {
       const thinking = root.current?.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]');
       if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
+      const landed = document.activeElement;
+      if (landed && landed !== document.body) flashFocus(landed, controller);
     },
   }), [controller]);
   const canSubmit = ready && reconciliation === "ready" && available && !!registration && owner.current === registration && ownerKey.current === key && !failed && !!lease.current?.ready && draft.submission.status === "ready" && !submitting;
@@ -121,7 +130,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
         editor: <div className="px-4 py-2">
           {reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing problem…</p>}
           {unavailable && <p role="status" className="text-sm text-muted-foreground">Problem unavailable</p>}
-          <div ref={editor} hidden={unavailable || failed} />
+          <div ref={editor} data-plugin-mount="" data-lh-flash-box="" hidden={unavailable || failed} />
         </div>,
         prepare: (captureThinking, clearThinking) => { void latestSubmit.current(captureThinking, clearThinking); },
       }} />

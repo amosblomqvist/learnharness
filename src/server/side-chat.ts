@@ -26,13 +26,18 @@ import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
 import { awaitCompaction } from "./compaction.ts";
+import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
+import { resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "./session-kinds.ts";
 
 export type SideStreamEvent =
 	| { type: "thread"; thread: SideChatThread }
 	| { type: "text"; text: string }
 	| { type: "done"; thread: SideChatThread }
 	| { type: "error"; error: string };
-type SideEngine = PiEngine & { sideUsageAdmitted?: () => boolean };
+type SideEngine = PiEngine & {
+	sideUsageAdmitted?: () => boolean;
+	refuseSession?: (current: ChatRecord) => Response | undefined;
+};
 type CachedSideEngine = SideEngine | "metadata-unavailable" | null;
 
 export interface SideChatDeps {
@@ -187,14 +192,19 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		await deps.beforeAsk?.(chatId);
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		const initial = read(chatId);
 		if (!initial) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		const engine = await deps.engineFor(initial);
+		if (chatDeletionReserved(chatId)) return deletionPendingResponse();
 		if (engine instanceof Response) return engine;
 		// No awaits between reading, deduplicating, saving and registration.
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		const refusal = engine.refuseSession?.(record);
+		if (refusal) return refusal;
 		const threads = record.sideChats ?? [];
 		const publicThreads = projectThreads(record);
 		let target = input.threadId ? threads.find((thread) => thread.id === input.threadId) : undefined;
@@ -252,6 +262,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			modelThread = thread;
 		}
 		const native = engine.model.provider === ANTIGRAVITY_PROVIDER;
+		const writeOptions = native ? { nativeSettlement: true } : undefined;
 		const reference = native ? deps.chatStore.getSideAntigravityResume(chatId, thread.id) : undefined;
 		const inputStart = thread.messages.findLastIndex(message => message.role === "user");
 		if (native && inputStart < 0) return Response.json({ error: "No side question to answer" }, { status: 409 });
@@ -269,7 +280,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 			return Response.json({ error: "This side conversation and lesson exceed the selected model's context window. Select a model with a larger context window." }, { status: 400 });
 		}
 		const stored = deps.chatStore.updateSideChats(chatId, (current) => current.some((entry) => entry.id === thread.id)
-			? current.map((entry) => entry.id === thread.id ? thread : entry) : [...current, thread]);
+			? current.map((entry) => entry.id === thread.id ? thread : entry) : [...current, thread], writeOptions);
 		if (!stored) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		clearSettlementError(chatId, thread.id);
 		const nativeKey = JSON.stringify(["side-thread", nativeNamespace, chatId, thread.id]);
@@ -315,14 +326,14 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 					if (entry.id !== thread.id || native && (entry.createdAt !== thread.createdAt || JSON.stringify(entry.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(entry.messages) !== JSON.stringify(thread.messages))) return entry;
 					settledThread = { ...entry, messages: [...entry.messages, answer] };
 					return settledThread;
-				}));
+				}), writeOptions);
 				if (result.usage && usageWasAdmitted(result.usage) && engine.sideUsageAdmitted?.() !== false) {
 					try {
 						deps.chatStore.appendTurnUsage(chatId, { id: run.answerId, messageId: answer.id, at, model: run.model, steps: [{
 							inputTokens: result.usage.input, outputTokens: result.usage.output, cacheReadTokens: result.usage.cacheRead,
 							cacheWriteTokens: result.usage.cacheWrite, cacheWrite1hTokens: result.usage.cacheWrite1h ?? 0,
 							reasoningTokens: result.usage.reasoning ?? 0,
-						}] });
+						}] }, writeOptions);
 					} catch { /* deleted session has no usage destination */ }
 				}
 				if (native && settledThread && result.outcome === "done") {
@@ -413,15 +424,24 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 }
 
 async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Response> {
+	// Read-only sessions (stage B, owner P5): an unavailable plugin session
+	// kind refuses side questions too — they are model work in the session.
+	const sessionKind = await resolveChatSessionKind(record);
+	if (sessionKind.status === "unavailable") return sessionKindUnavailableResponse(sessionKind);
+	const available = (current: ChatRecord | null) => sessionKindStillCurrent(sessionKind, record, current);
 	const spec = resolveSideQuestionSpec(record.settings, stores.settingsStore.readSettings());
 	if (!spec) return Response.json(modelsNotConfigured(["strong"]), { status: 503 });
 	if (isSubscriptionProvider(spec.provider) || spec.provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(spec.provider);
 	if (!providerKeyPresent(spec.provider)) return Response.json(providerKeyMissingEnvelope(spec.provider, ["strong"]), { status: 503 });
 	try {
 		let denied = false;
-		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {}, noDispatch() { denied = true; } },
-			() => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention);
-		return { ...engine, sideUsageAdmitted: () => !denied };
+		const pluginKind = sessionKind.status === "plugin" ? sessionKind : null;
+		const engine = piEngineForSpec(spec, false, { captured() {}, beforeDispatch() {
+			if (pluginKind && !available(stores.chatStore.getChat(record.id))) throw new Error("The saved session binding is no longer available.");
+		}, noDispatch() { denied = true; } }, () => stores.settingsStore.readSettings()?.models?.strong?.cacheRetention);
+		return { ...engine, sideUsageAdmitted: () => !denied,
+			...(pluginKind ? { refuseSession: (current: ChatRecord) => available(current) ? undefined : sessionKindUnavailableResponse(pluginKind) } : {}),
+		};
 	} catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
 }
 interface SideChatGlobal { __lhSideChatService?: SideChatService }

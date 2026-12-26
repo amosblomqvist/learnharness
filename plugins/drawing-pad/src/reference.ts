@@ -1,4 +1,4 @@
-import type { PluginFrontendContext, PluginSessionViewInput } from "learnharness-plugin-api";
+import type { PluginFrontendContext, PluginSessionViewInput, PluginSubmissionOccurrence, PluginSubmissionTarget } from "learnharness-plugin-api";
 
 export interface Reference {
   label: string;
@@ -7,6 +7,12 @@ export interface Reference {
   options: readonly { label: string; description?: string }[];
   multiple: boolean;
   extra?: string;
+}
+/** The exact question or problem that a view input or submission is about. */
+export function questionOccurrence(input: PluginSessionViewInput | PluginSubmissionTarget): PluginSubmissionOccurrence | undefined {
+  if (input.type === "answer" || input.type === "plugin-question-answer") return input.question.occurrence;
+  if (input.type === "thinking" || input.type === "plugin-problem-submission") return input.problem.occurrence;
+  return undefined;
 }
 /** Only the host-selected, learner-facing projection is consumed here. */
 export function referenceFor(input: PluginSessionViewInput): Reference | undefined {

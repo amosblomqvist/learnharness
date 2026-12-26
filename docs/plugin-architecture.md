@@ -74,7 +74,7 @@ Code/data locations are explicit:
 | Automatic update opt-ins | `automaticUpdates` in `<learning data>/plugins-state.json` (plugin ID and attested repository only) |
 | Terminal community-update result, host-owned | `<learning data>/plugin-updates/<id>.failed` (installed attestation and failed version/SHA only) |
 
-`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad and Rich Code Blocks.
+`core-plugins.json` selects Flashcards, Coding Questions, Drawing Pad, Rich Code Blocks and Session Notes.
 `plugins:build-core` builds/stages those packages, assets and licenses before supported
 web/desktop dev and production builds. UI Showcase stays a developer example. Staging
 validates before replacing old generated output; failed builds preserve the previous
@@ -118,7 +118,7 @@ and publication.
 Browse chooses the highest compatible listed release and refetches the catalog before
 installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
 identity, manifest compatibility and built layout; see the package convention in
-[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+[Get your plugin discovered](plugin-authoring.md#get-your-plugin-discovered). Install leaves the plugin off; updating
 requires a disabled, unchanged catalog build from the same repository, and requires
 restart before explicit Enable. Delisting affects later catalog installs, not existing
 local builds. There is no offline install fallback.
@@ -282,6 +282,8 @@ restored without focusing detached/covered controls. Browser Tab navigation rema
 unchanged. Declarative action shortcuts use `src/core/plugin-shortcuts.ts` for validation,
 static scope-overlap/conflict resolution, and `components/plugin-shortcuts.tsx` for
 route-keyed page readers and eligible dispatch through the existing action runner.
+Registered page windows and side panels carry `data-plugin-shortcut-view`, so a `views`
+scope follows its focused view into floating, pinned and covering placements.
 Shortcut metadata is captured at registration; dynamic disabled state stays live.
 The existing `lh:keymap` store, Keyboard Settings and cheat sheet include plugin actions.
 The interaction controller snapshots original foreground ownership at key capture;
@@ -300,6 +302,11 @@ ordinary stack siblings do not acquire each other's lifetimes. Navigation expire
 boundaries; tokens never revive on return. Dialogs/Settings remain in front regardless
 of opening order. Titles are accessible names, not forced visible headings. See the
 [surface contract](plugin-session-extension-contract.md#8-public-surface-contract).
+Plugin floating windows share the native Side Question's floating chrome and geometry.
+A cover or floating window can opt in to a host Pin control. The original widget
+and its mount lifetime stay intact when it moves between that presentation and a
+live-only companion tab. Native Plan uses the same pinning path; remembered native
+Side Questions and registered plugin panels retain their own restoration contract.
 
 Right-panel entries share the same live page boundary but are not interaction layers.
 Actual sibling layout reflows the page body. Inactive content remains mounted but
@@ -337,6 +344,14 @@ Teaching questions and practice problems deliberately use different native autho
 - **Practice:** accepted pose acknowledgement details contain `pluginProblem`; native
   acknowledgements already persist, so no second question ledger is needed. Native and
   plugin poses share one active-problem gate and the existing `conclude` assessment.
+  For bound practice sessions a per-agent ledger binds the accepted record target to
+  the executed pose and its clean acknowledgement. Pi and Antigravity ACP stamp it
+  at the same canonical save boundary after call-id remapping and a final source
+  check. ACP additionally requires a finished terminating MCP response and
+  synchronized native close/retirement. The stamp changes plugin extraction's
+  semantic fingerprint but neither the model projection nor native replay authority.
+  A later resume-reference write failure blocks that pose without undoing its
+  saved acknowledgement; a missing reference alone does not block continuation.
   Each submission validates, optionally processes, saves observations and continues.
   Missing/incompatible implementations leave the problem active but unavailable, with
   native dismissal; no text-editor fallback. See the [problem contract](plugin-problem-contract.md).
@@ -376,6 +391,20 @@ reveal, process or submit. Data stays bound across awaits; opaque targets keep t
 lifetimes. Disabled predicates use lazy render snapshots; clicks capture afresh through
 the action error boundary. See [view context](plugin-view-context.md).
 
+## Backend file storage
+
+`PluginBackendContext.storage` serializes bounded local read/check/write scopes
+per canonical plugin data root in the host process. The adapter lives in
+`src/store/plugin-storage.ts`; strict newline and
+flush policies are separate from the legacy graph JSONL adapter. Native graph
+paths, file format, and read behavior are unchanged. Plugin record extract and
+purge hooks acquire host record authority before entering a storage scope; a
+scope cannot start `records.extractNow` or acquire another scope. The captured
+hook lease is checked even when an async continuation tries to write after its
+hook settled. Storage is not an admission service for source revisions or a
+substitute for host coverage/deletion coordination. See [the authoring
+contract](plugin-authoring.md#scoped-file-storage) for guarantees and limits.
+
 ## Inference, persistent work and recovery
 
 `plugin-inference.ts` reuses host model/provider admission, consent, cancellation and
@@ -395,8 +424,10 @@ including queued tasks. Recovery never replays arbitrary tools.
 `createBackgroundTool` returns a native dispatch ack and links a generic host job.
 Worker outcome and later delivery are separate durable facts: persist generic outcome
 before async formatting, use existing wake/steer gates and deterministic delivery IDs,
-and retain readable fallback when formatting/plugin availability fails. Restart re-delivers
-persisted results, not formatters/tools. A finished worker's pending delivery is not
+and retain readable fallback when formatting/plugin availability fails. An accepted task
+may finish after its saved chat binding is revoked, but it publishes no further result
+content to the chat, and bound restart recovery without the original authority omits
+generic fallback. A finished worker's pending delivery is not
 canceled by END. Plugin renderers replace only the result body, not host identity/status/errors.
 
 One process-global FIFO admission pool limits background **model streams**, releasing
@@ -461,7 +492,7 @@ project README instructions consistent when adding a capability or source exampl
 
 ## Non-goals
 
-No sandbox/per-plugin process, automatic community updates, hot replacement,
-programmable core-data writes, generic forms/UI or raw keyboard-event framework, persistent arbitrary
+No sandbox/per-plugin process, hot replacement, programmable core-data writes,
+generic forms/UI or raw keyboard-event framework, persistent arbitrary
 editor drafts, or automatic replay/exactly-once external effects. Host infrastructure
 must not choose plugin product prompts, algorithms, defaults or deletion policy.

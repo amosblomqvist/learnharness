@@ -40,7 +40,7 @@ import {
 	danglingQuestionOf,
 	newAnswerResult,
 	newNextMessage,
-	newProblemDismissedMarker,
+	newProblemDismissedMarker, newSelectedPracticeDismissedMarker,
 	newThinkingMessage,
 	newUserMessage,
 	newMessageId,
@@ -49,8 +49,10 @@ import {
 	pendingProblemDismissalOf,
 } from "./native-messages.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
-import { isPluginQuestionJson, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
+import { shapeOfRecord, type ShapedRecord } from "./session-kinds.ts";
+import { isPluginQuestionJson, samePluginQuestionOccurrence, type JsonValue, type PluginQuestionOccurrence } from "./plugin-questions.ts";
 import { preparePluginProblemSubmissionImages, type PluginProblemSubmissionImages } from "./plugin-submissions.ts";
+import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 
 export type PluginQuestionAnswerInput = { type: "plugin-question-answer"; questionId: string; occurrence: PluginQuestionOccurrence; answer: JsonValue; thinking?: string; readingThinking?: string; images?: PluginSubmissionImages };
 export type PluginProblemSubmissionInput = { type: "plugin-problem-submission"; problemId: string; occurrence: PluginSubmissionOccurrence; submission: JsonValue; thinking?: string; images?: PluginProblemSubmissionImages };
@@ -100,7 +102,7 @@ export type DismissInput =
 	/** The problem discard (practice, owner 2026-10-04): ask-style — the
 	 *  silent route appends the UI-only marker and wakes nothing; the
 	 *  conclude pair rides the user's NEXT input (inputAppends). */
-	| { type: "dismiss-problem"; problemCallId: string };
+	| { type: "dismiss-problem"; problemCallId: string; selected?: { problemId: string; occurrence: PluginQuestionOccurrence } };
 
 /** Parse and validate a dismissal event off a request body. */
 export function parseDismissInput(input: unknown): DismissInput {
@@ -113,6 +115,12 @@ export function parseDismissInput(input: unknown): DismissInput {
 	if (i.type === "dismiss-problem") {
 		if (typeof i.problemCallId !== "string" || i.problemCallId.length === 0) {
 			throw new ChatInputError("dismiss-problem input requires problemCallId");
+		}
+		if (i.selected !== undefined) {
+			const target = i.selected as { occurrence?: unknown; problemId?: unknown } | null;
+			if (!target || typeof target.problemId !== "string" || !target.problemId) throw new ChatInputError("Selected practice dismissal requires an exact saved problem");
+			const occurrence = parsePluginQuestionOccurrence(target.occurrence);
+			return { type: "dismiss-problem", problemCallId: i.problemCallId, selected: { occurrence, problemId: target.problemId } };
 		}
 		return { type: "dismiss-problem", problemCallId: i.problemCallId };
 	}
@@ -165,6 +173,14 @@ export function dismissAppends(record: { messages: LhMessage[] }, input: Dismiss
 		if (!active || active.toolCallId !== input.problemCallId) {
 			throw new ChatInputError("dismiss-problem input targets no active problem");
 		}
+		if (active.pluginProblem?.protocolVersion === 2) {
+			const occurrence = activeProblemOccurrenceOf(record.messages);
+			if (!occurrence || !input.selected || input.selected.problemId !== active.pluginProblem.problemId || !samePluginQuestionOccurrence(occurrence, input.selected.occurrence)) {
+				throw new ChatInputError("Selected practice dismissal targets no active problem");
+			}
+			return [newSelectedPracticeDismissedMarker(active.pluginProblem.problemId, occurrence)];
+		}
+		if (input.selected) throw new ChatInputError("Selected practice dismissal targets no active problem");
 		return [newProblemDismissedMarker(input.problemCallId)];
 	}
 	const pending = danglingQuestionOf(record.messages);
@@ -297,7 +313,7 @@ export function parseChatInput(input: unknown): ChatInput {
  * double-answering.
  */
 export function inputAppends(
-	record: { messages: LhMessage[]; kind?: string },
+	record: { messages: LhMessage[] } & ShapedRecord,
 	input: ChatInput,
 ): LhMessage[] {
 	assertPluginQuestionInputAllowed(record.messages, input);
@@ -337,7 +353,7 @@ export function inputAppends(
 			// between-problems affordance — practice sessions only, nothing
 			// active (mid-problem input rides the dock), and the client gates
 			// make violations unreachable in practice anyway.
-			if (record.kind !== "practice") {
+			if (shapeOfRecord(record) !== "practice") {
 				throw new ChatInputError("next input is a practice-session affordance");
 			}
 			if (activeProblemOf(record.messages)) {
@@ -432,6 +448,20 @@ export function retryDrops(messages: readonly LhMessage[]): Set<string> {
 	}
 	if (!before || before.role === "assistant") throw new ChatInputError("retry input leaves no input to continue from");
 	return ids;
+}
+
+/** The host's own empty failed response after an unsent learner write.
+ * Until a later learner-initiated response settles, background work may
+ * not carry it to the provider, even after a turn-less dismissal. */
+export function hasPendingAcpLearnerWriteFailure(messages: readonly LhMessage[]): boolean {
+	for (let i = messages.length - 1; i > 0; i--) {
+		const failure = messages[i]!;
+		if (failure.role !== "assistant") continue;
+		if (failure.stopReason !== "error" && failure.stopReason !== "aborted") return false;
+		if (failure.stopReason === "error" && failure.provider === ANTIGRAVITY_PROVIDER && failure.errorMessage === ANTIGRAVITY_LEARNER_WRITE_FAILED &&
+			failure.content.length === 0 && messages[i - 1]?.role === "user") return true;
+	}
+	return false;
 }
 
 /** Walk back over failed assistants and UI-only plan blocks. A compaction

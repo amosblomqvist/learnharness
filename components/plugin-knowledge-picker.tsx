@@ -45,7 +45,7 @@ function PanePicker({ origin, openingLease, onClose, children }: {
 		});
 	}, [controller, origin, openingLease]);
 	const layer = useInteractionLayer({
-		id: PICKER_LAYER, kind: "view", enabled: true, ownerId: origin.owner?.id ?? null,
+		id: PICKER_LAYER, kind: "view", coversPage: true, enabled: true, ownerId: origin.owner?.id ?? null,
 		rootRef: root, portalRef: popup, anchorRef: origin.anchor, onClose, focusInitial, openingLease,
 	});
 	useEffect(() => {

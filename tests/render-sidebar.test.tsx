@@ -16,6 +16,7 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SessionRow, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -176,4 +177,13 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
 	});
+});
+
+it("a plugin practice session still shows its kind icon and practice status", () => {
+	const kind: CatalogSessionKind = { id: "lh:drill", label: "Drill", record: "graph", shape: "practice", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH" };
+	const html = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:drill", pendingProblem: true })} kind={kind} active={false} onOpen={() => {}} />);
+	assert.match(html, /Drill session/);
+	assert.match(html, /data-kind-icon/);
+	assert.match(html, /Problem waiting/);
+	assert.doesNotMatch(html, /session-kind-badge|lucide-dumbbell/);
 });

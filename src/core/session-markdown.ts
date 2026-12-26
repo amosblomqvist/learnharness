@@ -15,7 +15,11 @@
  * (plugin problems, and practice thinking in the learner record).
  */
 
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { mathFromMarkdown } from "mdast-util-math";
+import { math } from "micromark-extension-math";
 import { citationsToReadableText } from "./citations.ts";
+import type { PluginSubmissionOccurrence } from "./plugin-submissions.ts";
 import type { LhMessage } from "./native-messages.ts";
 import {
 	failedOutputCallIds,
@@ -24,7 +28,7 @@ import {
 	problemInputForConclude,
 	SEND_TO_USER_TOOL,
 	userFacingTextOf,
-	pluginQuestionResultMatches,
+	pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission,
 } from "./native-messages.ts";
 import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
 import { readPluginProblemSnapshot, readPluginProblemSubmission, pluginProblemById } from "./plugin-problems.ts";
@@ -38,9 +42,7 @@ import { answeredOptionLetters, answerForPresentation } from "./answer-presentat
  *  commits at POSE time. The markdown blocks join them the same way the
  *  view seam folds cards (clean-only: a refused pose's result is errored
  *  and renders nothing before this join is ever reached). */
-interface MarkdownCall {
-	name: string;
-	messageId: string;
+interface MarkdownCall extends PluginSubmissionOccurrence {
 	args: Record<string, unknown> | undefined;
 }
 
@@ -49,7 +51,9 @@ export interface MarkdownContext {
 	/** Each result belongs to the nearest preceding call, even if a later response restarts at call_0. */
 	calls: ReadonlyMap<ToolResultMessage, MarkdownCall>;
 	failedOutputCalls: ReadonlySet<string>;
+	/** Explicit export-only projection; omitted by model-facing callers. */
 	learnerRecord?: boolean;
+	selectedPractice?: NonNullable<ReturnType<typeof selectedPracticeHistoryOf>>;
 }
 
 export function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecord?: boolean): MarkdownContext {
@@ -58,16 +62,16 @@ export function markdownContext(messages: ReadonlyArray<LhMessage>, learnerRecor
 	for (const message of messages) {
 		if (message.role === "toolResult" && !message.isError) {
 			const call = latest.get(message.toolCallId);
-			if (call?.name === message.toolName) calls.set(message, call);
+			if (call?.toolName === message.toolName) calls.set(message, call);
 		}
 		if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
-		for (const block of message.content) {
+		for (const [contentIndex, block] of message.content.entries()) {
 			if (block.type === "toolCall" && typeof block.id === "string") {
-				latest.set(block.id, { name: block.name, messageId: message.id, args: block.arguments });
+				latest.set(block.id, { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name, args: block.arguments });
 			}
 		}
 	}
-	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord };
+	return { messages, calls, failedOutputCalls: failedOutputCallIds(messages), learnerRecord, selectedPractice: selectedPracticeHistoryOf(messages) ?? undefined };
 }
 
 /** solvedWithHints → "Solved with hints" — the outcome enum reads as prose. */
@@ -76,13 +80,26 @@ function outcomeLabel(outcome: string): string {
 	return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-type BodyLine = string | { quotedText: string };
+type BodyLine = string | { quotedText: string; preserveTabStops?: true };
 
 /** Keep learner and reveal Markdown readable but contained: a heading or
  * unclosed fence in quoted text cannot become a transcript-level block.
  * Expand citations BEFORE quoting, since that expansion adds newlines. */
-function quotedMarkdown(text: string): string {
-	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => `> ${line}`).join("\n");
+function quotedMarkdown(text: string, preserveTabStops = false): string {
+	// A four-column prefix keeps tabs in fenced questions at their original offsets.
+	const prefix = preserveTabStops ? "  > " : "> ";
+	return citationsToReadableText(text).split(/\r\n?|\n/).map(line => prefix + line).join("\n");
+}
+
+function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
+	const text = typeof question === "string" && question ? question : "(no question text)";
+	if (learnerRecord) {
+		const firstLine = text.split(/\r\n?|\n/).find(line => /[^ \t]/.test(line)) ?? "";
+		// A leading fence needs its own line. Backtick fence info cannot contain backticks.
+		// Quoting confines even an unclosed fence without changing ordinary prompt layout.
+		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text, preserveTabStops: true }];
+	}
+	return [`**Q:** ${text}`];
 }
 
 function formattedTime(value: string | number | undefined): string {
@@ -122,6 +139,44 @@ function savedOptions(answer: SavedAnswer | undefined): NonNullable<QuestionAnsw
 	return Array.isArray(answer?.options) ? answer.options.filter(option => option && typeof option.index === "number" && typeof option.label === "string") : [];
 }
 
+const optionMarkdown = { extensions: [math()], mdastExtensions: [mathFromMarkdown()] };
+
+/** CommonMark sees a GFM table header as prose. Check its delimiter row
+ * separately: a header and delimiter must offer the same number of cells. */
+function startsWithTable(source: string): boolean {
+	const [header, delimiter] = source.split(/\r\n?|\n/, 2);
+	// A single pipe by itself is prose, not an empty table header.
+	if (!header || /^[ \t]*\|[ \t]*$/.test(header) || !delimiter || !/[|:]/.test(delimiter) || /^(?: {4}| {0,3}\t)/.test(delimiter)) return false;
+	const cells = (row: string) => row.replace(/^[ \t]*\|?|\|?[ \t]*$/g, "").split("|");
+	const separators = cells(delimiter);
+	return separators.every(cell => /^[ \t]*:?-+:?[ \t]*$/.test(cell)) &&
+		cells(header.replace(/\\[\\|]/g, "x")).length === separators.length;
+}
+
+/** GFM treats this prefix as a block even when the definition text makes
+ * CommonMark see a paragraph. Brackets and backslashes can be escaped. */
+function startsWithFootnote(source: string): boolean {
+	const name = /^\[\^((?:\\(?:[\\[\]]|(?![\\[\]]))|[^\\[\] \t\r\n])+)\]:/.exec(source)?.[1];
+	return name !== undefined && name.length <= 999;
+}
+
+function markedOption(label: string, annotation: string): string {
+	const first = fromMarkdown(label, optionMarkdown).children[0];
+	const start = label.slice(first?.position?.start.offset ?? 0);
+	// Putting a marker on a blank first line or before an opening pipe can
+	// change the label's block syntax. Move the marker rather than escaping
+	// label punctuation.
+	const separated = /^[^\S\r\n]*(?:[\r\n]|$)/.test(label) || /^ {0,3}\|/.test(label) ||
+		(first !== undefined && (first.type !== "paragraph" || startsWithFootnote(start) || startsWithTable(start))) ||
+		startsWithTable(`${annotation} ${label}`);
+	// CommonMark tabs advance to four-column stops. Use a whole tab stop
+	// for the list prefix when indenting blocks or tabbed continuation lines.
+	const indent = separated || /[\r\n][^\r\n]*\t/.test(label) ? "    " : "  ";
+	const content = label.replace(/\r\n?|\n/g, `\n${indent}`);
+	const bullet = `-${indent.slice(1)}`;
+	return separated ? `${bullet}${annotation}\n\n${indent}${content}` : `${bullet}${annotation} ${content}`;
+}
+
 /** The snapshot's indices and array order are DISPLAY order, not authored
  * positions. Let the answered-card projection interpret saved letters
  * and verify eligibility on older rows. Never reconstruct a shuffle or
@@ -148,8 +203,8 @@ function optionBody(answer: SavedAnswer | undefined, kind: QuestionKind, input: 
 	const correct = new Set(kind === "quiz" && !answer?.dismissed && Array.isArray(projected?.correctIndices) ? projected.correctIndices : []);
 	if (options.length > 0) body.push("**Options:**", (projected?.options ?? options).map(option => {
 		const letter = letters.get(option.index);
-		const label = option.label.replace(/\r\n?|\n/g, "\n  ");
-		return `- ${letter ? `${letter}. ` : ""}${selected.has(option.index) ? "*(chosen)* " : ""}${correct.has(option.index) ? "*(correct)* " : ""}${label}`;
+		const annotation = [letter && `${letter}.`, selected.has(option.index) && "*(chosen)*", correct.has(option.index) && "*(correct)*"].filter(Boolean).join(" ");
+		return annotation ? markedOption(option.label, annotation) : `- ${option.label.replace(/\r\n?|\n/g, "\n  ")}`;
 	}).join("\n"));
 	if (unbound.length > 0) body.push("**Chosen options (recorded text):**", ...unbound.map(quotedText => ({ quotedText })));
 	return body;
@@ -204,8 +259,7 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 			|| out.dontKnow === true || typeof out.text === "string" || typeof out.explanation === "string" || typeof out.committed === "string");
 		const presented = learnerRecord && hasAnswer && !out.dismissed && (out.kind === undefined || out.kind === kind)
 			? answerForPresentation({ ...out, kind, options: savedOptions(out) }, input) : undefined;
-		const question = presented?.questionText ?? out?.questionText;
-		const body: BodyLine[] = [`**Q:** ${typeof question === "string" && question ? question : "(no question text)"}`];
+		const body = questionBody(presented?.questionText ?? out?.questionText, learnerRecord);
 		if (learnerRecord && isChoice) body.push(...optionBody(out, "quiz", input, presented));
 		if (out?.dismissed === true) body.push("The learner skipped this check.");
 		else if (out?.dontKnow === true) body.push("The learner did not know.");
@@ -237,7 +291,8 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 	}
 
 	if (ctx !== undefined && result.toolName === PRACTICE_CONCLUDE_TOOL) {
-		const args = ctx.calls.get(result)?.args;
+		const call = ctx.calls.get(result);
+		const args = call?.args;
 		const outcome = typeof args?.outcome === "string" && args.outcome.trim() ? args.outcome.trim() : "";
 		const verdict = typeof args?.verdict === "string" && args.verdict.trim() ? args.verdict.trim() : undefined;
 		if (outcome === "dismissed") return { heading: "Concluded", body: ["The learner skipped this problem."] };
@@ -245,16 +300,14 @@ function toolResultBody(result: ToolResultMessage, ctx?: MarkdownContext): { hea
 		const body = [verdict !== undefined ? `${label} ${verdict}` : label];
 		// The reveal (owner round, 2026-10-05): the solution committed at
 		// pose time — the newest cleanly-posed problem before this conclude.
-		const owner = ctx.calls.get(result)?.messageId;
-		const input = owner ? problemInputForConclude(ctx.messages, result.toolCallId, owner) : undefined;
+		const input = call ? problemInputForConclude(ctx.messages, call) : undefined;
 		const solution = typeof input?.modelSolution === "string" && input.modelSolution.trim() ? input.modelSolution.trim() : undefined;
 		if (solution !== undefined) body.push(`> **Model solution**\n>\n> ${solution.replace(/\n/g, "\n> ")}`);
 		return { heading: "Concluded", body };
 	}
 
 	if (result.toolName === "ask_user_question") {
-		const question = typeof out?.questionText === "string" && out.questionText ? out.questionText : "(no question text)";
-		const body: BodyLine[] = [`**Q:** ${question}`];
+		const body = questionBody(out?.questionText, learnerRecord);
 		if (learnerRecord) {
 			body.push(...optionBody(out, "ask", ctx?.calls.get(result)?.args));
 			if (typeof out?.text === "string" && out.text.trim()) body.push({ quotedText: `The learner answered: ${out.text.trim()}` });
@@ -294,9 +347,12 @@ export function messageMarkdown(
 	const anchor = (anchors ? ` · ${mid}` : "") + (learnerRecord ? ` · ${formattedTime(message.timestamp)}` : "");
 	const parts: string[] = [];
 
-	if (message.role === "custom" && message.customType === "plugin-problem-submission") {
-		const submitted = readPluginProblemSubmission(message.details);
-		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
+	if (message.role === "custom" && message.customType === "selected-practice-dismissed") {
+		if (ctx?.selectedPractice?.dismissals.has(ctx.messages.indexOf(message))) parts.push(`### Dismissed${anchor}\n\nThe learner dismissed the problem.`);
+	} else if (message.role === "custom" && message.customType === "plugin-problem-submission") {
+		const selected = isSelectedPracticeSubmission(message, ctx?.selectedPractice ?? null);
+		const submitted = selected ? ctx?.selectedPractice?.admittedAttempts.get(ctx.messages.indexOf(message))?.data : readPluginProblemSubmission(message.details);
+		if (submitted) parts.push(`### Learner${anchor}\n\n\`\`\`json\n${JSON.stringify({ submission: submitted.submission, thinking: submitted.thinking, ...(!selected && submitted.processing ? { processing: submitted.processing } : {}) }, null, 2)}\n\`\`\``);
 	} else if (learnerRecord && message.role === "custom" && message.customType === "practice-thinking") {
 		const text = (message.details as { text?: unknown } | null)?.text;
 		if (typeof text === "string" && text.trim()) parts.push(`### Learner (notes on the problem)${anchor}\n\n${quotedMarkdown(text)}`);
@@ -318,9 +374,13 @@ export function messageMarkdown(
 	} else if (role === "toolResult") {
 		const result = message as ToolResultMessage;
 		if (result.isError || result.toolName === SEND_TO_USER_TOOL) return null; // retry context or output ack, not learning evidence
+		if (message.lhPracticePose || message.lhPracticeClose) {
+			const visible = ctx?.selectedPractice?.publicResults.get(ctx.messages.indexOf(message));
+			return visible ? `### ${visible.kind}${anchor}\n\n${citationsToReadableText(visible.statement)}` : null;
+		}
 		const { heading, body } = toolResultBody(result, ctx);
 		const rendered = learnerRecord
-			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText)).join("\n\n")
+			? body.map(line => typeof line === "string" ? citationsToReadableText(line) : quotedMarkdown(line.quotedText, line.preserveTabStops)).join("\n\n")
 			: citationsToReadableText(body.join("\n\n"));
 		parts.push(`### ${heading}${anchor}\n\n${rendered}`);
 	}

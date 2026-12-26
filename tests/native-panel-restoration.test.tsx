@@ -2,14 +2,21 @@ import React, { act } from "react";
 (globalThis as Record<string, unknown>).React = React;
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
 import { Chat } from "../components/chat.tsx";
+import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
+import { resolveOverviewTarget } from "../components/session-navigation.tsx";
+import { kbdEventForAction } from "../src/core/index.ts";
+import { planBlocksFor } from "../src/core/plan-blocks.ts";
+import { buildProbeHandoffSteer } from "../src/core/contracts/jobs.ts";
+import type { PluginSelectedQuestionSnapshot } from "../src/core/plugin-questions.ts";
 import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { rightPanelLayouts, type PanelLayout } from "../components/right-panel-layout.ts";
 import { NATIVE_SIDE_PANEL, NATIVE_SIDE_PANEL_IDENTITY } from "../components/right-panel-state.ts";
-import type { LhMessage, SideChatThread, PluginSidePanelRegistration } from "../src/core/index.ts";
-import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
+import { NATIVE_PLAN_IDENTITY } from "../components/session-plan-opening.ts";
+import type { ChatKind, LhMessage, PlanTree, SideChatThread, PluginInfo, PluginSessionShape, PluginSidePanelRegistration } from "../src/core/index.ts";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 
 const KEY = "lh:right-panel-layout";
 const sessionKey = ["session", "one"] as const;
@@ -24,7 +31,7 @@ const thread: SideChatThread = { id: "legacy-earlier", anchor: { messageId: "ear
 	] };
 const nativeIntent = { id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread: { threadId: thread.id, segmentId: "earlier" } };
 const blankIntent = { id: NATIVE_SIDE_PANEL_IDENTITY, nativeThread: { threadId: "side_current", segmentId: "current" } };
-const stored = (layout: PanelLayout) => new Map([[KEY, JSON.stringify({ version: 1, views: [{ key: sessionKey, layout }] })]]);
+const stored = (layout: PanelLayout, version = 1) => new Map([[KEY, JSON.stringify({ version, views: [{ key: sessionKey, layout }] })]]);
 const remembered = (visible: boolean): PanelLayout => ({ entries: [nativeIntent], recent: [NATIVE_SIDE_PANEL_IDENTITY], active: NATIVE_SIDE_PANEL_IDENTITY, visible });
 const deferred = <T,>() => {
 	let resolve!: (value: T) => void;
@@ -36,23 +43,32 @@ const listed = (threads = [thread], answering: Record<string, string> = {}) => R
 
 /** Real Chat, page boundary, right split, storage and plugin registration;
  * only the browser APIs and same-origin record reads are synthetic. */
-async function fixture(storage = new Map<string, string>(), { list = () => listed() }: { list?: () => Response | Promise<Response> } = {}) {
+async function fixture(storage = new Map<string, string>(), { list = () => listed(), recordMessages = messages, kind, initialShape, initialKindAppearance, catalogFetch }: {
+	list?: () => Response | Promise<Response>; recordMessages?: LhMessage[]; kind?: ChatKind; initialShape?: PluginSessionShape;
+	initialKindAppearance?: React.ComponentProps<typeof Chat>["initialKindAppearance"]; catalogFetch?: typeof fetch;
+} = {}) {
 	let listRead = list, attachRead = settled as () => Response | Promise<Response>;
 	let registration!: PluginSidePanelRegistration;
 	const pluginMounts: AbortSignal[] = [], pluginCleanups: AbortSignal[] = [];
+	const pluginSessions: { kind: PluginSessionShape; sessionKindId: ChatKind }[] = [];
 	const requests: { url: string; init?: RequestInit }[] = [];
-	const chat = <Chat chatId="one" title="Native restoration fixture" initialMessages={messages} initialConfigured={false} />;
+	let status: { available: boolean; shape: PluginSessionShape; reason?: string } | undefined;
+	let signalKind = (_data: string) => {};
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent(name, fn) { if (name === "plugins-changed") signalKind = fn; } });
+	const chat = <Chat chatId="one" title="Native restoration fixture" initialMessages={recordMessages} initialConfigured={false}
+		kind={kind} initialShape={initialShape} initialKindAppearance={initialKindAppearance} />;
 	const view = (hidden = false) => <PathnameContext.Provider value={hidden ? "/" : "/chat/one"}>
-		<React.Activity mode={hidden ? "hidden" : "visible"}>{chat}</React.Activity>
+		<ServerEventsProvider connect={connect}><React.Activity mode={hidden ? "hidden" : "visible"}>{chat}</React.Activity></ServerEventsProvider>
 	</PathnameContext.Provider>;
 	const f = await mountPluginChrome({ activate(ctx) {
 		registration = ctx.registerSidePanel({ id: "notes", title: "Notes", mount(root, context) {
 			pluginMounts.push(context.signal);
+			if (context.surface === "session") pluginSessions.push({ kind: context.kind, sessionKindId: context.sessionKindId });
 			const input = root.ownerDocument.createElement("input"); input.dataset.notesInput = ""; root.append(input);
 			return () => { pluginCleanups.push(context.signal); };
 		} });
 	} }, view(), {
-		pathname: "/chat/one",
+		pathname: "/chat/one", catalogFetch,
 		prepareDom(dom) {
 			const previous: { object: object; key: string; descriptor?: PropertyDescriptor }[] = [];
 			const define = (object: object, key: string, descriptor: PropertyDescriptor) => {
@@ -76,7 +92,7 @@ async function fixture(storage = new Map<string, string>(), { list = () => liste
 			if (init?.method && init.method !== "GET") throw new Error(`Unexpected record mutation: ${init.method} ${url}`);
 			if (url === "/api/chats/one/side-chats") return listRead();
 			if (url === `/api/chats/one/side-chats/${thread.id}`) return attachRead();
-			if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages: recordMessages, sessionKind: status });
 			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 			if (url === "/api/settings") return Response.json({});
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
@@ -86,20 +102,137 @@ async function fixture(storage = new Map<string, string>(), { list = () => liste
 			throw new Error(`Unexpected fixture request: ${url}`);
 		},
 	});
-	return { ...f, requests, pluginMounts, pluginCleanups,
+	return { ...f, requests, pluginMounts, pluginCleanups, pluginSessions,
 		panel() { const panel = findCurrentSurfaceBoundary(document)?.rightPanel; assert.ok(panel); return panel; },
 		layout: () => rightPanelLayouts(document).get(sessionKey),
 		async enter(hidden = false) { await f.render(view(hidden)); },
 		async openPlugin() { await act(async () => { registration.open(); }); },
 		setList(read: typeof listRead) { listRead = read; },
 		setAttach(read: typeof attachRead) { attachRead = read; },
+		async kindStatus(next: NonNullable<typeof status>) { status = next; await act(async () => { signalKind("{}"); }); },
 		async clickSelector(selector: string) { const node = document.querySelector<HTMLElement>(selector); assert.ok(node, selector); await f.click(node); },
-		assertReadOnly() { assert.ok(requests.every(({ init }) => !init?.method || init.method === "GET")); },
+		assertReadOnly() { assert.deepEqual(requests.filter(({ init }) => init?.method && init.method !== "GET").map(({ url, init }) => `${init!.method} ${url}`), []); },
 	};
 }
 const sideInput = () => document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]');
 const nativeRoot = () => findCurrentSurfaceBoundary(document)?.rightPanel?.getSnapshot().entries.find(entry => entry.id === NATIVE_SIDE_PANEL)?.root;
 const mainInput = () => document.querySelector<HTMLElement>('[data-file-path-input]')!;
+
+test("a panel in a practice-shaped plugin session receives its exact kind, not the native practice ID", async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "practice" });
+	try {
+		await f.openPlugin();
+		assert.deepEqual(f.pluginSessions, [{ kind: "practice", sessionKindId: "fixture:review" }]);
+	} finally { await f.close(); }
+});
+
+const kindTag = () => document.querySelector('[data-testid="session-kind-tag"]');
+const catalogListing = (...plugins: PluginInfo[]) => Response.json({ plugins, directory: "/in-memory-plugins" });
+const kindIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" /></svg>';
+const reviewPlugin = (shape: PluginSessionShape, icon?: string): PluginInfo => ({ ...pluginInfo(),
+	sessionKinds: [{ id: "fixture:review", label: "Notebook review", shape, icon }] });
+
+for (const kind of ["teach", "practice"] as const) test(`native ${kind} uses the right session-kind and Structure spots`, async () => {
+	const f = await fixture(undefined, { kind });
+	try {
+		assert.equal(kindTag()?.textContent, kind === "practice" ? "Practice" : undefined);
+		assert.equal(!!kindTag()?.querySelector("svg.lucide-dumbbell"), kind === "practice");
+		assert.equal(!!document.querySelector('[data-testid="session-structure-chip"]'), kind === "teach");
+	} finally { await f.close(); }
+});
+
+for (const initialShape of ["practice", "teaching", "free"] as const) test(`plugin ${initialShape} shows the declared kind, while only teaching gets Structure`, async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape, catalogFetch: async () => catalogListing(reviewPlugin(initialShape, kindIcon)) });
+	try {
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg circle"), "the plugin's own icon");
+		assert.equal(!!document.querySelector('[data-testid="session-structure-chip"]'), initialShape === "teaching");
+	} finally { await f.close(); }
+});
+
+for (const available of [true, false]) test(`the loaded kind spot shows ${available ? "the active kind then follows live changes" : "only the unavailable icon"}`, async () => {
+	const initial = deferred<Response>();
+	const active = reviewPlugin("free");
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free", catalogFetch: () => initial.promise });
+	const unavailable = () => {
+		assert.equal(kindTag()?.textContent, "");
+		assert.ok(kindTag()?.querySelector('svg.lucide-puzzle[aria-label="Plugin session (plugin unavailable)"]'));
+	};
+	try {
+		assert.equal(kindTag(), null, "loading is not unavailable");
+		await act(async () => initial.resolve(available ? catalogListing(active) : catalogListing()));
+		if (!available) { unavailable(); return; }
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg.lucide-puzzle[aria-hidden=true]"), "an active iconless kind keeps its name and gets the puzzle");
+		await act(async () => { f.owner.manager.reconcile([{ ...active, enabled: false, status: "disabled" }]); });
+		unavailable();
+		await act(async () => { f.owner.manager.reconcile([reviewPlugin("free", kindIcon)]); });
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg circle"));
+	} finally { await f.close(); }
+});
+
+test("the server's first-paint kind appearance yields to a ready catalog", async () => {
+	const initial = deferred<Response>();
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free", catalogFetch: () => initial.promise,
+		initialKindAppearance: { label: "Initial notebook", icon: kindIcon } });
+	try {
+		assert.equal(kindTag()?.textContent, "Initial notebook");
+		assert.ok(kindTag()?.querySelector("svg circle"));
+		await act(async () => initial.resolve(catalogListing(reviewPlugin("free"))));
+		assert.equal(kindTag()?.textContent, "Notebook review");
+		assert.ok(kindTag()?.querySelector("svg.lucide-puzzle"));
+		await act(async () => { f.owner.manager.reconcile([]); });
+		assert.equal(kindTag()?.textContent, "", "stale first-paint metadata does not return");
+		assert.ok(kindTag()?.querySelector('[aria-label="Plugin session (plugin unavailable)"]'));
+	} finally { await f.close(); }
+});
+
+for (const shape of ["practice", "free"] as const) test(`a live ${shape} shape releases Structure but remembers it for teaching`, async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "teaching" });
+	try {
+		const structure = () => f.panel().getSnapshot().entries.find(entry => entry.identity?.[0] === "native-structure");
+		await f.openPlugin();
+		await f.clickSelector('[data-testid="session-structure-chip"]');
+		const before = structure();
+		assert.ok(before?.root.isConnected);
+		assert.equal(f.panel().getSnapshot().active, before.id);
+		await f.kindStatus({ available: true, shape });
+		assert.equal(document.querySelector('[data-testid="session-structure-chip"]'), null);
+		const shortcut = new window.Event(kbdEventForAction("open-session-structure"), { cancelable: true });
+		await act(async () => { window.dispatchEvent(shortcut); });
+		assert.equal(shortcut.defaultPrevented, false, "the shape-ineligible command does not open a tab");
+		assert.equal(structure(), undefined);
+		assert.equal(before.root.isConnected, false);
+		assert.deepEqual(f.panel().getSnapshot().entries.map(entry => entry.title), ["Notes"]);
+		assert.ok(f.layout().entries.some(entry => entry.id[0] === "native-structure"));
+		assert.match(document.querySelector('[data-page-main-body]')?.textContent ?? "", /Current synthetic explanation/);
+		await f.kindStatus({ available: true, shape: "teaching" });
+		assert.ok(document.querySelector('[data-testid="session-structure-chip"]'));
+		const restored = structure();
+		assert.ok(restored?.root.isConnected);
+		assert.notEqual(restored.root, before.root, "teaching restores a fresh Structure mount");
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
+test("a free session exposes its exact shape in panels and action reads and still has Side Question", async () => {
+	const f = await fixture(undefined, { kind: "fixture:review", initialShape: "free" });
+	try {
+		await f.openPlugin();
+		assert.deepEqual(f.pluginSessions, [{ kind: "free", sessionKindId: "fixture:review" }]);
+		const context = f.owner.manager.shortcutPageContext();
+		assert.ok(context?.surface === "session");
+		assert.equal(context.kind, "free");
+		assert.equal(context.view.phase, "free");
+		assert.equal(context.view.input.type, "text");
+		assert.equal(document.querySelector('[data-testid="session-structure-chip"]'), null);
+		await f.clickSelector('[data-side-segment-id="earlier"]');
+		assert.ok(sideInput());
+		assert.match(document.querySelector('[data-testid="side-thread"]')?.textContent ?? "", /Saved earlier answer/);
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
 
 test("actual Chat restores a hidden older native dock beside a registered tab across retained Activity", async () => {
 	const storage = new Map<string, string>();
@@ -109,11 +242,13 @@ test("actual Chat restores a hidden older native dock beside a registered tab ac
 		await f.clickSelector('[data-side-segment-id="earlier"]');
 		assert.ok(document.querySelector('[data-testid="side-thread-popover"]'));
 		assert.match(document.querySelector('[data-testid="side-thread"]')!.textContent!, /Saved earlier answer/);
-		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }], "floating is not a remembered panel");
+		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }], "floating is not a docked entry");
+		assert.deepEqual(f.layout().floating?.[0]?.nativeThread, nativeIntent.nativeThread);
 		await f.clickSelector('[aria-label="Dock side conversation"]');
 		const panel = f.panel();
 		assert.ok(nativeRoot());
 		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }, nativeIntent]);
+		assert.equal(f.layout().floating?.length ?? 0, 0, "pinning removes the floating layout atomically");
 		assert.equal(panel.getSnapshot().active, NATIVE_SIDE_PANEL);
 		await act(async () => panel.setPreferredWidth(445));
 		await f.clickSelector('[aria-label="Hide right panel"]');
@@ -170,6 +305,7 @@ test("actual Chat restores a hidden older native dock beside a registered tab ac
 		assert.doesNotMatch(nativeRoot()!.textContent!, /STALE OLD STREAM/);
 		await f.clickSelector('[aria-label="Float side conversation"]');
 		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }]);
+		assert.deepEqual(f.layout().floating?.[0]?.nativeThread, blankIntent.nativeThread);
 		assert.ok(document.querySelector('[data-testid="side-thread-popover"]'));
 		await f.clickSelector('[aria-label="Dock side conversation"]');
 		assert.deepEqual(f.layout().entries, [{ id: pluginIdentity }, blankIntent]);
@@ -214,6 +350,134 @@ test("actual Chat restores a visible exact dock without autofocus, and explicit 
 		assert.ok(sideInput());
 		assert.equal(document.querySelector('[data-testid="side-current-step"]'), null, "explicitly opened current segment wins over late old intent");
 		assert.deepEqual(f.layout().entries, []);
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
+const planTree = { version: 1, nodes: [{ id: "intro", title: "Synthetic plan node" }], edges: [] } satisfies PlanTree;
+const planMessages: LhMessage[] = [
+	{ ...fauxAssistantMessage([fauxToolCall("plan_init", { mermaid: "graph TD\n  intro[Synthetic plan node]" }, { id: "plan_call" })], { stopReason: "toolUse" }), id: "plan_message" },
+	{ id: "plan_result", role: "toolResult", toolName: "plan_init", toolCallId: "plan_call", isError: false, timestamp: 1,
+		content: [{ type: "text", text: "Plan saved" }], details: { ok: true, tree: planTree } },
+	...messages,
+];
+for (const presentation of ["open", "reveal"] as const) for (const status of ["pending", "answered", "dismissed"] as const) test(`Structure links the ${presentation} ${status} selected quiz to the exact pose and node`, async () => {
+	const occurrence = { messageId: "selected-pose", contentIndex: 1, toolCallId: "quiz-call", toolName: "selected_teach" };
+	const input = { nodeId: "intro", question: "Public quiz stem", payload: { reference: "PRIVATE QUIZ PAYLOAD" } };
+	const snapshot: PluginSelectedQuestionSnapshot = { protocolVersion: 3, occurrence, input,
+		questionId: "selected-q", pluginId: "fixture", typeId: "selected", label: "Selected quiz", variant: "teach", teachPresentation: presentation,
+		contractVersion: 1, questionSchema: { type: "object" }, answerSchema: { type: "string" }, showThinking: false, requiresAnswerRefinement: false };
+	const plan = planMessages.slice(0, 2);
+	const history: LhMessage[] = [
+		{ ...fauxAssistantMessage([fauxToolCall("probe_done", {}, { id: "finish-probe" })], { stopReason: "toolUse" }), id: "probe" },
+		{ id: "probe-result", role: "toolResult", toolName: "probe_done", toolCallId: "finish-probe", content: [], details: { ok: true }, isError: false, timestamp: 0 },
+		buildProbeHandoffSteer("one"), ...plan, ...planBlocksFor([], plan, planTree, plan),
+		{ ...fauxAssistantMessage([{ type: "text", text: "## Teaching passage" }, fauxToolCall(occurrence.toolName, input, { id: occurrence.toolCallId })], { stopReason: "toolUse" }),
+			id: occurrence.messageId, lhQuestions: { [occurrence.contentIndex]: snapshot } },
+	];
+	if (status !== "pending") history.push({ role: "toolResult", id: "settlement", toolCallId: occurrence.toolCallId, toolName: occurrence.toolName,
+		timestamp: 6, content: [], isError: false, lhQuestionOccurrence: occurrence, details: status === "answered"
+			? { kind: "plugin-question", questionId: snapshot.questionId, pluginId: snapshot.pluginId, typeId: snapshot.typeId, contractVersion: 1, answer: "Learner answer", answeredAt: "2026-01-01T00:00:00Z" }
+			: { kind: "plugin-question-cancelled", questionId: snapshot.questionId, reason: "dismissed", occurrence } });
+	const f = await fixture(undefined, { kind: "fixture:lesson", initialShape: "teaching", recordMessages: history });
+	try {
+		await f.clickSelector('[data-testid="session-structure-chip"]');
+		const outline = document.querySelector('[data-session-structure]');
+		assert.ok(outline);
+		const row = outline.querySelector(`[data-overview-question="${status}"]`);
+		assert.ok(row, outline.textContent);
+		assert.match(row.getAttribute("aria-label")!, /Public quiz stem/);
+		assert.equal(row.closest('[data-overview-plan-node]')?.getAttribute("data-overview-plan-node"), "intro");
+		assert.doesNotMatch(outline.textContent!, /PRIVATE QUIZ PAYLOAD/);
+		const id = JSON.stringify(["entry", occurrence.messageId, occurrence.contentIndex, "overview"]);
+		const transcript = document.querySelector<HTMLElement>('[data-page-main-body]')!;
+		const target = resolveOverviewTarget(transcript, { id });
+		assert.ok(target);
+		assert.equal(target.hasAttribute("data-transcript-anchor"), status === "pending");
+	} finally { await f.close(); }
+});
+
+const planLayout: PanelLayout = { entries: [{ id: NATIVE_PLAN_IDENTITY }, { id: pluginIdentity }],
+	recent: [NATIVE_PLAN_IDENTITY, pluginIdentity], active: pluginIdentity, visible: true };
+const planPopup = () => document.querySelector<HTMLElement>('[data-testid="plan-popup"]');
+
+test("actual Chat restores Plan straight into its tab from saved session content; Unpin returns only a live cover", async () => {
+	const f = await fixture(stored(planLayout, 2), { recordMessages: planMessages });
+	try {
+		const panel = f.panel();
+		const snapshot = panel.getSnapshot();
+		const plan = snapshot.entries.find(entry => entry.identity?.[0] === NATIVE_PLAN_IDENTITY[0]);
+		const popup = planPopup();
+		assert.ok(plan);
+		assert.ok(popup && plan.root.contains(popup));
+		assert.match(popup.textContent!, /Synthetic plan node/);
+		assert.equal(plan.root.hidden, true, "restoration must not select Plan over the saved active plugin tab");
+		assert.equal(findCurrentSurfaceBoundary(document)?.controller.getTopLayer(), null, "pinned restoration does not register a cover");
+		assert.deepEqual(f.layout(), planLayout);
+		await act(async () => panel.select(plan.id));
+		await f.clickSelector('[aria-label="Unpin Plan"]');
+		assert.equal(planPopup(), popup, "Unpin moves the live diagram back to a cover without remounting it");
+		assert.ok(popup.closest('[data-session-surface-mounts]'));
+		assert.equal(f.layout().entries.some(entry => entry.id[0] === NATIVE_PLAN_IDENTITY[0]), false);
+		assert.equal(f.layout().floating?.some(entry => entry.id[0] === NATIVE_PLAN_IDENTITY[0]) ?? false, false);
+		await f.enter(true);
+		await f.enter();
+		assert.equal(planPopup(), null, "an unpinned native Plan cover does not reopen on re-entry");
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
+test("actual Chat does not restore a saved Plan pin without a session plan", async () => {
+	const f = await fixture(stored(planLayout, 2));
+	try {
+		assert.equal(planPopup(), null);
+		assert.deepEqual(f.panel().getSnapshot().entries.map(entry => entry.identity), [pluginIdentity]);
+		assert.deepEqual(f.layout(), { entries: [{ id: pluginIdentity }], recent: [pluginIdentity], active: pluginIdentity, visible: true });
+		f.assertReadOnly();
+	} finally { await f.close(); }
+});
+
+test("actual Chat restores an exact floating conversation after restart without taking focus or Escape", async () => {
+	const intent = { ...nativeIntent, frame: { x: 1600, y: 900, width: 1000, height: 900 } };
+	const layout: PanelLayout = { entries: [{ id: pluginIdentity }], recent: [pluginIdentity], active: pluginIdentity, visible: true, floating: [intent] };
+	const storage = stored(layout, 2);
+	storage.set("lh:side-thread-mode", "panel"); // A later explicit Pin choice in another session.
+	const pending = deferred<Response>();
+	const f = await fixture(storage, { list: () => pending.promise.then(response => response.clone()) });
+	try {
+		const float = () => document.querySelector<HTMLElement>('[data-testid="side-thread-popover"]');
+		assert.equal(float(), null, "no floating placeholder before validating the durable side thread");
+		mainInput().focus();
+		f.setList(() => listed());
+		await act(async () => pending.resolve(listed()));
+		const box = float();
+		assert.ok(box);
+		assert.match(box.textContent!, /Saved earlier answer/);
+		assert.ok(box.querySelector('[data-testid="side-current-step"]'), "restoration stays on the saved earlier segment");
+		assert.deepEqual([box.style.left, box.style.top, box.style.width, box.style.height], ["8px", "8px", "884px", "684px"]);
+		assert.equal(document.activeElement, mainInput());
+		await act(async () => { window.dispatchEvent(new window.Event("lh:kbd-abort-turn")); });
+		assert.equal(float(), box, "passive restoration does not claim Escape from the main composer");
+		assert.deepEqual(f.layout(), layout, "clamping does not overwrite the preferred frame or change dock selection");
+		assert.equal(storage.get("lh:side-thread-mode"), "panel", "passive restoration does not replace the explicit mode preference");
+		assert.equal(nativeRoot(), undefined);
+
+		const handle = box.querySelector<HTMLElement>('[data-floating-resize="se"]')!;
+		const pointer = (kind: string, clientX: number, clientY: number) => {
+			const event = new window.Event(kind, { bubbles: true, cancelable: true });
+			Object.assign(event, { button: 0, pointerId: 1, clientX, clientY });
+			handle.dispatchEvent(event);
+		};
+		handle.setPointerCapture = () => {};
+		await act(async () => { pointer("pointerdown", 892, 692); pointer("pointermove", 542, 472); });
+		assert.deepEqual(f.layout().floating, [intent], "an unfinished gesture does not change saved geometry");
+		await act(async () => pointer("pointerup", 542, 472));
+		assert.deepEqual(f.layout().floating, [{ ...intent, frame: { x: 8, y: 8, width: 534, height: 464 } }]);
+		await f.clickSelector('[aria-label="Close side conversation"]');
+		assert.equal(float(), null);
+		assert.equal(f.layout().floating?.length ?? 0, 0);
+		await f.clickSelector('[data-side-segment-id="earlier"]');
+		assert.ok(nativeRoot(), "opening again obeys the last explicit Pin choice");
 		f.assertReadOnly();
 	} finally { await f.close(); }
 });

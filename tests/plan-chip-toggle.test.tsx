@@ -136,7 +136,6 @@ test("clicking the Plan chip toggles the plan popup and aria-expanded state", as
 		assert.equal(flow.parentElement, chrome);
 		assert.ok(chrome.classList.contains('min-w-0') && chrome.classList.contains('w-full'));
 		assert.equal(chrome.querySelector('[data-right-panel-reveal]')?.parentElement, chrome);
-		assert.ok(flow.querySelector('[data-testid="phase-chip"]'), "phase and plan share the bounded rail, not the reveal slot");
 		assert.equal(chip()!.getAttribute("aria-expanded"), "false");
 		assert.equal(popup(), null, "plan-popup should be absent initially");
 

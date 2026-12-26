@@ -13,7 +13,7 @@ import type { ServerEvent } from "../src/core/events.ts";
 import { createPluginWorkerService } from "../src/agent/plugin-workers.ts";
 import { createPluginTaskRecordStore } from "../src/store/plugin-task-records.ts";
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, authPath?: (root: string) => string) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "plugin-host-"));
 	const directory = path.join(root, "plugins");
 	fs.mkdirSync(directory);
@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
 	const notifications: unknown[] = [];
 	let servicesCreated = 0;
 	const deps: PluginHostDependencies = {
-		directory, appVersion: "0.3.7",
+		directory, appVersion: "0.3.7", authFile: authPath?.(root),
 		createServices() {
 			servicesCreated++;
 			return { learning: { directory: root, history } as unknown as PluginLearningData, inference: {} as PluginInference,
@@ -56,6 +56,129 @@ test("host error brand is process-stable, shape-checked and rejects arbitrary nu
 	}
 	assert.equal(isPluginHostError(new OtherModuleHostError(409, "unavailable")), true);
 	for (const value of [new Error("ordinary"), { status: 400, message: "unbranded" }, new PluginHostError(200, "success"), new PluginHostError(499, "not allowed"), { [Symbol.for("learnharness.plugin-host-error")]: true, status: 404, message: 42 }]) assert.equal(isPluginHostError(value), false);
+});
+
+test("storage excludes configured host credential paths and subscription files but not ordinary siblings", async t => {
+	const f = fixture(t, root => path.join(root, "plugins/example/data/local/private-key-map.json"));
+	f.plugin();
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	const dir = path.join(ctx.dataDirectory, "local");
+	const uuid = "0b5c1e8a-3f2d-4c6b-9a1e-7d4f2b8c6e10";
+	const protectedNames = ["private-key-map.json", "chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", `chatgpt-credentials.json.${uuid}.tmp`];
+	// Refuse creating an ordinary file where a protected credential directory must be.
+	await assert.rejects(ctx.storage.withWriteScope(s => s.replaceText("local", "must not block credentials")), /reserved/);
+	fs.mkdirSync(dir);
+	for (const name of protectedNames) {
+		const file = path.join(dir, name);
+		await assert.rejects(ctx.storage.withWriteScope(s => s.replaceText(`local/${name}`, "must not create")), /reserved/);
+		assert.equal(fs.existsSync(file), false);
+		fs.writeFileSync(file, "synthetic stand-in\n");
+		await assert.rejects(ctx.storage.withWriteScope(s => s.readText(`local/${name}`)), /reserved/);
+		assert.equal(fs.readFileSync(file, "utf8"), "synthetic stand-in\n");
+	}
+	await ctx.storage.withWriteScope(s => s.replaceText("local/note.json", "ordinary sibling"));
+	assert.equal(fs.readFileSync(path.join(dir, "note.json"), "utf8"), "ordinary sibling");
+});
+
+test("storage excludes canonical host credential paths through a configured directory alias", async t => {
+	const f = fixture(t, root => path.join(root, "alias/byok.json"));
+	f.plugin();
+	const dir = path.join(f.directory, "example/data/local");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.symlinkSync(dir, path.join(f.root, "alias"), "junction");
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	for (const name of ["byok.json", "xai-credentials.json", "xai-credentials.json.0b5c1e8a-3f2d-4c6b-9a1e-7d4f2b8c6e10.tmp"]) {
+		const file = path.join(dir, name);
+		await assert.rejects(ctx.storage.withWriteScope(s => s.appendJsonl(`local/${name}`, [1])), /reserved/);
+		assert.equal(fs.existsSync(file), false);
+		fs.writeFileSync(file, "synthetic stand-in\n");
+		await assert.rejects(ctx.storage.withWriteScope(s => s.readText(`local/${name}`)), /reserved/);
+	}
+});
+
+test("storage excludes a configured credential symlink's future target in the reserved temp namespace", async t => {
+	if (process.platform === "win32") return t.skip("file symlinks need privileges; the directory-alias fixture uses a junction");
+	const f = fixture(t, root => path.join(root, "outside-auth.json"));
+	f.plugin();
+	const dir = path.join(f.directory, "example/data");
+	const name = "note.tmp-0b5c1e8a-3f2d-4c6b-9a1e-7d4f2b8c6e10";
+	fs.mkdirSync(dir);
+	fs.symlinkSync(path.join(dir, name), path.join(f.root, "outside-auth.json"));
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	// Even a target that looks like a stale writer temp is host-owned here.
+	await assert.rejects(ctx.storage.withWriteScope(s => s.replaceText("note", "cannot create")), /reserved/);
+	assert.equal(fs.existsSync(path.join(dir, name)), false);
+	fs.writeFileSync(path.join(dir, name), "synthetic stand-in\n");
+	await assert.rejects(ctx.storage.withWriteScope(s => s.replaceText("note", "cannot replace")), /reserved/);
+	assert.equal(fs.readFileSync(path.join(dir, name), "utf8"), "synthetic stand-in\n");
+});
+
+test("a missing configured credential through a POSIX symlink and parent component stays reserved", async t => {
+	if (process.platform === "win32") return t.skip("POSIX resolves symlinks before evaluating the parent component");
+	const f = fixture(t, root => path.join(root, "stand-in-auth.json"));
+	f.plugin();
+	const data = path.join(f.directory, "example/data");
+	fs.mkdirSync(path.join(data, "child"), { recursive: true });
+	fs.symlinkSync(path.join(data, "child"), path.join(f.root, "branch"));
+	fs.symlinkSync("branch/../missing-private-map.json", path.join(f.root, "stand-in-auth.json"));
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	await assert.rejects(ctx.storage.withWriteScope(s => s.readText("missing-private-map.json")), /reserved/);
+	assert.equal(fs.existsSync(path.join(data, "missing-private-map.json")), false);
+	await ctx.storage.withWriteScope(s => s.replaceText("ordinary.txt", "plugin-owned"));
+	assert.equal(fs.readFileSync(path.join(data, "ordinary.txt"), "utf8"), "plugin-owned");
+});
+
+test("a continuation after a plain storage callback can acquire a fresh scope and call extractNow", async t => {
+	const f = fixture(t);
+	f.deps.extractRecordNow = async (pluginId, chatId) => {
+		assert.equal(pluginId, "example");
+		assert.equal(chatId, "scratch-chat");
+		return { status: "nothing" };
+	};
+	f.plugin();
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const ctx = await f.host.call("example", "context") as PluginBackendContext;
+	const release = Promise.withResolvers<void>();
+	let continuation: Promise<unknown> | undefined;
+	await ctx.storage.withWriteScope(s => {
+		continuation = release.promise.then(async () => {
+			assert.throws(() => s.readText("note"), /scope has closed/);
+			const extract = await ctx.records.extractNow("scratch-chat");
+			await ctx.storage.withWriteScope(fresh => fresh.replaceText("note", "normal"));
+			return extract;
+		});
+	});
+	release.resolve();
+	assert.deepEqual(await continuation, { status: "nothing" });
+	assert.equal(fs.readFileSync(path.join(ctx.dataDirectory, "note"), "utf8"), "normal");
+});
+
+test("old queued scopes cannot cross real disable and re-enable onto a successor context", async t => {
+	const f = fixture(t);
+	f.plugin();
+	await f.host.initialize(); await f.host.setEnabled("example", true);
+	const old = await f.host.call("example", "context") as PluginBackendContext;
+	await old.storage.withWriteScope(s => s.appendJsonl("order.jsonl", ["first"]));
+	const entered: number[] = [];
+	const pending = Promise.allSettled(Array.from({ length: 32 }, (_, i) => old.storage.withWriteScope(s => {
+		entered.push(i);
+		s.appendJsonl("order.jsonl", [i]);
+	})));
+	await f.host.setEnabled("example", false);
+	assert.equal(old.signal.aborted, true);
+	await f.host.setEnabled("example", true);
+	const current = await f.host.call("example", "context") as PluginBackendContext;
+	assert.notEqual(current, old);
+	await current.storage.withWriteScope(s => s.appendJsonl("order.jsonl", ["successor"]));
+	const settled = await pending;
+	assert.ok(entered.length < settled.length, "at least one queued call was invalidated before admission");
+	assert.deepEqual(entered, Array.from({ length: entered.length }, (_, i) => i));
+	assert.equal(settled.filter(x => x.status === "fulfilled").length, entered.length);
+	assert.deepEqual(await current.storage.withWriteScope(s => s.readJsonl("order.jsonl")), ["first", ...entered, "successor"]);
 });
 
 test("factory has no IO; disabled discovery never evaluates backend; broken packages remain visible", async t => {
@@ -168,16 +291,16 @@ test("background-tool factory delegates to the activation service and rejects st
 	const f = fixture(t); f.plugin(); const original = f.deps.createServices;
 	let factoryCalls = 0;
 	f.deps.createServices = info => ({ ...original(info), createBackgroundTool(context, definition) {
-		assert.deepEqual(context, { chatId: "synthetic", agent: "teacher" }); factoryCalls++;
+		assert.deepEqual(context, { chatId: "synthetic", agent: "teacher", sessionKindId: "teach" as const }); factoryCalls++;
 		return { ...definition, execute: async () => ({ content: [{ type: "text", text: "fixture" }], details: null }) };
 	} });
 	await f.host.initialize(); await f.host.setEnabled("example", true);
 	const ctx = await f.host.call("example", "context") as PluginBackendContext;
 	const definition = { name: "fixture_background", label: "Fixture", description: "Offline fixture", parameters: { type: "object" }, workerId: "worker",
 		prepare: () => ({ input: null, prompt: "Synthetic", model: { provider: "faux", id: "offline" }, maxTurns: 1 }), format: () => ({ text: "Synthetic result" }) };
-	assert.equal(ctx.createBackgroundTool({ chatId: "synthetic", agent: "teacher" }, definition).name, "fixture_background");
+	assert.equal(ctx.createBackgroundTool({ chatId: "synthetic", agent: "teacher", sessionKindId: "teach" as const }, definition).name, "fixture_background");
 	await f.host.setEnabled("example", false);
-	assert.throws(() => ctx.createBackgroundTool({ chatId: "synthetic", agent: "teacher" }, definition), /no longer active/);
+	assert.throws(() => ctx.createBackgroundTool({ chatId: "synthetic", agent: "teacher", sessionKindId: "teach" as const }, definition), /no longer active/);
 	assert.equal(factoryCalls, 1);
 });
 

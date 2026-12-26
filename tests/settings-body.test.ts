@@ -94,6 +94,9 @@ describe("parseAgentSettingsBody", () => {
 		const ollama = parseAgentSettingsBody({ search: { engine: "ollama" } });
 		assert.ok(ollama.ok);
 		assert.deepEqual(ollama.settings.search, { engine: "ollama" });
+		const deepseek = parseAgentSettingsBody({ search: { engine: "deepseek-search" } });
+		assert.ok(deepseek.ok);
+		assert.deepEqual(deepseek.settings.search, { engine: "deepseek-search" });
 		assert.equal(parseAgentSettingsBody({ search: { engine: "deepseek" } }).ok, false);
 		assert.equal(parseAgentSettingsBody({ search: { engine: "chatgpt" } }).ok, false);
 		const clear = parseAgentSettingsBody({ search: {} });
@@ -300,10 +303,11 @@ describe("SETTINGS_SECTIONS (the route's section map)", () => {
 		// compaction joined (owner round 14): its own section PUT — the
 		// threshold is engine behavior, not an agent-section key. The custom
 		// endpoint is NOT a section: it is one more provider in the Keys list,
-		// connected through POST /api/custom-provider.
+		// connected through POST /api/custom-provider. records (stage C,
+		// owner q54): plugin records' host-owned extraction switches.
 		assert.deepEqual(
 			Object.keys(SETTINGS_SECTIONS),
-			["general", "chat", "agent", "appearance", "graph", "compaction", "models", "dictation", "claudeCode", "antigravity"],
+			["general", "chat", "agent", "appearance", "graph", "records", "compaction", "models", "dictation", "claudeCode", "antigravity"],
 		);
 	});
 });

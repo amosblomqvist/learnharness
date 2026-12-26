@@ -13,7 +13,8 @@ import type { LhMessage } from "./native-messages.ts";
 import type { AntigravityResumeReference, StoredChatRecord, StoredPluginAgentRecord } from "./antigravity-resume.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
-	ChatRecord,
+	SavedChatRecord,
+	ChatSessionKindBinding,
 	ImageSnapshot,
 	ChatSettings,
 	ChatSummary,
@@ -30,6 +31,7 @@ import type {
 	SideChatThread,
 	TurnUsage,
 	NotesSource,
+	PluginSessionKindId,
 } from "./contracts.ts";
 import type { UserSettings } from "./settings.ts";
 import type { Theme, ThemeFile } from "./themes.ts";
@@ -54,11 +56,16 @@ export interface PluginTaskRecordStore {
 
 // ─── ChatStore — the session record's home (data/chats) ─────────────────────
 
+export interface ChatWriteOptions {
+	/** Native ACP input and settlement must commit by rename, even without a resume reference. */
+	nativeSettlement?: boolean;
+}
+
 export interface ChatStore {
-	/** Create a session record (persisted immediately). */
-	/** Create a session record; kind "practice" marks a practice session
-	 *  (absent = teach, the default). */
-	createChat(title: string, kind?: "practice"): ChatRecord;
+	/** Persist a new native chat (absent kind = teach). */
+	createChat(title: string, kind?: "practice"): SavedChatRecord;
+	/** Persist a new plugin chat using the host-resolved binding. */
+	createChat(title: string, kind: PluginSessionKindId, binding: ChatSessionKindBinding): SavedChatRecord;
 	/** The full record, or null if unknown id / corrupt file. */
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */
@@ -67,7 +74,7 @@ export interface ChatStore {
 	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
 	 * state — Wave B, owner-approved 2026-09-26). */
-	saveMessages(id: string, messages: LhMessage[]): void;
+	saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOptions): void;
 	/** Save a processed picture once, without changing conversation activity/order. */
 	saveImageSnapshot(id: string, snapshotId: string, image: ImageSnapshot): void;
 	/** Persist the session plan tree (plan tools call this in execute). */
@@ -76,7 +83,7 @@ export interface ChatStore {
 	 * 2026-09): idempotent per turn id — each request carries its own, so
 	 * a turn persisted twice appends once while continuation turns (which
 	 * share a response message id) each keep their usage. */
-	appendTurnUsage(id: string, entry: TurnUsage): void;
+	appendTurnUsage(id: string, entry: TurnUsage, options?: ChatWriteOptions): void;
 	/** Append one extraction-run usage entry — idempotent per startedAt. */
 	appendExtractionUsage(id: string, entry: ExtractionRunUsage): void;
 	/** Persist the per-chat model/thinking settings (the model control).
@@ -85,7 +92,7 @@ export interface ChatStore {
 	/** Rename a session (the header's click-to-edit title, 2026-09-17).
 	 * Like saveSettings: a rename is NOT conversation activity — updatedAt
 	 * stays put, so sidebar order never churns on a rename. */
-	renameChat(id: string, title: string): ChatRecord;
+	renameChat(id: string, title: string): SavedChatRecord;
 	/** Delete the session record entirely (session-deletion wave 6, owner
 	 *  2026-09-22). False when the id is unknown. The graph-ledger purge and
 	 *  job cleanup are the caller's choreography (core/graph-deletion.ts +
@@ -98,7 +105,7 @@ export interface ChatStore {
 	 *  the chat is unknown (deleted mid-answer is not an error). Silent: the
 	 *  side-chat service announces its own changes. Not conversation
 	 *  activity — updatedAt stays put. */
-	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[]): SideChatThread[] | null;
+	updateSideChats(id: string, update: (threads: SideChatThread[]) => SideChatThread[], options?: ChatWriteOptions): SideChatThread[] | null;
 	/** Internal cache access only: never included in a public thread. */
 	getSideAntigravityResume(id: string, threadId: string): AntigravityResumeReference | undefined;
 	/** Compare the canonical thread and current reference before atomic write. */
@@ -127,11 +134,6 @@ export interface GraphStore {
 	/** Append one emission checkpoint. */
 	appendCheckpoint(checkpoint: SessionCheckpoint): void;
 	readCheckpoints(): SessionCheckpoint[];
-	/** Message-granular extraction coverage (vision-extraction-coverage.md):
-	 *  append-only; one line per covered message. The chat-extraction
-	 *  checkpoint — "uncovered" is derived from these, never tracked. */
-	appendCoverage(entry: CoverageEntry): void;
-	readCoverage(): CoverageEntry[];
 
 	/** Append one cluster-naming run's usage (graph-global money channel) —
 	 *  idempotent per startedAt. */
@@ -156,18 +158,38 @@ export interface GraphStore {
 
 	/** THE DESTRUCTIVE SEAM (session-deletion wave 6, owner 2026-09-22 —
 	 *  the first non-append operation on these ledgers): atomically
-	 *  replace the full contents of any subset of the six rewritable
+	 *  replace the full contents of any subset of the rewritable graph
 	 *  ledgers. Each provided array is written to a temp file and renamed
 	 *  over the ledger (crash-safe: a torn write never replaces the
 	 *  original); absent keys leave their ledger untouched. The pure
 	 *  computation is core/graph-deletion.ts — the store only makes the
-	 *  replacement atomic. */
+	 *  replacement atomic. (Coverage rewrites go through CoverageLedger.) */
 	rewriteLedgers(next: {
 		nodes?: GraphNode[];
 		chains?: GraphChain[];
-		coverage?: CoverageEntry[];
 		checkpoints?: SessionCheckpoint[];
 	}): void;
+}
+
+// ─── CoverageLedger — host-owned extraction coverage, one per record kind ───
+// Message-granular coverage (vision-extraction-coverage.md): append-only,
+// one row per covered message; "uncovered" is DERIVED from these rows
+// against the transcript (core/coverage.ts), never tracked. Left GraphStore
+// on 2026-11-16 (session/record kinds, stage A): the HOST owns coverage for
+// every record kind — the native graph's ledger stays at
+// data/graph/coverage.jsonl; a plugin record kind's lives in its own data
+// directory (core/record-kinds.ts). Rows carry no record field: the ledger
+// is chosen by the chat's record kind, which is a function of its session
+// kind.
+
+export interface CoverageLedger {
+	/** Every row in append order. */
+	read(): CoverageEntry[];
+	/** Append one covered-message row (the merge's final step). */
+	append(entry: CoverageEntry): void;
+	/** THE DESTRUCTIVE SEAM for coverage (session/source deletion):
+	 *  atomically replace the whole ledger; [] writes an empty file. */
+	rewrite(entries: CoverageEntry[]): void;
 }
 
 /** Separate from graph ledgers and source identity, for future shared views. */
