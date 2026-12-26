@@ -207,12 +207,13 @@ export const DICTOGLOSS_AFTER_SECOND = "Write your rebuild after the second list
 export const DICTOGLOSS_TEXT_SHOWN = "The text of this passage was shown, so it takes no rebuild.";
 export const DICTOGLOSS_WRITE = "Write your rebuild.";
 
-/** Whether the chat holds a submission to this problem that showed the passage's text. */
+/** Whether the chat holds a submission to this problem after which its passage is on screen: "Show text", or an
+ * answer, which the card sets beside the passage. */
 export function textWasShown(messages: readonly unknown[], problemId: string): boolean {
   return messages.some(m => {
     const { role, customType, details } = (m ?? {}) as { role?: unknown; customType?: unknown; details?: { kind?: unknown; problemId?: unknown; typeId?: unknown; submission?: { status?: unknown } } };
     return role === "custom" && customType === "plugin-problem-submission" && details?.kind === "plugin-problem-submission" && details.problemId === problemId
-      && details.typeId === DICTOGLOSS_TYPE_ID && details.submission?.status === "text_shown";
+      && details.typeId === DICTOGLOSS_TYPE_ID && (details.submission?.status === "text_shown" || details.submission?.status === "answered");
   });
 }
 

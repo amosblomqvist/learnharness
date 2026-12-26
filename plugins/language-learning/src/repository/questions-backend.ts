@@ -208,8 +208,8 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       store, language, target,
       audio: passage => speech.drillAudio?.audioProblems(passage, { field: "passage", unavailable: DICTOGLOSS_UNAVAILABLE }) ?? [DICTOGLOSS_UNAVAILABLE],
     }),
-    // A passage whose text was shown takes no rebuild; the chat holds the submissions already accepted, and the
-    // backend the press of "Show text". The listens are the backend's count, never the card's claim.
+    // A passage whose text was shown takes no rebuild, and the card shows it once an answer is sent; the chat holds
+    // the submissions already accepted, and the backend the press of "Show text". The listens are the backend's count, never the card's claim.
     submissionProblems: (_payload, submission, { chatId, problemId }) =>
       dictoglossSubmissionProblems(counted(submission, problemId), submission.status === "answered" && (listens.textShown(problemId) || textWasShown(ctx.learning.getSession(chatId)?.messages ?? [], problemId))),
     process: (_payload, submission, { problemId }) => processDictogloss(counted(submission, problemId)),

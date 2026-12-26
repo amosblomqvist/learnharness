@@ -214,6 +214,9 @@ it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it
   assert.deepEqual(submit("p1", { status: "answered", dontKnow: true, listens: 2 }), ["The text of this passage was shown, so it takes no rebuild."], "nor \"I don't know\"");
   assert.deepEqual(submit("p1", { status: "text_shown", listens: 1 }), [], "the text shown again takes nothing");
   assert.deepEqual(submit("p2", rebuild), [], "another passage");
+  // Sending an answer puts the passage on the card, so there is no second rebuild to copy it into.
+  (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(envelope("s2", "p2", rebuild));
+  assert.deepEqual(submit("p2", rebuild), ["The text of this passage was shown, so it takes no rebuild."]);
 });
 
 it("remembers a dictogloss's Show text in the backend, per problem, so after a reload that loses the card's draft a rebuild or \"I don't know\" is still refused", async t => {
