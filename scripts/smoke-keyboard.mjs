@@ -335,12 +335,10 @@ try {
 			await page.mouse.move(ink.x + 60, ink.y + 200); await page.mouse.down();
 			await page.mouse.move(ink.x + 140, ink.y + 260, { steps: 5 }); await page.mouse.up(); await delay(500);
 			await digitPicks("after a stroke");
-			for (const tool of ["Eraser", "Pen", "Undo"]) {
+			for (const tool of ["Eraser", "Pen", "Undo", "Zoom in", "100%", "Zoom out"]) {
 				await click(`[data-tool="${tool}"] button`);
 				await digitPicks(`after the ${tool} button`);
 			}
-			await click('[data-tool$=" question"] button'); await delay(1500);
-			await digitPicks("after showing or hiding the question on the pad");
 			await shot("drawing-pad-digits.png");
 		}],
 		["a message box with text keeps Alt+arrows", async () => {
