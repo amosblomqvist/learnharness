@@ -7,6 +7,7 @@ import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
 import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts";
 import { pluginShortcutScopeLabel, usePluginShortcutPage } from "../components/plugin-shortcuts.tsx";
+import { QuestionDock } from "../components/question-dock.tsx";
 import { createPluginSessionActionContext, kbdEventForAction, loadOverrides, saveOverrides, type PluginActionContext, type PluginFrontendContext } from "../src/core/index.ts";
 import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
 (globalThis as Record<string, unknown>).React = React;
@@ -376,24 +377,50 @@ test("Settings refuses to put two app actions on one key and says why a saved pa
 
 /** A focused plugin view holding an opted-in and a plain action, and a press
  * that can be held: down, then any number of repeats, then up. */
-async function heldFixture() {
+async function heldFixture(question = false) {
 	const calls: string[] = [];
 	let controller!: InteractionLayersController, ctx!: PluginFrontendContext, complete: (() => void) | undefined, slow = false, page = "s";
 	let zoomOff!: () => void;
 	function Probe() {
 		controller = useInteractionLayers();
 		usePluginShortcutPage("/plugins/fixture/overview", () => ({ surface: "session", sessionId: page, kind: "teaching" }) as never);
-		return <div data-testid="pane"><div data-testid="page" tabIndex={-1} /><div data-testid="dialog" />
+		return <div data-testid="pane"><div data-testid="page" tabIndex={-1}>
+			{question && <QuestionDock toolName="quiz" toolCallId="held-question" expanded dictationClaim={false}
+				input={{ question: "Choose", options: [{ label: "Alpha", value: "a" }, { label: "Beta", value: "b" }], correctAnswer: "a", explanation: "A" }}
+				onExpand={() => {}} onSubmit={() => { assert.fail("the held digit must not submit"); }} />}
+		</div><div data-testid="dialog" />
 			<div data-testid="pad" data-plugin-shortcut-owner="fixture" data-plugin-shortcut-view="pad"><div data-testid="canvas" tabIndex={-1} /><div data-testid="layers" tabIndex={-1} /></div></div>;
 	}
 	const zoom = (name: string) => () => { calls.push(name); if (slow) return new Promise<void>(resolve => { complete = resolve; }); };
+	const capture = new Map<string, Set<EventListener>>();
 	const f = await mountPluginChrome({ activate(value) {
 		ctx = value;
 		zoomOff = ctx.registerAction({ id: "out", name: "Zoom out", shortcut: { scope: { views: ["pad"] }, defaultBinding: "-", repeat: true }, run: zoom("out") });
 		ctx.registerAction({ id: "in", name: "Zoom in", shortcut: { scope: { views: ["pad"] }, defaultBinding: "mod+=", repeat: true }, run: zoom("in") });
 		ctx.registerAction({ id: "draw", name: "Draw", shortcut: { scope: { views: ["pad"] }, defaultBinding: "d" }, run: zoom("draw") });
 		ctx.registerAction({ id: "bold", name: "Bold", shortcut: { scope: { views: ["pad"] }, defaultBinding: "mod+b", repeat: true }, run: zoom("bold") });
-	} }, <><Probe /><KeyboardShortcuts /></>);
+		if (question) ctx.registerAction({ id: "digit", name: "Digit", shortcut: { scope: { views: ["pad"] }, defaultBinding: "1", repeat: true }, run: zoom("digit") });
+	} }, <><Probe /><KeyboardShortcuts /></>, {
+		prepareDom({ window: win }) {
+			// Linkedom bubbles even capture listeners. Run window key capture
+			// first, so these checks can also detect any delivery to the editor.
+			const { addEventListener: add, removeEventListener: remove } = win;
+			const proto = win.HTMLElement.prototype, scroll = proto.scrollIntoView;
+			const capturesKey = (name: string, options?: boolean | EventListenerOptions) =>
+				(name === "keydown" || name === "keyup") && (options === true || typeof options === "object" && options.capture);
+			win.addEventListener = ((name: string, listener: EventListener, options?: boolean | AddEventListenerOptions) => {
+				if (!capturesKey(name, options)) { add(name, listener, options); return; }
+				if (!capture.has(name)) capture.set(name, new Set());
+				capture.get(name)!.add(listener);
+			}) as typeof win.addEventListener;
+			win.removeEventListener = ((name: string, listener: EventListener, options?: boolean | EventListenerOptions) => {
+				if (capturesKey(name, options)) capture.get(name)?.delete(listener);
+				else remove(name, listener, options);
+			}) as typeof win.removeEventListener;
+			proto.scrollIntoView = () => {};
+			return () => { win.addEventListener = add; win.removeEventListener = remove; proto.scrollIntoView = scroll; };
+		},
+	});
 	storage();
 	const lifetime = new AbortController();
 	const node = (id: string) => f.document.querySelector<HTMLElement>(`[data-testid=${id}]`)!;
@@ -406,10 +433,21 @@ async function heldFixture() {
 		const event = new window.Event(type, { bubbles: true, cancelable: true });
 		Object.assign(event, init);
 		const element = typeof target === "string" ? node(target) : target;
-		await act(async () => { if (type === "keydown") controller.captureKeyDown(event as KeyboardEvent); element.dispatchEvent(event); await tick(); });
+		const path: EventTarget[] = [];
+		for (let current: Node | null = element; current; current = current.parentNode) path.push(current);
+		Object.defineProperty(event, "composedPath", { value: () => [...path, window] });
+		Object.defineProperty(event, "target", { get: () => element, set() {} });
+		await act(async () => {
+			for (const listener of capture.get(type) ?? []) {
+				listener.call(window, event);
+				if (event.cancelBubble) return;
+			}
+			element.dispatchEvent(event);
+			await tick();
+		});
 		return event;
 	};
-	const key = (name: string) => ({ key: name, code: name === "-" ? "Minus" : name === "=" ? "Equal" : `Key${name.toUpperCase()}` });
+	const key = (name: string) => ({ key: name, code: name === "-" ? "Minus" : name === "=" ? "Equal" : name === "1" ? "Digit1" : `Key${name.toUpperCase()}` });
 	return { ...f, calls, core, send, node, key, get controller() { return controller; }, get ctx() { return ctx; },
 		down: (name: string, extra: Record<string, unknown> = {}, target?: string | HTMLElement) => send("keydown", { ...key(name), ...extra }, target),
 		repeat: (name: string, extra: Record<string, unknown> = {}, target?: string | HTMLElement) => send("keydown", { ...key(name), repeat: true, ...extra }, target),
@@ -510,6 +548,9 @@ test("a released modifier or a lost window stops the repeats and keeps them clai
 		assert.deepEqual(f.calls, []);
 		assert.equal(bare.defaultPrevented && again.defaultPrevented, true);
 		assert.deepEqual(f.core, []);
+		// macOS may not report the first B keyup while ⌘ is held.
+		await f.down("b", { metaKey: true }); await f.repeat("b", { metaKey: true });
+		assert.deepEqual(f.calls.splice(0), ["bold", "bold"], "a new press works without the old keyup");
 		await f.up("b");
 
 		for (const interrupt of [() => f.send("keydown", { key: "Shift", code: "ShiftLeft", shiftKey: true }), async () => { await act(async () => { window.dispatchEvent(new window.Event("blur")); }); }]) {
@@ -519,6 +560,90 @@ test("a released modifier or a lost window stops the repeats and keeps them clai
 			assert.deepEqual(f.calls, []);
 			await f.up("-");
 		}
+	} finally { await f.finish(); }
+});
+
+async function panelKeys(f: Awaited<ReturnType<typeof heldFixture>>) {
+	const page = f.node("page"), canvas = f.node("canvas");
+	page.dataset.lhPanel = "main";
+	f.node("pad").dataset.lhPanel = "side";
+	const field = f.document.createElement("textarea");
+	page.append(field);
+	const received: string[] = [];
+	field.addEventListener("keydown", event => received.push(event.key));
+	await act(async () => { field.focus(); canvas.focus(); });
+	return {
+		page, canvas, field, received,
+		alt: (down: boolean) => f.send(down ? "keydown" : "keyup", { key: "Alt", code: "AltLeft", altKey: down }, f.document.activeElement as HTMLElement),
+		left: (type: "keydown" | "keyup", repeat = false, altKey = true) => f.send(type,
+			{ key: "ArrowLeft", code: "ArrowLeft", altKey, repeat }, f.document.activeElement as HTMLElement),
+	};
+}
+
+test("a held repeat stays claimed across Alt+Left without taking the panel shortcut's claim", async () => {
+	const f = await heldFixture();
+	try {
+		const { canvas, field, received, alt, left } = await panelKeys(f);
+		await f.down("-"); await f.repeat("-");
+		assert.deepEqual(f.calls, ["out", "out"]);
+		await alt(true); await left("keydown");
+		assert.equal(f.document.activeElement, field, "Alt+Left restores the main panel field");
+		assert.equal((await left("keydown", true)).defaultPrevented, true, "panel shortcut owns its own repeats");
+		assert.equal((await f.repeat("-", { altKey: true }, field)).defaultPrevented, true, "the plugin still owns its repeats");
+		assert.equal(received.length, 0, "neither repeat reaches the editor");
+
+		await left("keyup");
+		assert.equal((await left("keydown", true, false)).defaultPrevented, false, "ArrowLeft keyup ends that claim");
+		await alt(false);
+		assert.equal((await f.repeat("-", {}, field)).defaultPrevented, true, "releasing Alt+Left did not release minus");
+		await act(async () => canvas.focus());
+		await alt(true);
+		await left("keydown");
+		assert.equal(f.document.activeElement, field, "a fresh Alt+Left moves focus again");
+		await alt(false);
+		assert.equal((await left("keydown", true, false)).defaultPrevented, false, "modifier release still ends the core claim");
+		assert.equal((await f.repeat("-", {}, field)).defaultPrevented, true, "modifier release still only ends the core claim");
+		assert.deepEqual(f.calls, ["out", "out"], "the action stopped repeating");
+		assert.ok(!received.includes("-"), "the held dash didn't reach the editor");
+
+		await f.up("-", field);
+		assert.equal((await f.repeat("-", {}, field)).defaultPrevented, false, "minus keyup ends only its own claim");
+		await act(async () => canvas.focus());
+		await f.down("-"); await f.repeat("-");
+		assert.deepEqual(f.calls, ["out", "out", "out", "out"], "a fresh minus works");
+	} finally { await f.finish(); }
+});
+
+test("an interrupted plugin digit cannot type into a new editor or pick a visible answer", async () => {
+	const f = await heldFixture(true);
+	try {
+		const { page, field, received, alt, left } = await panelKeys(f);
+		const selected = () => page.querySelector('[data-kbdrow="0"]')?.getAttribute("aria-checked");
+		await f.down("1"); await f.repeat("1");
+		await f.down("-"); await f.repeat("-");
+		assert.equal((await f.repeat("1")).defaultPrevented, true, "both opted-in keys are claimed");
+		assert.deepEqual(f.calls, ["digit", "digit", "out", "out"], "the old action stops, even in the same view");
+		await f.up("-");
+		await alt(true); await left("keydown"); await left("keyup"); await alt(false);
+		assert.equal(f.document.activeElement, field);
+		assert.equal((await f.repeat("1", {}, field)).defaultPrevented, true);
+		assert.ok(!received.includes("1"));
+		await act(async () => page.focus());
+		assert.equal((await f.repeat("1", {}, page)).defaultPrevented, true);
+		assert.equal(selected(), "false");
+		await f.up("1", page); await f.down("1", {}, page);
+		assert.equal(selected(), "true", "the fresh digit belongs to the question");
+	} finally { await f.finish(); }
+});
+
+test("core claims still end when the window loses focus", async () => {
+	const f = await heldFixture();
+	try {
+		await f.down("b", { metaKey: true }, "page");
+		assert.deepEqual(f.core, ["sidebar"]);
+		assert.equal((await f.repeat("b", { metaKey: true }, "page")).defaultPrevented, true);
+		await act(async () => { window.dispatchEvent(new window.Event("blur")); });
+		assert.equal((await f.repeat("b", { metaKey: true }, "page")).defaultPrevented, false);
 	} finally { await f.finish(); }
 });
 
