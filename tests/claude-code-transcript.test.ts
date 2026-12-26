@@ -9,7 +9,7 @@ import test from "node:test";
 
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 
-import { toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
+import { REPLAY_PREAMBLE, toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
 
 const READ_TOOL: Tool = { name: "read", description: "Read a file", parameters: { type: "object", properties: {} } };
 const WRITE_TOOL: Tool = { name: "write", description: "Write a file", parameters: { type: "object", properties: {} } };
@@ -95,7 +95,7 @@ test("history renders user, assistant text, tool call name+JSON args and tool re
 		"[assistant]\nIt has a heading.",
 		"[user]\nsummarise it",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("error tool results are marked as errors in the replay", () => {
@@ -112,7 +112,7 @@ test("error tool results are marked as errors in the replay", () => {
 		"[tool result mcp__learnharness__read error]\nENOENT",
 		"[user]\nwhy?",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("images in user and tool-result content become base64 image blocks", () => {
@@ -127,7 +127,7 @@ test("images in user and tool-result content become base64 image blocks", () => 
 		user("compare"),
 	];
 	assert.deepEqual(toClaudeInput(messages).userContent, [
-		{ type: "text", text: "[user]\nlook" },
+		{ type: "text", text: `${REPLAY_PREAMBLE}\n\n[user]\nlook` },
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
 		{ type: "text", text: "[tool call mcp__learnharness__screenshot] {}\n\n[tool result mcp__learnharness__screenshot]" },
 		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
@@ -143,7 +143,23 @@ test("transcript ending on a tool result renders as history with no trailing use
 		toolResult("read", [{ type: "text", text: "# Notes" }]),
 	];
 	const expected = ["[user]\nopen notes.md", '[tool call mcp__learnharness__read] {"path":"notes.md"}', "[tool result mcp__learnharness__read]\n# Notes"].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
+});
+
+test("a multi-message replay opens with the note that tool-call records are history", () => {
+	const messages: Message[] = [
+		user("quiz me"),
+		assistant([{ type: "toolCall", id: "quiz-1", name: "quiz", arguments: { question: "2+2?" } }]),
+		toolResult("quiz", [{ type: "text", text: "4" }]),
+		user("next"),
+	];
+	const [first] = toClaudeInput(messages).userContent;
+	assert.equal(first?.type, "text");
+	assert.ok(first?.type === "text" && first.text.startsWith(`${REPLAY_PREAMBLE}\n\n[user]\nquiz me`));
+});
+
+test("a single first user message is sent without the replay note", () => {
+	assert.deepEqual(toClaudeInput([user("hi")]).userContent, [{ type: "text", text: "hi" }]);
 });
 
 test("a same-name call from a different provider and its result retain their original labels", () => {
@@ -163,7 +179,7 @@ test("a same-name call from a different provider and its result retain their ori
 		"[tool result mcp__learnharness__read]\nB",
 	].join("\n\n");
 	const canonical = JSON.stringify(messages);
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 	assert.equal(JSON.stringify(messages), canonical);
 });
 
@@ -187,7 +203,7 @@ test("a replay result gets an MCP label only for a preceding call with the same 
 		"[tool result read]\nNo call",
 		"[tool result mcp__learnharness__read]\nMatch",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("unknown, already-namespaced and colliding tool labels stay as recorded", () => {
@@ -211,14 +227,14 @@ test("unknown, already-namespaced and colliding tool labels stay as recorded", (
 		"[tool result read]\nA",
 		`[tool result ${prefixed}]\nB`,
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("a reused call ID is ambiguous and leaves both calls and the result unchanged", () => {
 	const call = { type: "toolCall" as const, id: "read-1", name: "read", arguments: {} };
 	const messages: Message[] = [system({ toolsAdded: [READ_TOOL] }), assistant([call, { ...call }]), toolResult("read", [])];
 	const expected = "[tool call read] {}\n\n[tool call read] {}\n\n[tool result read]";
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("a call and result without a usable ID retain their original labels", () => {
@@ -228,7 +244,7 @@ test("a call and result without a usable ID retain their original labels", () =>
 		assistant([{ type: "toolCall", id, name: "read", arguments: {} }]),
 		toolResult("read", [], false, id),
 	];
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "[tool call read] {}\n\n[tool result read]" }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n[tool call read] {}\n\n[tool result read]` }]);
 });
 
 test("a previously declared tool no longer exposed by the new child keeps its original name", () => {
@@ -248,7 +264,7 @@ test("a previously declared tool no longer exposed by the new child keeps its or
 	].join("\n\n");
 	const input = toClaudeInput(messages);
 	assert.deepEqual(input.tools, []);
-	assert.deepEqual(input.userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(input.userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n${expected}` }]);
 });
 
 test("thinking blocks are omitted from replay", () => {
@@ -260,7 +276,7 @@ test("thinking blocks are omitted from replay", () => {
 		]),
 		user("bye"),
 	];
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "[user]\nhi\n\n[assistant]\nHello.\n\n[user]\nbye" }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: `${REPLAY_PREAMBLE}\n\n[user]\nhi\n\n[assistant]\nHello.\n\n[user]\nbye` }]);
 });
 
 test('toStreamJsonLine emits {"type":"user","message":{"role":"user","content":[...]}}', () => {
