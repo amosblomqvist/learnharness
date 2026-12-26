@@ -8,7 +8,7 @@ A background sub-agent builds a self-contained interactive demo (single-file HTM
 
 ### `visual` — precise static figures
 
-A background sub-agent hand-authors one SVG, renders it, **looks at the render**, and iterates until the picture is correct. Use it for exact spatial pictures — coordinate geometry, number lines, vectors, function plots, physical layouts — anything where a wrong coordinate asserts something false. For flows, relations, taxonomies, and comparisons, write mermaid inline instead; save `visual` for geometry mermaid's auto-layout cannot express. Input: `brief` — exactly what the figure must show: coordinates, labels, proportions, orientation. One idea per figure; the maker sees nothing else of the lesson.
+A background sub-agent hand-authors one SVG, renders it, **looks at the render**, and iterates until the picture is correct. Reserve freehand `visual` SVGs for simple, exact math or geometry — coordinate geometry, number lines, vectors, function plots, clean schematics — when no authentic source image applies (for real biological, anatomical, or photographic specimens, prefer an authentic source image or structured comparison instead of drawing freehand). For flows, relations, taxonomies, and comparisons, write mermaid inline; for spatial or anatomical comparisons, a compact comparison table, a relational mermaid diagram, and a 3D video search complement rather than duplicate one another. Input: `brief` — exactly what the figure must show: coordinates, labels, proportions, orientation. One idea per figure; the maker sees nothing else of the lesson.
 
 ### The async discipline
 
