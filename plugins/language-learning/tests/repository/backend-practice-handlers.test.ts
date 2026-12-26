@@ -201,7 +201,7 @@ it("practice-results says Not checked. for an answer whose batch the background 
   const messages = [...dictoglossPose(1, dictoglossPayload([{ id: h.ids.museum }])), dictoglossSubmit("g1", 1, { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 }), ...dictoglossConclude(1)];
   h.chat(...messages);
   const record = h.recordKinds.get("repository");
-  const batch = () => record.extract({ recordKindId: "language-learning:repository", chatId: "practice", sessionKindId: ZH_PRACTICE, batchId: "b1", messages, signal: new AbortController().signal });
+  const batch = () => record.extract({ recordKindId: "language-learning:repository", chatId: "practice", sessionKindId: ZH_PRACTICE, batchId: "b1", messages, context: { messages }, signal: new AbortController().signal });
   await assert.rejects(batch);
   assert.equal((await h.results("gp1")).answers[0].state, "checking", "a batch that failed once is retried");
   await assert.rejects(batch);
@@ -219,7 +219,7 @@ it("practice-results says Not checked. for a rebuild that reached the background
   h.chat(...messages);
   const record = h.recordKinds.get("repository");
   const deliver = (ids: string[]) => record.extract({ recordKindId: "language-learning:repository", chatId: "practice", sessionKindId: ZH_PRACTICE, batchId: ids.join(","),
-    messages: messages.filter(m => ids.includes(m.id)), signal: new AbortController().signal });
+    messages: messages.filter(m => ids.includes(m.id)), context: { messages }, signal: new AbortController().signal });
   // The host's first batch ends on the rebuild, before the tutor replies: an open tail, left for the next batch.
   await deliver(["ga1", "gr1", "g1"]);
   assert.equal(h.db().processedMessage("practice", "g1"), false, "the open tail is not saved with the first batch");

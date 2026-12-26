@@ -32,6 +32,9 @@ export interface RenderedMessage {
   teacher: boolean;
   /** Carries the end of a practice question. */
   verdict: boolean;
+  /** Set on the messages after a practice problem's pose, up to and including its end: the index of the posing
+   * message. A batch that starts among them reads from the pose, as context. */
+  problemFrom?: number;
   /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
   declared: { callId: string; entries: unknown }[];
   /** The item ids a successful due_items call handed out. */
@@ -595,13 +598,16 @@ function openEntries(declared: unknown, answered: readonly unknown[]): unknown[]
  * them; one after it is helped on that key's words. */
 function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[],
   problems: ReadonlyMap<string, PosedProblem>): void {
-  let open: { problemId: unknown; declared: unknown; answered: Map<string, unknown>; all: boolean } | null = null;
+  let open: { problemId: unknown; declared: unknown; answered: Map<string, unknown>; all: boolean; from: number } | null = null;
+  let tutor = 0;
   messages.forEach((m, i) => {
+    if (m.role === "assistant") tutor = i;
+    if (open) rendered[i]!.problemFrom = open.from;
     if (practiceClose(m)) { open = null; return; }
     if (m.role === "toolResult") {
       const snapshot = m.isError ? undefined : problemSnapshot(m);
       const type = practiceType(snapshot?.typeId);
-      if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false };
+      if (type) open = { problemId: snapshot!.problemId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false, from: tutor };
       return;
     }
     if (m.role === "assistant") return;
@@ -709,7 +715,8 @@ function closedFlags(pending: RenderedMessage[]): boolean[] {
 /** What one host batch extracts, from the whole rendered session. The host cuts batches by size, so a batch can end
  * on a learner answer that has no reply yet. Such an open tail is left for the next batch, and this batch starts with
  * the open tail the batch before it left: every message after the last closed position before the batch's first
- * message. It ends at the batch's last closed position. Null when the batch has no closed position. */
+ * message. It ends at the batch's last closed position. Null when the batch has no closed position. The context is the
+ * few messages before it, and everything from the pose when it starts inside a practice problem. */
 export function selectBatch(all: RenderedMessage[], ids: ReadonlySet<string>, contextSize = 4): Batch | null {
   const flags = closedFlags(all);
   const positions = all.flatMap((m, i) => (ids.has(m.id) ? [i] : []));
@@ -720,6 +727,7 @@ export function selectBatch(all: RenderedMessage[], ids: ReadonlySet<string>, co
   while (start > 0 && !flags[start - 1]) start--;
   const first = positions[0]!;
   const messages = all.slice(start, end + 1).filter((m, k) => start + k < first || ids.has(m.id));
-  const context = all.slice(Math.max(0, start - contextSize), start).filter(m => m.lines.length > 0);
+  const from = Math.max(0, Math.min(start - contextSize, all[start]!.problemFrom ?? start));
+  const context = all.slice(from, start).filter(m => m.lines.length > 0);
   return { messages, context, tokens: messages.reduce((sum, m) => sum + m.tokens, 0) };
 }

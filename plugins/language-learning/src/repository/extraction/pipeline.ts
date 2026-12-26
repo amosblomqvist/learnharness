@@ -1,6 +1,6 @@
 /** Batch processing: host batch → select → extract → match → resolve → save → assess. */
 import { randomUUID } from "node:crypto";
-import type { ChatRecord, ModelCatalogResponse, PluginModelSpec, PluginRecordBatch, PluginTaskOutcome, PluginWorkerService } from "learnharness-plugin-api";
+import type { ModelCatalogResponse, PluginModelSpec, PluginRecordBatch, PluginTaskOutcome, PluginWorkerService } from "learnharness-plugin-api";
 import type { Kind, NewItem, NewObservation, ObservationRow, Store } from "../db/store.ts";
 import type { QuestionType } from "../db/schema.ts";
 import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } from "./candidates.ts";
@@ -48,7 +48,6 @@ interface PipelineDeps {
   /** This plugin's id: session kind ids start with it. */
   pluginId: string;
   workers: Pick<PluginWorkerService, "start" | "wait">;
-  getSession(id: string): ChatRecord | null;
   catalog(): Promise<ModelCatalogResponse>;
   signal: AbortSignal;
   /** Called after anything the view shows has changed. */
@@ -71,6 +70,8 @@ interface PipelineStatus {
 
 /** The resolver runs on the learner's strong model when one is set, else on the auditor. */
 type Models = { extractor: PluginModelSpec; auditor: PluginModelSpec; resolver: PluginModelSpec };
+
+type DeliveredBatch = Pick<PluginRecordBatch, "chatId" | "sessionKindId" | "batchId" | "messages" | "context" | "signal">;
 
 export class Pipeline {
   readonly status: PipelineStatus = { running: false, waitingForModels: false, lastError: null, lastRunAt: null };
@@ -108,7 +109,7 @@ export class Pipeline {
   /** The record kind's extract: fold one host batch into the repository. Resolving lets the host mark the
    * batch covered; rejecting leaves it for a later retry. A batchId already saved or skipped resolves at once. A batch
    * rejected by the model three times is skipped; an outage or unset models never count as a try. */
-  extractBatch(batch: Pick<PluginRecordBatch, "chatId" | "sessionKindId" | "batchId" | "messages" | "signal"> & { recordKindId?: string }): Promise<void> {
+  extractBatch(batch: DeliveredBatch & { recordKindId?: string }): Promise<void> {
     return this.serial(async () => {
       batch.signal.throwIfAborted();
       if (this.deps.store.batchState(batch.batchId)?.outcome) return;
@@ -144,7 +145,7 @@ export class Pipeline {
     if (!this.deps.signal.aborted) this.deps.changed();
   }
 
-  private async foldBatch(batch: Pick<PluginRecordBatch, "chatId" | "sessionKindId" | "batchId" | "messages" | "signal">): Promise<void> {
+  private async foldBatch(batch: DeliveredBatch): Promise<void> {
     const { store } = this.deps;
     const { chatId, batchId } = batch;
     // Every message the batch reads, the open tail carried from the batch before included.
@@ -153,9 +154,8 @@ export class Pipeline {
       const kind = languageKind(this.deps.pluginId, batch.sessionKindId);
       if (!kind) throw new Error(`${batch.sessionKindId} is not a language session kind.`);
       if (!store.settings().languages.includes(kind.language)) throw new NotListed(`${kind.language} is not on the languages list.`);
-      const record = this.deps.getSession(chatId);
-      if (!record) throw new Error(`Chat ${chatId} could not be read.`);
-      const all = renderAll(record.messages);
+      // The host's captured transcript, which the batch's members and coverage belong to, not the chat as it is now.
+      const all = renderAll(batch.context.messages);
       const selected = selectBatch(all, new Set(batch.messages.map(m => m.id)));
       for (const m of selected?.messages ?? []) read.add(m.id);
       if (!selected || !selected.messages.some(m => m.evidenceText)) {

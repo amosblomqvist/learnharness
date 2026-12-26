@@ -127,7 +127,7 @@ it("asks the host to extract a practice chat right after a turn that concluded a
 it("extracts a host batch through the record kind", async t => {
   const h = harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: "language-learning:es-lesson" }], { languages: ["es"] });
   const record = h.recordKinds.get("repository");
-  await record.extract({ recordKindId: "language-learning:repository", chatId: "c1", sessionKindId: "language-learning:es-lesson", batchId: "b1", messages: closedChat, signal: new AbortController().signal });
+  await record.extract({ recordKindId: "language-learning:repository", chatId: "c1", sessionKindId: "language-learning:es-lesson", batchId: "b1", messages: closedChat, context: { messages: closedChat }, signal: new AbortController().signal });
   assert.equal(h.starts.length, 1);
   assert.match(JSON.stringify(h.starts[0]!.input.evidence), /Es casa/);
   assert.equal(h.db().batchState("b1")?.outcome, "saved");

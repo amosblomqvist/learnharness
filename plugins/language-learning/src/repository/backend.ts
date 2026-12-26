@@ -159,7 +159,6 @@ function pipelineOf({ ctx, store, changed }: Repository, skipped: ReturnType<typ
   return new Pipeline({
     store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed,
     skipped: skipped.add,
-    getSession: id => ctx.learning.getSession(id),
     catalog: () => ctx.inference.catalog(),
   });
 }

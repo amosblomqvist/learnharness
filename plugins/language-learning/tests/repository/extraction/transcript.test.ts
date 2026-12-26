@@ -740,3 +740,21 @@ it("reads \"I don't know\" on a dictogloss as the press marker when it judges on
   assert.deepEqual(byId.get("g2")!.lines, ['SUBMISSION [g2] (pressed "I don\'t know")']);
   assert.deepEqual(byId.get("g2")!.test, { modality: null, task: "cued_recall", form: "hear_type", type: "dictogloss", target: [{ id: 3 }] });
 });
+
+it("a batch that starts inside a practice problem reads from the pose, however long ago it was posed", () => {
+  const snapshot = { problemId: "p9", typeId: "drill", input: { statement: "Recall the word for dog.", payload: { form: "write_cued", target: [{ id: 1 }], modelSolution: "perro" } } };
+  const chat = [
+    { id: "a0", role: "assistant", content: [{ type: "text", text: "Ready." }], stopReason: "stop", timestamp: 1 },
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "d9", name: "drill", arguments: {} }], stopReason: "toolUse", timestamp: 2 },
+    { id: "r1", role: "toolResult", toolCallId: "d9", toolName: "drill", content: [], timestamp: 3, ...stamped(snapshot) },
+    ...[1, 2, 3, 4].flatMap(n => [
+      { id: `u${n}`, role: "user", content: `question ${n}`, timestamp: 4 },
+      { id: `t${n}`, role: "assistant", content: [{ type: "text", text: `help ${n}` }], stopReason: "stop", timestamp: 5 },
+    ]),
+  ] as unknown as LhMessage[];
+  const all = renderAll(chat);
+  const late = selectBatch(all, new Set(["u4", "t4"]))!;
+  assert.deepEqual(late.messages.map(m => m.id), ["u4", "t4"]);
+  assert.equal(late.context[0]!.id, "a1");
+  assert.match(late.context[0]!.lines[0]!, /^PROBLEM \[d9\]/);
+});
