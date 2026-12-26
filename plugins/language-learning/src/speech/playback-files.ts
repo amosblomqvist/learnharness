@@ -37,7 +37,7 @@ function identifier(value: unknown): string {
 /** Sessions purged while the plugin has been running: a save still on its way must not bring their files back. */
 const purgedSessions = new Set<string>();
 
-/** What two saves of one question add up to: the newer speed, and every speed and line replay either of them heard. */
+/** What two saves of one question add up to: the newer one's speed, and every speed and line replay either of them heard. */
 function joined(before: SavedPlayback, next: SavedPlayback): SavedPlayback {
   const union = (a: readonly PlaybackRate[], b: readonly PlaybackRate[]) => [...new Set([...a, ...b])];
   const lines = new Map(before.lineReplays.map(replay => [replay.line, replay]));
@@ -89,13 +89,16 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
       const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
       const file = fileOf(identifier(questionId));
       const session = identifier(chatId);
-      let saved = readSaved(input);
+      // A save without a speed keeps the one already chosen.
+      const given = (input as { speed?: unknown }).speed;
+      let saved = readSaved({ ...(input as object), speed: given ?? 1 });
       if (purgedSessions.has(purgedKey(session)) || !exists(session)) throw new Error("That session was deleted.");
       checkDirectory();
       const before = stored(file);
       if (before) {
         if (before.version !== VERSION || before.chatId !== session) throw new Error("Unrecognised saved playback.");
-        saved = joined(readSaved(before), saved);
+        const kept = readSaved(before);
+        saved = joined(kept, { ...saved, speed: given === undefined ? kept.speed : saved.speed });
       }
       writeJson(directory, file, { version: VERSION, chatId: session, ...saved });
     },

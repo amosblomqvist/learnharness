@@ -237,8 +237,12 @@ it("asks again after a quiet wait when a dismissal finds an extraction already r
   busy = true;
   h.emit("record-changed", "drill");
   await flush();
+  t.mock.timers.tick(10 * 60_000);
+  await flush();
   busy = false;
   t.mock.timers.tick(10 * 60_000);
   await flush();
-  assert.deepEqual(h.extractNow, ["drill", "drill"]);
+  t.mock.timers.tick(24 * 60 * 60_000);
+  await flush();
+  assert.deepEqual(h.extractNow, ["drill", "drill", "drill"], "until it is read, and no longer");
 });

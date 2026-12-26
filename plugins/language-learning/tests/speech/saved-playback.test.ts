@@ -123,3 +123,25 @@ test("an open card takes in the slow speed another window saved", async t => {
   assert.deepEqual(there.get("q1").lineReplays, [{ line: 1, count: 1, rates: [1, 0.75] }]);
   assert.equal(there.get("q1").speed, undefined, "the other window's speed switch stays its own");
 });
+
+test("a window that only listened never undoes the speed chosen in another", async t => {
+  const { files } = filesIn(t);
+  const here = createPlaybackStore(saverOf(files)), there = createPlaybackStore(saverOf(files));
+  const chosen = speedMemory(here, "q1", "c1"), other = speedMemory(there, "q1", "c1");
+  await settle();
+  chosen.choose(0.75);
+  await settle();
+  there.refresh("q1");
+  await settle();
+  await settle();
+  assert.equal(other.current(), 1);
+  there.update("q1", record => startedAt(record, 1));
+  await settle();
+  await settle();
+  assert.deepEqual(files.read({ questionId: "q1", chatId: "c1" }), { speed: 0.75, rates: [1], lineReplays: [] });
+  other.choose(0.75);
+  other.choose(1);
+  await settle();
+  await settle();
+  assert.equal(files.read({ questionId: "q1", chatId: "c1" })!.speed, 1, "a choice made there is kept");
+});

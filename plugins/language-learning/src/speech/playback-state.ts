@@ -25,7 +25,8 @@ export type SavedPlayback = Pick<PlaybackRecord, "rates" | "lineReplays"> & { re
 /** Where `SavedPlayback` is kept. */
 export interface PlaybackSaver {
   load(questionId: string, chatId: string): Promise<SavedPlayback | null>;
-  save(questionId: string, chatId: string, saved: SavedPlayback): Promise<unknown>;
+  /** `speed` is sent only when it was chosen here, so listening in another window never undoes a choice. */
+  save(questionId: string, chatId: string, saved: Omit<SavedPlayback, "speed"> & { readonly speed?: PlaybackRate }): Promise<unknown>;
 }
 export interface LineReplayRecord { readonly line: number; readonly count: number; readonly rates: readonly PlaybackRate[] }
 
@@ -53,7 +54,7 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
   let stopActive: (() => boolean) | undefined;
   const stopPlayback = () => stopActive?.() ?? false;
   /** Opened questions: their chat, what is on disk, and the load or save under way. */
-  const opened = new Map<string, { chatId: string; written: string; queue: Promise<void> }>();
+  const opened = new Map<string, { chatId: string; written: string; chose: boolean; queue: Promise<void> }>();
   const set = (questionId: string, next: PlaybackRecord) => {
     records.set(questionId, next);
     for (const listener of [...(listeners.get(questionId) ?? [])]) listener(next);
@@ -66,8 +67,12 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       if (opened.get(questionId) !== entry) return;
       const saved = savedPart(records.get(questionId) ?? EMPTY);
       const text = JSON.stringify(saved);
-      if (text === entry.written) return;
-      await saver.save(questionId, entry.chatId, saved);
+      const chose = entry.chose;
+      if (text === entry.written && !chose) return;
+      entry.chose = false;
+      const { speed, ...heard } = saved;
+      try { await saver.save(questionId, entry.chatId, chose ? { speed, ...heard } : heard); }
+      catch (error) { entry.chose ||= chose; throw error; }
       entry.written = text;
     }).catch(error => console.warn("Language Learning couldn't save the audio speed.", error));
   };
@@ -77,11 +82,21 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       set(questionId, change(records.get(questionId) ?? EMPTY));
       persist(questionId);
     },
+    /** The learner picked a speed on this card. */
+    choose(questionId: string, speed: PlaybackRate): void {
+      const record = records.get(questionId) ?? EMPTY;
+      // The card also calls this to follow a speed that was just read back.
+      if (record.speed === speed) return;
+      const entry = opened.get(questionId);
+      if (entry) entry.chose = true;
+      set(questionId, { ...record, speed });
+      persist(questionId);
+    },
     /** A card with audio is shown: bring back its saved playback, once. Nothing is saved for a question whose
      * saved playback couldn't be read, so it is never overwritten; the next card tries again. */
     open(questionId: string, chatId: string): void {
       if (!saver || opened.has(questionId)) return;
-      const entry = { chatId, written: JSON.stringify(savedPart(EMPTY)), queue: Promise.resolve() };
+      const entry = { chatId, written: JSON.stringify(savedPart(EMPTY)), chose: false, queue: Promise.resolve() };
       opened.set(questionId, entry);
       entry.queue = saver.load(questionId, chatId).then(saved => {
         if (!saved || opened.get(questionId) !== entry) return;
@@ -186,7 +201,7 @@ export function speedMemory(store: PlaybackStore, questionId: string, chatId: st
   store.open(questionId, chatId);
   return {
     current: () => store.get(questionId).speed ?? 1,
-    choose: speed => store.update(questionId, record => ({ ...record, speed })),
+    choose: speed => store.choose(questionId, speed),
     subscribe: listener => store.subscribe(questionId, () => listener()),
   };
 }

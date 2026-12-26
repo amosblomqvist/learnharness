@@ -168,10 +168,14 @@ function pipelineOf({ ctx, store, changed }: Repository, skipped: ReturnType<typ
  * aborted or could not run waits for another quiet period. */
 function quietExtraction({ ctx, store, languageChat }: Repository) {
   const extractNow = (chatId: string) => ctx.records.extractNow(chatId).catch(() => undefined);
+  /** Chats with a dismissal still to read: an extraction already running captured the chat before it. */
+  const dismissals = new Set<string>();
   const runQuiet = async (chatId: string) => {
     const result = await extractNow(chatId);
-    if (result === undefined || result.status === "failed" || result.status === "aborted") quiet.retry(chatId);
+    if (result === undefined || result.status === "failed" || result.status === "aborted" || (result.status === "busy" && dismissals.has(chatId))) quiet.retry(chatId);
+    else dismissals.delete(chatId);
   };
+  const dismissed = (chatId: string) => { dismissals.add(chatId); void runQuiet(chatId); };
   const quiet = new QuietTimers({
     delayMs: () => store.settings().quietMinutes * 60_000,
     fire: chatId => { if (languageChat(chatId)) void runQuiet(chatId); },
@@ -179,7 +183,7 @@ function quietExtraction({ ctx, store, languageChat }: Repository) {
     clearTimer: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
   });
   ctx.signal.addEventListener("abort", () => quiet.dispose(), { once: true });
-  return { quiet, extractNow, runQuiet };
+  return { quiet, extractNow, runQuiet, dismissed };
 }
 type Extraction = ReturnType<typeof quietExtraction>;
 
@@ -458,7 +462,7 @@ function turnTracker(ctx: PluginBackendContext) {
 /** What follows each turn of a language chat. A practice turn saves the words its questions brought, and one that
  * concluded a problem is extracted right away. A lesson turn saves its "new" words, and once the summary card's turn has
  * ended the rest of the lesson is extracted right away. Every settled turn restarts the chat's quiet wait. */
-function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => void {
+function watchTurns(repo: Repository, { quiet, extractNow, dismissed }: Extraction): () => void {
   const { ctx, languageChat } = repo;
   const turns = turnTracker(ctx);
   return ctx.events.on(event => {
@@ -477,10 +481,7 @@ function watchTurns(repo: Repository, { quiet, extractNow }: Extraction): () => 
       // The learner dismissing a practice question ends it with no turn, so it is extracted as a conclusion is.
       const last = ctx.learning.getSession(event.chatId)?.messages.at(-1);
       if (languageChat(event.chatId)?.shape !== "practice" || !last || !practiceClose(last)) return;
-      // An extraction already running captured the chat before the dismissal: try again after a quiet wait.
-      void extractNow(event.chatId).then(result => {
-        if (!result || result.status === "busy" || result.status === "failed" || result.status === "aborted") quiet.retry(event.chatId);
-      });
+      dismissed(event.chatId);
     }
   });
 }
