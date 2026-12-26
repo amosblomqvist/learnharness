@@ -344,6 +344,14 @@ Teaching questions and practice problems deliberately use different native autho
 - **Practice:** accepted pose acknowledgement details contain `pluginProblem`; native
   acknowledgements already persist, so no second question ledger is needed. Native and
   plugin poses share one active-problem gate and the existing `conclude` assessment.
+  For bound practice sessions a per-agent ledger binds the accepted record target to
+  the executed pose and its clean acknowledgement. Pi and Antigravity ACP stamp it
+  at the same canonical save boundary after call-id remapping and a final source
+  check. ACP additionally requires a finished terminating MCP response and
+  synchronized native close/retirement. The stamp changes plugin extraction's
+  semantic fingerprint but neither the model projection nor native replay authority.
+  A later resume-reference write failure blocks that pose without undoing its
+  saved acknowledgement; a missing reference alone does not block continuation.
   Each submission validates, optionally processes, saves observations and continues.
   Missing/incompatible implementations leave the problem active but unavailable, with
   native dismissal; no text-editor fallback. See the [problem contract](plugin-problem-contract.md).
@@ -383,6 +391,20 @@ reveal, process or submit. Data stays bound across awaits; opaque targets keep t
 lifetimes. Disabled predicates use lazy render snapshots; clicks capture afresh through
 the action error boundary. See [view context](plugin-view-context.md).
 
+## Backend file storage
+
+`PluginBackendContext.storage` serializes bounded local read/check/write scopes
+per canonical plugin data root in the host process. The adapter lives in
+`src/store/plugin-storage.ts`; strict newline and
+flush policies are separate from the legacy graph JSONL adapter. Native graph
+paths, file format, and read behavior are unchanged. Plugin record extract and
+purge hooks acquire host record authority before entering a storage scope; a
+scope cannot start `records.extractNow` or acquire another scope. The captured
+hook lease is checked even when an async continuation tries to write after its
+hook settled. Storage is not an admission service for source revisions or a
+substitute for host coverage/deletion coordination. See [the authoring
+contract](plugin-authoring.md#scoped-file-storage) for guarantees and limits.
+
 ## Inference, persistent work and recovery
 
 `plugin-inference.ts` reuses host model/provider admission, consent, cancellation and
@@ -402,8 +424,10 @@ including queued tasks. Recovery never replays arbitrary tools.
 `createBackgroundTool` returns a native dispatch ack and links a generic host job.
 Worker outcome and later delivery are separate durable facts: persist generic outcome
 before async formatting, use existing wake/steer gates and deterministic delivery IDs,
-and retain readable fallback when formatting/plugin availability fails. Restart re-delivers
-persisted results, not formatters/tools. A finished worker's pending delivery is not
+and retain readable fallback when formatting/plugin availability fails. An accepted task
+may finish after its saved chat binding is revoked, but it publishes no further result
+content to the chat, and bound restart recovery without the original authority omits
+generic fallback. A finished worker's pending delivery is not
 canceled by END. Plugin renderers replace only the result body, not host identity/status/errors.
 
 One process-global FIFO admission pool limits background **model streams**, releasing

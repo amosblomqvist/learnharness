@@ -5,6 +5,7 @@ import { HostMarkdown } from "../../../components/host-markdown.tsx";
 import { InteractionLayersProvider, createInteractionLayers } from "../../../components/interaction-layers.tsx";
 import { PluginFrontendManager } from "../../../components/plugin-manager.ts";
 import { dispatchPluginActionShortcut } from "../../../components/plugin-shortcuts.tsx";
+import { trackHeldKeys } from "../../../components/held-keys.ts";
 import { registerSurfaceBoundary } from "../../../components/plugin-surface-targets.ts";
 import { createPluginUiStore, PluginUiHost } from "../../../components/plugin-ui-host.tsx";
 import { closeRegisteredPageWindow, openRegisteredPageWindow } from "../../../components/registered-page-windows.ts";
@@ -228,7 +229,8 @@ function submissionFor() {
 }
 window.fixture = {
   errors, calls, attempts, markdownLog, mathSeen: false, diagramSeen: false, holdMarkdown: false, placement: undefined, failSetting: false, failLifecycle: false,
-  async showQuestion(showQuestion) { await ctx.call("set-show-question", { showQuestion }); },
+  // The Settings → Drawing Pad row, the only place the question is switched.
+  async showQuestion(showQuestion) { await settingsSchema.rows.find(row => row.label === "Show question").onChange(showQuestion); },
   releaseMarkdown() { for (const render of heldMarkdown.splice(0)) render(); },
   pendingMarkdown() { return heldMarkdown.length; },
   holdPoseReads: false,
@@ -320,6 +322,7 @@ window.fixture = {
 };
 topButton.onclick = () => { void manager.runAction("drawing-pad", action, () => viewContext()); };
 window.addEventListener("keydown", event => { layers.getEventOwner(event); }, { capture: true, signal: controller.signal });
+controller.signal.addEventListener("abort", trackHeldKeys(window), { once: true });
 window.addEventListener("keydown", event => {
   const invoked = dispatchPluginActionShortcut(event, manager, layers);
   window.fixture.keyEvents.push({ binding: eventBinding(event), invoked, prevented: event.defaultPrevented });

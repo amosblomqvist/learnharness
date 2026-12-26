@@ -44,7 +44,14 @@ test("core activation uses separate writable data, pinned assets, and persisted 
 	assert.equal(ctx.directory, code); assert.equal(ctx.dataDirectory, path.join(f.core.dataDirectory, "official"));
 	const community = await f.host.call("community", "context") as PluginBackendContext;
 	assert.equal(community.dataDirectory, path.join(f.directory, "community", "data"));
-	fs.writeFileSync(path.join(ctx.dataDirectory, "private.json"), "private");
+	let nestedExtract: ReturnType<typeof ctx.records.extractNow> | undefined;
+	await ctx.storage.withWriteScope(scope => {
+		scope.replaceText("private.json", "private");
+		nestedExtract = ctx.records.extractNow("any-chat");
+	});
+	assert.deepEqual(await nestedExtract, { status: "refused", reason: "re-entry" });
+	assert.equal(await community.storage.withWriteScope(scope => scope.readText("private.json")), undefined);
+	assert.equal(fs.readFileSync(path.join(ctx.dataDirectory, "private.json"), "utf8"), "private");
 	assert.throws(() => f.host.asset("official", ["data", "private.json"]));
 	assert.throws(() => f.host.asset("official", ["backend.cjs"]));
 	assert.match(Buffer.from(f.host.asset("official", ["main.js"]).bytes).toString(), /activate/);
@@ -52,7 +59,9 @@ test("core activation uses separate writable data, pinned assets, and persisted 
 	fs.writeFileSync(path.join(code, "main.js"), "export const changed = true;");
 	await f.host.refresh(); assert.match(f.host.list().find(p => p.id === "official")!.error!, /Restart required/);
 	assert.doesNotMatch(Buffer.from(f.host.asset("official", ["main.js"]).bytes).toString(), /changed/);
-	await f.host.setEnabled("official", false); await f.host.dispose();
+	await f.host.setEnabled("official", false);
+	await assert.rejects(ctx.storage.withWriteScope(() => assert.fail("retired activation wrote")));
+	await f.host.dispose();
 	const restarted = createPluginHost(f.deps); t.after(() => restarted.dispose()); await restarted.initialize();
 	assert.equal(restarted.list().find(p => p.id === "official")!.enabled, false);
 	assert.equal(restarted.list().find(p => p.id === "community")!.enabled, true);
