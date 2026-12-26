@@ -260,6 +260,8 @@ export function deliverJobResult(steer: SteerMessage, current?: () => boolean, s
 	}
 	if (steer.customType === "probe-handoff") state().failedHandoffs.delete(chatId);
 	const entry = queueSteer(chatId, steer, false, current && { current, signal });
+	const live = state().liveAgents.get(chatId);
+	if (live && isTurnRunning(chatId) && steer.customType !== "probe-handoff") handOffEligible(chatId, live);
 	void pump(chatId);
 	return entry.promise;
 }
@@ -397,6 +399,17 @@ export function registerLiveAgent(chatId: string, agent: Agent, allowDeferred = 
 		if (entry.waking && wakeSteerIds?.has(entry.steer.id)) entry.wakeAgent = agent;
 	}
 	handOffEligible(chatId, agent);
+}
+
+/** Ensure any pending automatic job steers for `chatId` are handed to its live
+ *  agent right away (when background follow-up is allowed). */
+export function handOffLiveSteers(chatId: string): "handed" | "deferred" | "none" {
+	const live = state().liveAgents.get(chatId);
+	if (!live || !isTurnRunning(chatId)) return "none";
+	if (!automaticFollowUpAllowed(chatId, live)) return "deferred";
+	restorePendingDeliveries(chatId);
+	handOffEligible(chatId, live);
+	return "handed";
 }
 
 /** A parked user steer: the message plus the agent it was last handed to

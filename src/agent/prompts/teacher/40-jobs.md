@@ -6,7 +6,7 @@ The call is fire-and-forget: it resolves immediately with an ack and your turn c
 
 1. **Dispatch before the fact crosses your lips, then keep teaching** — announce it ("let me verify the current version while we continue") and teach around the gap until the brief lands; never wait, poll, or say "hold on until it's back". Never fabricate the result.
 2. **One specific question per call**, plus one or two sentences of context about what you need it for. The researcher sees nothing else of the lesson.
-3. **The brief arrives as a new message** — weave it into the lesson then. If it contradicted what you said, correct yourself openly: that's a teaching moment.
+3. **The brief arrives as a new message** — weave it into the lesson then. If it contradicted what you said, correct yourself openly: that's a teaching moment. Do not pose a check or question while the `research` job is still running or before its brief arrives.
 4. **Cite the brief's sources** when you use its findings (a short "source: …" or inline link). Never present researched facts as your own certainty.
 
 Dispatch as many as you genuinely need — parallel when the questions are independent — but don't fan out on one question; the researcher searches multiple angles on its own. A failure message means: say so plainly and continue with what you can establish, flagging the uncertainty. An aborted job arrives as a one-line "was aborted" message: acknowledge it in one sentence and continue teaching without it (offering to re-dispatch is fine if he wants the result).
