@@ -243,9 +243,9 @@ export const CUSTOM_MODEL_DEFAULT_MAX_TOKENS = 4096;
 /** Custom budgets accept every positive integer, including small output caps. */
 export const CUSTOM_MODEL_PIN_FLOOR = 1;
 
-/** One discovered custom model. `image`/`reasoning`/`context`/`maxTokens` are
- *  detected from the endpoint's /models metadata; anything it omits falls back
- *  to a default. */
+/** One discovered custom model. `image`/`reasoning`/`context`/`maxTokens`/
+ *  `thinkingLevels` are detected from the endpoint's /models metadata;
+ *  anything it omits falls back to a default. */
 export interface CustomModel {
 	id: string;
 	/** Accepts image input (Vision-capable). Default false (text-only). */
@@ -257,6 +257,12 @@ export interface CustomModel {
 	context?: number;
 	/** Max output tokens, from the endpoint. Absent → the default. */
 	maxTokens?: number;
+	/** The efforts the endpoint publishes for itself, in pi's names and pi's
+	 *  order, never "off" (always offered). A listed effort is what its server
+	 *  accepts; pi's standard set would offer an effort the endpoint rejects and
+	 *  hide ones it accepts. Absent → the endpoint publishes only reasoning
+	 *  support, and pi's standard set applies, as before. */
+	thinkingLevels?: ThinkingLevel[];
 }
 
 /** A user pin for one custom model: it beats what the endpoint publishes
@@ -685,6 +691,15 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = [
 	"max",
 ];
 
+/** The endpoint's published list, as pi levels: pi's own order (so the
+ *  picker order is stable), "off" excluded (always offered), duplicates
+ *  collapsed. A name pi has no level for — a server's `extra`, `auto` or
+ *  `default` — drops: pi cannot send it, and inventing a mapping would be
+ *  guessing at what the endpoint accepts. */
+export function parseThinkingLevels(raw: readonly unknown[]): ThinkingLevel[] {
+	return THINKING_LEVELS.filter((level) => level !== "off" && raw.some((value) => typeof value === "string" && value.trim().toLowerCase() === level));
+}
+
 function sanitizeRoleOverride(raw: unknown): RoleModelOverride | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const r = raw as Record<string, unknown>;
@@ -763,7 +778,8 @@ export function sanitizeCustomModelOverrides(
 
 /** The customProvider section: normalized base URL (invalid → dropped) and
  *  discovered models (ids trimmed, dupes/empties dropped; image kept only when
- *  true; token counts only as positive ints). Clamp-never-reject. */
+ *  true; token counts only as positive ints; efforts only pi's own names).
+ *  Clamp-never-reject. */
 function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSettings {
 	const out: CustomProviderSettings = {};
 	if (typeof raw.credentialBindingId === "string" && /^[a-f0-9]{32}$/.test(raw.credentialBindingId)) out.credentialBindingId = raw.credentialBindingId;
@@ -787,6 +803,8 @@ function sanitizeCustomProvider(raw: Record<string, unknown>): CustomProviderSet
 			if (context) model.context = context;
 			const maxTokens = positiveInt(rec.maxTokens);
 			if (maxTokens) model.maxTokens = maxTokens;
+			const thinkingLevels = Array.isArray(rec.thinkingLevels) ? parseThinkingLevels(rec.thinkingLevels) : [];
+			if (thinkingLevels.length) model.thinkingLevels = thinkingLevels;
 			byId.set(id, model);
 		}
 		out.models = [...byId.values()];

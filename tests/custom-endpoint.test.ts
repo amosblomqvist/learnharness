@@ -2,8 +2,9 @@
  * Tests for the custom OpenAI-compatible endpoint (custom-endpoint wave).
  * Covers the pure core (normalizeBaseUrl, customProviderUsable, the sanitizer,
  * resolution), the deep server module (provider build + live sync + model
- * discovery incl. image-modality, reasoning detection and the per-model user
- * pins), the pins' strict write-side parser, and the catalog federation row.
+ * discovery incl. image-modality, reasoning detection, the endpoint's published
+ * efforts and the per-model user pins), the pins' strict write-side parser, and
+ * the catalog federation row.
  * No network: the discovery probe runs against a stubbed fetch.
  */
 
@@ -16,6 +17,7 @@ import {
 	customProviderUsable,
 	normalizeBaseUrl,
 	parseModelIds,
+	parseThinkingLevels,
 	sanitizeCustomModelOverrides,
 	sanitizeUserSettings,
 } from "../src/core/settings.ts";
@@ -86,6 +88,27 @@ describe("sanitizeUserSettings — customProvider", () => {
 			},
 		});
 		assert.deepEqual(out?.customProvider?.models, [{ id: "thinker", reasoning: true }, { id: "plain" }]);
+	});
+	it("keeps a saved effort list in pi's order and drops names pi has no level for", () => {
+		const out = sanitizeUserSettings({
+			customProvider: {
+				baseUrl: "https://h/v1",
+				models: [
+					{ id: "old", reasoning: true }, // saved before efforts were read
+					{ id: "swapped", reasoning: true, thinkingLevels: ["High", "low", "off", "extra", "low", 3] },
+					{ id: "junk", reasoning: true, thinkingLevels: "high" },
+				],
+			},
+		});
+		assert.deepEqual(out?.customProvider?.models, [
+			{ id: "old", reasoning: true },
+			{ id: "swapped", reasoning: true, thinkingLevels: ["low", "high"] },
+			{ id: "junk", reasoning: true },
+		]);
+	});
+	it("parseThinkingLevels keeps pi's names, in pi's order, without off", () => {
+		assert.deepEqual(parseThinkingLevels(["max", "Extra", " High ", "off", "none", "high", 3]), ["high", "max"]);
+		assert.deepEqual(parseThinkingLevels([]), []);
 	});
 });
 
@@ -280,6 +303,38 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.deepEqual(getSupportedThinkingLevels(plain!), ["off"]);
 	});
 
+	it("offers exactly the efforts the endpoint publishes — pi's own set is not the endpoint's promise", () => {
+		const provider = buildOpenAiCompatibleProvider({
+			baseUrl: "http://h/v1",
+			models: [
+				{ id: "three", reasoning: true, thinkingLevels: ["low", "medium", "high"] },
+				{ id: "wide", reasoning: true, thinkingLevels: ["xhigh", "max"] },
+				{ id: "liar", reasoning: true, thinkingLevels: ["low"] },
+			],
+			overrides: { liar: { reasoning: false } },
+		});
+		const [three, wide, liar] = provider.getModels();
+		// `minimal` is pi's own level, not one this endpoint granted: offering it
+		// sends an effort a llama.cpp template can reject with a 400.
+		assert.deepEqual(getSupportedThinkingLevels(three!), ["off", "low", "medium", "high"]);
+		assert.deepEqual(getSupportedThinkingLevels(wide!), ["off", "xhigh", "max"], "a map is the only way pi offers xhigh/max at all");
+		assert.deepEqual(getSupportedThinkingLevels(liar!), ["off"], "the reasoning pin still wins over the endpoint's list");
+	});
+
+	it("a reasoning:true pin over a published list keeps the endpoint's efforts", () => {
+		const provider = buildOpenAiCompatibleProvider({
+			baseUrl: "http://h/v1",
+			models: [{ id: "quiet", reasoning: true, thinkingLevels: ["low", "high"] }],
+			overrides: { quiet: { reasoning: true } },
+		});
+		const [quiet] = provider.getModels();
+		// The pin declares the CAPABILITY; the endpoint's list still says which
+		// efforts its chat template maps. A pin that widened the ladder here
+		// would put pi's `minimal`/`medium` back on a server that rejects them.
+		assert.equal(quiet!.reasoning, true);
+		assert.deepEqual(getSupportedThinkingLevels(quiet!), ["off", "low", "high"]);
+	});
+
 	it("registers the native provider in the shared collection", () => {
 		piModels().setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: [{ id: "live" }] }));
 		assert.ok(piModels().getProvider(CUSTOM_PROVIDER.id), "provider registered");
@@ -449,6 +504,121 @@ describe("discoverModels", () => {
 		assert.equal(byId["thinking-flag"], true);
 		assert.equal(byId["cap-reasoner"], true);
 		assert.equal(byId["deepseek-r1-distill"], false, "name guessing would risk sending reasoning_effort to a server that rejects it");
+	});
+
+	it("reads the effort list an OpenAI-compatible gateway publishes, as one reasoning claim", async () => {
+		stubFetch(() => ({
+			status: 200,
+			body: {
+				data: [
+					{
+						// A llama-swap row: the same capability rendered in every
+						// consumer shape, plus llama.cpp's own context keys.
+						id: "qwen3-32b",
+						owned_by: "llamacpp",
+						supported_parameters: ["tools", "reasoning", "reasoning_effort"],
+						capabilities: { function_calling: true, effort: { supported: true, minimal: { supported: false }, low: { supported: true } } },
+						reasoning: { mandatory: false, supported_efforts: ["low", "medium", "high"] },
+						reasoning_options: [{ type: "effort", values: ["low", "medium", "high"] }],
+						tags: ["reasoning"],
+						context_length: 131072,
+						meta: { n_ctx: 131072 },
+					},
+					{ id: "says-it-reasons", reasoning: { mandatory: false } }, // support, no list → pi's standard set, as before
+					{ id: "unknown-names", reasoning: { supported_efforts: ["extra", "auto", "none", 3, "low"] } },
+					{ id: "blockless", reasoning: true },
+					{ id: "silent" },
+				],
+			},
+		}));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const byId = Object.fromEntries(r.models.map((m) => [m.id, m]));
+		assert.deepEqual(byId["qwen3-32b"], { id: "qwen3-32b", reasoning: true, thinkingLevels: ["low", "medium", "high"], context: 131072 });
+		assert.deepEqual(byId["says-it-reasons"], { id: "says-it-reasons", reasoning: true });
+		assert.deepEqual(byId["unknown-names"], { id: "unknown-names", reasoning: true, thinkingLevels: ["low"] }, "a name pi has no level for drops rather than being guessed at");
+		assert.deepEqual(byId["blockless"], { id: "blockless", reasoning: true });
+		assert.deepEqual(byId["silent"], { id: "silent" });
+	});
+
+	it("the published list, not pi's standard set, is what the user gets to pick", async () => {
+		stubFetch(() => ({ status: 200, body: { data: [{ id: "qwen3-32b", reasoning: { supported_efforts: ["low", "medium", "high"] } }] } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const models = piModels();
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models }));
+		try {
+			assert.deepEqual(
+				getSupportedThinkingLevels(models.getModel(CUSTOM_PROVIDER.id, "qwen3-32b")!),
+				["off", "low", "medium", "high"],
+				"no minimal: this endpoint never granted it, and its server answers 400 for an effort the chat template rejects",
+			);
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
+	});
+
+	it("a published list with no Pi level is treated as silence, keeping the standard set", async () => {
+		stubFetch(() => ({
+			status: 200,
+			body: {
+				data: [
+					{ id: "empty", reasoning: { supported_efforts: [] } },
+					{ id: "unknown-names", reasoning: { supported_efforts: ["extra", "auto", 3] } },
+					{ id: "off-only", reasoning: { supported_efforts: ["off"] } },
+				],
+			},
+		}));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const byId = Object.fromEntries(r.models.map((m) => [m.id, m]));
+		for (const id of ["empty", "unknown-names", "off-only"]) {
+			assert.deepEqual(byId[id]!.thinkingLevels, undefined, "nothing usable to offer: the field stays absent, as for a server that said nothing");
+			assert.equal(byId[id]!.reasoning, true, "the reasoning block is still the endpoint's capability claim");
+		}
+		const models = piModels();
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models }));
+		try {
+			for (const id of ["empty", "unknown-names", "off-only"])
+				assert.deepEqual(
+					getSupportedThinkingLevels(models.getModel(CUSTOM_PROVIDER.id, id)!),
+					["off", "minimal", "low", "medium", "high"],
+					"the documented fallback — a published list that names no Pi level is not a grant of nothing",
+				);
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
+	});
+
+	it("the chosen effort reaches the wire under the endpoint's own name", async () => {
+		stubFetch(() => ({ status: 200, body: { data: [{ id: "wide", reasoning: { supported_efforts: ["xhigh", "max"] } }] } }));
+		const r = await discoverModels("http://h/v1");
+		assert.ok(r.ok);
+		const models = piModels();
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: r.models }));
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "hi", timestamp: 1 }] });
+		try {
+			// `off` is not a wire value: the app sends `reasoning: undefined` for it
+			// (src/agent/models.ts), and the map pi builds never names `off`.
+			for (const level of ["xhigh", "max", undefined] as const) {
+				let payload: { reasoning_effort?: string } | undefined;
+				const reply = await models
+					.streamSimple(models.getModel(CUSTOM_PROVIDER.id, "wide")!, context, {
+						reasoning: level,
+						onPayload: (value) => {
+							payload = value as typeof payload;
+							throw new Error("CLOSED: payload captured");
+						},
+					})
+					.result();
+				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
+				if (level === undefined)
+					assert.ok(!payload || !("reasoning_effort" in payload), "Off sends no effort at all, not the string \"off\"");
+				else assert.equal(payload?.reasoning_effort, level, "the advertised effort name goes out unchanged");
+			}
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
 	});
 
 	it("guards the scheme before any fetch", async () => {
