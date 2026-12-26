@@ -340,7 +340,8 @@ try {
 	assert.ok(await page.evaluate(() => document.activeElement === window.__planLink));
 	await page.waitForFunction((graph, panned) => document.querySelector(graph).style.transform !== panned, {}, graph, panned);
 	assert.equal((await transform()).match(/scale\(.*\)/)?.[0], panned.match(/scale\(.*\)/)?.[0], 'same zoom in the narrower tab');
-	await visible(`${panel} ${link}`); await page.keyboard.press('Enter');
+	// Space does not follow a link, and no keyboard route leads to this one.
+	await click(`${panel} ${link}`);
 	assert.equal(new URL(page.url()).hash, '#message-teaching'); await visible(`${panel} ${plan}`);
 	await unpin('Plan'); await visible(link);
 	await page.waitForFunction((graph, panned) => document.querySelector(graph).style.transform === panned, {}, graph, panned);
@@ -468,7 +469,7 @@ try {
 	await gotoDemos(); await visible('[data-testid="demo-preview"]');
 	assert.equal(await page.$(iframe), null, 'opening a session does not execute its demos');
 	const opener = '[data-testid="demo-preview"][aria-label="Open Counter demo in right panel"]:not([disabled])';
-	await visible(opener); await page.focus(opener); await page.keyboard.press('Enter');
+	await visible(opener); await page.focus(opener); await page.keyboard.press('Space');
 	await visible(demoPanel);
 	assert.ok(await page.$eval(demoPanel, el => el.clientHeight > 160), 'a docked demo gets the available viewport');
 	assert.ok(await page.$eval(demoPanel, el => {

@@ -31,13 +31,15 @@ const { modelFromAntigravityOffer, setAntigravityModels } = await import("../src
 const { closeLiveAcpSession, commitLiveAcpSession, createAssistantSnapshot, verifyAcpResumePrefix } = await import("../src/agent/antigravity/acp-agent.ts");
 const { preparePluginQuestionAnswer, preparePluginQuestionDismissal } = await import("../src/server/plugin-questions.ts");
 const { PATHS } = await import("../config.ts");
-const { danglingQuestionOf, newUserMessage, newPlanBlockMessage, pendingPluginQuestionOf, toLlmMessages } = await import("../src/core/native-messages.ts");
+const { danglingQuestionOf, newUserMessage, newPlanBlockMessage, pendingPluginQuestionOf, selectedPracticeHistoryOf, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { preparePluginQuestionType } = await import("../src/core/plugin-questions.ts");
 const { runPiTurn } = await import("../src/server/pi/ui-stream.ts");
 const { pluginQuestionLedgerFor } = await import("../src/agent/plugin-question-tools.ts");
 const { NativeConfirmedInputs } = await import("../src/server/pi/native-confirmed-inputs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
-const { persistTurn } = await import("../src/server/turn-service.ts");
+const { persistTurn, normalizePracticeAppend } = await import("../src/server/turn-service.ts");
+const { preparePluginSessionKind } = await import("../src/core/plugin-session-kinds.ts");
+const { preparePluginConcludeType, preparePluginProblemType } = await import("../src/core/plugin-problems.ts");
 const { registerLiveAgent, unregisterLiveAgent, steerLiveChat, reconcileUserSteers, discardChatDeliveries } = await import("../src/server/jobs.ts");
 
 const engine = {
@@ -80,13 +82,13 @@ const runAcp = runFixture(`
     reply(request.id,{stopReason:'cancelled',usage:{inputTokens:12,outputTokens:4,totalTokens:16}});
 `);
 
-test("native teacher binds plugin question occurrence ledger before execution, closes tool admission and counts aggregate usage once", { timeout: 15_000 }, async () => {
-	const chatId = "agy-plugin-question";
+for (const availability of [undefined, "selected"] as const) test(`native ${availability ?? "additive"} quiz binds the occurrence ledger, closes tool admission and counts aggregate usage once`, { timeout: 15_000 }, async () => {
+	const chatId = `agy-plugin-question-${availability ?? "additive"}`;
 	let ordinaryExecutions = 0;
 	const usages: number[] = [];
 	const input = newUserMessage("Start");
 	const dispatched: (readonly LhMessage[])[] = [];
-	const definition = preparePluginQuestionType({ id: "code", label: "Code", contractVersion: 1, showThinking: true,
+	const definition = preparePluginQuestionType({ id: "code", label: "Code", contractVersion: 1, showThinking: true, availability,
 		questionSchema: Type.Object({ privateReference: Type.String() }), answerSchema: Type.String(),
 		probe: { toolName: "plugin_code", description: "Pose a code question." } });
 	const agent = createProberAgent({ chatId } as never, {
@@ -117,6 +119,7 @@ test("native teacher binds plugin question occurrence ledger before execution, c
 		await agent.waitForIdle();
 		const pending = pendingPluginQuestionOf(canonical);
 		assert(pending, "native validated call produces a canonical question occurrence");
+		assert.equal(pending.protocolVersion, availability === "selected" ? 3 : 1);
 		assert.equal(pending.input.question, "Write a value.");
 		assert.equal(pending.occurrence.toolName, "plugin_code");
 		assert.equal(ordinaryExecutions, 0, "successful question stops subsequent tool admission");
@@ -298,6 +301,58 @@ test("successful native practice problem pose stops the run", { timeout: 15_000 
 		assert(agent.state.messages.some(message => message.role === "assistant" && message.content.some(content => content.type === "toolCall" && content.name === "problem")));
 		const result = agent.state.messages.find(message => message.role === "toolResult" && message.toolName === "problem");
 		assert(result?.role === "toolResult" && !result.isError);
+	} finally { await closeLiveAcpSession(chat.id); }
+});
+
+for (const drop of [false, true]) test(`native selected practice ${drop ? "does not publish an aborted close before the response" : "publishes a delivered close even when later prose fails"}`, { timeout: 15_000 }, async () => {
+	const owner = "fixture", kind = preparePluginSessionKind(owner, { id: "practice", label: "Fixture practice", shape: "practice", prompts: { practice: "Fixture prompt" },
+		practiceLifecycle: { problems: [{ problemTypeId: "pose", concludeTypeId: "end" }] } });
+	const chat = chatStore.createChat("Exact native close", "practice");
+	const live = { signal: new AbortController().signal, requireActive() {} };
+	const end = { ...live, pluginId: owner, definition: preparePluginConcludeType({ id: "end", label: "End", contractVersion: 1,
+		tool: { toolName: "fixture_end", description: "End the saved pose" }, conclusionSchema: Type.String() }) };
+	const pose = { ...live, pluginId: owner, conclude: end, definition: preparePluginProblemType({ id: "pose", label: "Pose", availability: "selected", contractVersion: 1,
+		tool: { toolName: "fixture_pose", description: "Pose a practice problem" }, problemSchema: Type.String(), submissionSchema: Type.String() }) };
+	const make = (messages: LhMessage[], runAcp: RunAcpBinary, pending: boolean) => createPracticeAgent({ chatId: chat.id, chatStore,
+		practiceTargetSource: { authority: () => "session" } }, { chatId: chat.id, engine, runAcp, messages,
+		acpResume: { invalidateResume() {}, historyHandoff: { inputStart: messages.length - 1, tutoringReplay: true } },
+		sessionKind: { id: kind.id, prompts: kind.prompts, selected: kind },
+		pluginContributions: () => ({ instructions: [], tools: [], problemTypes: pending ? [] : [pose], concludeTypes: [end] }),
+	});
+	const settle = async (agent: ReturnType<typeof make>, prefix: LhMessage[]) => {
+		const handle = runPiTurn({ agent, onFinish: (messages, aborted, _targets, selected) => {
+			const before = messages.slice(prefix.length), plain = normalizePracticeAppend(before);
+			selected?.stamp(prefix, before, plain);
+			persistTurn(chatStore, chat.id, prefix.length, [...prefix, ...plain], aborted);
+		} });
+		await new Response(handle.subscribe()).text();
+		return chatStore.getChat(chat.id)!.messages;
+	};
+	try {
+		const posed = await settle(make([newUserMessage("Start")], runFixture(`
+			await tool('fixture_pose',{statement:'Native pose',payload:'fixture-secret'},1);
+			reply(request.id,{stopReason:'cancelled'});
+		`), false), []);
+		assert.equal(selectedPracticeHistoryOf(posed)?.active?.pluginProblem?.protocolVersion, 2, JSON.stringify(posed));
+		await closeLiveAcpSession(chat.id);
+		const agent = make([...posed, newUserMessage("My attempt")], runFixture(`
+			const result=await tool('fixture_end',{statement:'Native conclusion',payload:'private-assessment'},2);
+			if(result?.isError) return reply(request.id,{stopReason:'refusal'});
+			send({jsonrpc:'2.0',id:request.id,error:{code:-32603,message:'Prose failed after close response'}});
+		`), true);
+		let locallyExecuted = false;
+		agent.subscribe(event => {
+			if (event.type !== "tool_execution_end" || event.toolName !== "fixture_end") return;
+			assert.equal(event.isError, false);
+			locallyExecuted = true;
+			if (drop) agent.abort(); // after local tool completion, before MCP serializes its ACK
+		});
+		const closed = await settle(agent, posed);
+		assert.ok(locallyExecuted, JSON.stringify({ closed, tools: agent.state.tools.map(t => t.name) }));
+		const history = selectedPracticeHistoryOf(closed)!;
+		assert.equal(history.accepted.length, drop ? 0 : 1, JSON.stringify(closed));
+		assert.equal(!!history.active, drop);
+		if (!drop) assert.equal(history.accepted[0]!.close.input.statement, "Native conclusion");
 	} finally { await closeLiveAcpSession(chat.id); }
 });
 

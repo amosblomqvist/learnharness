@@ -26,7 +26,7 @@ declare const target: PluginSubmissionTarget;
 declare const input: PluginSubmission;
 declare const context: PluginSubmissionContext;
 const hook: PluginSubmissionInterceptor = {
- id: "drawing", priority: 2,
+ id: "drawing", priority: 2, freeSessions: true,
  hasPendingInput(target) { return target.type === "answer"; },
  async intercept(input, context) {
    context.onAccepted(async () => {});
@@ -85,6 +85,8 @@ frontend.send(input);
 const asynchronous: PluginSubmissionInterceptor = { ...hook, hasPendingInput: async () => true };
 // @ts-expect-error Registration ID is required.
 frontend.registerSubmissionInterceptor({ intercept() {} });
+// @ts-expect-error freeSessions is a boolean, not a session list.
+frontend.registerSubmissionInterceptor({ id: "listed", freeSessions: ["free"], intercept() {} });
 declare const action: PluginActionContext;
 if (action.placement === "top-bar" && action.surface === "session") frontend.ui.openSurface(action.surfaceTarget, props, { signal: context.signal });
 const images: PluginSubmissionImages = { answer: [{type:"image", data:"aGVsbG8=", mimeType:"image/png"}] };

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StickToBottom } from "use-stick-to-bottom";
 import { DockOverlay } from "../components/chat.tsx";
+import { appendToPrimaryInput } from "../components/dictation.tsx";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME, type PluginFrontendContext, type PluginProblemSnapshot, type PluginQuestionSnapshot } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
@@ -21,9 +22,9 @@ type WidthHint = () => number | undefined | Promise<number | undefined>;
 
 // Linkedom exercises the real registered mount, lease and dock renderer; a
 // browser separately exercises layout and scrolling with CodeMirror.
-async function fixture(kind: "question" | "practice", initialHint?: WidthHint, { adaptive = true, reveal = false, deferMount = false } = {}) {
+async function fixture(kind: "question" | "practice", initialHint?: WidthHint, { adaptive = true, reveal = false, deferMount = false, dismissOnly = false } = {}) {
 	const state = { key: occurrence, available: true, requiresReveal: reveal, chatId: "width-fixture" };
-	const calls = { mounts: 0, hints: 0 };
+	const calls = { mounts: 0, hints: 0, dismissals: 0, micAvailable: false };
 	let changeAppearance!: ReturnType<typeof useAppearance>["onAppearanceChange"], context!: PluginFrontendContext;
 	let changeDraft!: (value: { status: "ready"; value: string }) => void, unregister = noop;
 	const mountGate = deferred<void>();
@@ -52,8 +53,8 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 			pluginDraft={pluginDraft}
 			pluginPractice={kind === "practice" ? { snapshot: problem, occurrence: state.key, chatId: state.chatId,
 				draft: practiceDraft, available: state.available, ready: true, reconciliation: "ready", send: refuse } : undefined}
-			chatId={state.chatId} pluginAvailable={state.available} pluginReady unreadablePlugin={false} reconciliation="ready"
-			onPluginMicAvailable={noop} onPluginSend={refuse} onPluginDismiss={async () => {}} onRetrySync={noop}
+			chatId={state.chatId} pluginAvailable={state.available && !dismissOnly} pluginDismissOnly={dismissOnly} pluginReady unreadablePlugin={false} reconciliation="ready"
+			onPluginMicAvailable={(available) => { calls.micAvailable = available; }} onPluginSend={refuse} onPluginDismiss={async () => { calls.dismissals++; }} onRetrySync={noop}
 			onPrepareBuiltin={refuse} onBuiltinPendingInput={() => false} onPrepareThinking={refuse} onPreparePluginQuestion={refuse}
 			pendingThinkingInput={false} preparing={false} preparationStatus={null} onSaveQuestionDraft={noop} compactionRunning={false}
 			onSubmitThinking={noop} requiresReveal={state.requiresReveal} readingThinking="" readingThinkingRevision={0} onReadingThinking={noop}
@@ -80,7 +81,7 @@ async function fixture(kind: "question" | "practice", initialHint?: WidthHint, {
 				dom.window.HTMLElement.prototype.animate = () => ({ playState: "finished", cancel() {}, finished: Promise.resolve() }) as unknown as Animation;
 			}, fetch: async input => Response.json(String(input) === "/api/models" ? { providers: [], models: [], slots: {} } : {}),
 		});
-		return { ...app, state, calls,
+		return { ...app, state, calls, pluginDraft,
 			close: async () => { try { await app.close(); } finally { restoreObserver(); } },
 			width: () => Number(app.document.querySelector("[data-dock-width]")?.getAttribute("data-dock-width")) || null,
 			editor: () => app.document.querySelector<HTMLElement>("#width-test-editor"),
@@ -118,6 +119,30 @@ for (const kind of ["question", "practice"] as const) test(`${kind}: opt-in expa
 		assert.equal(f.calls.hints, 1);
 		assert.equal(f.calls.mounts, 1);
 		assert.equal(f.editor(), editor, "the host must keep the original editor through width changes");
+	} finally { await f.close(); }
+});
+
+test("a dismiss-only pending question exposes Dismiss but no Answer or editor", async () => {
+	const f = await fixture("question", undefined, { dismissOnly: true });
+	try {
+		const dock = f.document.querySelector('[data-testid="plugin-question-dock"]');
+		assert(dock);
+		assert.match(dock.textContent ?? "", /Public question/);
+		assert.doesNotMatch(dock.textContent ?? "", /Submit answer/);
+		assert.equal(f.calls.mounts, 0);
+		const button = [...dock.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Dismiss question");
+		assert(button && !button.disabled);
+		await f.click(button);
+		assert.equal(f.calls.dismissals, 1);
+	} finally { await f.close(); }
+});
+
+test("Dismiss-only does not register a mic destination or write to the hidden thinking draft", async () => {
+	const f = await fixture("question", undefined, { dismissOnly: true });
+	try {
+		assert(!f.calls.micAvailable);
+		await act(async () => { assert.equal(appendToPrimaryInput("captured elsewhere"), false); });
+		assert.equal(f.pluginDraft.thinking, "");
 	} finally { await f.close(); }
 });
 

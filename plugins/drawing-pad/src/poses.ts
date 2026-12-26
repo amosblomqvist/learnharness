@@ -31,18 +31,22 @@ export function observedPose(seen: ReadonlySet<string>, occurrence: PluginSubmis
 }
 /** Observe pose ACKNOWLEDGMENTS only, never infer active input, shuffle options,
  * read solutions, or interpret conclude/dismissal/model prose. Custom identities
- * come from host-persisted details.pluginProblem, not arbitrary custom tool names. */
+ * come from host-persisted details.pluginProblem (additive types) or lhPracticePose
+ * (selected types), not arbitrary custom tool names. */
 export function acceptedPoseKeys(messages: History): string[] {
-  const results = new Map<string, { index: number; native: boolean; custom: boolean }>();
+  const results = new Map<string, number>(), selected = new Map<string, number>();
+  const identified = (snapshot: Record<string, unknown>) => typeof snapshot.problemId === "string" &&
+    typeof snapshot.pluginId === "string" && typeof snapshot.typeId === "string";
   messages.forEach((value, index) => {
     const message = object(value);
     if (!message || message.role !== "toolResult" || message.isError || typeof message.toolCallId !== "string" || typeof message.toolName !== "string") return;
-    const details = object(message.details);
-    const snapshot = object(details?.pluginProblem);
-    const custom = snapshot?.protocolVersion === 1 && typeof snapshot.problemId === "string" &&
-      typeof snapshot.pluginId === "string" && typeof snapshot.typeId === "string";
-    if (message.toolName === "problem" || custom) results.set(JSON.stringify([message.toolCallId, message.toolName]),
-      { index, native: message.toolName === "problem", custom });
+    const additive = object(object(message.details)?.pluginProblem);
+    if (message.toolName === "problem" || (additive?.protocolVersion === 1 && identified(additive)))
+      results.set(JSON.stringify([message.toolCallId, message.toolName]), index);
+    const marker = object(message.lhPracticePose), snapshot = object(marker?.snapshot), occurrence = object(marker?.occurrence);
+    if (snapshot?.protocolVersion === 2 && identified(snapshot) &&
+      occurrence?.toolCallId === message.toolCallId && occurrence.toolName === message.toolName)
+      selected.set(JSON.stringify([occurrence.messageId, occurrence.contentIndex, message.toolCallId, message.toolName]), index);
   });
   const poses: string[] = [];
   messages.forEach((value, index) => {
@@ -52,8 +56,9 @@ export function acceptedPoseKeys(messages: History): string[] {
     message.content.forEach((value: unknown, contentIndex: number) => {
       const part = object(value);
       if (!part || part.type !== "toolCall" || typeof part.id !== "string" || typeof part.name !== "string") return;
-      const ack = results.get(JSON.stringify([part.id, part.name]));
-      if (!ack || ack.index <= index || (!ack.native && !ack.custom)) return;
+      const acknowledged = results.get(JSON.stringify([part.id, part.name]));
+      const marked = selected.get(JSON.stringify([messageId, contentIndex, part.id, part.name]));
+      if (!(acknowledged! > index) && !(marked! > index)) return;
       poses.push(occurrenceIdentity(messages, { messageId, contentIndex, toolCallId: part.id, toolName: part.name }));
     });
   });

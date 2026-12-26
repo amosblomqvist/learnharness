@@ -19,8 +19,8 @@ import { waitForPluginIcon } from "./helpers/plugin-icon.ts";
 const sidebar = { placement: "sidebar", surface: "sidebar" } as const;
 // Chrome forwards the opaque target; this fixture never mounts a surface.
 const surfaceTarget = Object.freeze({}) as PluginSurfaceTarget;
-const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", surfaceTarget }, () => ({
-	sessionId: "session-1", kind: "teaching", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", surfaceTarget, channels: ["content"] },
+const session = createPluginSessionActionContext({ placement: "top-bar", surface: "session", sessionId: "session-1", kind: "teaching", sessionKindId: "teach", surfaceTarget }, () => ({
+	sessionId: "session-1", kind: "teaching", sessionKindId: "teach", title: "Session", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "probe", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "text", sessionId: "session-1", sessionKind: "teaching", sessionKindId: "teach", surfaceTarget, channels: ["content"] },
 }));
 function plugin(id = "fixture"): FrontendPlugin {
 	return { info: pluginInfo(id), phase: "active", views: [{ id: "overview", name: "Overview", mount() {} }],
@@ -156,6 +156,13 @@ describe("explicit plugin chrome", () => {
 				for (const name of ["Enter", " ", "ArrowLeft", "1"]) assert.equal(key(control()!, name).defaultPrevented, false);
 			});
 			assert.deepEqual([leafKeys, externalKeys], [4, 0]);
+			const elsewhere = f.document.querySelector<HTMLElement>('[data-plugin-action="fixture/top"]')!;
+			await act(async () => {
+				control()!.addEventListener("keydown", () => elsewhere.focus(), { once: true });
+				key(control()!, "Enter");
+			});
+			assert.equal(f.document.activeElement, elsewhere);
+			assert.equal(externalKeys, 0, "a control that gives up focus on Enter still keeps the key");
 			await act(async () => { key(f.document.querySelector('[data-plugin-action="fixture/top"]')!, "Enter"); });
 			assert.equal(externalKeys, 1, "ordinary action keys keep their existing routing");
 			await f.click(control()!); assert.ok(child());

@@ -4,19 +4,21 @@
 import type { AssistantMessage, AssistantMessageEvent, Context, SimpleStreamOptions, ToolResultMessage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { TSchema } from "typebox";
-import type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
+import type { ChatRecord, ChatListItem, ChatKind } from "./contracts/chat.ts";
+import type { LhMessage } from "./native-messages.ts";
 import type { ModelCatalogResponse } from "./contracts/models.ts";
 import type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
-export type { ChatRecord, ChatListItem } from "./contracts/chat.ts";
+export type { ChatRecord, ChatListItem, ChatKind, PluginSessionKindId } from "./contracts/chat.ts";
+export type { LhMessage } from "./native-messages.ts";
 export type { ModelCatalogResponse } from "./contracts/models.ts";
 export type { GraphSnapshot, GraphNode, GraphChain, SessionCheckpoint, CoverageEntry, NotesSource, Position } from "./contracts.ts";
 import type { ServerEvent } from "./events.ts";
 import type { PluginAgentService, PluginCallPurpose, PluginModelSpec } from "./plugin-agents.ts";
 import type { PluginBackgroundMeta, PluginBackgroundTool, PluginWorkerService } from "./plugin-workers.ts";
 export type * from "./plugin-workers.ts";
-import type { PluginQuestionRenderer, PluginQuestionTypeDefinition } from "./plugin-questions.ts";
+import type { JsonValue, PluginQuestionOccurrence, PluginQuestionRenderer, PluginQuestionTypeDefinition, PluginSelectedQuestionRenderer, PluginSelectedQuestionTypeDefinition } from "./plugin-questions.ts";
 export type * from "./plugin-questions.ts";
-import type { PluginProblemTypeDefinition, PluginProblemRenderer } from "./plugin-problems.ts";
+import type { PluginProblemTypeDefinition, PluginProblemRenderer, PluginSelectedProblemInput, PluginSelectedProblemTypeDefinition, PluginSelectedProblemRenderer, PluginConcludeInput, PluginConcludeTypeDefinition, PluginConcludeRenderer } from "./plugin-problems.ts";
 export type * from "./plugin-problems.ts";
 import type { PluginSubmissionInterceptor } from "./plugin-submissions.ts";
 export type * from "./plugin-submissions.ts";
@@ -57,6 +59,31 @@ export interface PluginInfo {
 	error?: string;
 	/** Identifies the loaded build, not merely its enable/disable state. */
 	revision: string;
+	/** Session kinds this active plugin currently registers (full ids). */
+	sessionKinds?: PluginSessionKindSummary[];
+	/** Record kinds this active plugin currently registers (full ids). */
+	recordKinds?: PluginRecordKindSummary[];
+}
+/** Host-derived summary of a registered session or record kind. */
+export interface PluginKindSummary {
+	/** Full id: "<pluginId>:<localId>". */
+	id: string;
+	label: string;
+}
+/** Host-derived summary of a registered session kind. */
+export interface PluginSessionKindSummary extends PluginKindSummary {
+	/** The record it extracts into: "graph", a full record kind id, or absent for no extraction. */
+	record?: string;
+	/** The lifecycle it runs. The host always sets it; read an absent value as "teaching". */
+	shape?: PluginSessionShape;
+	/** Trusted SVG markup, when the definition supplies one. */
+	icon?: string;
+}
+/** Host-derived summary of a registered record kind. */
+export interface PluginRecordKindSummary extends PluginKindSummary {
+	chunkTokens: number;
+	/** Whether the record can remove one session's traces (offered on deletion). */
+	purge: boolean;
 }
 export interface PluginNotification {
 	pluginId: string;
@@ -79,10 +106,13 @@ export interface PluginGraphFileData {
 export interface PluginLearningData {
 	/** Learning-data root, not a credential directory or permission to write core files. */
 	readonly directory: string;
-	/** List saved session summaries with current busy/compacting flags; no model work. */
+	/** List saved session summaries with current busy/compacting flags; no model work.
+	 * Plugin-defined kinds keep their exact IDs; an absent saved kind reads as `teach`. */
 	listSessions(): ChatListItem[];
 	/** Read a complete saved native session, or null when absent. Invalid IDs throw.
-	 * Transcripts preserve learner answers/thinking not represented by the graph. */
+	 * Preserves the saved kind (including an exact plugin kind ID) and supported
+	 * record version. An absent kind means `teach`; an absent version means `1`.
+	 * The native transcript preserves learner answers and thinking not represented by the graph. */
 	getSession(id: string): ChatRecord | null;
 	/** Read the current graph projection and raw records, without a second query
 	 * language. This is not a complete learner-response transcript. */
@@ -121,24 +151,256 @@ export interface PluginInference {
 	 * message is not necessarily successful. Caller/activation cancellation applies. */
 	complete(request: PluginInferenceRequest): Promise<AssistantMessage>;
 }
-export type PluginAgentKind = "prober" | "teacher" | "practice";
+export type PluginAgentKind = "prober" | "teacher" | "practice" | "free";
 /** Agent contributions are additive and apply to explicitly selected agent kinds. */
 export interface PluginInstructions {
 	agents: PluginAgentKind[];
+	/** Optional session-kind filter ("teach", "practice" or "<pluginId>:<localId>");
+	 * absent applies in every session kind whose agents match. */
+	sessionKinds?: ChatKind[];
 	text: string;
 }
 export interface PluginToolContext {
 	readonly chatId: string;
 	readonly agent: PluginAgentKind;
+	/** The running session's exact kind: "teach", "practice" or a plugin kind id. */
+	readonly sessionKindId: ChatKind;
 }
 /** A fresh native Pi loadout per conversation turn; no private app imports. */
 export interface PluginTools {
 	agents: PluginAgentKind[];
+	/** Optional session-kind filter; absent applies in every session kind. */
+	sessionKinds?: ChatKind[];
 	/** Create fresh native tools for the matching turn's frozen chat/agent context.
 	 * Factory/admission errors omit this plugin's contribution for that turn rather
 	 * than replacing host tools. Honor each tool execution's cancellation signal. */
 	create(context: PluginToolContext): AgentTool<any>[];
 }
+/** Per-phase native tool delta, in the shape of the user's tool toggles:
+ * `false` removes that native tool; absent or `true` keeps it. A user's own
+ * `false` still wins. probe_done (prober) and plan_init (teacher) are always kept. */
+export type PluginSessionKindToolDelta = Record<string, boolean>;
+/** A phase prompt: a string replaces the native phase fragments but keeps the
+ * shared base and appendix as used by the shape. Free kinds keep only the shared
+ * base. A nonempty ordered list defines the whole phase
+ * prompt: nothing else is inherited. `{ segment }` names a shipped host
+ * segment (e.g. `shared/15-accuracy.md`) and honors enabled learner overrides;
+ * `{ text }` inserts literal plugin text. Unknown segment ids are rejected. */
+export type PluginSessionKindPrompt = string | readonly PluginPromptPart[];
+export type PluginPromptPart = { readonly text: string } | { readonly segment: string };
+
+/** The lifecycle a session kind runs: teaching (prober → teacher), practice
+ * (problem → conclusion), or free (no phase changes, plan, or problem gate). */
+export type PluginSessionShape = "teaching" | "practice" | "free";
+interface PluginSessionKindDefinitionBase {
+	/** Local id (lowercase words joined by hyphens); the full id is "<pluginId>:<id>". */
+	id: string;
+	label: string;
+	/** The record this kind extracts into: "graph" or any plugin's full record kind id. Omit for no extraction. */
+	record?: string;
+	/** Trusted SVG markup for the host's doors, mode switch and session rows. */
+	icon?: string;
+}
+/** A teaching-shaped session kind (prober → probe_done → teacher); the default
+ * when `shape` is absent. */
+export interface PluginTeachingSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape?: "teaching";
+	/** This kind's job and method for each phase. */
+	prompts: { prober: PluginSessionKindPrompt; teacher: PluginSessionKindPrompt };
+	tools?: { prober?: PluginSessionKindToolDelta; teacher?: PluginSessionKindToolDelta };
+	/** Nonempty local ids of this plugin's selected quiz types, for their registered phases.
+	 * In newly created sessions, they replace additive plugin quiz types; built-ins keep
+	 * the ordinary tool delta and learner settings. Existing sessions keep their saved mode. */
+	quizTypes?: readonly string[];
+}
+/** A practice-shaped session kind: one practice phase. Legacy kinds always keep native `conclude`. */
+export interface PluginPracticeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape: "practice";
+	/** This kind's job and method for the practice phase. */
+	prompts: { practice: PluginSessionKindPrompt };
+	tools?: { practice?: PluginSessionKindToolDelta };
+	/** Nonempty pairs of this plugin's local selected problem and conclusion types.
+	 * Each problem has one conclusion type; several problems may share one. In new
+	 * sessions these replace additive plugin problem types. Native `conclude` is
+	 * offered exactly when native `problem` is offered, under the ordinary tool delta. */
+	practiceLifecycle?: { readonly problems: readonly PluginPracticeLifecyclePair[] };
+}
+export interface PluginPracticeLifecyclePair {
+	readonly problemTypeId: string;
+	readonly concludeTypeId: string;
+}
+/** An ordinary conversation with no teaching or practice lifecycle. */
+export interface PluginFreeSessionKindDefinition extends PluginSessionKindDefinitionBase {
+	shape: "free";
+	/** The free agent's prompt. Strings follow the shared base without a phase appendix. */
+	prompts: { free: PluginSessionKindPrompt };
+	/** `false` removes a default tool; learner settings still win. */
+	tools?: { free?: PluginSessionKindToolDelta };
+}
+/** Other plugins' matching instructions and ordinary tools still apply additively. */
+export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition | PluginFreeSessionKindDefinition;
+type ImmutableRecordJson = null | boolean | number | string | readonly ImmutableRecordJson[] | { readonly [key: string]: ImmutableRecordJson };
+/** One accepted selected practice conclusion in the owning record's batch.
+ * All indexes refer to `PluginRecordBatch.context.messages`, not `batch.messages`. */
+export interface PluginRecordPracticeConclusion {
+	readonly problem: {
+		readonly problemId: string;
+		readonly pluginId: string;
+		readonly typeId: string;
+		readonly contractVersion: number;
+		readonly occurrence: Readonly<PluginQuestionOccurrence>;
+		readonly resultMessageIndex: number;
+		readonly input: Readonly<Omit<PluginSelectedProblemInput<ImmutableRecordJson>, "target">> & { readonly target?: readonly string[] };
+	};
+	readonly close: {
+		readonly typeId: string;
+		readonly contractVersion: number;
+		readonly occurrence: Readonly<PluginQuestionOccurrence>;
+		readonly resultMessageId: string;
+		readonly resultMessageIndex: number;
+		readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
+	};
+	/** Admitted attempt markers in saved order, including ones already covered. */
+	readonly attempts: readonly { readonly messageId: string; readonly messageIndex: number }[];
+}
+/** One host-chunked batch of a session's raw saved transcript. */
+export interface PluginRecordBatch {
+	/** Full record kind id. */
+	readonly recordKindId: string;
+	readonly chatId: string;
+	readonly sessionKindId: ChatKind;
+	/** Deterministic for the same uncovered messages: redelivery repeats it. */
+	readonly batchId: string;
+	/** Only uncovered members of the batch, unfiltered (user, assistant including
+	 * thinking and tool calls, tool results, markers). Filtering is the plugin's. */
+	readonly messages: readonly LhMessage[];
+	/** One immutable saved transcript per run. Context alone does not earn coverage. */
+	readonly context: {
+		readonly messages: readonly LhMessage[];
+		/** For each member, its zero-based index in this saved transcript. */
+		readonly batchMessageIndexes: readonly number[];
+		/** Opaque saved semantic revision for each member, in the same order. */
+		readonly batchMessageFingerprints: readonly string[];
+		/** Owner-only relations for accepted selected close results in this batch.
+		 * Reading referenced poses/attempts does not give them another coverage credit. */
+		readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+	};
+	/** Aborted on Stop, extraction Off, source revocation or kind/plugin deactivation. */
+	readonly signal: AbortSignal;
+}
+/** The saved source of a new practice pose, not a mutable record handle. */
+export interface PluginPracticeTargetContext {
+	readonly chatId: string;
+	readonly sessionKindId: ChatKind;
+	readonly recordKindId: string;
+}
+
+/** Optional record-owned target vocabulary for practice-shaped sessions. */
+export interface PluginPracticeTargets {
+	/** Describes the references the model may supply in the pose's optional `target` field. */
+	readonly description: string;
+	/** Synchronously resolve the supplied references to nonempty stable ids, or
+	 * report validation problems. Read only: do not write, allocate ids, or
+	 * enqueue work here. The host saves accepted ids once; history never calls
+	 * this resolver again. */
+	resolve(targets: readonly string[], context: PluginPracticeTargetContext):
+		| { readonly ids: readonly string[] }
+		| { readonly problems: readonly string[] };
+}
+
+/** A plugin-owned record that sessions extract into. The host owns chunking,
+ * triggering and coverage bookkeeping; the plugin owns extraction and storage. */
+export interface PluginRecordKindDefinition {
+	/** Local id; the full id is "<pluginId>:<id>". */
+	id: string;
+	label: string;
+	/** Uncovered raw-transcript tokens that start extraction; default 4096, minimum 500. */
+	chunkTokens?: number;
+	/** Without a resolver, new practice poses may not supply targets for this record. */
+	practiceTargets?: PluginPracticeTargets;
+	/** Durably fold one batch into the record. Resolving while still authorized lets
+	 * the host checkpoint coverage; rejection, revocation or checkpoint failure
+	 * leaves it uncovered. Delivery is at-least-once: make writes idempotent by
+	 * batchId. The host runs extraction batches and purge hooks
+	 * for the same record kind one at a time, across all sessions. */
+	extract(batch: PluginRecordBatch): void | Promise<void>;
+	/** Remove what one session contributed, when the learner deletes the session
+	 * and asks for its traces to go too. Resolving lets the deletion finish;
+	 * rejecting refuses it (the session is kept and the learner can retry), so
+	 * make it idempotent. The host waits for the hook to settle before starting
+	 * another write to this record kind. Honor the signal and await all record
+	 * writes. Without purge, deletion keeps the plugin's record data untouched. */
+	purge?(chatId: string, signal: AbortSignal): void | Promise<void>;
+}
+/** What `ctx.records.extractNow(chatId)` did. Refusals and busy are ordinary
+ * results: nothing was extracted and nothing is queued. */
+export type PluginExtractNowResult =
+	/** Every uncovered message was delivered in `batches` batches and is covered now. */
+	| { status: "done"; batches: number }
+	/** Nothing uncovered: the chat's whole transcript is already covered. */
+	| { status: "nothing" }
+	/** The chat is extracting right now (a turn trigger, the Extract item or another call). */
+	| { status: "busy" }
+	/** No saved chat has this id. */
+	| { status: "missing" }
+	/** `not-own-record`: the chat extracts into the graph, another plugin's record or
+	 * nothing. `extraction-off`: the learner turned this record's extraction off.
+	 * `re-entry`: called from inside an extract, purge, or storage scope.
+	 * `unavailable`: the chat's session kind or record is not registered right now. */
+	| { status: "refused"; reason: "not-own-record" | "extraction-off" | "re-entry" | "unavailable" }
+	/** A batch rejected or was cancelled; batches before it stay covered and the rest
+	 * stays uncovered for a later run. */
+	| { status: "failed" | "aborted"; batches: number; error: string };
+/** Host calls on the plugin's own record kinds. */
+export interface PluginRecords {
+	/** Extract everything uncovered in one chat into this plugin's record now, below
+	 * the record's chunkTokens too. Runs through the same queue, batching, coverage
+	 * and at-least-once delivery as the turn trigger, and resolves when the run ends.
+	 * Refuses inside extract, purge, or a storage callback (`re-entry`).
+	 * Invalid chat ids throw. */
+	extractNow(chatId: string): Promise<PluginExtractNowResult>;
+}
+/** Plugin-owned file operations usable only during the synchronous write callback.
+ * Use relative `/`-separated paths with nonempty `[A-Za-z0-9._-]+` components.
+ * Components cannot end in a dot or use `CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`,
+ * or `LPT0`–`LPT9` (case-insensitive, including with an extension). Host files
+ * and credentials are not accessible through this helper.
+ *
+ * Each complete JSONL row allows at most 64 edges from its root (depth 0) to
+ * any value. Count row wrappers and edges to terminal values, but not the outer
+ * array of rows. Writes require plain finite JSON: own enumerable data fields,
+ * dense arrays, no cycles, and no getters or custom serialization. Text is
+ * strict UTF-8; replacement text cannot contain lone surrogates.
+ *
+ * If a file method throws, further file methods in that scope fail and the
+ * scope rejects even if the callback catches the error. Prior writes are not
+ * rolled back. */
+export interface PluginWriteScope {
+	/** Read complete, valid newline-terminated rows in file order. A missing file
+	 * is empty; an unterminated final fragment is not a row, and malformed complete
+	 * lines refuse the read. Set confirmDurable to flush the existing ledger before
+	 * using recovered rows as commit evidence; this requires write access. */
+	readJsonl(path: string, options?: { confirmDurable?: boolean }): readonly JsonValue[];
+	/** Discard an unterminated final fragment, then append and flush these rows in
+	 * order. A failure can leave a complete prefix. Re-read before retrying. */
+	appendJsonl(path: string, rows: readonly JsonValue[]): void;
+	/** Atomically replace one file with complete newline-terminated rows. */
+	replaceJsonl(path: string, rows: readonly JsonValue[]): void;
+	/** Read a UTF-8 file; undefined means it does not exist. */
+	readText(path: string): string | undefined;
+	/** Atomically replace one UTF-8 file, with no in-place fallback. */
+	replaceText(path: string, text: string): void;
+}
+
+/** Serialized, process-local read/check/write for one plugin data directory.
+ * Not a multi-file transaction, a cross-process lock, or a power-loss guarantee. */
+export interface PluginStorage {
+	/** Await admission, then perform bounded synchronous work. Do not return a
+	 * promise or acquire another scope from the callback. A rejected or cancelled
+	 * scope may have committed writes; it does not roll them back. */
+	withWriteScope<T>(write: (scope: PluginWriteScope) => T, options?: { signal?: AbortSignal }): Promise<T>;
+}
+
 /** Backend activation scope, once per enabled plugin per server, not per window.
  * Trusted Node code must cooperate with cancellation; no forced process isolation. */
 export interface PluginBackendContext {
@@ -147,6 +409,8 @@ export interface PluginBackendContext {
 	readonly directory: string;
 	/** Writable records: core-plugin-data/<id> or community plugins/<id>/data. */
 	readonly dataDirectory: string;
+	/** Serialized storage for ordinary plugin-owned files. */
+	readonly storage: PluginStorage;
 	/** Aborted when this backend activation ends. Recheck after awaits before
 	 * plugin-owned side effects; abort does not force-stop arbitrary code. */
 	readonly signal: AbortSignal;
@@ -173,18 +437,34 @@ export interface PluginBackendContext {
 	 * Invalid registration throws; per-turn factory/collision errors omit this
 	 * plugin's contribution. Returned unregister affects future turns. */
 	registerTools(contribution: PluginTools): () => void;
+	/** Register a quiz offered only by an opted-in teaching session kind of this plugin that lists its local id. */
+	registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginSelectedQuestionTypeDefinition<Q, A>): () => void;
 	/** Register a type in the host-owned native probe/teach lifecycle with optional
 	 * plugin validation/grading. Invalid/duplicate definitions throw; returned
 	 * unregister removes availability and aborts this definition's scope. */
 	registerQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): () => void;
-	/** Register alternative practice poses sharing the native active-problem/conclude
+	/** Register a pose offered only by an opted-in practice kind of this plugin that
+	 * lists its local id and pairs it with a registered conclusion type. */
+	registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginSelectedProblemTypeDefinition<Q, S>): () => void;
+	/** Register additive practice poses sharing the native active-problem/conclude
 	 * lifecycle. Invalid/duplicate definitions throw; returned unregister removes
 	 * availability and aborts this definition's scope, not saved history. */
 	registerProblemType<Q extends TSchema, S extends TSchema>(definition: PluginProblemTypeDefinition<Q, S>): () => void;
+	/** Register a conclusion tool selectable only by this plugin's practice kinds. */
+	registerConcludeType<C extends TSchema>(definition: PluginConcludeTypeDefinition<C>): () => void;
 	/** Register a named operation for this plugin's frontend call bridge. Inputs and
 	 * results must be JSON-compatible; validate input in the handler. Invalid or
 	 * duplicate names throw. Returns unregister; this is not an arbitrary HTTP API. */
 	handle(name: string, handler: (input: unknown) => unknown | Promise<unknown>): () => void;
+	/** Register a teaching- or practice-shaped session kind. Invalid or duplicate definitions throw.
+	 * Unregister makes its saved sessions read-only until it is registered again. */
+	registerSessionKind(definition: PluginSessionKindDefinition): () => void;
+	/** Register a record kind whose coverage the host keeps under
+	 * dataDirectory/records/<id>/ (reserved). Invalid or duplicate definitions throw;
+	 * unregister pauses its extraction (retried later), not saved records. */
+	registerRecordKind(definition: PluginRecordKindDefinition): () => void;
+	/** Host calls on this plugin's record kinds. */
+	records: PluginRecords;
 	/** Live app hints and plugin-scoped notifications, not a durable event log. */
 	events: {
 		/** Observe supported app events until unsubscribe or activation cleanup.
@@ -203,6 +483,14 @@ export interface PluginBackendModule {
 	 * put activation side effects here rather than at module top level. */
 	activate(context: PluginBackendContext): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
+/** A plugin record's body on the home page. The plugin owns everything inside
+ * the container; the host owns the frame (header, record switcher, composer). */
+export interface PluginRecordView {
+	/** Local id of a record kind this plugin registers in its backend. */
+	recordKind: string;
+	/** Mount the record body; the signal aborts on leaving the record, home or disable. */
+	mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
 export interface PluginView {
 	id: string;
 	name: string;
@@ -214,7 +502,9 @@ export interface PluginView {
 export type * from "./plugin-view-context.ts";
 export type { PluginActionShortcut, PluginShortcutViewScope } from "./plugin-shortcuts.ts";
 export type PluginPageActionContext =
-	| { surface: "session"; sessionId: string; kind: "teaching" | "practice"; surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
+	| { surface: "session"; sessionId: string; kind: PluginSessionShape;
+		/** Exact session kind: "teach", "practice" or a plugin kind id. */
+		sessionKindId: ChatKind; surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
 		/** Detached whole-session view, captured once before action invocation. */
 		readonly view: import("./plugin-view-context.ts").PluginSessionViewContext }
 	| { surface: "plugin-view"; pluginId: string; viewId: string }
@@ -222,7 +512,7 @@ export type PluginPageActionContext =
 /** Fresh view identity and mount lifetime for a registered companion. Session
  * snapshots are detached at mount; do not retain the target after its expiry. */
 export type PluginSidePanelContext = (Extract<PluginPageActionContext, { surface: "session" | "plugin-view" }> |
-	{ surface: "home" } | { surface: "draft"; kind: "teaching" | "practice" }) & {
+	{ surface: "home" } | { surface: "draft"; kind: PluginSessionShape }) & {
 	readonly surfaceTarget: import("./plugin-ui.ts").PluginSurfaceTarget;
 	readonly signal: AbortSignal;
 };
@@ -392,7 +682,7 @@ export interface PluginTopBarItem {
 	id: string;
 	/** Accessible item name, also visible beside the control in overflow. */
 	label: string;
-	sessions?: ("teaching" | "practice")[];
+	sessions?: PluginSessionShape[];
 	/** IDs of this plugin's own views only. At least one target is required. */
 	views?: string[];
 	/** Reserved width in CSS pixels, positive and at most 192. Height is 36px. */
@@ -404,7 +694,9 @@ export interface PluginTopBarItem {
 /** Registration alone never creates chrome. Each placement is explicit. */
 export type PluginActionPlacement =
 	| { id: string; actionId: string; location: "sidebar" | "graph" }
-	| { id: string; actionId: string; location: "top-bar"; sessions?: ("teaching" | "practice")[]; views?: string[];
+	| { id: string; actionId: string; location: "top-bar"; sessions?: PluginSessionShape[]; views?: string[];
+		/** Exact session kinds; a session matches if its shape OR its exact kind is targeted. */
+		sessionKindIds?: ChatKind[];
 		/** Hide the inline label only. The accessible name, tooltip and More menu still use the action name. Older hosts ignore this flag. */
 		iconOnly?: boolean };
 export type PluginSettingsRegistration = PluginView["mount"] | import("./plugin-ui.ts").PluginSettingsSchema;
@@ -458,6 +750,9 @@ export interface PluginFrontendContext {
 	/** Register a plugin-owned body view with host chrome. Invalid/duplicate IDs
 	 * throw; returned unregister removes the view without deleting plugin data. */
 	registerView(view: PluginView): () => void;
+	/** Show one of this plugin's record kinds on home. Invalid or duplicate
+	 * registrations throw; returned unregister removes it from home only. */
+	registerRecordView(view: PluginRecordView): () => void;
 	/** Activation-owned restorable companion. Registration alone never opens it.
 	 * Invalid/duplicate IDs throw. Explicit open remembers layout, not content;
 	 * ordinary ad hoc ui.openSidePanel calls remain ephemeral. */
@@ -513,11 +808,15 @@ export interface PluginFrontendContext {
 	/** Register owner-scoped slots inside the host question card. Contract versions
 	 * must match saved/live questions; invalid/duplicate registrations throw.
 	 * Returns unregister; host question identity/acceptance remains authoritative. */
+	registerQuestionRenderer(renderer: PluginSelectedQuestionRenderer): () => void;
 	registerQuestionRenderer(renderer: PluginQuestionRenderer): () => void;
 	/** Register owner-scoped practice submission presentation for supported contract
 	 * versions. Invalid/duplicate registrations throw. Returns unregister; does not
 	 * pose, process or conclude a problem by rendering it. */
+	registerProblemRenderer<Q = JsonValue, S = JsonValue>(renderer: PluginSelectedProblemRenderer<Q, S>): () => void;
 	registerProblemRenderer(renderer: PluginProblemRenderer): () => void;
+	/** Register presentation for canonically accepted conclusions of this owner's type. */
+	registerConcludeRenderer<P = JsonValue, C = JsonValue>(renderer: PluginConcludeRenderer<P, C>): () => void;
 	/** Invoke this plugin's named backend operation with JSON-compatible input and
 	 * resolve its result. Rejects on serialization, transport, backend or activation
 	 * failure. T is a caller annotation, not runtime validation; no caller signal or

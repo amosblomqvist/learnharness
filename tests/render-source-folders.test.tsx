@@ -126,21 +126,24 @@ it("source and folder names are searchable without needing any extracted nodes",
 	assert.equal(sourceNameMatches(directory, "notes", "Named book", "xyzxyz"), false);
 	assert.match(render({ query: "Not yet" }), /Not yet extracted/);
 });
-it("both trees hide empty and graph-backed practice sources without suppressing their shared premises in visible sources", () => {
-	const withPractice: SourceDirectory = { ...directory, sources: [...directory.sources,
-		{ id: "practice", kind: "chat", chatKind: "practice", label: "Hidden practice", createdAt: "2026-10-29" },
-		{ id: "practice-empty", kind: "chat", chatKind: "practice", label: "Hidden empty practice", createdAt: "2026-10-29" },
+for (const [kind, projection] of [
+	["practice", { chatKind: "practice" }],
+	["no-record", { chatKind: "fixture:unrecorded", hasRecord: false }],
+] as const) it(`both trees hide empty and graph-backed ${kind} sources without suppressing their shared premises in visible sources`, () => {
+	const sessions = { hidden: "Hidden source", "hidden-empty": "Hidden empty source" };
+	const withHidden: SourceDirectory = { ...directory, sources: [...directory.sources,
+		...Object.entries(sessions).map(([id, label]) => ({ id, kind: "chat" as const, ...projection, label, createdAt: "2026-10-29" })),
 	] };
-	const practiceNode: GraphNode = { ...nodes[0]!, id: "historical", provenance: [{ chatId: "practice", messageId: "m" }] };
-	const hiddenOnly: GraphNode = { ...practiceNode, id: "practice-only" };
-	const chains = [{ id: "arg_visible", premises: [practiceNode.id], conclusion: "a", provenance: [{ chatId: "notes", messageId: "m" }], createdAt: "2026-10-29" }];
+	const shared: GraphNode = { ...nodes[0]!, id: "historical", provenance: [{ chatId: "hidden", messageId: "m" }] };
+	const hiddenOnly: GraphNode = { ...shared, id: "hidden-only" };
+	const chains = [{ id: "arg_visible", premises: [shared.id], conclusion: "a", provenance: [{ chatId: "notes", messageId: "m" }], createdAt: "2026-10-29" }];
 	for (const selectMode of [false, true]) {
 		for (const query of ["", "Hidden", "historical", "Course"]) {
-			const html = render({ selectMode, query, directory: withPractice, nodes: [...nodes, practiceNode, hiddenOnly], chains, expandedClusters: new Set(["f1", "f2", "notes", "practice"]), expandedChains: new Set(["arg_visible"]) });
-			assert.doesNotMatch(html, /cluster-group-practice|cluster-checkbox-practice|source-icon-practice|Hidden practice|Hidden empty practice/);
+			const html = render({ selectMode, query, directory: withHidden, sessions, nodes: [...nodes, shared, hiddenOnly], chains, expandedClusters: new Set(["f1", "f2", "notes", "hidden"]), expandedChains: new Set(["arg_visible"]) });
+			assert.doesNotMatch(html, /cluster-group-hidden|cluster-checkbox-hidden|source-icon-hidden|Hidden source|Hidden empty source/);
 			assert.match(html, /3 chains · 4 nodes/, "graph-wide counts still describe stored knowledge, not only visible sources");
 			if (!query) { assert.match(html, /chain-row-arg_visible/); assert.match(html, /prop-row-historical/); assert.match(html, /data-testid="folder-checkbox-f1"/); }
-			assert.doesNotMatch(html, /prop-row-practice-only|chain-row-practice-only/);
+			assert.doesNotMatch(html, /prop-row-hidden-only|chain-row-hidden-only/);
 		}
 	}
 });

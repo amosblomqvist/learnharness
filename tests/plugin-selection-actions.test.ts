@@ -8,7 +8,7 @@ import { registerSurfaceBoundary } from "../components/plugin-surface-targets.ts
 import { createCiteAction } from "../components/citation-actions.ts";
 import { createSideQuestionActions } from "../components/side-thread.tsx";
 import type { CapturedSelection } from "../components/selection-text.ts";
-import type { PluginFrontendContext, PluginInfo, PluginSelection, PluginSelectionAction } from "../src/core/plugins.ts";
+import type { ChatKind, PluginFrontendContext, PluginInfo, PluginSelection, PluginSelectionAction } from "../src/core/plugins.ts";
 
 const tick = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 const info = (id: string): PluginInfo => ({ id, enabled: true, status: "active", origin: "community", revision: "1", manifest: {
@@ -36,7 +36,7 @@ async function fixture(activate: (ctx: PluginFrontendContext) => void, ids = ["f
 		},
 	} as unknown as Range,
 		selector: { text: "你好", start: 4, end: 6, prefix: "Say ", suffix: " now." } } satisfies CapturedSelection;
-	const page = { sessionId: "lesson", kind: "teaching" as const, surfaceTarget: boundary.target };
+	const page = { sessionId: "lesson", surfaceTarget: boundary.target };
 	const cite = createCiteAction({ chatId: "lesson", composer: () => body, openEditor() {} });
 	const core = [cite, ...createSideQuestionActions({ open() {} })];
 	const plugins = () => manager.getSnapshot().plugins;
@@ -130,6 +130,26 @@ describe("shared selection action registration", () => {
 		} finally { await f.close(); }
 	});
 
+	it("admits plugin callbacks only for stored native kinds, including legacy teaching", async () => {
+		const kinds: PluginSelection["kind"][] = [];
+		const f = await fixture(ctx => { ctx.registerSelectionAction(action("read", { visible(selection) { kinds.push(selection.kind); return true; } })); });
+		try {
+			const entriesFor = (sessionKindId?: ChatKind) => selectionActionsFor(f.core, f.plugins(), f.manager, { ...f.page, sessionKindId });
+			for (const kind of ["fixture:teach", "fixture:practice"] as const) {
+				const entries = entriesFor(kind);
+				assert.deepEqual(entries, f.core);
+				for (const entry of entries) entry.availability(f.capture);
+			}
+			assert.deepEqual(kinds, []);
+			for (const kind of [undefined, "teach", "practice"] as const) {
+				const entries = entriesFor(kind);
+				assert.deepEqual(entries.map(entry => entry.name), ["Cite", "Ask", "read"]);
+				assert.ok(entries[2]!.availability(f.capture));
+			}
+			assert.deepEqual(kinds, ["teaching", "teaching", "practice"]);
+		} finally { await f.close(); }
+	});
+
 	it("validates definitions and snapshots callback identities; unregister only removes the exact registration", async () => {
 		let ctx!: PluginFrontendContext;
 		const f = await fixture(value => { ctx = value; });
@@ -168,7 +188,7 @@ describe("shared selection action registration", () => {
 			assert.deepEqual(entry.availability(f.capture), { disabledLabel: null, busy: false });
 			assert.equal(seen.length, 2); assert.equal(seen[0], seen[1]);
 			const { signal, ...selection } = seen[0]!;
-			assert.deepEqual(selection, { text: "你好", source: { kind: "message", messageId: "m1" }, selector: { start: 4, end: 6, prefix: "Say ", suffix: " now." }, ...f.page });
+			assert.deepEqual(selection, { text: "你好", source: { kind: "message", messageId: "m1" }, selector: { start: 4, end: 6, prefix: "Say ", suffix: " now." }, kind: "teaching", ...f.page });
 			assert.ok(Object.isFrozen(seen[0]) && Object.isFrozen(seen[0]!.source) && Object.isFrozen(seen[0]!.selector));
 			assert.equal(signal.aborted, false);
 			visible = false;

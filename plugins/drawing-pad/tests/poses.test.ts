@@ -22,6 +22,17 @@ it("recognizes custom poses only through host acknowledgment metadata", () => {
   assert.equal(acceptedPoseKeys([call("p", "code_problem"), ack("p", "code_problem", { details })]).length, 1);
   assert.deepEqual(acceptedPoseKeys([call("p", "code_problem"), ack("p", "code_problem")]), []);
 });
+it("recognizes a selected pose only through a marker that matches its own call", () => {
+  const occurrence = { messageId: "m-p", contentIndex: 0, toolCallId: "p", toolName: "code_problem" };
+  const snapshot = { protocolVersion: 2, problemId: "p", pluginId: "custom", typeId: "code" };
+  const poses = (extra: object) => acceptedPoseKeys([call("p", "code_problem"), ack("p", "code_problem", extra)]);
+  assert.deepEqual(poses({ lhPracticePose: { occurrence, snapshot } }), ["p"]);
+  for (const other of [{ messageId: "m-other" }, { contentIndex: 1 }, { toolCallId: "x" }, { toolName: "other_problem" }])
+    assert.deepEqual(poses({ lhPracticePose: { occurrence: { ...occurrence, ...other }, snapshot } }), []);
+  assert.deepEqual(poses({ isError: true, lhPracticePose: { occurrence, snapshot } }), []);
+  assert.deepEqual(poses({ details: { pluginProblem: snapshot } }), [], "a selected snapshot without its marker is not accepted");
+  assert.deepEqual(acceptedPoseKeys([ack("p", "code_problem", { lhPracticePose: { occurrence, snapshot } }), call("p", "code_problem")]), []);
+});
 it("conclusion, dismissal and model prose do not erase accepted-pose identity", () => {
   const original = [call(), ack()];
   const later = [...original, call("c", "conclude"), ack("c", "conclude"), { role: "custom", customType: "problem-dismissed" },

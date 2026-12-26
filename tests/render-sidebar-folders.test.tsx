@@ -52,3 +52,17 @@ it("the folder Delete reuses the session dialog's surface with plural wording", 
 	assert.match(one.body, /the 1 session inside/);
 	assert.match(one.body, /1 imported notes file inside moves to “Top”\./);
 });
+
+it("folder deletion removes the graph copy only when all sessions have no record", async () => {
+	const { DeleteSessionBody, folderDeleteCopy } = await import("../components/delete-session-dialog.tsx");
+	const render = (noRecord: number) => renderToStaticMarkup(<DeleteSessionBody chat={{ id: "f1", title: "Local" }}
+		copy={folderDeleteCopy({ sessions: 2, noRecord, subfolders: 0, notes: 0, parentName: null })} traces={false} busy={false}
+		failure={null} onTraces={() => {}} onClose={() => {}} onRun={() => {}} />);
+	const allWithoutRecord = render(2);
+	assert.match(allWithoutRecord, /messages and background jobs\./);
+	assert.doesNotMatch(allWithoutRecord, /delete-traces-checkbox|extraction records|graph/);
+	const mixed = render(1);
+	assert.match(mixed, /delete-traces-checkbox/);
+	assert.match(mixed, /Everything they added to the graph stays unless you check below\./);
+	assert.equal(mixed, render(0));
+});

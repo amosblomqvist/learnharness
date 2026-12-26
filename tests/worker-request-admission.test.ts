@@ -146,6 +146,30 @@ test("queued/pre-aborted cancellation never invokes transport and preserves no-d
 	assert.equal(f.sources.length, 1);
 });
 
+test("a request that loses its session authority in the permit queue never enters transport or bills usage", async () => {
+	configureWorkerRequestAdmission(() => 1);
+	const f = fixture(), holding = f.call().result();
+	await tick();
+	let current = true, invoked = 0;
+	const gated = createWorkerRequestScope(() => {
+		invoked++;
+		const source = new AssistantMessageEventStream();
+		finish(source);
+		return source;
+	}, undefined, () => { if (!current) throw new DOMException("Session no longer available", "AbortError"); });
+	try {
+		const waiting = gated.streamFn(model, context).result();
+		assert.equal(globals[key]?.queue.length, 1);
+		current = false;
+		finish(f.sources[0]!);
+		await holding;
+		const denied = await waiting;
+		assert.equal(invoked, 0);
+		assert.equal(denied.stopReason, "aborted");
+		assert.equal(usageWasAdmitted(denied.usage), false);
+	} finally { gated.close(); }
+});
+
 test("abort during reserved-permit handoff releases exactly once and skips canceled source", async () => {
 	configureWorkerRequestAdmission(() => 1);
 	const f = fixture();

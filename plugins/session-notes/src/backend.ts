@@ -48,8 +48,8 @@ export function activate(ctx: Context): () => Promise<void> {
   function requireSession(id: string) {
     requireActive();
     const saved = ctx.learning.getSession(id);
-    if (!saved || saved.id !== id || (saved.kind !== undefined && saved.kind !== "teach" && saved.kind !== "practice")) {
-      throw new Error("Notes are only available for saved teaching and practice sessions.");
+    if (!saved || saved.id !== id) {
+      throw new Error("Notes are only available for saved sessions.");
     }
   }
   function ordered<T>(sessionId: string, operation: (file: string) => Promise<T>): Promise<T> {
