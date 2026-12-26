@@ -3,13 +3,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const { File } = require('node:buffer');
-const { buildSync } = require('esbuild');
+const { build } = require('esbuild');
 const { fixture, flush, deferred, createDocument } = require('./ui-fixture.cjs');
-const source = buildSync({ entryPoints: [path.join(__dirname, '../src/main.js')], bundle: true, platform: 'browser', format: 'esm', write: false }).outputFiles[0].text;
-const moduleUrl = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+// The live Markdown editor needs a real browser and is Session Notes' own; these tests hold
+// Flashcards to its mount contract. tests/native.mjs drives the bundled editor itself.
+const editorStub = `export function mountEditor(container, ui, text, signal, onEdit, label) {
+  const input = document.createElement('textarea'); input.value = text; input.setAttribute('aria-label', label);
+  input.addEventListener('input', () => { if (!signal.aborted) onEdit(input.value); }); container.append(input);
+  return { focus() { input.focus(); }, update(next) { input.value = next; }, dispose() { input.dataset.disposed = String(Number(input.dataset.disposed || 0) + 1); } };
+}`;
+const stubEditor = { name: 'stub-editor', setup(build) {
+  build.onResolve({ filter: /session-notes\/src\/editor\.ts$/ }, () => ({ path: 'editor', namespace: 'stub' }));
+  build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: editorStub }));
+} };
+const bundled = build({ entryPoints: [path.join(__dirname, '../src/main.js')], bundle: true, platform: 'browser', format: 'esm', write: false, plugins: [stubEditor] })
+  .then(result => result.outputFiles[0].text);
+const moduleUrl = bundled.then(source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 async function setup(configure) {
   const document = createDocument();
-  const { activate } = await import(moduleUrl);
+  const { activate } = await import(await moduleUrl);
   const h = fixture(document); configure?.(h); activate(h.ctx); h.mount(); await flush(); return h;
 }
 function click(h, name, root = h.app) {
@@ -28,6 +40,7 @@ function menu(h, key) {
 }
 function closeSurface(h) { const surface = h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed); assert.ok(surface); click(h, 'Close', surface.container); }
 const surfaceRoot = h => h.handles.findLast(handle => handle.kind === 'surface' && !handle.disposed).container;
+const cardFields = dialog => [...dialog.querySelectorAll('.fc-field input, .fc-field textarea')];
 function change(input, value) { input.value = value; input.dispatchEvent(new document.defaultView.Event('input')); }
 function key(target, value, options = {}) {
   const event = new document.defaultView.Event('keydown', { bubbles: true, cancelable: true });
@@ -112,8 +125,8 @@ test('deck plus creates a named target and first cue together using the existing
     click(h, 'Create card', rowNode(h, 'deck:d2'));
     const dialog = document.querySelector('[role=dialog]'); assert.equal(dialog.getAttribute('aria-label'), 'Create card');
     assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Name', 'Question (Markdown)', 'Answer (Markdown)']);
-    assert.equal(dialog.querySelectorAll('textarea.fc-input').length, 2); assert.ok(!dialog.querySelector('select'));
-    const [name, question, answer] = dialog.querySelectorAll('.fc-field .fc-input');
+    assert.deepEqual([...dialog.querySelectorAll('.fc-editor textarea')].map(node => node.getAttribute('aria-label')), ['Question (Markdown)', 'Answer (Markdown)']); assert.ok(!dialog.querySelector('select'));
+    const [name, question, answer] = cardFields(dialog);
     change(name, 'My handwritten target'); change(question, 'A **question**?'); change(answer, '$x=1$');
     assert.equal(operationCalls(h, 'create-card').length, 0);
     click(h, 'Save', dialog); await flush();
@@ -154,7 +167,7 @@ test('manual editor cancellation creates nothing and rejected blank saves retain
     click(h, 'Create card', rowNode(h, 'deck:d2')); let dialog = document.querySelector('[role=dialog]');
     click(h, 'Cancel', dialog); await flush(); assert.equal(operationCalls(h, 'create-card').length, 0);
     click(h, 'Create card', rowNode(h, 'deck:d2')); dialog = document.querySelector('[role=dialog]');
-    const fields = [...dialog.querySelectorAll('.fc-input')]; change(fields[0], 'Keep my draft');
+    const fields = cardFields(dialog); change(fields[0], 'Keep my draft');
     click(h, 'Save', dialog); await flush();
     assert.ok(dialog.querySelector('[role=alert]').textContent.includes('blank')); assert.equal(fields[0].value, 'Keep my draft');
     assert.equal(h.state.propositions.length, 1); assert.equal(h.state.decks[1].propositionIds.length, 0);
@@ -173,7 +186,7 @@ test('manual save retries reuse their request ID after a lost accepted response 
       return result;
     };
     click(h, 'Create card', rowNode(h, 'deck:d2')); const dialog = document.querySelector('[role=dialog]');
-    const fields = [...dialog.querySelectorAll('.fc-input')]; ['Target', 'Question', 'Answer'].forEach((value, i) => change(fields[i], value));
+    const fields = cardFields(dialog); ['Target', 'Question', 'Answer'].forEach((value, i) => change(fields[i], value));
     click(h, 'Save', dialog); await flush();
     assert.equal(h.state.propositions.length, 2); assert.equal(fields[1].value, 'Question'); assert.ok(dialog.querySelector('[role=alert]').textContent.includes('lost response'));
     click(h, 'Save', dialog); await flush();
@@ -768,7 +781,7 @@ test('review Edit saves through the ticket, keeps failed drafts, and stays on th
     assert.equal(dialog.getAttribute('aria-label'), 'Edit cue');
     const [question, answer] = dialog.querySelectorAll('textarea');
     assert.deepEqual([question.value, answer.value], ['Question **one**?', 'SECRET ANSWER']);
-    question.value = 'Clear question'; answer.value = 'Clear answer';
+    change(question, 'Clear question'); change(answer, 'Clear answer');
     h.overrides['edit-review'] = async () => { throw new Error('Load the next card.'); };
     click(h, 'Save', dialog); await flush();
     assert.ok(dialog.isConnected && dialog.textContent.includes('Load the next card.')); assert.equal(question.value, 'Clear question');
@@ -783,12 +796,31 @@ test('review Edit saves through the ticket, keeps failed drafts, and stays on th
   } finally { h.dispose(); }
 });
 
+test('cue editors save untouched Markdown exactly and are released with their dialog', async () => {
+  const h = await setup();
+  try {
+    const stored = { question: 'Line one  \r\n\r\n* item\n', answer: '\\[ x \\]\n\n```js\nf()\n```\n' };
+    Object.assign(h.state.propositions[0].cues[0], stored); h.state.revision++; h.notify(); await flush(); openAll(h);
+    click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
+    let dialog = document.querySelector('[role=dialog]'), editors = [...dialog.querySelectorAll('.fc-editor textarea')];
+    click(h, 'Save', dialog); await flush();
+    const { question, answer } = operationCalls(h, 'save-cue').at(-1)[1];
+    assert.deepEqual({ question, answer }, stored);
+    assert.deepEqual(editors.map(node => node.dataset.disposed), ['1', '1']);
+    click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
+    dialog = document.querySelector('[role=dialog]'); editors = [...dialog.querySelectorAll('.fc-editor textarea')];
+    change(editors[0], 'Discarded'); click(h, 'Cancel', dialog); await flush();
+    assert.equal(operationCalls(h, 'save-cue').length, 1);
+    assert.deepEqual(editors.map(node => node.dataset.disposed), ['1', '1']);
+  } finally { h.dispose(); }
+});
+
 test('cue menu editor retains failed drafts and sends version; preview and Archive stay distinct', async () => {
   const h = await setup();
   try {
     openAll(h); click(h, 'Edit', menu(h, 'deck:d1:p:p1:cue:c1'));
     const dialog = document.querySelector('[role=dialog]');
-    const question = dialog.querySelector('textarea'); question.value = 'Edited draft';
+    const question = dialog.querySelector('textarea'); change(question, 'Edited draft');
     h.overrides['save-cue'] = async () => { throw new Error('Version conflict'); };
     click(h, 'Save', dialog); await flush();
     assert.equal(question.value, 'Edited draft'); assert.ok(dialog.textContent.includes('Version conflict'));
@@ -1357,7 +1389,7 @@ test('search keeps native hierarchy and disables ordering through menu items', a
 });
 
 test('activation reports missing public host capabilities clearly', async () => {
-  const { activate } = await import(moduleUrl);
+  const { activate } = await import(await moduleUrl);
   const methods = ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu'];
   for (const missing of methods) {
     const ui = Object.fromEntries(methods.filter(method => method !== missing).map(method => [method, () => {}]));
@@ -1365,7 +1397,7 @@ test('activation reports missing public host capabilities clearly', async () => 
   }
 });
 
-if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
+if (process.env.FLASHCARDS_BROWSER_FIXTURE) bundled.then(source => {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
-}
+});

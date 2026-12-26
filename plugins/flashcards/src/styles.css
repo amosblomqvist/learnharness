@@ -8,7 +8,9 @@
 .fc-root [hidden] { display: none !important; }
 .fc-root .fc-button, .fc-root .fc-picker { display: inline-flex; }
 .fc-root .fc-input { display: block; width: 100%; border: 1px solid var(--border, #8886); border-radius: 6px; padding: 7px 10px; background: var(--background, transparent); color: inherit; font: inherit; }
-.fc-root textarea.fc-input { min-height: 130px; resize: vertical; }
+.fc-root .fc-editor { height: auto; border: 1px solid var(--border, #8886); border-radius: 6px; overflow: hidden; }
+.fc-root .fc-editor:focus-within { border-color: var(--ring, #888); }
+.fc-root .fc-editor .cm-editor { height: auto; min-height: 130px; max-height: 40vh; }
 .fc-root .fc-deck-panel { border: 1px solid var(--border, #8885); border-radius: 10px; overflow: hidden; }
 .fc-root .fc-deck-toolbar { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .fc-root .fc-search { display: block; flex: 1; min-width: 0; }

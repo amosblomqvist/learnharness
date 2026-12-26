@@ -4,6 +4,7 @@ import { mountDashboard } from './dashboard.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
 import { flashcardsIcon } from './icon.js';
+import { mountEditor } from '../../session-notes/src/editor.ts';
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -86,8 +87,8 @@ export function activate(ctx) {
     publish(value); return true;
   }
   function field(parent, label, value, type = 'text') {
-    const wrapper = el('label', 'fc-field'), input = el(type === 'textarea' ? 'textarea' : 'input', 'fc-input');
-    if (type !== 'textarea') input.type = type;
+    const wrapper = el('label', 'fc-field'), input = el('input', 'fc-input');
+    input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
   function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
@@ -127,17 +128,28 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function cueFields(root, cue = {}) {
+  // The Session Notes editor: formatted while you type, Markdown at the caret.
+  function markdownField(parent, label, value, signal) {
+    const wrapper = el('div', 'fc-field'), caption = el('span', 'fc-label', label), slot = el('div', 'fc-editor lh-session-notes');
+    wrapper.append(caption, slot); parent.append(wrapper);
+    // Untouched text is saved back exactly as it was loaded.
+    let text = String(value ?? '');
+    const editor = mountEditor(slot, ctx.ui, text, signal, next => { text = next; }, label);
+    if (signal.aborted) editor.dispose(); else signal.addEventListener('abort', () => editor.dispose(), { once: true });
+    caption.addEventListener('click', () => editor.focus(), { signal });
+    return { get value() { return text; } };
+  }
+  function cueFields(root, signal, cue = {}) {
     return {
-      question: field(root, 'Question (Markdown)', cue.question, 'textarea'),
-      answer: field(root, 'Answer (Markdown)', cue.answer, 'textarea'),
+      question: markdownField(root, 'Question (Markdown)', cue.question, signal),
+      answer: markdownField(root, 'Answer (Markdown)', cue.answer, signal),
     };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();
     dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
       const name = proposition ? null : field(root, 'Name', '');
-      const { question, answer } = cueFields(root);
+      const { question, answer } = cueFields(root, ds);
       button(actions, 'Save', run(async () => {
         const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
           ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
@@ -150,7 +162,7 @@ export function activate(ctx) {
   }
   function cueEditor(cue, signal, operation, target, onSaved) {
     dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
-      const { question, answer } = cueFields(root, cue);
+      const { question, answer } = cueFields(root, ds, cue);
       button(actions, 'Save', run(async () => {
         const saved = { question: question.value, answer: answer.value };
         if (await mutate(operation, { ...target, ...saved }, ds)) { close(); onSaved?.(saved); }

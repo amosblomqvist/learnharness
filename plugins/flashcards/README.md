@@ -42,7 +42,7 @@ First-generation cards join a deck named after their original source. Initial na
 
 ### Write cards by hand
 
-The **+** immediately left of a deck's gear opens **Create card**: enter a Name followed by Question and Answer using the same Markdown fields as Edit cue. Saving creates a new Flashcards-only target and its first cue together in that deck. There is no separate target-creation step or existing-target dropdown. Each deliberate new save creates a new target rather than matching existing names; retrying a lost response does not create duplicates.
+The **+** immediately left of a deck's gear opens **Create card**: enter a Name followed by Question and Answer using the same Markdown editor as Edit cue. Saving creates a new Flashcards-only target and its first cue together in that deck. There is no separate target-creation step or existing-target dropdown. Each deliberate new save creates a new target rather than matching existing names; retrying a lost response does not create duplicates.
 
 The **+** on an active target row opens **Add cue**, with only Question and Answer. The new cue shares that target's existing schedule and memberships without resetting its history, learning cue or daily introduction count. All fields must be nonblank; Cancel creates nothing. Manual creation needs no configured model, makes no model calls and never writes to the graph. Handwritten targets remain active independently of graph contents, including after restart. Cue rows and the Archive have no creation controls.
 
@@ -86,7 +86,7 @@ Choose **Practice selected / Practice all** in the selection row; practice is no
 
 Settings control desired retention (initially 90%), learning steps (1m 10m), relearning steps (10m), local study-day start (04:00), source chunk budget (approximately 4,000 tokens of source text, excluding instructions and additional context), and generation model/thinking overrides. The model section has its own Follow cheap slot toggle: on follows both model and thinking and hides the override rows; off pins the current cheap model/thinking when available, or opens an unsaved model-selection draft if no cheap model is available. The Model setting uses the native sans label and standard “Follow cheap slot” description underneath it, with the toggle on the right. When off, only the model and thinking pickers appear side by side below, aligned right, without extra labels or a separate default-thinking/reset button. This uses the existing settings API without custom fonts, private widget styling, or extra API fields. Turning the toggle back on clears both overrides; no extra setting or schedule change is introduced. FSRS-6 uses published parameters and deterministic intervals (no fuzz or optimizer). Learning repetitions use the same cue; normal review weights cue selection by its latest self-rating. The schedule is proposition-level, intentionally not identical to card-level Anki scheduling.
 
-Questions/answers use the host's real Markdown rendering, including code, tables, math and Mermaid. Edit cards without resetting progress. Deleting a cue physically removes it from plugin card storage; generation sees only current active cards, never a deleted-card backlog. If its graph proposition disappears, its collection is archived and excluded from review; the same ID returning makes it active again. Source deletion does not reorganize surviving cards.
+Questions/answers use the host's real Markdown rendering, including code, tables, math and Mermaid. Edit cards without resetting progress. The Question and Answer fields use the [Session Notes](../session-notes/README.md) editor, whether or not that plugin is enabled: text is formatted while you type, and Markdown markers appear at the caret. Text you leave untouched is saved back unchanged. Deleting a cue physically removes it from plugin card storage; generation sees only current active cards, never a deleted-card backlog. If its graph proposition disappears, its collection is archived and excluded from review; the same ID returning makes it active again. Source deletion does not reorganize surviving cards.
 
 ## Generation prompts
 
@@ -126,7 +126,9 @@ these checks do not call a model or establish actual-host document conversion or
 
 The DOM tests also require **`linkedom`**, which is supplied by the LearnHarness checkout
 but is not declared in this project's package manifest. A copied project needs that
-test prerequisite supplied separately; its build only needs the declared `esbuild`.
+test prerequisite supplied separately. Its build needs the declared `esbuild` and the
+sibling `session-notes/` project with its dependencies installed, because the cue editor
+is bundled from there.
 
 `npm run test:native` is a checkout-oriented maintainer harness, not a standalone-kit
 check. It requires `puppeteer-core`, local Chrome, an Electron Node runtime (checkout
