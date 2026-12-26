@@ -97,3 +97,33 @@ it("a question that recorded a word does not take a later one once the spelling 
   assert.equal(h.pipeline.status.lastError, null);
   assert.deepEqual(h.store.allObservations(bench!).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
 });
+
+it("a question that lost the spelling of its word takes no other, saved since or new, while an unsaved word beside a saved one is still tested", async t => {
+  const h = await phraseChat("es", [{ form: "bancu" }], "bancu", [phraseRow("word", "bancu", "bench", "bancu", "bancu")],
+    input => ({ decisions: input.items.map(i => ({ index: i.index, match: "new" as const })) }));
+  t.after(h.dispose);
+  const [bank] = await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "bank", new: true }], "old");
+  await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bank!, messageId: "a-c1", question: "c1" }]);
+  // No spelling of the saved word is "bancu" any more, and nothing else is.
+  assert.equal(declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", "c1").bound.has("bancu"), true);
+  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", "c1").bound.has("mesa"), false);
+  assert.equal(declaredIds(h.store, "es", [{ id: bank }, { form: "mesa" }], "chat1", "c1").bound.has("mesa"), false);
+  await h.store.saveBroughtWords("es", [{ form: "mesa", meaning: "table", new: true }], "old");
+  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", "c1").ids.size, 2, "a word saved since is still the unrecorded entry's");
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  const bench = h.store.itemsIn("es").find(item => item.meaning === "bench")!;
+  assert.deepEqual(h.store.allObservations(bench.id).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]], "a new word, and no pass");
+});
+
+it("does not ask the resolver with a list read before a removal was asked for", async t => {
+  const h = await phraseChat("es", [], "banco", [phraseRow("word", "banco", "bench", "banco", "banco")]);
+  t.after(h.dispose);
+  await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "secret bank", new: true }], "old");
+  await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "secret den", new: true }], "gone");
+  const wait = h.pipeline["deps"].workers.wait;
+  // The removal is asked for while the extractor is working.
+  h.pipeline["deps"].workers.wait = async (...args: Parameters<typeof wait>) => { await h.store.markRemoving("gone"); return wait(...args); };
+  await assert.rejects(h.deliver(), /removed while/);
+  assert.deepEqual(h.calls.map(c => c.definitionId), ["extract-v1"]);
+});

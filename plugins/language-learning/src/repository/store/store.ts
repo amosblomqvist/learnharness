@@ -127,6 +127,11 @@ export class Store {
   full(): RepositoryFull | null { return this.fullError ?? fullLedger(this.records); }
   /** How many times records have been removed since the repository was read. */
   removals(): number { return this.removed; }
+  /** Refuses to go on with what was read before a removal was asked, which may hold what is being removed: before it
+   * is sent to a model, and before what came back is saved. */
+  requireNoRemovalSince(removals: number): void {
+    if (removals !== this.removed) throw new Error("Records were removed while this was being read. It will be read again.");
+  }
   /** The sessions whose traces the learner asked to remove. Nothing is saved from them. */
   removing(): ReadonlySet<string> { return new Set(this.records.retry.removing); }
   private isRemoving(chatId: string): boolean { return !!this.records.retry.removing?.includes(chatId); }
@@ -256,9 +261,9 @@ export class Store {
    * (exact letters, optional reading aids dropped), first by id, each once. Kind doesn't matter. */
   /** Whether a question of this chat used or brought the word. */
   usedBy(chatId: string, itemId: number): boolean { return this.index.used.get(chatId)?.has(itemId) ?? false; }
+  /** The words the question recorded. */
+  askedIds(chatId: string, question: string): ReadonlySet<number> { return this.index.asked.get(pair(chatId, question)) ?? new Set(); }
   /** Whether this question of the chat used or brought the word. */
-  /** Whether the question recorded any word. */
-  recorded(chatId: string, question: string): boolean { return this.index.asked.has(pair(chatId, question)); }
   askedBy(chatId: string, question: string, itemId: number): boolean { return this.index.asked.get(pair(chatId, question))?.has(itemId) ?? false; }
   markVariants(language: string, formKey: string): ItemRow[] {
     // Punctuation at the ends is ignored on both sides ("¿cuánto es?" for "cuánto es").
@@ -349,7 +354,7 @@ export class Store {
     removals = this.removed): Promise<{ itemIds: number[]; already: boolean }> {
     return this.write(scope => {
       if (this.isRemoving(chatId) || this.batchState(chatId, batchId)) return { itemIds: [], already: true };
-      if (removals !== this.removed) throw new Error("Records were removed while this was being read. It will be read again.");
+      this.requireNoRemovalSince(removals);
       const ids = highestIds(this.records);
       const refs = new Map<string, number>();
       for (const item of items) refs.set(item.ref, ++ids.item);

@@ -8,11 +8,11 @@ import { addMeaning } from "./helpers.ts";
 // ─── The get-pronunciations handler ─────
 const reply = (text: string, stopReason = "stop") => ({ role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text }], stopReason, timestamp: 1 });
 
-async function pronunciationSetup(t: TestContext, opts: { pin?: unknown; complete?: (request: any) => Promise<unknown> } = {}) {
+async function pronunciationSetup(t: TestContext, opts: { pin?: unknown; complete?: (request: any) => Promise<unknown>; asked?: () => Promise<void> } = {}) {
   const requests: any[] = [];
   const pin = "pin" in opts ? opts.pin : { model: { provider: "fake", id: "extractor" }, thinkingLevel: "low" };
   const h = await harness(t, [{ id: "c1", updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }], { languages: ["es", "zh"],
-    catalog: async () => ({ rolePins: { extractor: pin, auditor: { model: { provider: "fake", id: "auditor" } } } }),
+    catalog: async () => { await opts.asked?.(); return { rolePins: { extractor: pin, auditor: { model: { provider: "fake", id: "auditor" } } } }; },
     complete: async request => { requests.push(request); return opts.complete ? opts.complete(request) : reply("{}"); } });
   await flush();
   const db = h.db();
@@ -151,4 +151,14 @@ it("get-pronunciations saves rows fetched for a meaning that grew during the cal
   assert.deepEqual(result.results.map((r: any) => [r.ok, r.stale]), [[true, true]]);
   assert.deepEqual(s.db.pronunciations(s.ids["行"]!).map(r => r.pronunciation), ["xíng"]);
   assert.equal(s.db.item(s.ids["行"]!)!.pronunciations_stale, 1);
+});
+
+it("get-pronunciations makes no call with words read before a removal was asked for", async t => {
+  let asked: (() => Promise<void>) | undefined;
+  const s = await pronunciationSetup(t, { asked: async () => asked?.() });
+  asked = () => s.db.markRemoving("c1");
+  const result = await s.call({ itemIds: [s.ids["行"]] });
+  assert.equal(s.requests.length, 0);
+  assert.equal(result.error, "call_failed");
+  assert.match(result.results[0].reason, /removed while/);
 });

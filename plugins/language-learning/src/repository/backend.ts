@@ -431,6 +431,8 @@ async function getPronunciations({ ctx, store, changed }: Repository, input: unk
   try {
     const model = pinnedModel((await ctx.inference.catalog()).rolePins?.extractor);
     if (!model) return fail("no_model", "Set the extractor model (the Cheap model) in Settings → Agent first.");
+    // The words were read before the catalog answered.
+    if (store.removals() !== removals) return fail("call_failed", "Records were removed while this was being fetched. Fetch it again.");
     const sent = pronunciationInput({ language, languageName: languageName(language), notationInUse: store.notationInUse(language, [...present]),
       words: items.map(item => ({ ...item, quotes: store.rightQuotes(item.id), spellings: store.aliases(item.id) })) });
     let message: Awaited<ReturnType<typeof ctx.inference.complete>>;

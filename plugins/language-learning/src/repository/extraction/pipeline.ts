@@ -7,6 +7,7 @@ import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } fro
 import { languageName } from "../sessions/languages.ts";
 import { GAP, displayForm, formKey, markFold, romanized, spacedScript, trimEnds } from "../words/normalize.ts";
 import { holdsForm, holdsWord, itemOf, namedForm, wordKeys } from "../words/word-match.ts";
+import { fitIds } from "../words/word-identity.ts";
 import { acceptedTranscript, parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
 import { FORM_TESTS } from "../questions/drill.ts";
 import { languageKind } from "../sessions/kinds.ts";
@@ -251,6 +252,8 @@ export class Pipeline {
     if (match.toResolve.length) {
       // The resolver is also shown the batch's declared and listed words, so a plural can go on its word.
       const resolveInput: ResolveInput = { language, items: match.toResolve, listed: resolverListed(store, candidates) };
+      // The list was read before the extractor was asked.
+      store.requireNoRemovalSince(removals);
       const resolved = await this.worker<ResolveResult>(RESOLVE_ID, `resolve:${chatId}:${batchId}`, resolveInput, resolvePrompt(resolveInput), models.resolver, 3, lease);
       // An id links to that word; "new" keeps the new item, or saves nothing for an unprompted use.
       for (const d of resolved.decisions) if (d.match !== "new") match.targets[d.index] = { itemId: d.match };
@@ -647,13 +650,13 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
   }
 }
 
-/** The fits a form stands for in a question already asked: those the question used or brought, and none when it
- * recorded only other words. Without a record of the question, those the chat used, else all of them. */
-function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: string | undefined): T[] {
+/** The fits a form stands for in a question already asked: those the question used or brought. Else none when the
+ * question has `lost` a spelling, and otherwise those the chat used, else all of them. */
+function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: string | undefined, lost: boolean): T[] {
   if (chatId === undefined) return fits;
   const asked = question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
   if (asked.length) return asked;
-  if (question !== undefined && store.recorded(chatId, question)) return [];
+  if (lost) return [];
   const used = fits.filter(fit => store.usedBy(chatId, fit.id));
   return used.length ? used : fits;
 }
@@ -674,6 +677,11 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
   // linked to by those letters is not its word.
   const pending = [...newForms];
   const keys = new Set<string>(), bound = new Set<string>();
+  // A question that recorded a word none of its entries explains now has lost the spelling that led to it. Which
+  // entry that was can't be told, so none of them may stand for any word the question did not record.
+  const asked = chatId === undefined || question === undefined ? new Set<number>() : store.askedIds(chatId, question);
+  const explained = new Set([...ids, ...forms.flatMap(form => fitIds(store, language, form))]);
+  const lost = [...asked].some(id => !explained.has(id));
   for (const form of forms) {
     const at = pending.indexOf(form);
     if (at >= 0) {
@@ -684,8 +692,8 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
       const key = formKey(form, language);
       keys.add(key);
       const fits = store.markVariants(language, key);
-      if (fits.length && chatId !== undefined && question !== undefined && store.recorded(chatId, question)) bound.add(key);
-      for (const fit of among(store, fits, chatId, question)) ids.push(fit.id);
+      if (lost || fits.some(fit => asked.has(fit.id))) bound.add(key);
+      for (const fit of among(store, fits, chatId, question, lost)) ids.push(fit.id);
     }
   }
   return { ids: new Set(ids), keys, bound };

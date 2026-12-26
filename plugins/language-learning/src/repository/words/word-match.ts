@@ -24,7 +24,7 @@ export function itemOf(store: Store, language: string, entry: Entry, chatId?: st
   const fits = fitsOf(store, language, entry.form ?? "");
   const asked = chatId === undefined || question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
   if (asked.length) return entry.new === true ? asked.at(-1)!.id : asked.length === 1 ? asked[0]!.id : null;
-  if (chatId !== undefined && question !== undefined && store.recorded(chatId, question)) return null;
+  if (chatId !== undefined && question !== undefined && store.askedIds(chatId, question).size) return null;
   const used = chatId === undefined ? [] : fits.filter(fit => store.usedBy(chatId, fit.id));
   if (entry.new === true) return fits.length >= 2 ? (used.at(-1) ?? fits.at(-1)!).id : null;
   if (fits.length === 1) return fits[0]!.id;
