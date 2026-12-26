@@ -182,6 +182,17 @@ type ConnectedBrowserService = {
 	proc: import("node:child_process").ChildProcess;
 };
 
+/** Kill and clear a broken or unretired browser-service helper so subsequent
+ *  jobs respawn cleanly (and the current job can fall back to system Chrome). */
+function discardBrowserService(proc: import("node:child_process").ChildProcess): void {
+	try {
+		proc.kill();
+	} catch {
+		/* already exited */
+	}
+	if (browserServiceProc === proc) browserServiceProc = null;
+}
+
 async function connectBrowserService(): Promise<ConnectedBrowserService | null> {
 	const puppeteer = (await import("puppeteer-core")).default;
 	const { spawn } = await import("node:child_process");
@@ -191,6 +202,7 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 	if (proc && proc.exitCode === null) {
 		// Helper alive from a previous run — reuse its endpoint.
 		port = (proc as { __cdpPort?: number }).__cdpPort ?? null;
+		if (port === null) discardBrowserService(proc);
 	}
 	if (port === null) {
 		const binary = browserServiceBinary();
@@ -213,26 +225,28 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 		const startingProc = proc;
 		port = await new Promise<number | null>((resolve) => {
 			let buf = "";
+			let settled = false;
+			const finish = (resolvedPort: number | null) => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				startingProc.stdout?.off("data", onData);
+				resolve(resolvedPort);
+			};
 			const timer = setTimeout(() => {
 				startingProc.kill();
-				resolve(null);
+				finish(null);
 			}, BROWSER_SERVICE_TIMEOUT_MS);
 			const onData = (chunk: Buffer) => {
 				buf += chunk.toString("utf8");
 				const line = buf.split("\n").find((l) => parseBrowserServiceLine(l) !== null);
-				if (line !== undefined) {
-					clearTimeout(timer);
-					resolve(parseBrowserServiceLine(line));
-				}
+				if (line !== undefined) finish(parseBrowserServiceLine(line));
 			};
 			startingProc.stdout!.on("data", onData);
-			startingProc.once("exit", () => {
-				clearTimeout(timer);
-				resolve(null);
-			});
+			startingProc.once("exit", () => finish(null));
 		});
 		if (port === null) {
-			browserServiceProc = null;
+			discardBrowserService(startingProc);
 			return null;
 		}
 		(proc as { __cdpPort?: number }).__cdpPort = port;
@@ -240,17 +254,22 @@ async function connectBrowserService(): Promise<ConnectedBrowserService | null> 
 
 	if (!proc) return null;
 	try {
-		const version = await fetch(`http://127.0.0.1:${port}/json/version`);
+		const version = await fetch(`http://127.0.0.1:${port}/json/version`, {
+			signal: AbortSignal.timeout(BROWSER_SERVICE_TIMEOUT_MS),
+		});
+		if (!version.ok) throw new Error(`browser service /json/version HTTP ${version.status}`);
 		const info = (await version.json()) as { webSocketDebuggerUrl?: string };
-		if (!info.webSocketDebuggerUrl) return null;
-		// connect ≠ launch: browser.close() below merely disconnects — the
-		// helper stays resident for the next job (IPC-owned lifetime).
+		if (!info.webSocketDebuggerUrl) throw new Error("browser service: missing webSocketDebuggerUrl");
+		// connect ≠ launch: withBrowserPage disconnects the CDP WebSocket in
+		// finally so the helper stays resident (IPC-owned lifetime) without
+		// leaking a client WebSocket per run.
 		const browser = await puppeteer.connect({
 			browserWSEndpoint: info.webSocketDebuggerUrl,
 			defaultViewport: null,
 		});
 		return { browser, proc };
 	} catch {
+		discardBrowserService(proc);
 		return null;
 	}
 }
@@ -266,22 +285,35 @@ async function withBrowserPage<T>(fn: (page: import("puppeteer-core").Page) => P
 	const run = async (): Promise<{ value: T } | null> => {
 		const helper = await connectBrowserService();
 		if (!helper) return null;
-		const pages = await helper.browser.pages();
-		const page = pages.find((p) => p.target().type() === "page");
-		if (!page) throw new Error("browser service: no page target");
 		try {
-			return { value: await fn(page) };
-		} catch (error) {
-			if (error instanceof IsolatedPageCleanupError) {
-				// A failed retirement must never leave a live untrusted document
-				// on the shared target. The next job starts a fresh owned helper.
-				helper.proc.kill();
-				if (browserServiceProc === helper.proc) browserServiceProc = null;
+			let page: import("puppeteer-core").Page | undefined;
+			try {
+				const pages = await helper.browser.pages();
+				page = pages.find((p) => p.target().type() === "page");
+			} catch {
+				discardBrowserService(helper.proc);
+				return null;
 			}
-			throw error;
+			if (!page) {
+				discardBrowserService(helper.proc);
+				return null;
+			}
+			try {
+				return { value: await fn(page) };
+			} catch (error) {
+				if (error instanceof IsolatedPageCleanupError) {
+					// A failed retirement must never leave a live untrusted document
+					// on the shared target. The next job starts a fresh owned helper.
+					discardBrowserService(helper.proc);
+				}
+				throw error;
+			} finally {
+				// Drop all page state (JS heap, listeners) between jobs.
+				await page.goto("about:blank").catch(() => {});
+			}
 		} finally {
-			// Drop all page state (JS heap, listeners) between jobs.
-			await page.goto("about:blank").catch(() => {});
+			// Disconnect our per-job CDP WebSocket (even on pages()/target failures).
+			await Promise.resolve(helper.browser.disconnect?.()).catch(() => {});
 		}
 	};
 	const next = helperPageChain.then(run, run);

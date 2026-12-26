@@ -51,7 +51,7 @@ import { JobCard, PdfJobCard } from "../components/artifacts/job-card.tsx";
 import { ToolCallCard } from "../components/artifacts/tool-call-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
 import { demoInputSchema, jobTools, pdfInputSchema, visualInputSchema } from "../src/agent/tools/jobs.ts";
-import { runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
+import { createDemoBuilderTools, runDemoBuilder } from "../src/agent/subagents/demo-builder.ts";
 import { headlessOverride, realHeadless, type DemoRunResult, type HeadlessApi } from "../src/agent/subagents/headless.ts";
 import { createJobRunner, demoModelOverride, visualModelOverride } from "../src/agent/subagents/runner.ts";
 import { runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
@@ -663,6 +663,86 @@ describe("demo builder (fake model + fake headless)", () => {
 		const result = await runDemoBuilder({ title: "T", brief: "b" }, { engine: model, headless: fakeHeadless() });
 		assert.equal(result.html, "");
 		assert.match(result.notes ?? "", /^FAILED: the builder never wrote a demo/);
+	});
+
+	it("BG-3: write_demo and run_demo execute sequentially and never certify overwritten HTML as tested", async () => {
+		const tools = createDemoBuilderTools({ html: null, testedHtml: null, lastResult: null }, fakeHeadless());
+		assert.equal(tools.write_demo!.executionMode, "sequential");
+		assert.equal(tools.run_demo!.executionMode, "sequential");
+
+		// Model writes GOOD_HTML, then in ONE assistant turn emits [run_demo, write_demo(BROKEN_HTML)]
+		// and finishes. With async runDemo, parallel execution would let write_demo overwrite
+		// state.html mid-run and let run_demo stamp BROKEN_HTML as testedHtml.
+		const runOrder: string[] = [];
+		const base = fakeHeadless({ brokenWhenIncludes: "BROKEN" });
+		const slowHeadless: HeadlessApi = {
+			...base,
+			async runDemo(html, opts) {
+				runOrder.push(`runDemo:start:${html.includes("BROKEN") ? "broken" : "good"}`);
+				await new Promise((resolve) => setTimeout(resolve, 10));
+				const res = await base.runDemo(html, opts);
+				runOrder.push(`runDemo:end:${html.includes("BROKEN") ? "broken" : "good"}`);
+				return res;
+			},
+		};
+		const model = scriptedModel([
+			{ toolCalls: [{ toolCallId: "w1", toolName: "write_demo", input: { html: GOOD_HTML } }] },
+			{
+				toolCalls: [
+					{ toolCallId: "r1", toolName: "run_demo", input: {} },
+					{ toolCallId: "w2", toolName: "write_demo", input: { html: BROKEN_HTML } },
+				],
+			},
+			{ text: "All clean!" },
+		]);
+		const result = await runDemoBuilder(
+			{ title: "T", brief: "b" },
+			{
+				engine: model,
+				headless: slowHeadless,
+				onActivity: (line) => {
+					if (line.startsWith("write_demo:") || line.startsWith("run_demo:") || line === "final verification") {
+						runOrder.push(line);
+					}
+				},
+			},
+		);
+		assert.equal(result.html, "", "untested broken HTML must never pass verification");
+		assert.match(result.notes ?? "", /^FAILED:/);
+		assert.equal(base.demoRuns.length, 2, "run_demo tested GOOD_HTML, then final verification caught BROKEN_HTML");
+		assert.equal(base.demoRuns[0], GOOD_HTML);
+		assert.equal(base.demoRuns[1], BROKEN_HTML);
+		// Sequential execution: write_demo #2 ran strictly AFTER run_demo #1 ended.
+		assert.ok(
+			runOrder.indexOf("runDemo:end:good") < runOrder.lastIndexOf(`write_demo: ${(BROKEN_HTML.length / 1024).toFixed(1)} KB`),
+			`expected write_demo after run_demo end, got: ${runOrder.join(" -> ")}`,
+		);
+	});
+
+	it("BG-3: run_demo snapshots tested HTML before awaiting headless.runDemo even under direct concurrent calls", async () => {
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		let started!: () => void;
+		const entered = new Promise<void>((resolve) => { started = resolve; });
+		const state = { html: GOOD_HTML as string | null, testedHtml: null as string | null, lastResult: null as DemoRunResult | null };
+		const headless: HeadlessApi = {
+			...fakeHeadless(),
+			async runDemo(html) {
+				assert.equal(html, GOOD_HTML);
+				started();
+				await gate;
+				return { consoleErrors: [], pageErrors: [], failedRequests: [], ok: true };
+			},
+		};
+		const tools = createDemoBuilderTools(state, headless);
+		const running = tools.run_demo!.execute("r1", {});
+		await entered;
+		await tools.write_demo!.execute("w2", { html: BROKEN_HTML });
+		assert.equal(state.html, BROKEN_HTML);
+		release();
+		await running;
+		assert.equal(state.testedHtml, GOOD_HTML, "testedHtml must record the HTML actually executed, not the concurrent overwrite");
+		assert.notEqual(state.testedHtml, state.html);
 	});
 });
 

@@ -168,6 +168,13 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		return jobStore.getJob(jobId)?.status === "running";
 	}
 
+	/** Progress-only activity write: never clobber terminal activity (such as
+	 * "aborted") once abortJob or settlement has transitioned the record out
+	 * of "running" (matching plugin-background-tools.ts). */
+	function setActivity(jobId: string, activity: string): void {
+		if (stillRunning(jobId)) jobStore.updateJob(jobId, { activity });
+	}
+
 	/** The kind→runner map: one sub-agent loop per kind. Each kind's
 	 *  runner narrows the union input itself (dispatch-time inputs are
 	 *  kind-correct by construction; transcript fallbacks are cast after). */
@@ -399,7 +406,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const pdfDir = await fs.mkdtemp(path.join(os.tmpdir(), "lh-research-"));
 
 		try {
-			jobStore.updateJob(jobId, { activity: "researching" });
+			setActivity(jobId, "researching");
 			const brief = await runResearcherAgent(prompt, {
 				engine: model,
 				search: deps.searchProvider,
@@ -409,12 +416,12 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				// Money channel: each agent step is one model call — fold its
 				// usage into the record as it completes (progress write).
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onToolStart: (toolName, args) => {
+				onToolStart: (toolName, args) => {
 					const input = args as { query?: string; url?: string } | undefined;
 					if (typeof input?.url === "string" && (toolName === "web_fetch" || toolName === "web_fetch_pdf")) {
 						fetchedUrls.push(input.url);
 					}
-					jobStore.updateJob(jobId, { activity: activityLine(toolName, input) });
+					setActivity(jobId, activityLine(toolName, input));
 				},
 			});
 			if (!loop.canPublish()) return;
@@ -451,7 +458,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const brief = typeof input?.brief === "string" ? input.brief : "";
 
 		try {
-			jobStore.updateJob(jobId, { activity: "building demo" });
+			setActivity(jobId, "building demo");
 			const result = await runDemoBuilder(
 				{ title, brief },
 				{
@@ -459,7 +466,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					abortSignal: loop.abortSignal,
 					chatId: loop.chatId,
 					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-					onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+					onActivity: (line) => setActivity(jobId, line),
 				},
 			);
 			if (!loop.canPublish()) return;
@@ -494,7 +501,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			// and rides into the maker bounded for storage.
 			let image: LearnerImage | undefined;
 			if (imagePath !== undefined) {
-				jobStore.updateJob(jobId, { activity: "loading image" });
+				setActivity(jobId, "loading image");
 				image = await loadLearnerImage(imagePath, loop.abortSignal);
 				if (model?.model.provider === ANTIGRAVITY_PROVIDER) model.assertDispatch?.();
 			}
@@ -505,11 +512,11 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			let annotated: LearnerImage | undefined;
 			try {
 				if (pdfInput) {
-					jobStore.updateJob(jobId, { activity: `rendering page ${pdfInput.page}` });
+					setActivity(jobId, `rendering page ${pdfInput.page}`);
 					pdf = await loadPdfFigureSource(pdfInput.path, pdfInput.page, loop.abortSignal);
 					if (model?.model.provider === ANTIGRAVITY_PROVIDER) model.assertDispatch?.();
 				}
-				jobStore.updateJob(jobId, { activity: pdf ? "finding figure" : image ? "annotating image" : "drawing figure" });
+				setActivity(jobId, pdf ? "finding figure" : image ? "annotating image" : "drawing figure");
 				result = await runVisualMaker(
 					{ brief, image, pdf },
 					{
@@ -517,7 +524,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 						abortSignal: loop.abortSignal,
 						chatId: loop.chatId,
 						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-						onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
+						onActivity: (line) => setActivity(jobId, line),
 					},
 				);
 				annotated = image ?? (result.image ? pdf?.imageFor(result.image.snapshotId) : undefined);
@@ -556,16 +563,16 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 		const question = typeof input?.question === "string" ? input.question : "";
 
 		try {
-			jobStore.updateJob(jobId, { activity: "reading pdf" });
+			setActivity(jobId, "reading pdf");
 			const result = await runPdfReaderAgent(
 				{ path, question },
-			{
-				engine: model,
-				abortSignal: loop.abortSignal,
-				chatId: loop.chatId,
-				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
-				onActivity: (line) => jobStore.updateJob(jobId, { activity: line }),
-			},
+				{
+					engine: model,
+					abortSignal: loop.abortSignal,
+					chatId: loop.chatId,
+					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
+					onActivity: (line) => setActivity(jobId, line),
+				},
 			);
 			if (!loop.canPublish()) return;
 			if (isPdfFailure(result) && stillRunning(jobId))
