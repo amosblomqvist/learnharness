@@ -53,7 +53,7 @@ describe("bounded plugin question frontend", () => {
 	});
 	it("privately claims editing keys once without confusing prevented Tab and preserves composing Enter default", () => {
 		let calls = 0, cycles = 0, submits = 0, inside = true, eligible = true;
-		const off = ownPluginQuestionKeys({ eligible: () => eligible, contains: () => inside, key() { calls++; return "handled"; }, cycle() { cycles++; }, submit() { submits++; } });
+		const off = ownPluginQuestionKeys({ eligible: () => eligible, card: () => inside, contains: () => inside, key() { calls++; return "handled"; }, cycle() { cycles++; }, submit() { submits++; } });
 		const event = (key: string, extra = {}) => ({ key, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, keyCode: 0, target: null, defaultPrevented: false, preventDefault(this: { defaultPrevented: boolean }) { this.defaultPrevented = true; }, ...extra }) as unknown as KeyboardEvent;
 		const tab = event("Tab"); capturePluginQuestionKey(tab); assert.equal(pluginQuestionKeySuppressed(tab), true); assert.equal(calls, 1); assert.equal(cycles, 0);
 		const nativePrevented = event("Tab", { defaultPrevented: true }); assert.equal(pluginQuestionKeySuppressed(nativePrevented), false);
@@ -61,13 +61,15 @@ describe("bounded plugin question frontend", () => {
 		capturePluginQuestionKey(event("Tab", { shiftKey: true })); assert.equal(calls, 1);
 		capturePluginQuestionKey(event("Enter", { ctrlKey: true })); assert.equal(submits, 1); assert.equal(calls, 1);
 		inside = false; capturePluginQuestionKey(event("Tab")); assert.equal(cycles, 1);
+		const outside = event("Enter", { ctrlKey: true }); capturePluginQuestionKey(outside);
+		assert.equal(submits, 1, "outside the card the chord belongs to the focused surface"); assert.equal(outside.defaultPrevented, false); assert.equal(pluginQuestionKeySuppressed(outside), false);
 		eligible = false; capturePluginQuestionKey(event("Enter")); assert.equal(calls, 1); off();
 	});
 	for (const hook of ["absent", "pass"] as const) it(`${hook} key hook delegates Enter submission and Shift+Enter editing to host defaults`, () => {
 		let submits = 0;
 		const lease = createQuestionEditorLease({ props: props(), publish() {}, changed() {}, failed() { assert.fail("unexpected failure"); } });
 		lease.adopt({ ...handle(), ...(hook === "pass" ? { handleKeyDown: () => "pass" as const } : {}) });
-		const off = ownPluginQuestionKeys({ eligible: () => true, contains: () => true, key: key => lease.key(key), cycle() {}, submit() { submits++; } });
+		const off = ownPluginQuestionKeys({ eligible: () => true, card: () => true, contains: () => true, key: key => lease.key(key), cycle() {}, submit() { submits++; } });
 		const event = (extra = {}) => ({ key: "Enter", defaultPrevented: false, preventDefault(this: { defaultPrevented: boolean }) { this.defaultPrevented = true; }, ...extra }) as unknown as KeyboardEvent;
 		try {
 			const enter = event(); capturePluginQuestionKey(enter);
@@ -86,7 +88,7 @@ describe("bounded plugin question frontend", () => {
 	});
 	it("an explicit handled Enter overrides the host default, but cannot override reserved submit chords", () => {
 		const calls: string[] = []; let submits = 0;
-		const off = ownPluginQuestionKeys({ eligible: () => true, contains: () => true, key(key) { calls.push(key); return "handled"; }, cycle() {}, submit() { submits++; } });
+		const off = ownPluginQuestionKeys({ eligible: () => true, card: () => true, contains: () => true, key(key) { calls.push(key); return "handled"; }, cycle() {}, submit() { submits++; } });
 		const event = (extra = {}) => ({ key: "Enter", defaultPrevented: false, preventDefault(this: { defaultPrevented: boolean }) { this.defaultPrevented = true; }, ...extra }) as unknown as KeyboardEvent;
 		try {
 			const enter = event(); capturePluginQuestionKey(enter); assert.equal(enter.defaultPrevented, true); assert.equal(submits, 0); assert.deepEqual(calls, ["Enter"]);
@@ -97,7 +99,7 @@ describe("bounded plugin question frontend", () => {
 		const calls: string[] = []; let cycles = 0, submits = 0;
 		const lease = createQuestionEditorLease({ props: props(), publish() {}, changed() {}, failed() { assert.fail("unexpected failure"); } });
 		lease.adopt({ ...handle(), ...(hook === "pass" ? { handleKeyDown(key) { calls.push(key); return "pass" as const; } } : {}) });
-		const off = ownPluginQuestionKeys({ eligible: () => true, contains: () => true, key: key => lease.key(key), cycle() { cycles++; }, submit() { submits++; } });
+		const off = ownPluginQuestionKeys({ eligible: () => true, card: () => true, contains: () => true, key: key => lease.key(key), cycle() { cycles++; }, submit() { submits++; } });
 		try {
 			const escape = keyEvent("Escape"); capturePluginQuestionKey(escape);
 			assert.equal(escape.defaultPrevented, true);
@@ -109,7 +111,7 @@ describe("bounded plugin question frontend", () => {
 	});
 	it("handled Escape stays with the editor; modified, composing, ineligible and non-editor Escape never navigate", () => {
 		const calls: string[] = []; let cycles = 0, eligible = true, inside = true;
-		const off = ownPluginQuestionKeys({ eligible: () => eligible, contains: () => inside, key(key) { calls.push(key); return "handled"; }, cycle() { cycles++; }, submit() { assert.fail("Escape must not submit"); } });
+		const off = ownPluginQuestionKeys({ eligible: () => eligible, card: () => inside, contains: () => inside, key(key) { calls.push(key); return "handled"; }, cycle() { cycles++; }, submit() { assert.fail("Escape must not submit"); } });
 		try {
 			const escape = keyEvent("Escape"); capturePluginQuestionKey(escape);
 			assert.equal(escape.defaultPrevented, true); assert.equal(pluginQuestionKeySuppressed(escape), true);

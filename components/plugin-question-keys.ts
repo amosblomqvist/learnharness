@@ -6,6 +6,8 @@ const claimed = new WeakSet<object>();
 const composing = new WeakSet<object>();
 interface EditorKeyOwner {
 	eligible(key: string): boolean;
+	/** The whole question or problem card, around the plugin's own editor. */
+	card(target: EventTarget | null): boolean;
 	contains(target: EventTarget | null): boolean;
 	key(key: PluginQuestionEditorKey): "handled" | "pass";
 	submit(): void;
@@ -31,8 +33,12 @@ export function capturePluginQuestionKey(event: KeyboardEvent): void {
 	const current = owner;
 	if (!current?.eligible(event.key)) return;
 	const claim = () => { claimed.add(event); event.preventDefault(); };
-	// Reserved host submit works even in an arbitrary plugin editor subtree.
-	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) { claim(); current.submit(); return; }
+	// Reserved host submit works anywhere in the card, even in an arbitrary
+	// plugin editor subtree. Elsewhere it belongs to the focused surface.
+	if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
+		if (current.card(event.target)) { claim(); current.submit(); }
+		return;
+	}
 	if (!current.contains(event.target)) {
 		if (event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) { claim(); current.cycle("Tab"); }
 		return;

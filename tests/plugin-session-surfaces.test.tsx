@@ -1176,7 +1176,7 @@ it("panel-origin Mod+Enter never captures the native plugin question submit, inc
 	await act(async () => { f.ui.openSidePanel({ title: "Editor", content: inputContent("Editor field") }, { signal: f.lifetime.signal }); });
 	const field = document.querySelector<HTMLElement>("[aria-label='Editor field']")!;
 	let submits = 0;
-	const release = ownPluginQuestionKeys({ eligible: () => true, contains: () => false, key: () => "pass", submit: () => { submits++; }, cycle() {} });
+	const release = ownPluginQuestionKeys({ eligible: () => true, card: () => true, contains: () => false, key: () => "pass", submit: () => { submits++; }, cycle() {} });
 	const key = (target: HTMLElement) => {
 		const event = new window.Event("keydown", { bubbles: true, cancelable: true });
 		Object.assign(event, { key: "Enter", ctrlKey: true, target });
