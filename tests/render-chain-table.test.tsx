@@ -318,6 +318,19 @@ describe("ChainTableBody — chain rows (chips + connectors)", () => {
 		assert.ok(html.includes('aria-label="Premise one, Premise two → Conclusion"'));
 	});
 
+	it("expanded and searched rows keep accessible labels for shared premises and renamed nodes", () => {
+		const current = NODES.map(n => n.id === "a" ? { ...n, name: "Updated <Premise>" } : n);
+		const differentBirth: GraphChain = { ...CHAINS[1]!, premises: ["a"] };
+		const normal = render({ expandedClusters: new Set(["chat1"]) });
+		assert.match(normal, /aria-label="Premise one, Premise two → Conclusion"/);
+		const { document } = parseHTML(render({
+			nodes: current, chains: [CHAINS[0]!, differentBirth], query: "Updated <Premise>",
+		}));
+		const label = (id: string) => document.querySelector(`[data-testid="chain-row-${id}"]`)?.getAttribute("aria-label");
+		assert.equal(label("c1"), "Updated <Premise>, Premise two → Conclusion");
+		assert.equal(label("e"), "Updated <Premise> → Follow-up");
+	});
+
 	it("renders Markdown, code and math only in expanded proposition statements", () => {
 		const statement = "**Statement** " + String.raw`$\nu$` + " with `literal`.\n\n$$\n" +
 			String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}` + '\n$$\n\n```js\nconst text = "\\n";\n```\n\n' +
