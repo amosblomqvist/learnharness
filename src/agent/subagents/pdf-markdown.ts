@@ -128,7 +128,13 @@ function isProseColumn(halves: readonly Glyph[][]): boolean {
  * there only when both sides read as prose, then emit the whole left column before the right. */
 function splitColumns(lines: Glyph[][]): Glyph[][] {
 	const gaps = lines.flatMap((line, index) => gapsIn(line).map((gap) => ({ ...gap, index })));
+	// Only the gap's edges and font size affect its search as a seed.
+	// Keep every gap as evidence, but search repeated table gutters once.
+	const seenSeeds = new Set<string>();
 	for (const seed of gaps) {
+		const seedKey = `${seed.lo},${seed.hi},${seed.size}`;
+		if (seenSeeds.has(seedKey)) continue;
+		seenSeeds.add(seedKey);
 		let [lo, hi] = [seed.lo, seed.hi];
 		const members = new Set<number>();
 		const ys: number[] = [];
