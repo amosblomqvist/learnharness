@@ -75,17 +75,30 @@ export function parseSourceOrganization(raw: unknown): SourceOrganization {
 	if (!raw || typeof raw !== "object") return fail();
 	const r = raw as Partial<SourceOrganization>;
 	if (r.version !== 1 || !Array.isArray(r.folders) || !r.placements || typeof r.placements !== "object" || Array.isArray(r.placements)) return fail();
-	const ids = new Set<string>();
+	const parents = new Map<string, string | null>();
 	for (const f of r.folders) {
-		if (!f || typeof f.id !== "string" || !f.id || ids.has(f.id) || typeof f.name !== "string" || !f.name.trim()
+		if (!f || typeof f.id !== "string" || !f.id || parents.has(f.id) || typeof f.name !== "string" || !f.name.trim()
 			|| (f.parentId !== null && typeof f.parentId !== "string") || typeof f.createdAt !== "string"
 			|| (f.importPath !== undefined && typeof f.importPath !== "string")) return fail();
-		ids.add(f.id);
+		parents.set(f.id, f.parentId);
+	}
+	// Once a branch reaches a root or a checked ancestor, every node on it
+	// is known valid. Reuse that result rather than rewalking each parent.
+	const checked = new Set<string>();
+	const branch = new Set<string>();
+	for (const id of parents.keys()) {
+		for (let next: string | null = id; next !== null && !checked.has(next);) {
+			const parent = parents.get(next);
+			if (parent === undefined || branch.has(next)) return fail();
+			branch.add(next);
+			next = parent;
+		}
+		for (const visited of branch) checked.add(visited);
+		branch.clear();
 	}
 	const state = r as SourceOrganization;
-	for (const f of state.folders) if (!canMoveFolder(state, f.id, f.parentId)) return fail();
 	for (const p of Object.values(state.placements)) {
-		if (!p || typeof p !== "object" || (p.folderId !== null && !ids.has(p.folderId))
+		if (!p || typeof p !== "object" || (p.folderId !== null && !parents.has(p.folderId))
 			|| (p.name !== undefined && (typeof p.name !== "string" || !p.name.trim()))) return fail();
 	}
 	return state;
