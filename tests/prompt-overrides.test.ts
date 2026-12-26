@@ -427,6 +427,55 @@ describe("an orphaned ON heals to OFF on write — never a 400 (the invariant: a
 	});
 });
 
+describe("teacher post-plan-approval pacing", () => {
+	it("requires the first teaching turn after plan approval to end with a tagged check (no prose-only stop)", () => {
+		const teachingPath = path.resolve(import.meta.dirname, "../src/agent/prompts/teacher/20-teaching.md");
+		const teachingSource = fs.readFileSync(teachingPath, "utf8");
+		const teacherComposed = teacherAgent.composeInstructions("teacher");
+		const firstTurnRule = /first turn after plan approval[^\n]*opening step[^\n]*tagged check[^\n]*never prose alone[^\n]*predict/i;
+
+		for (const [label, text] of [
+			["teacher/20-teaching.md", teachingSource],
+			["composeInstructions(teacher)", teacherComposed],
+		] as const) {
+			assert.match(text, firstTurnRule, `${label} must require the first turn after plan approval to end with a tagged check (never prose alone unless predicting)`);
+		}
+		for (const kind of ["prober", "practice"] as const) {
+			assert.doesNotMatch(
+				teacherAgent.composeInstructions(kind),
+				firstTurnRule,
+				`${kind} must not inherit the Teacher post-plan-approval pacing rule`,
+			);
+		}
+	});
+
+	it("requires showing a 1-line plain-word skeleton before parts for named multi-step frameworks without spoiling derivations or leaking to other agents", () => {
+		const teachingPath = path.resolve(import.meta.dirname, "../src/agent/prompts/teacher/20-teaching.md");
+		const teachingSource = fs.readFileSync(teachingPath, "utf8");
+		const teacherComposed = teacherAgent.composeInstructions("teacher");
+		const wholeFrameRule =
+			/whole frame before parts[^\n]*named multi-step framework[^\n]*1-line plain-word skeleton[^\n]*no deep detail yet[^\n]*never spoiling socratic derivations or restating the plan map[^\n]*state which subset this step covers/i;
+
+		for (const [label, text] of [
+			["teacher/20-teaching.md", teachingSource],
+			["composeInstructions(teacher)", teacherComposed],
+		] as const) {
+			assert.match(
+				text,
+				wholeFrameRule,
+				`${label} must instruct showing the 1-line plain-word skeleton and covered subset when entering a named multi-step framework`,
+			);
+		}
+		for (const kind of ["prober", "practice"] as const) {
+			assert.doesNotMatch(
+				teacherAgent.composeInstructions(kind),
+				wholeFrameRule,
+				`${kind} must not inherit the Teacher whole-frame-before-parts rule`,
+			);
+		}
+	});
+});
+
 describe("Practice settings API and effective prompt loading", () => {
 	it("GET exposes the actual source-discovered Practice fragments and shared subset", async () => {
 		const response = await getPromptSegments();
