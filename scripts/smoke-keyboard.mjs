@@ -1,6 +1,6 @@
 /** Keyless browser proof that Enter runs the page's main action, and that the
- * panel focus and scroll shortcuts work, and that the answer keys work from the
- * real Drawing Pad, so run `npm run plugins:build-core` first. Real Chrome is needed: it turns
+ * panel focus and scroll shortcuts work, that the answer keys work from the
+ * real Drawing Pad, and that all of it holds in plugin session types, so run `npm run plugins:build-core` first. Real Chrome is needed: it turns
  * :focus-visible on during the Enter keydown, and has real focus, layout and
  * scrolling, which linkedom cannot show. No model calls, real profile or external browser traffic.
  * Typed text only sends with a model connected, so a keyless custom provider on
@@ -51,7 +51,7 @@ function seed(data) {
 	const result = (id, toolName) => ({ id: `r_${id}`, role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 });
 	const call = (id, name, args) => assistant(`a_${id}`, [{ type: "toolCall", id, name, arguments: args }], "toolUse");
 	const lesson = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} of a synthetic explanation.`).join("\n\n");
-	const chat = (id, kind, messages) => fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: 1, id, title: id, kind, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+	const chat = (id, kind, messages, sessionKindBinding) => fs.writeFileSync(path.join(data, "chats", `${id}.json`), JSON.stringify({ version: sessionKindBinding ? 3 : 1, id, title: id, kind, sessionKindBinding, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
 		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 }, ...messages,
 	] }));
 	fs.mkdirSync(path.join(data, "chats"), { recursive: true });
@@ -59,11 +59,44 @@ function seed(data) {
 	// Its own, so that what is drawn here rides along on no other case's send.
 	chat("chat_drawn", "teach", [assistant("a", [{ type: "text", text: lesson }, { type: "toolCall", id: "q1", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "Two." } }], "toolUse")]);
 	chat("chat_idle", "teach", [assistant("a", [{ type: "text", text: lesson }], "stop")]);
-	chat("chat_between", "practice", [
-		call("p1", "problem", { statement: "What is one plus one?", modelSolution: "Two." }), result("p1", "problem"),
+	const problem = [call("p1", "problem", { statement: "What is one plus one?", modelSolution: "Two." }), result("p1", "problem")];
+	const between = [...problem,
 		call("c1", "conclude", { outcome: "solved", verdict: "Correct." }), result("c1", "conclude"),
 		assistant("a", [{ type: "text", text: lesson }], "stop"),
-	]);
+	];
+	chat("chat_between", "practice", between);
+
+	// The same three shapes as a plugin's own session types, and two whose
+	// plugin is not installed, which open read-only.
+	const teaching = { shape: "teaching", recordKindId: "kbd-kinds:log" }, practice = { shape: "practice" };
+	const question = [assistant("a", [{ type: "text", text: lesson }, { type: "toolCall", id: "q1", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "Two." } }], "toolUse")];
+	chat("chat_kind_question", "kbd-kinds:lesson", question, teaching);
+	chat("chat_kind_between", "kbd-kinds:drill", between, practice);
+	chat("chat_kind_free", "kbd-kinds:talk", [assistant("a", [{ type: "text", text: lesson }], "stop")], { shape: "free" });
+	chat("chat_gone_question", "kbd-gone:lesson", question, teaching);
+	chat("chat_gone_problem", "kbd-gone:drill", problem, practice);
+
+	const kinds = path.join(data, "plugins/kbd-kinds/dist");
+	fs.mkdirSync(kinds, { recursive: true });
+	fs.writeFileSync(path.join(kinds, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "kbd-kinds", name: "Keyboard kinds", version: "0.1.0", minAppVersion: "0.4.1", backend: "backend.cjs", main: "main.js" }));
+	fs.writeFileSync(path.join(kinds, "backend.cjs"), `exports.activate = ctx => {
+  ctx.registerRecordKind({ id: 'log', label: 'Log', extract() {} });
+  ctx.registerSessionKind({ id: 'lesson', label: 'Lesson', record: 'kbd-kinds:log', prompts: { prober: 'Probe.', teacher: 'Teach.' } });
+  ctx.registerSessionKind({ id: 'drill', label: 'Drill', shape: 'practice', prompts: { practice: 'Practice.' } });
+  ctx.registerSessionKind({ id: 'talk', label: 'Talk', shape: 'free', prompts: { free: 'Talk.' } });
+};`);
+	// The record's view: two buttons, and a key of the plugin's own that walks
+	// from the first to the second.
+	fs.writeFileSync(path.join(kinds, "main.js"), `export function activate(ctx) {
+  ctx.registerRecordView({ recordKind: 'log', mount(host) {
+    const text = document.createElement('p'); text.textContent = 'Log entries';
+    const [first, second] = ['First', 'Second'].map(name => { const button = document.createElement('button'); button.textContent = name; button.dataset.proofLog = name; button.style.padding = '8px'; return button; });
+    first.onkeydown = event => { if (event.key === 'j') second.focus(); };
+    window.__logPresses = 0; second.onclick = () => { window.__logPresses++; };
+    const long = document.createElement('div'); long.style.height = '2000px';
+    host.append(text, first, second, long);
+  } });
+}`);
 
 	// A dockable page window, so focus can sit inside a plugin placement, with
 	// controls in an open shadow root; a second one to put in front of it; and two
@@ -92,7 +125,7 @@ function seed(data) {
   const cover = ctx.registerPageWindow({ id: 'cover', title: 'Cover', presentation: 'surface', background: 'opaque', mount(host) { const body = document.createElement('div'); body.textContent = 'Cover'; host.append(body); } });
   window.__openProofCover = () => cover.open();
 }`);
-	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true, "drawing-pad": true }, communityEnabled: true }));
+	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "keyboard-proof": true, "kbd-kinds": true, "drawing-pad": true }, communityEnabled: true }));
 }
 
 try {
@@ -509,6 +542,54 @@ try {
 			await open("/chat/chat_between", composer);
 			await clickTranscript(); await press("Enter");
 			sentOnce();
+		}],
+		["Enter and digits act in a plugin's teaching, practice and free sessions", async () => {
+			await open("/chat/chat_kind_question", answer);
+			await clickTranscript(); await digitPicks("in a plugin's lesson"); await press("Enter");
+			sentOnce();
+			await open("/chat/chat_kind_between", composer);
+			await clickTranscript(); await press("Enter");
+			sentOnce();
+			await open("/chat/chat_kind_free", composer);
+			await click(composer); await page.keyboard.type("hello"); await clickTranscript(); await press("Enter");
+			sentOnce();
+		}],
+		["no key answers or sends in a session whose plugin is gone", async () => {
+			const notice = '[data-testid="session-kind-unavailable"]';
+			await open("/chat/chat_gone_question", answer);
+			await page.waitForSelector(notice, { visible: true });
+			await clickTranscript(); await press("1"); await press("Enter");
+			await click(answer); await press("Enter");
+			await press("Tab"); await press("Enter");
+			await click('[data-testid="thinking-field"] [data-file-path-input]'); await page.keyboard.type("my reason"); await press("Enter");
+			assert.deepEqual(sends, []);
+			const field = '[data-testid="practice-thinking-field"] [data-file-path-input]';
+			await open("/chat/chat_gone_problem", field);
+			await page.waitForSelector(notice, { visible: true });
+			await click(field); await page.keyboard.type("my answer"); await press("Enter");
+			await clickTranscript(); await press("Enter");
+			assert.deepEqual(sends, []);
+		}],
+		["a plugin record's view on home takes Enter, scrolling and panel moves", async () => {
+			const openLog = async keymap => {
+				await open("/", composer, keymap);
+				await click('[data-testid="home-record-switcher"]'); await click('[data-testid="home-record-kbd-kinds:log"]');
+				await page.waitForSelector('[data-proof-log="First"]', { visible: true });
+				sends.length = 0;
+			};
+			await openLog({ "scroll-half-down": "]" });
+			await click(composer); await page.keyboard.type("hello");
+			await click('[data-proof-log="First"]'); await press("j"); await press("Enter");
+			assert.equal(await page.evaluate(() => window.__logPresses), 1, "Enter presses the button the plugin's key moved to");
+			assert.deepEqual(sends, []);
+			await clickText("p", "Log entries"); await press("]");
+			assert.ok(await page.$eval('[data-testid="home-record-view"] [data-plugin-view-scroll]', area => area.scrollTop) > 0, "the view scrolls");
+			await altArrow("Left");
+			assert.equal(await focusedPanel(), "sidebar");
+			await altArrow("Right");
+			assert.equal(await focusedPanel(), "main");
+			await press("Enter");
+			sentOnce("/api/chats");
 		}],
 		["Enter after closing a clicked-open Settings submits instead of reopening it", async () => {
 			await open("/chat/chat_question", answer);
