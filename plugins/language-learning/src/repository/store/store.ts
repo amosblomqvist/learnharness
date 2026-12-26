@@ -490,7 +490,7 @@ export class Store {
         removed.add(row.id);
         return [];
       }).filter(row => row.type === "word" || !removed.has(row.item_id));
-      const reassess = (itemId: number) => touched.has(itemId) || removed.has(itemId);
+      const reassess = (itemId: number) => touched.has(itemId) || shrunk.has(itemId) || removed.has(itemId);
 
       rewrite(scope, records, "assessments", records.assessments.filter(a => !reassess(a.item_id) && !a.cited.some(id => gone.has(id))));
       rewrite(scope, records, "pronunciations", records.pronunciations.filter(p => !removed.has(p.item_id) && !shrunk.has(p.item_id)));
@@ -566,12 +566,16 @@ export class Store {
   }
   latestObservations(itemId: number, limit: number, afterId = 0): ObservationRow[] { return this.observationsAfter(itemId, afterId).slice(-limit); }
   allObservations(itemId: number): ObservationRow[] { return this.observationsAfter(itemId, 0).reverse(); }
+  /** Whether a pending removal touches the word, so it is not assessed. */
+  withheld(itemId: number): boolean { return this.index.withheld.has(itemId); }
   /** Saves a judgment, which ends the word's wait for one. `review` marks it for a fresh one instead, as for a level
-   * the code moved. */
-  saveAssessment(a: Omit<AssessmentRow, "id">, citedIds: number[], meaningAddition: string | undefined, { review = false } = {}): Promise<number> {
+   * the code moved. Nothing is saved, and null returned, for a withheld word: the judgment was asked before the
+   * removal was. */
+  saveAssessment(a: Omit<AssessmentRow, "id">, citedIds: number[], meaningAddition: string | undefined, { review = false } = {}): Promise<number | null> {
     return this.write(scope => {
       const item = this.index.items.get(a.item_id);
       if (!item) throw new Error(`Unknown item ${a.item_id}.`);
+      if (this.withheld(a.item_id)) return null;
       const unknown = citedIds.find(id => !this.index.observationIds.has(id));
       if (unknown !== undefined) throw new Error(`Unknown observation ${unknown}.`);
       const id = highestIds(this.records).assessment + 1;

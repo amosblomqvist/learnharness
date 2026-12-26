@@ -416,7 +416,7 @@ it("purges one chat's traces: its observations and spellings, the items left wit
   assert.deepEqual(store.allObservations(ir!).map(o => o.chat_id), ["kept"]);
   assert.deepEqual(store.aliases(ir!), ["voy"], "the purged chat's spelling goes, the other chat's stays");
   assert.equal(store.currentAssessment(ir!), undefined, "the assessment that rested on the purged observation goes");
-  assert.deepEqual(store.citations(assessment), []);
+  assert.deepEqual(store.citations(assessment!), []);
   assert.equal(store.schedule(ir!)?.last_review, "2026-11-16T00:00:00.000Z", "the schedule is rebuilt from what is left");
   assert.deepEqual(store.batchStrikes("gone", "m9"), { failures: 0, crashes: 0 });
   assert.deepEqual(await store.purgeChat("gone"), [], "idempotent");
@@ -1130,4 +1130,26 @@ it("never lets a question stand for a same-letter word it did not record", async
   assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1", "q1"), bench, "the one it brought");
   assert.equal(itemOf(store, "es", { form: "banco" }, "c1", "q1"), null, "two of its words have the letters");
   assert.deepEqual([...declaredIds(store, "es", [{ form: "banco" }], "c1", "q1").ids], [bank, bench]);
+});
+
+it("has no assessment for a word a pending removal touches, and saves none", async t => {
+  const { dir, dispose } = tempDir(); t.after(dispose);
+  const store = await Store.open(storageIn(dir));
+  const id = await withItem(store);
+  await store.saveBatch("gone", "b2", [], [{ ...evidence, item_id: id, chat_id: "gone", quote: "mi secreto casa" }]);
+  const judgment = { item_id: id, level: "produces" as const, reason: "said mi secreto casa", weak_points: null, trigger: "threshold" as const,
+    model: "m", last_observation_id: 2, created_at: "2026-12-26T10:00:00Z" };
+  await store.saveAssessment(judgment, [1], undefined);
+  assert.equal(store.currentAssessment(id)?.reason, judgment.reason);
+  await store.markRemoving("gone");
+  for (const open of [store, await Store.open(storageIn(dir))]) {
+    assert.equal(open.currentAssessment(id), undefined);
+    assert.equal(open.withheld(id), true);
+    assert.equal(await open.saveAssessment(judgment, [1], "a secret den"), null);
+  }
+  assert.equal(read(dir, "assessments.jsonl").trim().split("\n").length, 1, "nothing new saved");
+  await store.purgeChat("gone");
+  assert.equal(store.withheld(id), false);
+  assert.equal(read(dir, "assessments.jsonl").trim(), "");
+  assert.notEqual(await store.saveAssessment({ ...judgment, reason: "again", last_observation_id: 1 }, [1], undefined), null);
 });

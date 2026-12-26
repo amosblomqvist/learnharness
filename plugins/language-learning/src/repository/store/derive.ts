@@ -65,6 +65,8 @@ export interface Index {
   /** The words each question used or brought, by "chat\0call". */
   asked: Map<string, Set<number>>;
   observationIds: Set<number>;
+  /** The words a pending removal touches: they have no assessment, and get none, until it is finished. */
+  withheld: Set<number>;
   /** Remembered spellings, by the observation that first taught each. */
   aliases: Alias[];
   /** Each word's assessments, by id. */
@@ -79,15 +81,17 @@ export interface Index {
 
 export const pair = (a: string | number, b: string) => `${a}\u0000${b}`;
 
-/** A session whose traces are to be removed gives no observation or meaning here, so nothing new is made from them
- * while its removal is unfinished. */
+/** A session whose traces are to be removed gives no observation or meaning here, and no assessment that may rest on
+ * one, so nothing new is made from them while its removal is unfinished. */
 export function derive(records: Records): Index {
   const removing = new Set(records.retry.removing);
+  const withheld = new Set<number>();
   const items = new Map<number, ItemRow>();
   for (const row of records.words) if (row.type === "word")
     items.set(row.id, { id: row.id, language: row.language, kind: row.kind, form: row.form, form_key: row.form_key, meaning: row.meaning,
       pronunciations_fetched_at: null, pronunciations_stale: 0 });
-  for (const row of records.words) if (row.type === "meaning" && !row.chat_ids.some(chatId => removing.has(chatId))) {
+  for (const row of records.words) if (row.type === "meaning") {
+    if (row.chat_ids.some(chatId => removing.has(chatId))) { withheld.add(row.item_id); continue; }
     const item = items.get(row.item_id);
     if (item) item.meaning = grown(item.meaning, row.addition);
   }
@@ -102,6 +106,7 @@ export function derive(records: Records): Index {
   const aliases: Alias[] = [];
   for (const record of [...records.observations].sort((a, b) => a.id - b.id)) {
     const item = items.get(record.item_id);
+    if (removing.has(record.chat_id)) withheld.add(record.item_id);
     if (!item || removing.has(record.chat_id)) continue;
     push(observations, record.item_id, observationRow(record));
     answered.add(pair(pair(record.item_id, record.chat_id), record.message_id));
@@ -116,7 +121,7 @@ export function derive(records: Records): Index {
   }
 
   const assessments = new Map<number, AssessmentRecord[]>();
-  for (const record of [...records.assessments].sort((a, b) => a.id - b.id)) if (items.has(record.item_id)) push(assessments, record.item_id, record);
+  for (const record of [...records.assessments].sort((a, b) => a.id - b.id)) if (items.has(record.item_id) && !withheld.has(record.item_id)) push(assessments, record.item_id, record);
 
   const batches: Index["batches"] = new Map();
   const processed = new Set<string>(), skippedMessages = new Set<string>();
@@ -131,5 +136,5 @@ export function derive(records: Records): Index {
     add(used, row.chat_id, row.type === "word" ? row.id : row.item_id);
     if (row.type === "use" && row.question !== undefined) add(asked, pair(row.chat_id, row.question), row.item_id);
   }
-  return { items, observations, answered, used, asked, observationIds, aliases, assessments, pronunciations, batches, processed, skippedMessages };
+  return { items, observations, answered, used, asked, observationIds, withheld, aliases, assessments, pronunciations, batches, processed, skippedMessages };
 }

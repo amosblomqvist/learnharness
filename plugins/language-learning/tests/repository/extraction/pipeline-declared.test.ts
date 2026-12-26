@@ -6,7 +6,7 @@ import { declaredIds } from "../../../src/repository/extraction/pipeline.ts";
 import { tempStore } from "../helpers.ts";
 import { lessonTargetProblems } from "../../../src/repository/questions/declare.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
-import { harness, freeRecall, dhahab } from "./pipeline-harness.ts";
+import { harness, freeRecall, dhahab, phraseChat, phraseRow } from "./pipeline-harness.ts";
 
 it("finds a declared word's saved items by the declared-word rule, as the batch save does: by id, by key, by a mark variant and by a known spelling, and not by an accent variant", async t => {
   const temp = await tempStore();
@@ -68,4 +68,18 @@ it("a lesson target with a bare form and the same form marked new declares every
   const [gold] = await store.saveBroughtWords("ar", [{ form: "ذهب", meaning: "gold", new: true }], "c1"); // the settle save
   assert.deepEqual([...declaredIds(store, "ar", target).ids].sort(), [went, gold].sort());
   assert.deepEqual([...declaredIds(store, "ar", target).keys], ["ذهب"], "the bare entry keeps its key");
+});
+
+it("a resolver cannot make another same-letter word the answer to a question that recorded its word", async t => {
+  const h = await phraseChat("es", [{ form: "banco" }], "banco", [phraseRow("word", "banco", "bench", "banco", "banco")],
+    input => ({ decisions: input.items.map(i => ({ index: i.index, match: i.candidates.at(-1)!.id })) }));
+  t.after(h.dispose);
+  const add = async (meaning: string) => (await h.store.saveBroughtWords("es", [{ form: "banco", meaning, new: true }], "old"))[0]!;
+  const bank = await add("bank");
+  await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bank, messageId: "a-c1", question: "c1" }]);
+  const bench = await add("bench");
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual(h.store.allObservations(bench).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
+  assert.deepEqual(h.store.allObservations(bank), []);
 });

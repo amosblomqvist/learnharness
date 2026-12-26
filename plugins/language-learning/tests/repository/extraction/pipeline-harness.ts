@@ -99,8 +99,9 @@ export const dontKnow = (ids: string[]) => ({ items: [{ kind: "word", form: "把
   observations: ids.map(id => ({ message_id: id, claim: "dont_know", quote: "不知道" })) }] });
 
 /** A typed task posed on `target`, answered with `text` (message r1), in a chat of `language`. */
-export async function phraseChat(language: string, target: unknown, text: string, rows: object[]) {
-  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: rows } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }),
+export async function phraseChat(language: string, target: unknown, text: string, rows: object[],
+  resolve: (input: ResolveInput) => unknown = resolveSame) {
+  const h = await harness([], (def, given) => (def === "extract-v1" ? { items: rows } : def === "resolve-v1" ? resolve(given) : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }),
     { languages: ["ko", "zh", "es"] });
   h.record.kind = `language-learning:${language}-lesson` as never;
   h.record.messages = [

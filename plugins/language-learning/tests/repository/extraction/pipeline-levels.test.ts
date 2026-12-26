@@ -186,3 +186,25 @@ it("shows the auditor an ability that was reliable when the two-types rule turne
   twoTypesFrom(h.store, "2026-11-01T00:00:00.000Z");
   assert.deepEqual([(await abilities()).read_pick, (await abilities()).write_cued], ["passed", "passed"]);
 });
+
+it("saves no assessment asked before a removal the word is in, counts no failure, and asks for none while it is pending", async t => {
+  let remove = () => {};
+  const h = await harness([user("u1", "casa"), teacher("a1", "Bien.")], (def, given) => {
+    if (def === "extract-v1") return { items: [{ id: given.candidateIds[0], basis: "tested", observations: [freeRecall("u1", "casa")] }] };
+    remove();
+    return { level: "understands", reason: "said mi secreto casa", cited_observation_ids: given.shownIds };
+  });
+  t.after(h.dispose);
+  const { itemIds: [casa] } = await h.store.saveBatch("gone", "x1", [{ ref: "a", language: "es", kind: "word", form: "casa", form_key: "casa", meaning: "house" }],
+    [{ ...freeRecall("x1", "casa"), quote: "mi secreto casa", claim: null, fix: null, chat_id: "gone", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: "a" } as never]);
+  await h.store.saveSettings({ ...h.store.settings(), threshold: 1 });
+  remove = () => { void h.store.markRemoving("gone"); };
+  await h.deliver();
+  const asked = () => h.calls.filter(c => c.definitionId === "assess-v1").length;
+  assert.equal(asked(), 1);
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual(h.store.assessments(casa!), []);
+  h.record.messages = [user("u2", "casa")] as never;
+  await h.deliver();
+  assert.equal(asked(), 1);
+});

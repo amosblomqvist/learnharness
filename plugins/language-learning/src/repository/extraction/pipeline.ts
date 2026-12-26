@@ -279,6 +279,7 @@ export class Pipeline {
     const marked = new Set(store.markedForReview());
     for (const itemId of new Set([...store.itemsWithUnassessedEvidence(), ...marked])) {
       if (this.deps.signal.aborted) return;
+      if (store.withheld(itemId)) continue;
       const current = store.currentAssessment(itemId);
       const fresh = store.observationsAfter(itemId, current?.last_observation_id ?? 0);
       const due = marked.has(itemId) ? { due: true as const, trigger: "contradiction" as const } : dueStatus(fresh.map(facts), current?.level ?? null, settings);
@@ -379,10 +380,12 @@ function matchEntries(store: Store, language: string, extracted: ExtractResult) 
 }
 type Match = ReturnType<typeof matchEntries>;
 
-/** Whether a target is one of the declared words: the declared form the extractor proposed, whatever item it was
- * linked to, or a declared item by id, saved key, accent variant or known spelling. */
-const isDeclared = (declared: Declared, target: Target, proposedKey: string | null) =>
-  (proposedKey !== null && declared.keys.has(proposedKey)) || ("itemId" in target ? declared.ids.has(target.itemId) : declared.keys.has(target.ref));
+/** Whether a target is one of the declared words: a declared item by id, saved key, accent variant or known spelling,
+ * or a declared form the question had recorded no word for, whatever item it was linked to. */
+function isDeclared(declared: Declared, target: Target, proposedKey: string | null): boolean {
+  const open = (key: string) => declared.keys.has(key) && !declared.bound.has(key);
+  return (proposedKey !== null && open(proposedKey)) || ("itemId" in target ? declared.ids.has(target.itemId) : open(target.ref));
+}
 
 /** What the batch's rendered messages tell the code about the answers in them, read once per batch. */
 function messageMarks(store: Store, language: string, chatId: string, batch: Batch, evidence: Readonly<Record<string, string>>) {
@@ -650,8 +653,9 @@ function among<T extends { id: number }>(store: Store, fits: T[], chatId: string
   return used.length ? used : fits;
 }
 
-/** A declared target as the declared-word rule reads it: the saved items it names and the keys of its forms. */
-export type Declared = { ids: Set<number>; keys: Set<string> };
+/** A declared target as the declared-word rule reads it: the saved items it names, the keys of its forms, and those
+ * keys the question has recorded a word for. */
+export type Declared = { ids: Set<number>; keys: Set<string>; bound: Set<string> };
 
 /** The declared-word rule: a target's ids, and for each declared form the saved items it fits. A declared form
  * also declares the saved item it may be written for, a mark variant or a known spelling, so an answer the extractor
@@ -664,7 +668,7 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
   // entry with the same form stays bare. A form marked "new" declares no key, so a word another entry of the batch was
   // linked to by those letters is not its word.
   const pending = [...newForms];
-  const keys = new Set<string>();
+  const keys = new Set<string>(), bound = new Set<string>();
   for (const form of forms) {
     const at = pending.indexOf(form);
     if (at >= 0) {
@@ -672,12 +676,14 @@ export function declaredIds(store: Store, language: string, target: unknown, cha
       const saved = itemOf(store, language, { form, new: true }, chatId, question);
       if (saved !== null) ids.push(saved);
     } else {
-      keys.add(formKey(form, language));
-      const fits = store.markVariants(language, formKey(form, language));
+      const key = formKey(form, language);
+      keys.add(key);
+      const fits = store.markVariants(language, key);
+      if (chatId !== undefined && question !== undefined && fits.some(fit => store.askedBy(chatId, question, fit.id))) bound.add(key);
       for (const fit of among(store, fits, chatId, question)) ids.push(fit.id);
     }
   }
-  return { ids: new Set(ids), keys };
+  return { ids: new Set(ids), keys, bound };
 }
 
 /** The model of a role pin with its thinking level, or null when the role is unset. */
