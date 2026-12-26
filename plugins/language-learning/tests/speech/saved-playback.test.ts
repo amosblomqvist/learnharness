@@ -15,7 +15,7 @@ function filesIn(t: { after(fn: () => void): void }) {
 /** The store as the page wires it, straight onto the files. */
 function saverOf(files: ReturnType<typeof createPlaybackFiles>): PlaybackSaver {
   return {
-    load: async questionId => files.read({ questionId }),
+    load: async (questionId, chatId) => files.read({ questionId, chatId }),
     save: async (questionId, chatId, saved) => files.save({ questionId, chatId, ...saved }),
   };
 }
@@ -50,7 +50,7 @@ test("what happens before the saved playback arrives is joined with it, never wr
   store.update("q1", record => lineStarted(record, 1, 1));
   await settle();
   await settle();
-  assert.deepEqual(files.read({ questionId: "q1" }), { speed: 0.75, rates: [0.75, 1], lineReplays: [{ line: 1, count: 3, rates: [0.75, 1] }] });
+  assert.deepEqual(files.read({ questionId: "q1", chatId: "c1" }), { speed: 0.75, rates: [0.75, 1], lineReplays: [{ line: 1, count: 3, rates: [0.75, 1] }] });
 });
 
 test("an unreadable file is left as it is", async t => {
@@ -72,9 +72,36 @@ test("only well-formed values are saved, and purging a session removes its files
   const good = { questionId: "q1", chatId: "c1", speed: 1, rates: [1], lineReplays: [] };
   for (const bad of [{ ...good, questionId: "../x" }, { ...good, chatId: "" }, { ...good, speed: 2 }, { ...good, rates: [1, 1] }, { ...good, lineReplays: [{ line: 0, count: 1, rates: [] }] }])
     assert.throws(() => files.save(bad), JSON.stringify(bad));
-  files.purge("c1");
+  files.purge("c9");
   files.save(good);
   files.save({ ...good, questionId: "q2", chatId: "c2" });
   files.purge("c1");
   assert.deepEqual(fs.readdirSync(path.join(directory, "playback")), ["q2.json"]);
+});
+
+test("a stale save keeps what was heard slowly, and another session's save or read leaves the file alone", t => {
+  const { files } = filesIn(t);
+  files.save({ questionId: "q1", chatId: "c1", speed: 0.75, rates: [0.75], lineReplays: [{ line: 1, count: 2, rates: [0.75] }] });
+  files.save({ questionId: "q1", chatId: "c1", speed: 1, rates: [1], lineReplays: [{ line: 1, count: 1, rates: [1] }] });
+  const kept = { speed: 1, rates: [0.75, 1], lineReplays: [{ line: 1, count: 2, rates: [0.75, 1] }] };
+  assert.deepEqual(files.read({ questionId: "q1", chatId: "c1" }), kept);
+  assert.equal(files.read({ questionId: "q1", chatId: "c2" }), null);
+  assert.throws(() => files.save({ questionId: "q1", chatId: "c2", speed: 1, rates: [], lineReplays: [] }));
+  assert.deepEqual(files.read({ questionId: "q1", chatId: "c1" }), kept);
+});
+
+test("a save that arrives after its session was deleted writes nothing, and a linked folder is refused", t => {
+  const { directory, files } = filesIn(t);
+  const late = { questionId: "q1", chatId: "c1", speed: 0.75, rates: [0.75], lineReplays: [] };
+  files.save(late);
+  files.purge("c1");
+  assert.throws(() => createPlaybackFiles(directory).save(late), /deleted/);
+  assert.throws(() => createPlaybackFiles(directory, () => false).save({ ...late, chatId: "c3" }), /deleted/);
+  assert.deepEqual(fs.readdirSync(path.join(directory, "playback")), []);
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "lh-elsewhere-"));
+  t.after(() => fs.rmSync(elsewhere, { recursive: true, force: true }));
+  fs.rmSync(path.join(directory, "playback"), { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(directory, "playback"));
+  assert.throws(() => files.save({ ...late, chatId: "c4" }), /not a folder/);
+  assert.deepEqual(fs.readdirSync(elsewhere), []);
 });

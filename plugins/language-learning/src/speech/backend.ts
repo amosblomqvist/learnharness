@@ -389,7 +389,7 @@ function runAll(cleanups: (() => void)[]): void {
 export function activate(ctx: PluginBackendContext, options: ListeningBackendOptions = {}): () => void {
   const providers = new Map((options.providers ?? [createElevenLabsProvider()]).map(provider => [provider.id, provider]));
   const store = createSettingsStore(ctx.dataDirectory);
-  const playback = createPlaybackFiles(ctx.dataDirectory);
+  const playback = createPlaybackFiles(ctx.dataDirectory, chatId => !!ctx.learning.getSession(chatId));
   const cache = options.cache ?? createSpeechCache({ directory: path.join(ctx.dataDirectory, "cache", "speech") });
   let disposed = false;
   // Ends when the host disables the plugin or the returned cleanup runs, always with the same

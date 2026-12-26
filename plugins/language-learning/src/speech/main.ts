@@ -89,7 +89,7 @@ export interface SharedSound {
 
 export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound) => void): () => void {
   const store = createPlaybackStore({
-    load: questionId => ctx.call<SavedPlayback | null>("get-playback", { questionId }),
+    load: (questionId, chatId) => ctx.call<SavedPlayback | null>("get-playback", { questionId, chatId }),
     save: (questionId, chatId, saved) => ctx.call("save-playback", { questionId, chatId, ...saved }),
   });
   const display = createDisplaySettings(ctx, () => store.forgetClips(DIALOGUE_CLIPS));

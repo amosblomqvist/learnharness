@@ -1,5 +1,6 @@
 /** The saved playback of questions and problems with audio, one file each: `playback/<questionId>.json` in the
- * plugin's data folder. A file that can't be read is left as it is. */
+ * plugin's data folder. A file belongs to the session that first saved it. A save only adds to what was heard, a file
+ * that can't be read is left as it is, and a deleted session's files are not written again. */
 import fs from "node:fs";
 import path from "node:path";
 import { PLAYBACK_RATES, type PlaybackRate } from "./engine/limits.ts";
@@ -33,8 +34,34 @@ function identifier(value: unknown): string {
   return value;
 }
 
-export function createPlaybackFiles(dataDirectory: string) {
+/** Sessions purged while the plugin has been running: a save still on its way must not bring their files back. */
+const purgedSessions = new Set<string>();
+
+/** What two saves of one question add up to: the newer speed, and every speed and line replay either of them heard. */
+function joined(before: SavedPlayback, next: SavedPlayback): SavedPlayback {
+  const union = (a: readonly PlaybackRate[], b: readonly PlaybackRate[]) => [...new Set([...a, ...b])];
+  const lines = new Map(before.lineReplays.map(replay => [replay.line, replay]));
+  for (const replay of next.lineReplays) {
+    const kept = lines.get(replay.line);
+    lines.set(replay.line, kept ? { line: replay.line, count: Math.max(kept.count, replay.count), rates: union(kept.rates, replay.rates) } : replay);
+  }
+  return { speed: next.speed, rates: union(before.rates, next.rates), lineReplays: [...lines.values()] };
+}
+
+/** `exists` says whether a session is still saved. */
+export function createPlaybackFiles(dataDirectory: string, exists: (chatId: string) => boolean = () => true) {
   const directory = path.join(dataDirectory, "playback");
+  const purgedKey = (chatId: string) => JSON.stringify([directory, chatId]);
+  /** A linked folder would take reads, writes and deletes outside the plugin's data. */
+  const checkDirectory = () => {
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(directory); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (!stat.isDirectory()) throw new Error("The saved playback folder is not a folder.");
+  };
   const fileOf = (questionId: string) => path.join(directory, `${questionId}.json`);
   /** The file's contents, or null when there is no file. */
   const stored = (file: string): { version?: unknown; chatId?: unknown } | null => {
@@ -48,18 +75,31 @@ export function createPlaybackFiles(dataDirectory: string) {
   };
   return {
     read(input: unknown): SavedPlayback | null {
-      const value = stored(fileOf(identifier((input as { questionId?: unknown } | null)?.questionId)));
-      if (!value) return null;
+      const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
+      checkDirectory();
+      const value = stored(fileOf(identifier(questionId)));
+      if (!value || value.chatId !== identifier(chatId)) return null;
       if (value.version !== VERSION) throw new Error("Unrecognised saved playback.");
       return readSaved(value);
     },
     save(input: unknown): void {
       const { questionId, chatId } = (input ?? {}) as { questionId?: unknown; chatId?: unknown };
       const file = fileOf(identifier(questionId));
-      writeJson(directory, file, { version: VERSION, chatId: identifier(chatId), ...readSaved(input) });
+      const session = identifier(chatId);
+      let saved = readSaved(input);
+      if (purgedSessions.has(purgedKey(session)) || !exists(session)) throw new Error("That session was deleted.");
+      checkDirectory();
+      const before = stored(file);
+      if (before) {
+        if (before.version !== VERSION || before.chatId !== session) throw new Error("Unrecognised saved playback.");
+        saved = joined(readSaved(before), saved);
+      }
+      writeJson(directory, file, { version: VERSION, chatId: session, ...saved });
     },
     /** A deleted session's traces: the files saved from it. */
     purge(chatId: string): void {
+      purgedSessions.add(purgedKey(chatId));
+      checkDirectory();
       let names: string[];
       try { names = fs.readdirSync(directory); }
       catch (error) {

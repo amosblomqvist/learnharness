@@ -24,7 +24,7 @@ export interface PlaybackRecord {
 export type SavedPlayback = Pick<PlaybackRecord, "rates" | "lineReplays"> & { readonly speed: PlaybackRate };
 /** Where `SavedPlayback` is kept. */
 export interface PlaybackSaver {
-  load(questionId: string): Promise<SavedPlayback | null>;
+  load(questionId: string, chatId: string): Promise<SavedPlayback | null>;
   save(questionId: string, chatId: string, saved: SavedPlayback): Promise<unknown>;
 }
 export interface LineReplayRecord { readonly line: number; readonly count: number; readonly rates: readonly PlaybackRate[] }
@@ -83,7 +83,7 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       if (!saver || opened.has(questionId)) return;
       const entry = { chatId, written: JSON.stringify(savedPart(EMPTY)), queue: Promise.resolve() };
       opened.set(questionId, entry);
-      entry.queue = saver.load(questionId).then(saved => {
+      entry.queue = saver.load(questionId, chatId).then(saved => {
         if (!saved || opened.get(questionId) !== entry) return;
         entry.written = JSON.stringify(saved);
         set(questionId, restored(records.get(questionId) ?? EMPTY, saved));
