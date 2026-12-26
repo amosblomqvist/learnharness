@@ -1,4 +1,4 @@
-import { fuzzyScore } from "./fuzzy.ts";
+import { prepareFuzzyScore } from "./fuzzy.ts";
 import { placementOf, type SourceDirectory, type SourceFolder, type SourceOrganization } from "./source-organization.ts";
 
 /**
@@ -42,20 +42,41 @@ export function buildSessionTree<T extends SidebarSession>(
 	options: { query: string; include?: (session: T) => boolean },
 ): SessionTreeNode<T>[] {
 	const query = options.query.trim();
+	const scoreTitle = query ? prepareFuzzyScore(query) : undefined;
 	const folders = organization?.folders ?? [];
-	const folderIds = new Set(folders.map((f) => f.id));
+	const folderById = new Map<string, SourceFolder>();
+	const foldersByParent = new Map<string | null, SourceFolder[]>();
+	for (const folder of folders) {
+		folderById.set(folder.id, folder);
+		const siblings = foldersByParent.get(folder.parentId) ?? [];
+		siblings.push(folder);
+		foldersByParent.set(folder.parentId, siblings);
+	}
 	const sessionsByFolder = new Map<string | null, SessionTreeNode<T>[]>();
 	const occupied = new Set<string>(); // folders directly holding any session
 	for (const session of sessions) {
 		const placed = organization ? placementOf(organization, session.id)?.folderId ?? null : null;
-		const parent = placed !== null && folderIds.has(placed) ? placed : null;
+		const parent = placed !== null && folderById.has(placed) ? placed : null;
 		if (parent !== null) occupied.add(parent);
 		if (options.include && !options.include(session)) continue;
-		const score = query ? fuzzyScore(query, session.title) : 0;
+		const score = scoreTitle ? scoreTitle(session.title) : 0;
 		if (score === null) continue;
 		const list = sessionsByFolder.get(parent) ?? [];
 		list.push({ type: "session", session, score });
 		sessionsByFolder.set(parent, list);
+	}
+	// Search only needs folders on the path to at least one matched title.
+	// Keep the full walk for a malformed legacy tree with duplicate IDs, where
+	// a single ID could be reachable through more than one parent.
+	const matchingAncestors = query && folderById.size === folders.length ? new Set<string>() : undefined;
+	if (matchingAncestors) {
+		for (const placed of sessionsByFolder.keys()) {
+			let parent = placed;
+			while (parent !== null && !matchingAncestors.has(parent)) {
+				matchingAncestors.add(parent);
+				parent = folderById.get(parent)?.parentId ?? null;
+			}
+		}
 	}
 	const activityOf = (node: SessionTreeNode<T>) => node.type === "session" ? node.session.updatedAt : node.activity;
 	const nameOf = (node: SessionTreeNode<T>) => node.type === "session" ? node.session.title : node.folder.name;
@@ -72,11 +93,11 @@ export function buildSessionTree<T extends SidebarSession>(
 		return ba.localeCompare(aa) || idOf(a).localeCompare(idOf(b));
 	};
 	const holdsSessions = (id: string, seen: Set<string>): boolean => occupied.has(id)
-		|| folders.some((f) => f.parentId === id && !seen.has(f.id) && holdsSessions(f.id, new Set([...seen, f.id])));
+		|| (foldersByParent.get(id)?.some((f) => !seen.has(f.id) && holdsSessions(f.id, new Set([...seen, f.id]))) ?? false);
 	const build = (parentId: string | null, seen: Set<string>): SessionTreeNode<T>[] => {
 		const children: SessionTreeNode<T>[] = [...(sessionsByFolder.get(parentId) ?? [])];
-		for (const folder of folders) {
-			if (folder.parentId !== parentId || seen.has(folder.id)) continue;
+		for (const folder of foldersByParent.get(parentId) ?? []) {
+			if (seen.has(folder.id) || (matchingAncestors && !matchingAncestors.has(folder.id))) continue;
 			const within = new Set([...seen, folder.id]);
 			const inner = build(folder.id, within);
 			let activity: string | null = null;
