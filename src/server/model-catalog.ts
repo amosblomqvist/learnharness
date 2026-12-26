@@ -45,6 +45,7 @@ function connectionProviderIds(): string[] { return [...piModels().getProviders(
 import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
+import { isRetiredModel } from "./remote-model-catalog.ts";
 import type { ChatSettings } from "../core/contracts/chat.ts";
 import type {
 	CatalogDefaults,
@@ -241,7 +242,7 @@ export function modelCatalog(): ModelCatalogResponse {
 	const models = piModels()
 		.getProviders()
 		.filter((p) => keyed.has(p.id))
-		.flatMap((p) => piModels().getModels(p.id))
+		.flatMap((p) => piModels().getModels(p.id).filter((model) => !isRetiredModel(p.id, model.id)))
 		.concat(keyed.has(ANTIGRAVITY_PROVIDER) ? antigravityModels() : [])
 		.map(toModelDto)
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))

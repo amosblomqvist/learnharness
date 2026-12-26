@@ -11,9 +11,11 @@ import type { ModelCatalogRefreshOutcome } from "../core/contracts/models.ts";
 import { writeFileAtomicSync } from "../store/atomic-write.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { readBoundedJson } from "./custom-provider-body.ts";
+import { OPENROUTER, OPENROUTER_MODELS_URL, bundleHash, newOpenRouterModel, openRouterChanges, parseOpenRouterList, withCurrentTerms, type OpenRouterChanges } from "./openrouter-catalog.ts";
 
 const FILE = path.join(/* turbopackIgnore: true */ PATHS.data, "model-catalog.json");
 const MAX_SHARD_BYTES = 2 * 1024 * 1024;
+const MAX_OPENROUTER_BYTES = 8 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MAX_SHARD_ROWS = 2000;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -57,6 +59,11 @@ const rowSchema = z.object({
 	cost: rates.extend({ tiers: z.array(rates.extend({ inputTokensAbove: tokens })).max(8).optional() }),
 	contextWindow: tokens,
 	maxTokens: tokens,
+});
+
+const termsSchema = rowSchema.pick({ id: true, cost: true, contextWindow: true, maxTokens: true });
+const changesSchema = z.object({
+	bundle: z.string().max(64), terms: z.array(termsSchema).max(MAX_SHARD_ROWS), retired: z.array(id).max(MAX_SHARD_ROWS * 2),
 });
 
 // Pi 1.7.0 wire flags, per transport. Unknown behavior fails closed; the
@@ -176,23 +183,52 @@ function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[]
 }
 
 type Catalog = Map<string, readonly Model<Api>[]>;
-interface State { snapshot: Catalog; refreshing?: Promise<ModelCatalogRefreshOutcome> }
+interface Snapshot { models: Catalog; openRouter?: OpenRouterChanges }
+interface State { snapshot: Snapshot; refreshing?: Promise<ModelCatalogRefreshOutcome> }
 const STATE_KEY = Symbol.for("lh.remote-model-catalog");
 const catalogGlobal = globalThis as typeof globalThis & { [STATE_KEY]?: State };
 
-function restoreSnapshot(): Catalog {
+function restoreChanges(saved: unknown): OpenRouterChanges | undefined {
+	const changes = changesSchema.safeParse(saved).data;
+	const bundled = builtins.get(OPENROUTER) ?? [];
+	if (!changes || changes.bundle === bundleHash(bundled)) return changes;
+	// An app update changed the bundled models, so the saved prices may be older.
+	const known = new Set(bundled.map((model) => model.id));
+	return { bundle: bundleHash(bundled), terms: [], retired: changes.retired.filter((id) => !known.has(id)) };
+}
+
+function restoreSnapshot(): Snapshot {
 	try {
-		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return new Map();
+		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return { models: new Map() };
 		const saved: unknown = JSON.parse(fs.readFileSync(FILE, "utf-8"));
 		if (record(saved) && saved.version === 1 && record(saved.providers)) {
-			return new Map([...builtins.keys()].flatMap((provider) => {
+			const models: Catalog = new Map([...builtins.keys()].flatMap((provider) => {
 				const rows = saved.providers as Record<string, unknown>;
 				const models = Array.isArray(rows[provider]) ? checkedModels(provider, catalogRows(rows[provider])) : [];
 				return models.length ? [[provider, models] as const] : [];
 			}));
+			const openRouter = restoreChanges(saved.openRouter);
+			return { models, ...(openRouter ? { openRouter } : {}) };
 		}
 	} catch { /* Missing/unreadable snapshot: the bundled catalog is still usable. */ }
-	return new Map();
+	return { models: new Map() };
+}
+
+function publish({ models, openRouter }: Snapshot): void {
+	const overlay: Catalog = new Map(models);
+	if (openRouter?.terms.length) {
+		const terms = new Map(openRouter.terms.map((row) => [row.id, row]));
+		overlay.set(OPENROUTER, [
+			...(builtins.get(OPENROUTER) ?? []).flatMap((model) => terms.has(model.id) ? [{ ...model, ...terms.get(model.id) }] : []),
+			...(models.get(OPENROUTER) ?? []),
+		]);
+	}
+	setModelCatalogOverlay(overlay);
+}
+
+/** Hidden from the menus, but saved selections still resolve. */
+export function isRetiredModel(provider: string, id: string): boolean {
+	return provider === OPENROUTER && (catalogGlobal[STATE_KEY]?.snapshot.openRouter?.retired.includes(id) ?? false);
 }
 
 /** Local file only. Next's server startup restores without checking pi.dev. */
@@ -200,15 +236,38 @@ export function initializeModelCatalog(): void {
 	if (catalogGlobal[STATE_KEY]) return;
 	const snapshot = restoreSnapshot();
 	catalogGlobal[STATE_KEY] = { snapshot };
-	setModelCatalogOverlay(snapshot);
+	publish(snapshot);
 }
 
-async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<Api>[]> {
-	const url = new URL(`https://pi.dev/api/models/providers/${encodeURIComponent(provider)}?types=chat`);
-	const response = await fetch(url, {
+function request(url: URL, signal: AbortSignal): Promise<Response> {
+	return fetch(url, {
 		cache: "no-store", credentials: "omit", redirect: "error", signal,
 		headers: { accept: "application/json" },
 	});
+}
+
+async function fetchOpenRouter(imported: readonly Model<Api>[], signal: AbortSignal): Promise<{ models: Model<Api>[]; changes: OpenRouterChanges }> {
+	const response = await request(new URL(OPENROUTER_MODELS_URL), signal);
+	if (!response.ok) {
+		await response.body?.cancel();
+		throw new Error("OpenRouter model list request failed");
+	}
+	const list = parseOpenRouterList(await readBoundedJson(response, MAX_OPENROUTER_BYTES));
+	const bundled = builtins.get(OPENROUTER) ?? [];
+	const known = new Map(imported.map((model) => [model.id, model]));
+	const models = [...list.rows.values()].flatMap((row) => {
+		const previous = known.get(row.id);
+		const model = previous ? withCurrentTerms(previous, row) : newOpenRouterModel(row, bundled);
+		// One bad row shouldn't fail the whole refresh.
+		try { return model ? checkedModels(OPENROUTER, [model]) : []; }
+		catch { return []; }
+	});
+	const changes = openRouterChanges(list, bundled, imported);
+	return { models, changes: { ...changes, terms: changes.terms.filter((terms) => termsSchema.safeParse(terms).success) } };
+}
+
+async function fetchShard(provider: string, signal: AbortSignal): Promise<Model<Api>[]> {
+	const response = await request(new URL(`https://pi.dev/api/models/providers/${encodeURIComponent(provider)}?types=chat`), signal);
 	if (!response.ok) {
 		await response.body?.cancel();
 		// These are the SDK's unsupported-shard statuses, not a deletion.
@@ -224,9 +283,15 @@ async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 	const controller = new AbortController();
 	const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	try {
-		const shards = await Promise.all(configured.map(async ({ id }) => [id, await fetchShard(id, signal)] as const));
+		let openRouter = state.snapshot.openRouter;
+		const shards = await Promise.all(configured.map(async ({ id }) => {
+			if (id !== OPENROUTER) return [id, await fetchShard(id, signal)] as const;
+			const { models, changes } = await fetchOpenRouter(state.snapshot.models.get(OPENROUTER) ?? [], signal);
+			openRouter = changes;
+			return [id, models] as const;
+		}));
 		signal.throwIfAborted();
-		const snapshot: Catalog = new Map(state.snapshot);
+		const snapshot: Catalog = new Map(state.snapshot.models);
 		for (const [provider, models] of shards) {
 			if (!models.length) continue;
 			// Keep previously imported IDs if a later feed omits them: saved
@@ -239,14 +304,15 @@ async function refresh(state: State): Promise<ModelCatalogRefreshOutcome> {
 			if (merged.size > MAX_SHARD_ROWS) throw new Error("Model catalog exceeds the row limit");
 			snapshot.set(provider, [...merged.values()]);
 		}
-		const encode = (value: Catalog) => JSON.stringify({ version: 1, providers: Object.fromEntries(value) });
-		const text = encode(snapshot);
+		const encode = ({ models, openRouter }: Snapshot) => JSON.stringify({ version: 1, providers: Object.fromEntries(models), openRouter });
+		const next: Snapshot = { models: snapshot, ...(openRouter ? { openRouter } : {}) };
+		const text = encode(next);
 		if (text === encode(state.snapshot)) return "unchanged";
 		if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) throw new Error("Model catalog exceeds the snapshot limit");
 		fs.mkdirSync(PATHS.data, { recursive: true });
 		writeFileAtomicSync(FILE, text);
-		state.snapshot = snapshot;
-		setModelCatalogOverlay(snapshot);
+		state.snapshot = next;
+		publish(next);
 		return "updated";
 	} finally { controller.abort(); }
 }
