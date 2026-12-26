@@ -184,7 +184,7 @@ Other sessions get no tools and no notes, and their question tools stay as the h
 
 ## Privacy
 
-Everything stays on your device, in the plugin's data folder (`core-plugin-data/language-learning/` in the app's data folder):
+The repository is saved on your device, in the plugin's data folder (`core-plugin-data/language-learning/` in the app's data folder):
 
 - `language-repository.sqlite` holds the items, remembered spellings, pronunciations, observations, assessments, schedules, the batches already read, and settings.
 - `records/repository/coverage.jsonl` is the app's own note of which messages it has sent.
