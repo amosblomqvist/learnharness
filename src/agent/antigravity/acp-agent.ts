@@ -882,10 +882,10 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						}
 					}
 					// Point of no return: prepareRequest and acquire have completed while
-					// still in "steering". Validate and commit synchronously before
-					// yielding to async listeners so an overlapping onToolStart cannot
-					// splice/re-queue already-emitted steer messages and duplicate
-					// message_start/message_end events on the wire.
+					// still in "steering". Commit state and emit wire events before
+					// sendPrompt so an overlapping onToolStart cannot splice/re-queue
+					// already-emitted steer messages, and emit's assertCurrent() never
+					// runs while sendPrompt holds an unsettled pendingJoin.
 					const hasPrompt = hasAcpPromptContent(blocks);
 					if (prepared?.context) {
 						state.messages = prepared.context.messages;
@@ -896,16 +896,16 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					model = nextModel;
 					level = nextLevel;
 					committed = true;
-					if (hasPrompt) {
-						const writeAuthority = steerAuthority ? (automaticOnly ? steerAuthority : undefined) : authority;
-						const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks);
-						setPhase("prompting");
-						sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, automaticOnly ? undefined : before);
-					}
 					for (const message of messages) {
 						if (steerAuthority?.isAutomatic(message)) continue;
 						await emit({ type: "message_start", message });
 						await emit({ type: "message_end", message }, false);
+					}
+					if (hasPrompt && !signal.aborted && !appStopped && currentPhase() !== "terminating" && !uncertain && !updateError) {
+						const writeAuthority = steerAuthority ? (automaticOnly ? steerAuthority : undefined) : authority;
+						const prompt = withOptionalCargo(automaticOnly ? [] : cargo, delta, blocks);
+						if (currentPhase() === "steering") setPhase("prompting");
+						sendPrompt(prompt, writeAuthority, automaticOnly ? before : undefined, automaticOnly ? undefined : before);
 					}
 				} catch (error) {
 					if (!authority && automaticOnly && !maySteer()) {

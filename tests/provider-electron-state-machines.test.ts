@@ -29,11 +29,13 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Type } from "typebox";
 
 import {
+	AcpLearnerWriteError,
 	closeLiveAcpSession,
 	commitLiveAcpSession,
 	createAcpFrontendAgent,
 	type RunAcpBinary,
 } from "../src/agent/antigravity/acp-agent.ts";
+import { AcpClient } from "../src/agent/antigravity/acp-client.ts";
 import { modelFromAntigravityOffer } from "../src/agent/antigravity/catalog.ts";
 import { rejectAntigravityStream } from "../src/agent/antigravity/provider.ts";
 import { CLAUDE_CODE_MODELS } from "../src/agent/claude-code/provider.ts";
@@ -406,6 +408,86 @@ describe("PROV-1 & PROV-2: Antigravity ACP turn-phase state machine edge cases",
 			emitRelease.resolve();
 			triggerTool.resolve();
 			toolFinished.resolve();
+			await closeLiveAcpSession(chatId);
+		}
+	});
+
+	it("Q285/R2: steer emits before sendPrompt arms pendingJoin so revocation during held stdin write does not prematurely close ACP", { timeout: 5000 }, async (t) => {
+		const firstStarted = Promise.withResolvers<void>();
+		const releaseFirst = Promise.withResolvers<void>();
+		const stdinHeld = Promise.withResolvers<(error?: Error | null) => void>();
+		const owner = new AbortController();
+		const observedUsage: number[] = [];
+		const eventsBeforeStdin: string[] = [];
+		let stdinCaptured = false;
+		let automaticResponse: Promise<unknown> | undefined;
+		let failWrite: ((error?: Error | null) => void) | undefined;
+
+		const originalRequest = AcpClient.prototype.request;
+		t.mock.method(AcpClient.prototype, "request", function (this: InstanceType<typeof AcpClient>, ...args: Parameters<typeof originalRequest>) {
+			if (args[0] !== "session/prompt") return originalRequest.apply(this, args);
+			if (!automaticResponse) return automaticResponse = originalRequest.apply(this, args);
+			const stdin = (this as unknown as { child: { stdin: { write(line: string, callback: (error?: Error | null) => void): boolean } } }).child.stdin;
+			const originalWrite = stdin.write.bind(stdin);
+			stdin.write = (line, callback) => {
+				stdin.write = originalWrite;
+				if (!line.includes("held learner join")) return originalWrite(line, callback);
+				stdinCaptured = true;
+				stdinHeld.resolve(callback);
+				return false;
+			};
+			return originalRequest.apply(this, args);
+		});
+
+		const fake = makeFakeAgy(async (message, respond, update) => {
+			if (message.method !== "session/prompt") return;
+			firstStarted.resolve();
+			await releaseFirst.promise;
+			update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "automatic reply" } });
+			respond({ stopReason: "end_turn", usage: { inputTokens: 4, outputTokens: 2 } });
+		});
+
+		const chatId = "fsm-q285-pending-join-revoke";
+		const authority = {
+			signal: owner.signal,
+			assertCurrent: () => owner.signal.throwIfAborted(),
+		};
+		const wrapped = createAcpFrontendAgent(new Agent({
+			initialState: { model, systemPrompt: "Tutor", tools: [], thinkingLevel: "off" },
+			streamFn: rejectAntigravityStream,
+		}), {
+			chatId,
+			runAcp: fake.run,
+			authority,
+			steerAuthority: { ...authority, isAutomatic: (message) => message.role !== "user" },
+			onUsage: (usage) => { observedUsage.push(usage.totalTokens); },
+		});
+		wrapped.subscribe((event) => {
+			if (!stdinCaptured && (event.type === "message_start" || event.type === "message_end") && event.message.role === "user" && event.message.content === "held learner join") {
+				eventsBeforeStdin.push(event.type);
+			}
+		});
+		try {
+			const run = wrapped.prompt([{ role: "custom", customType: "subagent-steer", content: "automatic cargo", display: false, timestamp: Date.now() } as AgentMessage]);
+			await firstStarted.promise;
+			wrapped.steer({ role: "user", content: "held learner join", timestamp: Date.now() });
+			failWrite = await stdinHeld.promise;
+			assert.deepEqual(eventsBeforeStdin, ["message_start", "message_end"], "steer wire events must finish before sendPrompt arms pendingJoin");
+
+			// Revoke while pendingJoin is unsettled: ACP client must stay open until stdin receipt resolves.
+			owner.abort();
+			releaseFirst.resolve();
+			assert.ok(automaticResponse);
+			const result = await automaticResponse as { usage?: { outputTokens?: number } };
+			assert.equal(result?.usage?.outputTokens, 2, "automatic response must arrive before failed learner join closes the revoked client");
+
+			failWrite(Object.assign(new Error("broken pipe"), { code: "EPIPE" }));
+			failWrite = undefined;
+			await assert.rejects(run, AcpLearnerWriteError);
+			assert.deepEqual(observedUsage, [6], "admitted automatic response usage must still be accounted");
+		} finally {
+			releaseFirst.resolve();
+			failWrite?.(new Error("fixture cleanup"));
 			await closeLiveAcpSession(chatId);
 		}
 	});
