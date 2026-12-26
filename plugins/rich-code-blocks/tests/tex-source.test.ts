@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { dvi2svg, NodeResourceLoader, tex } from "isomorphic-tikzjax";
 import { prepareTexSource } from "../src/tex-source.ts";
 
 const body = String.raw`\begin{document}\begin{tikzpicture}\node {$F_{\text{applied}}$};\end{tikzpicture}\end{document}`;
 const amsmath = String.raw`\usepackage{amsmath}`;
+const pgfplotsLegendDefault = String.raw`\pgfplotsset{every axis legend/.append style={fill=none}}`;
 
 test("compilation supplies amsmath after authored packages, preserving original source and package options", () => {
   for (const preamble of ["", String.raw`\usepackage{tikz}`, String.raw`\usepackage[fleqn]{amsmath}`, String.raw`\usepackage{tikz,amsmath}`, String.raw`\usepackage{mathtools}`]) {
@@ -15,6 +17,7 @@ test("compilation supplies amsmath after authored packages, preserving original 
 
 test("a single complete top-level TikZ environment without a document gets a compilation wrapper", () => {
   const preamble = String.raw`\usepackage{tikz}` + "\n" + String.raw`\usepackage{pgfplots}` + "\n" + String.raw`\pgfplotsset{compat=1.16}` + "\n";
+  const expectedPreamble = String.raw`\usepackage{tikz}` + "\n" + String.raw`\usepackage{pgfplots}` + pgfplotsLegendDefault + "\n" + String.raw`\pgfplotsset{compat=1.16}` + "\n";
   for (const environment of [
     String.raw`\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}`,
     String.raw`\begin{tikzcd}A \arrow[r] & B\end{tikzcd}`,
@@ -22,7 +25,7 @@ test("a single complete top-level TikZ environment without a document gets a com
   ]) {
     const source = preamble + environment;
     const prepared = prepareTexSource(source);
-    assert.equal(prepared, preamble + amsmath + "\\begin{document}" + environment + "\\end{document}");
+    assert.equal(prepared, expectedPreamble + amsmath + "\\begin{document}" + environment + "\\end{document}");
     assert.equal(source, preamble + environment);
     assert.equal(prepared.split(/\r\n|[\r\n]/).length, source.split(/\r\n|[\r\n]/).length);
   }
@@ -133,4 +136,92 @@ test("malformed declarations and token-changing primitives are left for honest T
     String.raw`\begin{verbatim}\documentclass{article}` + body, "{" + body]) {
     assert.equal(prepareTexSource(source), source);
   }
+});
+
+test("pgfplots legends default to transparent fill right after package load while preserving line breaks and overrides", () => {
+  for (const [pkg, expectedPkg] of [
+    [String.raw`\usepackage{pgfplots}`, String.raw`\usepackage{pgfplots}` + pgfplotsLegendDefault],
+    [String.raw`\usepackage[compat=1.16]{pgfplots}`, String.raw`\usepackage[compat=1.16]{pgfplots}` + pgfplotsLegendDefault],
+    [String.raw`\usepackage{tikz, pgfplots}`, String.raw`\usepackage{tikz, pgfplots}` + pgfplotsLegendDefault],
+    [String.raw`\RequirePackage{pgfplots}[2018/01/01]`, String.raw`\RequirePackage{pgfplots}[2018/01/01]` + pgfplotsLegendDefault],
+  ]) {
+    const rest = "\n" + String.raw`\pgfplotsset{compat=1.16, legend style={fill=yellow!20}}` + "\n";
+    const source = pkg + rest + body;
+    const prepared = prepareTexSource(source);
+    assert.equal(prepared, expectedPkg + rest + amsmath + body);
+    assert.equal(prepared.split(/\r\n|[\r\n]/).length, source.split(/\r\n|[\r\n]/).length);
+  }
+
+  // Only injected once when pgfplots is declared more than once.
+  const repeated = String.raw`\usepackage{pgfplots}` + "\n" + String.raw`\pgfplotsset{legend style={fill=white}}` + "\n" + String.raw`\usepackage{pgfplots}` + "\n" + body;
+  assert.equal(
+    prepareTexSource(repeated),
+    String.raw`\usepackage{pgfplots}` + pgfplotsLegendDefault + "\n" + String.raw`\pgfplotsset{legend style={fill=white}}` + "\n" + String.raw`\usepackage{pgfplots}` + "\n" + amsmath + body,
+  );
+
+  // Adjacent declaration before \begin{document} keeps legend default before amsmath.
+  const adjacent = String.raw`\usepackage{pgfplots}` + body;
+  assert.equal(prepareTexSource(adjacent), String.raw`\usepackage{pgfplots}` + pgfplotsLegendDefault + amsmath + body);
+
+  // Package loaded before a stripped \documentclass keeps exact offsets.
+  const decl = String.raw`\documentclass{standalone}`;
+  const beforeClass = String.raw`\RequirePackage{pgfplots}` + "\n" + decl + "\n" + body;
+  assert.equal(
+    prepareTexSource(beforeClass),
+    String.raw`\RequirePackage{pgfplots}` + pgfplotsLegendDefault + "\n" + " ".repeat(decl.length) + "\n" + amsmath + body,
+  );
+
+  // Commented, macro-body, or unrelated package names do not trigger injection.
+  const untouched = [
+    String.raw`% \usepackage{pgfplots}`,
+    String.raw`\newcommand{\load}{\usepackage{pgfplots}}`,
+    String.raw`\usepackage{pgfplotstable}`,
+    "",
+  ].join("\n");
+  assert.equal(prepareTexSource(untouched + body), untouched + amsmath + body);
+
+  // Primitive-containing or malformed preambles remain untouched.
+  for (const source of [
+    String.raw`\usepackage{pgfplots}` + "\n" + String.raw`\def\x{}` + body,
+    String.raw`\usepackage[broken{pgfplots}` + body,
+  ]) {
+    assert.equal(prepareTexSource(source), source);
+  }
+});
+
+test("compiled pgfplots legends omit opaque white background by default and honor explicit fills (#1729)", async () => {
+  const loader = new NodeResourceLoader();
+  const buildPlot = (preambleExtra = "", axisExtra = "") => [
+    String.raw`\usepackage{pgfplots}`,
+    String.raw`\pgfplotsset{compat=1.16${preambleExtra}}`,
+    String.raw`\begin{document}`,
+    String.raw`\begin{tikzpicture}`,
+    String.raw`\begin{axis}[`,
+    String.raw`  xmin=0, xmax=360, ymin=-1.35, ymax=1.35,`,
+    String.raw`  legend pos=outer north east,`,
+    String.raw`  legend cell align=left,`,
+    ...(axisExtra ? [`  ${axisExtra}`] : []),
+    String.raw`  domain=0:360,`,
+    String.raw`]`,
+    String.raw`\addplot[thick, black] {sin(x)};`,
+    String.raw`\addlegendentry{$i(t)$}`,
+    String.raw`\end{axis}`,
+    String.raw`\end{tikzpicture}`,
+    String.raw`\end{document}`,
+  ].join("\n");
+
+  const legendBoxTag = async (source: string) => {
+    const dvi = await tex(prepareTexSource(source), { showConsole: false }, loader);
+    const svg = await dvi2svg(dvi, { disableSanitize: true, embedFontCss: false });
+    const match = svg.match(/<g[^>]*>\s*<g[^>]*>\s*<path d="[^"]*h [0-9.]+ v [0-9.]+ h -[0-9.]+ Z\s*"[^>]*>/);
+    assert.ok(match, "expected compiled pgfplots SVG to contain a legend box rectangle");
+    return match[0];
+  };
+
+  assert.match(await legendBoxTag(buildPlot()), /fill="none"/, "default legend box should have transparent fill");
+  assert.match(await legendBoxTag(buildPlot("", "legend style={draw=red},")), /fill="none"/, "non-fill legend style options should keep transparent fill");
+  assert.match(await legendBoxTag(buildPlot(", legend style={fill=yellow!20}")), /fill="#ffc"/, "preamble legend fill override should be preserved");
+  const explicitWhite = await legendBoxTag(buildPlot("", "legend style={fill=white},"));
+  assert.match(explicitWhite, /fill="#fff"/, "axis explicit fill=white should be preserved");
+  assert.doesNotMatch(explicitWhite, /fill="none"/, "axis explicit fill=white should not be overridden to none");
 });
