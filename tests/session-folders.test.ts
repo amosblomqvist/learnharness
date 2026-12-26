@@ -95,6 +95,22 @@ describe("graph folder filter", () => {
 		assert.deepEqual([...graphFolderIds(organization, graphSources)].sort(), ["math", "optics", "phys"]);
 	});
 
+	it("lists shared ancestors once when many graph sources share a folder", () => {
+		let parentReads = 0;
+		const folders = [folder("course", "Course"), folder("week", "Week", "course"), folder("notes", "Notes", "week")];
+		const observed = folders.map((f) => ({ ...f, get parentId() { parentReads++; return f.parentId; } }));
+		const sources = new Set(Array.from({ length: 100 }, (_, i) => `source-${i}`));
+		const library = org(observed, Object.fromEntries([...sources].map(id => [id, "notes"])));
+		assert.deepEqual([...graphFolderIds(library, sources)], ["notes", "week", "course"]);
+		assert.ok(parentReads <= folders.length, `read parent IDs ${parentReads} times`);
+	});
+
+	it("stops at cycles and stale links while preserving the first source's folder order", () => {
+		const library = org([folder("a", "A", "b"), folder("b", "B", "a"), folder("c", "C", "gone")],
+			{ first: "b", second: "a", stale: "gone", last: "c" });
+		assert.deepEqual([...graphFolderIds(library, new Set(["first", "second", "stale", "last"]))], ["b", "a", "c"]);
+	});
+
 	it("ticking a folder includes its listed subfolders, which can be unticked", () => {
 		const listed = graphFolderIds(organization, graphSources);
 		let selected = toggleGraphFolder(organization, new Set(), "phys", true, listed);
