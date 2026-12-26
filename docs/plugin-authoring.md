@@ -1536,8 +1536,8 @@ checkpoint are separate; delivery is at-least-once, with the same `batchId` for 
 same members, so make writes idempotent by `batchId`. Editing a saved message reopens
 its coverage. A change to the captured transcript prefix revokes the run, even if
 restored. An ordinary suffix append or a metadata-only update does not revoke the run;
-a malformed append that makes the owner's captured practice evidence ambiguous does (a
-problem, attempt, conclusion or dismissal in `practiceProblems`).
+a malformed append that changes which of the owner's problems, attempts, conclusions or
+dismissals the host accepts from the captured prefix does.
 The host runs extraction
 batches and purge hooks for one record kind one at a time across sessions; different
 record kinds can run independently. `batch.signal` aborts on revocation, including

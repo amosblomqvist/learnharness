@@ -92,15 +92,17 @@ export function recordTranscriptStillCurrent(captured: RecordTranscript, current
 		return next?.id !== message.id || fingerprintRecordMessage(next) !== fingerprint;
 	})) return false;
 	if (current.length === captured.slots.length) return true;
-	const owned = captured.practiceProblems.filter(({ problem }) => problem.pluginId === recordOwner);
-	if (!owned.length) return true;
-	// A new attempt or end extends an open problem. Losing captured evidence doesn't.
-	const admitted = new Map(selectedPracticeHistoryOf(current)?.problems.map(problem => [problem.poseResultIndex, problem]));
-	return owned.every(({ problem, attempts, end }) => {
-		const now = admitted.get(problem.resultMessageIndex);
-		return !!now && attempts.every(({ messageIndex }, index) => now.attempts[index]?.messageIndex === messageIndex) &&
-			(!end || (now.end?.kind === end.kind && now.end.messageIndex === (end.kind === "dismissed" ? end.messageIndex : end.close.resultMessageIndex)));
-	});
+	// Compare what the fold admits from the captured prefix. Evidence in the suffix is
+	// ordinary progress; the prefix gaining or losing evidence isn't, because this run
+	// would cover those messages without the relation a fresh capture has.
+	const admitted = (messages: readonly LhMessage[]) => {
+		const inPrefix = (index: number) => index < captured.slots.length;
+		return JSON.stringify((selectedPracticeHistoryOf(messages)?.problems ?? [])
+			.filter(({ pose, poseResultIndex }) => pose.snapshot.pluginId === recordOwner && inPrefix(poseResultIndex))
+			.map(({ poseResultIndex, attempts, end }) => [poseResultIndex, attempts.map(({ messageIndex }) => messageIndex).filter(inPrefix),
+				end && inPrefix(end.messageIndex) ? end.messageIndex : null]));
+	};
+	return admitted(captured.messages) === admitted(current);
 }
 
 const callKey = (id: string, name: string) => JSON.stringify([id, name]);

@@ -263,6 +263,18 @@ test("extraction lists no pose, attempt or end the host refused, and drops a run
       assert.equal(current(saved, [...saved, duplicateOf(target)]), false);
       assert.ok(current(saved, [...saved, duplicateOf(target)], outside), "another plugin's record holds none of this evidence");
     }
+
+    // An older native problem holds the slot, so nothing selected after it is admitted
+    // until a repeated message id discredits it.
+    const nativeCall: LhMessage = { ...fauxAssistantMessage([fauxToolCall("problem", { statement: "Native problem" }, { id: "native" })], { stopReason: "toolUse" }), id: "native-owner" };
+    const nativeResult: LhMessage = { role: "toolResult", id: "native-result", toolCallId: "native", toolName: "problem", content: [{ type: "text", text: "Posed." }], details: undefined, isError: false, timestamp: 1 };
+    const held = [nativeCall, nativeResult, ...saved];
+    assert.equal(summary(held), undefined);
+    const released = [...held, duplicateOf(nativeCall)];
+    assert.deepEqual(summary(released), [[[answer.id], "dismissed"]]);
+    assert.equal(current(held, released), false, "captured messages that become evidence end the run too");
+    assert.ok(current(held, released, outside));
+    assert.ok(current(held, [...held, { ...duplicateOf(nativeCall), id: "fresh" }]), "an ordinary append doesn't");
   } finally { for (const off of disposers.reverse()) off(); }
 });
 
