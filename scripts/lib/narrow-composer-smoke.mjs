@@ -240,6 +240,8 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			return req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort();
 		});
 		await page.evaluateOnNewDocument(() => {
+			// Dev chunks can fill the default buffer before the side-thread fetch.
+			performance.setResourceTimingBufferSize(2000);
 			navigator.mediaDevices.getUserMedia = async () => {
 				if (window.denyFixtureMic) throw new DOMException("fixture", "NotAllowedError");
 				// Use the browser's real Web Audio and worklet, not microphone
@@ -363,6 +365,20 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				assert.equal(quizGeometry.stage, "truncated");
 				usable(quizGeometry, "pending quiz at 640×900 with both panels");
 				report("pending quiz at 640×900 with both panels", quizGeometry);
+				await page.evaluate(() => { window.denyFixtureMic = true; });
+				await page.click(mic);
+				const questionNotice = '[data-testid="dictation-error-notice"]';
+				await page.waitForSelector(questionNotice, { visible: true });
+				const wrapsAboveQuestion = await page.$eval(questionNotice, (el, micSelector) => {
+					const dock = document.querySelector(micSelector).closest("[data-dictation-dock]");
+					const question = dock.querySelector('[data-testid="question-dock"]');
+					const rect = el.getBoundingClientRect();
+					return !!question && el.textContent.includes("Microphone permission denied") &&
+						rect.bottom < dock.getBoundingClientRect().top && rect.left >= 7 && rect.right <= innerWidth - 7;
+				}, mic);
+				assert(wrapsAboveQuestion, "the denial notice stays above the pending question dock");
+				await page.click('[data-testid="dictation-notice-dismiss"]');
+				await page.waitForSelector(questionNotice, { hidden: true });
 			}
 
 			for (const [surface, route] of [["home", "/"], ["new", "/chat/new"]]) {
@@ -372,6 +388,41 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				// SSR starts with the sidebar closed. Wait for the saved open
 				// state to finish animating so the dock can't move under a click.
 				await paneState(page, true, false);
+				if (theme === "default" && surface === "home") {
+					await page.evaluate(() => { window.denyFixtureMic = true; });
+					await page.click(mic);
+					const notice = '[data-testid="dictation-error-notice"]';
+					const boundary = '[data-dictation-dock]';
+					const anchors = async () => {
+						await page.waitForFunction((notice, boundary) => {
+							const alert = document.querySelector(notice);
+							const dock = document.querySelector(boundary);
+							if (!alert?.checkVisibility({ visibilityProperty: true }) || !dock) return false;
+							const n = alert.getBoundingClientRect(), d = dock.getBoundingClientRect();
+							return Math.abs(d.top - n.bottom - 6) < 1;
+						}, {}, notice, boundary);
+						return page.$eval(notice, node => node.getBoundingClientRect().toJSON());
+					};
+					const original = await anchors();
+					await page.$eval('[data-attachment-composer] [data-file-path-input]', editor => {
+						editor.dispatchEvent(new CustomEvent("lh:insert-file-paths", {
+							detail: Array.from({ length: 12 }, (_, index) => `/tmp/attachment-fixture-${index}.txt`),
+						}));
+					});
+					await page.waitForFunction((boundary, top) => document.querySelector(boundary).getBoundingClientRect().top < top,
+						{}, boundary, original.bottom);
+					const withAttachments = await anchors();
+					assert(withAttachments.bottom < original.bottom);
+					await page.click('[aria-label="Close sidebar"]');
+					await paneState(page, false, false);
+					const sidebarClosed = await anchors();
+					assert.notEqual(sidebarClosed.left, withAttachments.left);
+					await page.click('[aria-label="Open sidebar"]');
+					await paneState(page, true, false);
+					await anchors();
+					await goto(page, route);
+					await paneState(page, true, false);
+				}
 				await sweep(page, `${theme}/${surface}`, ["wide", "icon", "stacked", "truncated"]);
 				const samples = [["wide", 640], ["wide", 400], ["icon", 310], ["stacked", 240], ["truncated", 120]];
 				for (const [stage, frame] of samples) {

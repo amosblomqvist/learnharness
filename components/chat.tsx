@@ -1170,6 +1170,8 @@ export function Chat({
 		append: (t) => { if (!pluginOwnsDock) applyText(joinDictation(textRef.current, t)); },
 		disabled: pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable),
 	});
+	const sideDictationSetup = recording.destinationId !== "main" && recording.error && recording.setupRow
+		? { error: recording.error, row: recording.setupRow } : null;
 	const dictation: Dictation = { ...recording,
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
 		active: recording.destinationId === "main" && recording.active,
@@ -1287,8 +1289,7 @@ export function Chat({
 		const destinationId = `side:${id}`;
 		const owns = recording.destinationId === destinationId;
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
-			blocked: !owns && recording.active, error: owns ? recording.error : null,
-			setupRow: owns ? recording.setupRow : null, clearError: owns ? recording.clearError : undefined,
+			blocked: !owns && recording.active, error: owns && !recording.setupRow ? recording.error : null,
 			levelRef: recording.levelRef,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
@@ -2477,7 +2478,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={reportDockReserve}
-					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
+					dictationSlot={<DictationBar dictation={dictation} sideSetup={sideDictationSetup} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={
