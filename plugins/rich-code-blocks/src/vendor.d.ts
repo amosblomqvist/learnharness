@@ -15,7 +15,8 @@ declare module "isomorphic-tikzjax" {
   export class BrowserResourceLoader {
     constructor(baseUrl: string);
   }
-  export function tex(source: string, options: { showConsole: boolean }, loader: BrowserResourceLoader): Promise<Uint8Array>;
+  export class NodeResourceLoader {}
+  export function tex(source: string, options: { showConsole: boolean }, loader: BrowserResourceLoader | NodeResourceLoader): Promise<Uint8Array>;
   export function dvi2svg(dvi: Uint8Array, options: { disableSanitize: boolean; embedFontCss: boolean }): Promise<string>;
 }
 

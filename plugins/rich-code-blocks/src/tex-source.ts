@@ -7,6 +7,7 @@ const VERBATIM_ENVIRONMENTS = ["verbatim", "verbatim*", "Verbatim", "lstlisting"
 const TEX_PRIMITIVES = ["catcode", "def", "gdef", "edef", "xdef", "let", "futurelet", "csname", "string", "verb", "begingroup", "bgroup"];
 const TEX_DECLARATIONS = ["newcommand", "renewcommand", "providecommand", "DeclareRobustCommand"];
 const TIKZ_PREAMBLE_COMMANDS = ["usetikzlibrary", "usepgfplotslibrary", "tikzset", "pgfplotsset", "tikzcdset", "ctikzset"];
+const PGFPLOTS_LEGEND_DEFAULT = "\\pgfplotsset{every axis legend/.append style={fill=none}}";
 type Span = { start: number; end: number };
 
 export function prepareTexSource(source: string): string {
@@ -14,6 +15,7 @@ export function prepareTexSource(source: string): string {
   let depth = 0, brackets = 0;
   let documentStart: number | undefined;
   let documentEnd: number | undefined;
+  let pgfplotsEnd: number | undefined;
   for (let i = 0; i < source.length;) {
     const char = source[i];
     if (char === "%") { i = commentEnd(source, i); continue; }
@@ -53,6 +55,28 @@ export function prepareTexSource(source: string): string {
       // Do not inspect literal/verbatim content or other environments.
       break;
     }
+    if (name === "usepackage" || name === "RequirePackage") {
+      let at = whitespace(source, i);
+      if (source[at] === "[") {
+        const options = group(source, at, "[", "]");
+        if (!options) break;
+        at = whitespace(source, options.end);
+      }
+      const argument = group(source, at, "{", "}");
+      if (!argument) break;
+      let end = argument.end;
+      const releaseAt = whitespace(source, end);
+      if (source[releaseAt] === "[") {
+        const release = group(source, releaseAt, "[", "]");
+        if (!release) break;
+        end = release.end;
+      }
+      if (pgfplotsEnd === undefined && argument.value.split(",").some(pkg => pkg.trim() === "pgfplots")) {
+        pgfplotsEnd = end;
+      }
+      i = end;
+      continue;
+    }
     if (name !== "documentclass" && name !== "documentstyle") continue;
     let at = whitespace(source, i);
     if (source[at] === "[") {
@@ -71,9 +95,13 @@ export function prepareTexSource(source: string): string {
     }
     removals.push({ start, end }); i = end;
   }
-  // Work backwards: original offsets remain valid. No change to the caller's
-  // source, cache key, transcript, or raw-source fallback.
+  // Blank class declarations in place first (1-for-1 length keeps all original
+  // offsets valid), then insert backwards so source line numbers never drift.
+  // No change to the caller's source, cache key, transcript, or raw-source fallback.
   let prepared = source;
+  for (const { start, end } of removals) {
+    prepared = prepared.slice(0, start) + source.slice(start, end).replace(/[^\r\n]/g, " ") + prepared.slice(end);
+  }
   if (documentEnd !== undefined) {
     prepared = prepared.slice(0, documentEnd) + "\\end{document}" + prepared.slice(documentEnd);
   }
@@ -83,9 +111,12 @@ export function prepareTexSource(source: string): string {
     // options is harmless. No extra newline means no diagnostic line drift.
     const opening = documentEnd === undefined ? "" : "\\begin{document}";
     prepared = prepared.slice(0, documentStart) + "\\usepackage{amsmath}" + opening + prepared.slice(documentStart);
-  }
-  for (const { start, end } of removals.reverse()) {
-    prepared = prepared.slice(0, start) + source.slice(start, end).replace(/[^\r\n]/g, " ") + prepared.slice(end);
+    if (pgfplotsEnd !== undefined) {
+      // Clear PGFPlots' default opaque white legend fill right after pgfplots
+      // loads so legends stay legible in dark mode while letting subsequent
+      // preamble or axis legend styles override fill explicitly.
+      prepared = prepared.slice(0, pgfplotsEnd) + PGFPLOTS_LEGEND_DEFAULT + prepared.slice(pgfplotsEnd);
+    }
   }
   return prepared;
 }
