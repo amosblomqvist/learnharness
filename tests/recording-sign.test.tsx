@@ -66,7 +66,7 @@ async function fixture() {
 	Socket.all = [];
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
-		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
+		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent, innerWidth: 1280,
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
 		WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet, ResizeObserver: class { observe() {} disconnect() {} },
 		IS_REACT_ACT_ENVIRONMENT: true,
@@ -400,6 +400,34 @@ test("a top bar too thin to hold the button leaves it to the floating sign", asy
 	width = 1;
 	await f.settle();
 	assert.deepEqual([f.place(), f.signs()], ["float", 1]);
+});
+
+test("the floating sign moves into the sidebar's gap only if it would block a control", async () => {
+	const f = await fixture();
+	await f.start(() => f.core.toggle());
+	await f.render({ away: true, noBar: true });
+	const holder = f.sign()!.parentElement!;
+	const sidebar = document.createElement("aside");
+	sidebar.innerHTML = '<div data-lh-sidebar-top><a href="/">Home</a><button type="button">Close sidebar</button></div>';
+	document.body.append(sidebar);
+	const rect = (left: number, right: number) => ({ left, right, width: right - left, top: 8, bottom: 42 } as DOMRect);
+	sidebar.querySelector("a")!.getBoundingClientRect = () => rect(16, 52);
+	sidebar.querySelector("button")!.getBoundingClientRect = () => rect(236, 272);
+	let width = 137;
+	holder.getBoundingClientRect = () => rect(0, width);
+
+	f.window.innerWidth = 500;
+	await f.settle();
+	assert.equal(holder.style.left, "163.5px", "next to Close sidebar, with room for the whole sign");
+	f.window.innerWidth = 390;
+	width = 55;
+	await f.settle();
+	assert.equal(holder.style.left || "", "", "back to centre once clear");
+	f.window.innerWidth = 500;
+	width = 137;
+	sidebar.setAttribute("aria-hidden", "true");
+	await f.settle();
+	assert.equal(holder.style.left || "", "", "a closed sidebar doesn't move the sign");
 });
 
 test("under a menu the dictation shortcut is not the sign's Stop", async () => {

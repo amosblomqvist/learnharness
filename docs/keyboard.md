@@ -43,10 +43,11 @@ The model selector and thinking level need their control on screen.
 
 While something is recording and its own Stop button is out of sight (behind a
 full-page view or a dialog, or in a hidden panel or tab), the app shows another
-one: in the top bar of a session or plugin view, else at the top centre of the
-window. It keeps the dictated text, as the recording's own button does. While it
-shows over a dialog, **Toggle dictation** does exactly what that button does,
-for whichever recording it names, and never starts one. A single-key binding
+one: in the top bar of a session or plugin view, else near the top centre of the
+window, clear of the sidebar's top buttons when there is room between them.
+It keeps the dictated text, as the recording's own button does. While it shows
+over a dialog, **Toggle dictation** does exactly what that button does, for
+whichever recording it names, and never starts one. A single-key binding
 does this too, except while typing in a field. With the action unbound, click
 the button or close the dialog.
 

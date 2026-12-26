@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useLiveRecording, type LiveRecording } from "@/components/dictation-state";
@@ -157,16 +157,42 @@ export function TopBarRecordingSign() {
 	</div>;
 }
 
+/** Keep the floating sign centred unless it would sit on one of the two
+ * sidebar header controls. Their row reserves the space between them. */
+function alignFloatingSign(holder: HTMLDivElement | null): void {
+	if (!holder) return;
+	const page = holder.ownerDocument;
+	const header = page.querySelector<HTMLElement>("[data-lh-sidebar-top]");
+	const home = header?.querySelector("a[href]"), close = header?.querySelector("button");
+	let left = "";
+	if (isInteractionElementVisible(header ?? null) && home && close) {
+		const box = holder.getBoundingClientRect();
+		const centre = (page.defaultView?.innerWidth ?? 0) / 2;
+		const half = box.width / 2;
+		const a = home.getBoundingClientRect(), b = close.getBoundingClientRect();
+		const hits = (r: DOMRect) => r.top < box.bottom && r.bottom > box.top && r.left < centre + half && r.right > centre - half;
+		const min = a.right + 4 + half, max = b.left - 4 - half;
+		if (half && min <= max && (hits(a) || hits(b))) left = `${Math.max(min, Math.min(centre, max))}px`;
+	}
+	if (holder.style.left !== left) holder.style.left = left;
+}
+
 /** Mounted once: decides where the sign goes, announces it, and draws it
  * wherever no top bar can. */
 export function RecordingSign() {
 	const recording = useLiveRecording();
 	const controller = useOptionalInteractionLayers();
 	const current = useSign();
+	const floating = useRef<HTMLDivElement>(null);
+	const place = current?.place;
+	useLayoutEffect(() => {
+		if (place?.kind === "float") alignFloatingSign(floating.current);
+	}, [place]);
 	useEffect(() => {
 		if (!recording) { setSign(null); return; }
 		const check = () => {
 			const place = placeFor(recording, controller);
+			if (place?.kind === "float") alignFloatingSign(floating.current);
 			setSign(place && { recording, place });
 		};
 		check();
@@ -185,13 +211,12 @@ export function RecordingSign() {
 		const timer = setTimeout(() => setSaid(words.announcement), SAY_MS);
 		return () => clearTimeout(timer);
 	}, [recording, words]);
-	const place = current?.place;
 	// Inside the open dialog, so it is within that dialog's focus and
 	// screen reader boundary and a click is not a click on the backdrop.
 	const target = place?.kind === "dialog" ? place.host : body;
 	if (!target) return null;
 	return createPortal(<>
-		{recording && place && place.kind !== "bar" && <div data-testid="recording-sign-floating"
+		{recording && place && place.kind !== "bar" && <div data-testid="recording-sign-floating" ref={place.kind === "float" ? floating : undefined}
 			className="lh-no-drag fixed left-1/2 top-2 z-[1000] flex -translate-x-1/2 items-center gap-1.5 rounded-lg border bg-card py-0.5 pr-2.5 pl-0.5 shadow-lg">
 			<SignButton recording={recording} namesShortcut={place.kind === "dialog" || recording.kind !== "plugin"} />
 		</div>}
