@@ -41,7 +41,7 @@ import {
 import { activeCompactionOf, keptIndexFor } from "./compaction.ts";
 import { randomHex } from "./random-id.ts";
 import { citationsToReadableText, collectCitations } from "./citations.ts";
-import { messageMarkdown } from "./session-markdown.ts";
+import { markdownContext, messageMarkdown } from "./session-markdown.ts";
 import { answeredOptionLetters } from "./answer-presentation.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
@@ -472,23 +472,10 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 			add(-1, "### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
 		}
 	}
-	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
-	const answeredInputs = new Map<ToolResultMessage, Record<string, unknown>>();
-	for (const m of messages) {
-		if (m.role === "assistant") {
-			for (const block of (m as AssistantMessage).content) {
-				if (block.type === "toolCall") calls.set(block.id, { name: block.name, args: block.arguments as Record<string, unknown> | undefined });
-			}
-		} else if (m.role === "toolResult" && !m.isError && (QUESTION_TOOLS as readonly string[]).includes(m.toolName)) {
-			// Like the transcript, pair the answer with the preceding call,
-			// not the last reuse of its ID in the whole session. The call can
-			// predate the compaction cut even when the answer is retained.
-			const call = calls.get(m.toolCallId);
-			if (call?.name === m.toolName && call.args) answeredInputs.set(m, call.args);
-		}
-	}
+	// Pair before applying the cut. A retained answer can follow a compacted call.
+	const markdown = markdownContext(messages);
 	const pluginQuestions = sidePluginQuestions(messages);
-	const selectedPractice = selectedPracticeHistoryOf(messages);
+	const selectedPractice = markdown.selectedPractice ?? null;
 	const activeSelectedPose = selectedPractice?.active?.pluginProblem?.protocolVersion === 2 ? selectedPractice.active : undefined;
 	const pluginResults = new Map(pluginQuestions.flatMap(question => question.result ? [[question.result, question] as const] : []));
 	const pluginProblems = new Map(messages.flatMap((message, messageIndex) => message.role !== "assistant" ? [] : message.content.flatMap((block, contentIndex) => {
@@ -510,7 +497,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 	// solution remains private: host continuation failure is not a conclusion.
 	const activeProblem = activeProblemOf(messages, true)?.toolCallId ?? null;
 	const blockedProblem = activeProblem !== null && !activeProblemOf(messages);
-	const failedOutputs = failedOutputCallIds(messages);
+	const failedOutputs = markdown.failedOutputCalls;
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const question of pluginQuestions) {
@@ -535,7 +522,7 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 				if (problem) add(source, problem, true);
 			}
 		} else if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
-			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true, blockedProblem);
+			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? markdown.calls.get(m)?.args, true, blockedProblem);
 			if (problem) add(source, problem, true);
 		}
 	}
@@ -578,14 +565,14 @@ function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut =
 				if (md) add(source, md);
 			} else if (pluginProblem || result.toolName === PRACTICE_PROBLEM_TOOL) {
 				const active = result.toolCallId === activeProblem;
-				const md = problemMarkdown(pluginProblem?.input ?? calls.get(result.toolCallId)?.args, active, active && blockedProblem);
+				const md = problemMarkdown(pluginProblem?.input ?? markdown.calls.get(result)?.args, active, active && blockedProblem);
 				if (md) add(source, md, active);
 			} else if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
-				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
+				const md = answeredQuestionMarkdown(result, markdown.calls.get(result)?.args);
 				if (md) add(source, md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
-				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
+				const md = messageMarkdown(m, m.id, false, markdown);
 				if (md) add(source, md);
 			}
 		} else if (m.role === "custom") {
