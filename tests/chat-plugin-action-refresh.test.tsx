@@ -201,6 +201,8 @@ test("only an accepted conclusion mounts its owner renderer with detached immuta
   try {
     const card = () => fixture.document.querySelector('[data-testid="plugin-practice-conclusion"]')!;
     assert.match(card().textContent ?? "", /Score 42.*Public closure.*Plugin assessment/);
+    // The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+    assert.ok(card().hasAttribute("data-plugin-mount"));
     assert.ok(leases.some(signal => !signal.aborted));
     await act(async () => unregister?.());
     assert.equal(leases.every(signal => signal.aborted), true);

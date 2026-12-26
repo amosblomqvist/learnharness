@@ -97,6 +97,8 @@ test("silent plugin preparation keeps its submit latch and current draft without
 	const f = await fixture({ prepareSubmission: async (capture, valid) => {
 		preparations++; await gate.promise; assert.equal(valid(), true); captured = capture(); return false;
 	} });
+	// The focus rule knows a plugin's controls by this mark (components/focus-origin.ts).
+	assert.ok(document.getElementById("plugin-editor")!.closest("[data-plugin-mount]"));
 	await f.commandSubmit(); await f.commandSubmit();
 	assert.equal(preparations, 1); assert.equal(document.querySelector('button[type="submit"]')!.hasAttribute("disabled"), true);
 	assert.doesNotMatch(document.body.textContent ?? "", /Preparing submission|Cancel/);
