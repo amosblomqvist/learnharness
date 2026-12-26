@@ -27,6 +27,7 @@ const settingsIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const plusIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
 export const DECK_DRAG_TYPE = 'application/x-flashcards-deck';
+const RICH_TEXT_RE = /[$`*_\\]|\\\[|\\\(/;
 
 export function mountLibraryTree({ ctx, container, signal, button, onReview, onPreview, onEdit, onDelete, onCreateCard, onCreateCue, onCreateDeckInFolder, onDeckSettings, onMoveDeck, onMoveDecks, onNewFolderFromDecks, onRenameFolder, onUngroupFolder, onMemberships, onReorder, onRename, onSelection, onError }) {
   const viewport = el('div', 'fc-tree-viewport');
@@ -191,7 +192,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       if (label.tagName === 'BUTTON') label.type = 'button';
       labelSlot.append(label);
       const metadata = el('span', 'fc-tree-metadata'); root.append(metadata);
-      let draft, input, error;
+      let draft, input, error, mdHandle = null, mdText = null;
       if (record.kind === 'folder') {
         button(root, 'Review', run(() => onReview({ deckIds: [...record.deckIds] })), mountSignal, { size: 'xs', variant: 'outline' });
       } else if (record.kind === 'deck') {
@@ -234,7 +235,21 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       }
       function refresh() {
         const title = record.kind === 'folder' ? record.folderName : record.kind === 'deck' ? record.deck.name : record.kind === 'proposition' ? record.p.name : record.kind === 'cue' ? record.cue.question.replace(/\s+/g, ' ').trim() || 'Cue' : 'Archive';
-        label.textContent = title;
+        const useMarkdown = (record.kind === 'proposition' || record.kind === 'cue')
+          && typeof ctx.ui?.mountMarkdown === 'function'
+          && RICH_TEXT_RE.test(title);
+        if (useMarkdown) {
+          if (mdHandle) {
+            if (mdText !== title) { mdText = title; mdHandle.update({ text: title }); }
+          } else {
+            label.textContent = '';
+            mdText = title;
+            mdHandle = ctx.ui.mountMarkdown(label, { text: title }, { signal: mountSignal });
+          }
+        } else {
+          if (mdHandle) { mdHandle.dispose(); mdHandle = null; mdText = null; }
+          if (label.textContent !== title) label.textContent = title;
+        }
         label.title = record.kind === 'proposition' ? record.p.statement || title : record.kind === 'deck' ? 'Rename deck' : title;
         metadata.textContent = record.kind === 'proposition'
           ? `${record.p.cues.filter(c => !c.deleted).length} cues`
@@ -251,6 +266,7 @@ export function mountLibraryTree({ ctx, container, signal, button, onReview, onP
       }
       mounted.set(key, refresh); slot.append(root); refresh();
       return () => {
+        mdHandle?.dispose(); mdHandle = null; mdText = null;
         if (mounted.get(key) === refresh) mounted.delete(key);
         if (deckId && dragging?.includes(deckId)) setDragging(null);
         root.remove();

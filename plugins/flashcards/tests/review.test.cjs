@@ -862,3 +862,35 @@ test('practice preserves currently owned focus without stealing focus from Setti
     assert.deepEqual(h.calls, []);
   } finally { h.dispose(); }
 });
+test('review and practice titles mount via markdown when propositionName has math/markdown and dispose on advance/reset', async () => {
+  const h = await setup();
+  try {
+    h.overrides['next-review'] = async () => ({
+      ticket: { id: 't-math', propositionName: 'Euler identity $e^{i\\pi}+1=0$', question: 'State it.' },
+      remaining: 1,
+    });
+    h.controller.open({ deckIds: ['d1'] }); await flush();
+    assert.equal(h.title.hidden, true);
+    assert.deepEqual(h.markdowns, ['State it.']);
+    h.click('Reveal answer'); await flush();
+    assert.equal(h.title.hidden, false);
+    assert.equal(h.title.textContent, 'Euler identity $e^{i\\pi}+1=0$');
+    assert.deepEqual(h.markdowns, ['State it.', 'Euler identity $e^{i\\pi}+1=0$', 'SECRET ANSWER']);
+    const titleHandle = h.handles.find(item => item.kind === 'markdown' && item.node.textContent === 'Euler identity $e^{i\\pi}+1=0$');
+    assert.ok(titleHandle && !titleHandle.disposed);
+    h.click('Good · 10m'); await flush();
+    assert.equal(titleHandle.disposed, true, 'scheduled review title markdown handle disposes on next card');
+    h.surface.close();
+
+    // Practice mode mounts rich title on reveal and disposes on advance.
+    h.controller.openPractice([
+      { propositionId: 'p1', cueId: 'c1', propositionName: '**Chain** rule $f(g(x))$', question: 'Q1', answer: 'A1' },
+    ]);
+    h.click('Reveal answer');
+    const practiceTitleHandle = h.handles.find(item => item.kind === 'markdown' && item.node.textContent === '**Chain** rule $f(g(x))$');
+    assert.ok(practiceTitleHandle && !practiceTitleHandle.disposed);
+    assert.equal(h.title.textContent, '**Chain** rule $f(g(x))$');
+    h.click('Next');
+    assert.equal(practiceTitleHandle.disposed, true, 'practice title markdown handle disposes on advance');
+  } finally { h.dispose(); }
+});

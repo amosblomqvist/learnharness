@@ -1,5 +1,6 @@
 // Page-bound review, using only the public plugin UI and RPC contracts.
 import { uuid } from './uuid.js';
+const RICH_TEXT_RE = /[$`*_\\]|\\\[|\\\(/;
 const ratings = ["Again", "Hard", "Good", "Easy"];
 const ratingOptions = label => {
   const color = `var(--fc-rating-${label.toLowerCase()})`;
@@ -80,18 +81,29 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
       root.append(stage);
       if (practiceNote) root.append(practiceNote);
       container.append(root);
-      let cardScope = null, timer = null, revealAction = null, rateAction = null, advanceAction = null, revealed = false;
+      let cardScope = null, timer = null, titleHandle = null, revealAction = null, rateAction = null, advanceAction = null, revealed = false;
       const focusOwned = () => {
         if (!content.signal.aborted && root.contains(document.activeElement)) root.focus({ preventScroll: true });
       };
       const clearWait = () => { if (timer !== null) clearTimeout(timer); timer = null; };
-      const cleanup = () => { clearWait(); cardScope?.abort(); root.remove(); };
+      const cleanup = () => { clearWait(); titleHandle?.dispose(); titleHandle = null; cardScope?.abort(); root.remove(); };
       content.signal.addEventListener("abort", cleanup, { once: true });
+      function showTitle(text, cs) {
+        titleHandle?.dispose(); titleHandle = null;
+        const value = text || "";
+        if (value && RICH_TEXT_RE.test(value)) {
+          title.textContent = "";
+          titleHandle = markdown(title, value, cs);
+        } else {
+          title.textContent = value;
+        }
+        title.hidden = false;
+      }
       function reset() {
         // Move focus before removing a currently focused control, never reclaim
         // focus from outside this surface. The permanent heading survives reset.
         if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
-        clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
+        clearWait(); titleHandle?.dispose(); titleHandle = null; cardScope?.abort(); cardScope = lifetime(content.signal);
         revealAction = null; rateAction = null; advanceAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
         card.hidden = true; card.replaceChildren(); footer.replaceChildren();
@@ -125,7 +137,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         revealAction = () => {
           if (revealed || cs.aborted || index !== practiceIndex) return;
           focusOwned(); revealed = true;
-          title.textContent = cue.propositionName; title.hidden = false;
+          showTitle(cue.propositionName, cs);
           markdown(answer, cue.answer, cs);
           revealButton.dispose(); actions.replaceChildren();
           advanceAction = () => {
@@ -174,7 +186,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               const result = await ctx.call("reveal-review", { ticketId: ticket.id });
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
-              title.textContent = ticket.propositionName; title.hidden = false;
+              showTitle(ticket.propositionName, cs);
               markdown(answer, result.answer, cs);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();

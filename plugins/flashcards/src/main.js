@@ -19,6 +19,8 @@ import {
 } from './direct-import.cjs';
 import { flashcardsIcon } from './icon.js';
 
+const RICH_TEXT_RE = /[$`*_\\]|\\\[|\\\(/;
+
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -168,7 +170,10 @@ export function activate(ctx) {
     handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
       const scope = lifetime(parentSignal, hostSignal, ctx.signal), root = el('div', 'fc-root fc-dialog');
       const error = el('p', 'fc-error'); error.setAttribute('role', 'alert');
-      root.append(el('h2', 'fc-dialog-heading', title)); container.append(root);
+      const heading = el('h2', 'fc-dialog-heading');
+      if (title && RICH_TEXT_RE.test(title)) markdown(heading, title, scope.signal);
+      else heading.textContent = title;
+      root.append(heading); container.append(root);
       const actions = el('div', 'fc-actions');
       const run = action => async () => { try { await action(); } catch (cause) { if (!scope.signal.aborted) error.textContent = message(cause); } };
       build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose(), clearError: () => { error.textContent = ''; } });

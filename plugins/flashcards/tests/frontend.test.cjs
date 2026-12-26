@@ -2165,3 +2165,45 @@ test('direct import: two files offer One deck per file (default) and Merge into 
     assert.equal(dlg.querySelector('.fc-import-deck-name-field').hidden, false);
   } finally { h.dispose(); }
 });
+test('library tree and preview dialog mount rich LaTeX/Markdown labels via ctx.ui.mountMarkdown and dispose cleanly', async () => {
+  const h = await setup();
+  try {
+    h.state.propositions[0].name = 'Euler formula $e^{i\\pi}+1=0$';
+    h.state.propositions[0].cues[0].question = 'Evaluate $\\int_0^1 x^2\\,dx$?';
+    h.state.revision++;
+    h.notify(); await flush();
+
+    // Collapsed library still mounts zero markdown handles.
+    assert.equal(h.markdowns.length, 0);
+
+    // Expanding deck and proposition mounts markdown for rich proposition & cue labels without duplicating on re-render.
+    openAll(h);
+    const propHandles = h.handles.filter(item => item.kind === 'markdown' && item.props.text === 'Euler formula $e^{i\\pi}+1=0$');
+    const cueHandles = h.handles.filter(item => item.kind === 'markdown' && item.props.text === 'Evaluate $\\int_0^1 x^2\\,dx$?');
+    assert.equal(propHandles.length, 1, 'rich proposition label mounts once');
+    assert.equal(cueHandles.length, 1, 'rich cue label mounts once');
+    assert.equal(propHandles[0].disposed, false);
+    assert.equal(cueHandles[0].disposed, false);
+
+    // Unchanged state refresh must not remount markdown handles.
+    h.state.revision++;
+    h.notify(); await flush();
+    assert.equal(h.handles.filter(item => item.kind === 'markdown' && item.props.text === 'Euler formula $e^{i\\pi}+1=0$').length, 1);
+
+    // Clicking the cue opens preview dialog whose heading also mounts markdown and disposes on close.
+    const cueLabel = rowNode(h, 'deck:d1:p:p1:cue:c1').querySelector('.fc-tree-label');
+    cueLabel.click(); await flush();
+    const dlg = document.querySelector('[role=dialog]');
+    assert.ok(dlg);
+    const headingHandles = h.handles.filter(item => item.kind === 'markdown' && item.props.text === 'Euler formula $e^{i\\pi}+1=0$' && dlg.contains(item.container));
+    assert.equal(headingHandles.length, 1, 'preview dialog heading mounts rich proposition name via mountMarkdown');
+    assert.equal(headingHandles[0].disposed, false);
+    click(h, 'Close', dlg); await flush();
+    assert.equal(headingHandles[0].disposed, true, 'preview dialog heading markdown disposes on close');
+
+    // Collapsing the deck disposes both tree row markdown handles.
+    row(h, 'deck:d1').disclosure.onChange(false);
+    assert.equal(propHandles[0].disposed, true, 'proposition row markdown disposes on collapse');
+    assert.equal(cueHandles[0].disposed, true, 'cue row markdown disposes on collapse');
+  } finally { h.dispose(); }
+});
