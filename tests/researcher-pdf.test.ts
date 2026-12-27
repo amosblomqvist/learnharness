@@ -20,6 +20,8 @@ import { after, describe, it } from "node:test";
 import { createPdfReadTools } from "../src/agent/tools/pdf-read.ts";
 import { createWebTools } from "../src/agent/tools/web.ts";
 import { safeFetchOverride } from "../src/agent/tools/safe-fetch.ts";
+import { VECTOR_FIGURE_THRESHOLD } from "../src/agent/subagents/pdf-ops.ts";
+import { tinyPdf } from "./helpers/tiny-pdf.ts";
 
 /** Build a valid N-page PDF in memory — ASCII-only so string offsets ARE
  *  byte offsets; xref entries computed as we assemble. */
@@ -137,6 +139,116 @@ describe("researcher pdf tools — download + triage", () => {
 		}
 		const ftp = asText(await tools.web_fetch_pdf!.execute!("t6", { url: "ftp://example.com/x.pdf" }));
 		assert.match(ftp, /invalid URL/);
+	});
+
+	it("web_fetch_pdf removes the temp file and returns the readable-PDF error on corrupt PDF bytes", async () => {
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		safeFetchOverride.current = (async () =>
+			new Response("not actually a pdf body", { headers: { "content-type": "application/pdf" } })) as typeof fetch;
+		try {
+			const out = asText(await tools.web_fetch_pdf!.execute!("t-corrupt", { url: "https://example.com/broken.pdf" }));
+			assert.match(out, /The download is not a readable PDF/);
+			const leftover = await fs.readdir(dir);
+			assert.deepEqual(leftover, [], "corrupt downloaded temp file must be removed");
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("web_fetch_pdf and pdf_info surface outline entries and flag vector-figure pages", async () => {
+		const curveParts = ["50 400 m"];
+		for (let i = 0; i < VECTOR_FIGURE_THRESHOLD; i++) {
+			const x = 60 + i * 20;
+			curveParts.push(`${x} 420 ${x + 5} 440 ${x + 15} 400 c`);
+		}
+		curveParts.push("S");
+		const richBytes = tinyPdf(
+			[
+				{ runs: [{ text: "Intro text", x: 72, y: 700 }] },
+				{ runs: [{ text: "Vector plot", x: 72, y: 700 }], rawOps: [curveParts.join(" ")] },
+			],
+			{ outline: [{ title: "Introduction", page: 1 }, { title: "Figures", page: 2 }] },
+		);
+
+		const dir = await newDir();
+		const tools = createPdfReadTools(dir);
+		safeFetchOverride.current = (async () =>
+			new Response(richBytes.slice().buffer as ArrayBuffer, { headers: { "content-type": "application/pdf" } })) as typeof fetch;
+		try {
+			const out = await tools.web_fetch_pdf!.execute!("t-rich", { url: "https://example.com/rich.pdf" });
+			const summary = (out as { details: { path: string; flagged_pages: number[]; outline?: unknown[] } }).details;
+			assert.deepEqual(summary.flagged_pages, [2], "vector-figure page is flagged");
+			assert.deepEqual(summary.outline, [
+				{ title: "Introduction", page: 1, level: 0 },
+				{ title: "Figures", page: 2, level: 0 },
+			]);
+
+			const infoOut = await tools.pdf_info!.execute!("t-rich-info", { path: summary.path });
+			const infoDetails = (infoOut as { details: { outline?: unknown[]; pages: Array<{ has_vector_figures?: boolean }> } }).details;
+			assert.deepEqual(infoDetails.outline, [
+				{ title: "Introduction", page: 1, level: 0 },
+				{ title: "Figures", page: 2, level: 0 },
+			]);
+			assert.equal(infoDetails.pages[0]!.has_vector_figures, false);
+			assert.equal(infoDetails.pages[1]!.has_vector_figures, true);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+	});
+
+	it("web_fetch_pdf and pdf_info honor #1745 assertCurrent revocation around pdfInfo", async () => {
+		const dir = await newDir();
+		let fetchRevoked = false;
+		const fetchTools = createPdfReadTools(dir, () => {
+			if (fetchRevoked) throw new DOMException("Session revoked", "AbortError");
+		});
+		safeFetchOverride.current = (async () => {
+			// Revoke after HTTP download completes, before writeFile / pdfInfo runs
+			fetchRevoked = true;
+			return pdfResponse();
+		}) as typeof fetch;
+		try {
+			const out = asText(await fetchTools.web_fetch_pdf!.execute!("t-rev-fetch", { url: "https://example.com/revoked.pdf" }));
+			assert.match(out, /web_fetch_pdf failed.*Session revoked/);
+			assert.deepEqual(await fs.readdir(dir), [], "revoked fetch must not write or parse the PDF");
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+
+		// Revoked after pdfInfo completes (4th check in web_fetch_pdf) must not return a PdfFetchSummary
+		let postInfoChecks = 0;
+		const postInfoTools = createPdfReadTools(dir, () => {
+			postInfoChecks++;
+			if (postInfoChecks >= 4) throw new DOMException("Session revoked after info", "AbortError");
+		});
+		safeFetchOverride.current = (async () => pdfResponse()) as typeof fetch;
+		try {
+			const out = asText(await postInfoTools.web_fetch_pdf!.execute!("t-rev-post-info", { url: "https://example.com/post-info.pdf" }));
+			assert.match(out, /web_fetch_pdf failed.*Session revoked after info/);
+			assert.equal(postInfoChecks, 4);
+		} finally {
+			safeFetchOverride.current = undefined;
+		}
+
+		// Revoked before pdf_info
+		const pdfPath = path.join(dir, "existing.pdf");
+		await fs.writeFile(pdfPath, tinyPdf([{ runs: [{ text: "Hello", x: 72, y: 700 }] }]));
+		const revokedInfoTools = createPdfReadTools(dir, () => {
+			throw new DOMException("Session revoked", "AbortError");
+		});
+		const infoOut = asText(await revokedInfoTools.pdf_info!.execute!("t-rev-info", { path: pdfPath }));
+		assert.match(infoOut, /pdf_info failed: Session revoked/);
+
+		// Revoked after pdf_info finishes (2nd check in pdf_info) must not return triage summary
+		let infoChecks = 0;
+		const postPdfInfoTools = createPdfReadTools(dir, () => {
+			infoChecks++;
+			if (infoChecks >= 2) throw new DOMException("Session revoked after pdf_info", "AbortError");
+		});
+		const postInfoOut = asText(await postPdfInfoTools.pdf_info!.execute!("t-rev-info-post", { path: pdfPath }));
+		assert.match(postInfoOut, /pdf_info failed: Session revoked after pdf_info/);
+		assert.equal(infoChecks, 2);
 	});
 });
 
