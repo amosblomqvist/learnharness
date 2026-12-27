@@ -18,10 +18,13 @@ export function readLinePause(value: unknown): number | undefined {
 /** "Show who's speaking" is on until the learner turns it off. */
 export const SHOW_SPEAKER_DEFAULT = true;
 
-const MAX_VOICE_ID_LENGTH = 200;
+/** A voice or model ID goes into the agent's instructions as it is, so it is one token: up to 64 letters, digits,
+ * "_", "-" and ".", with no spaces. */
+const ID_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+export const isIdToken = (value: unknown): value is string => typeof value === "string" && ID_TOKEN.test(value);
 
-/** Voice IDs are short printable strings; the same rule applies to typed, listed and requested IDs. */
+/** The same rule applies to typed, listed, saved and requested Voice IDs. */
 export function voiceIdProblem(value: unknown): string | undefined {
-  if (typeof value !== "string" || !value.trim() || value.length > MAX_VOICE_ID_LENGTH || /[\u0000-\u001f\u007f]/.test(value)) return "Enter a valid Voice ID.";
+  if (typeof value !== "string" || !isIdToken(value.trim())) return "Enter a valid Voice ID.";
   return undefined;
 }

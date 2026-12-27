@@ -303,19 +303,32 @@ export function readDialogueGrading(value: unknown): DialogueGrading {
   return { questions, ...(record.outcome === "audio_unavailable" ? { outcome: "audio_unavailable" as const } : {}) };
 }
 
-/** The only voice labels the agent sees, in this order. A voice's name, description and other labels are free text
- * written by whoever made the voice, so none of it reaches the agent. */
-const AGENT_LABELS = ["gender", "age", "accent"] as const;
-/** A short, plain label value, such as "middle_aged" or "latin american": up to three words and 30 characters. Any
- * other value is left out. */
-const PLAIN_LABEL = /^(?=.{1,30}$)[\p{L}\p{M}]+(?:[ _-][\p{L}\p{M}]+){0,2}$/u;
+/** A voice's name, description and labels are free text written by whoever made the voice. The agent sees only the
+ * gender, age and accent labels, and only as the words listed here; anything else is left out. */
+const GENDERS: Record<string, string> = { male: "male", female: "female", neutral: "neutral", nonbinary: "non-binary" };
+const AGES: Record<string, string> = { young: "young", middleaged: "middle_aged", old: "old" };
+/** An accent is one to three of these words, such as "latin american" or "beijing mandarin". */
+const ACCENT_WORDS = new Set(("african american arabian argentine argentinian asian atlantic australian austrian bavarian beijing belgian bogota bostonian " +
+  "brazilian british caribbean castilian catalan central chilean chinese colombian cuban czech danish dutch eastern egyptian english essex european " +
+  "filipino finnish flemish french gulf german greek hindi hungarian indian indonesian iraqi irish israeli italian jamaican japanese jordanian kansai kenyan " +
+  "korean latin lebanese levantine london madrid maghrebi malaysian mandarin mexican midwestern milanese moroccan moscow neapolitan new nigerian northern " +
+  "norwegian pakistani parisian peninsular persian peruvian polish portuguese puerto quebec quebecois rican rioplatense roman romanian russian saudi " +
+  "scandinavian scottish seoul singaporean sicilian south southern spanish standard swedish swiss syrian taiwanese thai tokyo transatlantic turkish " +
+  "tuscan ukrainian uk us venezuelan vietnamese viennese welsh western york zealand north east west").split(" "));
+const words = (value: string | undefined) => value?.trim().toLowerCase().split(/[\s_-]+/).filter(Boolean) ?? [];
+const oneOf = (names: Record<string, string>, value: string | undefined) => {
+  const key = words(value).join("");
+  return Object.hasOwn(names, key) ? names[key] : undefined;
+};
+const accentOf = (value: string | undefined) => {
+  const parts = words(value);
+  return parts.length >= 1 && parts.length <= 3 && parts.every(part => ACCENT_WORDS.has(part)) ? parts.join(" ") : undefined;
+};
 
 /** "voice-id (male, middle_aged, spanish)": what the agent sees to pick a voice per role. */
 export function describeVoice(voice: VoiceRef): string {
-  const labels = AGENT_LABELS.flatMap(key => {
-    const value = voice.labels?.[key];
-    return value !== undefined && PLAIN_LABEL.test(value) ? [value] : [];
-  });
+  const labels = [oneOf(GENDERS, voice.labels?.gender), oneOf(AGES, voice.labels?.age), accentOf(voice.labels?.accent)]
+    .filter(label => label !== undefined);
   return `${voice.voiceId}${labels.length ? ` (${labels.join(", ")})` : ""}`;
 }
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
+import { isIdToken, LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import type { ModelInfo, VoiceRef } from "./engine/provider.ts";
 
 export interface DialogueSettings {
@@ -77,7 +77,7 @@ function readDialogue(value: unknown): DialogueSettings {
     }
   }
   const dialogue: DialogueSettings = {
-    modelId: typeof value.modelId === "string" && value.modelId ? value.modelId : DEFAULT_DIALOGUE_SETTINGS.modelId,
+    modelId: isIdToken(value.modelId) ? value.modelId : DEFAULT_DIALOGUE_SETTINGS.modelId,
     voices,
     showQuestions: SHOW_QUESTIONS.includes(value.showQuestions as ShowQuestions) ? value.showQuestions as ShowQuestions : DEFAULT_DIALOGUE_SETTINGS.showQuestions,
     pauseSeconds: readLinePause(value.pauseSeconds) ?? DEFAULT_DIALOGUE_SETTINGS.pauseSeconds,
@@ -95,7 +95,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 function readModelInfo(value: unknown): ModelInfo | undefined {
   if (!isRecord(value)) return undefined;
   const { id, label, maxTextLength, languages } = value;
-  if (typeof id !== "string" || !id || typeof label !== "string" || typeof maxTextLength !== "number" || !Number.isSafeInteger(maxTextLength) || maxTextLength < 1) return undefined;
+  if (!isIdToken(id) || typeof label !== "string" || typeof maxTextLength !== "number" || !Number.isSafeInteger(maxTextLength) || maxTextLength < 1) return undefined;
   if (!Array.isArray(languages) || !languages.every(language => typeof language === "string")) return undefined;
   return { id, label, maxTextLength, languages: [...languages] };
 }
@@ -104,8 +104,8 @@ function readSettings(value: unknown): ListeningSettings {
   if (!isRecord(value) || value.version !== 1) throw new Error("Text-to-speech settings are unreadable.");
   const settings: ListeningSettings = {
     provider: typeof value.provider === "string" && value.provider ? value.provider : DEFAULT_SETTINGS.provider,
-    voiceId: typeof value.voiceId === "string" ? value.voiceId : DEFAULT_SETTINGS.voiceId,
-    modelId: typeof value.modelId === "string" && value.modelId ? value.modelId : DEFAULT_SETTINGS.modelId,
+    voiceId: voiceIdProblem(value.voiceId) ? DEFAULT_SETTINGS.voiceId : (value.voiceId as string).trim(),
+    modelId: isIdToken(value.modelId) ? value.modelId : DEFAULT_SETTINGS.modelId,
     // A v0.1.0 file has no dialogue settings; it loads with the defaults.
     dialogue: readDialogue(value.dialogue),
   };

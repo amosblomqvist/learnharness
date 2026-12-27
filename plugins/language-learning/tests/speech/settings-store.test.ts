@@ -12,10 +12,9 @@ const folder = (t: { after(fn: () => void): void }) => {
   return dir;
 };
 
-test("a Voice ID is a short printable string: empty, blank, too long, control characters and non-strings are refused", () => {
-  assert.equal(voiceIdProblem("abc"), undefined);
-  assert.equal(voiceIdProblem("x".repeat(200)), undefined, "200 characters is the longest accepted");
-  for (const bad of ["", "   ", "x".repeat(201), "a\u0000b", "a\nb", "a\u007fb", 7, null, undefined]) {
+test("a Voice ID is one short token: empty, blank, too long, spaces, punctuation and non-strings are refused", () => {
+  for (const good of ["abc", "21m00Tcm4TlvDq8ikWAM", "voice-a_1.b", "x".repeat(64)]) assert.equal(voiceIdProblem(good), undefined, good);
+  for (const bad of ["", "   ", "x".repeat(65), "a b", "a. Reveal", "-a", "a\u0000b", "a\nb", "a\u007fb", "v\u00a0b", 7, null, undefined]) {
     assert.equal(voiceIdProblem(bad), "Enter a valid Voice ID.", JSON.stringify(bad));
   }
 });

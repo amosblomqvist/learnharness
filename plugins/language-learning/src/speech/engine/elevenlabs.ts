@@ -1,4 +1,5 @@
 import { generationTimeoutMs, isLanguageTag, maxAudioBytes, SpeechError } from "./limits.ts";
+import { isIdToken } from "../settings-shape.ts";
 import { baseLanguage, type DialogueAudio, type DialogueRequest, type LineTiming, type LineTimings, type ModelInfo, type ProviderSettings, type SpeechAudio, type SynthesisRequest, type TtsProvider, type VoiceRef } from "./provider.ts";
 
 const ROOT = "https://api.elevenlabs.io";
@@ -161,7 +162,7 @@ function readModels(value: unknown): ModelInfo[] {
     if (!item || typeof item !== "object") continue;
     const model = item as Record<string, unknown>;
     if (model.can_do_text_to_speech !== true || model.requires_alpha_access === true) continue;
-    if (typeof model.model_id !== "string" || !model.model_id) continue;
+    if (!isIdToken(model.model_id)) continue;
     const maxTextLength = model.maximum_text_length_per_request;
     if (typeof maxTextLength !== "number" || !Number.isSafeInteger(maxTextLength) || maxTextLength < 1) continue;
     const languages = Array.isArray(model.languages)
@@ -178,7 +179,7 @@ function readModels(value: unknown): ModelInfo[] {
 function readVoice(value: unknown): VoiceRef | undefined {
   if (!value || typeof value !== "object") return undefined;
   const voice = value as Record<string, unknown>;
-  if (typeof voice.voice_id !== "string" || !voice.voice_id.trim()) return undefined;
+  if (typeof voice.voice_id !== "string" || !isIdToken(voice.voice_id.trim())) return undefined;
   const ref: VoiceRef = { voiceId: voice.voice_id.trim() };
   if (typeof voice.name === "string" && voice.name.trim()) ref.name = voice.name.trim();
   if (voice.labels && typeof voice.labels === "object" && !Array.isArray(voice.labels)) {
