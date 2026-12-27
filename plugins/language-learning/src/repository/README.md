@@ -131,7 +131,7 @@ Only answers given without help move the date:
 | Any answer after a hint, a correction or being shown the item | no rating |
 | Any answer after the first one to the same question inside an open practice question | no rating |
 
-Inside an open practice question, only the first answer to each question counts as unaided. In a hinge reading each question about a word has its own first answer. The code saves every later answer to the same question as helped, whatever the extractor says. Helped answers are still saved and still count toward the item's level. Each rating uses the time of the learner's message. A rating no newer than the item's last review is skipped, so of two answers at exactly the same millisecond only one is rated. An item whose first observations give no rating is due at the start of the next study day.
+Inside an open practice question, only the first answer to each question counts as unaided. In a hinge reading each question about a word has its own first answer. The code saves every later answer to the same question as helped, whatever the extractor says. Helped answers are still saved and still count toward the item's level. Each rating uses the time of the learner's message. A rating no newer than the item's last review is skipped, so of two answers at exactly the same millisecond at most one is rated. An item whose first observations give no rating is due at the start of the next study day.
 
 ## The repository view
 
@@ -176,7 +176,7 @@ In a dictogloss (`dictogloss`) the learner hears a short passage twice, with no 
 
 The three cards show results in the same words: Right, Right with help, Miss, Said another way, Didn't know. A card that waits for the background check asks the backend again when its page opens, when a turn of its chat ends, and when the plugin says a batch was saved. It says "Checking…" for as long as the question is open. It says "Not checked." for an answer whose batch was skipped after three failures.
 
-In language sessions, the app's own question tools (`quiz` and `explain` for the teacher, `probe` and `recall` for the prober) are off: every question is one of the plugin's, and names what it tests in `payload.target`. The agent lists those items, each by id or by dictionary form, or `[]`. The plugin checks the list when the question is posed. An id that is not a saved item of the session's language, or a form with a placeholder such as "把 + O + V", sends the call back to the agent to fix. The field is saved in the chat with the question.
+In language sessions, the app's own question tools (`quiz` and `explain` for the teacher, `probe` and `recall` for the prober) are off: every graded lesson question is one of the plugin's, and names what it tests in `payload.target`. The agent lists those items, each by id or by dictionary form, or `[]`. The plugin checks the list when the question is posed. An id that is not a saved item of the session's language, or a form with a placeholder such as "把 + O + V", sends the call back to the agent to fix. The field is saved in the chat with the question.
 
 In a lesson, the prober and the teacher also get the typed task: `typed_probe` for the prober and `typed_question` for the teacher. The learner answers it by typing. Its `payload.kind` is `recall` (bring up a word or a part from a cue: type what a sentence means, fill a gap) or `construction` (build a new sentence). The agent commits `correctAnswer`, an optional `alsoAccepted` list and an `explanation` before posing, and lists the tested items in `payload.target`, one to three. The card shows the kind's label ("Recall" or "Sentence construction"), the task and a text box with an **I don't know** button. After answering it shows the learner's text, then **The answer**, **Also accepted** (only when given) and **Why**. It marks nothing right or wrong: the tutor grades the answer in its next message. Practice has no typed task.
 
@@ -213,8 +213,8 @@ Sessions older than the repository, such as those made with a development build,
 
 Reading a session and judging levels call models too, at the providers you set for them, like any other model call:
 
-- the **extractor** gets the part of the chat being read (your text, thinking and side questions, the tutor's text, the questions and your answers to them, and the results), some earlier lines as context, and the saved words found there with their meanings;
-- the **resolver** gets each new word that may be a saved one, with the text it was quoted from, the saved words it is compared with, and saved words found in that part of the chat, all with their meanings and pronunciations;
+- the **extractor** gets the part of the chat being read (your text, thinking and side questions, the tutor's text, the questions and your answers to them, and the results), some earlier lines as context, and saved words with their meanings: those found there, and in practice those handed out to practise, even when that part doesn't mention them;
+- the **resolver** gets each new word that may be a saved one, with the quote the extractor took it from, the saved words it is compared with, and the other saved words the extractor got, all with their meanings and any fetched pronunciations;
 - the **auditor** gets a word, its meaning, its current level and the reason for it, and what you showed about it, with your quoted answers and their fixes.
 
 In a session, the agent's tools also give saved words, and what you showed about them, to that session's model.

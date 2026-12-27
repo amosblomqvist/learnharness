@@ -222,9 +222,11 @@ There are no automatic retries, because a failed request may already have been b
 the plugin cancels a generation that is still running.
 
 Cached clips that can't be read at startup (locked or no permission) stay on disk and don't
-count toward the 256 MiB until they can be read again. A `cache` or `cache/speech` folder that is a link is
-not used, and a linked file in the cache is removed, never followed. While one stays unreadable, playing
+count toward the 256 MiB until they can be read again. While one stays unreadable, playing
 it shows the cache warning and generates the audio again.
+
+A `cache` or `cache/speech` folder that is a link is not used: speech shows the cache warning and generates the audio
+again. A linked file in the cache is removed, never followed.
 
 ## Privacy and cost
 
@@ -232,14 +234,15 @@ An open listening question, an open dialogue question, an open drill that plays 
 their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). All
 other audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line, a
 lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
-The spoken text, voice, model and language (none for Read aloud) are sent to ElevenLabs when that exact audio
-is not already cached, and on every **Regenerate audio**. Most spoken text is the tutor's, but your own words are
+The spoken text, voice, model and, where it applies, language are sent to ElevenLabs when that exact audio is not
+already cached. **Regenerate audio** skips the cache. Read aloud sends no language, and nor does a model that takes
+no language code, such as Multilingual v2. Most spoken text is the tutor's, but your own words are
 sent too when their audio is asked for: a sentence of yours played on the word page, and in a correction scene your
 line, which goes with the scene's lines, and your reply. **Read aloud** sends the text you selected. A
 dialogue is sent as one request with all its lines and voices
 (`POST /v1/text-to-dialogue/with-timestamps`).
 Cached audio plays without a key or network connection. Generation uses your ElevenLabs
-quota, and so does each **Regenerate audio**, which always makes a new request.
+quota, and so can **Regenerate audio**, which skips the cache.
 
 ## Question contract
 
