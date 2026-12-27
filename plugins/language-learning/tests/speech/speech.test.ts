@@ -842,3 +842,30 @@ test("a regenerate whose save fails doesn't cost the normal save", async () => {
   await normal;
   assert.equal(map.get(speechCacheKey({ provider: "elevenlabs", modelId: model.id, voiceId: "voice", language: "en", text: "hello" }))?.[2], 1);
 });
+
+test("the cache never reads, writes or deletes through a linked folder or file", async t => {
+  const root = await directory(t), elsewhere = await directory(t);
+  const bytes = new Uint8Array([1, 2, 3]);
+  await createSpeechCache({ directory: elsewhere }).put(key("tea"), bytes, "audio/mpeg");
+  // A leftover temporary file, which a start removes from a folder of its own.
+  await fs.writeFile(path.join(elsewhere, `${key("tea")}.mp3.abc.tmp`), "kept");
+  const before = (await fs.readdir(elsewhere)).sort();
+  for (const [name, link] of [["speech", path.join(root, "one", "speech")], ["cache", path.join(root, "two")]] as const) {
+    const cacheDirectory = name === "speech" ? link : path.join(link, "speech");
+    await fs.mkdir(path.dirname(link), { recursive: true });
+    await fs.symlink(elsewhere, link);
+    const cache = createSpeechCache({ directory: cacheDirectory });
+    await assert.rejects(() => cache.get(key("tea")), /not a folder/, name);
+    await assert.rejects(() => cache.put(key("milk"), bytes, "audio/mpeg"), /not a folder/, name);
+  }
+  assert.deepEqual((await fs.readdir(elsewhere)).sort(), before);
+
+  const own = path.join(root, "own");
+  await fs.mkdir(own);
+  for (const extension of ["mp3", "json"]) {
+    await fs.symlink(path.join(elsewhere, `${key("tea")}.${extension}`), path.join(own, `${key("tea")}.${extension}`));
+  }
+  assert.equal(await createSpeechCache({ directory: own }).get(key("tea")), null, "linked files are not read");
+  assert.deepEqual(await fs.readdir(own), []);
+  assert.deepEqual((await fs.readdir(elsewhere)).sort(), before, "only the links are removed");
+});

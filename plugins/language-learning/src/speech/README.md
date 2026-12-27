@@ -222,7 +222,8 @@ There are no automatic retries, because a failed request may already have been b
 the plugin cancels a generation that is still running.
 
 Cached clips that can't be read at startup (locked or no permission) stay on disk and don't
-count toward the 256 MiB until they can be read again. While one stays unreadable, playing
+count toward the 256 MiB until they can be read again. A `cache` or `cache/speech` folder that is a link is
+not used, and a linked file in the cache is removed, never followed. While one stays unreadable, playing
 it shows the cache warning and generates the audio again.
 
 ## Privacy and cost
