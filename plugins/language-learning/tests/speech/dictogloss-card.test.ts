@@ -34,7 +34,7 @@ test("the host's saved value is adopted as the draft", () => {
 });
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void> } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
@@ -51,7 +51,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     call: async (operation, input) => {
       calls.push({ operation, input });
       if (operation === options.failing) throw new Error("Lost.");
-      if (operation === "dictogloss-unlisten") return { listens: --used };
+      if (operation === "dictogloss-unlisten") { await options.refunding; return { listens: --used }; }
       if (operation === "dictogloss-listens") return { listens: used, ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
@@ -265,6 +265,27 @@ test("a second listen that breaks off with an audio error is given back, so the 
   assert.equal(c.used(), 1);
   assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true);
   assert.equal(c.button("Retry")!.disabled, false);
+  c.handle.dispose();
+});
+
+test("Retry pressed before the given-back listen reaches the backend waits for it, instead of being told both are used", async () => {
+  let arrive = () => {};
+  const c = card({ used: 1, refunding: new Promise<void>(resolve => { arrive = resolve; }) });
+  await flush();
+  c.button("Play again")!.click();
+  await flush();
+  c.media().onerror!.call(c.media() as never, new Event("error") as never);
+  await flush();
+  c.button("Retry")!.click();
+  await flush();
+  arrive();
+  await flush();
+  assert.equal(c.used(), 2, "the retried listen is spent");
+  assert.equal(c.plays(), 2, "and plays");
+  assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true, "no rebuild before it has ended");
+  c.end();
+  await flush();
+  assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, false);
   c.handle.dispose();
 });
 

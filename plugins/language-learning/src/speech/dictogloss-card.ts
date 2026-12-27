@@ -226,6 +226,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (media && typeof duration === "number" && Number.isFinite(duration) && duration > 0) setProgress((media.currentTime / duration) * 100);
   };
 
+  /** The listens being given back. The next one is asked for after they arrive, or a quick Retry is told both are used. */
+  let refunding: Promise<unknown> = Promise.resolve();
+
   const speech = createSpeechPlayer({
     load: options => {
       const ready = preload;
@@ -248,6 +251,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     permit: async () => {
       const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
       try {
+        await refunding;
         const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown; shown?: unknown };
         if (read.shown === true) {
           // Shown since this card was mounted: it shows the passage here too.
@@ -267,7 +271,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     // A listen that never played, or broke off with an audio error, is given back.
     unheard: () => {
       listens = Math.max(0, (listens ?? 1) - 1);
-      deps.call("dictogloss-unlisten", { problemId: props.problemId }).catch(() => {});
+      refunding = Promise.all([refunding, deps.call("dictogloss-unlisten", { problemId: props.problemId }).catch(() => {})]);
     },
     started: () => {
       setProgress(0);
