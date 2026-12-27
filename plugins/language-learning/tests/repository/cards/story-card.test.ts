@@ -79,6 +79,23 @@ it("\"Give me a start\" is remembered in the backend, so a card mounted again af
   reloaded.handle.dispose();
 });
 
+it("a \"Give me a start\" the backend does not keep puts nothing in the box and says so", async () => {
+  const document = newDocument();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const call = async (operation: string) => { if (operation === "story-start") throw new Error("Lost."); return { startShown: false }; };
+  const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+    input: { statement: "Continue the story.", payload: { ...story, modelSolution: "下午他去逛了公园。" } }, onChange: () => {} } as never, { call });
+  const start = [...container.querySelectorAll("button")].find(b => b.textContent === "Give me a start") as HTMLButtonElement;
+  start.dispatchEvent(new document.defaultView!.Event("click"));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(container.querySelector("textarea")!.value, "");
+  assert.equal((container.querySelector(".lh-story__helped") as HTMLElement).hidden, true);
+  assert.equal((container.querySelector(".lh-story__failed") as HTMLElement).hidden, false);
+  assert.equal(start.disabled, false);
+  handle.dispose();
+});
+
 it("shows the story so far with the learner's lines marked, the tutor's new line, the cue above the box and the task, and never the start before the press", () => {
   const { container, box, start, dontKnow, handle } = mount(story);
   const heading = container.querySelector(".lh-story__heading")!;

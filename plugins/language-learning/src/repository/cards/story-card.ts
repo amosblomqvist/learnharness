@@ -25,6 +25,7 @@ const STORY_CARD_TEXT = {
   boxLabel: "Your sentence",
   start: "Give me a start",
   startHint: "Puts the first words of a sentence in the box. This turn is then helped.",
+  startFailed: "The start could not be given. Press the button to try again.",
   started: "Start given: this turn is helped.",
   startBadge: "start given",
   /** The legend, and the name of each kind of line for screen readers. */
@@ -205,18 +206,29 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   const hint = element(document, "p", "lh-listening-editor__hint lh-story__hint", STORY_CARD_TEXT.startHint);
   hint.id = idOf("lh-story-start", props.problemId);
   start.setAttribute("aria-describedby", hint.id);
-  start.addEventListener("click", () => {
-    if (!active || draft.startShown || draft.dontKnow) return;
+  const failed = element(document, "p", "lh-listening-editor__hint lh-story__failed", STORY_CARD_TEXT.startFailed);
+  failed.setAttribute("role", "status");
+  failed.hidden = true;
+  let starting = false;
+  const give = () => {
+    if (disposed || draft.startShown || draft.dontKnow) return;
     draft = giveStart(draft, payload.start);
-    // The backend keeps the press, so a reload that loses this draft still saves the turn as helped.
-    void deps.call?.("story-start", { problemId: props.problemId })?.catch(() => {});
     apply();
     publish();
     textarea.focus();
+  };
+  start.addEventListener("click", () => {
+    if (!active || starting || draft.startShown || draft.dontKnow) return;
+    failed.hidden = true;
+    // The start shows once the backend has kept the press, so a reload that loses this draft still saves the turn as helped.
+    const kept = deps.call?.("story-start", { problemId: props.problemId });
+    if (!kept) { give(); return; }
+    starting = true;
+    kept.then(give, () => { failed.hidden = false; }).then(() => { starting = false; });
   });
   const actions = element(document, "div", "lh-typed-actions lh-story__actions");
   actions.append(dontKnow.button, start);
-  root.append(actions, hint);
+  root.append(actions, hint, failed);
 
   const publish = () => {
     if (disposed || props.signal.aborted) return;
