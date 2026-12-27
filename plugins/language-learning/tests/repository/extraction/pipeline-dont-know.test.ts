@@ -86,3 +86,21 @@ for (const shape of ["typed", "scene", "listening", "dialogue", "multiple-choice
 it("saves no pass from the thinking beside \"I don't know\" on a lesson question about two words", async t => {
   assert.deepEqual(await lesson(t, "typed", 2, "a score", "米饭?"), [[], []]);
 });
+
+for (const shape of ["typed", "quiz"] as const) for (const invented of ["claim", "score"] as const) {
+  it(`saves nothing for a word a ${shape} lesson question did not ask, from a ${invented} that quotes only the press`, async t => {
+    let ids: number[] = [];
+    const h = await harness([], (def, given) => {
+      if (def !== "extract-v1") return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
+      const row = invented === "claim" ? { message_id: "r1", claim: "dont_know", quote: DONT_KNOW_MARKER } : { ...scored("r1"), outcome: "wrong", fix: "碗" };
+      return { items: [{ id: ids[1], basis: "self_report", observations: [row] }] };
+    });
+    t.after(h.dispose);
+    ids = await words(h);
+    h.record.messages = abstained(shape, [{ id: ids[0] }], "碗?") as unknown as ChatRecord["messages"];
+    await h.deliver();
+    assert.equal(h.pipeline.status.lastError, null);
+    // The asked word keeps what the code writes for the press.
+    assert.deepEqual(ids.map(id => h.store.allObservations(id).filter(o => o.message_id === "r1").map(o => o.claim)), [["dont_know"], []]);
+  });
+}

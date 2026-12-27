@@ -47,6 +47,22 @@ it("a row on ganas inside tener ganas de from the same answer is dropped", async
   assert.deepEqual([savedRows(h, "es", "tener ganas de"), savedRows(h, "es", "ganas")], [["right"], []]);
 });
 
+it("a phrase scored from nothing but a picked option is not saved, so it drops no row on a word inside it that the learner typed", async t => {
+  const word = { kind: "word", form: "ganas", meaning: "desire", basis: "tested", observations: [{ message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "ganas", quote: "ganas" }] };
+  const expression = { kind: "expression", form: "tener ganas de", meaning: "to feel like", basis: "tested", observations: [{ message_id: "r1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "tengo ganas de", quote: "tengo ganas de" }] };
+  const h = await harness([], (def, given) => def === "extract-v1" ? { items: [expression, word] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }, { languages: ["es"] });
+  t.after(h.dispose);
+  h.record.messages = [
+    { id: "a1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "quiz", arguments: { question: "?", target: [{ form: "comer", meaning: "to eat" }], options: [{ label: "tengo ganas de comer" }] } }], stopReason: "toolUse", timestamp: 1 },
+    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "quiz", content: [], isError: false, timestamp: 1_763_200_000_000,
+      details: { kind: "quiz", answers: [{ label: "tengo ganas de comer" }], thinking: "ganas means wanting, I think", correct: true } },
+    teacher("t1", "Done."),
+  ] as unknown as ChatRecord["messages"];
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual([savedRows(h, "es", "tener ganas de"), savedRows(h, "es", "ganas")], [[], ["right"]]);
+});
+
 it("the rows a practice type's code writes are left alone by the phrase rule", async t => {
   withFakeType(t);
   const h = await harness([], (def, given) => {

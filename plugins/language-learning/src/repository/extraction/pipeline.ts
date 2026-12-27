@@ -347,6 +347,8 @@ function extractInput(store: Store, language: string, chatId: string, batch: Bat
   return { language, languageName: languageName(language), ...(region === undefined ? {} : { region }), evidence, candidateIds: candidates.map(c => c.id), ...(Object.keys(rebuilds).length ? { rebuilds } : {}) };
 }
 
+type ExtractedObservation = ExtractResult["items"][number]["observations"][number];
+
 /** A word an observation goes on: a saved item, or a new item of this batch by its ref. */
 type Target = { itemId: number } | { ref: string };
 const targetKey = (target: Target) => ("ref" in target ? `ref:${target.ref}` : `id:${target.itemId}`);
@@ -436,6 +438,13 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   }
   return {
     chatId, evidence, declaredOf, questions, rebuild, codeAnswers, unchecked, namedForms,
+    /** Whether the message's question names the words it asks, and this is none of them. */
+    namesOthers: (messageId: string, target: Target, proposedKey: string | null) => {
+      const code = codeAnswers.get(messageId), lesson = abstained.get(messageId);
+      const named = [tests.get(messageId), code && declaredOf([code.entry], messageId), abstained.has(messageId) ? declaredOf(lesson, messageId) : undefined]
+        .filter(declared => declared !== undefined && declared.ids.size + declared.keys.size > 0) as Declared[];
+      return named.length > 0 && !named.some(declared => isDeclared(declared, target, proposedKey));
+    },
     /** Whether a word is one of those the message's lesson question tested, answered "I don't know". */
     abstainedOn: (messageId: string, target: Target, proposedKey: string | null) =>
       abstained.has(messageId) && isDeclared(declaredOf(abstained.get(messageId), messageId), target, proposedKey),
@@ -473,9 +482,30 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
 }
 type MessageMarks = ReturnType<typeof messageMarks>;
 
+/** Whether an observation quotes nothing but the press of "I don't know". */
+const pressOnly = (marks: MessageMarks, o: ExtractedObservation) => !(marks.evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
+
+/** Whether what an observation quotes may stand for this word; one that may not is as if the extractor never gave it. */
+function quoteCounts(marks: MessageMarks, o: ExtractedObservation, target: Target, proposedKey: string | null): boolean {
+  const id = o.message_id, judged = marks.judged(id, target, proposedKey);
+  // "I don't know" is no answer. What quotes nothing but the press is a dont_know claim, never a score, and neither
+  // stands on a word the question did not ask.
+  if (pressOnly(marks, o)) {
+    if (!judged && (marks.namesOthers(id, target, proposedKey) || (!o.claim && (marks.tested(id) || marks.codeAnswers.has(id))))) return false;
+  } else if (!o.claim && o.outcome === "right" && !marks.codeAnswers.has(id) && marks.abstainedOn(id, target, proposedKey)) {
+    // An "I don't know" on several words: nothing beside the press passes one of them.
+    return false;
+  }
+  if (o.claim) return true;
+  if (marks.unchecked.has(id) && marks.testOf(id, target, proposedKey)) return false;
+  // A picked option is the tutor's text: a score that quotes only it counts for the words the question tests alone.
+  return !marks.pickedForAnother(id, o.quote, target, proposedKey);
+}
+
 /** What the extractor's own entries tell about each other: the forms it marks as spellings, the judged words it says a
  * rebuild says another way, and the phrases each message has a row on. */
-function entryFacts(store: Store, language: string, extracted: ExtractResult, { targets, newItems }: Match, { declaredOf }: MessageMarks) {
+function entryFacts(store: Store, language: string, extracted: ExtractResult, { targets, proposedKeys, newItems }: Match, marks: MessageMarks) {
+  const { declaredOf } = marks;
   // The forms the extractor marks as spellings in this batch, by the item they are on, so a
   // rebuild that writes the word another script's way is right before the spelling is saved.
   const marked = new Map<string, string[]>();
@@ -502,7 +532,10 @@ function entryFacts(store: Store, language: string, extracted: ExtractResult, { 
     const own = target ? identity(target, index) : null;
     if (!target || !own || !(own.kind === "expression" || /\s/u.test(own.key) || own.key.includes(GAP))) return;
     const at = targetKey(target);
-    for (const o of item.observations) phrases.set(o.message_id, [...(phrases.get(o.message_id) ?? []), { key: own.key, at }]);
+    // A phrase row that is not saved drops nothing: the words inside it keep what the learner showed of them.
+    for (const o of item.observations) {
+      if (quoteCounts(marks, o, target, proposedKeys[index] ?? null)) phrases.set(o.message_id, [...(phrases.get(o.message_id) ?? []), { key: own.key, at }]);
+    }
   });
   return {
     saidAnotherWay,
@@ -553,21 +586,13 @@ interface BatchRead { store: Store; language: string; batch: Batch; extracted: E
  * rebuild rule and the code's answer on a judged word. A row on a word inside a phrase of the same message is dropped,
  * unless the question targeted that word. */
 function addExtractorRows(rows: BatchRows, { language, extracted, match: { targets, proposedKeys }, marks, facts }: BatchRead): void {
-  const { chatId, evidence, declaredOf, rebuild, codeAnswers, unchecked, namedForms } = marks;
+  const { chatId, evidence, declaredOf, rebuild, codeAnswers, namedForms } = marks;
   extracted.items.forEach((item, index) => {
     const target = targets[index];
     if (!target) return;
     const proposedKey = proposedKeys[index] ?? null;
-    // "I don't know" is no answer. What quotes nothing but the press is a dont_know claim, never a score; a score on a
-    // word the question did not ask is dropped.
-    const pressOnly = (o: { message_id: string; quote: string }) => !(evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
     const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.judged(o.message_id, target, proposedKey))
-      && !(!o.claim && pressOnly(o) && (marks.tested(o.message_id) || codeAnswers.has(o.message_id)) && !marks.judged(o.message_id, target, proposedKey))
-      // An "I don't know" on several words: nothing beside the press passes one of them.
-      && !(!o.claim && o.outcome === "right" && !pressOnly(o) && !codeAnswers.has(o.message_id) && marks.abstainedOn(o.message_id, target, proposedKey))
-      && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey))
-      // A picked option is the tutor's text: a score that quotes only it counts for the words the question tests alone.
-      && !(!o.claim && marks.pickedForAnother(o.message_id, o.quote, target, proposedKey)));
+      && quoteCounts(marks, o, target, proposedKey));
     if (!kept.length) return;
     rows.use(target);
     for (const o of kept) {
@@ -606,7 +631,7 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
       }
       // The judged word's row takes the code's answer, whatever the extractor says: right or wrong
       // with the help the code saw, or the dont_know claim. The question's form and type stay as the test set them.
-      const decided = (marks.judged(o.message_id, target, proposedKey) ? codeAnswers.get(o.message_id) : undefined) ?? (pressOnly(o) ? { claim: "dont_know" as const } : undefined);
+      const decided = (marks.judged(o.message_id, target, proposedKey) ? codeAnswers.get(o.message_id) : undefined) ?? (pressOnly(marks, o) ? { claim: "dont_know" as const } : undefined);
       if (decided) {
         if ("claim" in decided) Object.assign(base, { claim: decided.claim, modality: null, task: null, help: null, outcome: null, question_type: null, used_form: null, fix: null, spelling: false });
         else if (test) Object.assign(base, { claim: null, outcome: decided.outcome, help: decided.help, modality: test.modality ?? "read", task: test.task, question_form: test.form,
