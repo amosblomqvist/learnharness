@@ -1,6 +1,6 @@
 # Language support
 
-Language Learning is not shipped with LearnHarness yet. Its source is in `plugins/language-learning/`, and this guide applies to a release that has it built in.
+Language Learning is a Core plugin, off until you enable it in **Settings → Core plugins**. Its source is in `plugins/language-learning/`.
 
 Language Learning supports twelve languages. Each one was tested in a lesson and a practice session with real model and speech providers, on a made-up learner. Any other language the app's runtime can name can be added too, and the language picker marks it "Not tested".
 

@@ -7,7 +7,7 @@ Language Learning is one plugin with two parts:
 
 Which languages are supported, and how each one is handled: `docs/language-support.md` in the repository.
 
-It is not built into a LearnHarness release yet. In a release that has it built in, enable it in **Settings → Core plugins**. Its id is `language-learning`. Its files live in `<learning data>/core-plugin-data/language-learning/`.
+It is a Core plugin, off until you enable it in **Settings → Core plugins**. Its id is `language-learning`. Its files live in `<learning data>/core-plugin-data/language-learning/`.
 
 The plugin has one settings page with two sections: **Text-to-speech** first, then **Language repository**.
 
