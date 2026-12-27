@@ -280,3 +280,18 @@ test("a pronunciation that arrives after its panel was closed, replaced or unmou
   await arrive();
   assert.equal(details(), before, "nothing is read for a page that is gone");
 });
+
+test("a no-model answer is not remembered: once a model is set up, the word can be fetched", async () => {
+  let pinned = true;
+  const page = await mounted(words(), { "get-pronunciations": () => { pinned = false; return { error: "no_model", message: "x", results: [], saved: 0, failed: 1 }; } }, () => ({ extractorPinned: pinned }));
+  let box = await page.open("刷卡");
+  page.button(box, PRONUNCIATION.get)!.click();
+  await flush();
+  box = page.container.querySelector('[data-section="pronunciation"]')!;
+  assert.ok(text(box).includes(PRONUNCIATION.noModel));
+  pinned = true;
+  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  box = await page.open("刷卡");
+  assert.ok(!text(box).includes(PRONUNCIATION.noModel));
+  assert.ok(page.button(box, PRONUNCIATION.get));
+});

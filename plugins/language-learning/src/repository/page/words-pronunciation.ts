@@ -56,6 +56,8 @@ export function createPronunciations(deps: { call: Call; changed(): void; signal
       states.set(id, { phase: "failed", message: failureText(null, error) });
     }
     redraw();
+    // Not remembered: a model may be pinned later, and each read of the word says whether one is.
+    if (states.get(id)?.phase === "no_model") states.delete(id);
     reload();
   }
 
