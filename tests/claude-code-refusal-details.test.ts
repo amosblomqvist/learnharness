@@ -205,7 +205,7 @@ test("stream formats refusal with both category and explanation from message_del
 		streamEvent({ type: "message_stop" }),
 	]);
 
-	assert.equal(getErrorMessage(events), "The model refused to complete the request (cyber): Cannot provide exploit payloads.");
+	assert.equal(getErrorMessage(events), "The model refused to complete the request (cyber): Cannot provide exploit payloads. Switching to another model may help.");
 	assert.equal(calls.length, 1);
 	await assertCleanedUp(calls[0]!);
 });
@@ -223,6 +223,27 @@ test("stream formats refusal with only category", async (t) => {
 
 	assert.equal(getErrorMessage(events), "The model refused to complete the request (cbrn)");
 	await assertCleanedUp(calls[0]!);
+});
+
+test("a refusal suggests another model only for categories where another model can help", async (t) => {
+	const hint = " Switching to another model may help.";
+	for (const [stopDetails, expected] of [
+		[{ category: "bio" }, `The model refused to complete the request (bio).${hint}`],
+		[{ category: "bio", explanation: "This looks like restricted biology" }, `The model refused to complete the request (bio): This looks like restricted biology.${hint}`],
+		[{ category: "frontier_llm" }, `The model refused to complete the request (frontier_llm).${hint}`],
+		[{ category: "cryptanalysis" }, `The model refused to complete the request (cryptanalysis).${hint}`],
+		// Needs a different prompt, not a different model.
+		[{ category: "reasoning_extraction" }, "The model refused to complete the request (reasoning_extraction)"],
+	] as const) {
+		const { events, calls } = await runScenario(t, [
+			streamEvent({ type: "message_start", message: { usage: {} } }),
+			streamEvent({ type: "message_delta", delta: { stop_reason: "refusal", stop_details: stopDetails }, usage: {} }),
+			streamEvent({ type: "message_stop" }),
+		]);
+
+		assert.equal(getErrorMessage(events), expected);
+		await assertCleanedUp(calls[0]!);
+	}
 });
 
 test("stream formats refusal with only explanation", async (t) => {
@@ -271,7 +292,7 @@ test("stream formats refusal from assistant line when line.error is absent", asy
 		HOLD,
 	]);
 
-	assert.equal(getErrorMessage(events), "The model refused to complete the request (cyber): Refused before streaming.");
+	assert.equal(getErrorMessage(events), "The model refused to complete the request (cyber): Refused before streaming. Switching to another model may help.");
 	await assertCleanedUp(calls[0]!);
 });
 
