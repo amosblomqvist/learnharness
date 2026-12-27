@@ -177,9 +177,9 @@ function tappedWords(messages: readonly LhMessage[], hingeTaps: PracticeMemory["
 
 /** The four practice problem types and the tool that concludes them, for the practice kinds. */
 export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks, { listens, storyStarts, hingeTaps }: PracticeMemory) {
-  /** A dictogloss submission with the listens the backend counted in place of the ones it claims. */
+  /** A dictogloss submission with the listens the backend counted as heard in place of the ones it claims. */
   const counted = (submission: DictoglossSubmission, problemId: string): DictoglossSubmission =>
-    (submission.status === "audio_unavailable" ? submission : { ...submission, listens: listens.used(problemId) });
+    (submission.status === "audio_unavailable" ? submission : { ...submission, listens: listens.heard(problemId) });
   const practice = createPracticeProblems(ctx, {
     practiceLanguage: chatId => { const kind = languageChat(chatId); return kind?.shape === "practice" ? kind.language : null; },
     // A practice question's target is checked like target, each entry once, and a word that isn't saved needs a meaning.
@@ -292,13 +292,17 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
       if (listens.textShown(problemId) || textWasShown(ctx.learning.getSession(chatId)?.messages ?? [], problemId)) {
         return { listens: listens.used(problemId), shown: true, refused: DICTOGLOSS_TEXT_SHOWN };
       }
-      if (listens.used(problemId) >= DICTOGLOSS_LISTENS) return { listens: listens.used(problemId), refused: DICTOGLOSS_NO_LISTEN_LEFT };
+      // While the other listen is still starting it may come back, so the card refused now asks again.
+      if (listens.used(problemId) >= DICTOGLOSS_LISTENS) {
+        return { listens: listens.used(problemId), refused: DICTOGLOSS_NO_LISTEN_LEFT, ...(listens.pending(problemId) ? { pending: true } : {}) };
+      }
       return { listens: listens.spend(problemId) };
     }),
-    ctx.handle("dictogloss-unlisten", input => ({ listens: listens.giveBack(problemIdOf(input)) })),
+    ctx.handle("dictogloss-started", input => { listens.start(problemIdOf(input)); return { started: true }; }),
+    ctx.handle("dictogloss-unlisten", input => ({ listens: listens.giveBack(problemIdOf(input), (input as { started?: unknown }).started === true) })),
     ctx.handle("dictogloss-listens", input => {
       const problemId = problemIdOf(input);
-      return { listens: listens.used(problemId), ...(listens.textShown(problemId) ? { shown: true } : {}) };
+      return { listens: listens.used(problemId), ...(listens.pending(problemId) ? { pending: true } : {}), ...(listens.textShown(problemId) ? { shown: true } : {}) };
     }),
     ctx.handle("story-start", input => { storyStarts.add(problemIdOf(input)); return { startShown: true }; }),
     ctx.handle("story-start-shown", input => ({ startShown: storyStarts.has(problemIdOf(input)) })),

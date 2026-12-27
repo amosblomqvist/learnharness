@@ -17,7 +17,7 @@ const LESSON_TOOLS = {
 test("one activation registers the speech and repository parts once each", async t => {
   const h = await harness(t, undefined, { languages: ["es"] });
   assert.deepEqual(h.names("handler"), [
-    "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "dictogloss-unlisten", "get-playback", "get-pronunciations", "get-settings", "get-status", "hinge-tap", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
+    "chat-language", "choose-voice", "dictogloss-listen", "dictogloss-listens", "dictogloss-show", "dictogloss-started", "dictogloss-unlisten", "get-playback", "get-pronunciations", "get-settings", "get-status", "hinge-tap", "item-detail", "list-models", "list-voices", "overview", "practice-progress", "practice-results", "process-now",
     "remove-dialogue-voice", "remove-key", "remove-language-voice", "reset-settings", "save-key", "save-playback", "save-repository-settings", "save-speech-settings", "set-language-voice", "story-lines", "story-start", "story-start-shown",
     "synthesize", "synthesize-dialogue", "word-meanings",
   ]);

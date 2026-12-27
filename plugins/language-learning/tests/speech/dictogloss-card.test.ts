@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { DICTOGLOSS_CARD_TEXT, dictoglossState, mountDictoglossEditor, mountDictoglossSubmitted, readDictoglossDraft, type DictoglossDeps } from "../../src/speech/dictogloss-card.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import type { LoadedAudio, PlayerMedia } from "../../src/speech/player.ts";
-import type { DictoglossPayload } from "../../src/repository/questions/dictogloss.ts";
+import { createListenCounter, dictoglossSubmissionProblems, type DictoglossPayload } from "../../src/repository/questions/dictogloss.ts";
 import { flush, newDocument } from "../repository/words-dom.ts";
 
 const PASSAGE = "上周我和朋友去了上海。我们参观了博物馆。我要了一碗羊肉面，不要香菜。";
@@ -33,12 +33,16 @@ test("the host's saved value is adopted as the draft", () => {
   assert.deepEqual(readDictoglossDraft({ status: "ready", value: { status: "audio_unavailable" } }, { rebuild: "x" }), { rebuild: "x" });
 });
 
+/** A counter with one listen played. */
+const oneListen = () => { const counter = createListenCounter(); counter.spend("p1"); counter.start("p1"); return counter; };
+
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; store?: DictoglossDeps["store"]; counter?: { used: number } } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter> } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
-  const counter = options.counter ?? { used: options.used ?? 0 };
+  const counter = options.counter ?? createListenCounter();
+  for (let i = 0; !options.counter && i < (options.used ?? 0); i++) { counter.spend("p1"); counter.start("p1"); }
   let shown = options.shown ?? false;
   let plays = 0;
   const calls: { operation: string; input: unknown }[] = [];
@@ -51,14 +55,16 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     call: async (operation, input) => {
       calls.push({ operation, input });
       if (operation === options.failing) throw new Error("Lost.");
-      if (operation === "dictogloss-unlisten") { await options.refunding; return { listens: --counter.used }; }
-      if (operation === "dictogloss-listens") return { listens: counter.used, ...(shown ? { shown: true } : {}) };
+      if (operation === "dictogloss-unlisten") { await options.refunding; return { listens: counter.giveBack("p1", (input as { started?: boolean }).started) }; }
+      if (operation === "dictogloss-started") { counter.start("p1"); return { started: true }; }
+      if (operation === "dictogloss-listens") return { listens: counter.used("p1"), ...(counter.pending("p1") ? { pending: true } : {}), ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
-        if (shown) return { listens: counter.used, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
+        if (shown) return { listens: counter.used("p1"), shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
         if (options.refuse === "answer") return { listens: 2, refused: "Both listens are used." };
-        if (options.refuse || counter.used >= 2) throw new Error("Both listens are used.");
-        const spent = ++counter.used; await options.replying; return { listens: spent };
+        if (options.refuse) throw new Error("Both listens are used.");
+        if (counter.used("p1") >= 2) return { listens: 2, refused: "Both listens are used.", ...(counter.pending("p1") ? { pending: true } : {}) };
+        const spent = counter.spend("p1"); await options.replying; return { listens: spent };
       }
       throw new Error(`unexpected ${operation}`);
     },
@@ -75,7 +81,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   const end = () => media!.onended!.call(media as never, new Event("ended"));
   /** The text shown from another window, after this card was mounted. */
   const showElsewhere = () => { shown = true; };
-  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used, text: () => container.textContent! };
+  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -102,7 +108,7 @@ test("the card plays the passage twice, each listen spent in the backend when it
   c.button("Play")!.click();
   await flush();
   assert.deepEqual(c.loads.map(args => args.slice(0, 2)), [[PASSAGE, "zh"]], "the first Play uses that load: still one load");
-  assert.deepEqual(c.calls.map(call => call.operation), ["dictogloss-listens", "dictogloss-listen"], "the listen is spent when it starts");
+  assert.deepEqual(c.calls.map(call => call.operation), ["dictogloss-listens", "dictogloss-listen", "dictogloss-started"], "the listen is spent before it starts, and reported once it has");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Playing listen 1 of 2.");
   c.button("Pause")!.click();
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Paused. Resume to finish this listen.");
@@ -291,7 +297,7 @@ test("Retry pressed before the given-back listen reaches the backend waits for i
 
 test("a card mounted again while a listen is being given back waits for it before it reads the count", async () => {
   let arrive = () => {};
-  const store = createPlaybackStore(), counter = { used: 1 };
+  const store = createPlaybackStore(), counter = oneListen();
   const first = card({ store, counter, refunding: new Promise<void>(resolve => { arrive = resolve; }) });
   await flush();
   first.button("Play again")!.click();
@@ -653,13 +659,13 @@ test("Show text and audio unavailable stay a badge and a note, with no passage a
 });
 
 test("a card mounted again while a listen is being spent waits for it: the listen nobody heard is given back before the count is read", async () => {
-  const store = createPlaybackStore(), counter = { used: 1 };
+  const store = createPlaybackStore(), counter = oneListen();
   let reply!: () => void;
   const first = card({ store, counter, replying: new Promise<void>(done => { reply = done; }) });
   await flush();
   first.button("Play again")!.click();
   await flush();
-  assert.equal(counter.used, 2, "the backend counted the second listen; its reply is still out");
+  assert.equal(counter.used("p1"), 2, "the backend counted the second listen; its reply is still out");
   first.handle.dispose();
   const again = card({ store, counter });
   await flush();
@@ -668,11 +674,80 @@ test("a card mounted again while a listen is being spent waits for it: the liste
   reply();
   for (let i = 0; i < 3; i++) await flush();
   assert.equal(first.plays(), 0);
-  assert.equal(counter.used, 1, "given back");
+  assert.equal(counter.used("p1"), 1, "given back");
   assert.equal(again.button("Play again")!.disabled, false, "and the reopened card offers the listen");
   assert.equal((again.$("textarea") as HTMLTextAreaElement).disabled, true, "with no rebuild before it");
   again.button("Play again")!.click();
   await flush();
   assert.equal(again.plays(), 1);
   again.handle.dispose();
+});
+
+const rebuild = (counter: ReturnType<typeof createListenCounter>) => dictoglossSubmissionProblems({ status: "answered", rebuild: "我们", listens: counter.heard("p1") });
+
+for (const before of ["mounted after the press", "mounted before it, then pressing Play"] as const) {
+  test(`a second window ${before} opens no rebuild while the other's listen is starting, and gets the listen back when it is given up`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const counter = oneListen();
+    let reply!: () => void;
+    const first = card({ counter, replying: new Promise<void>(done => { reply = done; }) });
+    const early = before === "mounted after the press" ? undefined : card({ counter });
+    await flush();
+    first.button("Play again")!.click();
+    await flush();
+    const second = early ?? card({ counter });
+    await flush();
+    if (early) { early.button("Play again")!.click(); await flush(); }
+    const box = second.$("textarea") as HTMLTextAreaElement;
+    assert.equal(box.disabled, true);
+    assert.equal(second.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.otherStarting);
+    assert.deepEqual(rebuild(counter), ["Write your rebuild after the second listen."], "the backend takes none either");
+    first.handle.dispose();
+    reply();
+    await flush();
+    assert.equal(counter.used("p1"), 1);
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.equal(box.disabled, true);
+    assert.equal(second.button("Play again")!.disabled, false);
+    second.button("Play again")!.click();
+    await flush();
+    assert.equal(second.plays(), 1);
+    assert.deepEqual(rebuild(counter), [], "a listen that started counts");
+    second.handle.dispose();
+  });
+}
+
+test("a second window opens its rebuild once the other's listen has started", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const counter = oneListen();
+  let reply!: () => void;
+  const first = card({ counter, replying: new Promise<void>(done => { reply = done; }) });
+  await flush();
+  first.button("Play again")!.click();
+  await flush();
+  const second = card({ counter });
+  await flush();
+  reply();
+  await flush();
+  assert.equal(first.plays(), 1);
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal((second.$("textarea") as HTMLTextAreaElement).disabled, false);
+  assert.deepEqual(rebuild(counter), []);
+  first.handle.dispose();
+  second.handle.dispose();
+});
+
+test("a listen whose card never says whether it started counts after half a minute, and one that breaks off after starting is given back", () => {
+  let now = 0;
+  const counter = createListenCounter(() => now);
+  counter.spend("p1");
+  assert.deepEqual([counter.used("p1"), counter.heard("p1"), counter.pending("p1")], [1, 0, true]);
+  now = 30_000;
+  assert.deepEqual([counter.used("p1"), counter.heard("p1"), counter.pending("p1")], [1, 1, false]);
+  counter.spend("p1");
+  counter.start("p1");
+  assert.equal(counter.giveBack("p1", true), 1, "the one that started is taken back");
+  assert.equal(counter.giveBack("p1"), 0);
 });
