@@ -157,9 +157,12 @@ export function createSettingsStore(directory: string) {
   let settingsUnreadable = false;
   let keysUnreadable = false;
   let keyRevision = 0;
+  // Set during `atOneRead`: the files stay as that step first read them.
+  let held = false;
   /** The files are read again at each use: one that stops being readable is never saved over, one that is fixed needs
    * no restart, and one that is moved away counts as absent, as at startup. */
   const reread = () => {
+    if (held) return;
     const nextSettings = readJson(settingsFile, readSettings, structuredClone(DEFAULT_SETTINGS));
     settingsUnreadable = nextSettings.unreadable;
     if (!settingsUnreadable) settings = nextSettings.value;
@@ -195,6 +198,14 @@ export function createSettingsStore(directory: string) {
       if (!unreadable.length) return undefined;
       const [files, them] = unreadable.length > 1 ? ["files", "them"] : ["file", "it"];
       return `The saved speech ${unreadable.map(([name]) => name).join(" and ")} ${files} could not be read: ${unreadable.map(([, file]) => file).join(", ")}. Nothing is saved over ${them}. Fix or move ${them} to save your settings again.`;
+    },
+    /** Runs `step` on one read of the files, so that what it checks, publishes and saves agree even if another program
+     * changes a file meanwhile; the next read sees the change. `step` must not wait for anything. */
+    atOneRead<T>(step: () => T): T {
+      if (held) return step();
+      reread();
+      held = true;
+      try { return step(); } finally { held = false; }
     },
     settings(): ListeningSettings { reread(); return structuredClone(settings); },
     /** Rises with every key saved or removed here, and every change to the keys found in the file. */

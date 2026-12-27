@@ -311,10 +311,13 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   /** Counts the times the lists were forgotten, so a list asked for before is dropped when it arrives. */
   let lists = 0;
   let loadingModels = false, loadingVoices = false;
+  /** The backends this page has seen restarted: a reply still on its way from one is old, whatever its revision. */
+  const retired = new Set<string>();
   /** Takes a status, unless it is from before the last key change seen here. A new provider or key forgets the lists. */
   const adopt = (next: ListeningStatus): boolean => {
+    if (signal.aborted || retired.has(next.keyEpoch) || (status?.keyEpoch === next.keyEpoch && next.keyRevision < status.keyRevision)) return false;
     const restarted = status !== undefined && status.keyEpoch !== next.keyEpoch;
-    if (signal.aborted || (status && !restarted && next.keyRevision < status.keyRevision)) return false;
+    if (restarted) retired.add(status!.keyEpoch);
     if (status && (restarted || status.provider !== next.provider || status.hasKey !== next.hasKey || status.keyRevision !== next.keyRevision)) {
       lists++;
       models = undefined; dialogueModels = undefined; modelsError = undefined; voices = undefined; voicesError = undefined;

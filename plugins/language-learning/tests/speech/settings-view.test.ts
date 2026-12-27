@@ -29,7 +29,7 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
     "list-models": () => ({ models: [], dialogueModels: [], status: status() }),
     "list-voices": async () => { const answer = { voices, status: status() }; await held; return answer; },
     "get-settings": () => ({ settings: { languages } }),
-    "set-language-voice": input => { const { language, voiceId } = input as { language: string; voiceId: string }; languageVoices = { ...languageVoices, [language]: [diego, lucia].find(voice => voice.voiceId === voiceId)! }; return status(); },
+    "set-language-voice": async input => { const { language, voiceId } = input as { language: string; voiceId: string }; languageVoices = { ...languageVoices, [language]: [diego, lucia].find(voice => voice.voiceId === voiceId)! }; const answer = status(); await held; return answer; },
     "remove-language-voice": input => { const { [(input as { language: string }).language]: _, ...rest } = languageVoices ?? {}; languageVoices = Object.keys(rest).length ? rest : undefined; return status(); },
   };
   const schemas = new Map<HTMLElement, PluginSettingsSchema>();
@@ -51,8 +51,8 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
   return { container, calls, section, rows, allRows, setLanguages: (next: string[]) => { languages = next; }, notify: (topic: string) => { for (const listener of listeners) listener({ topic, data: {} }); },
     replaceKey: (next: { hasKey: boolean; voices: typeof voices }) => { hasKey = next.hasKey; voices = next.voices; keyRevision++; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
     /** The backend started again: its count begins anew. */
-    restart: (next: { voices: typeof voices }) => { voices = next.voices; keyEpoch = "second"; keyRevision = 0; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
-    /** The next voice lists wait until the returned function is called. */
+    restart: (next: { hasKey?: boolean; voices: typeof voices }) => { hasKey = next.hasKey ?? hasKey; voices = next.voices; keyEpoch = "second"; keyRevision = 0; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
+    /** The next voice lists and voice choices wait until the returned function is called. */
     holdVoices: () => { let release!: () => void; held = new Promise<void>(resolve => { release = resolve; }); return () => { held = undefined; release(); }; } };
 }
 
@@ -124,4 +124,20 @@ test("a key replaced elsewhere reloads the lists, and a reply from before it is 
   p.replaceKey({ hasKey: true, voices: [lucia] });
   await flush();
   assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), ["", "voice-lucia"]);
+});
+
+test("a reply from before the backend restarted is dropped, however high its revision", async () => {
+  const p = page({ languages: ["de"] });
+  await flush();
+  const release = p.holdVoices();
+  const choosing = p.rows()[0]!.onChange("voice-diego");
+  await flush();
+  p.restart({ hasKey: false, voices: [] });
+  await flush();
+  const asked = p.calls.length;
+  release();
+  await choosing;
+  await flush();
+  assert.equal(p.container.querySelector(".lh-listening-key__state")!.textContent, "Not set");
+  assert.equal(p.calls.length, asked, "no list is asked for with no key");
 });

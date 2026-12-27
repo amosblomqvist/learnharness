@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -35,11 +36,12 @@ async function harness(t: { after(fn: () => Promise<unknown>): unknown }, dataDi
   const models = [other, flash];
   const voices: VoiceRef[] = [diego, lucia];
   const lookups: string[] = [];
-  const voiceBehavior: { list?: () => VoiceRef[]; get?: (voiceId: string) => VoiceRef; hold?: (apiKey: string) => Promise<unknown> } = {};
+  const voiceBehavior: { list?: () => VoiceRef[]; get?: (voiceId: string) => VoiceRef; modelChecked?: () => void; hold?: (apiKey: string) => Promise<unknown> } = {};
   /** Holds a request made with this key for as long as the test wants; every key here starts with KEY. */
   const held = async (apiKey: string) => { assert.ok(apiKey.startsWith(KEY)); await voiceBehavior.hold?.(apiKey); };
   const provider: TtsProvider = {
     ...base,
+    isDialogueModel: model => { voiceBehavior.modelChecked?.(); return base.isDialogueModel(model); },
     listModels: async apiKey => { await held(apiKey); return [...models]; },
     listVoices: async apiKey => { await held(apiKey); return voiceBehavior.list ? voiceBehavior.list() : [...voices]; },
     getVoice: async (apiKey, voiceId) => {
@@ -294,6 +296,21 @@ test("a key changed in the credentials file counts like one saved here, and a fi
   assert.ok(moved.keyRevision > second);
   await assert.rejects(h.call("synthesize", { text: "hola" }), /Add your ElevenLabs API key/);
   assert.equal(h.syntheses.length, 0);
+  h.cleanup();
+});
+
+test("a credentials file swapped while a list is being published never labels the old key's answer as the new one's", async t => {
+  const h = await harness(t);
+  await h.call("save-key", { apiKey: KEY });
+  const credentialsFile = path.join(h.directory, "credentials.json");
+  const before = (await h.call("get-status")).keyRevision;
+  // Another program swaps the key after the answer was checked, before anything is made of it.
+  h.voiceBehavior.modelChecked = () => writeFileSync(credentialsFile, JSON.stringify({ version: 1, keys: { elevenlabs: `${KEY}-new` } }));
+  const listed = await h.call<{ status: ListeningStatus }>("list-models");
+  h.voiceBehavior.modelChecked = undefined;
+  assert.equal(listed.status.keyRevision, before, "the old key's list carries the old key's revision");
+  assert.ok((await h.call("get-status")).keyRevision > before, "the next read sees the swap");
+  await assert.rejects(h.call("save-speech-settings", { modelId: other.id }), /Reload the model list/);
   h.cleanup();
 });
 

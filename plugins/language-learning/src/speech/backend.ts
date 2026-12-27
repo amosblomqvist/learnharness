@@ -242,17 +242,15 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
         if (take.keyGone) return take.keyGone();
         throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
       }
-      let value: T;
-      try { value = await request(apiKey); }
-      catch (error) {
-        if (revision() === asked) {
-          if (take.failure) return take.failure(error);
-          throw error;
-        }
-        assertActive();
-        continue;
+      let settle: () => R;
+      try {
+        const value = await request(apiKey);
+        settle = () => take.answer(value);
+      } catch (error) {
+        settle = () => { if (take.failure) return take.failure(error); throw error; };
       }
-      if (revision() === asked) return take.answer(value);
+      const taken = store.atOneRead(() => (revision() === asked ? { value: settle() } : undefined));
+      if (taken) return taken.value;
       assertActive();
     }
   };
@@ -263,9 +261,12 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
   const withVoice = async <R>(voiceId: string, use: (voice: VoiceRef) => R): Promise<R> => {
     const settings = store.settings();
     const provider = providerFor(settings);
-    revision();
-    const known = listedVoices.get(provider.id)?.find(voice => voice.voiceId === voiceId);
-    if (known) return use(known);
+    const listedUse = store.atOneRead(() => {
+      revision();
+      const known = listedVoices.get(provider.id)?.find(voice => voice.voiceId === voiceId);
+      return known ? { value: use(known) } : undefined;
+    });
+    if (listedUse) return listedUse.value;
     const bare = () => use({ voiceId });
     if (!store.key(provider.id)) return bare();
     return withKey(provider, apiKey => provider.getVoice(apiKey, voiceId, lifetime), {
@@ -451,7 +452,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   const keyEpoch = randomUUID();
   const ready = readiness(providers, store);
   const { providerFor, isReady, isDialogueReady } = ready;
-  const status = (): ListeningStatus => {
+  const status = (): ListeningStatus => store.atOneRead(() => {
     const settings = store.settings();
     return {
       providers: [...providers.values()].map(({ id, label }) => ({ id, label })),
@@ -477,7 +478,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       keyEpoch,
       ...(store.notice ? { notice: store.notice } : {}),
     };
-  };
+  });
 
   const scope = options.sessionKinds;
   /** The filter for one registration: undefined applies everywhere; null means register nothing. */
@@ -607,8 +608,10 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     }),
     ctx.handle("save-speech-settings", input => {
       assertActive();
-      store.saveSettings(patchedSettings(store.settings(), input, { providers, providerFor, listedModels: catalog.listedModels }));
-      return changed();
+      return store.atOneRead(() => {
+        store.saveSettings(patchedSettings(store.settings(), input, { providers, providerFor, listedModels: catalog.listedModels }));
+        return changed();
+      });
     }),
     ctx.handle("list-models", () => { assertActive(); return catalog.listModels(); }),
     ctx.handle("synthesize-dialogue", async input => {
