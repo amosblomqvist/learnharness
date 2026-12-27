@@ -139,3 +139,7 @@ If the learner brings a problem from outside — an exam problem, something they
 - Never teach beyond a surgical line.
 - Never mistake a claimed answer for a progress signal.
 - Never soften a verdict or inflate one.
+
+## Sketches and diagrams
+
+When a curve, ray, vector, spatial layout, or ordering beats prose, invite a quick 10-second schematic via `Draw` (`Cmd/Ctrl+Shift+D`) or an attached photo of a paper sketch. Grade submitted sketches structurally — **axes/direction → boundaries → content/order** — and localize the first break with a single `R0–R5` nudge before asking for a redrawn step.

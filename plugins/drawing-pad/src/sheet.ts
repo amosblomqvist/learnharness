@@ -1,12 +1,14 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
-import { PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
+import { ARROW, PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
 import { referenceFor, mountReference, questionOccurrence } from "./reference.ts";
 import { catchZoom, questionWrap, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
-import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
+import { isInkStroke, paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
 import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
+
+const MIN_ARROW_LENGTH = 4;
 
 export interface MountedSheet {
   flush(): void;
@@ -72,6 +74,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   let painted: { draftId: number; color: string; originX: number; originY: number; zoom: number;
     pixelsWide: number; pixelsHigh: number; visible: readonly Stroke[] } | undefined;
   let livePainted: Stroke | undefined;
+  let liveStraight = false;
+  let paintedPreview = false;
   let inkFrame: number | undefined;
   const targets = new Map<PluginWidgetHandle<PluginButtonProps>, HTMLElement>();
   const toolButton = (label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title = label) => {
@@ -81,6 +85,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     targets.set(handle, target); buttons.push(handle); return handle;
   };
   const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
+  const arrow = toolButton("Arrow", () => sheets.setTool(state, "arrow"), ARROW);
   const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
   const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
@@ -140,8 +145,9 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const renderChrome = () => {
     if (disposed) return;
     const draft = state.draft;
-    toolbar.setAttribute("aria-label", `Drawing tools. ${{ pen: "Pen", eraser: "Eraser", hand: "Hand" }[state.tool]} selected.`);
+    toolbar.setAttribute("aria-label", `Drawing tools. ${{ pen: "Pen", arrow: "Arrow", eraser: "Eraser", hand: "Hand" }[state.tool]} selected.`);
     setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: !draft });
+    setButton(arrow, { variant: state.tool === "arrow" ? "secondary" : "outline", disabled: !draft });
     setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: !draft });
     setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: !draft });
     renderZoom();
@@ -195,8 +201,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     const context = inkContext();
     // A lost context has no usable bitmap or world transform. Keep collecting
     // input, but never remember failed paint commands as a current display.
-    if (context.isContextLost()) { painted = undefined; livePainted = undefined; return; }
-    if (painted && painted.draftId === draft.id && painted.color === draft.color && painted.originX === view.origin.x &&
+    if (context.isContextLost()) { painted = undefined; livePainted = undefined; paintedPreview = false; return; }
+    if (!liveStraight && !paintedPreview && painted && painted.draftId === draft.id && painted.color === draft.color && painted.originX === view.origin.x &&
       painted.originY === view.origin.y && painted.zoom === view.zoom && painted.pixelsWide === canvas.width && painted.pixelsHigh === canvas.height) {
       if (target === painted.visible) return;
       const shown = painted.visible;
@@ -217,8 +223,14 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     paintStrokes(context, view!.width, view!.height, target.filter(inView), draft.color, view!.origin, view!.zoom);
     painted = { draftId: draft.id, color: draft.color, originX: view.origin.x, originY: view.origin.y, zoom: view.zoom,
       pixelsWide: canvas.width, pixelsHigh: canvas.height, visible: target };
-    if (live?.tool === "pen") { paintStroke(context, live, draft.color); livePainted = live; }
-    else livePainted = undefined;
+    if (live && isInkStroke(live) && (!liveStraight || live.points.length >= 2)) {
+      paintStroke(context, live, draft.color);
+      paintedPreview = liveStraight;
+      livePainted = liveStraight ? undefined : live;
+    } else {
+      paintedPreview = false;
+      livePainted = undefined;
+    }
   };
   const cancelInk = () => { if (inkFrame !== undefined) { cancelAnimationFrame(inkFrame); inkFrame = undefined; } };
   const scheduleInk = () => {
@@ -240,11 +252,16 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     return { x: (event.clientX - at.left - at.originX) / at.zoom, y: (event.clientY - at.top - at.originY) / at.zoom,
       pressure: event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0.5 };
   };
-  const flush = () => {
+  const flush = (discard = false) => {
+    const wasStraight = liveStraight;
+    liveStraight = false;
     const stroke = active, id = activeDraftId;
     active = undefined; activeDraftId = undefined; panDrag = undefined;
+    if (wasStraight || paintedPreview) { painted = undefined; paintedPreview = false; }
     const draft = state.draft;
-    if (stroke && draft && draft.id === id) commitHistory([...draft.strokes, stroke]);
+    const shortArrow = stroke?.tool === "arrow" &&
+      (stroke.points.length < 2 || !(Math.hypot(stroke.points.at(-1)!.x - stroke.points[0]!.x, stroke.points.at(-1)!.y - stroke.points[0]!.y) >= MIN_ARROW_LENGTH));
+    if (!discard && !shortArrow && stroke && draft && draft.id === id) commitHistory([...draft.strokes, stroke]);
     // A discarded live stroke is still on the canvas: the next sync repaints.
     else if (stroke && stroke === livePainted) painted = undefined;
     livePainted = undefined;
@@ -253,8 +270,10 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (!state.draft || state.tool === "hand") return;
     applyScheduledInk(); syncInk();
     activeDraftId = state.draft.id;
-    active = { tool: (event.buttons & 32) !== 0 ? "eraser" : state.tool, points: [point(event)] };
-    if (active.tool === "pen" && painted && view) {
+    const tool = (event.buttons & 32) !== 0 ? "eraser" : state.tool;
+    liveStraight = tool === "arrow" || (tool === "pen" && event.shiftKey);
+    active = { tool, points: [point(event)] };
+    if (active.tool === "pen" && !liveStraight && painted && view) {
       // The dot a full repaint would draw for point 0.
       paintSegment(inkContext(), active.points[0]!, active.points[0]!, state.draft.color); livePainted = active;
     }
@@ -295,11 +314,15 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       if (active && active.tool !== nextTool) flush();
       if (!active) { start(sample); continue; }
       const next = point(sample);
-      if (active.tool === "pen" && active === livePainted) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
-      active.points.push(next);
+      if (liveStraight) {
+        active.points = [active.points[0]!, next];
+      } else {
+        if (active.tool === "pen" && active === livePainted) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
+        active.points.push(next);
+      }
     }
     const draft = state.draft;
-    if (draft && active?.tool === "eraser") scheduleInk();
+    if (draft && (active?.tool === "eraser" || (active && liveStraight))) scheduleInk();
   };
   const finish = (event: PointerEvent) => {
     if (pointerId !== event.pointerId) return;
@@ -307,11 +330,15 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
       { x: panDrag.pan.x + event.clientX - panDrag.x, y: panDrag.pan.y + event.clientY - panDrag.y });
     if (active && event.type === "pointerup" && event.pointerType !== "pen") {
       const next = point(event);
-      // This final segment is otherwise drawn only by a full repaint.
-      if (active.tool === "pen" && active === livePainted && state.draft) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
-      active.points.push(next);
+      if (liveStraight) {
+        active.points = [active.points[0]!, next];
+      } else {
+        // This final segment is otherwise drawn only by a full repaint.
+        if (active.tool === "pen" && active === livePainted && state.draft) paintSegment(inkContext(), active.points.at(-1)!, next, state.draft.color);
+        active.points.push(next);
+      }
     }
-    flush(); pointerId = undefined;
+    flush(event.type === "pointercancel" && liveStraight); pointerId = undefined;
     toolbar.removeAttribute("data-undo-gesture-lock");
     toolbar.removeAttribute("data-clear-gesture-lock");
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
@@ -320,7 +347,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   // Context restoration resets both pixels and drawing state without changing
   // our draft/viewport keys. Reconstruct committed ink and any active gesture.
   // Do not preventDefault on loss: the browser owns automatic restoration.
-  canvas.addEventListener("contextlost", () => { painted = undefined; livePainted = undefined; }, { signal });
+  canvas.addEventListener("contextlost", () => { painted = undefined; livePainted = undefined; paintedPreview = false; }, { signal });
   canvas.addEventListener("contextrestored", render, { signal });
   canvas.addEventListener("pointerdown", down, { signal });
   canvas.addEventListener("pointermove", move, { signal });
@@ -413,6 +440,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   signal.addEventListener("abort", dispose, { once: true });
   render(); prepare();
-  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
+  return { flush: () => flush(), dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
     zoomOut, zoomIn, resetZoom };
 }
