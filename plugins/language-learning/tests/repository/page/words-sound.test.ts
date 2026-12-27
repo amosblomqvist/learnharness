@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mountWordsView } from "../../../src/repository/page/words-view.ts";
-import type { WordSound } from "../../../src/repository/page/word-sound.ts";
+import { createSpeechReadiness, type WordSound } from "../../../src/repository/page/word-sound.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
@@ -267,4 +267,26 @@ test("a tile's audio stops when its tile leaves the grid: no match, or a reload 
   await flush();
   assert.ok(page.fake.pauses() > playing, "a failed reload removes the tiles and stops them");
   assert.equal(page.container.querySelector(".lr-words-many"), null, "and offers nothing for words no longer shown");
+});
+
+test("a readiness answer from before a settings change is dropped, and none repaints a page that is gone", async () => {
+  const answers: ((speaks: boolean) => void)[] = [];
+  const sound = { speaks: () => new Promise<boolean>(resolve => { answers.push(resolve); }) } as unknown as WordSound;
+  let repaints = 0;
+  const mount = new AbortController();
+  const readiness = createSpeechReadiness(sound, () => { repaints++; }, mount.signal);
+  readiness.ready("de");
+  readiness.reset();
+  readiness.ready("de");
+  answers[1]!(false);
+  await flush();
+  answers[0]!(true);
+  await flush();
+  assert.equal(readiness.ready("de"), false, "the newer answer stands");
+  readiness.ready("fr");
+  const before = repaints;
+  mount.abort();
+  answers[2]!(true);
+  await flush();
+  assert.equal(repaints, before);
 });

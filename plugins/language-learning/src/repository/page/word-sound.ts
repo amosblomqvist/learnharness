@@ -17,9 +17,10 @@ export interface WordSound {
 }
 
 /** Whether speech can speak each language, asked once per language until speech settings change. */
-export function createSpeechReadiness(sound: WordSound | undefined, changed: () => void) {
+export function createSpeechReadiness(sound: WordSound | undefined, changed: () => void, signal: AbortSignal) {
   const known = new Map<string, boolean>();
-  const asked = new Set<string>();
+  /** A new set after each settings change: an answer to an earlier question is dropped. */
+  let asked = new Set<string>();
   return {
     /** true or false once known; undefined while asking (and it asks). Without the speech part: false. */
     ready(language: string): boolean | undefined {
@@ -27,12 +28,17 @@ export function createSpeechReadiness(sound: WordSound | undefined, changed: () 
       if (known.has(language)) return known.get(language);
       if (!asked.has(language)) {
         asked.add(language);
-        void sound.speaks(language).catch(() => false).then(value => { known.set(language, value); changed(); });
+        const mine = asked;
+        void sound.speaks(language).catch(() => false).then(value => {
+          if (signal.aborted || mine !== asked) return;
+          known.set(language, value);
+          changed();
+        });
       }
       return undefined;
     },
     /** Text-to-speech settings changed: ask again. */
-    reset(): void { known.clear(); asked.clear(); changed(); },
+    reset(): void { known.clear(); asked = new Set(); changed(); },
   };
 }
 

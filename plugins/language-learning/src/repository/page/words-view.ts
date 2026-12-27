@@ -424,7 +424,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   container.append(root);
   const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
   // One readiness check per language; Play only where speech speaks the language.
-  const readiness = createSpeechReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); });
+  const readiness = createSpeechReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); }, signal);
   let tileAudio = new AbortController(), panelAudio = new AbortController();
   const pronunciations = createPronunciations({ call: deps.call, changed: () => void grid.load(), signal,
     canPlay: language => !!deps.sound && readiness.ready(language) === true });
