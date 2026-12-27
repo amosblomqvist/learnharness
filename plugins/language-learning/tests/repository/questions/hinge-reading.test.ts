@@ -7,7 +7,7 @@ import {
 import { practiceTargetProblems } from "../../../src/repository/questions/practice-target.ts";
 import { broughtTokens } from "../../../src/repository/questions/hinge-reading.ts";
 import type { Store } from "../../../src/repository/store/store.ts";
-import { tempStore, datedFrom, twoTypesFrom } from "../helpers.ts";
+import { addWord, tempStore, datedFrom, twoTypesFrom } from "../helpers.ts";
 import { formKey } from "../../../src/repository/words/normalize.ts";
 import { HINGE_QUESTIONS, HINGE_TEXT, hingePayload, sentence } from "./hinge-fixtures.ts";
 
@@ -192,6 +192,22 @@ it("processing counts the question's word as the card sends it for a tap on any 
     text: [tokens("我 一 到 家 就 睡 了 。")], questions: [ask(1), ask(1), ask(1)] } as HingePayload;
   assert.deepEqual(hingeSpans(zh, store, "zh")[0], { sentence: 1, tokens: [1, 4] });
   assert.equal(looked(zh, 1, ["一就"], { store, language: "zh" }), true, "the parts of a paired phrase, as the card joins them");
+});
+
+it("places and marks a question's word as the question recorded it, not as a word with the same letters saved since with its own spelling", async t => {
+  const temp = await tempStore(); t.after(temp.dispose);
+  const { store } = temp;
+  await addWord(store, "es", "banco", "bench");
+  const bank = await addWord(store, "es", "banco", "bank");
+  await store.saveQuestions("es", [], "chat1", () => [{ itemId: bank, messageId: "r1", question: "c1" }]);
+  const shoal = await addWord(store, "es", "banco", "shoal of fish");
+  await store.saveBatch("old", "b1", [], [{ ...answer, item_id: shoal, message_id: "w1", modality: "wrote", task: "free_recall", outcome: "right", used_form: "banca", quote: "banca", occurred_at: "2026-11-02T10:00:00.000Z" }]);
+  assert.deepEqual(store.aliases(shoal), ["banca"]);
+  const payload = { target: [{ form: "banco", meaning: "bank", new: true }], language: "es", text: ["La banca está junto al banco .".split(" ").map(w => ({ w }))],
+    questions: [{ sentence: 1, question: "?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "A" }] } as unknown as HingePayload;
+  const posed = { chatId: "chat1", question: { messageId: "r1", question: "c1" } };
+  assert.deepEqual(hingeSpans(payload, store, "es", undefined, posed), [{ sentence: 1, tokens: [5] }]);
+  assert.equal(processHinge(payload, { status: "answered", question: 1, choice: "A", tapped: ["banco"] }, { store, language: "es", posed }).lookedUp, true);
 });
 
 it("要's read_pick, reliable on drills alone when the two-types rule turned on, keeps it; with the rule on since before, a hinge answer is its second type", async t => {

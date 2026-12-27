@@ -1,7 +1,7 @@
 /** Hinge reading, its own practice problem type. One card with a short text that stays on screen
  * and three to five questions below it, each about a different word whose answer turns on that word. The learner
  * answers one question per submission. */
-import type { Store } from "../store/store.ts";
+import type { AskedQuestion, Store } from "../store/store.ts";
 import { APPEARS_AS_ASK, PRACTICE_TARGET_DESCRIPTION, PRACTICE_TARGET_WITH_FORM_SCHEMA } from "./practice-target.ts";
 import { GAP, formKey, markFold, spacedScript } from "../words/normalize.ts";
 import { WRITTEN, abilityStates } from "../ladder/abilities.ts";
@@ -150,8 +150,11 @@ interface WordMatcher { matches(written: string): boolean; gapKeys: string[]; sp
 /** A named form's parts, each as its key compared by markFold. */
 const namedParts = (form: string, language: string) => formKey(form, language).split(GAP).map(part => markFold(part.trim())).filter(Boolean);
 
-export function wordMatcher(store: Store, language: string, entry: { id?: number; form?: string; appears_as?: string }): WordMatcher {
-  const itemId = itemOf(store, language, entry);
+/** A question already asked in a chat: its form stands for the words it recorded (itemOf). */
+type Posed = { chatId: string; question: AskedQuestion };
+
+export function wordMatcher(store: Store, language: string, entry: { id?: number; form?: string; appears_as?: string }, posed?: Posed): WordMatcher {
+  const itemId = itemOf(store, language, entry, posed?.chatId, posed?.question);
   const keys = wordKeys(store, language, entry, itemId);
   const plain = new Set(keys.filter(key => !key.includes(GAP)).map(markFold));
   const form = namedForm(entry);
@@ -230,7 +233,7 @@ export function namedSpan(sentence: readonly HingeToken[], entry: HingeTargetEnt
  * MAX_RUN word tokens (羊肉 + 面 for 羊肉面), or a paired phrase's fixed parts in order. No tokens when the word is not
  * in its sentence. When the saved item a question names is gone, its word is the one `savedWord` gives for the question
  * (the word its saved answer's processing names), found as a run of tokens written as it. */
-export function hingeSpans(payload: HingePayload, store: Store, language: string, savedWord: (question: number) => string | undefined = () => undefined): { sentence: number; tokens: number[] }[] {
+export function hingeSpans(payload: HingePayload, store: Store, language: string, savedWord: (question: number) => string | undefined = () => undefined, posed?: Posed): { sentence: number; tokens: number[] }[] {
   return payload.questions.map((question, index) => {
     const sentence = payload.text[question.sentence - 1];
     const entry = payload.target[index];
@@ -243,7 +246,7 @@ export function hingeSpans(payload: HingePayload, store: Store, language: string
       const key = markFold(formKey(word, language));
       return { sentence: question.sentence, tokens: (key && firstRun(sentence, 0, written => markFold(formKey(written, language)) === key, language)) || [] };
     }
-    const matcher = wordMatcher(store, language, entry);
+    const matcher = wordMatcher(store, language, entry, posed);
     const single = firstRun(sentence, 0, written => matcher.matches(written), language);
     if (single) return { sentence: question.sentence, tokens: single };
     for (const key of matcher.gapKeys) {
@@ -418,11 +421,11 @@ export function hingeSubmissionProblems(payload: HingePayload, submission: Hinge
  * committed answer (or "I don't know"), and whether the learner looked that word up: by the declared-word rule, or
  * as the text writes it where `hingeSpans` places it, which the card sends for a tap on any part of it. The same letters
  * standing outside that place are another word. */
-export function processHinge(payload: HingePayload, submission: HingeSubmission, context: { store: Store; language: string }) {
+export function processHinge(payload: HingePayload, submission: HingeSubmission, context: { store: Store; language: string; posed?: Posed }) {
   const n = submission.question;
   const entry = payload.target[n - 1] ?? {};
-  const matcher = wordMatcher(context.store, context.language, entry);
-  const span = Array.isArray(payload.questions) && Array.isArray(payload.text) && payload.target?.[n - 1] ? hingeSpans(payload, context.store, context.language)[n - 1] : undefined;
+  const matcher = wordMatcher(context.store, context.language, entry, context.posed);
+  const span = Array.isArray(payload.questions) && Array.isArray(payload.text) && payload.target?.[n - 1] ? hingeSpans(payload, context.store, context.language, undefined, context.posed)[n - 1] : undefined;
   const written = span?.tokens.length ? formKey(joinWords(span.tokens.map(t => payload.text[span.sentence - 1]?.[t]?.w ?? ""), context.language), context.language) : "";
   // A word the declared-word rule ties to the question's word counts only when no token outside the word's
   // span is written so, as the card counts a tap only inside the span.

@@ -202,7 +202,10 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       const answered = firstAnswers(ctx.learning.getSession(chatId)?.messages ?? []).get(problemId);
       return answered?.has(String(submission.question)) ? [HINGE_ANSWERED] : [];
     },
-    process: (payload, submission, { language }) => processHinge(payload, submission, { store, language: language ?? payload.language }),
+    process: (payload, submission, { chatId, problemId, language }) => {
+      const question = posedProblems(ctx.learning.getSession(chatId)?.messages ?? []).get(problemId)?.question;
+      return processHinge(payload, submission, { store, language: language ?? payload.language, ...(question ? { posed: { chatId, question } } : {}) });
+    },
   });
   // Dictogloss, one passage heard twice and written down from memory, its passage checked by the speech part.
   practice.registerPracticeProblem<DictoglossPayload, DictoglossSubmission>(dictoglossDefinition, {
@@ -310,7 +313,7 @@ function practiceProgress({ ctx, store }: QuestionsContext, input: unknown, hing
     const result = details?.processing?.result;
     return result?.question === question && typeof result.word === "string" && result.word.trim() ? result.word : undefined;
   };
-  const spans = hinge ? hingeSpans(hinge, store, languageKind(ctx.manifest.id, session?.kind)?.language ?? hinge.language, savedWord) : [];
+  const spans = hinge ? hingeSpans(hinge, store, languageKind(ctx.manifest.id, session?.kind)?.language ?? hinge.language, savedWord, { chatId, question: posed!.question }) : [];
   const sent = hinge ? messages.flatMap(m => {
     if (m.role !== "custom" || m.customType !== "plugin-problem-submission") return [];
     const envelope = m.details as { problemId?: unknown; submission?: { tapped?: unknown } } | null;
