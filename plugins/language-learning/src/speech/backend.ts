@@ -104,7 +104,7 @@ const speaks = (model: ModelInfo, language: string) => model.languages.includes(
  * limit of their model (`dialogueModel`), the one a drill dialogue is checked against. */
 export function drillAudioInstructions(model: ModelInfo, dialogueVoices?: VoiceRef[], dialogueModel: ModelInfo = model): string {
   const limit = Math.min(DRILL_AUDIO_MAX, model.maxTextLength);
-  const lines = [`Hear drills (hear_pick and hear_type in the \`${DRILL_TOOL}\` tool) use the voice model ${model.label}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep the spoken text of one drill to at most ${limit.toLocaleString("en-US")} characters.`];
+  const lines = [`Hear drills (hear_pick and hear_type in the \`${DRILL_TOOL}\` tool) use the voice model ${model.id}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep the spoken text of one drill to at most ${limit.toLocaleString("en-US")} characters.`];
   // A dictogloss passage speaks up to the lesson dialogue's ceiling, never more than the voice model allows.
   lines.push(`A dictogloss passage (the \`dictogloss\` tool) uses the same voice model. Keep a passage to at most ${dialogueLimit(model).toLocaleString("en-US")} characters.`);
   // A drill dialogue speaks up to the lesson dialogue's ceiling, never more than the model allows.
@@ -152,9 +152,9 @@ function speechConnection(store: SettingsStore, { isReady, isDialogueReady }: Re
       if (!isReady(settings) || !model) return [as.unavailable];
       const problems: string[] = [];
       const length = codePointLength(audio.text);
-      if (length > model.maxTextLength) problems.push(`${as.field}.text has ${length.toLocaleString("en-US")} characters; ${model.label} accepts at most ${model.maxTextLength.toLocaleString("en-US")}.`);
+      if (length > model.maxTextLength) problems.push(`${as.field}.text has ${length.toLocaleString("en-US")} characters; ${model.id} accepts at most ${model.maxTextLength.toLocaleString("en-US")}.`);
       if (!speaks(model, audio.language))
-        problems.push(`${as.field}.language "${audio.language}" is not supported by ${model.label}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
+        problems.push(`${as.field}.language "${audio.language}" is not supported by ${model.id}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
       return problems;
     },
     dialogueProblems(dialogue) {

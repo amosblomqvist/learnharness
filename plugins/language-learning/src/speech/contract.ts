@@ -112,9 +112,9 @@ export function questionProblems(payload: ListeningPayload, model: ModelInfo): s
   const textProblem = spokenTextProblem(payload.audio.text);
   if (textProblem) problems.push(textProblem);
   const length = codePointLength(payload.audio.text);
-  if (length > model.maxTextLength) problems.push(`audio.text has ${length.toLocaleString("en-US")} characters; ${model.label} accepts at most ${model.maxTextLength.toLocaleString("en-US")}.`);
+  if (length > model.maxTextLength) problems.push(`audio.text has ${length.toLocaleString("en-US")} characters; ${model.id} accepts at most ${model.maxTextLength.toLocaleString("en-US")}.`);
   if (!model.languages.includes(baseLanguage(payload.audio.language))) {
-    problems.push(`audio.language "${payload.audio.language}" is not supported by ${model.label}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
+    problems.push(`audio.language "${payload.audio.language}" is not supported by ${model.id}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
   }
   problems.push(...formatProblems(payload));
   return problems;
@@ -176,7 +176,7 @@ const toolDescription = (phase: string) => `Pose a listening question ${phase}: 
 export function listeningInstructions(model: ModelInfo, options: { dialogues?: boolean } = {}): string {
   return [
     `Listening questions (${PROBE_TOOL} while probing, ${TEACH_TOOL} while teaching, ${PREDICT_TOOL} for a prediction) let you gather evidence from listening rather than reading. For language learning, do not assume reading success establishes listening comprehension. While probing, hearing is its own strand: follow the probe rules. While teaching, use listening when it serves the learning goal; it is an available capability, not a quota or a separate lesson mode.`,
-    `- Put the spoken text in payload.audio.text, written exactly as it should be spoken, and its language in payload.audio.language. The configured voice model is ${model.label}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep the spoken text to at most ${model.maxTextLength.toLocaleString("en-US")} characters, and prefer short, natural utterances. ${options.dialogues ? "One voice speaks and multi-select is not supported. For conversations between people, use dialogue questions." : "One voice speaks; multiple voices and multi-select are not supported."}`,
+    `- Put the spoken text in payload.audio.text, written exactly as it should be spoken, and its language in payload.audio.language. The configured voice model is ${model.id}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep the spoken text to at most ${model.maxTextLength.toLocaleString("en-US")} characters, and prefer short, natural utterances. ${options.dialogues ? "One voice speaks and multi-select is not supported. For conversations between people, use dialogue questions." : "One voice speaks; multiple voices and multi-select are not supported."}`,
     `- Choose the format that fits the goal: "choice" for single-answer multiple choice (options plus correctAnswer as the correct option's value, and an optional explanation shown after answering), or "recall" for an answer in the learner's own words (correctAnswer is your full committed answer).`,
     "- Write a visible question and, when useful, neutral context, in the language that fits the learning goal. The task must depend on the audio, not on clues that make listening unnecessary. Never print the spoken text or its translation in preceding prose, the question, options or your thinking. Do not merely ask the learner to pick a transcript unless sound-to-text recognition is the actual goal.",
     "- Commit the correct answer before posing. The transcript stays hidden until the learner submits, then it is revealed whether the answer is right or wrong. The learner may replay freely at 1× or 0.75× and must complete one full playback before submitting.",

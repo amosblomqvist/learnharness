@@ -74,7 +74,7 @@ test("dialogue validation names each authoring problem", () => {
   assert.deepEqual(problems({ lines: [payload.lines[0]!, { speaker: "Friend", text: "[laughs] Ja" }] }), "");
   assert.deepEqual(problems({ lines: [payload.lines[0]!, { speaker: "Friend", text: "好[laughs]" }] }), "", "any script counts as words");
   assert.match(dialogueProblems({ ...payload, lines: [{ speaker: "Waiter", text: "x".repeat(700) }, { speaker: "Friend", text: "y" }] }, { model: { ...v4, maxTextLength: 600 }, voices }).join(), /at most 600/);
-  assert.match(problems({ language: "zh" }), /"zh" is not supported by Eleven v4/);
+  assert.match(problems({ language: "zh" }), /"zh" is not supported by eleven_v4/);
   assert.deepEqual(dialogueProblems({ ...payload, language: "es-MX" }, setup), [], "region tags use the base code");
   assert.match(problems({ questions: [{ format: "choice", prompt: "?", options: [{ label: "A" }, { label: "B" }], correctAnswer: "C" }] }), /questions\[0\]\.correctAnswer "C" does not match/);
   assert.match(problems({ questions: [{ format: "recall", prompt: "?", correctAnswer: "x", options: [{ label: "A" }] } as never] }), /questions\[0\]: recall questions take no options/);
@@ -164,7 +164,7 @@ test("dialogue tools, instructions with the voices, and the listening pointer to
   assert.equal(dialogueDefinition.probe.toolName, "dialogue_probe");
   assert.equal(dialogueDefinition.teach.toolName, "dialogue_question");
   const text = dialogueInstructions(v4, voices);
-  for (const expected of ["v-diego: Diego (male, middle_aged, spanish)", "v-lucia: Lucía (female, description: warm)", "v-bare: unnamed voice", "Eleven v4", "en, es", "2,000 characters", "never by invented personal names", "never only through a tag", "lineReplays", "audio_unavailable"]) {
+  for (const expected of ["v-diego (male, middle_aged, spanish)\n", "v-lucia (female)\n", "v-bare\n", "model is eleven_v4;", "en, es", "2,000 characters", "never by invented personal names", "never only through a tag", "lineReplays", "audio_unavailable"]) {
     assert.ok(text.includes(expected), expected);
   }
   assert.match(listeningInstructions(v4), /multiple voices and multi-select are not supported/);

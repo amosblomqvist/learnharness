@@ -196,7 +196,7 @@ export function engineProblems(lines: readonly { text: string }[], language: str
   const limit = dialogueLimit(model);
   if (length > limit) problems.push(`The ${noun} has ${length.toLocaleString("en-US")} characters; at most ${limit.toLocaleString("en-US")} are allowed in one ${noun}.`);
   if (!model.languages.includes(baseLanguage(language))) {
-    problems.push(`language "${language}" is not supported by ${model.label}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
+    problems.push(`language "${language}" is not supported by ${model.id}. Supported codes: ${model.languages.join(", ") || "none listed"}.`);
   }
   return problems;
 }
@@ -303,11 +303,20 @@ export function readDialogueGrading(value: unknown): DialogueGrading {
   return { questions, ...(record.outcome === "audio_unavailable" ? { outcome: "audio_unavailable" as const } : {}) };
 }
 
-/** "Diego (male, middle_aged, spanish)": what the agent sees to pick a voice per role. */
+/** The only voice labels the agent sees, in this order. A voice's name, description and other labels are free text
+ * written by whoever made the voice, so none of it reaches the agent. */
+const AGENT_LABELS = ["gender", "age", "accent"] as const;
+/** A short, plain label value, such as "middle_aged" or "latin american": up to three words and 30 characters. Any
+ * other value is left out. */
+const PLAIN_LABEL = /^(?=.{1,30}$)[\p{L}\p{M}]+(?:[ _-][\p{L}\p{M}]+){0,2}$/u;
+
+/** "voice-id (male, middle_aged, spanish)": what the agent sees to pick a voice per role. */
 export function describeVoice(voice: VoiceRef): string {
-  const labels = Object.entries(voice.labels ?? {}).map(([key, value]) => key === "description" || key === "use_case" ? `${key}: ${value}` : value);
-  const name = voice.name ?? "unnamed voice";
-  return `${voice.voiceId}: ${name}${labels.length ? ` (${labels.join(", ")})` : ""}`;
+  const labels = AGENT_LABELS.flatMap(key => {
+    const value = voice.labels?.[key];
+    return value !== undefined && PLAIN_LABEL.test(value) ? [value] : [];
+  });
+  return `${voice.voiceId}${labels.length ? ` (${labels.join(", ")})` : ""}`;
 }
 
 const toolDescription = (phase: string) => `Pose a dialogue question ${phase}: ${MIN_SPEAKERS}–${MAX_SPEAKERS} speakers talk to each other, the learner overhears them and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about what they mean to each other. payload.speakers gives each speaker a scene role and one of the dialogue voices; payload.lines is the hidden conversation; payload.questions are choice or recall questions, each with a committed correctAnswer. question is the visible scene setup only. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback of the whole dialogue before submitting. On a recall question the learner can press "I don't know" instead of typing. You receive the answers (dontKnow for a recall question the learner did not know), a result per choice question, playbackRates/slowPlaybackUsed and which lines were replayed, or outcome "audio_unavailable".`;
@@ -317,7 +326,7 @@ export function dialogueInstructions(model: ModelInfo, voices: VoiceRef[]): stri
     `Dialogue questions (${DIALOGUE_PROBE_TOOL} while probing, ${DIALOGUE_TEACH_TOOL} while teaching, ${DIALOGUE_PREDICT_TOOL} for a prediction) play a short conversation between ${MIN_SPEAKERS} or ${MAX_SPEAKERS} people. The learner overhears it and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about meaning between the speakers: what someone really wants or means, how they feel, what they imply, and how the conversation turns. Literal single-word or single-sentence checks belong in listening questions. While probing a goal about conversation, ask at least one: follow the probe rules. While teaching, decide when a dialogue fits from the learning plan, the learner's interactions and what they know at each step; it is an available capability, not a quota or a separate lesson mode.`,
     `- Dialogue voices (choose one per speaker by fit for the role; each speaker needs a different voice):\n${voices.map(voice => `  - ${describeVoice(voice)}`).join("\n")}`,
     "- Speakers are known by their role in the scene, such as \"Friend\", \"Waiter\" or \"Shop assistant\", never by invented personal names. Role labels must be unique: use labels like \"Friend 1\" and \"Friend 2\". The learner is never one of the speakers; write a conversation between other people that the learner could plausibly overhear.",
-    `- Use one language for every line, in payload.language. The dialogue model is ${model.label}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep all lines together to at most ${dialogueLimit(model).toLocaleString("en-US")} characters.`,
+    `- Use one language for every line, in payload.language. The dialogue model is ${model.id}; it supports these language codes: ${model.languages.join(", ") || "none listed"}. Keep all lines together to at most ${dialogueLimit(model).toLocaleString("en-US")} characters.`,
     [
       "- Write one conversation in one scene, the way people would really have it:",
       "  - It has a beginning, a middle and an end. People greet or open, deal with one matter, and close the way they would in that place.",

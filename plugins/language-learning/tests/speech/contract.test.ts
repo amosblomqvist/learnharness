@@ -52,7 +52,8 @@ test("both variants, thinking, and language-neutral instructions that name the m
   assert.equal(definition.teach.toolName, "listening_question");
   assert.equal(definition.showThinking, true);
   const text = listeningInstructions({ id: "m", label: "Flash v2.5", maxTextLength: 40000, languages: ["en", "zh"] });
-  assert.match(text, /Flash v2\.5/);
+  assert.match(text, /model is m;/);
+  assert.doesNotMatch(text, /Flash v2\.5/);
   assert.match(text, /en, zh/);
   assert.match(text, /40,000 characters/);
   assert.match(text, /audio_unavailable/);

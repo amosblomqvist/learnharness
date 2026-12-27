@@ -111,8 +111,8 @@ test("hear drills are refused until Text-to-speech is set up; read and write dri
   await speechReady(h);
   assert.deepEqual(pose(hear, "Mi casa."), []);
   assert.deepEqual(pose({ ...hear, audio: { text: "Mi casa es tu casa, amigo.".repeat(2), language: "es" } }, "Mi casa es tu casa, amigo.".repeat(2)),
-    ["audio.text has 52 characters; Flash v2.5 accepts at most 50."], "the voice model's own limit still applies");
-  assert.deepEqual(pose({ ...hear, audio: { text: "Mi casa.", language: "fr" } }, "Mi casa."), ['audio.language "fr" is not supported by Flash v2.5. Supported codes: es.']);
+    ["audio.text has 52 characters; eleven_flash_v2_5 accepts at most 50."], "the voice model's own limit still applies");
+  assert.deepEqual(pose({ ...hear, audio: { text: "Mi casa.", language: "fr" } }, "Mi casa."), ['audio.language "fr" is not supported by eleven_flash_v2_5. Supported codes: es.']);
   assert.deepEqual(pose(dialogue, both), ["Dialogue voices aren't set up, so drill dialogues are unavailable. Use payload.audio with one voice."]);
   await DIALOGUE_VOICES(h);
   assert.deepEqual(pose(dialogue, both), []);
@@ -138,8 +138,8 @@ test("a dictogloss is refused until speech is set up, then checked against the v
   assert.deepEqual(pose("Mi casa."), ["Text-to-speech isn't set up, so dictogloss is unavailable. Use a drill in writing."]);
   await speechReady(h);
   assert.deepEqual(pose("Mi casa."), []);
-  assert.deepEqual(pose("Mi casa es tu casa, amigo.".repeat(2)), ["passage.text has 52 characters; Flash v2.5 accepts at most 50."], "the voice model's own limit still applies");
-  assert.deepEqual(pose("Mi casa.", "fr"), ['passage.language "fr" is not supported by Flash v2.5. Supported codes: es.']);
+  assert.deepEqual(pose("Mi casa es tu casa, amigo.".repeat(2)), ["passage.text has 52 characters; eleven_flash_v2_5 accepts at most 50."], "the voice model's own limit still applies");
+  assert.deepEqual(pose("Mi casa.", "fr"), ['passage.language "fr" is not supported by eleven_flash_v2_5. Supported codes: es.']);
   await h.call("remove-key");
   assert.deepEqual(pose("Mi casa."), ["Text-to-speech isn't set up, so dictogloss is unavailable. Use a drill in writing."]);
 });
@@ -149,11 +149,11 @@ test("the practice agent hears about drill audio only while Text-to-speech is se
   const drillNote = () => h.turn(`${ID}:es-practice`, "practice").notes.filter(text => text.startsWith("Hear drills"));
   assert.deepEqual(drillNote(), []);
   await speechReady(h);
-  assert.deepEqual(drillNote(), ["Hear drills (hear_pick and hear_type in the `drill` tool) use the voice model Flash v2.5; it supports these language codes: es. Keep the spoken text of one drill to at most 50 characters.\nA dictogloss passage (the `dictogloss` tool) uses the same voice model. Keep a passage to at most 50 characters."], "the passage takes the voice model's own limit when it is under 2,000");
+  assert.deepEqual(drillNote(), ["Hear drills (hear_pick and hear_type in the `drill` tool) use the voice model eleven_flash_v2_5; it supports these language codes: es. Keep the spoken text of one drill to at most 50 characters.\nA dictogloss passage (the `dictogloss` tool) uses the same voice model. Keep a passage to at most 50 characters."], "the passage takes the voice model's own limit when it is under 2,000");
   assert.deepEqual(h.turn("practice", "practice").notes.filter(text => text.startsWith("Hear drills")), [], "never in native practice");
   await DIALOGUE_VOICES(h);
   assert.equal(drillNote().length, 1);
-  assert.match(drillNote()[0]!, /For a short dialogue in a hear drill, use payload\.dialogue with two or three speakers known by their role in the scene, each with a different one of these voices\. Keep a drill dialogue to at most 2,000 characters:\n {2}- voice-a: A\n {2}- voice-b: B$/);
+  assert.match(drillNote()[0]!, /For a short dialogue in a hear drill, use payload\.dialogue with two or three speakers known by their role in the scene, each with a different one of these voices\. Keep a drill dialogue to at most 2,000 characters:\n {2}- voice-a\n {2}- voice-b$/);
 });
 
 /** A data folder whose repository holds one word, answered right once and due since 2020. */
@@ -216,14 +216,14 @@ test("the correction scene is a teach question of the lesson kinds only, with it
   assert.deepEqual(sceneNotes(h, `${ID}:es-lesson`, "teacher"), [], "no voice note before dialogue voices are set up");
   await DIALOGUE_VOICES(h);
   assert.deepEqual(sceneNotes(h, `${ID}:es-lesson`, "teacher"), [
-    "Correction scenes (correction_scene) use the dialogue voices. Give each speaker a different one of these voices, by fit for the role:\n  - voice-a: A\n  - voice-b: B\nThe app speaks the learner's line in a voice no speaker uses, so cast at most 1 speaker. Keep all lines together, the learner's line included, to at most 2,000 characters.",
+    "Correction scenes (correction_scene) use the dialogue voices. Give each speaker a different one of these voices, by fit for the role:\n  - voice-a\n  - voice-b\nThe app speaks the learner's line in a voice no speaker uses, so cast at most 1 speaker. Keep all lines together, the learner's line included, to at most 2,000 characters.",
   ], "with two voices, both are the scene's, and one stays free for the learner's line");
   await h.call("save-speech-settings", { voiceId: "voice-1" });
   assert.match(sceneNotes(h, `${ID}:es-lesson`, "teacher")[0]!, /so cast at most 2 speakers\./, "the main listening voice can speak the learner's line");
   await h.call("save-speech-settings", { voiceId: "" });
   await h.call("choose-voice", { target: "dialogue", voiceId: "voice-c" });
   assert.deepEqual(sceneNotes(h, `${ID}:es-lesson`, "teacher"), [
-    "Correction scenes (correction_scene) use the dialogue voices. Give each speaker a different one of these voices, by fit for the role:\n  - voice-a: A\n  - voice-b: B\nThe app speaks the learner's line in a voice no speaker uses, so cast at most 2 speakers. Keep all lines together, the learner's line included, to at most 2,000 characters.",
+    "Correction scenes (correction_scene) use the dialogue voices. Give each speaker a different one of these voices, by fit for the role:\n  - voice-a\n  - voice-b\nThe app speaks the learner's line in a voice no speaker uses, so cast at most 2 speakers. Keep all lines together, the learner's line included, to at most 2,000 characters.",
   ], "with three, the last one is kept for the learner's line");
   for (const [kind, agent] of [[`${ID}:es-lesson`, "prober"], [`${ID}:es-practice`, "teacher"], ["teach", "teacher"]] as const) assert.deepEqual(sceneNotes(h, kind, agent), [], `${kind} ${agent}`);
   h.cleanup();
@@ -265,7 +265,7 @@ test("a scene is refused outside a lesson, and checked against the chat's last a
   const spoken = filled.lines.reduce((sum, line) => sum + [...line.text].length, 0);
   assert.ok(spoken <= 2000, "the lines alone fit");
   assert.deepEqual(pose("l1", filled), [`The scene has ${(spoken + [...payload.learnerLine.text].length).toLocaleString("en-US")} characters; at most 2,000 are allowed in one scene.`]);
-  assert.deepEqual(pose("l1", { ...voiced("voice-a", "voice-b"), language: "fr" }), ['language "fr" is not supported by Eleven v3. Supported codes: es.']);
+  assert.deepEqual(pose("l1", { ...voiced("voice-a", "voice-b"), language: "fr" }), ['language "fr" is not supported by eleven_v3. Supported codes: es.']);
 });
 
 test("a scene whose speakers leave no voice for the learner's line is refused", async t => {
