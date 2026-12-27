@@ -240,9 +240,10 @@ export interface PluginFreeSessionKindDefinition extends PluginSessionKindDefini
 /** Other plugins' matching instructions and ordinary tools still apply additively. */
 export type PluginSessionKindDefinition = PluginTeachingSessionKindDefinition | PluginPracticeSessionKindDefinition | PluginFreeSessionKindDefinition;
 type ImmutableRecordJson = null | boolean | number | string | readonly ImmutableRecordJson[] | { readonly [key: string]: ImmutableRecordJson };
-/** One accepted selected practice conclusion in the owning record's batch.
- * All indexes refer to `PluginRecordBatch.context.messages`, not `batch.messages`. */
-export interface PluginRecordPracticeConclusion {
+/** One accepted selected practice problem of the record's own plugin, as the host
+ * admitted it. All indexes refer to `PluginRecordBatch.context.messages`, not
+ * `batch.messages`. */
+export interface PluginRecordPracticeProblem {
 	readonly problem: {
 		readonly problemId: string;
 		readonly pluginId: string;
@@ -252,16 +253,19 @@ export interface PluginRecordPracticeConclusion {
 		readonly resultMessageIndex: number;
 		readonly input: Readonly<Omit<PluginSelectedProblemInput<ImmutableRecordJson>, "target">> & { readonly target?: readonly string[] };
 	};
-	readonly close: {
-		readonly typeId: string;
-		readonly contractVersion: number;
-		readonly occurrence: Readonly<PluginQuestionOccurrence>;
-		readonly resultMessageId: string;
-		readonly resultMessageIndex: number;
-		readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
-	};
 	/** Admitted attempt markers in saved order, including ones already covered. */
 	readonly attempts: readonly { readonly messageId: string; readonly messageIndex: number }[];
+	/** How the problem ended. Absent while it is open. */
+	readonly end?:
+		| { readonly kind: "concluded"; readonly close: {
+			readonly typeId: string;
+			readonly contractVersion: number;
+			readonly occurrence: Readonly<PluginQuestionOccurrence>;
+			readonly resultMessageId: string;
+			readonly resultMessageIndex: number;
+			readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
+		} }
+		| { readonly kind: "dismissed"; readonly messageId: string; readonly messageIndex: number };
 }
 /** One host-chunked batch of a session's raw saved transcript. */
 export interface PluginRecordBatch {
@@ -281,9 +285,12 @@ export interface PluginRecordBatch {
 		readonly batchMessageIndexes: readonly number[];
 		/** Opaque saved semantic revision for each member, in the same order. */
 		readonly batchMessageFingerprints: readonly string[];
-		/** Owner-only relations for accepted selected close results in this batch.
-		 * Reading referenced poses/attempts does not give them another coverage credit. */
-		readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+		/** Owner-only: every accepted selected problem in `messages`, in saved order,
+		 * the same in every batch of a run. Absent when there is none. A selected
+		 * pose, attempt or end of this plugin that isn't listed doesn't count in this
+		 * capture, even if it did when it was saved. Reading a listed message does not
+		 * give it another coverage credit. */
+		readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 	};
 	/** Aborted on Stop, extraction Off, source revocation or kind/plugin deactivation. */
 	readonly signal: AbortSignal;
