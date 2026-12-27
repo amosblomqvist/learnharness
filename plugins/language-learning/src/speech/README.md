@@ -231,8 +231,10 @@ An open listening question, an open dialogue question, an open drill that plays 
 their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). All
 other audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line, a
 lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
-The spoken text, voice, model and language (none for Read aloud) are sent to ElevenLabs only when that exact audio
-is not already cached. A
+The spoken text, voice, model and language (none for Read aloud) are sent to ElevenLabs when that exact audio
+is not already cached, and on every **Regenerate audio**. Most spoken text is the tutor's, but your own words are
+sent too when their audio is asked for: a sentence of yours played on the word page, and in a correction scene your
+line, which goes with the scene's lines, and your reply. **Read aloud** sends the text you selected. A
 dialogue is sent as one request with all its lines and voices
 (`POST /v1/text-to-dialogue/with-timestamps`).
 Cached audio plays without a key or network connection. Generation uses your ElevenLabs
@@ -241,7 +243,7 @@ quota, and so does each **Regenerate audio**, which always makes a new request.
 ## Question contract
 
 Both question types carry a required `target` in their payload. It has the same shape and
-check as the `target` field the repository adds to the host question tools: each entry is
+check as `payload.target` in the repository's own questions: each entry is
 a saved item's `{id}` or a word's `{form}`, or the list is `[]`. An unknown id or a form
 with a placeholder sends the call back to the agent. The repository reads this `target`
 when it extracts the chat.

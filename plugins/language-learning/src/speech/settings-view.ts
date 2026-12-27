@@ -79,7 +79,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   const error = element(document, "p", "lh-listening-settings__error");
   error.setAttribute("role", "alert");
   const cacheNote = element(document, "p", "lh-listening-settings__note",
-    `Generated audio is cached on this computer, up to ${SPEECH_CACHE_MAX_BYTES / (1024 * 1024)} MiB; the oldest clips are removed first. Spoken text is sent to the provider only when its audio is not cached yet. Audio generation and replay limits are described in the plugin README.`);
+    `Generated audio is cached on this computer, up to ${SPEECH_CACHE_MAX_BYTES / (1024 * 1024)} MiB; the oldest clips are removed first. Spoken text is sent to the provider when its audio is not cached yet, and on every Regenerate audio. Audio generation and replay limits are described in the plugin README.`);
   root.append(notice, providerSlot, keyBlock, listeningSection, languageSection, dialogueSection, error, cacheNote);
   container.append(root);
 

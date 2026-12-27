@@ -2,7 +2,7 @@
 
 Language Learning is not shipped with LearnHarness yet. Its source is in `plugins/language-learning/`, and this guide applies to a release that has it built in.
 
-Language Learning supports twelve languages. Each one was tested in a lesson and a practice session with real model and speech providers, on a made-up learner. Any other language can be added too, and the language picker marks it "Not tested".
+Language Learning supports twelve languages. Each one was tested in a lesson and a practice session with real model and speech providers, on a made-up learner. Any other language the app's runtime can name can be added too, and the language picker marks it "Not tested".
 
 ## What supported means
 
