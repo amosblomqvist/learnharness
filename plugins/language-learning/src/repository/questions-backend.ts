@@ -256,6 +256,9 @@ function problemIdOf(input: unknown): string {
 /** The handlers the question and practice cards call. `skipped` tells a message of a batch skipped after three failures. */
 export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts, hingeTaps }: PracticeMemory, skipped: (chatId: string, messageId: string) => boolean): (() => void)[] {
   const { ctx } = q;
+  /** Tells every open card that a passage's listens changed. */
+  const listensChanged = (problemId: string) => ctx.events.emit("dictogloss-listens", { problemId });
+  const listenOf = (input: unknown) => (input as { listen?: unknown } | null)?.listen as number;
   return [
     ctx.handle("practice-progress", input => practiceProgress(q, input, hingeTaps)),
     // The saved result of every answer to one practice problem, for its cards, in the
@@ -296,10 +299,22 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
       if (listens.used(problemId) >= DICTOGLOSS_LISTENS) {
         return { listens: listens.used(problemId), refused: DICTOGLOSS_NO_LISTEN_LEFT, ...(listens.pending(problemId) ? { pending: true } : {}) };
       }
-      return { listens: listens.spend(problemId) };
+      const listen = listens.spend(problemId);
+      listensChanged(problemId);
+      return { listens: listens.used(problemId), listen };
     }),
-    ctx.handle("dictogloss-started", input => { listens.start(problemIdOf(input)); return { started: true }; }),
-    ctx.handle("dictogloss-unlisten", input => ({ listens: listens.giveBack(problemIdOf(input), (input as { started?: unknown }).started === true) })),
+    ctx.handle("dictogloss-started", input => {
+      const problemId = problemIdOf(input);
+      listens.start(problemId, listenOf(input));
+      listensChanged(problemId);
+      return { listens: listens.used(problemId) };
+    }),
+    ctx.handle("dictogloss-unlisten", input => {
+      const problemId = problemIdOf(input);
+      listens.giveBack(problemId, listenOf(input));
+      listensChanged(problemId);
+      return { listens: listens.used(problemId) };
+    }),
     ctx.handle("dictogloss-listens", input => {
       const problemId = problemIdOf(input);
       return { listens: listens.used(problemId), ...(listens.pending(problemId) ? { pending: true } : {}), ...(listens.textShown(problemId) ? { shown: true } : {}) };

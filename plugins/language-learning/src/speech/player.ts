@@ -68,8 +68,6 @@ export function createSpeechPlayer(deps: {
   permit?(): Promise<boolean>;
   /** A permitted playback that was never heard: it did not start, or it failed. */
   unheard?(): void;
-  /** The player has acted on `permit`'s answer: a superseded playback's `unheard` was already called. */
-  permitHandled?(): void;
   /** Playback actually started at this rate (not merely requested). */
   started?(rate: PlaybackRate): void;
   /** A whole playback actually ran at this rate: at its start, at a resume, or when the speed changed while it played. */
@@ -204,10 +202,7 @@ export function createSpeechPlayer(deps: {
     };
     if (fromStart && deps.permit) {
       const allowed = await deps.permit();
-      const superseded = disposed || current !== token;
-      if (superseded && allowed) deps.unheard?.();
-      deps.permitHandled?.();
-      if (superseded) return;
+      if (disposed || current !== token) { if (allowed) deps.unheard?.(); return; }
       if (!allowed) { update({ phase: "ready", rate }); return; }
       permitted = "waiting";
     }

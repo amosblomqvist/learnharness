@@ -33,6 +33,7 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
   const extractNow: string[] = [];
   const outcomes = new Map<string, PluginTaskOutcome>();
   const controller = new AbortController();
+  const announced: string[] = [];
   const ctx = {
     manifest: { id: "language-learning" },
     dataDirectory: temp.dir,
@@ -85,7 +86,7 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
     },
     registerRecordKind(definition: { id: string }) { recordKinds.set(definition.id, definition); return () => { recordKinds.delete(definition.id); }; },
     records: { async extractNow(chatId: string) { extractNow.push(chatId); return opts.extractNow?.(chatId) ?? { status: "nothing" }; } },
-    events: { emit() {}, on(listener: Listener) { listeners.push(listener); return () => {}; } },
+    events: { emit(topic: string) { announced.push(topic); }, on(listener: Listener) { listeners.push(listener); return () => {}; } },
   } as unknown as PluginBackendContext;
   let running!: Store;
   const purged: string[] = [];
@@ -93,7 +94,7 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
   let dispose = await start();
   t.after(() => { dispose(); controller.abort(); });
   return {
-    records, starts, purged, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
+    records, starts, purged, announced, tools, instructions, handlers, sessionKinds, recordKinds, questionTypes, problemTypes, extractNow,
     /** What the host would give one turn: the matching notes and tool names (the host applies sessionKinds). */
     turn(sessionKindId: string, agent: string) {
       const applies = (c: { agents: string[]; sessionKinds?: string[] }) => c.agents.includes(agent) && (!c.sessionKinds || c.sessionKinds.includes(sessionKindId));

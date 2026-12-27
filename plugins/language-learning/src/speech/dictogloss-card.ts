@@ -11,7 +11,7 @@ import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerMedia, type PlayerState } from "./player.ts";
 import { combine, mountBadge, type Ui } from "./views.ts";
-import { DICTOGLOSS_LISTENS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
+import { DICTOGLOSS_LISTENS, DICTOGLOSS_LISTEN_REPLY_MS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
 import { RESULT_LINES, RESULT_TEXT, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "../repository/cards/result-view.ts";
 import { RESULTS, type Result } from "../repository/results/results.ts";
 import type { AnswerResult, WordOutcome } from "../repository/results/practice-results.ts";
@@ -136,7 +136,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   let prepared: { status: "none" | "loading" | "ready" | "failed"; message?: string } = { status: "none" };
   let preload: Promise<LoadedAudio> | undefined;
   const record = () => deps.store.get(props.problemId);
-  /** A listen asked for by another window that may still be given back. */
+  /** A listen asked for that may still come back. */
   let pending = false;
   let asking: ReturnType<typeof setTimeout> | undefined;
 
@@ -213,7 +213,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (disposed || props.signal.aborted) return;
     props.onChange(dictoglossState(draft, { listens: listens ?? 0, locked: locked(), unavailable: record().audioUnavailable }));
   };
-  /** Both listens are spent, none is playing and none may come back: the audio is locked and the box opens. */
+  /** Both listens are used, none is playing and none may come back: the audio is locked and the box opens. */
   const locked = () => (listens ?? 0) >= DICTOGLOSS_LISTENS && !busy(state.phase) && !pending;
   const playable = () => listens !== null && listens < DICTOGLOSS_LISTENS && !refused && !draft.textShown && !busy(state.phase) && prepared.status !== "loading";
   /** The player failed, or the audio prepared at open failed and nothing has been played since. */
@@ -225,10 +225,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     fill.style.width = `${progress}%`;
   };
   let media: PlayerMedia | undefined;
-  /** Ends the wait on the listen being asked for. */
-  let replied = () => {};
-  /** The word to the backend that this card's listen started playing, once it has. */
-  let startSent: Promise<unknown> | undefined;
+  /** The ID of the listen this card last asked for. */
+  let listen: number | undefined;
   let ticking: ReturnType<typeof setInterval> | undefined;
   const stopTicking = () => { if (ticking !== undefined) clearInterval(ticking); ticking = undefined; };
   const tick = () => {
@@ -236,6 +234,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (media && typeof duration === "number" && Number.isFinite(duration) && duration > 0) setProgress((media.currentTime / duration) * 100);
   };
 
+  const giveBack = () => {
+    listens = Math.max(0, (listens ?? 1) - 1);
+    deps.store.giveBack(props.problemId, deps.call("dictogloss-unlisten", { problemId: props.problemId, listen }));
+  };
   const speech = createSpeechPlayer({
     load: options => {
       const ready = preload;
@@ -256,15 +258,12 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     // A listen is spent in the backend before it plays, so nothing is heard that the backend did not count.
     permit: async () => {
-      startSent = undefined;
       const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
       try {
         // Asked any sooner, a quick Retry is told both listens are used.
-        await deps.store.listensSettled(props.problemId);
-        // A card mounted while the reply is out waits for it before reading the count, and so for the refund of a
-        // listen nobody will hear: the player sends that before `permitHandled`.
-        deps.store.listenSent(props.problemId, new Promise<void>(resolve => { replied = resolve; }));
-        const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown; shown?: unknown; pending?: unknown };
+        await deps.store.givenBack(props.problemId);
+        const asked = Date.now();
+        const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; listen?: unknown; refused?: unknown; shown?: unknown; pending?: unknown };
         if (read.shown === true) {
           // Shown since this card was mounted: it shows the passage here too.
           listens = typeof read.listens === "number" ? read.listens : listens;
@@ -273,11 +272,18 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
         }
         if (read.refused === DICTOGLOSS_NO_LISTEN_LEFT) {
           if (read.pending !== true) return refuse();
-          listens = DICTOGLOSS_LISTENS;
-          awaitOther();
+          // Another card's listen may yet come back.
+          take({ listens: DICTOGLOSS_LISTENS, pending: true });
           return false;
         }
         listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
+        listen = typeof read.listen === "number" ? read.listen : undefined;
+        // Too late to play: the backend may release this listen before it has started.
+        if (Date.now() - asked >= DICTOGLOSS_LISTEN_REPLY_MS) {
+          giveBack();
+          failedPress = DICTOGLOSS_CARD_TEXT.listenFailed;
+          return false;
+        }
         return true;
       } catch (error) {
         if (error instanceof Error && error.message === DICTOGLOSS_NO_LISTEN_LEFT) return refuse();
@@ -285,20 +291,11 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
         return false;
       }
     },
-    permitHandled: () => replied(),
     // A listen that never played, or broke off with an audio error, is given back.
-    unheard: () => {
-      listens = Math.max(0, (listens ?? 1) - 1);
-      const sent = startSent;
-      startSent = undefined;
-      const giveBack = () => deps.call("dictogloss-unlisten", { problemId: props.problemId, ...(sent ? { started: true } : {}) });
-      // After the word that it started, so the backend has that one first.
-      deps.store.listenSent(props.problemId, sent ? sent.then(giveBack) : giveBack());
-    },
+    unheard: () => giveBack(),
     started: () => {
       // Until the backend hears this, the listen opens no rebuild.
-      startSent = deps.call("dictogloss-started", { problemId: props.problemId }).catch(() => {});
-      deps.store.listenSent(props.problemId, startSent);
+      void deps.call("dictogloss-started", { problemId: props.problemId, listen }).catch(() => {});
       setProgress(0);
       if (record().audioUnavailable) deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: false }));
     },
@@ -384,41 +381,49 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   setProgress(0);
   apply();
 
-  // The listens already spent on this passage, from the backend: a reload gives none extra. So is the press of
-  // "Show text", which keeps the passage shown.
-  const readListens = () => deps.store.listensSettled(props.problemId).then(() => deps.call("dictogloss-listens", { problemId: props.problemId }))
-    .then(result => (result ?? {}) as { listens?: unknown; shown?: unknown; pending?: unknown });
-  /** Takes over what the backend counts. */
-  const take = (spent: number, wasShown: boolean) => {
-    listens = spent;
-    if (wasShown && !draft.textShown) { speech.stop(); draft = { rebuild: draft.rebuild, textShown: true }; }
+  /** Takes over what the backend counts, all of it before anything is drawn. */
+  function take(read: { listens?: unknown; pending?: unknown; shown?: unknown }) {
+    if (disposed) return;
+    listens = typeof read.listens === "number" ? read.listens : (listens ?? 0);
+    pending = read.pending === true;
+    if (listens < DICTOGLOSS_LISTENS) refused = false;
+    if (read.shown === true && !draft.textShown) { speech.stop(); draft = { rebuild: draft.rebuild, textShown: true }; }
+    // A listen that never starts is released with no word of it, so ask again while one is starting.
+    clearTimeout(asking);
+    if (pending) askLater();
     prepare();
     apply();
     publish();
-  };
-  /** Another window's listen is starting: the count is read again until it has started or come back. */
-  function awaitOther() {
-    pending = true;
-    if (disposed || asking !== undefined) return;
-    asking = setTimeout(async () => {
-      const read = await readListens().catch(() => undefined);
-      asking = undefined;
-      if (disposed) return;
-      // Unread, or this card is playing its own listen by now: ask again later.
-      if (!read || typeof read.listens !== "number" || busy(state.phase)) return awaitOther();
-      pending = false;
-      take(read.listens, read.shown === true);
-      if (read.pending === true) awaitOther();
-    }, 1000);
+  }
+  function askLater() {
+    asking = setTimeout(readListens, 5000);
     (asking as { unref?: () => void }).unref?.();
   }
-  cleanups.push(() => clearTimeout(asking));
-  readListens().then(read => { counted = true; return read; }, () => undefined).then(read => {
-    if (disposed) return;
-    const spent = typeof read?.listens === "number" ? read.listens : 0;
-    if (read?.pending === true) awaitOther();
-    take(Math.max(listens ?? 0, spent), read?.shown === true);
+  let reads = 0;
+  /** Reads the listens used on this passage from the backend: a reload gives none extra, and the press of "Show text"
+   * keeps the passage shown. Only the newest read counts. */
+  function readListens() {
+    const read = ++reads;
+    deps.store.givenBack(props.problemId).then(() => deps.call("dictogloss-listens", { problemId: props.problemId })).then(result => {
+      if (disposed || read !== reads) return;
+      counted = true;
+      take((result ?? {}) as { listens?: unknown; pending?: unknown; shown?: unknown });
+    }, () => {
+      if (disposed || read !== reads) return;
+      // Unread at mount: Play is offered, and the backend refuses a listen that is not there.
+      listens ??= 0;
+      if (pending) askLater();
+      apply();
+      publish();
+    });
+  }
+  // Every change to a passage's listens is announced, so this card follows what other cards on it do.
+  const offListens = deps.onNotification?.(event => {
+    if (event.topic === "dictogloss-listens" && (event.data as { problemId?: unknown } | undefined)?.problemId === props.problemId) readListens();
   });
+  const offResync = deps.onResync?.(readListens);
+  cleanups.push(() => { offListens?.(); offResync?.(); clearTimeout(asking); });
+  readListens();
 
   /** Load the audio now, while the card is open, the backend said a listen is left, the text is not shown and the audio is not given up.
    * A card that is collapsed, or before its reveal, is not open: nothing is sent to Text-to-speech from there. */

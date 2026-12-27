@@ -176,56 +176,47 @@ export type DictoglossSubmission =
 /** What the backend answers when a third listen is asked for; the card shows it. */
 export const DICTOGLOSS_NO_LISTEN_LEFT = "Both listens are used.";
 
-/** How long a listen may take to start playing. One asked for longer ago whose card said neither that it started nor
- * that it never will, such as after a reload, counts as played. */
+/** A listen asked for that has not started within this time is released: nothing was heard. A card plays none whose
+ * permit took `DICTOGLOSS_LISTEN_REPLY_MS` to arrive, so a released listen is never played. */
 export const DICTOGLOSS_LISTEN_START_MS = 30_000;
+export const DICTOGLOSS_LISTEN_REPLY_MS = 20_000;
 
 /** The listens of each passage, counted where the learner cannot reset them by reloading the
- * page: in the backend's memory, per problem. An app restart starts the count again. A listen is spent when it is
- * asked for and opens no rebuild until it has started, since it can still be given back. The press of "Show
+ * page: in the backend's memory, per problem. An app restart starts the count again. A listen is taken when it is
+ * asked for and opens no rebuild until it has started, since it can still come back. The press of "Show
  * text" is kept there too, so a reload cannot hide it. */
 export function createListenCounter(now: () => number = Date.now) {
-  /** Listens that started playing, and when each of the others was asked for. */
-  const counts = new Map<string, { started: number; asked: number[] }>();
+  /** Each passage's listens by their ID. */
+  const listens = new Map<string, Map<number, { asked: number; started: boolean }>>();
   const shown = new Set<string>();
-  const of = (problemId: string) => {
-    const count = counts.get(problemId) ?? { started: 0, asked: [] };
-    counts.set(problemId, count);
-    return count;
-  };
-  const used = (problemId: string): number => of(problemId).started + of(problemId).asked.length;
-  const starting = (problemId: string): number => of(problemId).asked.filter(at => now() - at < DICTOGLOSS_LISTEN_START_MS).length;
+  let last = 0;
+  /** Those that started, and those that still may. */
+  const live = (problemId: string) => [...listens.get(problemId)?.values() ?? []].filter(listen => listen.started || now() - listen.asked < DICTOGLOSS_LISTEN_START_MS);
   return {
     /** Whether "Show text" was pressed on this passage. */
     textShown: (problemId: string): boolean => shown.has(problemId),
     /** Remembers the press of "Show text". */
     showText(problemId: string): void { shown.add(problemId); },
     /** The listens used so far, one still starting included. */
-    used,
+    used: (problemId: string): number => live(problemId).length,
     /** The listens that have played or are playing: what a rebuild needs. */
-    heard: (problemId: string): number => used(problemId) - starting(problemId),
-    /** Whether a listen was asked for and may still be given back unheard. */
-    pending: (problemId: string): boolean => starting(problemId) > 0,
-    /** Spends one listen and returns the count with it; refused once both are used. */
+    heard: (problemId: string): number => live(problemId).filter(listen => listen.started).length,
+    /** Whether a listen was asked for and may still come back unheard. */
+    pending: (problemId: string): boolean => live(problemId).some(listen => !listen.started),
+    /** Takes one listen and returns its ID; refused once both are used. */
     spend(problemId: string): number {
-      if (used(problemId) >= DICTOGLOSS_LISTENS) throw new Error(DICTOGLOSS_NO_LISTEN_LEFT);
-      of(problemId).asked.push(now());
-      return used(problemId);
+      if (live(problemId).length >= DICTOGLOSS_LISTENS) throw new Error(DICTOGLOSS_NO_LISTEN_LEFT);
+      const taken = listens.get(problemId) ?? new Map<number, { asked: number; started: boolean }>();
+      listens.set(problemId, taken.set(++last, { asked: now(), started: false }));
+      return last;
     },
-    /** A spent listen started playing. */
-    start(problemId: string): void {
-      const count = of(problemId);
-      if (count.asked.length === 0) return;
-      count.asked.shift();
-      count.started++;
+    /** A listen started playing. */
+    start(problemId: string, listen: number): void {
+      const taken = listens.get(problemId)?.get(listen);
+      if (taken) taken.started = true;
     },
-    /** Returns a spent listen that never played, or, with `started`, one that broke off. */
-    giveBack(problemId: string, started = false): number {
-      const count = of(problemId);
-      if (count.asked.length > 0 && (!started || count.started === 0)) count.asked.pop();
-      else count.started = Math.max(0, count.started - 1);
-      return used(problemId);
-    },
+    /** Returns a listen that never played, or broke off with an audio error. */
+    giveBack(problemId: string, listen: number): void { listens.get(problemId)?.delete(listen); },
   };
 }
 

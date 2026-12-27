@@ -54,13 +54,8 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
   /** Mounted players of open cards, told when their question gets a new take. */
   const takeListeners = new Map<string, Set<(take: LoadedAudio) => void>>();
   const answered = new Set<string>();
-  /** Dictogloss listens the backend is being asked for or given back, by question. */
-  const unsettled = new Map<string, Promise<unknown>>();
-  const listensSettled = (questionId: string): Promise<unknown> => {
-    const waiting = unsettled.get(questionId);
-    // Another may have been sent while these were waited for: the refund of a listen that was still being asked for.
-    return waiting ? waiting.then(() => unsettled.get(questionId) === waiting ? undefined : listensSettled(questionId)) : Promise.resolve();
-  };
+  /** Dictogloss listens being given back to the backend, by question. */
+  const givingBack = new Map<string, Promise<unknown>>();
   const keep = (questionId: string, entry: { clip: Promise<LoadedAudio>; kind?: string }) => {
     clips.delete(questionId);
     clips.set(questionId, entry);
@@ -170,17 +165,16 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       takeListeners.set(questionId, set);
       return () => { set.delete(listener); if (set.size === 0) takeListeners.delete(questionId); };
     },
-    /** A listen being asked for or given back: a card asks for the count only once it has settled, mounted again or
-     * not. */
-    listenSent(questionId: string, sent: Promise<unknown>): void {
-      unsettled.set(questionId, Promise.all([unsettled.get(questionId), sent.catch(() => {})]));
+    /** A listen being given back: a card asks for the count only once it has arrived, mounted again or not. */
+    giveBack(questionId: string, sent: Promise<unknown>): void {
+      givingBack.set(questionId, Promise.all([givingBack.get(questionId), sent.catch(() => {})]));
     },
-    listensSettled,
+    givenBack(questionId: string): Promise<unknown> { return givingBack.get(questionId) ?? Promise.resolve(); },
     /** The card is answered: its replay loads on Play, so the open card's clip is let go. */
     forgetClip(questionId: string): void { answered.add(questionId); clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },
-    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); answered.clear(); unsettled.clear(); clips.clear(); opened.clear(); },
+    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); answered.clear(); givingBack.clear(); clips.clear(); opened.clear(); },
   };
 }
 export type PlaybackStore = ReturnType<typeof createPlaybackStore>;
