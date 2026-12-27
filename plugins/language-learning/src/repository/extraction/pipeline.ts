@@ -526,8 +526,10 @@ function batchRows() {
   const observations: NewObservation[] = [];
   const attempts = new Set<string>();
   const usedRefs = new Set<string>();
+  /** The extractor's rows that are saved. */
+  const extractorRows: { messageId: string; target: Target; proposedKey: string | null }[] = [];
   return {
-    observations, usedRefs,
+    observations, usedRefs, extractorRows,
     /** Whether this word has no row from this message yet; it has one from now on. */
     first: (target: Target, messageId: string) => {
       const attempt = `${targetKey(target)}\u0000${messageId}`;
@@ -611,22 +613,19 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
           question_type: test.type, used_form: base.used_form ?? decided.quote, fix: decided.outcome === "right" ? null : base.fix });
       }
       rows.add(target, base);
+      rows.extractorRows.push({ messageId: o.message_id, target, proposedKey });
     }
   });
 }
 
-/** The observations a practice type's code writes, each only where the extractor recorded nothing on that word from
- * that message (matched by the declared-word rule). A form that is not saved is saved with its meaning, or skipped when
+/** The observations a practice type's code writes, each only where no row of the extractor's is saved on that word from
+ * that message (matched by the declared-word rule; a row dropped above records nothing). A form that is not saved is saved with its meaning, or skipped when
  * it has none. */
 function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match: { targets, proposedKeys, newRefOf, addNewItem }, marks, facts }: BatchRead): void {
   const { chatId, declaredOf, questions } = marks;
   for (const m of batch.messages) for (const code of m.codeObservations ?? []) {
     const declared = declaredOf([code.entry], m.id);
-    const filled = extracted.items.some((item, index) => {
-      const target = targets[index];
-      return !!target && item.observations.some(o => o.message_id === m.id) && isDeclared(declared, target, proposedKeys[index] ?? null);
-    });
-    if (filled) continue;
+    if (rows.extractorRows.some(row => row.messageId === m.id && isDeclared(declared, row.target, row.proposedKey))) continue;
     let target: Target | null = null;
     if ("id" in code.entry) target = store.item(code.entry.id)?.language === language ? { itemId: code.entry.id } : null;
     else {

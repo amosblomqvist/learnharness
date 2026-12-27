@@ -448,3 +448,28 @@ for (const answer of ["the other word with its letters", "a new word"] as const)
     assert.deepEqual(saved(door), [["unprompted", "right", null]], "the thinking alone");
   });
 }
+
+it("saves a hinge reading's look-up on a word whose score from the picked option was dropped", async t => {
+  const h = await harness([], (def, given) => (def === "resolve-v1" ? resolveSame(given) : def === "extract-v1" ? { items: [
+    { kind: "word", form: "madera", meaning: "wood", basis: "tested", observations: [{ message_id: "q1", modality: "read", task: "options", help: "none", outcome: "right", used_form: "madera", quote: "madera" }] },
+  ] } : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds }));
+  t.after(h.dispose);
+  const forms = ["banco", "madera", "puerta"];
+  const words = ["bank", "wood", "door"].map((meaning, i) => ({ ref: String(i), language: "es", kind: "word" as const, form: forms[i]!, form_key: forms[i]!, meaning }));
+  const ids = (await h.store.saveBatch("old", "x1", words, words.map((word, i) =>
+    ({ ...freeRecall(`x${i}`, word.form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: word.ref }) as never))).itemIds;
+  const label = "El banco de madera";
+  const payload = { target: [{ id: ids[0]! }], language: "es", text: [[{ w: "banco", meaning: "bank" }, { w: "madera", meaning: "wood" }, { w: "puerta", meaning: "door" }]],
+    questions: [{ sentence: 1, question: "?", options: [{ label }, { label: "Nada" }], correctAnswer: "Nada" }] };
+  h.record.kind = PRACTICE as never;
+  h.record.messages = [
+    ...hingePose(1, payload),
+    hingeSubmit("q1", 1, { status: "answered", question: 1, choice: label, tapped: ["madera", "puerta"] }, { question: 1, word: "banco", correct: false, lookedUp: false }),
+    ...hingeConclude(1),
+  ] as unknown as ChatRecord["messages"];
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  const saved = (item: number) => h.store.allObservations(item).filter(o => o.message_id === "q1").map(o => [o.task, o.outcome, o.claim]);
+  assert.deepEqual(saved(ids[1]!), [[null, null, "asked_meaning"]], "the word in the picked option, looked up");
+  assert.deepEqual(saved(ids[2]!), [[null, null, "asked_meaning"]], "a word the extractor said nothing about");
+});
