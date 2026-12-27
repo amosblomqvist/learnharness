@@ -85,7 +85,9 @@ Writable plugin files live under `<learning data>/core-plugin-data/language-lear
 
 Both files are read again at each use. While one cannot be read, speech runs on what
 was last read from it (the defaults, if it was unreadable at startup), the settings page
-names the file, and nothing is saved over it: fix or move it.
+names the file, and nothing is saved over it: fix or move it. A file that is moved away
+counts as absent. Any change of the saved key, made here or in the file, forgets the
+model and voice lists the old key saw.
 
 ### Why the key lives in the plugin
 

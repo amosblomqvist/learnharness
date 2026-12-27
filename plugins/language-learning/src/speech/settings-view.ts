@@ -313,8 +313,9 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   let loadingModels = false, loadingVoices = false;
   /** Takes a status, unless it is from before the last key change seen here. A new provider or key forgets the lists. */
   const adopt = (next: ListeningStatus): boolean => {
-    if (signal.aborted || (status && next.keyRevision < status.keyRevision)) return false;
-    if (status && (status.provider !== next.provider || status.hasKey !== next.hasKey || status.keyRevision !== next.keyRevision)) {
+    const restarted = status !== undefined && status.keyEpoch !== next.keyEpoch;
+    if (signal.aborted || (status && !restarted && next.keyRevision < status.keyRevision)) return false;
+    if (status && (restarted || status.provider !== next.provider || status.hasKey !== next.hasKey || status.keyRevision !== next.keyRevision)) {
       lists++;
       models = undefined; dialogueModels = undefined; modelsError = undefined; voices = undefined; voicesError = undefined;
       loadingModels = false; loadingVoices = false;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import type { ModelInfo, VoiceRef } from "./engine/provider.ts";
 
@@ -150,23 +151,25 @@ export function writeJson(directory: string, file: string, value: unknown): void
 export function createSettingsStore(directory: string) {
   const settingsFile = path.join(directory, "settings.json");
   const credentialsFile = path.join(directory, "credentials.json");
-  const savedSettings = readJson(settingsFile, readSettings, structuredClone(DEFAULT_SETTINGS));
-  const savedKeys = readJson<Record<string, string>>(credentialsFile, readKeys, {});
-  let settings = savedSettings.value;
-  let keys = savedKeys.value;
-  // Set while that file can't be read: memory holds the defaults, and the file is left as it is.
-  let settingsUnreadable = savedSettings.unreadable;
-  let keysUnreadable = savedKeys.unreadable;
-  /** The files are read again at each use, so one that stops being readable is never saved over, and one that is
-   * fixed or moved needs no restart. What was read last stays in use while a file is missing or unreadable. */
+  let settings = structuredClone(DEFAULT_SETTINGS);
+  let keys: Record<string, string> = {};
+  // Set while that file can't be read: it is left as it is, and what was read last stays in use.
+  let settingsUnreadable = false;
+  let keysUnreadable = false;
+  let keyRevision = 0;
+  /** The files are read again at each use: one that stops being readable is never saved over, one that is fixed needs
+   * no restart, and one that is moved away counts as absent, as at startup. */
   const reread = () => {
-    const nextSettings = readJson<ListeningSettings | null>(settingsFile, readSettings, null);
+    const nextSettings = readJson(settingsFile, readSettings, structuredClone(DEFAULT_SETTINGS));
     settingsUnreadable = nextSettings.unreadable;
-    if (nextSettings.value) settings = nextSettings.value;
-    const nextKeys = readJson<Record<string, string> | null>(credentialsFile, readKeys, null);
+    if (!settingsUnreadable) settings = nextSettings.value;
+    const nextKeys = readJson<Record<string, string>>(credentialsFile, readKeys, {});
     keysUnreadable = nextKeys.unreadable;
-    if (nextKeys.value) keys = nextKeys.value;
+    if (keysUnreadable || isDeepStrictEqual(nextKeys.value, keys)) return;
+    keys = nextKeys.value;
+    keyRevision++;
   };
+  reread();
   const refusal = (what: string, file: string) =>
     new Error(`${what}, because ${file} can't be read and saving would overwrite it. Fix or move that file, then try again.`);
   const writeKeys = (change: (next: Record<string, string>) => void) => {
@@ -176,6 +179,7 @@ export function createSettingsStore(directory: string) {
     change(next);
     writeJson(directory, credentialsFile, { version: 1, keys: next });
     keys = next;
+    keyRevision++;
   };
   const writeSettings = (next: ListeningSettings) => {
     const value = structuredClone(next);
@@ -193,6 +197,8 @@ export function createSettingsStore(directory: string) {
       return `The saved speech ${unreadable.map(([name]) => name).join(" and ")} ${files} could not be read: ${unreadable.map(([, file]) => file).join(", ")}. Nothing is saved over ${them}. Fix or move ${them} to save your settings again.`;
     },
     settings(): ListeningSettings { reread(); return structuredClone(settings); },
+    /** Rises with every key saved or removed here, and every change to the keys found in the file. */
+    keyRevision(): number { reread(); return keyRevision; },
     key(provider: string): string | undefined { reread(); return keys[provider]; },
     hasKey(provider: string): boolean { reread(); return keys[provider] !== undefined; },
     saveSettings(next: ListeningSettings): ListeningSettings {

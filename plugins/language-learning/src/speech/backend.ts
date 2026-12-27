@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { PluginBackendContext, PluginInstructions } from "learnharness-plugin-api";
 import { PREDICT_TOOL, answerProblems, definition, gradeListening, listeningInstructions, questionProblems, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
@@ -44,9 +45,10 @@ export interface ListeningStatus {
   languageVoices?: Record<string, VoiceRef>;
   /** False after the key turned out to lack "Voices: Read"; names then can't be shown. */
   voicesReadable: boolean;
-  /** Rises with each key saved or removed, across restarts too: it tells an open settings page that its lists are the
-   * old key's, and which of two replies is the newer. */
+  /** Rises with each change of the saved keys: it tells an open settings page that its lists are the old key's, and
+   * which of two replies is the newer. It counts from the backend's start, which `keyEpoch` names. */
   keyRevision: number;
+  keyEpoch: string;
   /** Shown on the settings page while a saved settings or credentials file can't be read; names it. */
   notice?: string;
 }
@@ -216,97 +218,114 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
   /** The last live voice list per provider; choosing a listed voice needs no extra lookup. */
   const listedVoices = new Map<string, VoiceRef[]>();
   let voicesReadable = true;
-  let keyRevision = Date.now();
+  let seen = store.keyRevision();
+  /** The lists and the missing permission belong to the key they were seen with; a changed key forgets them. Call
+   * before reading or setting any of them. */
+  const revision = () => {
+    const now = store.keyRevision();
+    if (now !== seen) { seen = now; voicesReadable = true; listed.clear(); listedVoices.clear(); }
+    return now;
+  };
   const noteVoicesError = (error: unknown) => {
     if (error instanceof SpeechError && error.missingPermission === "Voices: Read" && voicesReadable) { voicesReadable = false; changed(); }
   };
 
-  /** Asks the provider with the saved key. If that key is replaced or removed meanwhile, the answer (or failure) is
-   * the old key's: it is dropped, and asked for again with the key saved now. */
-  const withKey = async <T>(provider: { id: string; label: string }, request: (apiKey: string) => Promise<T>): Promise<T> => {
+  /** Asks the provider with the saved key, and takes the answer or failure only while the keys are unchanged; else it
+   * asks again with the key saved now. `answer` and `failure` run in the same step as that check, so what they publish
+   * or save is that key's. */
+  const withKey = async <T, R>(provider: { id: string; label: string }, request: (apiKey: string) => Promise<T>,
+    take: { answer(value: T): R; failure?(error: unknown): R; keyGone?(): R }): Promise<R> => {
     for (;;) {
+      const asked = revision();
       const apiKey = store.key(provider.id);
-      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
-      try {
-        const answer = await request(apiKey);
-        if (store.key(provider.id) === apiKey) return answer;
-      } catch (error) {
-        if (store.key(provider.id) === apiKey) throw error;
+      if (!apiKey) {
+        if (take.keyGone) return take.keyGone();
+        throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
       }
+      let value: T;
+      try { value = await request(apiKey); }
+      catch (error) {
+        if (revision() === asked) {
+          if (take.failure) return take.failure(error);
+          throw error;
+        }
+        assertActive();
+        continue;
+      }
+      if (revision() === asked) return take.answer(value);
       assertActive();
     }
   };
 
   /** A listed voice is used as listed; a pasted one is checked with the provider. Without the
-   * "Voices: Read" permission (or without a key) the bare ID is saved, so nothing that worked
-   * before stops working. */
-  const resolveVoice = async (voiceId: string): Promise<VoiceRef> => {
+   * "Voices: Read" permission (or without a key) the bare ID is used, so nothing that worked
+   * before stops working. `use` saves it in the same step as the key check. */
+  const withVoice = async <R>(voiceId: string, use: (voice: VoiceRef) => R): Promise<R> => {
     const settings = store.settings();
     const provider = providerFor(settings);
+    revision();
     const known = listedVoices.get(provider.id)?.find(voice => voice.voiceId === voiceId);
-    if (known) return known;
-    if (!store.key(provider.id)) return { voiceId };
-    try {
-      const voice = await withKey(provider, apiKey => provider.getVoice(apiKey, voiceId, lifetime));
-      // The key can read voices after all (for example, the permission was turned on since).
-      voicesReadable = true;
-      return voice;
-    } catch (error) {
-      // The key was removed during the check.
-      if (error instanceof SpeechError && error.code === "key_missing") return { voiceId };
-      noteVoicesError(error);
-      if (error instanceof SpeechError && error.missingPermission === "Voices: Read") return { voiceId };
-      if (error instanceof SpeechError) throw new Error(error.message);
-      if (lifetime.aborted && error === lifetime.reason) throw error;
-      throw new Error("Couldn't check this voice. Try again.");
-    }
+    if (known) return use(known);
+    const bare = () => use({ voiceId });
+    if (!store.key(provider.id)) return bare();
+    return withKey(provider, apiKey => provider.getVoice(apiKey, voiceId, lifetime), {
+      answer: voice => {
+        // The key can read voices after all (for example, the permission was turned on since).
+        voicesReadable = true;
+        return use(voice);
+      },
+      failure: error => {
+        noteVoicesError(error);
+        if (error instanceof SpeechError && error.missingPermission === "Voices: Read") return bare();
+        if (error instanceof SpeechError) throw new Error(error.message);
+        if (lifetime.aborted && error === lifetime.reason) throw error;
+        throw new Error("Couldn't check this voice. Try again.");
+      },
+      keyGone: bare,
+    });
   };
 
   return {
-    voicesReadable: () => voicesReadable,
-    keyRevision: () => keyRevision,
-    listedModels: (providerId: string) => listed.get(providerId),
-    /** A new or removed key may have other permissions and see other models and voices. */
-    keyChanged(providerId: string) {
-      voicesReadable = true;
-      listed.delete(providerId);
-      listedVoices.delete(providerId);
-      keyRevision = Math.max(keyRevision + 1, Date.now());
-    },
+    voicesReadable: () => { revision(); return voicesReadable; },
+    keyRevision: revision,
+    listedModels: (providerId: string) => { revision(); return listed.get(providerId); },
 
     /** Refresh the selected model's snapshot from the live list. A saved model that is
      * missing from the list is kept as it is; the settings page warns about it. */
     async listModels() {
       const settings = store.settings();
       const provider = providerFor(settings);
-      const models = await withKey(provider, apiKey => provider.listModels(apiKey, lifetime));
-      assertActive();
-      listed.set(provider.id, models);
-      const dialogueModels = models.filter(model => provider.isDialogueModel(model));
-      const current = store.settings();
-      if (current.provider === settings.provider) {
-        // Only a first choice uses the default rule; an existing choice is never replaced silently.
-        const selected = models.find(model => model.id === current.modelId) ?? (current.model ? undefined : chooseModel(models, current.modelId, provider.preferredDefaultModel));
-        const selectedDialogue = dialogueModels.find(model => model.id === current.dialogue.modelId)
-          ?? (current.dialogue.model ? undefined : chooseModel(dialogueModels, current.dialogue.modelId, provider.preferredDialogueModel));
-        const next = structuredClone(current);
-        if (selected) { next.modelId = selected.id; next.model = selected; }
-        if (selectedDialogue) { next.dialogue.modelId = selectedDialogue.id; next.dialogue.model = selectedDialogue; }
-        if (JSON.stringify(next) !== JSON.stringify(current)) store.saveModelSnapshot(next);
-      }
-      return { models, dialogueModels, status: changed() };
+      return withKey(provider, apiKey => provider.listModels(apiKey, lifetime), { answer: models => {
+        assertActive();
+        listed.set(provider.id, models);
+        const dialogueModels = models.filter(model => provider.isDialogueModel(model));
+        const current = store.settings();
+        if (current.provider === settings.provider) {
+          // Only a first choice uses the default rule; an existing choice is never replaced silently.
+          const selected = models.find(model => model.id === current.modelId) ?? (current.model ? undefined : chooseModel(models, current.modelId, provider.preferredDefaultModel));
+          const selectedDialogue = dialogueModels.find(model => model.id === current.dialogue.modelId)
+            ?? (current.dialogue.model ? undefined : chooseModel(dialogueModels, current.dialogue.modelId, provider.preferredDialogueModel));
+          const next = structuredClone(current);
+          if (selected) { next.modelId = selected.id; next.model = selected; }
+          if (selectedDialogue) { next.dialogue.modelId = selectedDialogue.id; next.dialogue.model = selectedDialogue; }
+          if (JSON.stringify(next) !== JSON.stringify(current)) store.saveModelSnapshot(next);
+        }
+        return { models, dialogueModels, status: changed() };
+      } });
     },
 
     async listVoices() {
       const settings = store.settings();
       const provider = providerFor(settings);
-      let voices: VoiceRef[];
-      try { voices = await withKey(provider, apiKey => provider.listVoices(apiKey, lifetime)); }
-      catch (error) { noteVoicesError(error); throw error; }
-      assertActive();
-      listedVoices.set(provider.id, voices);
-      if (!voicesReadable) voicesReadable = true;
-      return { voices, status: changed() };
+      return withKey(provider, apiKey => provider.listVoices(apiKey, lifetime), {
+        answer: voices => {
+          assertActive();
+          listedVoices.set(provider.id, voices);
+          voicesReadable = true;
+          return { voices, status: changed() };
+        },
+        failure: error => { noteVoicesError(error); throw error; },
+      });
     },
 
     /** The listening voice, or one more dialogue voice. */
@@ -318,21 +337,23 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
       const id = (voiceId as string).trim();
       const early = target === "dialogue" ? dialogueVoiceProblem(store.settings().dialogue.voices, id) : undefined;
       if (early) throw new Error(early);
-      const voice = readVoiceRef(await resolveVoice(id)) ?? { voiceId: id };
-      assertActive();
-      const next = store.settings();
-      if (target === "listening") {
-        next.voiceId = voice.voiceId;
-        if (voice.name || voice.labels) next.voice = voice;
-        else delete next.voice;
-      } else {
-        // Re-check: another window may have changed the list while the lookup ran.
-        const late = dialogueVoiceProblem(next.dialogue.voices, voice.voiceId);
-        if (late) throw new Error(late);
-        next.dialogue.voices.push(voice);
-      }
-      store.saveSettings(next);
-      return changed();
+      return withVoice(id, found => {
+        const voice = readVoiceRef(found) ?? { voiceId: id };
+        assertActive();
+        const next = store.settings();
+        if (target === "listening") {
+          next.voiceId = voice.voiceId;
+          if (voice.name || voice.labels) next.voice = voice;
+          else delete next.voice;
+        } else {
+          // Re-check: another window may have changed the list while the lookup ran.
+          const late = dialogueVoiceProblem(next.dialogue.voices, voice.voiceId);
+          if (late) throw new Error(late);
+          next.dialogue.voices.push(voice);
+        }
+        store.saveSettings(next);
+        return changed();
+      });
     },
 
     /** A language's own voice, chosen from the list or pasted as the listening voice is. */
@@ -341,12 +362,14 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
       const code = languageOf(language);
       const problem = voiceIdProblem(voiceId);
       if (problem) throw new Error(problem);
-      const voice = readVoiceRef(await resolveVoice((voiceId as string).trim())) ?? { voiceId: (voiceId as string).trim() };
-      assertActive();
-      const next = store.settings();
-      next.languageVoices = { ...next.languageVoices, [code]: voice };
-      store.saveSettings(next);
-      return changed();
+      const id = (voiceId as string).trim();
+      return withVoice(id, found => {
+        assertActive();
+        const next = store.settings();
+        next.languageVoices = { ...next.languageVoices, [code]: readVoiceRef(found) ?? { voiceId: id } };
+        store.saveSettings(next);
+        return changed();
+      });
     },
   };
 }
@@ -425,6 +448,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   else ctx.signal.addEventListener("abort", end, { once: true });
   const lifetime = ended.signal;
   const assertActive = () => { if (lifetime.aborted) throw lifetime.reason; };
+  const keyEpoch = randomUUID();
   const ready = readiness(providers, store);
   const { providerFor, isReady, isDialogueReady } = ready;
   const status = (): ListeningStatus => {
@@ -450,6 +474,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       ...(settings.languageVoices ? { languageVoices: settings.languageVoices } : {}),
       voicesReadable: catalog.voicesReadable(),
       keyRevision: catalog.keyRevision(),
+      keyEpoch,
       ...(store.notice ? { notice: store.notice } : {}),
     };
   };
@@ -572,14 +597,12 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       const problem = provider.validateKeyShape(apiKey);
       if (problem) throw new Error(problem);
       store.saveKey(provider.id, apiKey);
-      catalog.keyChanged(provider.id);
       return changed();
     }),
     ctx.handle("remove-key", () => {
       assertActive();
       const provider = providerFor(store.settings());
       store.removeKey(provider.id);
-      catalog.keyChanged(provider.id);
       return changed();
     }),
     ctx.handle("save-speech-settings", input => {

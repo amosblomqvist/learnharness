@@ -93,8 +93,9 @@ test("the type registers at activation; poses are refused and instructions withh
   for (const hook of [validateQuestion, validateAnswer, gradeAnswer]) assert.equal(typeof hook, "function");
   const pose = () => validateQuestion!({ chatId: "c", variant: "probe", contractVersion: 1, input: { question: "?", payload: { audio: { text: "hola", language: "es" }, format: "recall", correctAnswer: "hi" } } } as never) ?? [];
   assert.match(pose()[0]!, /isn't set up/);
-  const { keyRevision, ...initial } = await h.call("get-status");
-  assert.ok(keyRevision > 0);
+  const { keyRevision, keyEpoch, ...initial } = await h.call("get-status");
+  assert.equal(keyRevision, 0);
+  assert.ok(keyEpoch);
   assert.deepEqual(initial, { providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: false, voiceId: "", modelId: "eleven_flash_v2_5", ready: false, dialogue: DIALOGUE_DEFAULTS, voicesReadable: true });
   await h.call("save-key", { apiKey: KEY });
   const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
@@ -241,6 +242,58 @@ test("a replaced or removed key forgets the lists the old one saw and raises the
   assert.deepEqual((await h.call("get-status")).model, flash);
   await h.call("remove-key");
   assert.ok((await revision()) > second);
+  h.cleanup();
+});
+
+test("a key saved at any moment around an old key's answer leaves nothing of the old key listed or chosen as the new one's", async t => {
+  for (let depth = 0; depth < 12; depth++) {
+    const h = await harness(t);
+    await h.call("save-key", { apiKey: KEY });
+    let asked = "";
+    h.voiceBehavior.hold = async apiKey => { asked = apiKey; };
+    h.voiceBehavior.list = () => asked === KEY ? [diego] : [lucia];
+    h.voiceBehavior.get = () => ({ voiceId: rachel.voiceId, name: asked === KEY ? "old" : "new" });
+    /** Saves another key `depth` turns after the request was made. */
+    const replace = async (apiKey: string) => {
+      for (let i = 0; i < depth; i++) await undefined;
+      return h.call("save-key", { apiKey });
+    };
+    const listing = h.call<{ voices: VoiceRef[]; status: ListeningStatus }>("list-voices");
+    const replaced = await replace(`${KEY}-new`);
+    const listed = await listing;
+    if (listed.status.keyRevision >= replaced.keyRevision) assert.deepEqual(listed.voices, [lucia], `the old voices were labelled as the new key's, depth ${depth}`);
+    // The old key's list must not stand in for a check with the new key.
+    asked = "";
+    await h.call("choose-voice", { target: "listening", voiceId: diego.voiceId }).catch(() => {});
+    if (listed.status.keyRevision < replaced.keyRevision) assert.equal(asked, `${KEY}-new`, `the old voices were listed again, depth ${depth}`);
+
+    const choosing = h.call("choose-voice", { target: "listening", voiceId: rachel.voiceId });
+    const again = await replace(`${KEY}-newer`);
+    const chosen = await choosing;
+    if (chosen.keyRevision >= again.keyRevision) assert.equal(chosen.voice?.name, "new", `depth ${depth}`);
+    if (chosen.keyRevision >= again.keyRevision) assert.equal(asked, `${KEY}-newer`, `a voice checked with the replaced key was saved after it, depth ${depth}`);
+    h.cleanup();
+  }
+});
+
+test("a key changed in the credentials file counts like one saved here, and a file moved away leaves no key", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const credentialsFile = path.join(h.directory, "credentials.json");
+  const first = (await h.call("get-status")).keyRevision;
+  await fs.writeFile(credentialsFile, "{ broken");
+  assert.equal((await h.call("get-status")).keyRevision, first, "what was read last is still used");
+  await fs.writeFile(credentialsFile, JSON.stringify({ version: 1, keys: { elevenlabs: `${KEY}-new` } }));
+  await assert.rejects(h.call("save-speech-settings", { modelId: other.id }), /Reload the model list/);
+  const second = (await h.call("get-status")).keyRevision;
+  assert.ok(second > first);
+  await fs.rename(credentialsFile, `${credentialsFile}.bak`);
+  const moved = await h.call("get-status");
+  assert.equal(moved.hasKey, false);
+  assert.equal(moved.ready, false);
+  assert.ok(moved.keyRevision > second);
+  await assert.rejects(h.call("synthesize", { text: "hola" }), /Add your ElevenLabs API key/);
+  assert.equal(h.syntheses.length, 0);
   h.cleanup();
 });
 
