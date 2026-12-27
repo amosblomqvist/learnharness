@@ -73,6 +73,8 @@ export interface RenderedMessage {
   /** A submission only the code may score, with no result of its check (its card says "Not checked."): no score is saved
    * on the judged word. */
   unchecked?: true;
+  /** A submission whose answer is an option the tutor wrote: that text, and the learner's own thinking beside it. */
+  pick?: { option: string; thinking: string };
   /** This submission rebuilds a hidden passage: the extractor may list its judged words as said another
    * way, and a right answer on a judged word must hold the word in the rebuild. */
   rebuild?: true;
@@ -266,6 +268,7 @@ class Rendering {
   codeObservations: RenderedMessage["codeObservations"];
   codeAnswer: RenderedMessage["codeAnswer"];
   unchecked = false;
+  pick: RenderedMessage["pick"];
   rebuild = false;
   verdict = false;
   slowPlayback = false;
@@ -296,7 +299,7 @@ class Rendering {
     const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
     return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
       ...(this.test ? { test: this.test } : {}), ...(this.question === undefined ? {} : { question: this.question }), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
-      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
+      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.pick ? { pick: this.pick } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
 }
@@ -527,7 +530,10 @@ function renderPracticeSubmission(envelope: SubmissionEnvelope, { type, payload 
     }
   }
   out.processing(envelope.processing);
-  if (judged && answer !== null) labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
+  if (judged && answer !== null) {
+    if (type.optionAnswer) out.pick = { option: oneLine(answer), thinking: typeof envelope.thinking === "string" ? oneLine(envelope.thinking) : "" };
+    labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
+  }
 }
 
 /** What the code sets on a practice submission that is evidence: the modality and task of the form it judges, so the

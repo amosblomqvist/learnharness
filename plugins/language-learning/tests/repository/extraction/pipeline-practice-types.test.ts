@@ -398,3 +398,53 @@ it("after the settle save, a tap on a hinge token marked new writes its claim on
   assert.deepEqual(claims(went!), []);
   assert.deepEqual(ids("ذهب"), [went, gold], "one word ذهب gold");
 });
+
+for (const answer of ["the other word with its letters", "a new word"] as const) {
+  it(`counts a score that quotes only the picked option for the hinge question's word alone, with the resolver answering ${answer}; claims and what the learner's thinking holds stay`, async t => {
+    let bench = 0;
+    const pick = (quote: string) => ({ message_id: "q1", modality: "read", task: "options", help: "none", outcome: "right", used_form: quote, quote });
+    let ids: number[] = [];
+    const h = await harness([], (def, given) => {
+      if (def === "resolve-v1") return { decisions: given.items.map((i: { index: number; form: string; candidates: { id: number }[] }) =>
+        ({ index: i.index, match: i.form !== "banco" ? i.candidates[0]!.id : answer === "a new word" ? "new" : bench })) };
+      if (def !== "extract-v1") return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
+      const word = (form: string, meaning: string) => ({ kind: "word", form, meaning, basis: "tested" });
+      return { items: [
+        // Named by its spelling, not its id, and read as the other "banco".
+        { kind: "word", form: "banco", meaning: "bench", basis: "tested", observations: [pick("banco")] },
+        { ...word("madera", "wood"), observations: [pick("madera")] },
+        { kind: "word", form: "parque", meaning: "park", basis: "tested", observations: [pick("parque")] },
+        { ...word("mesa", "table"), basis: "self_report", observations: [{ message_id: "q1", claim: "dont_know", quote: "mesa" }] },
+        { ...word("silla", "chair"), observations: [pick("silla")] },
+        { ...word("puerta", "door"), observations: [pick("puerta")] },
+      ] };
+    });
+    t.after(h.dispose);
+    const words = ["bank", "bench", "wood", "table", "chair", "door"].map((meaning, i) => ({ ref: String(i), language: "es", kind: "word" as const,
+      form: ["banco", "banco", "madera", "mesa", "silla", "puerta"][i]!, form_key: ["banco", "banco", "madera", "mesa", "silla", "puerta"][i]!, meaning }));
+    ids = (await h.store.saveBatch("old", "x1", words, words.map((word, i) =>
+      ({ ...freeRecall(`x${i}`, word.form), claim: null, fix: null, chat_id: "old", occurred_at: "2026-11-01T00:00:00.000Z", item_ref: word.ref }) as never))).itemIds;
+    bench = ids[1]!;
+    const label = "El banco de madera, la mesa, la silla y el parque";
+    const payload = { target: [{ id: ids[0]! }], language: "es", text: [[{ w: "banco", meaning: "bank" }]],
+      questions: [{ sentence: 1, question: "?", options: [{ label }, { label: "Nada" }], correctAnswer: "Nada" }] };
+    h.record.kind = PRACTICE as never;
+    h.record.messages = [
+      ...hingePose(1, payload),
+      hingeSubmit("q1", 1, { status: "answered", question: 1, choice: label, tapped: [] }, { question: 1, word: "banco", correct: false, lookedUp: false }, "Vi la silla y la puerta."),
+      ...hingeConclude(1),
+    ] as unknown as ChatRecord["messages"];
+    await h.deliver();
+    assert.equal(h.pipeline.status.lastError, null);
+    const saved = (item: number) => h.store.allObservations(item).filter(o => o.message_id === "q1").map(o => [o.task, o.outcome, o.claim]);
+    const [bank, , wood, table, chair, door] = ids as [number, number, number, number, number, number];
+    assert.deepEqual(saved(bank), [["options", "wrong", null]], "the code's answer on the question's word");
+    assert.deepEqual(saved(bench), [], "no pass from the tutor's option on the other word");
+    assert.deepEqual(saved(wood), [], "nor on any other saved word in it");
+    assert.equal(h.store.itemByKey("es", "parque"), undefined, "no word saved from the tutor's option");
+    assert.equal(h.store.itemsIn("es").length, 6);
+    assert.deepEqual(saved(table), [[null, null, "dont_know"]], "a claim stays");
+    assert.deepEqual(saved(chair), [["unprompted", "right", null]], "the thinking holds it too");
+    assert.deepEqual(saved(door), [["unprompted", "right", null]], "the thinking alone");
+  });
+}

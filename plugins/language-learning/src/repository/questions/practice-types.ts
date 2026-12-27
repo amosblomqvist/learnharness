@@ -77,6 +77,9 @@ export interface PracticeType<Payload = unknown, Submission = unknown> {
   /** Only the code scores the judged word: where `codeAnswer` decides none, the extractor's score is not saved either.
    * Otherwise the extractor's row stands. */
   codeGraded?: true;
+  /** The answer is the text of an option, which the tutor wrote, so it shows the learner using no other word in it: a
+   * score quoting only that text counts for the judged word alone. */
+  optionAnswer?: true;
   /** Each answer that is not "I don't know" rebuilds a hidden passage. The extractor may list a judged word
    * of it as said another way (the code then writes nothing on it), and a right answer on a judged word whose form is not
    * in the answer is saved wrong, unless the answer holds it typed in a romanization (then saved as heard). */
@@ -161,6 +164,7 @@ const storyPracticeType: PracticeType<StoryPayload, StorySubmission> = {
 const hingePracticeType: PracticeType<HingePayload, HingeSubmission> = {
   typeId: HINGE_TYPE_ID,
   codeGraded: true,
+  optionAnswer: true,
   read: payload => {
     const p = object(payload);
     return p && Array.isArray(p.target) && Array.isArray(p.text) && Array.isArray(p.questions) ? p as unknown as HingePayload : null;

@@ -426,6 +426,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   // The answer the code decided on a submission's judged word (a hinge answer).
   const codeAnswers = new Map(batch.messages.flatMap(m => (m.codeAnswer ? [[m.id, m.codeAnswer] as const] : [])));
   const unchecked = new Set(batch.messages.filter(m => m.unchecked).map(m => m.id));
+  const picks = new Map(batch.messages.flatMap(m => (m.pick ? [[m.id, m.pick] as const] : [])));
   // Each rebuild's judged words with the form the passage named for them (appears_as), from the question.
   const namedForms = new Map<string, { entry: unknown; form: string }[]>();
   for (const m of batch.messages) {
@@ -434,6 +435,11 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   }
   return {
     chatId, evidence, declaredOf, questions, rebuild, codeAnswers, unchecked, namedForms,
+    /** Whether this quote is from an option the learner picked and from nothing they wrote themselves. */
+    quotesOnlyPick: (messageId: string, quote: string) => {
+      const pick = picks.get(messageId);
+      return !!pick && pick.option.includes(quote) && !pick.thinking.includes(quote);
+    },
     occurredAt: (messageId: string) => new Date(timestamps.get(messageId) ?? Date.now()).toISOString(),
     /** `laterWord`: the word's key in an open practice problem already had its first answer before this message. */
     helpOf: (messageId: string, help: string | undefined, laterWord: boolean) =>
@@ -545,7 +551,9 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
     const pressOnly = (o: { message_id: string; quote: string }) => !(evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
     const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey))
       && !(!o.claim && pressOnly(o) && marks.tested(o.message_id) && !marks.testOf(o.message_id, target, proposedKey))
-      && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey)));
+      && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey))
+      // A picked option is the tutor's text: a score that quotes only it counts for the question's word alone.
+      && !(!o.claim && marks.quotesOnlyPick(o.message_id, o.quote) && !marks.testOf(o.message_id, target, proposedKey)));
     if (!kept.length) return;
     rows.use(target);
     for (const o of kept) {
