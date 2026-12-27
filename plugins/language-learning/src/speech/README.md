@@ -15,7 +15,7 @@ small interface so others can be added later.
 
 ## Core plugin and setup
 
-Enable Language Learning in **Settings → Core plugins**, then open its settings page. Its **Text-to-speech** section has:
+Language Learning is not built into a LearnHarness release yet. In a release that has it built in, enable it in **Settings → Core plugins**, then open its settings page. Its **Text-to-speech** section has:
 
 1. **Provider**: ElevenLabs (the only provider in this version).
 2. **API key**: paste an ElevenLabs API key and press **Save key**. Only a format check
