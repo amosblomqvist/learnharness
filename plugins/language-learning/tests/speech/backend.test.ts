@@ -228,6 +228,27 @@ test("a list asked for with a key that is then replaced or removed is asked for 
   h.cleanup();
 });
 
+test("a settings or credentials file that stops being readable while the plugin runs is never saved over", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const settingsFile = path.join(h.directory, "settings.json"), credentialsFile = path.join(h.directory, "credentials.json");
+  const good = await fs.readFile(settingsFile, "utf8");
+  await fs.writeFile(settingsFile, "{ broken");
+  await fs.writeFile(credentialsFile, "{ broken too");
+  await assert.rejects(h.call("save-speech-settings", { showSpeaker: false }), /weren't saved/);
+  await assert.rejects(h.call("remove-key"), /wasn't changed/);
+  await assert.rejects(h.call("save-key", { apiKey: KEY }), /wasn't changed/);
+  await h.call("list-models");
+  assert.equal(await fs.readFile(settingsFile, "utf8"), "{ broken");
+  assert.equal(await fs.readFile(credentialsFile, "utf8"), "{ broken too");
+  const status = await h.call("get-status");
+  assert.ok(status.notice!.includes(settingsFile) && status.notice!.includes(credentialsFile));
+  assert.equal(status.ready, true, "what was read last is still used");
+  await fs.writeFile(settingsFile, good);
+  assert.equal((await h.call("save-speech-settings", { showSpeaker: false })).dialogue.showSpeaker, false);
+  h.cleanup();
+});
+
 test("loading the model list alone doesn't clear the settings notice", async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-notice-models-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));

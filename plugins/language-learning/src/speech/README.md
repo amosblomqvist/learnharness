@@ -83,9 +83,9 @@ Writable plugin files live under `<learning data>/core-plugin-data/language-lear
 | `credentials.json` | API keys per provider, owner-only (`0600`) on macOS and Linux, written atomically |
 | `cache/speech/` | Generated audio (see below) |
 
-If `settings.json` or `credentials.json` cannot be read, speech runs on defaults and
-the settings page names the file. Nothing is saved over it: fix or move it, and the
-next use reads it again.
+Both files are read again at each use. While one cannot be read, speech runs on what
+was last read from it (the defaults, if it was unreadable at startup), the settings page
+names the file, and nothing is saved over it: fix or move it.
 
 ### Why the key lives in the plugin
 

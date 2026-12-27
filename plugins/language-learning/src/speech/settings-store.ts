@@ -157,16 +157,15 @@ export function createSettingsStore(directory: string) {
   // Set while that file can't be read: memory holds the defaults, and the file is left as it is.
   let settingsUnreadable = savedSettings.unreadable;
   let keysUnreadable = savedKeys.unreadable;
-  /** An unreadable file is tried again at each use, so fixing or moving it needs no restart. */
+  /** The files are read again at each use, so one that stops being readable is never saved over, and one that is
+   * fixed or moved needs no restart. What was read last stays in use while a file is missing or unreadable. */
   const reread = () => {
-    if (settingsUnreadable) {
-      const again = readJson(settingsFile, readSettings, structuredClone(DEFAULT_SETTINGS));
-      if (!again.unreadable) { settings = again.value; settingsUnreadable = false; }
-    }
-    if (keysUnreadable) {
-      const again = readJson<Record<string, string>>(credentialsFile, readKeys, {});
-      if (!again.unreadable) { keys = again.value; keysUnreadable = false; }
-    }
+    const nextSettings = readJson<ListeningSettings | null>(settingsFile, readSettings, null);
+    settingsUnreadable = nextSettings.unreadable;
+    if (nextSettings.value) settings = nextSettings.value;
+    const nextKeys = readJson<Record<string, string> | null>(credentialsFile, readKeys, null);
+    keysUnreadable = nextKeys.unreadable;
+    if (nextKeys.value) keys = nextKeys.value;
   };
   const refusal = (what: string, file: string) =>
     new Error(`${what}, because ${file} can't be read and saving would overwrite it. Fix or move that file, then try again.`);
@@ -196,14 +195,15 @@ export function createSettingsStore(directory: string) {
     settings(): ListeningSettings { reread(); return structuredClone(settings); },
     key(provider: string): string | undefined { reread(); return keys[provider]; },
     hasKey(provider: string): boolean { reread(); return keys[provider] !== undefined; },
-    /** `next` is a change to what `settings()` just returned, so an unreadable file is not read again here. */
     saveSettings(next: ListeningSettings): ListeningSettings {
+      reread();
       if (settingsUnreadable) throw refusal("Your speech settings weren't saved", settingsFile);
       return writeSettings(next);
     },
     /** Refreshes the model snapshot, which is not the learner saving: while the file can't be read, the snapshot
      * stays in memory. */
     saveModelSnapshot(next: ListeningSettings): void {
+      reread();
       if (settingsUnreadable) settings = structuredClone(next);
       else writeSettings(next);
     },
