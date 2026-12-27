@@ -75,8 +75,9 @@ export interface RenderedMessage {
   unchecked?: true;
   /** A lesson question answered "I don't know", on every part of a dialogue: the question's declared target. */
   abstained?: { target?: unknown };
-  /** A submission whose answer is an option the tutor wrote: that text, and the learner's own thinking beside it. */
-  pick?: { option: string; thinking: string };
+  /** An answer holding picked options, which the tutor wrote: the quotable texts the learner wrote beside them, and
+   * the declared target of the question. */
+  pick?: { own: string[]; target?: unknown };
   /** This submission rebuilds a hidden passage: the extractor may list its judged words as said another
    * way, and a right answer on a judged word must hold the word in the rebuild. */
   rebuild?: true;
@@ -204,23 +205,23 @@ function pickedConfidence(typeId: unknown, answer: unknown): Record<string, numb
 /** A Listening answer as the learner saw it. A picked option is its label, found through the posed payload the way
  * the question resolves it (value, else label); typed text is as written. The status and playback data are not the
  * learner's words, so they are left out. Null for any other plugin's answer. */
-function listeningText(typeId: unknown, payload: unknown, answer: unknown): string | null {
+function listeningParts(typeId: unknown, payload: unknown, answer: unknown): AnswerPart[] | null {
   if (typeId !== QUESTION_TYPE_ID && typeId !== DIALOGUE_TYPE_ID) return null;
   const record = (value: unknown) => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
-  const one = (options: unknown, part: unknown): string => {
+  const one = (options: unknown, part: unknown): AnswerPart => {
     const { choice, text, dontKnow } = record(part);
     // "I don't know" on a typed answer reads as the marker the extractor records as dont_know.
-    if (dontKnow === true) return DONT_KNOW_MARKER;
-    if (typeof text === "string") return text;
-    if (typeof choice !== "string") return "";
+    if (dontKnow === true) return { text: DONT_KNOW_MARKER };
+    if (typeof text === "string") return { text };
+    if (typeof choice !== "string") return { text: "" };
     const picked = Array.isArray(options) ? (options as ListeningOption[]).find(option => typeof option?.label === "string" && optionKey(option) === choice.trim()) : undefined;
-    return picked ? picked.label : choice;
+    return { text: picked ? picked.label : choice, picked: true };
   };
   const posed = record(payload), given = record(answer);
-  if (given.status !== "answered") return "";
-  if (typeId === QUESTION_TYPE_ID) return one(posed.options, given);
+  if (given.status !== "answered") return [];
+  if (typeId === QUESTION_TYPE_ID) return [one(posed.options, given)];
   const questions = Array.isArray(posed.questions) ? posed.questions : [];
-  return (Array.isArray(given.answers) ? given.answers : []).map((part, i) => one(record(questions[i]).options, part)).filter(Boolean).join("\n");
+  return (Array.isArray(given.answers) ? given.answers : []).map((part, i) => one(record(questions[i]).options, part)).filter(part => part.text);
 }
 
 /** The heard form a Listening or dialogue question tests, from its format: choice is hear_pick, recall
@@ -257,6 +258,9 @@ type ToolResultMessage = Extract<LhMessage, { role: "toolResult" }>;
 type CustomMessage = Extract<LhMessage, { role: "custom" }>;
 type ToolCall = Block & { name: string };
 
+/** One text of an answer, and whether it is a picked option's. */
+type AnswerPart = { text: string; picked?: true };
+
 /** What one message renders to, filled in by the renderer of its shape. */
 class Rendering {
   readonly lines: string[] = [];
@@ -271,19 +275,32 @@ class Rendering {
   codeAnswer: RenderedMessage["codeAnswer"];
   unchecked = false;
   abstained: RenderedMessage["abstained"];
-  pick: RenderedMessage["pick"];
+  /** The quotable texts the learner wrote: every one but a picked option. */
+  private readonly own: string[] = [];
+  private picked = false;
+  /** The declared target of the question this message answers. */
+  target: unknown;
   rebuild = false;
   verdict = false;
   slowPlayback = false;
 
   constructor(private readonly m: LhMessage) {}
 
-  /** The learner's own words: a line the extractor may quote. */
-  learner(label: string, text: string, suffix = ""): void {
+  /** The learner's answer: a line the extractor may quote. `parts` says which of it is the text of a picked option. */
+  learner(label: string, text: string, suffix = "", parts: readonly AnswerPart[] = [{ text }]): void {
     const t = oneLine(text);
     if (!hasContent(t)) return;
     this.lines.push(`${label} [${this.m.id}]${suffix} ${t}`);
     this.evidence.push(t);
+    for (const part of parts) {
+      if (part.picked) this.picked = true;
+      else this.own.push(oneLine(part.text));
+    }
+  }
+
+  /** A picked option's text, which the tutor wrote. */
+  option(label: string, text: string, suffix = ""): void {
+    this.learner(label, text, suffix, [{ text, picked: true }]);
   }
 
   /** The learner's words shown as context only: never quotable. */
@@ -302,7 +319,7 @@ class Rendering {
     const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
     return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
       ...(this.test ? { test: this.test } : {}), ...(this.question === undefined ? {} : { question: this.question }), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
-      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.pick ? { pick: this.pick } : {}), ...(this.abstained ? { abstained: this.abstained } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
+      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.picked ? { pick: { own: this.own, target: this.target } } : {}), ...(this.abstained ? { abstained: this.abstained } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
 }
@@ -420,7 +437,7 @@ function renderHostAnswer(m: ToolResultMessage, out: Rendering): void {
   if (!native || typeof native !== "object" || typeof native.kind !== "string") return;
   const to = ` to [${m.toolCallId}]`;
   if (native.dontKnow === true) { out.learner("ANSWER", DONT_KNOW_MARKER, to); out.abstained = {}; }
-  if (Array.isArray(native.answers)) for (const picked of native.answers as { label?: unknown }[]) if (typeof picked?.label === "string") out.learner("ANSWER", picked.label, to);
+  if (Array.isArray(native.answers)) for (const picked of native.answers as { label?: unknown }[]) if (typeof picked?.label === "string") out.option("ANSWER", picked.label, to);
   if (typeof native.text === "string") out.learner("ANSWER", native.text, to);
   if (typeof native.other === "string") out.learner("ANSWER", native.other, to);
   const thinking = native.thinking ?? native.note; // The host may save the thinking as `note`.
@@ -438,11 +455,12 @@ function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question
   const payload = question.input.payload;
   const typeId = baseTypeId(answer.typeId);
   if (typeId === CHOICE_TYPE_ID) return renderChoiceAnswer(m, answer, payload, out);
-  const listening = listeningText(typeId, payload, answer.answer);
+  const listening = listeningParts(typeId, payload, answer.answer);
   const status = (answer.answer as { status?: unknown } | null)?.status;
   // A typed task's or a scene's "I don't know" press reads as the marker the extractor records as dont_know.
   const typed = (typeId === TYPED_TYPE_ID || typeId === SCENE_TYPE_ID) && isDontKnow(answer.answer) ? DONT_KNOW_MARKER : null;
-  out.learner("ANSWER", listening ?? typed ?? learnerText(answer.answer), ` to [${m.toolCallId}]`);
+  const text = listening?.map(part => part.text).join("\n") ?? typed ?? learnerText(answer.answer);
+  out.learner("ANSWER", text, ` to [${m.toolCallId}]`, listening ?? [{ text }]);
   const parts = (answer.answer as { answers?: unknown } | null)?.answers;
   if (typed !== null || (listening !== null && status === "answered" && (isDontKnow(answer.answer) || (Array.isArray(parts) && parts.length > 0 && parts.every(isDontKnow))))) out.abstained = {};
   labelPluginAnswer(typeId, payload, listening !== null && status === "answered", out);
@@ -469,7 +487,7 @@ function renderChoiceAnswer(m: ToolResultMessage, answer: PluginAnswer, payload:
   if (given.dontKnow === true) { out.learner("ANSWER", DONT_KNOW_MARKER, to); out.abstained = {}; }
   if (Array.isArray(given.choices)) for (const choice of given.choices) {
     const picked = Array.isArray(options) ? (options as ListeningOption[]).find(option => typeof option?.label === "string" && optionKey(option) === choice) : undefined;
-    if (picked) out.learner("ANSWER", picked.label, to);
+    if (picked) out.option("ANSWER", picked.label, to);
   }
   if (typeof answer.thinking === "string") out.learner("LEARNER-THINKING", answer.thinking);
   if (typeof answer.readingThinking === "string") out.learner("LEARNER-THINKING", answer.readingThinking);
@@ -528,17 +546,16 @@ function renderPracticeSubmission(envelope: SubmissionEnvelope, { type, payload 
   const judged = type.judged(payload, envelope.submission);
   const answer = judged ? type.answerText(payload, envelope.submission) : null;
   if (judged && answer !== null) {
-    out.learner("SUBMISSION", answer);
+    out.target = judged.target;
+    if (type.optionAnswer?.(envelope.submission)) out.option("SUBMISSION", answer);
+    else out.learner("SUBMISSION", answer);
     if (typeof envelope.thinking === "string") {
       if (type.thinking === "evidence") out.learner("LEARNER-THINKING", envelope.thinking);
       else out.context("LEARNER-NOTES", envelope.thinking);
     }
   }
   out.processing(envelope.processing);
-  if (judged && answer !== null) {
-    if (type.optionAnswer) out.pick = { option: oneLine(answer), thinking: typeof envelope.thinking === "string" ? oneLine(envelope.thinking) : "" };
-    labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
-  }
+  if (judged && answer !== null) labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
 }
 
 /** What the code sets on a practice submission that is evidence: the modality and task of the form it judges, so the
@@ -646,23 +663,26 @@ export function renderAll(messages: readonly LhMessage[]): RenderedMessage[] {
   }
   const context: RenderContext = { failed: failedSends(messages), results, pluginQuestions, problems: posedProblems(messages), earlier: earlierSubmissions(messages) };
   const rendered = messages.map(m => renderMessage(m, context));
-  markAbstentions(messages, rendered);
+  markLessonAnswers(messages, rendered);
   markLaterAnswers(messages, rendered, context.problems);
   return rendered;
 }
 
-/** "I don't know" is no answer to the word a lesson question tests, whatever stands beside it: on a question with one
- * declared word the code writes that word's dont_know claim, as it does on a practice submission. */
-function markAbstentions(messages: readonly LhMessage[], rendered: RenderedMessage[]): void {
+/** Gives each answer to a lesson question what the question declared as its target. "I don't know" is no answer to the
+ * word a question tests, whatever stands beside it: on a question with one declared word the code writes that word's
+ * dont_know claim, as it does on a practice submission. */
+function markLessonAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[]): void {
   const asked = new Map<string, { messageId: string; entries: unknown }>();
   messages.forEach((m, i) => {
     const out = rendered[i]!;
     if (m.role === "assistant") for (const b of m.content as Block[]) if (b.type === "toolCall") asked.delete(String(b.id));
     for (const d of out.declared) asked.set(d.callId, { messageId: m.id, entries: d.entries });
-    const question = m.role === "toolResult" && out.abstained ? asked.get(m.toolCallId) : undefined;
+    const question = m.role === "toolResult" && (out.abstained || out.pick) ? asked.get(m.toolCallId) : undefined;
     if (!question || m.role !== "toolResult") return;
-    out.abstained = { target: question.entries };
     out.question ??= { messageId: question.messageId, question: m.toolCallId };
+    if (out.pick) out.pick.target = question.entries;
+    if (!out.abstained) return;
+    out.abstained = { target: question.entries };
     const entry = judgedEntry(question.entries);
     if (!entry) return;
     out.codeAnswer = { claim: "dont_know", quote: DONT_KNOW_MARKER, entry };

@@ -77,9 +77,8 @@ export interface PracticeType<Payload = unknown, Submission = unknown> {
   /** Only the code scores the judged word: where `codeAnswer` decides none, the extractor's score is not saved either.
    * Otherwise the extractor's row stands. */
   codeGraded?: true;
-  /** The answer is the text of an option, which the tutor wrote, so it shows the learner using no other word in it: a
-   * score quoting only that text counts for the judged word alone. */
-  optionAnswer?: true;
+  /** Whether this submission's answer is the text of a picked option, which the tutor wrote. */
+  optionAnswer?(submission: Submission): boolean;
   /** Each answer that is not "I don't know" rebuilds a hidden passage. The extractor may list a judged word
    * of it as said another way (the code then writes nothing on it), and a right answer on a judged word whose form is not
    * in the answer is saved wrong, unless the answer holds it typed in a romanization (then saved as heard). */
@@ -101,6 +100,9 @@ export function slowPlaybackUsed(answer: unknown): boolean {
 
 /** Stands in for the learner's words when they pressed "I don't know" on a question, so the press can be quoted. */
 export const DONT_KNOW_MARKER = '(pressed "I don\'t know")';
+
+/** A submission that picked an option instead of typing. */
+const pickedOption = (submission: unknown) => typeof object(submission)?.choice === "string";
 
 /** "I don't know" on a question that tests one word: the word's claim, written by the code so it is never scored. */
 const dontKnowClaim = (submission: unknown): CodeAnswer | null =>
@@ -128,6 +130,7 @@ const drillPracticeType: PracticeType<DrillPayload, DrillSubmission> = {
   },
   thinking: "evidence",
   dontKnow: submission => object(submission)?.dontKnow === true,
+  optionAnswer: pickedOption,
   codeHelp: (_payload, submission, processed) => slowPlaybackUsed(submission) || slowPlaybackUsed(processed),
   codeAnswer: (_payload, submission) => dontKnowClaim(submission),
 };
@@ -164,7 +167,7 @@ const storyPracticeType: PracticeType<StoryPayload, StorySubmission> = {
 const hingePracticeType: PracticeType<HingePayload, HingeSubmission> = {
   typeId: HINGE_TYPE_ID,
   codeGraded: true,
-  optionAnswer: true,
+  optionAnswer: pickedOption,
   read: payload => {
     const p = object(payload);
     return p && Array.isArray(p.target) && Array.isArray(p.text) && Array.isArray(p.questions) ? p as unknown as HingePayload : null;

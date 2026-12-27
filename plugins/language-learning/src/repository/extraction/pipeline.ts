@@ -444,10 +444,11 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
       const test = tests.get(messageId), code = codeAnswers.get(messageId);
       return (!!test && isDeclared(test, target, proposedKey)) || (!!code && isDeclared(declaredOf([code.entry], messageId), target, proposedKey));
     },
-    /** Whether this quote is from an option the learner picked and from nothing they wrote themselves. */
-    quotesOnlyPick: (messageId: string, quote: string) => {
+    /** Whether a score would give a word the question did not test credit for an option the learner picked: the quote
+     * is from no text they wrote themselves, and the word is not in the question's target. */
+    pickedForAnother: (messageId: string, quote: string, target: Target, proposedKey: string | null) => {
       const pick = picks.get(messageId);
-      return !!pick && pick.option.includes(quote) && !pick.thinking.includes(quote);
+      return !!pick && !pick.own.some(text => text.includes(quote)) && !isDeclared(declaredOf(pick.target, messageId), target, proposedKey);
     },
     occurredAt: (messageId: string) => new Date(timestamps.get(messageId) ?? Date.now()).toISOString(),
     /** `laterWord`: the word's key in an open practice problem already had its first answer before this message. */
@@ -563,8 +564,8 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
       // An "I don't know" on several words: nothing beside the press passes one of them.
       && !(!o.claim && o.outcome === "right" && !pressOnly(o) && !codeAnswers.has(o.message_id) && marks.abstainedOn(o.message_id, target, proposedKey))
       && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey))
-      // A picked option is the tutor's text: a score that quotes only it counts for the question's word alone.
-      && !(!o.claim && marks.quotesOnlyPick(o.message_id, o.quote) && !marks.testOf(o.message_id, target, proposedKey)));
+      // A picked option is the tutor's text: a score that quotes only it counts for the words the question tests alone.
+      && !(!o.claim && marks.pickedForAnother(o.message_id, o.quote, target, proposedKey)));
     if (!kept.length) return;
     rows.use(target);
     for (const o of kept) {
