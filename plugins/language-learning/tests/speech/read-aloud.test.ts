@@ -9,9 +9,9 @@ const AUDIO = { mimeType: "audio/mpeg", audioBase64: Buffer.from([0xff, 0xfb, 1]
 const READY = { ready: true, model: { id: "eleven_flash_v2_5", label: "Flash v2.5", maxTextLength: 3, languages: ["en"] } };
 const TOP_BAR = { placement: "top-bar", surface: "session", sessionId: "s", kind: "teaching" } as unknown as PluginActionContext;
 
-function selection(text: string): PluginSelection {
+function selection(text: string, signal = new AbortController().signal): PluginSelection {
   return Object.freeze({ text, source: { kind: "message" as const, messageId: "m1" }, selector: { start: 0, end: text.length, prefix: "", suffix: "" }, sessionId: "s", kind: "teaching",
-    surfaceTarget: Object.freeze({}) as PluginSelection["surfaceTarget"], signal: new AbortController().signal });
+    surfaceTarget: Object.freeze({}) as PluginSelection["surfaceTarget"], signal });
 }
 
 /** A fake frontend: get-status answers with `status`, synthesize with AUDIO. */
@@ -201,4 +201,39 @@ test("dispose stops reading and stops listening for status changes", async () =>
   assert.equal(h.media[0]!.paused, true);
   assert.equal(h.listeners.size, 0);
   assert.equal(h.store.stopPlayback(), false, "the slot is released");
+});
+
+test("a read still waiting for the saved settings goes nowhere once its page or the plugin is gone", async () => {
+  for (const [status, leave] of [[READY, "page"], [READY, "plugin"], [{ ready: false }, "page"]] as const) {
+    let answer!: (value: unknown) => void;
+    const h = harness(new Promise(resolve => { answer = resolve; }));
+    const page = new AbortController();
+    const reading = h.readAloud.selectionAction.run(selection("abc", page.signal));
+    if (leave === "page") page.abort(); else h.readAloud.dispose();
+    answer(status);
+    await reading;
+    assert.deepEqual(h.syntheses(), [], "no text is sent");
+    assert.equal(h.settingsOpened(), 0);
+  }
+});
+
+test("audio that arrives after the learner left the page doesn't start; a reading already playing goes on", async () => {
+  let answer!: (value: unknown) => void;
+  const h = harness(READY, { synthesize: () => new Promise(resolve => { answer = resolve; }) });
+  const page = new AbortController();
+  const reading = h.readAloud.selectionAction.run(selection("abc", page.signal));
+  await settle();
+  page.abort();
+  answer(AUDIO);
+  await reading;
+  assert.equal(h.media.filter(media => !media.paused).length, 0);
+  assert.equal(h.stopDisabled(), true);
+
+  const next = new AbortController();
+  const playing = h.readAloud.selectionAction.run(selection("abc", next.signal));
+  await settle();
+  answer(AUDIO);
+  await playing;
+  next.abort();
+  assert.equal(h.media.filter(media => !media.paused).length, 1);
 });

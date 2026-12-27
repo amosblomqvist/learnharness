@@ -59,6 +59,8 @@ export function createReadAloud(deps: ReadAloudDeps) {
     disabledLabel: selection => status?.ready && status.maxTextLength !== undefined && codePointLength(normalizeSpokenText(selection.text)) > status.maxTextLength ? "Shorten selection" : null,
     async run(selection) {
       await loaded;
+      // The learner left the page, or the plugin went, while the saved settings were read.
+      if (disposed || selection.signal.aborted) return;
       if (!status?.ready) { deps.openSettings(); return; }
       player?.dispose();
       const current = createSpeechPlayer({
@@ -68,7 +70,11 @@ export function createReadAloud(deps: ReadAloudDeps) {
         startFailedMessage: "Audio could not start. Select the text and try again.",
       });
       player = current;
+      // Audio still on its way when the learner leaves doesn't start; a reading already playing goes on.
+      const leave = () => { if (current.state().phase === "loading") current.stop(); };
+      selection.signal.addEventListener("abort", leave, { once: true });
       await current.play(1);
+      selection.signal.removeEventListener("abort", leave);
       // The player keeps load errors as its state; rejecting shows them in the plugin error report.
       const state = current.state();
       if (player === current && state.phase === "error") throw new Error(state.message ?? "Text-to-speech is unavailable. Try again.");
