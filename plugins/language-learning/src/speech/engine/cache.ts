@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { MAX_DIALOGUE_LINES, SPEECH_CACHE_MAX_BYTES } from "./limits.ts";
-import { kindAt } from "./paths.ts";
 import type { LineTimings, SpeechAudio } from "./provider.ts";
 
 /** Dialogue clips also carry where each line starts and ends. */
@@ -58,17 +57,8 @@ export function createSpeechCache({ directory, maxBytes = SPEECH_CACHE_MAX_BYTES
       await fs.rename(temp, target);
     } finally { await fs.rm(temp, { force: true }); }
   }
-  /** The cache's folder and the `cache` folder holding it are the plugin's own, never links. */
-  function checkFolders() {
-    for (const folder of [path.dirname(directory), directory]) {
-      const kind = kindAt(folder);
-      if (kind && kind !== "folder") throw new Error("The speech cache folder is not a folder.");
-    }
-  }
   async function load(key: string): Promise<{ entry: Entry; audio: Uint8Array } | null> {
     try {
-      // Anything but a plain file here is not an entry: it is removed, never followed.
-      if (kindAt(file(key, "json")) !== "file" || kindAt(file(key, "mp3")) !== "file") return null;
       const entry = JSON.parse(await fs.readFile(file(key, "json"), "utf8")) as Entry;
       if (!entry || typeof entry !== "object" || entry.version !== 1 || entry.mimeType !== "audio/mpeg" || !Number.isSafeInteger(entry.size) || entry.size <= 0 || entry.size > maxBytes || !Number.isFinite(entry.created) || !Number.isFinite(entry.accessed)) return null;
       if (entry.segments !== undefined && !validSegments(entry.segments)) return null;
@@ -114,7 +104,7 @@ export function createSpeechCache({ directory, maxBytes = SPEECH_CACHE_MAX_BYTES
   }
   function serial<T>(key: string, action: () => Promise<T>): Promise<T> {
     if (!validKey(key)) return Promise.reject(new Error("Invalid speech cache key"));
-    const result = tail.then(async () => { checkFolders(); await initialize(); return action(); });
+    const result = tail.then(async () => { await initialize(); return action(); });
     tail = result.catch(() => {});
     return result;
   }

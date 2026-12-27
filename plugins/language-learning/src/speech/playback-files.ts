@@ -4,7 +4,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { PLAYBACK_RATES, type PlaybackRate } from "./engine/limits.ts";
-import { kindAt } from "./engine/paths.ts";
 import type { LineReplayRecord, SavedPlayback } from "./playback-state.ts";
 import { writeJson } from "./settings-store.ts";
 
@@ -55,19 +54,25 @@ export function createPlaybackFiles(dataDirectory: string, exists: (chatId: stri
   removing: (chatId: string) => boolean = () => false) {
   const directory = path.join(dataDirectory, "playback");
   const purgedKey = (chatId: string) => JSON.stringify([directory, chatId]);
+  /** A linked folder would take reads, writes and deletes outside the plugin's data. */
   const checkDirectory = () => {
-    const kind = kindAt(directory);
-    if (kind && kind !== "folder") throw new Error("The saved playback folder is not a folder.");
+    let stat: fs.Stats;
+    try { stat = fs.lstatSync(directory); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (!stat.isDirectory()) throw new Error("The saved playback folder is not a folder.");
   };
   // An ID holds no dot, so the name says which session and question a file is for.
   const fileOf = (chatId: string, questionId: string) => path.join(directory, `${chatId}.${questionId}.json`);
   /** The file's contents, or null when there is no file. */
   const stored = (file: string): { version?: unknown; chatId?: unknown } | null => {
-    const kind = kindAt(file);
-    if (!kind) return null;
-    if (kind !== "file") throw new Error("The saved playback is not a file.");
     let text: string;
-    try { text = fs.readFileSync(file, "utf8"); }
+    try {
+      if (!fs.lstatSync(file).isFile()) throw new Error("The saved playback is not a file.");
+      text = fs.readFileSync(file, "utf8");
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw error;

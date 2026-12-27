@@ -225,9 +225,6 @@ Cached clips that can't be read at startup (locked or no permission) stay on dis
 count toward the 256 MiB until they can be read again. While one stays unreadable, playing
 it shows the cache warning and generates the audio again.
 
-A `cache` or `cache/speech` folder that is a link is not used: speech shows the cache warning and generates the audio
-again. A linked file in the cache is removed, never followed.
-
 ## Privacy and cost
 
 An open listening question, an open dialogue question, an open drill that plays audio and an open dictogloss ask for
