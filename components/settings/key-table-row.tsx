@@ -119,6 +119,7 @@ export function KeyTableRow({
 					</span>}
 				</div>
 			</div>
+			{status.blockedReason && !(editing && error) && <p data-testid={`${testid}-blocked`} className="wrap-anywhere px-1 pb-1 text-xs text-error">{status.blockedReason}</p>}
 			{envOwned && status.present && <p data-testid={`${testid}-env-explanation`} className="wrap-anywhere px-1 pb-1.5 text-xs leading-relaxed text-muted-foreground">
 				Read-only here: set by the <code>{status.id}</code> environment variable. To change it, update the environment and restart LearnHarness.
 			</p>}

@@ -48,7 +48,7 @@ import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
 import { preparePluginProblemSubmission, requirePluginProblemTarget, type ProblemTypeResolver } from "./plugin-problems.ts";
 import { practiceResultOccurrence } from "../core/plugin-problems.ts";
-import { providerKeyPresent, readProviderKeyMissing } from "./keys.ts";
+import { providerKeyPresent, providerKeyRefusal, readProviderKeyMissing } from "./keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../core/contracts/claude-code.ts";
 import { ANTIGRAVITY_LEARNER_WRITE_FAILED, ANTIGRAVITY_PROVIDER } from "../core/contracts/antigravity.ts";
 import { AcpLearnerWriteError, closeLiveAcpSession, verifyAcpResumePrefix, type AcpColdQuestion } from "../agent/antigravity/acp-agent.ts";
@@ -59,7 +59,7 @@ import {
 	resolveConversationSpec,
 	resolveRoleSpec,
 } from "../core/settings-resolution.ts";
-import { modelsNotConfigured, providerKeyMissing as providerKeyMissingEnvelope, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
+import { modelsNotConfigured, ROLE_SLOT, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { beginTurn, endTurn, isTurnRunning } from "./turn-liveness.ts";
 import { claimPreparingTurn, type TurnPreparation } from "./turn-preparation.ts";
 import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
@@ -185,7 +185,7 @@ const jobRunner = createJobRunner({
 	// layer may not read the key store); a missing key refuses the spawn
 	// with the 503-envelope family instead of dying mid-run.
 	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+		providerKeyPresent(provider) ? null : providerKeyRefusal(provider, [tier]),
 	// Search port wave (2026-09-20): the researcher's web_search runs on the
 	// injected port — resolved FRESH per job (key rotations land immediately).
 	// null = honestly unavailable; the dispatch-level drop (below) uses the
@@ -201,7 +201,7 @@ export const extraction = createExtractionPipeline({
 	getChunkTokens: () => effectiveSettings().graph.extractionChunkTokens,
 	stageProvider: (role) => resolveStageProvider(role),
 	readProviderKeyMissing: (provider, tier) =>
-		readProviderKeyMissing(provider) ? providerKeyMissingEnvelope(provider, [tier]) : null,
+		readProviderKeyMissing(provider) ? providerKeyRefusal(provider, [tier]) : null,
 	prepareStages: () => {
 		const providers = [resolveStageProvider("extractor"), resolveStageProvider("auditor")];
 		// Do not contact a catalog when one stage has no configured model.
@@ -227,7 +227,7 @@ export const extraction = createExtractionPipeline({
 	// the job runner gets — a stage engine whose provider key is gone
 	// refuses BEFORE any batch runs (the typed throw), never mid-run.
 	providerKeyMissing: (provider, tier) =>
-		providerKeyPresent(provider) ? null : providerKeyMissingEnvelope(provider, [tier]),
+		providerKeyPresent(provider) ? null : providerKeyRefusal(provider, [tier]),
 });
 
 
@@ -455,7 +455,7 @@ export async function handleChatInput(
 		}
 	}
 	if (!providerKeyPresent(conversation.provider)) {
-		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
+		const envelope = providerKeyRefusal(conversation.provider, ["strong"]);
 		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}

@@ -19,6 +19,8 @@ LearnHarness keeps control of its agent loop, tools, questions, saved history, a
 
 The launcher removes credentials injected **only by LearnHarness's key store**. Original launch-environment credentials, native CLI authentication, and routing remain available and may affect billing. LearnHarness does not copy its saved API keys into this provider.
 
+This is the only supported way to use a Claude plan in LearnHarness. A Claude subscription token (`sk-ant-oat…`) is not an API key, and [Anthropic does not allow other apps to use it directly](https://code.claude.com/docs/en/legal-and-compliance). LearnHarness rejects one pasted into a provider key field and ignores one that is already saved or set in `ANTHROPIC_API_KEY`, `ANTHROPIC_OAUTH_TOKEN`, or `ANTHROPIC_AUTH_TOKEN` when it calls the Anthropic API. The environment is left unchanged, so the CLI still receives variables you set there.
+
 Each child runs without a shell in an empty temporary working directory. LearnHarness disables built-in tools, hooks, slash commands, CLI session persistence, and permission prompts, and exposes its own declared tools through a token-protected loopback MCP bridge. Streamed tool intent is insufficient: execution requires an authenticated MCP request whose unique identity, name, and arguments match the stream. There is no stdout-only fallback.
 
 LearnHarness starts its Claude Code sessions in Manual mode (`default`), overriding the CLI's `permissions.defaultMode` for those sessions only. Explicit permission rules and managed policies still apply. Standalone Claude Code sessions are unaffected.
