@@ -876,11 +876,13 @@ export function recoverStaleJobs(): void {
 	s.lastSweepAt = now;
 	try {
 		for (const chat of stores.chatStore.listChats()) {
+			if (isTurnRunning(chat.id)) continue;
 			for (const job of stores.jobStore.listJobs(chat.id)) {
 				if (isJobLive(job.id)) continue; // never re-run beside live computation
+				if (job.status !== "running" && job.delivery?.status !== "pending") continue;
+				if (job.chatId !== chat.id && isTurnRunning(job.chatId)) continue;
 				const saved = stores.chatStore.getChat(job.chatId);
 				if (!saved) continue;
-				if (isTurnRunning(job.chatId)) continue;
 				const recovered = normalizeLegacyResult(job);
 				if (recovered.delivery?.status === "pending") {
 					restorePendingDeliveries(job.chatId);

@@ -278,16 +278,46 @@ function startServer(port) {
 }
 
 /** No "ready" event exists — poll until the server answers (docs-confirmed). */
-function waitUntilUp(url, tries = 150) {
+function waitUntilUp(url, tries = 150, signal) {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			resolve(false);
+			return;
+		}
+		let settled = false;
+		let req = null;
+		let retryTimer = null;
+		const finish = (fn, value) => {
+			if (settled) return;
+			settled = true;
+			if (retryTimer !== null) {
+				clearTimeout(retryTimer);
+				retryTimer = null;
+			}
+			signal?.removeEventListener("abort", onAbort);
+			fn(value);
+		};
+		const onAbort = () => {
+			try { req?.destroy(); } catch { /* already closed */ }
+			finish(resolve, false);
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
 		const attempt = (n) => {
-			const req = http.get(url, (res) => {
+			if (settled || signal?.aborted) {
+				finish(resolve, false);
+				return;
+			}
+			req = http.get(url, (res) => {
 				res.resume();
-				resolve(res.statusCode !== undefined);
+				finish(resolve, res.statusCode !== undefined);
 			});
 			req.on("error", () => {
-				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				if (settled || signal?.aborted) {
+					finish(resolve, false);
+					return;
+				}
+				if (n <= 0) finish(reject, new Error(`server never answered on ${url}`));
+				else retryTimer = setTimeout(() => { retryTimer = null; attempt(n - 1); }, 200);
 			});
 		};
 		attempt(tries);
@@ -700,6 +730,13 @@ function installMenu() {
 }
 
 async function main() {
+	let quitting = false;
+	let activeStartup = null;
+	const handleBeforeQuit = () => {
+		quitting = true;
+		activeStartup?.abort(new Error("Startup cancelled by application quit"));
+		killServer();
+	};
 	app.on("window-all-closed", () => {
 		chatgpt?.pause();
 		subscriptions?.pause();
@@ -708,11 +745,12 @@ async function main() {
 	});
 
 	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	app.on("before-quit", handleBeforeQuit);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
 	await app.whenReady();
+	if (quitting) return;
 
 	// Read the same record/custom theme the server uses before constructing
 	// any native window, including the external development shell.
@@ -728,6 +766,8 @@ async function main() {
 	// (guards, menu, single instance).
 	const devUrl = process.env.LH_DEV_URL;
 	const url = devUrl ?? `http://127.0.0.1:${await freePort()}`;
+	if (quitting) return;
+	let startupOrigin = null;
 	if (!devUrl) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;
@@ -752,30 +792,51 @@ async function main() {
 				for (const win of BrowserWindow.getAllWindows()) win.webContents.send("lh:subscriptions:changed");
 			},
 		});
-		await subscriptions.ready;
-		log(`starting server: ${serverEntry()}`);
-		log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
-		await startServer(new URL(url).port);
-		await waitUntilUp(url);
-		log(`server up: ${url}`);
+		startupOrigin = Date.now();
+		const startup = new AbortController();
+		activeStartup = startup;
+		if (quitting) startup.abort(new Error("Packaged startup cancelled by application quit"));
+		try {
+			await subscriptions.ready;
+			if (!quitting && !startup.signal.aborted) log(`startup: subscriptions ready (+${Date.now() - startupOrigin}ms)`);
+			if (quitting || startup.signal.aborted) return;
+			log(`starting server: ${serverEntry()}`);
+			log(`data dir: ${DATA_DIR()}${fs.existsSync(AUTH_FILE()) ? " · auth.json: present" : " · auth.json: ABSENT (no BYOK keys yet)"}`);
+			await startServer(new URL(url).port);
+			if (quitting || startup.signal.aborted) {
+				killServer();
+				return;
+			}
+			log(`startup: server spawned (+${Date.now() - startupOrigin}ms)`);
+			await waitUntilUp(url, 150, startup.signal);
+			if (!quitting && !startup.signal.aborted) log(`startup: first HTTP ready (+${Date.now() - startupOrigin}ms)`);
+			if (quitting || startup.signal.aborted) {
+				killServer();
+				return;
+			}
+			log(`startup: server ready (+${Date.now() - startupOrigin}ms)`);
+			log(`server up: ${url}`);
+		} finally {
+			if (activeStartup === startup) activeStartup = null;
+		}
 	} else {
 		log(`dev mode: ${devUrl} — waiting for server`);
 		const { waitForDevServer } = require("./dev-server-readiness.cjs");
 		const startup = new AbortController();
-		const cancelStartup = () => startup.abort(new Error("Development startup cancelled by application quit"));
-		app.once("before-quit", cancelStartup);
+		activeStartup = startup;
+		if (quitting) startup.abort(new Error("Development startup cancelled by application quit"));
 		try {
 			await waitForDevServer(devUrl, { signal: startup.signal });
-			if (startup.signal.aborted) return;
+			if (quitting || startup.signal.aborted) return;
 			log(`dev server ready: ${devUrl}`);
 		} catch (error) {
-			if (!startup.signal.aborted) {
+			if (!quitting && !startup.signal.aborted) {
 				log(`dev server startup failed: ${error?.message ?? error}`);
 				app.exit(1);
 			}
 			return;
 		} finally {
-			app.removeListener("before-quit", cancelStartup);
+			if (activeStartup === startup) activeStartup = null;
 		}
 	}
 
@@ -866,6 +927,10 @@ async function main() {
 		if (BrowserWindow.getAllWindows().length === 0) reopenWindow();
 	});
 	createWindow(url, firstWindow => {
+		if (startupOrigin !== null) {
+			const origin = startupOrigin;
+			firstWindow.webContents.once("did-finish-load", () => log(`startup: renderer loaded (+${Date.now() - origin}ms)`));
+		}
 		const fromFirstWindow = event => !firstWindow.isDestroyed() && event.sender === firstWindow.webContents &&
 			trustedSender(event, new URL(url).origin, BrowserWindow);
 		let messages;
