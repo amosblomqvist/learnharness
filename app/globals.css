@@ -304,13 +304,28 @@ body {
 .lh-composer-dictation .lh-dictate-retry { display: inline; }
 
 .lh-composer-stats { flex: none; }
-.lh-composer-summary { display: block; }
+.lh-composer-summary {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	border-radius: var(--radius-sm);
+}
+.lh-composer-summary:focus-visible:not([data-lh-mouse-focus]) {
+	outline: 1px solid var(--color-ring);
+	outline-offset: 2px;
+}
 .lh-composer-stats-full {
 	display: block;
+	border-bottom: 1px solid transparent;
+	transition: border-color 150ms;
 	max-width: calc(20ch + 0.75rem);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.lh-composer-summary[aria-expanded="true"] .lh-composer-stats-full { border-color: currentColor; }
+@media (hover: hover) {
+	.lh-composer-summary:hover .lh-composer-stats-full { border-color: currentColor; }
 }
 
 .lh-composer-model { flex: none; }
@@ -323,6 +338,8 @@ body {
 		height: 1.75rem;
 		place-items: center;
 	}
+	/* The compact button can sit against the mic, so its ring stays inside. */
+	.lh-composer-summary:focus-visible:not([data-lh-mouse-focus]) { outline-offset: -1px; }
 	.lh-composer-stats-full { display: none; }
 	.lh-composer-stats-compact { display: block; }
 }

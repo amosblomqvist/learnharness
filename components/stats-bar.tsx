@@ -2,6 +2,7 @@
 
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { ChartNoAxesColumnIcon } from "lucide-react";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
@@ -101,8 +102,9 @@ export function StatsBar({
 	const rule = (rem: number, cells: number, px: number, style: string) =>
 		`@container lh-composer-fit (width < calc(${rem}rem + ${cells}ch + ${px}px)) { [data-lh-composer-layout="${scope}"] { ${style} } }`;
 	const queries = [
-		// The full summary can use at most 20 cells and two separator gaps.
-		hasStats && rule(rowRem + labeledMicRem + 1.5, rowCells + 7 + 20, 6, "--lh-composer-stats: compact"),
+		// The full summary can use at most 20 cells, two separator gaps,
+		// and the 12px icon with its 6px gap.
+		hasStats && rule(rowRem + labeledMicRem + 2.625, rowCells + 7 + 20, 6, "--lh-composer-stats: compact"),
 		rule(rowRem + labeledMicRem + compactStatsRem, rowCells + 7, 6, "--lh-composer-mic: icon"),
 		rule(rowRem + 1.75 + compactStatsRem, rowCells, 4, "--lh-composer-layout: stacked"),
 		// Keep the Home switch on the left when wide and above the actions
@@ -169,17 +171,15 @@ export function StatsBar({
 						onClick={() => setOpen((o) => !o)}
 						aria-expanded={open}
 						data-testid="stats-summary"
-						className="lh-composer-summary tabular-nums transition-colors hover:text-foreground"
+						className="lh-composer-summary font-semibold tabular-nums text-foreground"
 					>
+						<ChartNoAxesColumnIcon aria-hidden className="size-3 shrink-0" strokeWidth={3} />
 						<span className="lh-composer-stats-full">
 							<span data-testid="stats-context">{contextLabel}</span>
 							<span aria-hidden className="mx-1.5">·</span>
 							<span data-testid="stats-cost">{costLabel}</span>
 						</span>
-						<span className="lh-composer-stats-compact hidden">
-							<span aria-hidden>…</span>
-							<span className="sr-only">Session stats</span>
-						</span>
+						<span className="lh-composer-stats-compact sr-only hidden">Session stats</span>
 					</button>
 				</Hint>
 				{portal && createPortal(
