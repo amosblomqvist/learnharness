@@ -47,7 +47,8 @@ after(() => {
 
 const { createPracticeAgent, createProberAgent, createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { probeDoneTool } = await import("../src/agent/tools/probe.ts");
-const { SEND_TO_USER_TOOL, hasProbeDone, hasUnresolvedQuestion, endsInDismissal, newAnswerResult } = await import("../src/core/native-messages.ts");
+const { SEND_TO_USER_TOOL, hasProbeDone, hasUnresolvedQuestion, endsInDismissal, newAnswerResult, questionCallsOf } = await import("../src/core/native-messages.ts");
+const { persistTurn } = await import("../src/server/turn-service.ts");
 const { HANDOFF_TEXT } = await import("../src/core/contracts.ts");
 const { dismissAppends } = await import("../src/core/input-events.ts");
 const { dismissedAnswer } = await import("../src/core/question-core.ts");
@@ -724,6 +725,66 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			const practice = createPracticeAgent({ chatId, chatStore }, { engine });
 			await practice.prompt("Give me a problem.");
 			assert.equal(faux.state.callCount, 2);
+		}
+	});
+
+	it("R6: mixed valid + rejected builtin quiz batch stops immediately without stranding the valid question", async () => {
+		const validQuiz = {
+			type: "check",
+			nodeId: "synthetic",
+			question: "What is 2 + 2?",
+			options: [{ label: "4", value: "4" }, { label: "5", value: "5" }],
+			correctAnswer: "4",
+			explanation: "Two plus two is four.",
+		};
+		const invalidQuiz = { ...validQuiz, correctAnswer: "99" };
+
+		// Mixed batch: 1 valid quiz + 1 rejected quiz in the same assistant turn must stop after 1 model call.
+		{
+			const chatId = chatStore.createChat("Mixed valid+rejected quiz").id;
+			const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
+				fauxAssistantMessage(
+					[
+						fauxToolCall("quiz", validQuiz, { id: "q-valid" }),
+						fauxToolCall("quiz", invalidQuiz, { id: "q-rejected" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxText("Must not run a 2nd turn and strand the valid quiz.")]),
+			]);
+			const teacher = createTeacherAgent(undefined, { engine });
+			await teacher.prompt("Quiz me.");
+			assert.equal(faux.state.callCount, 1, "must stop immediately when at least one quiz call succeeded");
+
+			persistTurn(chatStore, chatId, 0, teacher.state.messages, false);
+			const persisted = chatStore.getChat(chatId)!.messages;
+			const calls = questionCallsOf(persisted);
+			assert.equal(calls.length, 1, "only the valid unanswered quiz is returned by questionCallsOf");
+			assert.equal(calls[0]!.toolCallId, "q-valid");
+			assert.equal(calls[0]!.status, "answerable", "valid quiz is answerable");
+			const rejectedResult = persisted.find((m) => m.role === "toolResult" && m.toolCallId === "q-rejected");
+			assert.ok(rejectedResult && rejectedResult.role === "toolResult" && rejectedResult.isError, "rejected quiz persists its errored toolResult");
+		}
+
+		// All-rejected batch: 2 rejected quiz calls must still retry on turn 2.
+		{
+			const { engine, faux } = scripted("anthropic", "claude-opus-5-5", [
+				fauxAssistantMessage(
+					[
+						fauxToolCall("quiz", invalidQuiz, { id: "q-bad-1" }),
+						fauxToolCall("quiz", invalidQuiz, { id: "q-bad-2" }),
+					],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage(
+					[fauxToolCall("quiz", validQuiz, { id: "q-retry-ok" })],
+					{ stopReason: "toolUse" },
+				),
+				fauxAssistantMessage([fauxText("Must not run a 3rd turn.")]),
+			]);
+			const teacher = createTeacherAgent(undefined, { engine });
+			await teacher.prompt("Quiz me again.");
+			assert.equal(faux.state.callCount, 2, "all-rejected batch must retry, then stop after clean quiz");
 		}
 	});
 });

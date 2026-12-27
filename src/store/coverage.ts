@@ -17,9 +17,9 @@
 
 import { LEDGER_FILES } from "../../config.ts";
 import type { CoverageEntry } from "../core/contracts.ts";
-import type { CoverageLedger } from "../core/ports.ts";
+import type { CoverageLedger, LedgerReadOptions } from "../core/ports.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
-import { appendJsonlLine, readJsonlLines, writeJsonlAtomic } from "./jsonl.ts";
+import { appendJsonlLine, readValidJsonlLines, writeJsonlAtomic } from "./jsonl.ts";
 
 /** Family hooks: the graph ledger runs the format guards; others run none. */
 export interface CoverageLedgerGuards {
@@ -37,9 +37,9 @@ export const isCoverageEntry = (v: unknown): v is CoverageEntry =>
 
 export function createCoverageLedger(file: string, guards: CoverageLedgerGuards = {}): CoverageLedger {
 	return {
-		read(): CoverageEntry[] {
+		read(options?: LedgerReadOptions): CoverageEntry[] {
 			guards.beforeRead?.();
-			return readJsonlLines(file).filter(isCoverageEntry);
+			return readValidJsonlLines(file, isCoverageEntry, options);
 		},
 		append(entry: CoverageEntry): void {
 			guards.beforeAppend?.();

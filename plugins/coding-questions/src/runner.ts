@@ -6,6 +6,70 @@ import type { CodingTestResult, CodingTests } from "./test-result.ts";
 const TIMEOUT_MS = 30_000;
 const OUTPUT_LIMIT = 64 * 1024;
 
+const TEST_RUNNER_ENV_ALLOWLIST = new Set([
+  // Generic / POSIX runtime essentials
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  // Windows runtime essentials
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMDATA",
+  "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "OS",
+  "NUMBER_OF_PROCESSORS",
+  "PROCESSOR_ARCHITECTURE",
+  // Non-secret language/toolchain runtime paths
+  "NODE_PATH",
+  "PYTHONIOENCODING",
+  "PYTHONUTF8",
+  "PYTHONPATH",
+  "VIRTUAL_ENV",
+  "CONDA_PREFIX",
+  "GOPATH",
+  "GOROOT",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
+  "JAVA_HOME",
+  "DOTNET_ROOT",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+]);
+
+/** Build an explicit minimal environment for coding-question test processes so
+ *  model-supplied test code cannot inherit API keys or desktop secrets. */
+export function buildTestRunnerEnv(source: Readonly<Record<string, string | undefined>> = process.env): NodeJS.ProcessEnv {
+  const env: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (value !== undefined && TEST_RUNNER_ENV_ALLOWLIST.has(key.toUpperCase())) {
+      env[key] = value;
+    }
+  }
+  return env as NodeJS.ProcessEnv;
+}
+
 function checkAbort(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException("Test run aborted", "AbortError");
 }
@@ -63,6 +127,7 @@ async function observeProcess(
   try {
     child = spawn(tests.program, tests.args, {
       cwd,
+      env: buildTestRunnerEnv(),
       shell: false,
       windowsHide: true,
       // A separate POSIX process group lets us kill descendants even when the

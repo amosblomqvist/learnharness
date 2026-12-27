@@ -241,7 +241,8 @@ export interface AgentBuildOptions {
  * learner cannot answer while a turn is in flight (per-chat 409), so a
  * cleanly-posed question MUST always end the turn. Practice's problem pose
  * has the same wait-for-the-learner contract, including mixed output/problem
- * batches; failed poses must still retry. Prober's `probe_done` has the same
+ * or mixed-validity batches; failed poses must still retry when none succeeded.
+ * Prober's `probe_done` has the same
  * clean-stop contract: once `probe_done` concludes cleanly (`!isError` and
  * `details.ok !== false`), the turn ends immediately so the queued handoff
  * steer wakes the teacher without a redundant closing turn. A batch with
@@ -267,7 +268,7 @@ function makeQuestionStopper(kind: AgentKind) {
 		}
 		if (questionCalled.size === 0 && probeDoneCalled.size === 0) return false;
 		const resultsById = new Map(context.toolResults.map((result) => [result.toolCallId, result]));
-		const allQuestionsClean = questionCalled.size > 0 && [...questionCalled].every((id) => {
+		const anyQuestionClean = [...questionCalled].some((id) => {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError;
 		});
@@ -275,7 +276,7 @@ function makeQuestionStopper(kind: AgentKind) {
 			const result = resultsById.get(id);
 			return result !== undefined && !result.isError && (result.details as { ok?: unknown } | null | undefined)?.ok !== false;
 		});
-		return allQuestionsClean || anyProbeDoneClean;
+		return anyQuestionClean || anyProbeDoneClean;
 	};
 }
 

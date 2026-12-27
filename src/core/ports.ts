@@ -120,20 +120,26 @@ export interface ChatStore {
 // decides. The extraction pipeline is the sole writer; this read surface
 // stays.
 
+export interface LedgerReadOptions {
+	/** When true, fail closed (throw) on non-ENOENT I/O errors, malformed JSON,
+	 *  or schema-invalid ledger lines instead of silently skipping them. */
+	strict?: boolean;
+}
+
 export interface GraphStore {
 	/** Append one GraphNode (ids are unique — no merging needed). */
 	appendNode(node: GraphNode): void;
 	/** Raw node lines in append order. */
-	readNodes(): GraphNode[];
+	readNodes(options?: LedgerReadOptions): GraphNode[];
 
 	/** Append one chain ASSERTION (a second session asserting the same
 	 *  (premises, conclusion) appends another line; readers merge). */
 	appendChain(assertion: GraphChain): void;
-	readChains(): GraphChain[];
+	readChains(options?: LedgerReadOptions): GraphChain[];
 
 	/** Append one emission checkpoint. */
 	appendCheckpoint(checkpoint: SessionCheckpoint): void;
-	readCheckpoints(): SessionCheckpoint[];
+	readCheckpoints(options?: LedgerReadOptions): SessionCheckpoint[];
 
 	/** Append one cluster-naming run's usage (graph-global money channel) —
 	 *  idempotent per startedAt. */
@@ -184,7 +190,7 @@ export interface GraphStore {
 
 export interface CoverageLedger {
 	/** Every row in append order. */
-	read(): CoverageEntry[];
+	read(options?: LedgerReadOptions): CoverageEntry[];
 	/** Append one covered-message row (the merge's final step). */
 	append(entry: CoverageEntry): void;
 	/** THE DESTRUCTIVE SEAM for coverage (session/source deletion):

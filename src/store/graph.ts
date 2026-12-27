@@ -41,7 +41,7 @@ import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
-import { appendJsonlLine, readJsonlLines, writeJsonlAtomic } from "./jsonl.ts";
+import { appendJsonlLine, readValidJsonlLines, writeJsonlAtomic } from "./jsonl.ts";
 import type {
 	GraphChain,
 	GraphNode,
@@ -51,7 +51,7 @@ import type {
 	ProvenancePoint,
 	SessionCheckpoint,
 } from "../core/contracts.ts";
-import type { GraphStore } from "../core/ports.ts";
+import type { GraphStore, LedgerReadOptions } from "../core/ports.ts";
 
 // ─── JSONL primitives (store/jsonl.ts) under the graph-family stamp ─────────
 
@@ -66,10 +66,12 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 const isString = (v: unknown): v is string => typeof v === "string";
 
-/** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
-function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
+/** Strict shape guards — tolerant reads skip corrupt/invalid rows;
+ *  strict reads throw on non-ENOENT I/O errors, malformed JSON, or invalid
+ *  records before any destructive rewrite. */
+function readValid<T>(file: string, isValid: (v: unknown) => v is T, options?: LedgerReadOptions): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readJsonlLines(file).filter(isValid);
+	return readValidJsonlLines(file, isValid, options);
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -115,8 +117,8 @@ export const graphStore: GraphStore = {
 	/** Raw node lines in append order. A node id may appear on more than
 	 *  one line (a later session's LINK-append: phrasings + provenance); the
 	 *  derivation (core/graph.ts getGraph) merges lines by id. */
-	readNodes(): GraphNode[] {
-		return readValid(LEDGER_FILES.nodes, isGraphNode);
+	readNodes(options?: LedgerReadOptions): GraphNode[] {
+		return readValid(LEDGER_FILES.nodes, isGraphNode, options);
 	},
 
 	/** Append one chain ASSERTION; readers merge lines by (premises,
@@ -124,15 +126,15 @@ export const graphStore: GraphStore = {
 	appendChain(assertion: GraphChain): void {
 		appendLine(LEDGER_FILES.chains, assertion);
 	},
-	readChains(): GraphChain[] {
-		return readValid(LEDGER_FILES.chains, isGraphChain);
+	readChains(options?: LedgerReadOptions): GraphChain[] {
+		return readValid(LEDGER_FILES.chains, isGraphChain, options);
 	},
 
 	appendCheckpoint(checkpoint: SessionCheckpoint): void {
 		appendLine(LEDGER_FILES.sessions, checkpoint);
 	},
-	readCheckpoints(): SessionCheckpoint[] {
-		return readValid(LEDGER_FILES.sessions, isCheckpoint);
+	readCheckpoints(options?: LedgerReadOptions): SessionCheckpoint[] {
+		return readValid(LEDGER_FILES.sessions, isCheckpoint, options);
 	},
 
 	// ── imported-notes bookkeeping (config.SOURCES_FILE — a JSON map) ──
