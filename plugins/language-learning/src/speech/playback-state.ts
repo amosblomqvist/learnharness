@@ -226,10 +226,11 @@ export function speedMemory(store: PlaybackStore, questionId: string, chatId: st
 export const DIALOGUE_CLIPS = "dialogue";
 
 /** An open card's loader: its clip is asked for once (see `clip`), and a new take replaces it. The new take resets the
- * full-playback gate here, so the gate follows the kept clip even when the card closed before the take arrived. */
+ * full-playback gate here, so the gate follows the kept clip even when the card closed before the take arrived. The
+ * gate is reset first: the cards handed the take draw from it. */
 export function cardLoader(store: PlaybackStore, questionId: string, load: (options?: LoadOptions) => Promise<LoadedAudio>, kind?: string): (options?: LoadOptions) => Promise<LoadedAudio> {
   return options => options?.regenerate
-    ? load(options).then(clip => { store.keepClip(questionId, clip, kind); store.update(questionId, regenerated); return clip; })
+    ? load(options).then(clip => { store.update(questionId, regenerated); store.keepClip(questionId, clip, kind); return clip; })
     : store.clip(questionId, () => load(), kind);
 }
 

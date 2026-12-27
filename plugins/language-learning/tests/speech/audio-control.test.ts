@@ -519,6 +519,7 @@ test("a card holding the old take when a new one arrives drops it: the old recor
   finishTake(clip());
   await flush();
   assert.equal(store.get("q1").completed, false, "the new take needs its own playback");
+  assert.equal(parts(again.container).regenerateShown, false, "no second paid take is offered before this one is heard");
   // The old recording, playing as the new one arrived, reaches no end that counts.
   old.onended?.call(old as unknown as HTMLAudioElement, new Event("ended"));
   assert.equal(store.get("q1").completed, false);
@@ -527,6 +528,7 @@ test("a card holding the old take when a new one arrives drops it: the old recor
   assert.notEqual(again.medias.at(-1), old, "Play plays the new take");
   again.end();
   assert.equal(store.get("q1").completed, true);
+  assert.equal(parts(again.container).regenerateShown, true);
   again.close();
 });
 
