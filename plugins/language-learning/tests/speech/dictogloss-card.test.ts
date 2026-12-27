@@ -34,7 +34,7 @@ test("the host's saved value is adopted as the draft", () => {
 });
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; store?: DictoglossDeps["store"]; counter?: { used: number } } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; store?: DictoglossDeps["store"]; counter?: { used: number } } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
@@ -58,7 +58,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
         if (shown) return { listens: counter.used, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
         if (options.refuse === "answer") return { listens: 2, refused: "Both listens are used." };
         if (options.refuse || counter.used >= 2) throw new Error("Both listens are used.");
-        counter.used++; return { listens: counter.used };
+        const spent = ++counter.used; await options.replying; return { listens: spent };
       }
       throw new Error(`unexpected ${operation}`);
     },
@@ -650,4 +650,29 @@ test("Show text and audio unavailable stay a badge and a note, with no passage a
   assert.deepEqual([...shown.badges, ...silent.badges], ["text shown", "audio unavailable"]);
   assert.equal(shown.looks() + silent.looks(), 0, "nothing to look up");
   shown.dispose(); silent.dispose();
+});
+
+test("a card mounted again while a listen is being spent waits for it: the listen nobody heard is given back before the count is read", async () => {
+  const store = createPlaybackStore(), counter = { used: 1 };
+  let reply!: () => void;
+  const first = card({ store, counter, replying: new Promise<void>(done => { reply = done; }) });
+  await flush();
+  first.button("Play again")!.click();
+  await flush();
+  assert.equal(counter.used, 2, "the backend counted the second listen; its reply is still out");
+  first.handle.dispose();
+  const again = card({ store, counter });
+  await flush();
+  assert.equal(again.calls.length, 0, "the count is not read yet");
+  assert.equal((again.$("textarea") as HTMLTextAreaElement).disabled, true);
+  reply();
+  for (let i = 0; i < 3; i++) await flush();
+  assert.equal(first.plays(), 0);
+  assert.equal(counter.used, 1, "given back");
+  assert.equal(again.button("Play again")!.disabled, false, "and the reopened card offers the listen");
+  assert.equal((again.$("textarea") as HTMLTextAreaElement).disabled, true, "with no rebuild before it");
+  again.button("Play again")!.click();
+  await flush();
+  assert.equal(again.plays(), 1);
+  again.handle.dispose();
 });

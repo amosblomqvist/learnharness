@@ -221,6 +221,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     fill.style.width = `${progress}%`;
   };
   let media: PlayerMedia | undefined;
+  /** Ends the wait on the listen being asked for. */
+  let replied = () => {};
   let ticking: ReturnType<typeof setInterval> | undefined;
   const stopTicking = () => { if (ticking !== undefined) clearInterval(ticking); ticking = undefined; };
   const tick = () => {
@@ -251,7 +253,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
       try {
         // Asked any sooner, a quick Retry is told both listens are used.
-        await deps.store.givenBack(props.problemId);
+        await deps.store.listensSettled(props.problemId);
+        // A card mounted while the reply is out waits for it before reading the count, and so for the refund of a
+        // listen nobody will hear: the player sends that before `permitHandled`.
+        deps.store.listenSent(props.problemId, new Promise<void>(resolve => { replied = resolve; }));
         const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown; shown?: unknown };
         if (read.shown === true) {
           // Shown since this card was mounted: it shows the passage here too.
@@ -268,10 +273,11 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
         return false;
       }
     },
+    permitHandled: () => replied(),
     // A listen that never played, or broke off with an audio error, is given back.
     unheard: () => {
       listens = Math.max(0, (listens ?? 1) - 1);
-      deps.store.giveBack(props.problemId, deps.call("dictogloss-unlisten", { problemId: props.problemId }));
+      deps.store.listenSent(props.problemId, deps.call("dictogloss-unlisten", { problemId: props.problemId }));
     },
     started: () => {
       setProgress(0);
@@ -360,7 +366,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   // The listens already spent on this passage, from the backend: a reload gives none extra. So is the press of
   // "Show text", which keeps the passage shown.
-  deps.store.givenBack(props.problemId).then(() => deps.call("dictogloss-listens", { problemId: props.problemId })).then(result => {
+  deps.store.listensSettled(props.problemId).then(() => deps.call("dictogloss-listens", { problemId: props.problemId })).then(result => {
     const read = (result ?? {}) as { listens?: unknown; shown?: unknown };
     counted = true;
     return { spent: typeof read.listens === "number" ? read.listens : 0, shown: read.shown === true };
