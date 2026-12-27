@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { mouseFocusedControl } from "./enter-submits";
 import { ChevronDownIcon, ChevronUpIcon, SearchIcon, XIcon } from "lucide-react";
 import { kbdEventForAction, stepSessionMatch } from "@/src/core";
 import { sessionFindRanges } from "@/components/session-find-dom";
@@ -206,6 +207,7 @@ export function SessionFind({ scopeRef, scrollContextRef, rows = EMPTY_ROWS, vir
 			onKeyDown={(event) => {
 				if (event.key === "Enter") {
 					event.stopPropagation(); // NEVER reach question/global Enter submits.
+					if (mouseFocusedControl(event.nativeEvent)) event.preventDefault();
 					if ((event.target as HTMLElement).tagName !== "INPUT" || event.nativeEvent.isComposing) return;
 					event.preventDefault();
 					step(event.shiftKey ? -1 : 1);

@@ -76,7 +76,7 @@ export interface PdfFetchSummary {
 	flagged_pages: number[];
 }
 
-export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> {
+export function createPdfReadTools(dir: string, assertCurrent?: () => void): Record<string, AgentTool<any>> {
 	const pdfFetchInput = Type.Object({
 		url: Type.String({ description: "The PDF URL to download" }),
 	});
@@ -112,6 +112,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					return `web_fetch_pdf failed: invalid URL "${url}"`;
 				}
 				try {
+					assertCurrent?.();
 					const resp = await safeFetch(url, {
 						headers: {
 							"User-Agent": USER_AGENT,
@@ -130,13 +131,16 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 					if (bytes.length === 0) throw new Error("Empty response");
 					if (bytes.length > MAX_PDF_BYTES) throw new Error("PDF too large (over 25 MB)");
 					const filePath = path.join(/* turbopackIgnore: true */ dir, pdfFileName(url));
+					assertCurrent?.();
 					await fs.writeFile(filePath, bytes);
+					assertCurrent?.();
 					try {
 						await pdfProbe(filePath);
 					} catch {
 						await fs.rm(filePath, { force: true });
 						throw new Error("The download is not a readable PDF");
 					}
+					assertCurrent?.();
 					const info = await pdfInfo(filePath);
 					const summary: PdfFetchSummary = {
 						path: filePath,
@@ -163,6 +167,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 				const scoped = scopedPath(dir, filePath);
 				if (!scoped) return `pdf_info failed: path must stay inside this job's download dir`;
 				try {
+					assertCurrent?.();
 					const info = await pdfInfo(scoped);
 					return {
 						page_count: info.page_count,
@@ -187,6 +192,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 				const scoped = scopedPath(dir, filePath);
 				if (!scoped) return `pdf_extract failed: path must stay inside this job's download dir`;
 				try {
+					assertCurrent?.();
 					return await pdfExtract(scoped, pages);
 				} catch (err) {
 					return `pdf_extract failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -203,6 +209,7 @@ export function createPdfReadTools(dir: string): Record<string, AgentTool<any>> 
 				const scoped = scopedPath(dir, filePath);
 				if (!scoped) return `pdf_search failed: path must stay inside this job's download dir`;
 				try {
+					assertCurrent?.();
 					const { hits } = await pdfSearch(scoped, query, { literal: true });
 					return { hits };
 				} catch (err) {

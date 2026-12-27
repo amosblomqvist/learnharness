@@ -103,15 +103,20 @@ test("a warm preview carries earlier phase, plan progress, side badges, and exac
 	const oldIndex = fs.readFileSync(indexFor(chat.id), "utf8");
 	assert.ok(!oldIndex.includes("Saved teacher explanation") && !oldIndex.includes("Saved side question"));
 	t.mock.method(chatStore, "getChat", () => { throw new Error("Warm coverage must not read the canonical record"); });
-	assert.equal(sessionCoverage(chat.id)?.uncoveredCount, 1);
+	assert.equal((await sessionCoverage(chat.id))?.uncoveredCount, 1);
 	const entry = { ...basis!.slots[0]!, chatId: chat.id, foldedAt: new Date().toISOString() };
-	stores.graphStore.appendCoverage(entry);
+	stores.coverage.append(entry);
 	const expected = coverageOf(history, [entry], chat.id);
-	assert.deepEqual(sessionCoverage(chat.id), {
-		totalMessages: history.length, coveredCount: expected.coveredCount, uncoveredCount: expected.uncoveredCount,
+	const expectedCoverage = {
+		totalMessages: expected.slots.length, coveredCount: expected.coveredCount, uncoveredCount: expected.uncoveredCount,
 		coveredTokens: expected.coveredTokens, uncoveredTokens: expected.uncoveredTokens, running: false, lastFoldedAt: entry.foldedAt,
 		lastError: null,
-	});
+	};
+	assert.deepEqual(await sessionCoverage(chat.id), expectedCoverage);
+	const { GET } = await import("../app/api/chats/[id]/route.ts");
+	const response = await GET(new Request("http://localhost/api/chats/" + chat.id + "?view=coverage"), { params: Promise.resolve({ id: chat.id }) });
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { coverage: expectedCoverage });
 });
 
 test("old files backfill the index without rewriting the original", async () => {
@@ -201,4 +206,27 @@ test("the chat page JSON-seeds indexed tail rows, but uses the full native proje
 	} finally {
 		clearTurnFailure(chat.id);
 	}
+});
+
+test("plugin-bound history uses the canonical kind and coverage projection, not a native indexed seed", async () => {
+	const { default: ChatPage } = await import("../app/chat/[id]/page.tsx");
+	const { parseSessionSeed } = await import("../components/session-seed.ts");
+	const { GET } = await import("../app/api/chats/[id]/route.ts");
+	const chat = chatStore.createChat("Unavailable plugin history", "fixture:missing", { shape: "teaching" });
+	chatStore.saveMessages(chat.id, messages);
+	assert.equal(getChatOpening(chat.id)?.partial, false);
+	assert.equal(getChatCoverageBasis(chat.id), undefined);
+	const params = Promise.resolve({ id: chat.id });
+	const page = (await ChatPage({ params, searchParams: Promise.resolve({}) })).props as
+		{ seedJson: string; initialKindUnavailable?: string; openingLayout?: unknown; initialCoverage?: unknown };
+	assert.equal(page.openingLayout, undefined);
+	assert.ok(page.initialKindUnavailable, "missing kind must remain read-only");
+	const api = await GET(new Request("http://localhost/api/chats/" + chat.id), { params });
+	assert.equal(api.status, 200);
+	const record = await api.json();
+	assert.deepEqual(parseSessionSeed(page.seedJson).messages, record.messages);
+	const coverage = await GET(new Request("http://localhost/api/chats/" + chat.id + "?view=coverage"), { params });
+	assert.equal(coverage.status, 200);
+	assert.deepEqual((await coverage.json()).coverage, record.coverage);
+	assert.deepEqual(page.initialCoverage, record.coverage);
 });
