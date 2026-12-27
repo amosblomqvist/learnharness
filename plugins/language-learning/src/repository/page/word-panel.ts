@@ -167,7 +167,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
 
   function pronunciationSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const node = section("pronunciation");
-    if (host.pronunciation) host.pronunciation(node, word, detail, () => void load(word, true));
+    // A fetch can outlast the panel: it reads the word again only while that word is still the open one.
+    if (host.pronunciation) host.pronunciation(node, word, detail, () => { if (current?.word.id === word.id) void load(current.word, true); });
     else if (detail.pronunciations.length) node.append(pronunciationTable(document, word.language, detail.pronunciations, false));
     return node;
   }
@@ -501,6 +502,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     open,
     close,
     step,
+    /** The page is gone: nothing still on its way draws into it. */
+    dispose(): void { current = null; ticket++; },
     openId: () => current?.word.id ?? null,
     /** The overview reloaded: take the word's new summary and reload its detail, keeping the panel as it is. */
     refresh(words: readonly WordSummary[]): void {

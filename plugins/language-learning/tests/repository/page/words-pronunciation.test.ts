@@ -7,7 +7,7 @@ import { mountWordsView } from "../../../src/repository/page/words-view.ts";
 import { planBatches } from "../../../src/repository/page/words-pronunciation.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import type { WordSummary } from "../../../src/repository/page/words-model.ts";
-import { PRONUNCIATION } from "../../../src/repository/page/words-text.ts";
+import { PANEL_LABEL, PRONUNCIATION } from "../../../src/repository/page/words-text.ts";
 import { change, fakeDeps, flush, newDocument, overview, type Handler } from "../words-dom.ts";
 import { plainDetail } from "./word-panel-fixtures.ts";
 import { word, words } from "./words-fixtures.ts";
@@ -253,4 +253,30 @@ test("the page's batch size is the handler's limit", async () => {
   const { PRONUNCIATION_BATCH } = await import("../../../src/repository/backend.ts");
   const page = await import("../../../src/repository/page/words-pronunciation.ts");
   assert.equal(page.PRONUNCIATION_BATCH, PRONUNCIATION_BATCH);
+});
+
+test("a pronunciation that arrives after its panel was closed, replaced or unmounted opens nothing", async () => {
+  const waiting: (() => void)[] = [];
+  const items = words();
+  const page = await mounted(items, { "get-pronunciations": input => new Promise(resolve => { waiting.push(() => resolve(ok((input as { itemIds: number[] }).itemIds))); }) });
+  const panel = () => page.container.querySelector(".lr-words-panel");
+  const get = async () => { const box = await page.open("刷卡"); page.button(box, PRONUNCIATION.get)?.click(); await flush(); };
+  const arrive = async () => { for (const answer of waiting.splice(0)) answer(); await flush(); };
+  const details = () => page.deps.calls.filter(c => c.method === "item-detail").length;
+
+  await get();
+  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  await arrive();
+  assert.equal(panel(), null, "it stays closed");
+
+  await get();
+  await page.open("还");
+  await arrive();
+  assert.equal(panel()!.getAttribute("aria-label"), PANEL_LABEL("还"), "the other word stays open");
+
+  await get();
+  page.unmount();
+  const before = details();
+  await arrive();
+  assert.equal(details(), before, "nothing is read for a page that is gone");
 });

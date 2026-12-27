@@ -513,5 +513,5 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     else if (event.topic === "status-changed") readiness.reset();
   });
   const offSync = deps.onResync(() => void grid.load());
-  signal.addEventListener("abort", () => { offNote(); offSync(); document.removeEventListener("keydown", keys); tileAudio.abort(); panelAudio.abort(); root.remove(); }, { once: true });
+  signal.addEventListener("abort", () => { offNote(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); panelAudio.abort(); root.remove(); }, { once: true });
 }
