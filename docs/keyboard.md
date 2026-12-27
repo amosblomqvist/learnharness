@@ -16,6 +16,9 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Toggle right panel | Mod+Shift+B |
 | Close right panel tab | Mod+W (while focused in a right-panel tab) |
 | Search sessions | Mod+Shift+F |
+| Focus the panel to the left / right | Alt+Left / Alt+Right |
+| Scroll up / down while held | Unbound |
+| Scroll up / down half a page | Unbound |
 | Graph view | Mod+G |
 | New session | Mod+N |
 | Rename current session | F2 |
@@ -26,8 +29,40 @@ in-app cheat sheet. See [Getting started](getting-started.md) for setup.
 | Find in session / search graph or chains view | Mod+F |
 | Shortcut cheat sheet | ? |
 
-Surface-specific actions require their surface to be mounted. Bare shortcuts
-such as **?** and **F2** do not fire while typing; modifier shortcuts still do.
+Surface-specific actions require their surface to be mounted. Any action can
+be rebound to a single key such as **/**.
+
+## Where shortcuts work
+
+A **global** shortcut works wherever focus is, including the side panel, plugin
+windows and full-page views, unless a dialog such as Settings or a menu is
+open. A **chat** shortcut (model selector, thinking level, rename, the
+disclosure toggles, side question, Session Structure) works anywhere on a chat
+page, including its side panel, while the chat is not behind a full-page view.
+The model selector and thinking level need their control on screen.
+
+While something is recording and its own Stop button is out of sight (behind a
+full-page view or a dialog, or in a hidden panel or tab), the app shows another
+one: in the top bar of a session or plugin view, else near the top centre of the
+window, clear of the sidebar's top buttons when there is room between them.
+It keeps the dictated text, as the recording's own button does. While it shows
+over a dialog, **Toggle dictation** does exactly what that button does, for
+whichever recording it names, and never starts one. A single-key binding
+does this too, except while typing in a field. With the action unbound, click
+the button or close the dialog.
+
+Whatever is focused goes first. A side question keeps its own keys, including
+dictation, and an editor that uses **Shift+Tab** keeps it. Shortcuts without Mod
+or Alt, such as **?** and **F2**, do not fire while typing. Space stays with a
+focused button or checkbox, and arrows, Home, End, Page Up and Page Down stay
+with a focused slider. After a shortcut handles a press, holding the key does
+nothing more until it is released, except for the scroll shortcuts and plugin
+actions that repeat.
+
+A plugin view's own shortcut goes before an open question, and before an app
+shortcut on the same key, while focus is inside that view (or on nothing while
+the view covers the page). Settings says which action it takes priority over.
+Outside the view the app shortcut runs.
 
 In an active lesson, **Mod+J** opens the side-question editor. Reopening remembers
 your last Pin or Unpin choice in browser storage. The desktop app may forget this
@@ -38,10 +73,55 @@ In an active chat, **Mod+Y** also toggles Why from the composer. **Mod+Shift+Z**
 redoes a composer edit. Rebinding Why frees **Mod+Y** for composer redo.
 
 **Settings → Keyboard** displays the registry and offers Rebind, per-action
-Reset, and Reset all controls. Overrides are stored on this device in
-localStorage (`lh:keymap`), not in the learning-data settings file. Contextual
+Reset, and Reset all controls. Only the shortcuts you changed are saved, on this
+device and not in the learning-data settings file. A browser keeps them in
+localStorage (`lh:keymap`). The desktop app keeps them in
+`ui-preferences-shortcuts.json` in its profile folder, because its localStorage
+starts empty on each launch; if that file is damaged, shortcuts are the defaults
+and the file is left as it is. While the file can't be read or written, Settings →
+Keyboard says that changes will be lost on restart. Contextual
 question keys are shown as **Fixed — part of this screen**, not rebindable.
+While a question is using **1–9**, Space or the arrows, those go to the question
+before any app shortcut. **Enter**, **Tab** and **Esc** are reserved; an action
+can only be reset to one that is its default. Two app actions cannot share a
+key: Rebind and Reset name the action already using it. If an older saved
+setting has such a pair, the row that does not fire says so.
 Tab and Esc also have dedicated handling outside ordinary registry dispatch.
+
+## Moving between panels
+
+The sidebar, the page and the side panel sit side by side. **Alt+Left** and
+**Alt+Right** (⌥ on macOS) move focus one panel over. They skip a hidden panel
+without opening it, stop at the outer ones, and return to where focus last was
+in that panel. Arriving does not choose a control, so **Enter** runs the page's
+main action. A control you had already reached by keyboard, with no click since,
+keeps its focus ring and **Enter** presses it. In a text field with text, a
+combination that edits text stays with the field: Option+Left/Right jumps by
+word on macOS. Windows and Linux jump by word with Ctrl+arrow, so Alt+Left/Right
+switches panels from any field there. The same rule applies if you rebind these
+actions; an empty field keeps none of them.
+
+A keyboard move between areas flashes an outline around where you landed, for as
+long as the band on a passage you jump to: the panel for Alt+Left/Right, and the
+field or answer list for **Tab**. At an outer panel, Alt+Left/Right flashes the
+one you are in. Clicks do not flash. What **Space** or **Enter** will act on
+stays marked, as the walked answer row or the focus ring.
+
+## Scrolling
+
+The four scroll actions are unbound until you assign keys in **Settings →
+Keyboard**. They move the scroll area around the focused control, else the
+largest one in the panel or floating window you are in, else the page's. The
+continuous pair scrolls steadily while the key is held; the half-page pair jumps
+at once and repeats. Scrolling up stops the transcript following a reply, as the
+mouse wheel does; scrolling back to the bottom resumes it.
+
+macOS may not report that a key was released while ⌘ is held. A continuous
+scroll bound with ⌘ therefore also stops when the key stops repeating: with key
+repeat turned off it scrolls for under a second.
+
+Ctrl and ⌘ are the same modifier here, so **Ctrl+D** and **Ctrl+U** are **Mod+D**
+and **Mod+U**; Mod+D toggles dictation unless you rebind it.
 
 ## Right panel shortcuts
 
@@ -99,18 +179,20 @@ fallback Esc cancellation. If the recorder cannot confirm it received the end
 of the audio, it keeps any transcript it recovered in the draft and pauses the
 pending action so you can review the text before continuing.
 
-Tab and Shift+Tab do not move focus in the right panel. A focused host input can
-still use its own Shift+Tab thinking shortcut. Inactive tabs cannot receive focus.
+Tab and Shift+Tab do not move focus in the right panel; Shift+Tab still cycles
+the thinking level unless the focused content uses it. Inactive tabs cannot
+receive focus.
 An embedded document (such as an iframe) owns its own key events.
 Ctrl+Tab/Ctrl+Shift+Tab switch companion entries while focus is inside the panel
 and the chords reach the app renderer; ordinary Chrome/Chromium browser chrome
 reserves them for browser-tab navigation. Click a companion tab, or use Left/Right/
 Home/End while a companion tab is focused, as the browser fallback.
-Model/dictation shortcuts never fall through to the main page's input; an eligible
-unhandled Esc closes the active entry rather than aborting a turn. Sidebar/app
-navigation and eligible registered app/page-scoped plugin action shortcuts remain
-available under their existing scope rules. Native Side Questions retain their own
-close and dictation behavior. The separator uses Left/Right to resize.
+An eligible unhandled Esc closes the active entry rather than aborting a turn.
+Global, chat and eligible plugin action shortcuts work from the panel, and Enter
+runs the page's main action (see below). Dictation from the panel goes to the
+open question's thinking field, else the message box, and focus stays where it
+is. Native Side Questions retain their own close, Enter and dictation behavior.
+The separator uses Left/Right to resize.
 
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
@@ -130,22 +212,41 @@ precedence; focused fields and the right panel retain their own bindings.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.
-- Plain **Enter outside a typing surface** also submits the active question or
-  practice response when valid, or advances from the practice pause. A
-  pointer-clicked transcript control does not steal this submit. Keyboard-focused
-  buttons and transcript summaries, and buttons in open menus/dialogs, retain
-  native Enter activation. Space also toggles a focused transcript disclosure.
+- The single-line **Other…** answer submits on Enter, including Shift+Enter.
+- Search and menu fields keep their Enter.
+
+### Enter from elsewhere on the page
+
+Outside a text field, plain **Enter** runs the page's main action, wherever
+focus is: the transcript, sidebar, side panel or a plugin view. The first of
+these that applies:
+
+1. open a closed, waiting check;
+2. submit the open question or practice response, if it is ready;
+3. do what the message box's button would do: send its text or images, or go to
+   the **Next problem**. It never presses **Stop**.
+
+An open question that is not ready does nothing; Enter does not fall through to
+the message box. A main action must be on the current page and not behind a
+full-page view, dialog or menu.
+
+A focused control keeps Enter when the keyboard put focus on it: Tab, arrows,
+Home or End moved there, or focus came back to a control that already counted
+with no mouse, pen or touch use in between. Such a control shows its focus
+ring. Enter never presses a control that was clicked, or one the app focused by
+itself (for example the next tab after closing one). Dialogs and menus always
+keep native Enter. A focused side question keeps Enter even with nothing to send.
+Space still presses a focused button or toggles a focused disclosure, however it
+was focused.
+
 - From an open, focused tool summary, **→** moves into the first payload box
   and then to the second if present. **←** returns toward the summary. **↑/↓**
-  scroll within the focused box. Enter in a payload box does not submit or
-  reveal a pending question.
-- When a pending check is closed, **Enter** opens it rather than submitting a
-  hidden answer, unless the focused control owns Enter. In **Thinking while
-  reading**, Enter / Mod+Enter opens that waiting check; otherwise Enter makes
-  a newline and Mod+Enter leaves the field.
-- The single-line **Other…** answer submits on Enter, including Shift+Enter.
-- Search/menu fields and the nonmodal right panel own their Enter (including
-  Mod+Enter); these keys never submit or advance the main session from a companion.
+  scroll within the focused box. Enter in a payload box reached this way does
+  not submit or reveal a pending question.
+- In **Thinking while reading**, Enter / Mod+Enter opens the waiting check;
+  otherwise Enter makes a newline and Mod+Enter leaves the field.
+- Interactive demos are embedded documents: keys pressed inside one, Enter
+  included, do not reach the app. Click outside it first.
 
 ## Question dock
 
@@ -153,7 +254,7 @@ While a select question is expanded and active:
 
 - **↑/↓** walk answer rows: options first, then **I don't know** (quiz) or
   **Other…** (ask). The walk stops at either end; it does not wrap.
-- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits keep their normal meaning in input fields and during composition.
+- **1–9** select or toggle the visible row at that position, including **I don't know** and **Other…**. Selecting does not submit; Enter submits. Digits also work from the side panel and floating plugin windows while the question is visible, unless the focused content uses them. Digits keep their normal meaning in text fields, drop-down lists, plugin answer lists, side questions and during composition; a focused switch, checkbox, radio button or slider does not use them. Space, arrows and Tab stay with the side panel or window that has focus.
 - **Space** acts like clicking the walked row: toggles a multi-select option or
   picks a single-select option. Selecting Other focuses its input; Space on an
   already selected Other row deselects it without erasing its text.
@@ -230,5 +331,8 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
 
 The [registry](../src/core/keyboard.ts) defines defaults/persistence; the
 [window dispatcher](../components/keyboard-shortcuts.tsx) routes registry actions.
+[Panel focus](../components/panel-focus.ts) and
+[keyboard scrolling](../components/key-scroll.ts) work on any element marked
+`data-lh-panel`.
 Contextual behavior lives with its surface: question/practice docks, composer,
 menus, Find, and [chains navigation](../components/chain-navigation.ts).

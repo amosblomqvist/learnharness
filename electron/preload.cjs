@@ -53,7 +53,7 @@ contextBridge.exposeInMainWorld("lh", {
 	openPluginsFolder: () => ipcRenderer.invoke("lh:plugins:open-folder"),
 	// Host-owned preferences only. Main checks the exact sender and key/codec.
 	uiPreferences: {
-		// One cached snapshot per renderer document, before any layout action.
+		// Synchronous, so a saved value is there before the first action that needs it.
 		read: key => {
 			const result = ipcRenderer.sendSync("lh:ui-preferences:read", key);
 			if (result?.ok !== true) throw new Error("UI preference profile unavailable.");

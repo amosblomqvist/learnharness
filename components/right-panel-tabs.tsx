@@ -94,6 +94,8 @@ export function RightPanelTabs({ state, entries, active }: { state: RightPanelSt
 								event.preventDefault(); event.stopPropagation();
 								return;
 							}
+							// Modified arrows belong to the app's shortcuts.
+							if (event.altKey || event.ctrlKey || event.metaKey) return;
 							const count = entries.length;
 							const next = event.key === "ArrowLeft" ? (index + count - 1) % count : event.key === "ArrowRight" ? (index + 1) % count : event.key === "Home" ? 0 : event.key === "End" ? count - 1 : -1;
 							if (next < 0) return;
