@@ -133,6 +133,7 @@ it("takes a rebuild only after the second listen and with some text; \"I don't k
   assert.deepEqual(problems({ status: "answered", rebuild: "我们参观了博物馆。", listens: 1 }), ["Write your rebuild after the second listen."]);
   assert.deepEqual(problems({ status: "answered", rebuild: "  ", listens: 2 }), ["Write your rebuild."]);
   assert.deepEqual(problems({ status: "answered", dontKnow: true, listens: 2 }), []);
+  assert.deepEqual(problems({ status: "answered", dontKnow: true, listens: 1 }), ["Write your rebuild after the second listen."], "\"I don't know\" needs both listens too");
   assert.deepEqual(problems({ status: "text_shown", listens: 1 }), []);
   assert.deepEqual(problems({ status: "audio_unavailable" }), []);
 });

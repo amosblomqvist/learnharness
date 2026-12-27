@@ -38,6 +38,8 @@ export const DICTOGLOSS_CARD_TEXT = {
   between: "Listen 1 done. One more listen, then the audio locks.",
   locked: "Audio locked. The passage will not play again.",
   noListenLeft: DICTOGLOSS_NO_LISTEN_LEFT,
+  listenFailed: "The listen could not be started. Press Play to try again.",
+  showFailed: "The text could not be shown. Press Show text to try again.",
   progress: "How far the passage has played",
   boxLabel: "Your rebuild",
   placeholder: "Write the whole passage from memory",
@@ -119,6 +121,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   let listens: number | null = null;
   /** The backend refused a listen: both were spent elsewhere. */
   let refused = false;
+  /** The last press the backend did not answer, said in the status line until the next press. */
+  let failedPress: string | undefined;
+  /** "Show text" waits for the backend to keep the press. */
+  let showing = false;
   let state: PlayerState = { phase: "idle" };
   let progress = 0;
   /** The audio prepared when the card opens, while a listen is left and the text is not shown.
@@ -238,26 +244,36 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       apply();
       publish();
     },
-    // A listen counts when it starts, spent in the backend; a refused listen stops at once.
+    // A listen is spent in the backend before it plays, so nothing is heard that the backend did not count.
+    permit: async () => {
+      const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
+      try {
+        const read = (await deps.call("dictogloss-listen", { problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown };
+        if (read.refused === DICTOGLOSS_NO_LISTEN_LEFT) return refuse();
+        listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message === DICTOGLOSS_NO_LISTEN_LEFT) return refuse();
+        failedPress = DICTOGLOSS_CARD_TEXT.listenFailed;
+        return false;
+      }
+    },
+    // A listen that never played, or broke off with an audio error, is given back.
+    unheard: () => {
+      listens = Math.max(0, (listens ?? 1) - 1);
+      deps.call("dictogloss-unlisten", { problemId: props.problemId }).catch(() => {});
+    },
     started: () => {
       setProgress(0);
       if (record().audioUnavailable) deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: false }));
-      const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; speech.stop(); };
-      deps.call("dictogloss-listen", { problemId: props.problemId }).then(result => {
-        const read = (result ?? {}) as { listens?: unknown; refused?: unknown };
-        if (read.refused === DICTOGLOSS_NO_LISTEN_LEFT) { refuse(); return; }
-        listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
-      }, error => {
-        if (error instanceof Error && error.message === DICTOGLOSS_NO_LISTEN_LEFT) refuse();
-        else listens = (listens ?? 0) + 1;
-      }).then(() => { if (!disposed) { apply(); publish(); } });
     },
     ended: () => { setProgress(100); apply(); publish(); },
   });
   cleanups.push(() => { stopTicking(); speech.dispose(); });
 
   play.addEventListener("click", () => {
-    if (!playable() || record().audioUnavailable) return;
+    if (!playable() || record().audioUnavailable || showing) return;
+    failedPress = undefined;
     if (prepared.status === "failed") prepared = { status: "none" };
     void speech.play(1);
   });
@@ -268,13 +284,15 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     publish();
   });
   show.addEventListener("click", () => {
-    if (!active || draft.textShown || listens === null || record().audioUnavailable) return;
+    if (!active || draft.textShown || showing || listens === null || record().audioUnavailable) return;
     speech.stop();
-    draft = { rebuild: draft.rebuild, textShown: true };
-    // The backend keeps the press, so a reload that loses this draft cannot take a rebuild.
-    deps.call("dictogloss-show", { problemId: props.problemId }).catch(() => {});
+    showing = true;
+    failedPress = undefined;
     apply();
-    publish();
+    // The passage shows once the backend has kept the press, so a reload that loses this draft cannot take a rebuild.
+    deps.call("dictogloss-show", { problemId: props.problemId })
+      .then(() => { draft = { rebuild: draft.rebuild, textShown: true }; }, () => { failedPress = DICTOGLOSS_CARD_TEXT.showFailed; })
+      .then(() => { showing = false; if (!disposed) { apply(); publish(); } });
   });
 
   const statusText = (): string => {
@@ -285,6 +303,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (errored()) return prepared.message ?? "";
     if (state.phase === "playing") return DICTOGLOSS_CARD_TEXT.playing(Math.max(1, listens ?? 1));
     if (state.phase === "paused") return DICTOGLOSS_CARD_TEXT.paused;
+    if (failedPress) return failedPress;
     if (refused) return DICTOGLOSS_CARD_TEXT.noListenLeft;
     // After "Show text" the passage never plays again.
     if (draft.textShown) return DICTOGLOSS_CARD_TEXT.locked;

@@ -34,12 +34,13 @@ test("the host's saved value is adopted as the draft", () => {
 });
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio> } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
   let used = options.used ?? 0;
   let shown = options.shown ?? false;
+  let plays = 0;
   const calls: { operation: string; input: unknown }[] = [];
   const loads: unknown[][] = [];
   let media: PlayerMedia & { pauses: number } | undefined;
@@ -49,6 +50,8 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     load: async (...args) => { loads.push(args); return options.load ? options.load() : { blob: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }) }; },
     call: async (operation, input) => {
       calls.push({ operation, input });
+      if (operation === options.failing) throw new Error("Lost.");
+      if (operation === "dictogloss-unlisten") return { listens: --used };
       if (operation === "dictogloss-listens") return { listens: used, ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
@@ -59,7 +62,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
       throw new Error(`unexpected ${operation}`);
     },
     media: {
-      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, play: async () => {}, pause() { this.pauses++; }, load: () => {} }),
+      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, play: async () => { plays++; }, pause() { this.pauses++; }, load: () => {} }),
       createURL: () => "blob:test", revokeURL: () => {},
     },
   };
@@ -69,7 +72,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
   const button = (text: string) => [...container.querySelectorAll("button")].find(b => b.textContent === text) as HTMLButtonElement | undefined;
   const end = () => media!.onended!.call(media as never, new Event("ended"));
-  return { document, container, handle, states, calls, loads, $, button, end, media: () => media!, used: () => used, text: () => container.textContent! };
+  return { document, container, handle, states, calls, loads, $, button, end, media: () => media!, plays: () => plays, used: () => used, text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -141,7 +144,7 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.container.children.length, 0);
 });
 
-test("a reload gives no extra listen: the card reads the listens used from the backend, and a listen the backend refuses stops and locks the audio", async () => {
+test("a reload gives no extra listen: the card reads the listens used from the backend, and a listen the backend refuses never plays and locks the audio", async () => {
   const reloaded = card({ used: 2 });
   await flush();
   assert.equal(reloaded.$(".lh-dictogloss__status").textContent, "Audio locked. The passage will not play again.");
@@ -159,19 +162,19 @@ test("a reload gives no extra listen: the card reads the listens used from the b
   refused.button("Play")!.click();
   await flush();
   assert.equal(refused.$(".lh-dictogloss__status").textContent, "Both listens are used.");
-  assert.ok(refused.media().pauses > 0, "the refused listen stops");
+  assert.equal(refused.plays(), 0, "the refused listen never plays");
   assert.equal(refused.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!.disabled, true);
   assert.equal((refused.$("textarea") as HTMLTextAreaElement).disabled, false, "the box opens");
   refused.handle.dispose();
 });
 
-test("a listen the backend refuses with an answer, as it does, stops and locks the audio like a refused call", async () => {
+test("a listen the backend refuses with an answer, as it does, locks the audio like a refused call", async () => {
   const refused = card({ refuse: "answer" });
   await flush();
   refused.button("Play")!.click();
   await flush();
   assert.equal(refused.$(".lh-dictogloss__status").textContent, "Both listens are used.");
-  assert.ok(refused.media().pauses > 0, "the refused listen stops");
+  assert.equal(refused.plays(), 0, "the refused listen never plays");
   assert.equal(refused.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!.disabled, true);
   assert.equal((refused.$("textarea") as HTMLTextAreaElement).disabled, false, "the box opens");
   refused.handle.dispose();
@@ -184,6 +187,8 @@ test("Show text ends the passage: it stops the audio, shows the passage with its
   await flush();
   assert.ok(c.text().includes("Ends this passage. Nothing is saved."));
   c.button("Show text")!.click();
+  assert.equal(c.$(".lh-dictogloss__shown").textContent, "", "not before the backend has kept the press");
+  await flush();
   assert.equal(c.$(".lh-dictogloss__shown h3").textContent, "The passage");
   assert.ok(c.$(".lh-dictogloss__shown").textContent!.includes(PASSAGE));
   assert.ok(c.text().includes("Submit to go on. Nothing is saved."));
@@ -214,6 +219,7 @@ test("the status line and the rebuild box say what is true in each state: the bo
   const shown = card();
   await flush();
   shown.button("Show text")!.click();
+  await flush();
   const shownBox = shown.$("textarea") as HTMLTextAreaElement;
   assert.equal(shown.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.locked, "not \"Ready. The passage plays twice.\"");
   assert.equal(shownBox.disabled, true);
@@ -221,6 +227,42 @@ test("the status line and the rebuild box say what is true in each state: the bo
   assert.equal(shownBox.placeholder, "", "nor does it ask for the passage");
   assert.equal(shown.$(".lh-dictogloss__closed").hidden, true);
   shown.handle.dispose();
+});
+
+test("a listen the backend does not answer never plays and is not counted, and Show text it does not answer shows nothing", async () => {
+  const lost = card({ failing: "dictogloss-listen" });
+  await flush();
+  lost.button("Play")!.click();
+  await flush();
+  assert.equal(lost.plays(), 0);
+  assert.equal(lost.$(".lh-dictogloss__count").textContent, "Listen 1 of 2");
+  assert.equal(lost.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.listenFailed);
+  assert.equal(lost.button("Play")!.disabled, false, "Play tries again");
+  lost.handle.dispose();
+
+  const hidden = card({ failing: "dictogloss-show" });
+  await flush();
+  hidden.button("Show text")!.click();
+  await flush();
+  assert.equal(hidden.$(".lh-dictogloss__shown").textContent, "");
+  assert.equal(hidden.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.showFailed);
+  assert.equal(hidden.button("Show text")!.disabled, false);
+  assert.ok(!hidden.states.some(state => (state as { value?: { status?: string } }).value?.status === "text_shown"));
+  hidden.handle.dispose();
+});
+
+test("a second listen that breaks off with an audio error is given back, so the box stays closed and it can be heard again", async () => {
+  const c = card({ used: 1 });
+  await flush();
+  c.button("Play again")!.click();
+  await flush();
+  assert.equal(c.used(), 2);
+  c.media().onerror!.call(c.media() as never, new Event("error") as never);
+  await flush();
+  assert.equal(c.used(), 1);
+  assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true);
+  assert.equal(c.button("Retry")!.disabled, false);
+  c.handle.dispose();
 });
 
 test("Show text is remembered in the backend, so a card mounted again after a reload shows the passage and sends the text shown, never a rebuild", async () => {

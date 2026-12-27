@@ -274,6 +274,7 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
       if (listens.used(problemId) >= DICTOGLOSS_LISTENS) return { listens: listens.used(problemId), refused: DICTOGLOSS_NO_LISTEN_LEFT };
       return { listens: listens.spend(problemId) };
     }),
+    ctx.handle("dictogloss-unlisten", input => ({ listens: listens.giveBack(problemIdOf(input)) })),
     ctx.handle("dictogloss-listens", input => {
       const problemId = problemIdOf(input);
       return { listens: listens.used(problemId), ...(listens.textShown(problemId) ? { shown: true } : {}) };

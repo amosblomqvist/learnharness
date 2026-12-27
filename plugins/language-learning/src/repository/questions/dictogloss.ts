@@ -196,6 +196,12 @@ export function createListenCounter() {
       counts.set(problemId, used + 1);
       return used + 1;
     },
+    /** Returns a spent listen that never played. */
+    giveBack(problemId: string): number {
+      const used = Math.max(0, (counts.get(problemId) ?? 0) - 1);
+      counts.set(problemId, used);
+      return used;
+    },
   };
 }
 
@@ -217,13 +223,13 @@ export function textWasShown(messages: readonly unknown[], problemId: string): b
   });
 }
 
-/** A rebuild needs both listens and some text; once the text was shown (`textShown`, read from the chat)
+/** A rebuild needs both listens and some text, "I don't know" both listens; once the text was shown (`textShown`, read from the chat)
  * the passage takes no rebuild and no "I don't know". */
 export function dictoglossSubmissionProblems(submission: DictoglossSubmission, textShown = false): string[] {
   if (submission.status !== "answered") return [];
   if (textShown) return [DICTOGLOSS_TEXT_SHOWN];
-  if (!("rebuild" in submission)) return [];
   if (submission.listens < DICTOGLOSS_LISTENS) return [DICTOGLOSS_AFTER_SECOND];
+  if (!("rebuild" in submission)) return [];
   return /\S/.test(submission.rebuild) ? [] : [DICTOGLOSS_WRITE];
 }
 

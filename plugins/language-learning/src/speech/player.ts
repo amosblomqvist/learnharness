@@ -64,6 +64,10 @@ export function createSpeechPlayer(deps: {
   changed(state: PlayerState): void;
   /** Shared by every player of one activation. */
   slot: PlaybackSlot;
+  /** Asked before a playback starts from the beginning; false plays nothing and leaves the clip ready. */
+  permit?(): Promise<boolean>;
+  /** A permitted playback that was never heard: it did not start, or it failed. */
+  unheard?(): void;
   /** Playback actually started at this rate (not merely requested). */
   started?(rate: PlaybackRate): void;
   /** A whole playback actually ran at this rate: at its start, at a resume, or when the speed changed while it played. */
@@ -108,6 +112,9 @@ export function createSpeechPlayer(deps: {
   let fresh: LoadedAudio | undefined;
   /** A new take is being made; Stop and other players don't end it, disposal does. */
   let regenerating = false;
+  /** The playback `permit` allowed, until it ends: waiting to start, or started. */
+  let permitted: "waiting" | "started" | undefined;
+  const unheard = () => { permitted = undefined; deps.unheard?.(); };
   let state: PlayerState = { phase: "idle" };
   const update = (next: PlayerState) => { state = next; if (!disposed) deps.changed(next); };
   function release() {
@@ -119,6 +126,8 @@ export function createSpeechPlayer(deps: {
   }
   function stop(): boolean {
     const active = state.phase === "loading" || state.phase === "playing" || state.phase === "paused";
+    if (permitted === "waiting") unheard();
+    permitted = undefined;
     token++;
     stopWatching();
     line = undefined;
@@ -155,7 +164,7 @@ export function createSpeechPlayer(deps: {
       regenerating = false;
     }
   }
-  function fail(message: string) { stopWatching(); line = undefined; speak(undefined); release(); update({ phase: "error", message }); }
+  function fail(message: string) { if (permitted) unheard(); stopWatching(); line = undefined; speak(undefined); release(); update({ phase: "error", message }); }
   /** The line reached its end: stop there. Never a full playback. */
   function finishLine(current: number, rate: PlaybackRate) {
     if (disposed || current !== token) return;
@@ -187,6 +196,7 @@ export function createSpeechPlayer(deps: {
     target.onended = () => {
       if (disposed || current !== token) return;
       if (playing) { finishLine(current, rate); return; }
+      permitted = undefined;
       stopWatching();
       speak(undefined);
       update({ phase: "ready", rate });
@@ -198,6 +208,12 @@ export function createSpeechPlayer(deps: {
       token++;
       fail("Audio could not be played. Press Play to try again.");
     };
+    if (fromStart && deps.permit) {
+      const allowed = await deps.permit();
+      if (disposed || current !== token) { if (allowed) deps.unheard?.(); return; }
+      if (!allowed) { update({ phase: "ready", rate }); return; }
+      permitted = "waiting";
+    }
     try {
       await target.play();
       if (disposed || current !== token) {
@@ -205,6 +221,7 @@ export function createSpeechPlayer(deps: {
         if (disposed || target !== media) target.pause();
         return;
       }
+      if (permitted) permitted = "started";
       if (fresh === audio) fresh = undefined;
       // A speed chosen while play() was pending is the one playing now.
       const now = state.rate ?? rate;
