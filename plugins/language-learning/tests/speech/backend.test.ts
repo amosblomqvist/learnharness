@@ -152,32 +152,47 @@ test("a saved model missing from the live list is kept, never replaced silently"
   h.cleanup();
 });
 
-test("unreadable saved files fall back to defaults with a notice instead of failing activation", async t => {
+test("unreadable saved files fall back to defaults with a notice, and nothing is saved over them until they are fixed or moved", async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-corrupt-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  await fs.writeFile(path.join(directory, "settings.json"), "{ truncated");
-  await fs.writeFile(path.join(directory, "credentials.json"), JSON.stringify({ version: 99, keys: {} }));
+  const settingsFile = path.join(directory, "settings.json"), credentialsFile = path.join(directory, "credentials.json");
+  const newer = JSON.stringify({ version: 99, keys: { elevenlabs: "kept" } });
+  await fs.writeFile(settingsFile, "{ truncated");
+  await fs.writeFile(credentialsFile, newer);
   const h = await harness(t, directory);
   const status = await h.call("get-status");
   assert.equal(status.ready, false);
-  assert.match(status.notice!, /settings and API key file could not be read/);
-  await h.call("save-speech-settings", { voiceId: "v" });
-  assert.equal(JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8")).voiceId, "v", "the next save rewrites the file");
+  assert.match(status.notice!, /settings and API key files could not be read/);
+  assert.ok(status.notice!.includes(settingsFile) && status.notice!.includes(credentialsFile), "both files are named");
+  await assert.rejects(h.call("save-speech-settings", { voiceId: "v" }), error => (error as Error).message.includes(settingsFile) && /Fix or move/.test((error as Error).message));
+  await assert.rejects(h.call("save-key", { apiKey: KEY }), error => (error as Error).message.includes(credentialsFile));
+  await assert.rejects(h.call("remove-key"), /API key wasn't changed/);
+  assert.equal(await fs.readFile(settingsFile, "utf8"), "{ truncated");
+  assert.equal(await fs.readFile(credentialsFile, "utf8"), newer);
+  // Moved away: the next save writes a fresh file, with no restart.
+  await fs.rename(settingsFile, `${settingsFile}.bak`);
+  const saved = await h.call("save-speech-settings", { voiceId: "v" });
+  assert.match(saved.notice!, /saved speech API key file could not be read/);
+  assert.equal(JSON.parse(await fs.readFile(settingsFile, "utf8")).voiceId, "v");
+  // Fixed in place: its keys are used and kept.
+  await fs.writeFile(credentialsFile, JSON.stringify({ version: 1, keys: { other: "kept" } }));
+  assert.equal((await h.call("get-status")).notice, undefined);
+  await h.call("save-key", { apiKey: KEY });
+  assert.deepEqual(JSON.parse(await fs.readFile(credentialsFile, "utf8")).keys, { other: "kept", elevenlabs: KEY });
   h.cleanup();
 });
 
-test("the reset notice clears once each reset file is saved again", async t => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-notice-"));
+test("a settings file that reads again after startup is used as it is, never overwritten with the defaults", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "lh-listening-locked-"));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
-  await fs.writeFile(path.join(directory, "settings.json"), "{ truncated");
-  await fs.writeFile(path.join(directory, "credentials.json"), "{ truncated");
+  const settingsFile = path.join(directory, "settings.json");
+  await fs.writeFile(settingsFile, "{ truncated");
   const h = await harness(t, directory);
-  assert.match((await h.call("get-status")).notice!, /settings and API key file could not be read/);
-  const saved = await h.call("save-speech-settings", { voiceId: "v" });
-  assert.match(saved.notice!, /saved speech API key file could not be read/, "the key file is still the default");
-  const ready = await makeReady(h);
-  assert.equal(ready.ready, true);
-  assert.equal(ready.notice, undefined);
+  await fs.writeFile(settingsFile, JSON.stringify({ version: 1, voiceId: "mine", languageVoices: { es: { voiceId: "es-voice" } } }));
+  const saved = await h.call("save-speech-settings", { showSpeaker: false });
+  assert.equal(saved.notice, undefined);
+  assert.equal(saved.voiceId, "mine");
+  assert.deepEqual(JSON.parse(await fs.readFile(settingsFile, "utf8")).languageVoices, { es: { voiceId: "es-voice" } });
   h.cleanup();
 });
 
@@ -223,10 +238,7 @@ test("loading the model list alone doesn't clear the settings notice", async t =
   assert.match(listed.status.notice!, /saved speech settings file could not be read/, "the settings page loads models on open");
   assert.deepEqual(listed.status.model, flash, "the snapshot lives in memory");
   assert.equal(await fs.readFile(path.join(directory, "settings.json"), "utf8"), "{ truncated", "only the learner's save writes the file");
-  assert.equal((await h.call("save-speech-settings", { voiceId: "v" })).notice, undefined);
-  const saved = JSON.parse(await fs.readFile(path.join(directory, "settings.json"), "utf8"));
-  assert.equal(saved.voiceId, "v");
-  assert.deepEqual(saved.model, flash);
+  await assert.rejects(h.call("save-speech-settings", { voiceId: "v" }), /weren't saved/);
   h.cleanup();
 });
 
