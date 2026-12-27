@@ -494,3 +494,39 @@ test("a card shows the question's saved speed once it arrives and plays at it; a
   await flush();
   assert.deepEqual(saved.at(-1), ["q1", "c", { speed: 1, rates: [0.75, 1], lineReplays: [] }]);
 });
+
+test("a card holding the old take when a new one arrives drops it: the old recording never unlocks Submit, and Play plays the new one", async () => {
+  const store = createPlaybackStore();
+  let finishTake!: (clip: LoadedAudio) => void;
+  const load = async (_text: string, _language: string, options?: { regenerate?: boolean }) => (options?.regenerate ? new Promise<LoadedAudio>(resolve => { finishTake = resolve; }) : clip());
+  const open = async () => {
+    const fake = environment(), container = document.createElement("div"), controller = new AbortController();
+    mountQuestion(container, { ...mountProps(), signal: controller.signal }, { ui, load, store, environment: fake.env });
+    await flush();
+    return { ...fake, container, close: () => controller.abort() };
+  };
+  const play = async (card: Awaited<ReturnType<typeof open>>) => { click(parts(card.container).play); await flush(); };
+  // Regenerate, then the card is closed and shown again while the new take is made.
+  const first = await open();
+  await play(first);
+  first.end();
+  assert.equal(store.get("q1").completed, true);
+  click(first.container.querySelector("[data-testid=listening-regenerate]"));
+  await flush();
+  first.close();
+  const again = await open();
+  await play(again);
+  const old = again.medias.at(-1)!;
+  finishTake(clip());
+  await flush();
+  assert.equal(store.get("q1").completed, false, "the new take needs its own playback");
+  // The old recording, playing as the new one arrived, reaches no end that counts.
+  old.onended?.call(old as unknown as HTMLAudioElement, new Event("ended"));
+  assert.equal(store.get("q1").completed, false);
+  assert.equal(parts(again.container).play.getAttribute("aria-label"), "Play", "and it stopped");
+  await play(again);
+  assert.notEqual(again.medias.at(-1), old, "Play plays the new take");
+  again.end();
+  assert.equal(store.get("q1").completed, true);
+  again.close();
+});

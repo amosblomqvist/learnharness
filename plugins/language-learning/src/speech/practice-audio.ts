@@ -42,6 +42,7 @@ function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOpti
     onEnded: () => store.update(id, finished),
     onFailed: () => store.update(id, failed),
     onRegenerated: () => store.update(id, regenerated),
+    newTake: listener => store.onNewTake(id, listener),
     continueAnotherWay: {
       available: () => store.get(id).failures >= 2,
       run: () => store.update(id, record => ({ ...record, audioUnavailable: true })),

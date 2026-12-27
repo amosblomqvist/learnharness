@@ -299,6 +299,18 @@ export function createSpeechPlayer(deps: {
     update({ phase: "loading", rate: requestedRate, preload: true });
     await fetchClip(current);
   }
+  /** A new take arrived that another player asked for (the card was closed and shown again meanwhile): what is loaded
+   * or loading here is the old one, which must not count as heard. It is dropped and the new one loaded. The player
+   * that asked swaps the take in itself. */
+  function replaced() {
+    if (disposed || regenerating || (!media && state.phase !== "loading")) return;
+    stop();
+    token++;
+    release();
+    fresh = undefined;
+    update({ phase: "idle" });
+    void preload();
+  }
   /** A new speed for what plays now, a pause resumed and every later play. */
   function setRate(rate: PlaybackRate) {
     if (disposed) return;
@@ -325,7 +337,7 @@ export function createSpeechPlayer(deps: {
     await begin(token, state.rate ?? 1, false);
   }
   return {
-    play, preload, pause, resume, stop, regenerate, setRate, position,
+    play, preload, pause, resume, stop, regenerate, replaced, setRate, position,
     state: () => state,
     dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
   };

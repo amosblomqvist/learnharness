@@ -51,6 +51,8 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
    * decodes its own waveform, and lets both go when it unmounts. */
   const clips = new Map<string, { clip: Promise<LoadedAudio>; kind?: string }>();
   const listeners = new Map<string, Set<(record: PlaybackRecord) => void>>();
+  /** Mounted players of open cards, told when their question gets a new take. */
+  const takeListeners = new Map<string, Set<() => void>>();
   let stopActive: (() => boolean) | undefined;
   const stopPlayback = () => stopActive?.() ?? false;
   /** Opened questions: their chat, what is on disk, and the load or save under way. */
@@ -151,12 +153,19 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
     keepClip(questionId: string, clip: LoadedAudio): void {
       const known = clips.get(questionId);
       if (known) clips.set(questionId, { ...known, clip: Promise.resolve(clip) });
+      for (const listener of [...takeListeners.get(questionId) ?? []]) listener();
+    },
+    onNewTake(questionId: string, listener: () => void): () => void {
+      const set = takeListeners.get(questionId) ?? new Set();
+      set.add(listener);
+      takeListeners.set(questionId, set);
+      return () => { set.delete(listener); if (set.size === 0) takeListeners.delete(questionId); };
     },
     /** The card is answered: its replay loads on Play, so the open card's clip is let go. */
     forgetClip(questionId: string): void { clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },
-    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); clips.clear(); opened.clear(); },
+    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); clips.clear(); opened.clear(); },
   };
 }
 export type PlaybackStore = ReturnType<typeof createPlaybackStore>;

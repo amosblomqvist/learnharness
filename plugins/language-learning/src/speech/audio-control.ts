@@ -58,6 +58,8 @@ export interface AudioControlOptions {
   onFailed?(): void;
   /** A new take is ready; pending questions reset the full-playback gate. */
   onRegenerated?(): void;
+  /** Calls `listener` when this audio gets a new take; returns the way to stop. */
+  newTake?(listener: () => void): () => void;
   /** Shown after two failures, while audio is failing. */
   continueAnotherWay?: { available(): boolean; run(): void };
 }
@@ -192,6 +194,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     const rate = options.speed!.current();
     if (rate !== control.chosen) applyRate(rate);
   });
+  const unsubscribeTake = options.newTake?.(() => player.replaced());
   // Space presses these buttons, so it stays with them. Enter follows the host: it presses a button the keyboard
   // focused, and after a click it does what the page's Enter does.
   root.addEventListener("keydown", event => { if (event.key === " ") event.stopPropagation(); });
@@ -209,6 +212,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     options.signal.removeEventListener("abort", dispose);
     view?.removeEventListener("pagehide", onPageHide);
     unsubscribeSpeed?.();
+    unsubscribeTake?.();
     wave?.dispose();
     player.dispose();
     root.remove();
