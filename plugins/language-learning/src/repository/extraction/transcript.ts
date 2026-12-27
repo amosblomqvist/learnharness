@@ -135,17 +135,30 @@ export function tokensOf(lines: string[]): number {
 /** A tool call's saved result, as the readers of a chat need it, with the practice pose the host saved on it. */
 export type ToolResult = { isError: boolean; details: unknown; pose?: ProblemSnapshot };
 
-/** Each tool call's result in a chat, by tool call id. */
-export function toolResults(messages: readonly LhMessage[]): Map<string, ToolResult> {
-  const results = new Map<string, ToolResult>();
-  for (const m of messages) if (m.role === "toolResult") results.set(m.toolCallId, { isError: !!m.isError, details: m.details, pose: problemSnapshot(m) });
+/** The results of each tutor message's calls, by tool call id. A result belongs to the nearest call before it with its
+ * id, so a saved chat that repeats an id keeps each call's own result. */
+function toolResults(messages: readonly LhMessage[]): Map<LhMessage, ReadonlyMap<string, ToolResult>> {
+  const waiting = new Map<string, ToolResult>();
+  const results = new Map<LhMessage, ReadonlyMap<string, ToolResult>>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role === "toolResult") waiting.set(m.toolCallId, { isError: !!m.isError, details: m.details, pose: problemSnapshot(m) });
+    if (m.role !== "assistant") continue;
+    const own = new Map<string, ToolResult>();
+    for (const b of m.content as Block[]) {
+      const id = String(b.id), result = b.type === "toolCall" ? waiting.get(id) : undefined;
+      if (result) own.set(id, result);
+      if (result) waiting.delete(id);
+    }
+    results.set(m, own);
+  }
   return results;
 }
 
 /** What renderMessage needs to know about other messages: failed sends and each call's tool result. */
 interface RenderContext {
   failed: ReadonlySet<string>;
-  results: ReadonlyMap<string, ToolResult>;
+  results: ReadonlyMap<LhMessage, ReadonlyMap<string, ToolResult>>;
   /** Posed plugin questions by tool call id (from the assistant message's lhQuestions). */
   pluginQuestions: ReadonlyMap<string, PluginQuestion>;
   /** Posed practice problems by problem id (from their acknowledgments). */
@@ -312,7 +325,8 @@ function renderTutorMessage(m: TutorMessage, out: Rendering, context: RenderCont
 }
 
 /** One tool call of a tutor's message, by what it calls. */
-function renderToolCall(m: TutorMessage, index: number, b: ToolCall, out: Rendering, { failed, results }: RenderContext): void {
+function renderToolCall(m: TutorMessage, index: number, b: ToolCall, out: Rendering, { failed, results: all }: RenderContext): void {
+  const results = all.get(m)!;
   if (b.name === SEND_TO_USER) return renderSend(m, b, out, failed);
   if (QUESTION_TOOLS.has(b.name) || b.name === "problem") return renderHostQuestion(b, out, results);
   // The lesson summary card is the tutor's account, never evidence: the extractor sees nothing of it.
@@ -332,7 +346,7 @@ function renderSend(m: TutorMessage, b: ToolCall, out: Rendering, failed: Readon
 }
 
 /** A host question or problem, as posed, with its `target`. */
-function renderHostQuestion(b: ToolCall, out: Rendering, results: RenderContext["results"]): void {
+function renderHostQuestion(b: ToolCall, out: Rendering, results: ReadonlyMap<string, ToolResult>): void {
   // A pose the host refused renders nothing, so its declaration never counts. One with no result yet still renders.
   if (results.get(String(b.id))?.isError) return;
   out.lines.push(b.name === "problem" ? `PROBLEM [${String(b.id)}] ${JSON.stringify(b.arguments ?? {})}` : `QUESTION [${String(b.id)}] (${b.name}) ${JSON.stringify(b.arguments ?? {})}`);
@@ -582,7 +596,7 @@ function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown
 }
 
 /** A batch's saved chat with only the practice questions, answers and endings the host accepted, which it names by their
- * indexes in the chat (practiceProblems). Any other pose or conclusion loses its stamp, and any other answer or
+ * indexes in the chat (practiceProblems). Every other message loses any pose or conclusion stamp, and any other answer or
  * dismissal becomes a message nothing renders. */
 export function acceptedTranscript({ context }: Pick<PluginRecordBatch, "context">): LhMessage[] {
   const problems = context.practiceProblems ?? [];
@@ -591,14 +605,12 @@ export function acceptedTranscript({ context }: Pick<PluginRecordBatch, "context
   const conclusions = new Set(problems.flatMap(p => (p.end?.kind === "concluded" ? [p.end.close.resultMessageIndex] : [])));
   const dismissals = new Set(problems.flatMap(p => (p.end?.kind === "dismissed" ? [p.end.messageIndex] : [])));
   return context.messages.map((m, i) => {
-    if (m.role === "custom") {
-      if (m.customType === "plugin-problem-submission" && !attempts.has(i)) return { ...m, customType: "unadmitted-submission" } as unknown as LhMessage;
-      if (m.customType === "selected-practice-dismissed" && !dismissals.has(i)) return { ...m, customType: "unadmitted-dismissal" } as unknown as LhMessage;
-      return m;
-    }
-    if (m.role !== "toolResult") return m;
     const { lhPracticePose, lhPracticeClose, ...rest } = m as LhMessage & { lhPracticePose?: unknown; lhPracticeClose?: unknown };
-    return { ...rest, ...(poses.has(i) ? { lhPracticePose } : {}), ...(conclusions.has(i) ? { lhPracticeClose } : {}) } as LhMessage;
+    const read = { ...rest, ...(poses.has(i) ? { lhPracticePose } : {}), ...(conclusions.has(i) ? { lhPracticeClose } : {}) } as LhMessage;
+    if (read.role !== "custom") return read;
+    if (read.customType === "plugin-problem-submission" && !attempts.has(i)) return { ...read, customType: "unadmitted-submission" } as unknown as LhMessage;
+    if (read.customType === "selected-practice-dismissed" && !dismissals.has(i)) return { ...read, customType: "unadmitted-dismissal" } as unknown as LhMessage;
+    return read;
   });
 }
 

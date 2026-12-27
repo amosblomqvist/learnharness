@@ -1,4 +1,4 @@
-import { acceptedTranscript } from "../../../src/repository/extraction/transcript.ts";
+import { acceptedTranscript, renderAll } from "../../../src/repository/extraction/transcript.ts";
 import { closed, posed } from "../practice-messages.ts";
 // Batch selection, the open tail, dedupe and the processed record.
 import assert from "node:assert/strict";
@@ -258,6 +258,7 @@ it("reads only the practice questions, answers and endings the host lists, in th
     result("p1", posed({ problemId: "g1" })), custom("s1", "plugin-problem-submission"), custom("s2", "plugin-problem-submission"), result("c1", closed("g1", verdict)),
     result("p2", posed({ problemId: "g2" })), custom("k2", "selected-practice-dismissed"), result("p3", posed({ problemId: "g3" })),
     result("c3", closed("g3", verdict)), custom("k3", "selected-practice-dismissed"),
+    { id: "a1", role: "assistant", content: [], timestamp: 1, ...posed({ problemId: "g4" }), ...closed("g1", verdict) },
   ];
   const read = (practiceProblems?: unknown[]) => acceptedTranscript({ context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [],
     practiceProblems: practiceProblems as never } }).map(m => {
@@ -267,8 +268,18 @@ it("reads only the practice questions, answers and endings the host lists, in th
   assert.deepEqual(read([
     { problem: { resultMessageIndex: 0 }, attempts: [{ messageId: "s1", messageIndex: 1 }], end: { kind: "concluded", close: { resultMessageIndex: 3 } } },
     { problem: { resultMessageIndex: 4 }, attempts: [], end: { kind: "dismissed", messageId: "k2", messageIndex: 5 } },
-  ]), ["p1 pose", "s1 plugin-problem-submission", "s2 unadmitted-submission", "c1 close", "p2 pose", "k2 selected-practice-dismissed", "p3", "c3", "k3 unadmitted-dismissal"]);
-  assert.deepEqual(read(), ["p1", "s1 unadmitted-submission", "s2 unadmitted-submission", "c1", "p2", "k2 unadmitted-dismissal", "p3", "c3", "k3 unadmitted-dismissal"]);
+  ]), ["p1 pose", "s1 plugin-problem-submission", "s2 unadmitted-submission", "c1 close", "p2 pose", "k2 selected-practice-dismissed", "p3", "c3", "k3 unadmitted-dismissal", "a1"]);
+  assert.deepEqual(read(), ["p1", "s1 unadmitted-submission", "s2 unadmitted-submission", "c1", "p2", "k2 unadmitted-dismissal", "p3", "c3", "k3 unadmitted-dismissal", "a1"]);
+});
+
+it("gives each call the result saved after it when a saved chat repeats a call id", () => {
+  const call = (id: string) => ({ id, role: "assistant", content: [{ type: "toolCall", id: "same", name: "drill", arguments: {} }], stopReason: "toolUse", timestamp: 1 });
+  const pose = (id: string, statement: string) => ({ id, role: "toolResult", toolCallId: "same", toolName: "drill", content: [], isError: false, timestamp: 1,
+    ...posed({ problemId: id, typeId: "drill", input: { statement, payload: {} } }) });
+  const lines = renderAll([call("a0"), call("a1"), pose("p1", "first"), call("a2"), pose("p2", "second")] as never).map(m => m.lines.join());
+  assert.equal(lines[0], "", "a call with no result of its own takes no later one");
+  assert.match(lines[1]!, /"first"/);
+  assert.match(lines[3]!, /"second"/);
 });
 
 it("keeps the same batch of two chats apart", async t => {
