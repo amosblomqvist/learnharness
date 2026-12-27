@@ -1,6 +1,6 @@
 /** Who wrote each line of a story turn, read from the chat, and what the card marks in it.
  * Read-only: it reads the chat and the repository's keys for each turn's word, and saves nothing. */
-import type { Store } from "../store/store.ts";
+import type { Store, AskedQuestion } from "../store/store.ts";
 import { posedProblems, type LhMessage } from "../extraction/transcript.ts";
 import { STORY_TYPE_ID, sameSentence, storyAnswer, type StoryPayload } from "../questions/story-relay.ts";
 import { formRunSpans, formSpans, itemOf, namedForm, wordKeys, wordRunSpans, wordSpans, wordsProblem, type TextSpan } from "../words/word-match.ts";
@@ -46,7 +46,7 @@ export function storyLines(store: Store, input: { problemId: string; language: s
   const { problemId, language, messages, chatId } = input;
   /** The form the background check quoted from a turn's answer on the turn's word, read by the
    * answer's message id; null before the check, or with no chat to read. */
-  const quotedForm = (turnId: string, question: string, entry: object): string | null => {
+  const quotedForm = (turnId: string, question: AskedQuestion, entry: object): string | null => {
     const messageId = chatId === undefined ? null : answerMessage(messages, turnId);
     if (messageId === null) return null;
     const ids = declaredIds(store, language, [entry], chatId, question).ids;
@@ -58,7 +58,7 @@ export function storyLines(store: Store, input: { problemId: string; language: s
   if (at < 0) return { lines: [] };
   const story = (posed[at]![1].payload as StoryPayload).story;
   // The earlier turns of this story, latest first, back to the turn that began it.
-  const earlier: { problemId: string; question: string; payload: StoryPayload }[] = [];
+  const earlier: { problemId: string; question: AskedQuestion; payload: StoryPayload }[] = [];
   for (let j = at - 1; j >= 0; j--) {
     const payload = posed[j]![1].payload as StoryPayload;
     earlier.push({ problemId: posed[j]![0], question: posed[j]![1].question, payload });

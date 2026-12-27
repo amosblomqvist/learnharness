@@ -11,6 +11,7 @@ import { baseTypeId, isPredictTypeId } from "../questions/variants.ts";
 import { SUMMARY_TOOL } from "../questions/lesson-summary.ts";
 import { SCENE_TYPE_ID, type LastAnswer } from "../questions/correction-scene.ts";
 import type { QuestionType } from "../store/records.ts";
+import type { AskedQuestion } from "../store/store.ts";
 import { practiceClose, problemSnapshot, type PracticeClose, type ProblemSnapshot } from "../questions/practice-records.ts";
 import { DONT_KNOW_MARKER, practiceType, slowPlaybackUsed, type CodeAnswer, type CodeObservation, type JudgedEntry, type PracticeType } from "../questions/practice-types.ts";
 
@@ -37,8 +38,8 @@ export interface RenderedMessage {
   problemFrom?: number;
   /** This message ends the open practice question. */
   problemEnds?: true;
-  /** The tool call of the question this message answers or belongs to. */
-  question?: string;
+  /** The question this message answers or belongs to. */
+  question?: AskedQuestion;
   /** The raw `target` of each posed host question or problem, and the `payload.target` of each posed plugin question, in this message. */
   declared: { callId: string; entries: unknown }[];
   /** The item ids a successful due_items call handed out. */
@@ -79,7 +80,7 @@ export interface RenderedMessage {
 }
 
 /** A posed practice problem, by problem id: its type's descriptor and its payload as the descriptor read it. */
-type PosedProblem = { type: PracticeType; payload: unknown; question: string };
+type PosedProblem = { type: PracticeType; payload: unknown; question: AskedQuestion };
 
 /** The ids and forms in a declared `target`. Tolerates bad shapes from edited records. */
 export function parseDeclared(entries: unknown): { ids: number[]; forms: string[]; newForms: string[] } {
@@ -160,7 +161,7 @@ interface RenderContext {
   failed: ReadonlySet<string>;
   results: ReadonlyMap<LhMessage, ReadonlyMap<string, ToolResult>>;
   /** Posed plugin questions by tool call id (from the assistant message's lhQuestions). */
-  pluginQuestions: ReadonlyMap<string, PluginQuestion>;
+  pluginQuestions: ReadonlyMap<LhMessage, { question: PluginQuestion; messageId: string }>;
   /** Posed practice problems by problem id (from their acknowledgments). */
   problems: ReadonlyMap<string, PosedProblem>;
   /** By submission message id: the submissions to the same problem saved before it, in chat order. */
@@ -257,7 +258,7 @@ class Rendering {
   readonly declared: RenderedMessage["declared"] = [];
   readonly handedOut: number[] = [];
   test: RenderedMessage["test"];
-  question: string | undefined;
+  question: AskedQuestion | undefined;
   sceneHelp: RenderedMessage["sceneHelp"];
   codeObservations: RenderedMessage["codeObservations"];
   codeAnswer: RenderedMessage["codeAnswer"];
@@ -394,10 +395,10 @@ function renderToolResult(m: ToolResultMessage, out: Rendering, { pluginQuestion
     if ((m.details as NativeAnswer | null)?.dismissed !== true) renderHostAnswer(m, out);
     return;
   }
-  const question = pluginQuestions.get(m.toolCallId);
+  const asked = pluginQuestions.get(m), question = asked?.question;
   const answer = m.details as PluginAnswer | null;
   if (question && answer?.kind === "plugin-question" && answer.questionId === question.questionId) {
-    out.question = m.toolCallId;
+    out.question = { messageId: asked.messageId, question: m.toolCallId };
     renderPluginAnswer(m, answer, question, out);
   }
 }
@@ -575,7 +576,7 @@ export function posedProblems(messages: readonly LhMessage[]): Map<string, Posed
     const snapshot = problemSnapshot(m);
     const type = practiceType(snapshot?.typeId);
     const payload = type?.read(snapshot?.input?.payload) ?? null;
-    if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload, question: m.toolCallId });
+    if (type && payload !== null && typeof snapshot?.problemId === "string") problems.set(snapshot.problemId, { type, payload, question: { messageId: m.id, question: m.toolCallId } });
   }
   return problems;
 }
@@ -616,11 +617,17 @@ export function acceptedTranscript({ context }: Pick<PluginRecordBatch, "context
 
 export function renderAll(messages: readonly LhMessage[]): RenderedMessage[] {
   const results = toolResults(messages);
-  const pluginQuestions = new Map<string, PluginQuestion>();
-  for (const m of messages) if (m.role === "assistant") (m.content as Block[]).forEach((b, index) => {
-    const q = b.type === "toolCall" ? pluginQuestionAt(m, index) : null;
-    if (q && typeof b.id === "string") pluginQuestions.set(b.id, q);
-  });
+  // Each result's plugin question, with the message that asked it: the nearest earlier one with its call id.
+  const pluginQuestions = new Map<LhMessage, { question: PluginQuestion; messageId: string }>();
+  const latest = new Map<string, { question: PluginQuestion; messageId: string }>();
+  for (const m of messages) {
+    if (m.role === "assistant") (m.content as Block[]).forEach((b, index) => {
+      const question = b.type === "toolCall" ? pluginQuestionAt(m, index) : null;
+      if (question && typeof b.id === "string") latest.set(b.id, { question, messageId: m.id });
+    });
+    const asked = m.role === "toolResult" ? latest.get(m.toolCallId) : undefined;
+    if (asked) pluginQuestions.set(m, asked);
+  }
   const context: RenderContext = { failed: failedSends(messages), results, pluginQuestions, problems: posedProblems(messages), earlier: earlierSubmissions(messages) };
   const rendered = messages.map(m => renderMessage(m, context));
   markLaterAnswers(messages, rendered, context.problems);
@@ -640,7 +647,7 @@ function openEntries(declared: unknown, answered: readonly unknown[]): unknown[]
  * them; one after it is helped on that key's words. */
 function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMessage[],
   problems: ReadonlyMap<string, PosedProblem>): void {
-  let open: { problemId: unknown; question: string; declared: unknown; answered: Map<string, unknown>; all: boolean; from: number } | null = null;
+  let open: { problemId: unknown; question: AskedQuestion; declared: unknown; answered: Map<string, unknown>; all: boolean; from: number } | null = null;
   let tutor = 0;
   messages.forEach((m, i) => {
     if (m.role === "assistant") tutor = i;
@@ -655,7 +662,7 @@ function markLaterAnswers(messages: readonly LhMessage[], rendered: RenderedMess
     if (m.role === "toolResult") {
       const snapshot = m.isError ? undefined : problemSnapshot(m);
       const type = practiceType(snapshot?.typeId);
-      if (type) open = { problemId: snapshot!.problemId, question: m.toolCallId, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false, from: tutor };
+      if (type) open = { problemId: snapshot!.problemId, question: { messageId: m.id, question: m.toolCallId }, declared: type.declared(snapshot!.input?.payload), answered: new Map(), all: false, from: tutor };
       return;
     }
     if (m.role === "assistant") return;

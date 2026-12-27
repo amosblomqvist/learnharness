@@ -143,7 +143,7 @@ export function derive(records: Records, everyWord = false): Index {
   const add = (map: Map<string, Set<number>>, key: string, id: number) => map.set(key, (map.get(key) ?? new Set<number>()).add(id));
   for (const row of records.words) if (row.type !== "meaning") {
     add(used, row.chat_id, row.type === "word" ? row.id : row.item_id);
-    if (row.type === "use" && row.question !== undefined) add(asked, pair(row.chat_id, row.question), row.item_id);
+    if (row.type === "use" && row.question !== undefined) add(asked, pair(pair(row.chat_id, row.message_id), row.question), row.item_id);
   }
   return { items, observations, answered, used, asked, observationIds, withheld, aliases, assessments, pronunciations, batches, processed, skippedMessages };
 }

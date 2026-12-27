@@ -1,7 +1,7 @@
 /** Where a text holds a word, shared by every practice type that reads text: which saved item a target entry stands
  * for (the declared-word rule), the keys the word may be written as, and the places a word or a named form stands in a
  * text, in scripts written with spaces and in texts that carry their own word lists. */
-import type { Store } from "../store/store.ts";
+import type { AskedQuestion, Store } from "../store/store.ts";
 import { GAP, formKey, hasContent, markFold, passageSentences, spacedScript } from "./normalize.ts";
 import { fitIds, fitsOf } from "./word-identity.ts";
 
@@ -15,11 +15,10 @@ export type Entry = { id?: number; form?: string; new?: boolean };
  * isn't saved.
  *
  * `chatId` reads a question that was already asked in that chat: among several fits, the ones its questions used or
- * brought count, so a word saved later from another chat does not take the question over. With `question`, its tool
- * call, a question that has recorded words stands for none outside them, even when the spelling that led to its word
+ * brought count, so a word saved later from another chat does not take the question over. With `question`, a question that has recorded words stands for none outside them, even when the spelling that led to its word
  * has since gone: "new" is the newest of the recorded fits, the one it brought, and a form with two of them says
  * neither. */
-export function itemOf(store: Store, language: string, entry: Entry, chatId?: string, question?: string): number | null {
+export function itemOf(store: Store, language: string, entry: Entry, chatId?: string, question?: AskedQuestion): number | null {
   if (entry.id !== undefined) return store.item(entry.id) ? entry.id : null;
   const fits = fitsOf(store, language, entry.form ?? "");
   const asked = chatId === undefined || question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));

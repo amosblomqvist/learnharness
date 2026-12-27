@@ -1,7 +1,7 @@
 /** Batch processing: host batch → select → extract → match → resolve → save → assess. */
 import { randomUUID } from "node:crypto";
 import type { ModelCatalogResponse, PluginModelSpec, PluginRecordBatch, PluginTaskOutcome, PluginWorkerService } from "learnharness-plugin-api";
-import type { ChatUse, Kind, NewItem, NewObservation, ObservationRow, Store } from "../store/store.ts";
+import type { ChatUse, Kind, NewItem, NewObservation, ObservationRow, Store, AskedQuestion } from "../store/store.ts";
 import type { QuestionType } from "../store/records.ts";
 import { candidate, findCandidates, lookAlikes, resolverListed, type Drill } from "./candidates.ts";
 import { languageName } from "../sessions/languages.ts";
@@ -652,7 +652,7 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
 
 /** The fits a form stands for in a question already asked: those the question used or brought. Else none when the
  * question has `lost` a spelling, and otherwise those the chat used, else all of them. */
-function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: string | undefined, lost: boolean): T[] {
+function among<T extends { id: number }>(store: Store, fits: T[], chatId: string | undefined, question: AskedQuestion | undefined, lost: boolean): T[] {
   if (chatId === undefined) return fits;
   const asked = question === undefined ? [] : fits.filter(fit => store.askedBy(chatId, question, fit.id));
   if (asked.length) return asked;
@@ -670,7 +670,7 @@ export type Declared = { ids: Set<number>; keys: Set<string>; bound: Set<string>
  * or the resolver linked to that item is the question's answer, not unprompted use. A form declares
  * every word it fits, and a form marked "new" only the word it stands for (itemOf), with no key. The batch save and the practice
  * cards' results read declared words by this one rule. */
-export function declaredIds(store: Store, language: string, target: unknown, chatId?: string, question?: string): Declared {
+export function declaredIds(store: Store, language: string, target: unknown, chatId?: string, question?: AskedQuestion): Declared {
   const { ids, forms, newForms } = parseDeclared(target);
   // Per entry: `newForms` holds one form for each entry marked "new", in order, so each is matched once and a bare
   // entry with the same form stays bare. A form marked "new" declares no key, so a word another entry of the batch was

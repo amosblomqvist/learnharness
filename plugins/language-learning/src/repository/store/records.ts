@@ -41,7 +41,8 @@ export interface Pronunciation { pronunciation: string; notation: string; meanin
  * that saved the row. */
 export type WordRecord = { op: string } & (
   | { type: "word"; id: number; language: string; kind: Kind; form: string; form_key: string; meaning: string; chat_id: string; message_id: string | null }
-  /** `question` is the tool call that asked it, so words with the same letters stay apart. */
+  /** `question` is the tool call that asked it, so words with the same letters stay apart. With `message_id` it names one
+   * question, also in a saved chat that repeats a call id. */
   | { type: "use"; item_id: number; chat_id: string; message_id: string; question?: string }
   | { type: "meaning"; item_id: number; addition: string; chat_ids: string[] }
 );

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PluginBackendContext } from "learnharness-plugin-api";
-import { Store, type ChatUse, type PronunciationRow } from "./store/store.ts";
+import { Store, type ChatUse, type PronunciationRow, type AskedQuestion } from "./store/store.ts";
 import { languageName } from "./sessions/languages.ts";
 import { Pipeline, declaredIds, errorText, pinnedModel } from "./extraction/pipeline.ts";
 import { PRONUNCIATION_INSTRUCTIONS, checkAnswer, parseAnswer, pronunciationInput } from "./words/pronunciation.ts";
@@ -233,7 +233,7 @@ function savedUses({ ctx, store, kindOf, madeBefore }: Repository, removedChat: 
     }
   });
   return () => asked.flatMap(({ chatId, language, questions }) => questions.flatMap(q =>
-    [...declaredIds(store, language, q.declared, chatId, q.question).ids].map(itemId => ({ itemId, chatId, messageId: q.messageId, question: q.question }))));
+    [...declaredIds(store, language, q.declared, chatId, q).ids].map(itemId => ({ itemId, chatId, messageId: q.messageId, question: q.question }))));
 }
 
 /** The size of a .jsonl file up to its last complete row. The host drops what follows before it appends. */
@@ -573,7 +573,7 @@ async function saveQuestionWords({ store, changed, madeBefore }: Repository, kin
   if (added.length) changed();
 }
 
-interface PosedQuestion { messageId: string; question: string; declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }
+interface PosedQuestion extends AskedQuestion { declared: unknown[]; brought: { form: string; meaning: string; new?: boolean }[] }
 
 function practiceQuestions(turn: readonly LhMessage[]): PosedQuestion[] {
   return turn.flatMap(m => {

@@ -1075,6 +1075,9 @@ it("keeps the sessions asked to be removed when it finishes a write that was sav
   assert.equal(reopened.batchState("c1", "b1")?.outcome, "skipped");
 });
 
+/** The question `ask` below saves under this id. */
+const asked = (question: string) => ({ messageId: question, question });
+
 it("keeps each question on the word it brought when one chat saves two words with the same letters", async t => {
   const { store, dir, dispose } = await tempStore(); t.after(dispose);
   const ask = (question: string, meaning: string) => store.saveQuestions("es", [{ form: "banco", meaning, new: true, messageId: question, question }], "c1", () => []);
@@ -1082,10 +1085,10 @@ it("keeps each question on the word it brought when one chat saves two words wit
   const [bench] = await ask("q2", "bench");
   const reopened = await Store.open(storageIn(dir));
   for (const entry of [{ form: "banco", new: true }, { form: "banco" }]) {
-    assert.equal(itemOf(reopened, "es", entry, "c1", "q1"), bank);
-    assert.equal(itemOf(reopened, "es", entry, "c1", "q2"), bench);
+    assert.equal(itemOf(reopened, "es", entry, "c1", asked("q1")), bank);
+    assert.equal(itemOf(reopened, "es", entry, "c1", asked("q2")), bench);
   }
-  assert.deepEqual([...declaredIds(reopened, "es", [{ form: "banco" }], "c1", "q1").ids], [bank]);
+  assert.deepEqual([...declaredIds(reopened, "es", [{ form: "banco" }], "c1", asked("q1")).ids], [bank]);
 });
 
 it("gives up the removed session's receipts in the same replacement that keeps the ids given out", async t => {
@@ -1127,9 +1130,9 @@ it("never lets a question stand for a same-letter word it did not record", async
   const [bank] = await ask("q0", "bank");
   const [bench] = await ask("q1", "bench", [bank!]);
   await ask("q2", "shoal");
-  assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1", "q1"), bench, "the one it brought");
-  assert.equal(itemOf(store, "es", { form: "banco" }, "c1", "q1"), null, "two of its words have the letters");
-  assert.deepEqual([...declaredIds(store, "es", [{ form: "banco" }], "c1", "q1").ids], [bank, bench]);
+  assert.equal(itemOf(store, "es", { form: "banco", new: true }, "c1", asked("q1")), bench, "the one it brought");
+  assert.equal(itemOf(store, "es", { form: "banco" }, "c1", asked("q1")), null, "two of its words have the letters");
+  assert.deepEqual([...declaredIds(store, "es", [{ form: "banco" }], "c1", asked("q1")).ids], [bank, bench]);
 });
 
 it("has no assessment for a word a pending removal touches, and saves none", async t => {

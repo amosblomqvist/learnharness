@@ -65,6 +65,10 @@ function highestIds(records: Records): Ids {
   };
 }
 
+/** One question that was asked: the message its uses are saved under (a practice pose's result, a lesson question's tutor
+ * message) and its tool call. The call id alone can repeat in a saved chat. */
+export interface AskedQuestion { messageId: string; question: string }
+
 type Use = { itemId: number; messageId: string; question?: string };
 export type ChatUse = Use & { chatId: string };
 
@@ -262,9 +266,9 @@ export class Store {
   /** Whether a question of this chat used or brought the word. */
   usedBy(chatId: string, itemId: number): boolean { return this.index.used.get(chatId)?.has(itemId) ?? false; }
   /** The words the question recorded. */
-  askedIds(chatId: string, question: string): ReadonlySet<number> { return this.index.asked.get(pair(chatId, question)) ?? new Set(); }
+  askedIds(chatId: string, asked: AskedQuestion): ReadonlySet<number> { return this.index.asked.get(pair(pair(chatId, asked.messageId), asked.question)) ?? new Set(); }
   /** Whether this question of the chat used or brought the word. */
-  askedBy(chatId: string, question: string, itemId: number): boolean { return this.index.asked.get(pair(chatId, question))?.has(itemId) ?? false; }
+  askedBy(chatId: string, asked: AskedQuestion, itemId: number): boolean { return this.askedIds(chatId, asked).has(itemId); }
   markVariants(language: string, formKey: string): ItemRow[] {
     // Punctuation at the ends is ignored on both sides ("¿cuánto es?" for "cuánto es").
     const folded = markFold(trimEnds(formKey));

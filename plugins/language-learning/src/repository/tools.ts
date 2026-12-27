@@ -1,7 +1,7 @@
 /** Agent tools. Read-only. */
 import type { PluginBackendContext } from "learnharness-plugin-api";
 import type { KindShape } from "./sessions/kinds.ts";
-import type { ItemRow, Store } from "./store/store.ts";
+import type { AskedQuestion, ItemRow, Store } from "./store/store.ts";
 import { formKey } from "./words/normalize.ts";
 import { compact } from "./extraction/pipeline.ts";
 import { DUE_DESCRIPTION, LOOKUP_DESCRIPTION } from "./sessions/instructions.ts";
@@ -263,7 +263,7 @@ export function sessionProgress(store: Store, language: string, { chatId, messag
   /** A declared target's entries; a saved form links to its item by the declared-word rule (its key, a known spelling or
    * an accent variant), so it counts as that item's id here; a form saved by extraction later is found by its form once saved. */
   const problems = posedProblems(messages);
-  const entriesOf = (target: unknown, question: string | undefined) => {
+  const entriesOf = (target: unknown, question: AskedQuestion | undefined) => {
     const { ids, forms } = parseDeclared(target);
     return [...ids.map(id => ({ id })), ...forms.map(form => { const saved = itemOf(store, language, { form }, chatId, question); return saved !== null ? { id: saved } : { form }; })];
   };

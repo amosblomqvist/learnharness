@@ -7,7 +7,8 @@ import { itemOf } from "../../../src/repository/words/word-match.ts";
 import { tempStore } from "../helpers.ts";
 import { lessonTargetProblems } from "../../../src/repository/questions/declare.ts";
 import { dictoglossConclude, dictoglossPayload, dictoglossPose, dictoglossSubmit } from "../questions/dictogloss-fixtures.ts";
-import { harness, freeRecall, dhahab, phraseChat, phraseRow } from "./pipeline-harness.ts";
+import { PRACTICE, harness, freeRecall, dhahab, phraseChat, phraseRow } from "./pipeline-harness.ts";
+import { posed, concluded } from "../practice-messages.ts";
 
 it("finds a declared word's saved items by the declared-word rule, as the batch save does: by id, by key, by a mark variant and by a known spelling, and not by an accent variant", async t => {
   const temp = await tempStore();
@@ -71,6 +72,9 @@ it("a lesson target with a bare form and the same form marked new declares every
   assert.deepEqual([...declaredIds(store, "ar", target).keys], ["ذهب"], "the bare entry keeps its key");
 });
 
+/** The question the saved uses below name. */
+const c1 = { messageId: "a-c1", question: "c1" };
+
 it("a resolver cannot make another same-letter word the answer to a question that recorded its word", async t => {
   const h = await phraseChat("es", [{ form: "banco" }], "banco", [phraseRow("word", "banco", "bench", "banco", "banco")],
     input => ({ decisions: input.items.map(i => ({ index: i.index, match: i.candidates.at(-1)!.id })) }));
@@ -91,8 +95,8 @@ it("a question that recorded a word does not take a later one once the spelling 
   const [bank] = await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "bank", new: true }], "old");
   await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bank!, messageId: "a-c1", question: "c1" }]);
   const [bench] = await h.store.saveBroughtWords("es", [{ form: "bancu", meaning: "bench", new: true }], "old");
-  assert.equal(itemOf(h.store, "es", { form: "bancu" }, "chat1", "c1"), null);
-  assert.deepEqual([...declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", "c1").ids], []);
+  assert.equal(itemOf(h.store, "es", { form: "bancu" }, "chat1", c1), null);
+  assert.deepEqual([...declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", c1).ids], []);
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
   assert.deepEqual(h.store.allObservations(bench!).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
@@ -105,11 +109,11 @@ it("a question that lost the spelling of its word takes no other, saved since or
   const [bank] = await h.store.saveBroughtWords("es", [{ form: "banco", meaning: "bank", new: true }], "old");
   await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bank!, messageId: "a-c1", question: "c1" }]);
   // No spelling of the saved word is "bancu" any more, and nothing else is.
-  assert.equal(declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", "c1").bound.has("bancu"), true);
-  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", "c1").bound.has("mesa"), false);
-  assert.equal(declaredIds(h.store, "es", [{ id: bank }, { form: "mesa" }], "chat1", "c1").bound.has("mesa"), false);
+  assert.equal(declaredIds(h.store, "es", [{ form: "bancu" }], "chat1", c1).bound.has("bancu"), true);
+  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", c1).bound.has("mesa"), false);
+  assert.equal(declaredIds(h.store, "es", [{ id: bank }, { form: "mesa" }], "chat1", c1).bound.has("mesa"), false);
   await h.store.saveBroughtWords("es", [{ form: "mesa", meaning: "table", new: true }], "old");
-  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", "c1").ids.size, 2, "a word saved since is still the unrecorded entry's");
+  assert.equal(declaredIds(h.store, "es", [{ form: "banco" }, { form: "mesa" }], "chat1", c1).ids.size, 2, "a word saved since is still the unrecorded entry's");
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
   const bench = h.store.itemsIn("es").find(item => item.meaning === "bench")!;
@@ -126,4 +130,38 @@ it("does not ask the resolver with a list read before a removal was asked for", 
   h.pipeline["deps"].workers.wait = async (...args: Parameters<typeof wait>) => { await h.store.markRemoving("gone"); return wait(...args); };
   await assert.rejects(h.deliver(), /removed while/);
   assert.deepEqual(h.calls.map(c => c.definitionId), ["extract-v1"]);
+});
+
+it("keeps two practice questions apart when a saved chat repeats a call id: the later word cannot pass the earlier question", async t => {
+  const h = await harness([], (def, given) => {
+    if (def === "extract-v1") return { items: given.evidence.s1 ? [{ kind: "word", form: "banco", meaning: "shoal", basis: "tested", observations: [freeRecall("s1", "banco")] }] : [] };
+    if (def === "resolve-v1") return { decisions: (given as { items: { index: number; candidates: { id: number }[] }[] }).items.map(i => ({ index: i.index, match: i.candidates.at(-1)!.id })) };
+    return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
+  });
+  t.after(h.dispose);
+  const add = async (meaning: string) => (await h.store.saveBroughtWords("es", [{ form: "banco", meaning, new: true }], "old"))[0]!;
+  await add("bank");
+  const bench = await add("bench"), shoal = await add("shoal");
+  const drill = (problemId: string, meaning: string) => {
+    const input = { statement: `Write ${meaning}.`, payload: { form: "write_cued", target: [{ form: "banco", meaning, new: true }], modelSolution: "banco" } };
+    return [
+      { id: `a-${problemId}`, role: "assistant", content: [{ type: "toolCall", id: "same", name: "drill", arguments: input }], stopReason: "toolUse", timestamp: 1 },
+      { id: `r-${problemId}`, role: "toolResult", toolCallId: "same", toolName: "drill", content: [], isError: false, timestamp: 1,
+        ...posed({ protocolVersion: 1, problemId, pluginId: "language-learning", typeId: "drill", label: "Drill", contractVersion: 1, input }) },
+    ];
+  };
+  const envelope = { kind: "plugin-problem-submission", problemId: "p1", pluginId: "language-learning", typeId: "drill", contractVersion: 1,
+    submission: { status: "answered", text: "banco" }, thinking: "", submittedAt: "2026-11-18T00:00:00Z" };
+  h.record.kind = PRACTICE as never;
+  h.record.messages = [
+    ...drill("p1", "bench"),
+    { id: "s1", role: "custom", customType: "plugin-problem-submission", content: "banco", display: true, details: envelope, timestamp: 1_763_200_000_000 },
+    ...concluded("p1", { outcome: "solved" }, { call: "k1", result: "kr1", toolCall: "kc1" }),
+    ...drill("p2", "shoal"),
+  ] as unknown as ChatRecord["messages"];
+  await h.store.saveQuestions("es", [], "chat1", () => [{ itemId: bench, messageId: "r-p1", question: "same" }, { itemId: shoal, messageId: "r-p2", question: "same" }]);
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual(h.store.allObservations(shoal).map(o => [o.task, o.question_form, o.question_type]), [["unprompted", null, null]]);
+  assert.deepEqual(h.store.allObservations(bench), []);
 });
