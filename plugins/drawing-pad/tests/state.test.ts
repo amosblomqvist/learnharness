@@ -296,3 +296,24 @@ it("a hidden question is left out of submissions while the sheet keeps it and th
   assert.equal(state.draft, draft); assert.equal(state.pan, pan);
   sheets.setShowQuestion(true); assert.equal(sheets.capture(state, q1)!.includeQuestion, true);
 });
+it("mixed pen/line/arrow strokes preserve Clear/Undo pending, ink state, and new-pose tool reset", () => {
+  const { sheets, state } = fixture("practice");
+  sheets.observePoses(state, ["pose1"], true);
+  const freehand = stroke(10);
+  const line: Stroke = { tool: "pen", points: [{ x: 0, y: 50, pressure: .5 }, { x: 100, y: 50, pressure: .5 }] };
+  const arr: Stroke = { tool: "arrow", points: [{ x: 0, y: 100, pressure: .5 }, { x: 100, y: 100, pressure: .5 }] };
+  sheets.setTool(state, "arrow");
+  assert.equal(state.tool, "arrow");
+  sheets.update(state, [freehand, line, arr]);
+  assert.equal(state.draft!.hasInk, true);
+  assert.equal(sheets.pending(state), true);
+  sheets.clear(state);
+  assert.equal(state.draft!.hasInk, false);
+  assert.equal(sheets.pending(state), false);
+  sheets.undo(state);
+  assert.equal(state.draft!.hasInk, true);
+  assert.equal(sheets.pending(state), true);
+  sheets.observePoses(state, ["pose1", "pose2"]);
+  assert.equal(state.draft, undefined);
+  assert.equal(state.tool, "pen");
+});
