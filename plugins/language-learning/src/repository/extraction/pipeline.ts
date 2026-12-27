@@ -9,7 +9,7 @@ import { GAP, displayForm, formKey, markFold, romanized, spacedScript, trimEnds 
 import { holdsForm, holdsWord, itemOf, namedForm, wordKeys } from "../words/word-match.ts";
 import { fitIds } from "../words/word-identity.ts";
 import { acceptedTranscript, parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
-import { FORM_TESTS } from "../questions/drill.ts";
+import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
 import { DONT_KNOW_MARKER } from "../questions/practice-types.ts";
 import { languageKind } from "../sessions/kinds.ts";
 import { regionOf } from "../sessions/settings.ts";
@@ -426,6 +426,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   // The answer the code decided on a submission's judged word (a hinge answer).
   const codeAnswers = new Map(batch.messages.flatMap(m => (m.codeAnswer ? [[m.id, m.codeAnswer] as const] : [])));
   const unchecked = new Set(batch.messages.filter(m => m.unchecked).map(m => m.id));
+  const abstained = new Map(batch.messages.flatMap(m => (m.abstained ? [[m.id, m.abstained.target] as const] : [])));
   const picks = new Map(batch.messages.flatMap(m => (m.pick ? [[m.id, m.pick] as const] : [])));
   // Each rebuild's judged words with the form the passage named for them (appears_as), from the question.
   const namedForms = new Map<string, { entry: unknown; form: string }[]>();
@@ -435,6 +436,14 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   }
   return {
     chatId, evidence, declaredOf, questions, rebuild, codeAnswers, unchecked, namedForms,
+    /** Whether a word is one of those the message's lesson question tested, answered "I don't know". */
+    abstainedOn: (messageId: string, target: Target, proposedKey: string | null) =>
+      abstained.has(messageId) && isDeclared(declaredOf(abstained.get(messageId), messageId), target, proposedKey),
+    /** Whether a word is the one the message is judged on: declared by its test, or the word of the code's answer. */
+    judged: (messageId: string, target: Target, proposedKey: string | null) => {
+      const test = tests.get(messageId), code = codeAnswers.get(messageId);
+      return (!!test && isDeclared(test, target, proposedKey)) || (!!code && isDeclared(declaredOf([code.entry], messageId), target, proposedKey));
+    },
     /** Whether this quote is from an option the learner picked and from nothing they wrote themselves. */
     quotesOnlyPick: (messageId: string, quote: string) => {
       const pick = picks.get(messageId);
@@ -549,8 +558,10 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
     // "I don't know" is no answer. What quotes nothing but the press is a dont_know claim, never a score; a score on a
     // word the question did not ask is dropped.
     const pressOnly = (o: { message_id: string; quote: string }) => !(evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
-    const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey))
-      && !(!o.claim && pressOnly(o) && marks.tested(o.message_id) && !marks.testOf(o.message_id, target, proposedKey))
+    const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.judged(o.message_id, target, proposedKey))
+      && !(!o.claim && pressOnly(o) && (marks.tested(o.message_id) || codeAnswers.has(o.message_id)) && !marks.judged(o.message_id, target, proposedKey))
+      // An "I don't know" on several words: nothing beside the press passes one of them.
+      && !(!o.claim && o.outcome === "right" && !pressOnly(o) && !codeAnswers.has(o.message_id) && marks.abstainedOn(o.message_id, target, proposedKey))
       && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey))
       // A picked option is the tutor's text: a score that quotes only it counts for the question's word alone.
       && !(!o.claim && marks.quotesOnlyPick(o.message_id, o.quote) && !marks.testOf(o.message_id, target, proposedKey)));
@@ -592,7 +603,7 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
       }
       // The judged word's row takes the code's answer, whatever the extractor says: right or wrong
       // with the help the code saw, or the dont_know claim. The question's form and type stay as the test set them.
-      const decided = (test ? codeAnswers.get(o.message_id) : undefined) ?? (pressOnly(o) ? { claim: "dont_know" as const } : undefined);
+      const decided = (marks.judged(o.message_id, target, proposedKey) ? codeAnswers.get(o.message_id) : undefined) ?? (pressOnly(o) ? { claim: "dont_know" as const } : undefined);
       if (decided) {
         if ("claim" in decided) Object.assign(base, { claim: decided.claim, modality: null, task: null, help: null, outcome: null, question_type: null, used_form: null, fix: null, spelling: false });
         else if (test) Object.assign(base, { claim: null, outcome: decided.outcome, help: decided.help, modality: test.modality ?? "read", task: test.task, question_form: test.form,
@@ -655,7 +666,8 @@ function addCodeRows(rows: BatchRows, { store, language, batch, extracted, match
     rows.use(target);
     const claim = code.claim ?? null;
     rows.add(target, {
-      modality: claim ? null : code.modality ?? FORM_TESTS[code.form].modality, task: claim ? null : code.task ?? FORM_TESTS[code.form].task,
+      // An answer row the code writes is always on a drill form.
+      modality: claim ? null : code.modality ?? FORM_TESTS[code.form as DrillForm].modality, task: claim ? null : code.task ?? FORM_TESTS[code.form as DrillForm].task,
       // A claim keeps the form only on a word the message tests, as the extractor's claims do (a tapped supporting word has none).
       question_form: claim && !marks.testOf(m.id, target, proposedKey) ? null : code.form, question_type: claim ? null : code.type, help: claim ? null : code.help ?? "none", outcome: claim ? null : code.outcome ?? null, claim,
       used_form: claim ? null : code.usedForm ?? code.quote, usage: null, quote: code.quote, fix: null, chat_id: chatId, message_id: m.id, occurred_at: marks.occurredAt(m.id),

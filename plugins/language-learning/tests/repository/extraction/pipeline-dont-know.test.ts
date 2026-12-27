@@ -41,24 +41,48 @@ for (const typeId of ["drill", "story_relay"] as const) for (const extracted of 
   });
 }
 
-it("saves a lesson answer of \"I don't know\" as a dont_know claim whatever the extractor scores", async t => {
+type Lesson = "typed" | "scene" | "listening" | "dialogue" | "multiple-choice" | "quiz";
+
+/** A lesson question on `target`, answered "I don't know" with `thinking` beside it (message r1). */
+function abstained(shape: Lesson, target: object[], thinking: string) {
+  const plugin = (typeId: string, payload: object, answer: object) => ({
+    call: { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: `${typeId}_question`, arguments: {} }], stopReason: "toolUse", timestamp: 1,
+      lhQuestions: { "0": { questionId: "q-c1", pluginId: "language-learning", typeId, label: "Q", variant: "teach", input: { question: "rice?", type: "check", nodeId: "n1", payload } } } },
+    details: { kind: "plugin-question", questionId: "q-c1", pluginId: "language-learning", typeId, contractVersion: 1, answer, thinking },
+  });
+  const heard = { status: "answered", playbackRates: [1] };
+  const asked = shape === "typed" ? plugin("typed", { kind: "recall", target, correctAnswer: "米饭", explanation: "." }, { dontKnow: true })
+    : shape === "scene" ? plugin("correction-scene", { moment: "unknown_word", target, lines: [] }, { dontKnow: true })
+    : shape === "listening" ? plugin("listening", { target, format: "recall", audio: { text: "米饭", language: "zh" }, correctAnswer: "rice" }, { ...heard, dontKnow: true })
+    : shape === "dialogue" ? plugin("listening-dialogue", { target, questions: [{ format: "recall" }, { format: "recall" }] }, { status: "answered", answers: [{ dontKnow: true }, { dontKnow: true }], playback: { playbackRates: [1], lineReplays: [] } })
+    : shape === "multiple-choice" ? plugin("choice", { target, options: [{ label: "米饭" }, { label: "碗" }] }, { dontKnow: true })
+    : { call: { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "quiz", arguments: { question: "rice?", target } }], stopReason: "toolUse", timestamp: 1 },
+      details: { kind: "quiz", dontKnow: true, answers: [], thinking } };
+  return [asked.call, { id: "r1", role: "toolResult", toolCallId: "c1", toolName: asked.call.content[0]!.name, content: [], isError: false, timestamp: 1_763_200_000_000, details: asked.details }, teacher("t1", "米饭。")];
+}
+
+/** An extractor that scores the words of `ids` from the learner's thinking, or returns nothing. */
+const lesson = async (t: { after(fn: () => void): void }, shape: Lesson, targets: number, extracted: "a score" | "nothing", thinking: string) => {
+  let ids: number[] = [];
   const h = await harness([], (def, given) => {
     if (def !== "extract-v1") return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
-    return { items: given.candidateIds.map((id: number) => ({ id, basis: "tested", observations: [scored("r1")] })) };
+    const right = { message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "米饭", quote: "米饭?" };
+    return { items: extracted === "nothing" ? [] : [{ id: ids[0], basis: "tested", observations: [right] }] };
   });
   t.after(h.dispose);
-  const [rice, bowl] = await words(h);
-  h.record.messages = [
-    { id: "a-c1", role: "assistant", content: [{ type: "toolCall", id: "c1", name: "typed_question", arguments: {} }], stopReason: "toolUse", timestamp: 1,
-      lhQuestions: { "0": { questionId: "q-c1", pluginId: "language-learning", typeId: "typed", label: "Typed task", variant: "teach",
-        input: { question: "rice?", type: "check", nodeId: "n1", payload: { kind: "recall", target: [{ id: rice }], correctAnswer: "米饭", explanation: "." } } } } },
-    { id: "r1", role: "toolResult", toolCallId: "c1", toolName: "typed_question", content: [], isError: false, timestamp: 1_763_200_000_000,
-      details: { kind: "plugin-question", questionId: "q-c1", pluginId: "language-learning", typeId: "typed", contractVersion: 1, answer: { dontKnow: true } } },
-    teacher("t1", "米饭。"),
-  ] as unknown as ChatRecord["messages"];
+  ids = await words(h);
+  h.record.messages = abstained(shape, ids.slice(0, targets).map(id => ({ id })), thinking) as unknown as ChatRecord["messages"];
   await h.deliver();
   assert.equal(h.pipeline.status.lastError, null);
-  const saved = (item: number) => h.store.allObservations(item).filter(o => o.message_id === "r1");
-  assert.deepEqual(saved(rice!).map(o => [o.claim, o.outcome, o.used_form, o.question_form]), [["dont_know", null, null, "recall"]]);
-  assert.deepEqual(saved(bowl!), []);
+  return ids.map(id => h.store.allObservations(id).filter(o => o.message_id === "r1").map(o => [o.claim, o.outcome, o.task]));
+};
+
+for (const shape of ["typed", "scene", "listening", "dialogue", "multiple-choice", "quiz"] as const) for (const extracted of ["a score", "nothing"] as const) {
+  it(`saves "I don't know" on a one-word ${shape} lesson question as the word's dont_know claim when the extractor returns ${extracted} from the thinking`, async t => {
+    assert.deepEqual(await lesson(t, shape, 1, extracted, "米饭?"), [[["dont_know", null, null]], []]);
+  });
+}
+
+it("saves no pass from the thinking beside \"I don't know\" on a lesson question about two words", async t => {
+  assert.deepEqual(await lesson(t, "typed", 2, "a score", "米饭?"), [[], []]);
 });
