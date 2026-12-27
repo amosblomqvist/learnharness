@@ -73,6 +73,9 @@ export interface RenderedMessage {
   /** A submission only the code may score, with no result of its check (its card says "Not checked."): no score is saved
    * on the judged word. */
   unchecked?: true;
+  /** An answer to a lesson question that holds a press of "I don't know", on any part of it: the question's declared
+   * target. */
+  pressed?: { target?: unknown };
   /** A lesson question answered "I don't know", on every part of a dialogue: the question's declared target. */
   abstained?: { target?: unknown };
   /** An answer holding picked options, which the tutor wrote: the quotable texts the learner wrote beside them, and
@@ -275,6 +278,7 @@ class Rendering {
   codeAnswer: RenderedMessage["codeAnswer"];
   unchecked = false;
   abstained: RenderedMessage["abstained"];
+  pressed: RenderedMessage["pressed"];
   /** The quotable texts the learner wrote: every one but a picked option. */
   private readonly own: string[] = [];
   private picked = false;
@@ -319,7 +323,7 @@ class Rendering {
     const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
     return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
       ...(this.test ? { test: this.test } : {}), ...(this.question === undefined ? {} : { question: this.question }), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
-      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.picked ? { pick: { own: this.own, target: this.target } } : {}), ...(this.abstained ? { abstained: this.abstained } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
+      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.picked ? { pick: { own: this.own, target: this.target } } : {}), ...(this.pressed ? { pressed: this.pressed } : {}), ...(this.abstained ? { abstained: this.abstained } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
 }
@@ -677,10 +681,12 @@ function markLessonAnswers(messages: readonly LhMessage[], rendered: RenderedMes
     const out = rendered[i]!;
     if (m.role === "assistant") for (const b of m.content as Block[]) if (b.type === "toolCall") asked.delete(String(b.id));
     for (const d of out.declared) asked.set(d.callId, { messageId: m.id, entries: d.entries });
-    const question = m.role === "toolResult" && (out.abstained || out.pick) ? asked.get(m.toolCallId) : undefined;
+    const pressed = m.role === "toolResult" && out.evidenceText.includes(DONT_KNOW_MARKER);
+    const question = m.role === "toolResult" && (out.abstained || out.pick || pressed) ? asked.get(m.toolCallId) : undefined;
     if (!question || m.role !== "toolResult") return;
     out.question ??= { messageId: question.messageId, question: m.toolCallId };
     if (out.pick) out.pick.target = question.entries;
+    if (pressed) out.pressed = { target: question.entries };
     if (!out.abstained) return;
     out.abstained = { target: question.entries };
     const entry = judgedEntry(question.entries);

@@ -417,6 +417,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
     if (!m.test) continue;
     tests.set(m.id, { modality: m.test.modality, task: m.test.task, form: m.test.form, type: m.test.type, ...declaredOf(m.test.target, m.id) });
   }
+  const rawTests = new Map(batch.messages.flatMap(m => (m.test ? [[m.id, m.test.target] as const] : [])));
   // A chat message before the open drill's first submission is no answer: never an unaided pass on its items,
   // which are decided as declared words are.
   const beforeFirst = new Map<string, Declared>();
@@ -430,6 +431,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   const unchecked = new Set(batch.messages.filter(m => m.unchecked).map(m => m.id));
   const abstained = new Map(batch.messages.flatMap(m => (m.abstained ? [[m.id, m.abstained.target] as const] : [])));
   const picks = new Map(batch.messages.flatMap(m => (m.pick ? [[m.id, m.pick] as const] : [])));
+  const presses = new Map(batch.messages.flatMap(m => (m.pressed ? [[m.id, m.pressed.target] as const] : [])));
   // Each rebuild's judged words with the form the passage named for them (appears_as), from the question.
   const namedForms = new Map<string, { entry: unknown; form: string }[]>();
   for (const m of batch.messages) {
@@ -438,12 +440,12 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   }
   return {
     chatId, evidence, declaredOf, questions, rebuild, codeAnswers, unchecked, namedForms,
-    /** Whether the message's question names the words it asks, and this is none of them. */
+    /** Whether the message's question lists the words it tests, none at all included, and this is not one of them. */
     namesOthers: (messageId: string, target: Target, proposedKey: string | null) => {
-      const code = codeAnswers.get(messageId), lesson = abstained.get(messageId);
-      const named = [tests.get(messageId), code && declaredOf([code.entry], messageId), abstained.has(messageId) ? declaredOf(lesson, messageId) : undefined]
-        .filter(declared => declared !== undefined && declared.ids.size + declared.keys.size > 0) as Declared[];
-      return named.length > 0 && !named.some(declared => isDeclared(declared, target, proposedKey));
+      const code = codeAnswers.get(messageId), lesson = presses.get(messageId);
+      if (!code && !Array.isArray(lesson) && !Array.isArray(rawTests.get(messageId))) return false;
+      return ![tests.get(messageId), code && declaredOf([code.entry], messageId), Array.isArray(lesson) ? declaredOf(lesson, messageId) : undefined]
+        .some(declared => !!declared && isDeclared(declared, target, proposedKey));
     },
     /** Whether a word is one of those the message's lesson question tested, answered "I don't know". */
     abstainedOn: (messageId: string, target: Target, proposedKey: string | null) =>
@@ -489,7 +491,7 @@ const pressOnly = (marks: MessageMarks, o: ExtractedObservation) => !(marks.evid
 function quoteCounts(marks: MessageMarks, o: ExtractedObservation, target: Target, proposedKey: string | null): boolean {
   const id = o.message_id, judged = marks.judged(id, target, proposedKey);
   // "I don't know" is no answer. What quotes nothing but the press is a dont_know claim, never a score, and neither
-  // stands on a word the question did not ask.
+  // stands on a word outside those the question lists.
   if (pressOnly(marks, o)) {
     if (!judged && (marks.namesOthers(id, target, proposedKey) || (!o.claim && (marks.tested(id) || marks.codeAnswers.has(id))))) return false;
   } else if (!o.claim && o.outcome === "right" && !marks.codeAnswers.has(id) && marks.abstainedOn(id, target, proposedKey)) {

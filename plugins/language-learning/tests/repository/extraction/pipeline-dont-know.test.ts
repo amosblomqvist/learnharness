@@ -104,3 +104,36 @@ for (const shape of ["typed", "quiz"] as const) for (const invented of ["claim",
     assert.deepEqual(ids.map(id => h.store.allObservations(id).filter(o => o.message_id === "r1").map(o => o.claim)), [["dont_know"], []]);
   });
 }
+
+for (const shape of ["listening", "multiple-choice", "quiz"] as const) for (const invented of ["claim", "score"] as const) {
+  it(`saves nothing from a ${invented} that quotes only the press on a ${shape} lesson question that tests no particular word`, async t => {
+    let ids: number[] = [];
+    const h = await harness([], (def, given) => {
+      if (def !== "extract-v1") return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
+      const row = invented === "claim" ? { message_id: "r1", claim: "dont_know", quote: DONT_KNOW_MARKER } : { ...scored("r1"), outcome: "wrong", fix: "碗" };
+      const own = { message_id: "r1", modality: "wrote", task: "free_recall", help: "none", outcome: "right", used_form: "碗", quote: "碗?" };
+      return { items: [{ id: ids[1], basis: "self_report", observations: [row] }, { id: ids[0], basis: "tested", observations: [own] }] };
+    });
+    t.after(h.dispose);
+    ids = await words(h);
+    h.record.messages = abstained(shape, [], "米饭 碗?") as unknown as ChatRecord["messages"];
+    await h.deliver();
+    assert.equal(h.pipeline.status.lastError, null);
+    // What the learner typed themselves stays.
+    assert.deepEqual(ids.map(id => h.store.allObservations(id).filter(o => o.message_id === "r1").map(o => o.outcome ?? o.claim)), [["right"], []]);
+  });
+}
+
+it("saves no claim quoting only the press of one part of a dialogue on a word the dialogue does not test", async t => {
+  let ids: number[] = [];
+  const h = await harness([], (def, given) => def === "extract-v1" ? { items: [{ id: ids[1], basis: "self_report", observations: [{ message_id: "r1", claim: "dont_know", quote: DONT_KNOW_MARKER }] }] }
+    : { level: "understands", reason: "ok", cited_observation_ids: given.shownIds });
+  t.after(h.dispose);
+  ids = await words(h);
+  const messages = abstained("dialogue", [{ id: ids[0] }], "碗?") as unknown as { details?: { answer: { answers: unknown[] } } }[];
+  messages[1]!.details!.answer.answers = [{ dontKnow: true }, { text: "rice" }];
+  h.record.messages = messages as unknown as ChatRecord["messages"];
+  await h.deliver();
+  assert.equal(h.pipeline.status.lastError, null);
+  assert.deepEqual(h.store.allObservations(ids[1]!).filter(o => o.message_id === "r1"), []);
+});
