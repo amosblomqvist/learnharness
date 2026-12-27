@@ -93,7 +93,8 @@ test("the type registers at activation; poses are refused and instructions withh
   for (const hook of [validateQuestion, validateAnswer, gradeAnswer]) assert.equal(typeof hook, "function");
   const pose = () => validateQuestion!({ chatId: "c", variant: "probe", contractVersion: 1, input: { question: "?", payload: { audio: { text: "hola", language: "es" }, format: "recall", correctAnswer: "hi" } } } as never) ?? [];
   assert.match(pose()[0]!, /isn't set up/);
-  const initial = await h.call("get-status");
+  const { keyRevision, ...initial } = await h.call("get-status");
+  assert.ok(keyRevision > 0);
   assert.deepEqual(initial, { providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: false, voiceId: "", modelId: "eleven_flash_v2_5", ready: false, dialogue: DIALOGUE_DEFAULTS, voicesReadable: true });
   await h.call("save-key", { apiKey: KEY });
   const listed = await h.call<{ models: ModelInfo[]; status: ListeningStatus }>("list-models");
@@ -225,6 +226,21 @@ test("a list asked for with a key that is then replaced or removed is asked for 
   await h.call("remove-key");
   release();
   await assert.rejects(stale, /Add your ElevenLabs API key first/);
+  h.cleanup();
+});
+
+test("a replaced or removed key forgets the lists the old one saw and raises the key revision, keeping the saved model", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  const revision = async () => (await h.call("get-status")).keyRevision;
+  const first = await revision();
+  await h.call("save-key", { apiKey: `${KEY}-new` });
+  const second = await revision();
+  assert.ok(second > first);
+  await assert.rejects(h.call("save-speech-settings", { modelId: other.id }), /Reload the model list/);
+  assert.deepEqual((await h.call("get-status")).model, flash);
+  await h.call("remove-key");
+  assert.ok((await revision()) > second);
   h.cleanup();
 });
 

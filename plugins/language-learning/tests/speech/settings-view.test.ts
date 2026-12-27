@@ -17,15 +17,17 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
   const listeners = new Set<(event: { topic: string; data: unknown }) => void>();
   let languages = options.languages;
   let languageVoices = options.languageVoices;
+  let hasKey = true, keyRevision = 1, voices = [diego, lucia] as { voiceId: string; name?: string }[];
+  let held: Promise<void> | undefined;
   const status = () => ({
-    providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: true, voiceId: "voice-1", modelId: "m", ready: true,
+    providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey, keyRevision, voiceId: "voice-1", modelId: "m", ready: true,
     dialogue: { modelId: "eleven_v4", voices: [], showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true, ready: false },
     ...(languageVoices ? { languageVoices } : {}), voicesReadable: true,
   });
   const handlers: Record<string, (input: unknown) => unknown> = {
     "get-status": () => status(),
     "list-models": () => ({ models: [], dialogueModels: [], status: status() }),
-    "list-voices": () => ({ voices: [diego, lucia], status: status() }),
+    "list-voices": async () => { const answer = { voices, status: status() }; await held; return answer; },
     "get-settings": () => ({ settings: { languages } }),
     "set-language-voice": input => { const { language, voiceId } = input as { language: string; voiceId: string }; languageVoices = { ...languageVoices, [language]: [diego, lucia].find(voice => voice.voiceId === voiceId)! }; return status(); },
     "remove-language-voice": input => { const { [(input as { language: string }).language]: _, ...rest } = languageVoices ?? {}; languageVoices = Object.keys(rest).length ? rest : undefined; return status(); },
@@ -46,7 +48,10 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
     return [];
   };
   const allRows = () => [...schemas.values()].flatMap(schema => schema.rows as Row[]);
-  return { container, calls, section, rows, allRows, setLanguages: (next: string[]) => { languages = next; }, notify: (topic: string) => { for (const listener of listeners) listener({ topic, data: {} }); } };
+  return { container, calls, section, rows, allRows, setLanguages: (next: string[]) => { languages = next; }, notify: (topic: string) => { for (const listener of listeners) listener({ topic, data: {} }); },
+    replaceKey: (next: { hasKey: boolean; voices: typeof voices }) => { hasKey = next.hasKey; voices = next.voices; keyRevision++; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
+    /** The next voice lists wait until the returned function is called. */
+    holdVoices: () => { let release!: () => void; held = new Promise<void>(resolve => { release = resolve; }); return () => { held = undefined; release(); }; } };
 }
 
 test("Voice per language sits right after Listening questions, with the hint and one row per listed language, the listening voice by default", async () => {
@@ -88,4 +93,26 @@ test("the rows follow the repository's languages list, and the section is hidden
   await flush();
   assert.equal(p.section()!.hidden, false);
   assert.deepEqual(p.rows().map(row => row.label), ["Japanese voice"]);
+});
+
+test("a key replaced elsewhere reloads the lists, and a reply from before it is dropped", async () => {
+  const p = page({ languages: ["de"] });
+  await flush();
+  const listed = () => p.calls.filter(([method]) => method === "list-voices").length;
+  assert.equal(listed(), 1);
+  // Replaced in another window: still a saved key, so only the revision tells.
+  p.replaceKey({ hasKey: true, voices: [lucia] });
+  await flush();
+  assert.equal(listed(), 2);
+  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), ["", "voice-lucia"]);
+  // A list still on its way when the key is removed must not bring the old status back.
+  const release = p.holdVoices();
+  p.replaceKey({ hasKey: true, voices: [diego] });
+  await flush();
+  p.replaceKey({ hasKey: false, voices: [] });
+  await flush();
+  release();
+  await flush();
+  assert.equal(p.container.querySelector(".lh-listening-key__state")!.textContent, "Not set");
+  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), [""]);
 });

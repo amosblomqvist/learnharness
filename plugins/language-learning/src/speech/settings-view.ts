@@ -308,50 +308,61 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     addVoiceRows = mount(addVoiceRows, addVoiceSlot, addVoiceSchema(status));
     showQuestionsRows = mount(showQuestionsRows, showQuestionsSlot, showQuestionsSchema(status));
   };
-  const apply = (next: ListeningStatus) => {
-    if (signal.aborted) return;
-    const providerChanged = status !== undefined && status.provider !== next.provider;
-    const keyChanged = status !== undefined && status.hasKey !== next.hasKey;
+  /** Counts the times the lists were forgotten, so a list asked for before is dropped when it arrives. */
+  let lists = 0;
+  let loadingModels = false, loadingVoices = false;
+  /** Takes a status, unless it is from before the last key change seen here. A new provider or key forgets the lists. */
+  const adopt = (next: ListeningStatus): boolean => {
+    if (signal.aborted || (status && next.keyRevision < status.keyRevision)) return false;
+    if (status && (status.provider !== next.provider || status.hasKey !== next.hasKey || status.keyRevision !== next.keyRevision)) {
+      lists++;
+      models = undefined; dialogueModels = undefined; modelsError = undefined; voices = undefined; voicesError = undefined;
+      loadingModels = false; loadingVoices = false;
+    }
     status = next;
-    if (providerChanged || keyChanged) { models = undefined; dialogueModels = undefined; modelsError = undefined; voices = undefined; voicesError = undefined; }
-    render();
-    if (next.hasKey && !models && !modelsError && !loadingModels) void loadModels();
-    // Try once per page even after a permission failure: the permission may have been turned on since.
-    if (next.hasKey && !voices && !voicesError && !loadingVoices) void loadVoices();
+    return true;
   };
-  let loadingModels = false;
+  const draw = () => {
+    render();
+    if (!status?.hasKey) return;
+    if (!models && !modelsError && !loadingModels) void loadModels();
+    // Try once per page even after a permission failure: the permission may have been turned on since.
+    if (!voices && !voicesError && !loadingVoices) void loadVoices();
+  };
+  const apply = (next: ListeningStatus) => { if (adopt(next)) draw(); };
   const loadModels = async () => {
+    const asked = lists;
     loadingModels = true;
     try {
       const result = await ctx.call<{ models: ModelInfo[]; dialogueModels: ModelInfo[]; status: ListeningStatus }>("list-models");
-      if (signal.aborted) return;
+      if (asked !== lists || !adopt(result.status)) return;
       models = result.models;
       dialogueModels = result.dialogueModels;
       modelsError = undefined;
-      status = result.status;
-      render();
+      loadingModels = false;
+      draw();
     } catch (cause) {
-      if (signal.aborted) return;
+      if (signal.aborted || asked !== lists) return;
       modelsError = message(cause);
       render();
-    } finally { loadingModels = false; }
+    } finally { if (asked === lists) loadingModels = false; }
   };
-  let loadingVoices = false;
   const loadVoices = async () => {
+    const asked = lists;
     loadingVoices = true;
     try {
       const result = await ctx.call<{ voices: VoiceRef[]; status: ListeningStatus }>("list-voices");
-      if (signal.aborted) return;
+      if (asked !== lists || !adopt(result.status)) return;
       voices = result.voices;
       voicesError = undefined;
-      status = result.status;
-      render();
+      loadingVoices = false;
+      draw();
     } catch (cause) {
-      if (signal.aborted) return;
+      if (signal.aborted || asked !== lists) return;
       // A missing permission is shown through status.voicesReadable, which the backend publishes.
       voicesError = message(cause);
       render();
-    } finally { loadingVoices = false; }
+    } finally { if (asked === lists) loadingVoices = false; }
   };
   const save = async (patch: Record<string, string | boolean>) => {
     try { apply(await ctx.call<ListeningStatus>("save-speech-settings", patch)); error.textContent = ""; }
@@ -405,12 +416,6 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     void run(async () => {
       const next = await ctx.call<ListeningStatus>("save-key", { apiKey });
       keyInput.value = "";
-      // A new key may see different models and voices, and it may fix an earlier failed load.
-      models = undefined;
-      dialogueModels = undefined;
-      modelsError = undefined;
-      voices = undefined;
-      voicesError = undefined;
       return next;
     });
   }, { signal });

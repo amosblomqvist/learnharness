@@ -44,7 +44,10 @@ export interface ListeningStatus {
   languageVoices?: Record<string, VoiceRef>;
   /** False after the key turned out to lack "Voices: Read"; names then can't be shown. */
   voicesReadable: boolean;
-  /** Shown on the settings page until each unreadable, reset file is saved again. */
+  /** Rises with each key saved or removed, across restarts too: it tells an open settings page that its lists are the
+   * old key's, and which of two replies is the newer. */
+  keyRevision: number;
+  /** Shown on the settings page while a saved settings or credentials file can't be read; names it. */
   notice?: string;
 }
 
@@ -213,6 +216,7 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
   /** The last live voice list per provider; choosing a listed voice needs no extra lookup. */
   const listedVoices = new Map<string, VoiceRef[]>();
   let voicesReadable = true;
+  let keyRevision = Date.now();
   const noteVoicesError = (error: unknown) => {
     if (error instanceof SpeechError && error.missingPermission === "Voices: Read" && voicesReadable) { voicesReadable = false; changed(); }
   };
@@ -260,9 +264,15 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
 
   return {
     voicesReadable: () => voicesReadable,
+    keyRevision: () => keyRevision,
     listedModels: (providerId: string) => listed.get(providerId),
-    /** A new or removed key may have other permissions and see other voices. */
-    keyChanged(providerId: string) { voicesReadable = true; listedVoices.delete(providerId); },
+    /** A new or removed key may have other permissions and see other models and voices. */
+    keyChanged(providerId: string) {
+      voicesReadable = true;
+      listed.delete(providerId);
+      listedVoices.delete(providerId);
+      keyRevision = Math.max(keyRevision + 1, Date.now());
+    },
 
     /** Refresh the selected model's snapshot from the live list. A saved model that is
      * missing from the list is kept as it is; the settings page warns about it. */
@@ -439,6 +449,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       },
       ...(settings.languageVoices ? { languageVoices: settings.languageVoices } : {}),
       voicesReadable: catalog.voicesReadable(),
+      keyRevision: catalog.keyRevision(),
       ...(store.notice ? { notice: store.notice } : {}),
     };
   };
