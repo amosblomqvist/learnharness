@@ -150,7 +150,7 @@ it("offers dictogloss in the language practice kinds only, refuses it while spee
   const submit = (submission: object) => dictogloss().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
   assert.deepEqual(submit({ status: "answered", rebuild: "Ana pidió un café.", listens: 1 }), ["Write your rebuild after the second listen."]);
   // The backend counts the listens.
-  for (let i = 0; i < 2; i++) await h.handlers.get("dictogloss-listen")!({ problemId: "p1" });
+  for (let i = 0; i < 2; i++) await h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId: "p1" });
   assert.deepEqual(submit({ status: "answered", rebuild: "Ana pidió un café.", listens: 2 }), []);
   const signal = new AbortController().signal;
   const processed = (submission: object) => dictogloss().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "café", signal, input, submission });
@@ -165,13 +165,13 @@ it("counts a dictogloss's two listens in the backend, per problem: listen 1, the
   const listen = (input: unknown) => h.handlers.get("dictogloss-listen")!(input);
   const listens = (input: unknown) => h.handlers.get("dictogloss-listens")!(input);
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 0 });
-  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 1 });
+  assert.deepEqual(await listen({ chatId: "practice", problemId: "p1" }), { listens: 1 });
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 1 }, "reading spends nothing");
-  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 2 });
-  assert.deepEqual(await listen({ problemId: "p1" }), { listens: 2, refused: "Both listens are used." }, "a third listen is refused with an answer, not an error the host turns into a 500");
+  assert.deepEqual(await listen({ chatId: "practice", problemId: "p1" }), { listens: 2 });
+  assert.deepEqual(await listen({ chatId: "practice", problemId: "p1" }), { listens: 2, refused: "Both listens are used." }, "a third listen is refused with an answer, not an error the host turns into a 500");
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2 }, "a refused listen spends nothing");
-  assert.deepEqual(await listen({ problemId: "p2" }), { listens: 1 }, "each passage has its own");
-  await assert.rejects(async () => listen({}), /Expected problemId/);
+  assert.deepEqual(await listen({ chatId: "practice", problemId: "p2" }), { listens: 1 }, "each passage has its own");
+  await assert.rejects(async () => listen({}), /Expected chatId and problemId/);
   await assert.rejects(async () => listens({ problemId: 3 }), /Expected problemId/);
 });
 
@@ -182,7 +182,7 @@ it("checks a dictogloss submission against the backend's own listen count and sa
   const submit = (submission: object) => dictogloss().validateSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, input, submission }) ?? [];
   const signal = new AbortController().signal;
   const processed = (submission: object) => dictogloss().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input, submission });
-  const listen = () => h.handlers.get("dictogloss-listen")!({ problemId: "p1" });
+  const listen = () => h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId: "p1" });
   const rebuild = { status: "answered", rebuild: "Ana pidió un café.", listens: 2 };
   assert.deepEqual(submit(rebuild), ["Write your rebuild after the second listen."], "no listen played, whatever the submission claims");
   await listen();
@@ -198,7 +198,7 @@ it("checks a dictogloss submission against the backend's own listen count and sa
 it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it", async t => {
   const h = await harness(t, [{ id: "practice", updatedAt: "2026-11-18T12:00:00Z", messages: [], kind: PRACTICE }], { languages: ["es"] });
   // The backend counts the listens.
-  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ problemId });
+  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId });
   const input = { statement: "?", payload: { target: [{ form: "café", meaning: "coffee" }], passage: { text: "Ana pidió un café.", language: "es" }, modelSolution: "Ana pidió un café." } };
   const submit = (problemId: string, submission: object) => h.problemTypes.get("dictogloss").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
   const envelope = (id: string, problemId: string, submission: object) => ({ id, role: "custom", customType: "plugin-problem-submission", display: true, timestamp: 1, content: "",
@@ -217,6 +217,9 @@ it("refuses a rebuild of a dictogloss whose text was shown, as the chat holds it
   // Sending an answer puts the passage on the card, so there is no second rebuild to copy it into.
   (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(envelope("s2", "p2", rebuild));
   assert.deepEqual(submit("p2", rebuild), ["The text of this passage was shown, so it takes no rebuild."]);
+  // Nor does the passage play again, for a card that has not seen it on screen (a second window on the chat).
+  for (const problemId of ["p1", "p2"]) assert.deepEqual(await h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId }),
+    { listens: 2, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." });
 });
 
 it("remembers a dictogloss's Show text in the backend, per problem, so after a reload that loses the card's draft a rebuild or \"I don't know\" is still refused", async t => {
@@ -225,7 +228,7 @@ it("remembers a dictogloss's Show text in the backend, per problem, so after a r
   const submit = (problemId: string, submission: object) => h.problemTypes.get("dictogloss").validateSubmission({ chatId: "practice", problemId, contractVersion: 1, input, submission }) ?? [];
   const show = (value: unknown) => h.handlers.get("dictogloss-show")!(value);
   const listens = (value: unknown) => h.handlers.get("dictogloss-listens")!(value);
-  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ problemId });
+  for (const problemId of ["p1", "p1", "p2", "p2"]) await h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId });
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2 }, "nothing shown yet");
   assert.deepEqual(await show({ problemId: "p1" }), { shown: true });
   assert.deepEqual(await listens({ problemId: "p1" }), { listens: 2, shown: true }, "the card reads the press back on mount");
@@ -235,6 +238,10 @@ it("remembers a dictogloss's Show text in the backend, per problem, so after a r
   assert.deepEqual(submit("p1", { status: "text_shown", listens: 2 }), [], "the text shown takes nothing");
   assert.deepEqual(submit("p2", rebuild), [], "another passage");
   await assert.rejects(async () => show({}), /Expected problemId/);
+  // "Show text" ends the passage's audio too, before the chat holds anything.
+  await show({ problemId: "p3" });
+  assert.deepEqual(await h.handlers.get("dictogloss-listen")!({ chatId: "practice", problemId: "p3" }),
+    { listens: 0, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." });
 });
 
 it("refuses a second answer to a hinge question already answered in the chat, and takes the first answer to each other question", async t => {

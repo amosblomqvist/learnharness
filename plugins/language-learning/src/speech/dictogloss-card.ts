@@ -248,7 +248,13 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     permit: async () => {
       const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
       try {
-        const read = (await deps.call("dictogloss-listen", { problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown };
+        const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown; shown?: unknown };
+        if (read.shown === true) {
+          // Shown since this card was mounted: it shows the passage here too.
+          listens = typeof read.listens === "number" ? read.listens : listens;
+          draft = { rebuild: draft.rebuild, textShown: true };
+          return false;
+        }
         if (read.refused === DICTOGLOSS_NO_LISTEN_LEFT) return refuse();
         listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
         return true;

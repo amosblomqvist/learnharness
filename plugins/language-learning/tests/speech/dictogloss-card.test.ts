@@ -55,6 +55,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
       if (operation === "dictogloss-listens") return { listens: used, ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
+        if (shown) return { listens: used, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
         if (options.refuse === "answer") return { listens: 2, refused: "Both listens are used." };
         if (options.refuse || used >= 2) throw new Error("Both listens are used.");
         used++; return { listens: used };
@@ -72,7 +73,9 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
   const button = (text: string) => [...container.querySelectorAll("button")].find(b => b.textContent === text) as HTMLButtonElement | undefined;
   const end = () => media!.onended!.call(media as never, new Event("ended"));
-  return { document, container, handle, states, calls, loads, $, button, end, media: () => media!, plays: () => plays, used: () => used, text: () => container.textContent! };
+  /** The text shown from another window, after this card was mounted. */
+  const showElsewhere = () => { shown = true; };
+  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => used, text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -282,6 +285,21 @@ test("Show text is remembered in the backend, so a card mounted again after a re
   assert.equal((reloaded.$("textarea") as HTMLTextAreaElement).disabled, true, "the box stays closed");
   assert.equal(reloaded.button("Show text")!.disabled, true);
   reloaded.handle.dispose();
+});
+
+test("a Play after the text was shown elsewhere plays nothing: the card shows the passage as the backend tells it", async () => {
+  const c = card();
+  await flush();
+  c.showElsewhere();
+  c.button("Play")!.click();
+  await flush();
+  assert.equal(c.plays(), 0, "nothing plays");
+  assert.equal(c.used(), 0, "and no listen is spent");
+  assert.ok(c.$(".lh-dictogloss__shown").textContent!.includes(PASSAGE));
+  assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "text_shown", listens: 0 } });
+  assert.equal(c.$(".lh-dictogloss__status").textContent, "Audio locked. The passage will not play again.");
+  assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true);
+  c.handle.dispose();
 });
 
 test("audio that fails offers Retry, then Continue another way after two failures, which sends audio_unavailable; Show text opens once the load has failed", async () => {

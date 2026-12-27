@@ -12,7 +12,7 @@ import { DRILL_PRACTICE_ONLY, HEAR_DRILL_UNAVAILABLE, drillDefinition, drillProb
 import { declaredOnce, practiceTargetProblems } from "./questions/practice-target.ts";
 import { STORY_PRACTICE_ONLY, processStory, storyDefinition, storyProblems, storySubmissionProblems, type StoryPayload, type StorySubmission } from "./questions/story-relay.ts";
 import { HINGE_ANSWERED, HINGE_PRACTICE_ONLY, HINGE_TYPE_ID, hingeDefinition, hingeSpans, hingeProblems, hingeSubmissionProblems, processHinge, type HingePayload, type HingeSubmission } from "./questions/hinge-reading.ts";
-import { DICTOGLOSS_LISTENS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_PRACTICE_ONLY, DICTOGLOSS_UNAVAILABLE, dictoglossDefinition, dictoglossProblems, createListenCounter, dictoglossSubmissionProblems, processDictogloss, textWasShown, type DictoglossPayload, type DictoglossSubmission } from "./questions/dictogloss.ts";
+import { DICTOGLOSS_LISTENS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_PRACTICE_ONLY, DICTOGLOSS_TEXT_SHOWN, DICTOGLOSS_UNAVAILABLE, dictoglossDefinition, dictoglossProblems, createListenCounter, dictoglossSubmissionProblems, processDictogloss, textWasShown, type DictoglossPayload, type DictoglossSubmission } from "./questions/dictogloss.ts";
 import { TYPED_LESSON_ONLY, TYPED_PREDICT_TOOL, typedDefinition, typedProblems, type TypedPayload } from "./questions/typed-task.ts";
 import { SCENE_LESSON_ONLY, sceneCastProblems, sceneDefinition, sceneProblems, type ScenePayload } from "./questions/correction-scene.ts";
 import { lastAnswer, lastQuestionWasScene, posedProblems, type LhMessage } from "./extraction/transcript.ts";
@@ -285,9 +285,13 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
     }),
     ctx.handle("word-meanings", input => wordMeanings(q.store, input)),
     // A dictogloss card spends each listen here, so a page reload gives no extra listen. A third listen is refused with
-    // an answer the card reads, not a thrown error, which the host answers with a 500.
+    // an answer the card reads, not a thrown error, which the host answers with a 500. So is any listen once the text
+    // is on screen: a second window may not know.
     ctx.handle("dictogloss-listen", input => {
-      const problemId = problemIdOf(input);
+      const { chatId, problemId } = chatProblemOf(input);
+      if (listens.textShown(problemId) || textWasShown(ctx.learning.getSession(chatId)?.messages ?? [], problemId)) {
+        return { listens: listens.used(problemId), shown: true, refused: DICTOGLOSS_TEXT_SHOWN };
+      }
       if (listens.used(problemId) >= DICTOGLOSS_LISTENS) return { listens: listens.used(problemId), refused: DICTOGLOSS_NO_LISTEN_LEFT };
       return { listens: listens.spend(problemId) };
     }),
