@@ -305,9 +305,9 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
     }),
     ctx.handle("dictogloss-started", input => {
       const problemId = problemIdOf(input);
-      listens.start(problemId, listenOf(input));
+      const started = listens.start(problemId, listenOf(input));
       listensChanged(problemId);
-      return { listens: listens.used(problemId) };
+      return { started, listens: listens.used(problemId) };
     }),
     ctx.handle("dictogloss-unlisten", input => {
       const problemId = problemIdOf(input);

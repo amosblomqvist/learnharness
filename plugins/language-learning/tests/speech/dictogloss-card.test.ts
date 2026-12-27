@@ -40,7 +40,7 @@ const playOne = (counter: ReturnType<typeof createListenCounter>) => counter.sta
 const buses = new WeakMap<object, Set<(event: { topic: string; data?: unknown }) => void>>();
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter> } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; playing?: Promise<void>; starting?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter> } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
@@ -64,7 +64,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
       if (operation === options.failing) throw new Error("Lost.");
       const { listen } = (input ?? {}) as { listen: number };
       if (operation === "dictogloss-unlisten") { await options.refunding; counter.giveBack("p1", listen); announce(); return { listens: counter.used("p1") }; }
-      if (operation === "dictogloss-started") { counter.start("p1", listen); announce(); return { listens: counter.used("p1") }; }
+      if (operation === "dictogloss-started") { await options.starting; const started = counter.start("p1", listen); announce(); return { started, listens: counter.used("p1") }; }
       if (operation === "dictogloss-listens") return { listens: counter.used("p1"), ...(counter.pending("p1") ? { pending: true } : {}), ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
@@ -77,7 +77,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
       throw new Error(`unexpected ${operation}`);
     },
     media: {
-      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, play: async () => { plays++; }, pause() { this.pauses++; }, load: () => {} }),
+      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, play: async () => { plays++; await options.playing; }, pause() { this.pauses++; }, load: () => {} }),
       createURL: () => "blob:test", revokeURL: () => {},
     },
   };
@@ -766,7 +766,7 @@ test("a listen whose reply is held for half a minute is given back: it opens no 
   permit.release();
   await settle();
   assert.equal(first.plays(), 0, "a released listen is not played");
-  assert.equal(first.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.listenFailed);
+  assert.equal(first.$(".lh-dictogloss__status").textContent, "Audio could not start. Press Play to try again.");
   assert.equal(counter.used("p1"), 1);
   playOf(second).click();
   await settle();
@@ -774,6 +774,73 @@ test("a listen whose reply is held for half a minute is given back: it opens no 
   assert.deepEqual(rebuild(counter), []);
   first.handle.dispose();
   second.handle.dispose();
+});
+
+test("audio that takes too long to start is given up: it counts no listen, and the other window gets the slot", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const counter = oneListen(), starting = held();
+  const first = card({ counter, playing: starting.reply });
+  const second = card({ counter });
+  await flush();
+  first.button("Play again")!.click();
+  await settle();
+  const media = first.media();
+  t.mock.timers.tick(20_000);
+  await settle();
+  assert.equal(media.pauses > 0, true, "stopped before it started");
+  assert.equal(first.$(".lh-dictogloss__status").textContent, "Audio could not start. Press Play to try again.");
+  assert.equal(counter.used("p1"), 1, "given back");
+  playOf(second).click();
+  await settle();
+  assert.equal(second.plays(), 1);
+  starting.release();
+  await settle();
+  assert.equal(counter.heard("p1"), 2, "the late start adds nothing");
+  assert.equal(first.calls.filter(call => call.operation === "dictogloss-started").length, 0);
+  first.handle.dispose();
+  second.handle.dispose();
+});
+
+test("audio whose start reaches the backend after the listen was released is stopped", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const counter = oneListen(), report = held();
+  const c = card({ counter, starting: report.reply });
+  await flush();
+  c.button("Play again")!.click();
+  await settle();
+  const media = c.media();
+  t.mock.timers.tick(30_000);
+  report.release();
+  await settle();
+  assert.equal(counter.heard("p1"), 1);
+  assert.equal(media.pauses > 0, true);
+  assert.equal(c.$(".lh-dictogloss__status").textContent, "Audio could not start. Press Play to try again.");
+  assert.equal(boxOf(c).disabled, true);
+  c.handle.dispose();
+});
+
+test("an earlier press answered after a later one has started gives back its own listen, so an audio error gives back the later one", async () => {
+  const counter = createListenCounter(), permit = held(), store = createPlaybackStore();
+  const options: Parameters<typeof card>[0] = { counter, store, replying: permit.reply };
+  const c = card(options);
+  await flush();
+  c.button("Play")!.click();
+  await settle();
+  store.claimPlayback(() => false);
+  options.replying = undefined;
+  await settle();
+  playOf(c).click();
+  await settle();
+  assert.equal(counter.heard("p1"), 1);
+  permit.release();
+  await settle();
+  assert.deepEqual([counter.used("p1"), counter.heard("p1")], [1, 1], "the earlier listen went back");
+  c.media().onerror!.call(c.media() as never, new Event("error") as never);
+  await settle();
+  assert.deepEqual([counter.used("p1"), counter.heard("p1")], [0, 0], "and so did the one that broke off");
+  assert.equal(c.calls.filter(call => call.operation === "dictogloss-unlisten").length, 2);
+  assert.deepEqual(c.calls.filter(call => call.operation === "dictogloss-unlisten").map(call => (call.input as { listen: number }).listen), [1, 2]);
+  c.handle.dispose();
 });
 
 test("a listen not reported as started within half a minute is released, and only the listen named is started or given back", () => {
@@ -784,7 +851,8 @@ test("a listen not reported as started within half a minute is released, and onl
   now = 30_000;
   assert.deepEqual([counter.used("p1"), counter.heard("p1"), counter.pending("p1")], [0, 0, false]);
   const first = counter.spend("p1"), second = counter.spend("p1");
-  counter.start("p1", first);
+  assert.equal(counter.start("p1", lost), false, "a released listen does not come back, its slot taken or not");
+  assert.equal(counter.start("p1", first), true);
   counter.giveBack("p1", lost);
   assert.deepEqual([counter.used("p1"), counter.heard("p1")], [2, 1], "a released listen takes no other with it");
   counter.giveBack("p1", second);

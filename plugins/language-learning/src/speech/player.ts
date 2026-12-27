@@ -48,6 +48,16 @@ export interface PlaybackSlot {
   releasePlayback(stop: () => boolean): void;
 }
 
+/** One playback that `permit` allowed. */
+export type PlaybackAttempt = {
+  /** It has to start by this time (`Date.now()`), else it is given up. */
+  startBy: number;
+  /** It started. False: that came too late to count, so it stops. */
+  started(): Promise<boolean>;
+  /** It was never heard: it did not start, or it failed. */
+  unheard(): void;
+};
+
 /**
  * Plays one spoken text. Every Play restarts from the beginning at its speed; Pause keeps
  * the position and the attempt, so a paused-then-resumed playback still ends naturally.
@@ -65,9 +75,7 @@ export function createSpeechPlayer(deps: {
   /** Shared by every player of one activation. */
   slot: PlaybackSlot;
   /** Asked before a playback starts from the beginning; false plays nothing and leaves the clip ready. */
-  permit?(): Promise<boolean>;
-  /** A permitted playback that was never heard: it did not start, or it failed. */
-  unheard?(): void;
+  permit?(): Promise<PlaybackAttempt | false>;
   /** Playback actually started at this rate (not merely requested). */
   started?(rate: PlaybackRate): void;
   /** A whole playback actually ran at this rate: at its start, at a resume, or when the speed changed while it played. */
@@ -112,9 +120,9 @@ export function createSpeechPlayer(deps: {
   let fresh: LoadedAudio | undefined;
   /** A new take is being made; Stop and other players don't end it, disposal does. */
   let regenerating = false;
-  /** The playback `permit` allowed, until it ends: waiting to start, or started. */
-  let permitted: "waiting" | "started" | undefined;
-  const unheard = () => { permitted = undefined; deps.unheard?.(); };
+  /** The attempt `permit` allowed, until its playback ends. */
+  let attempt: { allowed: PlaybackAttempt; heard: boolean } | undefined;
+  const unheard = () => { const given = attempt; attempt = undefined; given?.allowed.unheard(); };
   let state: PlayerState = { phase: "idle" };
   const update = (next: PlayerState) => { state = next; if (!disposed) deps.changed(next); };
   function release() {
@@ -126,8 +134,8 @@ export function createSpeechPlayer(deps: {
   }
   function stop(): boolean {
     const active = state.phase === "loading" || state.phase === "playing" || state.phase === "paused";
-    if (permitted === "waiting") unheard();
-    permitted = undefined;
+    if (attempt && !attempt.heard) unheard();
+    attempt = undefined;
     token++;
     stopWatching();
     line = undefined;
@@ -156,7 +164,7 @@ export function createSpeechPlayer(deps: {
       regenerating = false;
     }
   }
-  function fail(message: string) { if (permitted) unheard(); stopWatching(); line = undefined; speak(undefined); release(); update({ phase: "error", message }); }
+  function fail(message: string) { unheard(); stopWatching(); line = undefined; speak(undefined); release(); update({ phase: "error", message }); }
   /** The line reached its end: stop there. Never a full playback. */
   function finishLine(current: number, rate: PlaybackRate) {
     if (disposed || current !== token) return;
@@ -188,7 +196,7 @@ export function createSpeechPlayer(deps: {
     target.onended = () => {
       if (disposed || current !== token) return;
       if (playing) { finishLine(current, rate); return; }
-      permitted = undefined;
+      attempt = undefined;
       stopWatching();
       speak(undefined);
       update({ phase: "ready", rate });
@@ -202,10 +210,16 @@ export function createSpeechPlayer(deps: {
     };
     if (fromStart && deps.permit) {
       const allowed = await deps.permit();
-      if (disposed || current !== token) { if (allowed) deps.unheard?.(); return; }
+      if (disposed || current !== token) { if (allowed) allowed.unheard(); return; }
       if (!allowed) { update({ phase: "ready", rate }); return; }
-      permitted = "waiting";
+      attempt = { allowed, heard: false };
     }
+    const waiting = attempt && !attempt.heard ? attempt : undefined;
+    const startFailed = () => { token++; fail(deps.startFailedMessage ?? "Audio could not start. Press Play to try again."); };
+    const late = () => !!waiting && Date.now() >= waiting.allowed.startBy;
+    if (late()) { startFailed(); return; }
+    // A start that takes too long is given up, so nothing plays that may no longer count.
+    const deadline = waiting && setTimeout(() => { if (!disposed && current === token) startFailed(); }, waiting.allowed.startBy - Date.now());
     try {
       await target.play();
       if (disposed || current !== token) {
@@ -213,7 +227,11 @@ export function createSpeechPlayer(deps: {
         if (disposed || target !== media) target.pause();
         return;
       }
-      if (permitted) permitted = "started";
+      if (late()) { startFailed(); return; }
+      if (waiting) {
+        waiting.heard = true;
+        void waiting.allowed.started().then(counted => { if (!counted && !disposed && attempt === waiting) startFailed(); });
+      }
       if (fresh === audio) fresh = undefined;
       // A speed chosen while play() was pending is the one playing now.
       const now = state.rate ?? rate;
@@ -236,6 +254,8 @@ export function createSpeechPlayer(deps: {
       }
     } catch {
       if (current === token && !disposed) fail(deps.startFailedMessage ?? "Audio could not start. Press Play to try again.");
+    } finally {
+      clearTimeout(deadline);
     }
   }
   /** Plays the whole clip, or one line when `lineNumber` is given. */

@@ -176,10 +176,10 @@ export type DictoglossSubmission =
 /** What the backend answers when a third listen is asked for; the card shows it. */
 export const DICTOGLOSS_NO_LISTEN_LEFT = "Both listens are used.";
 
-/** A listen asked for that has not started within this time is released: nothing was heard. A card plays none whose
- * permit took `DICTOGLOSS_LISTEN_REPLY_MS` to arrive, so a released listen is never played. */
+/** A listen asked for that has not started within this time is released: nothing was heard. A card gives up on one
+ * that has not started `DICTOGLOSS_LISTEN_PLAY_BY_MS` after asking, so a released listen is not played. */
 export const DICTOGLOSS_LISTEN_START_MS = 30_000;
-export const DICTOGLOSS_LISTEN_REPLY_MS = 20_000;
+export const DICTOGLOSS_LISTEN_PLAY_BY_MS = 20_000;
 
 /** The listens of each passage, counted where the learner cannot reset them by reloading the
  * page: in the backend's memory, per problem. An app restart starts the count again. A listen is taken when it is
@@ -210,10 +210,11 @@ export function createListenCounter(now: () => number = Date.now) {
       listens.set(problemId, taken.set(++last, { asked: now(), started: false }));
       return last;
     },
-    /** A listen started playing. */
-    start(problemId: string, listen: number): void {
+    /** A listen started playing. False for one that was given back or released: it stays out of the count. */
+    start(problemId: string, listen: number): boolean {
       const taken = listens.get(problemId)?.get(listen);
-      if (taken) taken.started = true;
+      if (!taken || !live(problemId).includes(taken)) return false;
+      return taken.started = true;
     },
     /** Returns a listen that never played, or broke off with an audio error. */
     giveBack(problemId: string, listen: number): void { listens.get(problemId)?.delete(listen); },

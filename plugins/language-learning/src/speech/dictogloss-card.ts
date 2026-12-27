@@ -11,7 +11,7 @@ import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerMedia, type PlayerState } from "./player.ts";
 import { combine, mountBadge, type Ui } from "./views.ts";
-import { DICTOGLOSS_LISTENS, DICTOGLOSS_LISTEN_REPLY_MS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
+import { DICTOGLOSS_LISTENS, DICTOGLOSS_LISTEN_PLAY_BY_MS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
 import { RESULT_LINES, RESULT_TEXT, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "../repository/cards/result-view.ts";
 import { RESULTS, type Result } from "../repository/results/results.ts";
 import type { AnswerResult, WordOutcome } from "../repository/results/practice-results.ts";
@@ -225,8 +225,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     fill.style.width = `${progress}%`;
   };
   let media: PlayerMedia | undefined;
-  /** The ID of the listen this card last asked for. */
-  let listen: number | undefined;
   let ticking: ReturnType<typeof setInterval> | undefined;
   const stopTicking = () => { if (ticking !== undefined) clearInterval(ticking); ticking = undefined; };
   const tick = () => {
@@ -234,7 +232,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (media && typeof duration === "number" && Number.isFinite(duration) && duration > 0) setProgress((media.currentTime / duration) * 100);
   };
 
-  const giveBack = () => {
+  /** The listens this card has asked for. */
+  let presses = 0;
+  const giveBack = (listen: unknown) => {
     listens = Math.max(0, (listens ?? 1) - 1);
     deps.store.giveBack(props.problemId, deps.call("dictogloss-unlisten", { problemId: props.problemId, listen }));
   };
@@ -258,12 +258,17 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     // A listen is spent in the backend before it plays, so nothing is heard that the backend did not count.
     permit: async () => {
-      const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
+      const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false as const; };
+      let press: number | undefined;
       try {
         // Asked any sooner, a quick Retry is told both listens are used.
         await deps.store.givenBack(props.problemId);
+        press = ++presses;
         const asked = Date.now();
         const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; listen?: unknown; refused?: unknown; shown?: unknown; pending?: unknown };
+        // The answer to an earlier press changes nothing here; a listen it brings is the player's to give back.
+        const stale = press !== presses;
+        if (stale && (read.shown === true || typeof read.refused === "string")) return false;
         if (read.shown === true) {
           // Shown since this card was mounted: it shows the passage here too.
           listens = typeof read.listens === "number" ? read.listens : listens;
@@ -276,26 +281,24 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
           take({ listens: DICTOGLOSS_LISTENS, pending: true });
           return false;
         }
-        listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
-        listen = typeof read.listen === "number" ? read.listen : undefined;
-        // Too late to play: the backend may release this listen before it has started.
-        if (Date.now() - asked >= DICTOGLOSS_LISTEN_REPLY_MS) {
-          giveBack();
-          failedPress = DICTOGLOSS_CARD_TEXT.listenFailed;
-          return false;
-        }
-        return true;
+        if (!stale) listens = typeof read.listens === "number" ? read.listens : (listens ?? 0) + 1;
+        const { listen } = read;
+        return {
+          // Well before the backend releases it.
+          startBy: asked + DICTOGLOSS_LISTEN_PLAY_BY_MS,
+          // Until the backend hears this, the listen opens no rebuild.
+          started: () => deps.call("dictogloss-started", { problemId: props.problemId, listen })
+            .then(reply => (reply as { started?: unknown } | null)?.started !== false, () => false),
+          unheard: () => giveBack(listen),
+        };
       } catch (error) {
+        if (press !== undefined && press !== presses) return false;
         if (error instanceof Error && error.message === DICTOGLOSS_NO_LISTEN_LEFT) return refuse();
         failedPress = DICTOGLOSS_CARD_TEXT.listenFailed;
         return false;
       }
     },
-    // A listen that never played, or broke off with an audio error, is given back.
-    unheard: () => giveBack(),
     started: () => {
-      // Until the backend hears this, the listen opens no rebuild.
-      void deps.call("dictogloss-started", { problemId: props.problemId, listen }).catch(() => {});
       setProgress(0);
       if (record().audioUnavailable) deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: false }));
     },
