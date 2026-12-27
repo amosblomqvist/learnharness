@@ -1515,11 +1515,18 @@ identify that batch's members. Both views are unfiltered: learner turns, assista
 text, thinking and tool calls, tool results, and host markers.
 
 For selected practice, the problem owner's record can also read
-`batch.context.practiceConclusions`. It lists only accepted conclusions whose result is
-in this batch. Each entry links the validated conclusion input to its saved problem and
-ordered attempt markers, using indexes into `batch.context.messages`. A referenced
-problem or attempt can already be covered; it is not delivered or credited again. A
-record from another plugin still receives the full raw context but not this typed relation.
+`batch.context.practiceProblems`. It lists every selected problem of the owner that the
+host accepted in the captured session, in saved order. Each entry has the saved problem,
+the accepted attempts and, once the problem is over, an `end` that is either `"concluded"`
+with the validated conclusion or `"dismissed"` with the dismissal's message. All indexes
+refer to `batch.context.messages`. Every batch in a run gets the same list, including
+problems from earlier batches and one that is still open; use `batchMessageIndexes` to see
+what is new. A listed message can already be covered; it is not delivered or credited
+again. The list is absent when there is none, and a record from another plugin receives
+the full raw context but not this list. Read selected
+poses, attempts, conclusions and dismissals from this list, not from raw markers. Any of
+the owner's that are not listed do not count in this capture. That includes one the host
+accepted when it was saved, if a later message has since made it ambiguous.
 
 After an authorized `extract` returns, the host atomically checkpoints only that
 batch's members. Context is not covered by being read. The record write and the host
@@ -1527,7 +1534,8 @@ checkpoint are separate; delivery is at-least-once, with the same `batchId` for 
 same members, so make writes idempotent by `batchId`. Editing a saved message reopens
 its coverage. A change to the captured transcript prefix revokes the run, even if
 restored. An ordinary suffix append or a metadata-only update does not revoke the run;
-a malformed append that makes the owner's captured practice evidence ambiguous does.
+a malformed append that changes which of the owner's problems, attempts, conclusions or
+dismissals the host accepts from the captured prefix does.
 The host runs extraction
 batches and purge hooks for one record kind one at a time across sessions; different
 record kinds can run independently. `batch.signal` aborts on revocation, including
