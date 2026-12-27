@@ -307,7 +307,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     const looked = question === null ? word.token.w : spanWord(question);
     draft = { ...draft, tapped: addTap(draft.tapped, looked) };
     // A failed call leaves the tap in the draft, which goes out with the answer; only a reload before that loses it.
-    deps.call("hinge-tap", { problemId: props.problemId, word: looked }).catch(() => {});
+    deps.call("hinge-tap", { chatId: props.chatId, problemId: props.problemId, word: looked }).catch(() => {});
     word.button.setAttribute("data-looked", "true");
     const meaning = meanings[word.token.w]?.meaning ?? (word.token.meaning?.trim() ? word.token.meaning : undefined);
     const pronunciation = word.token.pronunciation?.trim();

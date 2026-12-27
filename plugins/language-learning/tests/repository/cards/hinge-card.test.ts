@@ -127,7 +127,7 @@ it("a tap is sent to the backend as it happens, and the words tapped before a re
   const { calls, word, click, pick, states } = mount({ tapped: ["博物馆", "朋友"] });
   await flush();
   click(word("香菜"));
-  assert.deepEqual(calls.filter(([op]) => op === "hinge-tap").map(([, input]) => input), [{ problemId: "p1", word: "香菜" }]);
+  assert.deepEqual(calls.filter(([op]) => op === "hinge-tap").map(([, input]) => input), [{ chatId: "c1", problemId: "p1", word: "香菜" }]);
   pick("A museum");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "A museum", tapped: ["博物馆", "朋友", "香菜"] } });
 });

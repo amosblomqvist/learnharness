@@ -15,7 +15,7 @@ import { HINGE_ANSWERED, HINGE_PRACTICE_ONLY, HINGE_TYPE_ID, hingeDefinition, hi
 import { DICTOGLOSS_LISTENS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_PRACTICE_ONLY, DICTOGLOSS_UNAVAILABLE, dictoglossDefinition, dictoglossProblems, createListenCounter, dictoglossSubmissionProblems, processDictogloss, textWasShown, type DictoglossPayload, type DictoglossSubmission } from "./questions/dictogloss.ts";
 import { TYPED_LESSON_ONLY, TYPED_PREDICT_TOOL, typedDefinition, typedProblems, type TypedPayload } from "./questions/typed-task.ts";
 import { SCENE_LESSON_ONLY, sceneCastProblems, sceneDefinition, sceneProblems, type ScenePayload } from "./questions/correction-scene.ts";
-import { lastAnswer, lastQuestionWasScene, posedProblems } from "./extraction/transcript.ts";
+import { lastAnswer, lastQuestionWasScene, posedProblems, type LhMessage } from "./extraction/transcript.ts";
 import { firstAnswers, nextTest } from "./tools.ts";
 import { practiceResults, type PracticeResults } from "./results/practice-results.ts";
 import { storyLines, type StoryLineMark } from "./results/story-lines.ts";
@@ -160,8 +160,23 @@ export function practiceMemory() {
 }
 export type PracticeMemory = ReturnType<typeof practiceMemory>;
 
+/** The key a chat's problem has among the taps. */
+const tapKey = (chatId: string, problemId: string) => `${chatId}\n${problemId}`;
+
+/** The words looked up on one hinge reading: those its saved answers carry and those tapped since. The card's own list can
+ * be short of them (a second window on the chat, progress that did not load), so it is never the only record. */
+function tappedWords(messages: readonly LhMessage[], hingeTaps: PracticeMemory["hingeTaps"], chatId: string, problemId: string): string[] {
+  const sent = messages.flatMap(m => {
+    if (m.role !== "custom" || m.customType !== "plugin-problem-submission") return [];
+    const envelope = m.details as { problemId?: unknown; submission?: { tapped?: unknown } } | null;
+    const list = envelope?.problemId === problemId ? envelope.submission?.tapped : undefined;
+    return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string") : [];
+  });
+  return [...new Set([...sent, ...hingeTaps.get(tapKey(chatId, problemId)) ?? []])];
+}
+
 /** The four practice problem types and the tool that concludes them, for the practice kinds. */
-export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks, { listens, storyStarts }: PracticeMemory) {
+export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsContext, speech: SpeechChecks, { listens, storyStarts, hingeTaps }: PracticeMemory) {
   /** A dictogloss submission with the listens the backend counted in place of the ones it claims. */
   const counted = (submission: DictoglossSubmission, problemId: string): DictoglossSubmission =>
     (submission.status === "audio_unavailable" ? submission : { ...submission, listens: listens.used(problemId) });
@@ -203,8 +218,10 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       return answered?.has(String(submission.question)) ? [HINGE_ANSWERED] : [];
     },
     process: (payload, submission, { chatId, problemId, language }) => {
-      const question = posedProblems(ctx.learning.getSession(chatId)?.messages ?? []).get(problemId)?.question;
-      return processHinge(payload, submission, { store, language: language ?? payload.language, ...(question ? { posed: { chatId, question } } : {}) });
+      const messages = ctx.learning.getSession(chatId)?.messages ?? [];
+      const question = posedProblems(messages).get(problemId)?.question;
+      const tapped = [...new Set([...submission.tapped ?? [], ...tappedWords(messages, hingeTaps, chatId, problemId)])];
+      return processHinge(payload, { ...submission, tapped }, { store, language: language ?? payload.language, ...(question ? { posed: { chatId, question } } : {}) });
     },
   });
   // Dictogloss, one passage heard twice and written down from memory, its passage checked by the speech part.
@@ -283,10 +300,11 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
     ctx.handle("story-start-shown", input => ({ startShown: storyStarts.has(problemIdOf(input)) })),
     // A tap on a hinge reading's word, so a page reload before the next answer keeps the look-up.
     ctx.handle("hinge-tap", input => {
-      const problemId = problemIdOf(input);
+      const { chatId, problemId } = chatProblemOf(input);
       const { word } = input as { word?: unknown };
       if (typeof word !== "string") throw new Error("Expected word.");
-      hingeTaps.set(problemId, (hingeTaps.get(problemId) ?? new Set()).add(word));
+      const key = tapKey(chatId, problemId);
+      hingeTaps.set(key, (hingeTaps.get(key) ?? new Set()).add(word));
       return { tapped: true };
     }),
     // The card records "Show text" here, so a reload that loses its draft still refuses a rebuild.
@@ -315,13 +333,7 @@ function practiceProgress({ ctx, store }: QuestionsContext, input: unknown, hing
     return result?.question === question && typeof result.word === "string" && result.word.trim() ? result.word : undefined;
   };
   const spans = hinge ? hingeSpans(hinge, store, languageKind(ctx.manifest.id, session?.kind)?.language ?? hinge.language, savedWord, { chatId, question: posed!.question }) : [];
-  const sent = hinge ? messages.flatMap(m => {
-    if (m.role !== "custom" || m.customType !== "plugin-problem-submission") return [];
-    const envelope = m.details as { problemId?: unknown; submission?: { tapped?: unknown } } | null;
-    const list = envelope?.problemId === problemId ? envelope.submission?.tapped : undefined;
-    return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string") : [];
-  }) : [];
-  const tapped = [...new Set([...sent, ...hingeTaps.get(problemId) ?? []])];
+  const tapped = tappedWords(messages, hingeTaps, chatId, problemId);
   return { answered: answered ? [...answered.keys()] : [], spans, ...(tapped.length ? { tapped } : {}) };
 }
 

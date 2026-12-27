@@ -57,11 +57,18 @@ it("tells the hinge card which questions the chat has answered, and gives the re
   (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(envelope("s4", { status: "answered", question: 2, choice: "A coffee", tapped: ["mesa"] }),
     envelope("other", { status: "answered", question: 1, choice: "A coffee", tapped: ["Ana"] }, "p2"));
   const tap = (given: object) => h.handlers.get("hinge-tap")!(given);
-  await tap({ problemId: "p1", word: "vecino" });
-  await tap({ problemId: "p1", word: "mesa" });
-  await tap({ problemId: "p3", word: "café" });
+  await tap({ chatId: "practice", problemId: "p1", word: "vecino" });
+  await tap({ chatId: "practice", problemId: "p1", word: "mesa" });
+  await tap({ chatId: "practice", problemId: "p3", word: "café" });
+  await tap({ chatId: "other", problemId: "p1", word: "café" });
   assert.deepEqual((await progress({ chatId: "practice", problemId: "p1" }) as { tapped: string[] }).tapped, ["mesa", "vecino"]);
-  await assert.rejects(async () => tap({ problemId: "p1" }), /Expected word/);
+  await assert.rejects(async () => tap({ chatId: "practice", problemId: "p1" }), /Expected word/);
+  // The check at Submit counts them too, however short the list the card sends (a second window, progress that did not load).
+  const graded = (question: number) => h.problemTypes.get("hinge_reading").processSubmission({ chatId: "practice", problemId: "p1", signal: new AbortController().signal, input,
+    submission: { status: "answered", question, choice: "A coffee", tapped: [] } }) as Promise<{ lookedUp: boolean }>;
+  assert.equal((await graded(2)).lookedUp, true, "a tap a saved answer carries");
+  assert.equal((await graded(3)).lookedUp, true, "a tap made since");
+  assert.equal((await graded(1)).lookedUp, false, "another chat's tap, and another problem's, do not count");
   const meanings = (given: object) => h.handlers.get("word-meanings")!(given);
   assert.deepEqual(await meanings({ language: "es", forms: ["café", "cafe", "fui", "Mesa", "Ana", "pidió"] }), {
     words: { "café": { itemIds: [ids[0]], meaning: "coffee" }, fui: { itemIds: [ir], meaning: "to go" }, Mesa: { itemIds: [ids[2]], meaning: "table" } },
