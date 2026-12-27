@@ -19,6 +19,8 @@ import {
 	type PluginProblemSnapshot,
 	type PluginProblemSubmission,
 } from "../src/core/index.ts";
+import type { PluginSelectedProblemSnapshot } from "../src/core/plugin-problems.ts";
+import type { SelectedPracticeCloseAck } from "../src/core/plugin-practice.ts";
 import {
 	Chat,
 	DockOverlay,
@@ -330,6 +332,144 @@ describe("activeProblemSubmissionCount", () => {
 			pluginSubmissionMarker("plug_prob_2", "active_sub_1"),
 		];
 		assert.equal(activeProblemSubmissionCount(mixedPluginActive), 1);
+	});
+
+	it("uses host-admitted attempt authority for v2 selected practice problems", () => {
+		const callId = "call_sel_1";
+		const problemId = "sel_prob_1";
+		const poseOccurrence = { messageId: "msg_sel_pose", contentIndex: 0, toolCallId: callId, toolName: "drill_pose" };
+		const snapshot: PluginSelectedProblemSnapshot = {
+			protocolVersion: 2,
+			problemId,
+			pluginId: "fixture",
+			typeId: "drill",
+			label: "Selected drill",
+			contractVersion: 1,
+			input: { statement: "Solve the selected drill.", payload: { seed: 1 } },
+			problemSchema: { type: "object", properties: { seed: { type: "number" } }, required: ["seed"] },
+			submissionSchema: { type: "string" },
+			requiresSubmissionRefinement: false,
+			requiresProcessing: false,
+			conclude: {
+				typeId: "drill_close",
+				contractVersion: 1,
+				toolName: "drill_close",
+				conclusionSchema: { type: "object", properties: { score: { type: "number" } }, required: ["score"] },
+			},
+		};
+		const poseAssistant: LhMessage & AssistantMessage = {
+			id: poseOccurrence.messageId,
+			role: "assistant",
+			content: [{ type: "toolCall", id: callId, name: "drill_pose", arguments: snapshot.input as unknown as ToolCall["arguments"] }],
+			timestamp: 50,
+			...STAMPS,
+		};
+		const poseAck: LhMessage & ToolResultMessage = {
+			id: "msg_sel_ack",
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "drill_pose",
+			content: [{ type: "text", text: "Problem posed." }],
+			details: {},
+			isError: false,
+			timestamp: 51,
+			lhPracticePose: { occurrence: poseOccurrence, snapshot },
+		};
+		const makeSelectedSubmission = (
+			id: string,
+			submission: unknown,
+			lhPracticeAttempt?: typeof poseOccurrence,
+		): LhMarkerMessage => ({
+			id,
+			role: "custom",
+			customType: "plugin-problem-submission",
+			content: "Submitted selected attempt.",
+			display: true,
+			details: {
+				kind: "plugin-problem-submission",
+				problemId,
+				pluginId: "fixture",
+				typeId: "drill",
+				contractVersion: 1,
+				submission,
+				thinking: "Attempt trace.",
+				submittedAt: "2026-10-10T00:00:00Z",
+			},
+			timestamp: 52,
+			...(lhPracticeAttempt ? { lhPracticeAttempt } : {}),
+		});
+
+		const base: LhMessage[] = [poseAssistant, poseAck];
+		assert.equal(activeProblemSubmissionCount(base), 0);
+
+		// Un-admitted markers (no lhPracticeAttempt, wrong occurrence, or invalid schema) must NOT count.
+		const unAdmitted: LhMessage[] = [
+			...base,
+			makeSelectedSubmission("unadmitted_missing_stamp", "answer 1"),
+			makeSelectedSubmission("unadmitted_wrong_occ", "answer 2", { ...poseOccurrence, toolCallId: "other_call" }),
+			makeSelectedSubmission("unadmitted_bad_schema", 123, poseOccurrence),
+		];
+		assert.equal(activeProblemSubmissionCount(unAdmitted), 0);
+
+		// Host-admitted attempts ARE counted via selectedPracticeHistoryOf.
+		const withAttempts: LhMessage[] = [
+			...unAdmitted,
+			makeSelectedSubmission("att_1", "answer 1", poseOccurrence),
+			makeSelectedSubmission("att_2", "answer 2", poseOccurrence),
+		];
+		assert.equal(activeProblemSubmissionCount(withAttempts), 2);
+
+		// Dismissal resets to 0.
+		const dismissed: LhMessage[] = [
+			...withAttempts,
+			{
+				id: "msg_sel_dismiss",
+				role: "custom",
+				customType: "selected-practice-dismissed",
+				content: "",
+				display: false,
+				details: { problemId, occurrence: poseOccurrence },
+				timestamp: 55,
+			},
+		];
+		assert.equal(activeProblemSubmissionCount(dismissed), 0);
+
+		// Paired v2 close resets to 0.
+		const closeOccurrence = { messageId: "msg_sel_close", contentIndex: 0, toolCallId: "call_sel_close", toolName: "drill_close" };
+		const closeInput = { statement: "Well done.", payload: { score: 1 } };
+		const closeAck: SelectedPracticeCloseAck = {
+			protocolVersion: 1,
+			problemId,
+			problem: poseOccurrence,
+			occurrence: closeOccurrence,
+			pluginId: "fixture",
+			typeId: "drill_close",
+			contractVersion: 1,
+			input: closeInput,
+			attemptIds: ["att_1", "att_2"],
+		};
+		const closed: LhMessage[] = [
+			...withAttempts,
+			{
+				id: closeOccurrence.messageId,
+				role: "assistant",
+				content: [{ type: "toolCall", id: closeOccurrence.toolCallId, name: closeOccurrence.toolName, arguments: closeInput }],
+				timestamp: 60,
+				...STAMPS,
+			},
+			{
+				id: "msg_sel_close_ack",
+				role: "toolResult",
+				toolCallId: closeOccurrence.toolCallId,
+				toolName: closeOccurrence.toolName,
+				content: [{ type: "text", text: "Concluded." }],
+				details: {},
+				isError: false,
+				timestamp: 61,
+				lhPracticeClose: closeAck,
+			},
+		];
+		assert.equal(activeProblemSubmissionCount(closed), 0);
 	});
 });
 
