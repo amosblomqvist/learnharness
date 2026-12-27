@@ -295,6 +295,9 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
 
   function drawResults(): void {
     const results = slots.results;
+    // Every path below replaces the tiles: their players stop, and until new ones are drawn no word is on screen.
+    hooks.drawing?.();
+    groups = [];
     if (error !== null) { results.removeAttribute("aria-busy"); results.replaceChildren(el(document, "p", "lr-error", error)); return; }
     if (!data || !state) {
       results.setAttribute("aria-busy", "true");
@@ -316,7 +319,6 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
     const total = data.items.filter(w => current.language === ALL || w.language === current.language).length;
     const nodes: HTMLElement[] = [el(document, "p", "lr-words-count", shownCount(shownInOrder(groups).length, total))];
     const openId = hooks.openId?.() ?? null;
-    hooks.drawing?.();
     const grid = (list: WordSummary[]) => {
       const node = el(document, "div", "lr-words-grid");
       for (const word of list) {
@@ -381,7 +383,7 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
     } catch (failure) {
       if (signal.aborted || mine !== ticket) return;
       error = failure instanceof Error ? failure.message : String(failure);
-      drawResults();
+      draw();
     }
   }
   draw();

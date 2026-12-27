@@ -47,14 +47,15 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
   const data = overview();
   const forms = new Map(data.items.map(w => [w.id, w.form]));
   const fake = fakeSound(speaks ?? false);
-  const deps = fakeDeps(document, { overview: () => data, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } },
+  let broken = false;
+  const deps = fakeDeps(document, { overview: () => { if (broken) throw new Error("The repository can't be read."); return data; }, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } },
     speaks === null ? {} : { sound: fake.sound });
   const mount = new AbortController();
   mountWordsView(container, mount.signal, deps);
   await flush();
   const tile = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => text(t.querySelector(".lr-words-tile__form")) === form)!;
   const open = async (form: string) => { (tile(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
-  return { container, deps, fake, tile, open, unmount: () => mount.abort() };
+  return { container, deps, fake, tile, open, unmount: () => mount.abort(), failOverview: () => { broken = true; } };
 }
 
 test("each tile has a Play that speaks the written form and does not open the panel", async () => {
@@ -237,4 +238,33 @@ test("the note on what Play says for a word with several pronunciations shows on
     const panel = await page.open("замок");
     assert.equal(text(panel.querySelector('[data-section="pronunciation"]')).includes(PRONUNCIATION.multiple), speaks, `speech ${speaks ? "set up" : "not set up"}`);
   }
+});
+
+test("a tile's audio stops when its tile leaves the grid: no match, or a reload that fails", async () => {
+  const page = await mounted(true);
+  const search = () => page.container.querySelector('input[data-control="search"]') as HTMLInputElement;
+  const play = () => (page.tile("买单").querySelector(".lr-words-play") as HTMLButtonElement).click();
+  // Still loading when the tile goes: it never starts.
+  page.fake.hold();
+  play();
+  await flush();
+  change(search(), "no such word");
+  page.fake.release();
+  await flush();
+  assert.equal(page.fake.made.length, 0, "nothing plays from a tile that is gone");
+  change(search(), "");
+  play();
+  await flush();
+  const before = page.fake.pauses();
+  change(search(), "no such word");
+  assert.ok(page.fake.pauses() > before, "what plays stops");
+  change(search(), "");
+  play();
+  await flush();
+  const playing = page.fake.pauses();
+  page.failOverview();
+  page.deps.notify("changed");
+  await flush();
+  assert.ok(page.fake.pauses() > playing, "a failed reload removes the tiles and stops them");
+  assert.equal(page.container.querySelector(".lr-words-many"), null, "and offers nothing for words no longer shown");
 });
