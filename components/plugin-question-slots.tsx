@@ -93,10 +93,10 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 		<div ref={root} hidden={fallback} />
 		{fallback && (answer
 			? <>
-				{snapshot.protocolVersion === 3 && <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>}
+				{snapshot.protocolVersion === 3 && <ToolContentResponse decorationScope="teaching:settled">{snapshot.input.question}</ToolContentResponse>}
 				<div className="whitespace-pre-wrap text-sm">{typeof answer.answer === "string" ? answer.answer : JSON.stringify(answer.answer, null, 2)}</div>
 			</>
-			: <ToolContentResponse>{snapshot.input.question}</ToolContentResponse>)}
+			: <ToolContentResponse decorationScope="teaching:prompt">{snapshot.input.question}</ToolContentResponse>)}
 	</>;
 }
 
