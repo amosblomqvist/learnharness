@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, normalizeContext } from "@earendil-works/pi-ai";
 import { AUTH_PROVIDER_ENV_VARS } from "../src/core/auth-keys.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-manual-catalog-"));
@@ -289,4 +289,25 @@ test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and re
 		delete process.env.GEMINI_API_KEY;
 		delete process.env.MISTRAL_API_KEY;
 	}
+});
+
+test("a refreshed adaptive Claude model lists no minimal level, before and after a restart", async (t) => {
+	for (const envVar of AUTH_PROVIDER_ENV_VARS) delete process.env[envVar];
+	process.env.ANTHROPIC_API_KEY = "synthetic-anthropic-key";
+	try {
+		const claude = {
+			...row, id: "claude-refresh-test", provider: "anthropic", api: "anthropic-messages", baseUrl: "https://api.anthropic.com",
+			thinkingLevelMap: { xhigh: "xhigh", max: "max" }, compat: { forceAdaptiveThinking: true },
+		};
+		t.mock.method(globalThis, "fetch", async () => Response.json([claude]));
+		assert.equal(await refreshModelCatalog(), "updated");
+		const levels = ["off", "low", "medium", "high", "xhigh", "max"];
+		assert.deepEqual(modelCatalog().models.find((model) => model.id === claude.id)?.supportedLevels, levels);
+		assert.deepEqual(getSupportedThinkingLevels(piModels().getModel("anthropic", claude.id)!), levels);
+		// The saved catalog stays as pi.dev sent it.
+		const saved = JSON.parse(fs.readFileSync(snapshot, "utf-8")).providers.anthropic;
+		assert.deepEqual(saved.find((model: { id: string }) => model.id === claude.id).thinkingLevelMap, claude.thinkingLevelMap);
+		const [restored] = startupModels(scratch, [claude]);
+		assert.equal(restored.thinkingLevelMap.minimal, null);
+	} finally { delete process.env.ANTHROPIC_API_KEY; }
 });
