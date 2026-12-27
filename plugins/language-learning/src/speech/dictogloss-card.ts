@@ -119,6 +119,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   let draft = readDictoglossDraft(props.submission, { rebuild: "" });
   /** The listens spent, as the backend counts them; null until it answers. */
   let listens: number | null = null;
+  /** The backend said how many, so the passage may be prepared. */
+  let counted = false;
   /** The backend refused a listen: both were spent elsewhere. */
   let refused = false;
   /** The last press the backend did not answer, said in the status line until the next press. */
@@ -226,9 +228,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (media && typeof duration === "number" && Number.isFinite(duration) && duration > 0) setProgress((media.currentTime / duration) * 100);
   };
 
-  /** The listens being given back. The next one is asked for after they arrive, or a quick Retry is told both are used. */
-  let refunding: Promise<unknown> = Promise.resolve();
-
   const speech = createSpeechPlayer({
     load: options => {
       const ready = preload;
@@ -251,7 +250,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     permit: async () => {
       const refuse = () => { refused = true; listens = DICTOGLOSS_LISTENS; return false; };
       try {
-        await refunding;
+        // Asked any sooner, a quick Retry is told both listens are used.
+        await deps.store.givenBack(props.problemId);
         const read = (await deps.call("dictogloss-listen", { chatId: props.chatId, problemId: props.problemId }) ?? {}) as { listens?: unknown; refused?: unknown; shown?: unknown };
         if (read.shown === true) {
           // Shown since this card was mounted: it shows the passage here too.
@@ -271,7 +271,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     // A listen that never played, or broke off with an audio error, is given back.
     unheard: () => {
       listens = Math.max(0, (listens ?? 1) - 1);
-      refunding = Promise.all([refunding, deps.call("dictogloss-unlisten", { problemId: props.problemId }).catch(() => {})]);
+      deps.store.giveBack(props.problemId, deps.call("dictogloss-unlisten", { problemId: props.problemId }));
     },
     started: () => {
       setProgress(0);
@@ -360,8 +360,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   // The listens already spent on this passage, from the backend: a reload gives none extra. So is the press of
   // "Show text", which keeps the passage shown.
-  deps.call("dictogloss-listens", { problemId: props.problemId }).then(result => {
+  deps.store.givenBack(props.problemId).then(() => deps.call("dictogloss-listens", { problemId: props.problemId })).then(result => {
     const read = (result ?? {}) as { listens?: unknown; shown?: unknown };
+    counted = true;
     return { spent: typeof read.listens === "number" ? read.listens : 0, shown: read.shown === true };
   }, () => ({ spent: 0, shown: false })).then(({ spent, shown: wasShown }) => {
     if (disposed) return;
@@ -372,10 +373,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     publish();
   });
 
-  /** Load the audio now, while the card is open, a listen is left, the text is not shown and the audio is not given up.
+  /** Load the audio now, while the card is open, the backend said a listen is left, the text is not shown and the audio is not given up.
    * A card that is collapsed, or before its reveal, is not open: nothing is sent to Text-to-speech from there. */
   function prepare() {
-    if (!active || prepared.status !== "none" || state.phase !== "idle" || (listens ?? 0) >= DICTOGLOSS_LISTENS || refused || draft.textShown || record().audioUnavailable) return;
+    if (!active || !counted || prepared.status !== "none" || state.phase !== "idle" || (listens ?? 0) >= DICTOGLOSS_LISTENS || refused || draft.textShown || record().audioUnavailable) return;
     prepared = { status: "loading" };
     const loading = deps.load(passage.text, passage.language);
     preload = loading;
@@ -403,8 +404,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       if (disposed) return;
       active = next.active;
       draft = readDictoglossDraft(next.submission, draft);
-      // The count comes first, so a passage with no listen left is never asked for.
-      if (listens !== null) prepare();
+      prepare();
       apply();
     },
     focus() {

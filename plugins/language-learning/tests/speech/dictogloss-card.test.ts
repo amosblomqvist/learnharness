@@ -34,11 +34,11 @@ test("the host's saved value is adopted as the draft", () => {
 });
 
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
-function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void> } = {}) {
+function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; store?: DictoglossDeps["store"]; counter?: { used: number } } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
-  let used = options.used ?? 0;
+  const counter = options.counter ?? { used: options.used ?? 0 };
   let shown = options.shown ?? false;
   let plays = 0;
   const calls: { operation: string; input: unknown }[] = [];
@@ -46,19 +46,19 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   let media: PlayerMedia & { pauses: number } | undefined;
   const deps: DictoglossDeps = {
     ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never,
-    store: createPlaybackStore(),
+    store: options.store ?? createPlaybackStore(),
     load: async (...args) => { loads.push(args); return options.load ? options.load() : { blob: new Blob([new Uint8Array([1])], { type: "audio/mpeg" }) }; },
     call: async (operation, input) => {
       calls.push({ operation, input });
       if (operation === options.failing) throw new Error("Lost.");
-      if (operation === "dictogloss-unlisten") { await options.refunding; return { listens: --used }; }
-      if (operation === "dictogloss-listens") return { listens: used, ...(shown ? { shown: true } : {}) };
+      if (operation === "dictogloss-unlisten") { await options.refunding; return { listens: --counter.used }; }
+      if (operation === "dictogloss-listens") return { listens: counter.used, ...(shown ? { shown: true } : {}) };
       if (operation === "dictogloss-show") { shown = true; return { shown: true }; }
       if (operation === "dictogloss-listen") {
-        if (shown) return { listens: used, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
+        if (shown) return { listens: counter.used, shown: true, refused: "The text of this passage was shown, so it takes no rebuild." };
         if (options.refuse === "answer") return { listens: 2, refused: "Both listens are used." };
-        if (options.refuse || used >= 2) throw new Error("Both listens are used.");
-        used++; return { listens: used };
+        if (options.refuse || counter.used >= 2) throw new Error("Both listens are used.");
+        counter.used++; return { listens: counter.used };
       }
       throw new Error(`unexpected ${operation}`);
     },
@@ -75,7 +75,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   const end = () => media!.onended!.call(media as never, new Event("ended"));
   /** The text shown from another window, after this card was mounted. */
   const showElsewhere = () => { shown = true; };
-  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => used, text: () => container.textContent! };
+  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used, text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -286,6 +286,38 @@ test("Retry pressed before the given-back listen reaches the backend waits for i
   c.end();
   await flush();
   assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, false);
+  c.handle.dispose();
+});
+
+test("a card mounted again while a listen is being given back waits for it before it reads the count", async () => {
+  let arrive = () => {};
+  const store = createPlaybackStore(), counter = { used: 1 };
+  const first = card({ store, counter, refunding: new Promise<void>(resolve => { arrive = resolve; }) });
+  await flush();
+  first.button("Play again")!.click();
+  await flush();
+  first.media().onerror!.call(first.media() as never, new Event("error") as never);
+  await flush();
+  first.handle.dispose();
+  const again = card({ store, counter });
+  await flush();
+  arrive();
+  await flush();
+  assert.equal(again.button("Play again")!.disabled, false, "a listen is left");
+  assert.equal((again.$("textarea") as HTMLTextAreaElement).disabled, true, "and no rebuild yet");
+  again.handle.dispose();
+});
+
+test("when the listens spent can't be read, the passage is not sent to Text-to-speech until the learner presses Play", async () => {
+  const c = card({ failing: "dictogloss-listens" });
+  await flush();
+  c.handle.update({ active: true, submission: { status: "empty" } } as never);
+  await flush();
+  assert.equal(c.loads.length, 0);
+  c.button("Play")!.click();
+  await flush();
+  assert.equal(c.loads.length, 1);
+  assert.equal(c.plays(), 1);
   c.handle.dispose();
 });
 
