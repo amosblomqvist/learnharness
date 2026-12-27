@@ -77,7 +77,9 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
 const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
-const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
+// The 1px padding holds the font's overhang, which would otherwise make even
+// one line scroll; the negative margin keeps the row its siblings' height.
+const QC_OTHER_INPUT = "lh-input -my-px max-h-48 py-px w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
@@ -132,7 +134,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	}
 	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
-		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
+		const input = el("div", cn(pathInputClassName(false), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
 		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
@@ -821,7 +823,10 @@ function QuestionDockForm({
 			const root = rootRef.current;
 			const question = questionPartRef.current;
 			if (!root || !question) return null;
-			return { root, question, options: optionsRef.current, observe: [question, optionsRef.current] };
+			// The Other row grows with its draft, so it is not observed: a height
+			// change there is typing, not late content.
+			const rows = root.querySelectorAll<HTMLElement>('[data-kbdrow]:not([data-testid="other-option"])');
+			return { root, question, options: optionsRef.current, observe: [question, ...rows] };
 		},
 		parts: (live) => ({ root: live.root, question: live.question, options: live.options, confidence: confidenceRef.current }),
 		onLayout,
@@ -962,7 +967,6 @@ function QuestionDockForm({
 						<QuestionOptionMark multiple={qd.mode === "multi-select"} selected={sel.otherSelected} />
 						<PathInput
 							ref={otherInputRef}
-							singleLine
 							value={other}
 							onValueChange={(value) => {
 								setOther(value);
@@ -985,17 +989,13 @@ function QuestionDockForm({
 									e.currentTarget.blur();
 									setKbdIdx(optionCount);
 								}
-									// Enter submits directly (owner, keyboard round 2026-10-06):
-									// the custom answer is a single-line input — no newline
-									// to protect, and typing has already selected the row, so
-									// the payload is ready. Every Enter (shift or not — nothing
-									// else could ever happen in a one-line field) rides the
-									// same submit seam as the button, dictation finish-first
-									// included.
-									if (e.key === "Enter") {
-										e.preventDefault();
-										submit();
-									}
+								// The standard chord, as in "Your thinking" below: Enter
+								// submits, Shift+Enter is a newline, ⌘/Ctrl+Enter works too.
+								// Typing has already selected the row, so the answer is ready.
+								if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+									e.preventDefault();
+									submit();
+								}
 							}}
 							placeholder={OTHER_PLACEHOLDER}
 							className={QC_OTHER_INPUT}
