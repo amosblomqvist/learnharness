@@ -214,7 +214,7 @@ Sessions older than the repository, such as those made with a development build,
 Reading a session and judging levels call models too, at the providers you set for them, like any other model call:
 
 - the **extractor** gets the part of the chat being read (your text, thinking and side questions, the tutor's text, the questions and your answers to them, and the results), some earlier lines as context, and saved words with their meanings: those found there, and in practice those handed out to practise, even when that part doesn't mention them;
-- the **resolver** gets each new word that may be a saved one, with the quote the extractor took it from, the saved words it is compared with, and the other saved words the extractor got, all with their meanings and any fetched pronunciations;
+- the **resolver** gets each new word that may be a saved one, with the quote the extractor took it from, the saved words it is compared with, and a selection of the other saved words the extractor got, all with their meanings and any fetched pronunciations;
 - the **auditor** gets a word, its meaning, its current level and the reason for it, and what you showed about it, with your quoted answers and their fixes.
 
 In a session, the agent's tools also give saved words, and what you showed about them, to that session's model.
