@@ -5,8 +5,6 @@
  * order and their punctuation on the correct side.
  */
 
-import { createElement, Fragment, type ReactNode } from "react";
-
 const RTL_RANGES ="\\u0590-\\u08FF\\uFB1D-\\uFDFF\\uFE70-\\uFEFC";
 /** Letter runs (≈ words) in right-to-left scripts. Digits and punctuation in
  *  those Unicode blocks do not vote. */
@@ -37,14 +35,6 @@ export function rtlDir(text: unknown): "rtl" | undefined {
 	return typeof text === "string" && textDirection(text) === "rtl" ? "rtl" : undefined;
 }
 
-/** Names joined by ", " in left-to-right UI copy, each Persian one isolated
- *  in its own span: otherwise the commas and the neighbouring names pull
- *  its words apart. English names stay plain text. */
-export function bidiJoin(names: readonly string[]): ReactNode[] {
-	return names.map((name, i) =>
-		createElement(Fragment, { key: i }, i > 0 ? ", " : null, rtlDir(name) ? createElement("span", { dir: "rtl" }, name) : name));
-}
-
 type HastNode = {
 	type: string;
 	value?: string;
@@ -63,7 +53,7 @@ function proseText(node: HastNode): string {
 	return node.children?.map(proseText).join("") ?? "";
 }
 
-function mark(node: HastNode, inherited: TextDirection): void {
+function mark(node: HastNode, inherited: TextDirection | undefined): void {
 	for (const child of node.children ?? []) {
 		if (child.type !== "element" || isCode(child)) continue;
 		let dir = inherited;
@@ -72,7 +62,9 @@ function mark(node: HastNode, inherited: TextDirection): void {
 			// Only where it changes: English-only markdown renders unchanged.
 			if (dir !== inherited) child.properties = { ...child.properties, dir };
 		}
-		mark(child, dir);
+		// A callout replaces its blockquote and drops the attribute, so the
+		// blocks inside a right-to-left quote carry their own.
+		mark(child, child.tagName === "blockquote" && dir === "rtl" ? undefined : dir);
 	}
 }
 

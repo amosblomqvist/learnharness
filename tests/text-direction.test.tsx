@@ -1,8 +1,9 @@
 /**
- * Bidirectional text (components/text-direction.ts): Persian/Arabic blocks
- * get dir="rtl" by word vote, code and math stay left-to-right islands, and
- * English-only markdown renders exactly as before. Static HTML via
- * react-dom/server, the render-markdown idiom (classic-JSX React shim).
+ * Bidirectional text: Persian/Arabic blocks get dir="rtl" by word vote, code
+ * and math stay left-to-right islands, and English-only text renders exactly
+ * as before. Markdown is marked while rendering (text-direction.ts); every
+ * other surface by text-direction-observer.tsx, checked here on the real
+ * components' markup, so a renamed hook fails a test.
  */
 
 import React from "react";
@@ -10,13 +11,17 @@ import React from "react";
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { MessageResponse } from "../components/ai-elements/message.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
 import { QuestionDock } from "../components/question-dock.tsx";
 import { parseHTML } from "linkedom";
 import { PlanBlock } from "../components/plan-block.tsx";
+import { PathText } from "../components/file-path-chip.tsx";
+import { QuestionPreview } from "../components/question-preview.tsx";
 import { rtlDir, textDirection } from "../components/text-direction.ts";
+import { markTextDirection } from "../components/text-direction-observer.tsx";
 import type { PlanBlockData } from "../src/core/contracts.ts";
 import type { QuestionAnswerData } from "../src/core/question-core.ts";
 
@@ -27,6 +32,13 @@ function openTag(html: string, tag: string, text: string): string {
 	assert.ok(at >= 0, `missing ${text}`);
 	const start = html.lastIndexOf(`<${tag}`, at);
 	return html.slice(start, html.indexOf(">", start) + 1);
+}
+
+/** A page body holding `html`, marked the way the running app marks it. */
+function page(html: string) {
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	markTextDirection([], [document.body]);
+	return document;
 }
 
 describe("textDirection (word vote)", () => {
@@ -92,9 +104,51 @@ describe("markdown blocks", () => {
 		assert.equal(cell?.getAttribute("dir"), "ltr");
 	});
 
-	it("keeps the direction on key-idea callouts", () => {
-		const html = render("> [!IMPORTANT]\n> این نکته مهم است و باید یادت بماند");
-		assert.match(openTag(html, "div", "این نکته"), /dir="rtl"/);
+	it("marks the text inside a key-idea callout, which drops its blockquote", () => {
+		const { document } = parseHTML(render("> [!IMPORTANT]\n> این نکته مهم است و باید یادت بماند"));
+		assert.ok(document.querySelector('[data-testid="md-callout"] > [dir="rtl"]'));
+	});
+
+	it("never marks code blocks", () => {
+		const html = render("متن فارسی قبل از کد\n\n```js\nconst پیام = \"سلام دنیا\";\n```");
+		assert.doesNotMatch(openTag(html, "pre", "const"), /\sdir=/);
+	});
+});
+
+describe("text outside markdown", () => {
+	it("marks one-string labels, not interface copy with a name in it", () => {
+		// renderToString keeps React's text-node boundaries, as in the live page.
+		const document = page(renderToString(<>
+			<span id="title">آموزش React</span>
+			<span id="english">Learning React</span>
+			<p id="copy">Delete {"سلام دنیا"}?</p>
+			<pre id="code">سلام دنیا</pre>
+		</>));
+		const dir = (id: string) => document.getElementById(id)!.getAttribute("dir");
+		assert.deepEqual(["title", "english", "copy", "code"].map(dir), ["rtl", null, null, null]);
+	});
+
+	it("follows a changed text or input, and leaves a component's own dir alone", () => {
+		const document = page('<span id="a">سلام</span><span id="b" dir="ltr">سلام دنیا</span><input id="c" value="درس اول">');
+		const [a, b, c] = ["a", "b", "c"].map((id) => document.getElementById(id)!);
+		assert.deepEqual([a, b, c].map((el) => el!.getAttribute("dir")), ["rtl", "ltr", "rtl"]);
+		a!.textContent = "Hello";
+		c!.setAttribute("value", "First lesson");
+		markTextDirection([a!, c!]);
+		assert.deepEqual([a, c].map((el) => el!.getAttribute("dir")), [null, null]);
+	});
+
+	it("gives a learner's message with a file chip one direction", () => {
+		const document = page(renderToStaticMarkup(<div className="lh-prose whitespace-pre-wrap"><PathText text="این فایل را ببین `/notes.pdf` لطفا" /></div>));
+		assert.equal(document.querySelector(".lh-prose")!.getAttribute("dir"), "rtl");
+		assert.equal(document.querySelectorAll("[dir]").length, 1);
+	});
+
+	it("sets the draft's direction explicitly either way, and none while empty", () => {
+		const draft = (text: string) => page(`<div contenteditable="true" data-empty="false">${text}</div>`).querySelector("[data-empty]")!.getAttribute("dir");
+		assert.equal(draft("React یک کتابخانه است"), "rtl");
+		assert.equal(draft("Hello world"), "ltr");
+		assert.equal(draft(""), null);
 	});
 
 	it("marks right-to-left plan node labels in the SVG, and only those", () => {
@@ -108,35 +162,33 @@ describe("markdown blocks", () => {
 			],
 			edges: [{ from: "a", to: "b" }],
 		};
-		const html = renderToStaticMarkup(<PlanBlock data={data} onOpen={() => {}} />);
-		assert.match(openTag(html, "text", "قانون"), /direction="rtl"/);
-		assert.doesNotMatch(openTag(html, "text", "Momentum"), /direction=/);
+		const labels = [...page(renderToStaticMarkup(<PlanBlock data={data} onOpen={() => {}} />)).querySelectorAll("svg text")];
+		assert.equal(labels.find((el) => el.textContent!.includes("قانون"))?.getAttribute("direction"), "rtl");
+		assert.equal(labels.find((el) => el.textContent === "Momentum")?.getAttribute("direction"), null);
 	});
 
-	it("aligns pending choices to the start of the question's reading direction", () => {
-		const options = [{ label: "p = mv" }, { label: "F = ma" }];
+	it("turns a pending Persian question's whole option list right-to-left, formulas included", () => {
+		const options = [{ label: "$p = mv$" }, { label: "$F = ma$" }];
 		for (const [question, dir] of [["کدام فرمول درست است؟", "rtl"], ["Which formula is correct?", null]] as const) {
-			const html = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="directions"
-				input={{ question, options }} expanded onExpand={() => {}} onSubmit={() => {}} />);
-			const list = parseHTML(html).document.querySelector('[role="radiogroup"]');
-			assert.equal(list?.getAttribute("dir"), dir);
-			assert.ok(list?.querySelector('button[role="radio"]')?.classList.contains("text-start"));
+			const document = page(renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="directions"
+				input={{ question, options }} expanded onExpand={() => {}} onSubmit={() => {}} />));
+			assert.equal(document.querySelector('[role="radiogroup"]')!.getAttribute("dir"), dir);
 		}
 	});
 
-	it("turns a Persian question's whole option list right-to-left, and leaves an English one alone", () => {
+	it("does the same for answered and dismissed questions, and leaves English ones alone", () => {
 		const answer = (questionText: string, labels: string[]): QuestionAnswerData => ({
-			kind: "ask", questionText, options: labels.map((label, i) => ({ index: i + 1, label })),
+			kind: "ask", questionText, options: labels.map((label, i) => ({ index: i + 1, label })), other: "نظر خودم",
 			answers: [{ index: 1, label: labels[0]!, value: "a" }], dontKnow: false, answeredAt: "synthetic",
 		});
-		const fa = answer("کدام موضوع را می‌خواهی؟", ["چرا آسمان آبی است", "p = mv"]);
+		const list = (document: Document) => document.querySelector("[data-answered-option-label]")!.parentElement!.parentElement!;
 		for (const dismissed of [false, true]) {
-			const html = renderToStaticMarkup(<AnsweredCard answer={{ ...fa, dismissed }} />);
-			// The list container itself, so formula-only rows sit right as well.
-			assert.match(html, /<div dir="rtl" class="flex flex-col gap-1\.5/);
+			const document = page(renderToStaticMarkup(<AnsweredCard answer={{ ...answer("کدام موضوع را می‌خواهی؟", ["چرا آسمان آبی است", "p = mv"]), dismissed }} />));
+			assert.equal(list(document).getAttribute("dir"), "rtl");
 		}
-		const en = renderToStaticMarkup(<AnsweredCard answer={answer("Which topic?", ["Why the sky is blue", "Inflation"])} />);
-		assert.doesNotMatch(en, /\sdir=/);
+		const english = page(renderToStaticMarkup(<AnsweredCard answer={answer("Which topic?", ["Why the sky is blue", "Inflation"])} />));
+		assert.equal(list(english).getAttribute("dir"), null);
+		assert.equal(english.querySelector('[data-testid="answered-other"] > span')!.getAttribute("dir"), "rtl", "a Persian answer keeps its quotes");
 	});
 
 	it("keeps free-form answers and thinking RTL without reversing the English labels", () => {
@@ -144,7 +196,7 @@ describe("markdown blocks", () => {
 			kind: "ask", questionText: "Why?", text: "React یک کتابخانه است.", thinking: "دلیل من این است.",
 			answers: [], dontKnow: false, answeredAt: "synthetic",
 		};
-		const { document } = parseHTML(renderToStaticMarkup(<AnsweredCard answer={answer} />));
+		const document = page(renderToStaticMarkup(<AnsweredCard answer={answer} />));
 		for (const id of ["your-answer", "your-thinking"]) {
 			const row = document.querySelector(`[data-testid="${id}"]`);
 			assert.equal(row?.getAttribute("dir"), null);
@@ -152,8 +204,13 @@ describe("markdown blocks", () => {
 		}
 	});
 
-	it("never marks code blocks", () => {
-		const html = render("متن فارسی قبل از کد\n\n```js\nconst پیام = \"سلام دنیا\";\n```");
-		assert.doesNotMatch(openTag(html, "pre", "const"), /\sdir=/);
+	it("marks a question teaser and a graph-context line as a whole", () => {
+		const teaser = page(renderToStaticMarkup(<QuestionPreview>{"چرا **React** سریع است؟"}</QuestionPreview>));
+		assert.equal(teaser.querySelector("[data-preview-line]")!.getAttribute("dir"), "rtl");
+		// The card renders its lines only once opened, so its hook is checked in the source.
+		assert.ok(readFileSync("components/graph-context-card.tsx", "utf8").includes("data-testid={`graph-context-prop-${p.id}`}"));
+		const line = page('<div data-testid="graph-context-prop-p"><span>نیرو</span><span> — <!-- -->F برابر جرم در شتاب است</span></div>');
+		assert.equal(line.querySelector("div")!.getAttribute("dir"), "rtl");
+		assert.equal(line.querySelectorAll("[dir]").length, 1);
 	});
 });

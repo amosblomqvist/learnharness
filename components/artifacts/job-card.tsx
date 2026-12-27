@@ -3,7 +3,6 @@
 import { DispatchCard, showsToolDispatch } from "@/components/artifacts/dispatch-card";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { isWebSourceUrl, type ArtifactPartProps, type PdfResult, type ResearchResult } from "@/src/core";
-import { rtlDir } from "@/components/text-direction";
 
 /**
  * The research tool-call box (contracts.ts "THE ASYNC PROTOCOL" §4).
@@ -109,11 +108,11 @@ export function ResearchBriefCard({ output }: { output: unknown }) {
 										rel="noopener noreferrer"
 										className="text-primary underline-offset-2 hover:underline"
 									>
-										<span dir={rtlDir(s.title)}>{s.title}</span>
+										{s.title}
 									</a>
 								) : (
 									// Saved before sources were limited to http(s): never a link.
-									<span dir={rtlDir(s.title)} className="text-muted-foreground">{s.title}</span>
+									<span className="text-muted-foreground">{s.title}</span>
 								)}
 							</li>
 						))}

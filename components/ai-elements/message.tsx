@@ -387,10 +387,7 @@ export const streamdownRemend = {
 //
 // Punctuation glue (components/md-nobreak.ts) runs last in this list:
 // after sanitize/harden (its class survives) and before rehype-katex, which
-// Streamdown appends after the list. Per-block text direction
-// (components/text-direction.ts) goes after it: Streamdown's own dir="auto"
-// follows the first strong character, which turns Persian sentences that
-// open with an English term left-to-right.
+// Streamdown appends after the list.
 const [hardenPlugin, hardenOptions] = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
 export const streamdownRehypePlugins = [
   ...Object.values({
