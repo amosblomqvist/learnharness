@@ -20,7 +20,10 @@
  *     saving dispatches the "keys" signal, the fetch effect re-runs on
  *     it, and the stage flips to the pickers on its own. No Settings
  *     round-trip anymore; the draft lives in the caller's state,
- *     untouched throughout.
+ *     untouched throughout. Claude Code has its own External CLI group
+ *     here. The catalog counts any installed `claude` as connected, so
+ *     when it is the only provider this stage holds until its version
+ *     check passes.
  *   Stage 2 — Strong → Cheap → Vision pickers over the FEDERATED catalog
  *     (keyed providers only), the vision slot filtered to image-capable
  *     models, in the app's shared dropdown language (ModelMenuList).
@@ -40,7 +43,7 @@ import { useEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CLAUDE_CODE_PROVIDER, CUSTOM_PROVIDER } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -52,6 +55,7 @@ import { type ProviderKeyInfo, CUSTOM_PROVIDER_INFO, CustomEndpointSetup } from 
 import { ProviderMenuList } from "@/components/settings/model-menu";
 import { ChatGPTBackgroundAccess } from "@/components/settings/chatgpt-connection";
 import { NativeSubscriptionBackgroundAccess, SubscriptionConnections } from "@/components/settings/subscription-connections";
+import { type ClaudeCodeInstallation, ClaudeCodeSetup, useClaudeCodeInstallation } from "@/components/settings/claude-code-status";
 import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
 import { ThinkingMenuList } from "@/components/settings/model-menu";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -137,6 +141,7 @@ export function SetupKeysBody({
 	menuAnchor,
 	isCustom,
 	onCustomSaved,
+	claudeCode,
 }: {
 	/** The full provider roster (GET /api/keys providers) — undefined
 	 *  while it loads; the picker renders an honest empty state then. */
@@ -159,11 +164,12 @@ export function SetupKeysBody({
 	 *  field. All three optional so plain-key callers (and tests) stay unchanged. */
 	isCustom?: boolean;
 	onCustomSaved?: () => void;
+	claudeCode: ClaudeCodeInstallation;
 }) {
 	return (
 		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
 			<p className="text-xs text-muted-foreground">
-				Choose your AI provider and paste its API key. You’ll pick your models next.
+				Paste an API key, or connect a subscription or CLI below. You’ll pick your models next.
 			</p>
 			<div className="flex flex-col gap-2">
 				<div ref={menuAnchor} className="relative max-w-96">
@@ -229,6 +235,7 @@ export function SetupKeysBody({
 				)}
 			</div>
 			<div className="mt-2 border-t border-border/60 pt-4"><h3 className="mb-3 font-ui text-xs text-muted-foreground">Subscriptions</h3><SubscriptionConnections setup /></div>
+			<div className="mt-2 border-t border-border/60 pt-4" data-testid="setup-external-cli"><h3 className="mb-3 font-ui text-xs text-muted-foreground">External CLI</h3><ClaudeCodeSetup claude={claudeCode} /></div>
 		</div>
 	);
 }
@@ -263,6 +270,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	const catalogFailure = failed
 		? MODEL_CATALOG_LOAD_ERROR
 		: catalog?.providers.find((provider) => provider.catalogError)?.catalogError;
+	const claudeCode = useClaudeCodeInstallation();
 	const providerStageSeen = useRef(false);
 	const connectionCloseRequested = useRef(false);
 	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
@@ -326,7 +334,19 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		});
 	}, [catalog]);
 
-	const stage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
+	const connected = catalog?.providers.filter((provider) => provider.keyPresent) ?? [];
+	const claudeConnected = connected.some((provider) => provider.id === CLAUDE_CODE_PROVIDER);
+	const claudePassed = claudeCode.status?.state === "meets-minimum";
+	const claudeUnproven = claudeConnected && connected.length === 1 && !claudePassed;
+	const catalogStage = setupStage(catalog?.antigravityDiscoveryNeeded && !catalog.providers.some((provider) => provider.keyPresent) ? null : catalog?.providers ?? null);
+	// Wait for the first verdict on neutral loading, so a good install never
+	// flashes the provider screen. A settings error means none is coming.
+	const stage = !claudeUnproven ? catalogStage : claudeCode.checked || claudeCode.error ? "keys" : "loading";
+	// A CLI installed while setup is open passes the check before the catalog
+	// lists it. Runs once per verdict, so a stale catalog cannot loop.
+	useEffect(() => {
+		if (claudePassed && catalog && !claudeConnected) refresh();
+	}, [claudeCode.status]);
 	const closeAfterConnection = stage === "pickers" && providerStageSeen.current && savedSlotsConfigured(catalog?.slots);
 	useEffect(() => {
 		if (stage === "keys") providerStageSeen.current = true;
@@ -432,6 +452,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		onPick={(p) => { setKeyProvider(p); setKeyMenuOpen(false); setKeyError(null); }}
 		onValue={setKeyValue}
 		onSave={() => void saveKey()}
+		claudeCode={claudeCode}
 	/>;
 
 	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label="Set up your models"
@@ -462,12 +483,17 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 				{stage === "loading" ? (
 					!failed && <p data-testid="setup-stage-loading" role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading models…</p>
 				) : stage === "keys" ? (
-					<div className="flex flex-col px-6 py-5">{keysBody}</div>
+					<div className="flex flex-col overflow-y-auto px-6 py-5">{keysBody}</div>
 				) : (
 					<div className="flex flex-col gap-4 overflow-y-auto px-6 py-5" data-testid="setup-stage-pickers">
 						<p className="text-xs text-muted-foreground">
 							Pick the model for each tier. All three are required before chats can start.
 						</p>
+						{claudeConnected && (
+							<p data-testid="setup-claude-code-sign-in" className="text-xs text-muted-foreground">
+								LearnHarness can't check whether Claude Code is signed in. If a chat fails, run `claude` in your terminal and sign in.
+							</p>
+						)}
 						{SLOT_ORDER.map((slot) => {
 							const entry = picked[slot];
 							const level = levels[slot];
