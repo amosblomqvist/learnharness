@@ -3,10 +3,15 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Shimmer } from "./ai-elements/shimmer";
+import { BrailleSpinner } from "./braille-spinner";
 import { blurAfterPointerClick } from "./focus-hygiene";
 import { Separator } from "./ui/separator";
 
 const lineClass = "flex w-full items-center gap-2 font-ui text-xs";
+
+/** The learner's quote rail and surface color in both transcript and outline. */
+export const transcriptLearnerSurfaceClass = "border-l-[calc(3ch-14px)] border-muted-foreground/30 bg-card";
 
 /** Buttons and native summaries share the look, not each other's behavior. */
 export const transcriptDisclosureTriggerClass = `${lineClass} cursor-pointer text-left text-(--lh-transcript-heading) transition-colors hover:text-foreground focus-visible:text-foreground`;
@@ -35,6 +40,18 @@ export function TranscriptNote({ align = "left", children, className, testId }: 
 	testId?: string;
 }) {
 	return <div data-testid={testId} className={cn(lineClass, align === "center" ? "justify-center py-1 text-(--lh-transcript-quiet)" : "text-muted-foreground", className)}>{children}</div>;
+}
+
+/** The same animated label fits a transcript notice or a thinking disclosure. */
+export function TranscriptWorkingLabel({ label, text = `${label.toUpperCase()}…` }: { label: string; text?: string }) {
+	return <>
+		<BrailleSpinner label={label} />
+		<Shimmer as="span" duration={1}>{text}</Shimmer>
+	</>;
+}
+
+export function TranscriptWorkingNote({ label }: { label: string }) {
+	return <TranscriptNote className="font-medium tracking-wide"><TranscriptWorkingLabel label={label} /></TranscriptNote>;
 }
 
 /** Plain and named rules consume the same entire seam, including whitespace. */

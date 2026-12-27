@@ -68,6 +68,11 @@ for (const surface of ["Home", "New teaching", "New practice"] as const) test(`$
 				return new Response(null, { status: 404 });
 			},
 		});
+		const sourceDraftKey = "lh:draft:" + (home ? "home:composer" : "new:composer");
+		const storedSourceDraft = () => {
+			window.dispatchEvent(new window.Event("pagehide"));
+			return local.get(sourceDraftKey);
+		};
 		const field = () => fixture!.document.querySelector('[data-attachment-composer] [data-file-path-input]')!;
 		const names = () => Array.from(fixture!.document.querySelectorAll('[data-testid="pending-images"] img')).map(img => img.getAttribute("alt"));
 		const paste = async (name: string, mixedText = "") => {
@@ -80,15 +85,18 @@ for (const surface of ["Home", "New teaching", "New practice"] as const) test(`$
 		await paste("opening.gif", text);
 		assert.deepEqual(names(), ["opening.gif"]);
 		assert.equal(field().textContent, text);
+		assert.equal(storedSourceDraft(), text || undefined);
 		assert.equal(field().closest("form")!.querySelector("button[type=submit]")!.hasAttribute("disabled"), false);
 		await submit();
 		if (home) {
 			assert.match(fixture.document.querySelector('[role="alert"]')?.textContent ?? "", /message is still here/);
 			assert.deepEqual(names(), ["opening.gif"]);
 			assert.equal(field().textContent, text);
+			assert.equal(storedSourceDraft(), text, "failed opening handoff keeps the source draft");
 			refuseStorage = false;
 			await submit();
 		}
+		assert.equal(storedSourceDraft(), undefined, "successful opening handoff clears the source draft");
 		assert.deepEqual(writes, [{ title: text, ...(kind ? { kind } : {}) }], "retry uses the existing creation; bytes do not enter /api/chats");
 		assert.deepEqual([...session.values()].map(entry => JSON.parse(entry)), [{ text, attempted: true, imageCount: 1 }], "storage records the missing-image warning even for an image-only draft, never the bytes");
 		const destination = <PathnameContext.Provider value={target}><Chat chatId={chatId} title="Fixture" kind={kind} initialConfigured initialMessages={[]} /></PathnameContext.Provider>;
@@ -122,6 +130,7 @@ for (const surface of ["Home", "New teaching", "New practice"] as const) test(`$
 		await act(async () => reply(Response.json({ ok: true })));
 		assert.deepEqual(names(), []);
 	} finally {
+		if (fixture) window.dispatchEvent(new window.Event("pagehide"));
 		await fixture?.close();
 		clearOpeningPrompt(chatId);
 		for (const [key, descriptor] of saved) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); }

@@ -1,9 +1,9 @@
 import type { PluginButtonProps, PluginFrontendContext, PluginSessionViewInput, PluginWidgetHandle } from "learnharness-plugin-api";
 import { captureBackground } from "./capture.ts";
 import { frame } from "./abort.ts";
-import { PEN, ERASER, HAND, UNDO } from "./icons.ts";
-import { referenceFor, mountReference } from "./reference.ts";
-import { referenceBounds, viewOrigin } from "./geometry.ts";
+import { PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
+import { referenceFor, mountReference, questionOccurrence } from "./reference.ts";
+import { catchZoom, questionWrap, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
 import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
 import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
@@ -16,6 +16,9 @@ export interface MountedSheet {
   undo(): void;
   togglePenEraser(): void;
   selectHand(): void;
+  zoomOut(): void;
+  zoomIn(): void;
+  resetZoom(): void;
 }
 export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, sheets: Sheets, state: SessionSheet,
   input: PluginSessionViewInput, signal: AbortSignal): MountedSheet {
@@ -31,14 +34,28 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const canvas = document.createElement("canvas"); canvas.className = "drawing-pad-ink";
   canvas.setAttribute("aria-label", "Draw with a mouse or pen; pan with Hand or a right mouse drag");
   const status = document.createElement("div"); status.className = "drawing-pad-status"; status.setAttribute("role", "status");
-  paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport); container.append(root);
+  const zoomControls = document.createElement("div"); zoomControls.className = "drawing-pad-zoom";
+  zoomControls.setAttribute("role", "group"); zoomControls.setAttribute("aria-label", "Zoom");
+  paper.append(background, canvas); viewport.append(paper, status); root.append(toolbar, viewport, zoomControls); container.append(root);
   const buttons: PluginWidgetHandle<PluginButtonProps>[] = [];
-  let disposed = false, preparing = !state.draft, active: Stroke | undefined, activeDraftId: number | undefined;
+  let disposed = false, active: Stroke | undefined, activeDraftId: number | undefined;
   let pointerId: number | undefined;
   let panDrag: { x: number; y: number; pan: SessionSheet["pan"]; rightButton: boolean } | undefined;
-  let reference: HTMLElement | undefined;
-  let referenceMount: ReturnType<typeof mountReference> | undefined;
-  let failure: string | undefined;
+  /** Input still to use up before a zoom caught at 100% moves again. */
+  let held = 0;
+  let preparation: AbortController | undefined;
+  /** Only a mount that found no sheet makes one, from the input it was opened with. */
+  let opening = !state.draft;
+  /** The sheet and palette whose question could not be rendered, so it is not retried in a loop. */
+  let failed: { key: string; message: string } | undefined;
+  /** Ink keeps its place on the question, so a question with ink keeps its width. */
+  const wrapWidth = () => state.draft?.strokes.length && state.draft.wrap ||
+    questionWrap(viewport.clientWidth, parseFloat(getComputedStyle(document.documentElement).fontSize));
+  const renderKey = () => `${state.draft?.id}:${state.draft?.palette}:${wrapWidth()}`;
+  /** The question is wanted on screen and has no picture yet. It never blocks drawing. */
+  const questionMissing = () => sheets.showQuestion && !!state.draft?.reference && !state.draft.background;
+  /** A question shown for another pad width, with no ink on it yet, is wrapped again. */
+  const questionMisfit = () => sheets.showQuestion && !!state.draft?.background && !active && state.draft.wrap !== wrapWidth();
   // The first call fixes the context attributes. Keep this canvas CPU-backed:
   // an accelerated canvas made pan and erase frame times worse in device tests.
   let ink: CanvasRenderingContext2D | undefined;
@@ -47,26 +64,27 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     if (!ink) throw new Error("Could not create the drawing canvas.");
     return ink;
   };
-  let view: { width: number; height: number; pixelRatio: number; origin: { x: number; y: number } } | undefined;
-  let geometry: { left: number; top: number; originX: number; originY: number } | undefined;
+  let view: { width: number; height: number; pixelRatio: number; origin: { x: number; y: number }; zoom: number } | undefined;
+  let geometry: { left: number; top: number; originX: number; originY: number; zoom: number } | undefined;
   // What the canvas shows: `visible` (committed strokes, minus any under a live
-  // eraser) painted for this draft, color, origin and bitmap size, plus the
+  // eraser) painted for this draft, color, origin, zoom and bitmap size, plus the
   // live pen stroke `livePainted`, whose segments are drawn as they arrive.
-  let painted: { draftId: number; color: string; originX: number; originY: number;
+  let painted: { draftId: number; color: string; originX: number; originY: number; zoom: number;
     pixelsWide: number; pixelsHigh: number; visible: readonly Stroke[] } | undefined;
   let livePainted: Stroke | undefined;
   let inkFrame: number | undefined;
-  const toolButton = (label: string, onClick: () => void, icon?: string) => {
-    const target = document.createElement("span"); target.dataset.tool = label; toolbar.append(target);
-    const handle = ctx.ui.mountButton(target, { label, title: label, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
+  const targets = new Map<PluginWidgetHandle<PluginButtonProps>, HTMLElement>();
+  const toolButton = (label: string, onClick: () => void, icon?: string, parent: HTMLElement = toolbar, title = label) => {
+    const target = document.createElement("span"); target.dataset.tool = label; parent.append(target);
+    const handle = ctx.ui.mountButton(target, { label, title, onClick, variant: "outline", size: icon ? "icon-sm" : "sm",
       ...(icon ? { icon, iconOnly: true } : {}) }, { signal });
-    buttons.push(handle); return handle;
+    targets.set(handle, target); buttons.push(handle); return handle;
   };
   const pen = toolButton("Pen", () => sheets.setTool(state, "pen"), PEN);
   const eraser = toolButton("Eraser", () => sheets.setTool(state, "eraser"), ERASER);
   const hand = toolButton("Hand", () => sheets.setTool(state, "hand"), HAND);
   const commitHistory = (strokes: Stroke[]) => sheets.update(state, strokes);
-  const editable = () => !disposed && !signal.aborted && !preparing && !failure && !!state.draft && pointerId === undefined;
+  const editable = () => !disposed && !signal.aborted && !!state.draft && pointerId === undefined;
   const canUseEditingShortcuts = () => {
     if (!editable()) return false;
     const focused = document.activeElement;
@@ -78,31 +96,63 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
   const togglePenEraser = () => { if (editable()) sheets.setTool(state, state.tool === "pen" ? "eraser" : "pen"); };
   const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
-  // Undo disables itself once the history is empty and Clear right after a
-  // Clear, which drops their focus; move it to the sheet then so its shortcuts still work.
-  const refocus = (action: () => void, disabled: () => boolean) => () => { action(); if (disabled()) viewport.focus({ preventScroll: true }); };
-  const undo = toolButton("Undo", refocus(undoHistory, () => !canUndo()), UNDO);
-  const clear = toolButton("Clear", refocus(() => { if (canClear()) sheets.clear(state); }, () => !canClear()));
+  /** A client position relative to the unpanned origin, which zoomAt works in. */
+  const fromOrigin = (clientX: number, clientY: number): Offset => {
+    const rect = canvas.getBoundingClientRect(), base = viewOrigin(rect.width, rect.height, { x: 0, y: 0 }, state.draft!.anchored);
+    return { x: clientX - rect.left - base.x, y: clientY - rect.top - base.y };
+  };
+  const zoomTo = (target: number, cursor: Offset) => {
+    const next = zoomAt(state.pan, state.zoom, target, cursor);
+    if (next.zoom !== state.zoom) sheets.setCamera(state, next.pan, next.zoom);
+  };
+  /** The buttons zoom around the middle of the view. */
+  const zoomFromMiddle = (target: () => number) => () => {
+    if (!editable()) return;
+    const rect = canvas.getBoundingClientRect();
+    held = 0; zoomTo(target(), fromOrigin(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  };
+  const undo = toolButton("Undo", undoHistory, UNDO);
+  const clear = toolButton("Clear", () => { if (canClear()) sheets.clear(state); });
+  const zoomLimit = (step: number) => !state.draft || (step < 0 ? state.zoom >= ZOOM_STEPS.at(-1)! : state.zoom <= ZOOM_STEPS[0]);
+  const zoomOut = zoomFromMiddle(() => zoomStep(state.zoom, 1)), zoomIn = zoomFromMiddle(() => zoomStep(state.zoom, -1));
+  const resetZoom = zoomFromMiddle(() => 1);
+  const outButton = toolButton("Zoom out", zoomOut, MINUS, zoomControls);
+  const levelButton = toolButton("100%", resetZoom, undefined, zoomControls, "Reset zoom to 100%");
+  const inButton = toolButton("Zoom in", zoomIn, PLUS, zoomControls);
   const sent = new Map<PluginWidgetHandle<PluginButtonProps>, Partial<PluginButtonProps>>();
-  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>, props: Pick<PluginButtonProps, "variant" | "disabled">) => {
+  const setButton = (handle: PluginWidgetHandle<PluginButtonProps>,
+    props: Partial<Pick<PluginButtonProps, "variant" | "disabled" | "label" | "title">>) => {
     const last = sent.get(handle);
-    if (last && last.variant === props.variant && last.disabled === props.disabled) return;
-    sent.set(handle, { ...last, ...props }); handle.update(props);
+    if (last && last.variant === props.variant && last.disabled === props.disabled && last.label === props.label) return;
+    sent.set(handle, { ...last, ...props });
+    // A button that disables itself while focused, by a click or because a key or
+    // the wheel got there, drops focus and the pad's keys with it.
+    if (props.disabled && targets.get(handle)!.contains(document.activeElement)) viewport.focus({ preventScroll: true });
+    handle.update(props);
+  };
+  const renderZoom = () => {
+    if (disposed) return;
+    zoomControls.hidden = !state.draft;
+    setButton(outButton, { disabled: zoomLimit(1) });
+    setButton(levelButton, { label: `${Math.round(state.zoom * 100)}%`, disabled: !state.draft });
+    setButton(inButton, { disabled: zoomLimit(-1) });
   };
   const renderChrome = () => {
     if (disposed) return;
     const draft = state.draft;
-    toolbar.setAttribute("aria-label", `Drawing tools. ${state.tool === "pen" ? "Pen" : state.tool === "eraser" ? "Eraser" : "Hand"} selected.`);
-    setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: preparing || !!failure });
-    setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: preparing || !!failure });
-    setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: preparing || !!failure });
+    toolbar.setAttribute("aria-label", `Drawing tools. ${{ pen: "Pen", eraser: "Eraser", hand: "Hand" }[state.tool]} selected.`);
+    setButton(pen, { variant: state.tool === "pen" ? "secondary" : "outline", disabled: !draft });
+    setButton(eraser, { variant: state.tool === "eraser" ? "secondary" : "outline", disabled: !draft });
+    setButton(hand, { variant: state.tool === "hand" ? "secondary" : "outline", disabled: !draft });
+    renderZoom();
     setButton(undo, { disabled: !canUndo() });
     setButton(clear, { disabled: !canClear() });
     canvas.style.cursor = panDrag ? "grabbing" : state.tool === "hand" ? "grab" : "default";
-    status.hidden = !preparing && !failure;
-    status.setAttribute("role", failure ? "alert" : "status");
-    status.textContent = failure ?? (preparing ? "Preparing drawing sheet…" : "");
-    paper.hidden = !draft || preparing || !!failure;
+    const error = (!draft || questionMissing()) && failed?.key === renderKey() ? failed.message : undefined;
+    status.hidden = draft ? !questionMissing() : !opening;
+    status.setAttribute("role", error ? "alert" : "status");
+    status.textContent = error ?? (!draft ? "Preparing drawing sheet…" : questionMissing() ? "Preparing the question…" : "");
+    paper.hidden = !draft;
   };
   const layout = (): boolean => {
     const draft = state.draft;
@@ -112,23 +162,23 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     paper.style.backgroundColor = draft.backgroundColor;
     const width = viewport.clientWidth, height = viewport.clientHeight;
     if (!width || !height) { view = undefined; return false; }
-    const origin = viewOrigin(width, height, state.pan, draft.height), bounds = referenceBounds(draft.width, draft.height);
-    background.hidden = !draft.background;
+    const origin = viewOrigin(width, height, state.pan, draft.anchored), bounds = referenceBounds(draft.width, draft.height), zoom = state.zoom;
+    background.hidden = !sheets.showQuestion || !draft.background;
     if (draft.background && background.getAttribute("src") !== draft.background) background.src = draft.background;
-    background.style.width = `${draft.width}px`; background.style.height = `${draft.height}px`;
-    background.style.left = `${origin.x + bounds.x}px`; background.style.top = `${origin.y + bounds.y}px`;
+    background.style.width = `${draft.width * zoom}px`; background.style.height = `${draft.height * zoom}px`;
+    background.style.left = `${origin.x + bounds.x * zoom}px`; background.style.top = `${origin.y + bounds.y * zoom}px`;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
     const pixelsWide = Math.max(1, Math.round(width * pixelRatio)), pixelsHigh = Math.max(1, Math.round(height * pixelRatio));
-    let changed = !view || view.width !== width || view.height !== height || view.origin.x !== origin.x || view.origin.y !== origin.y;
+    let changed = !view || view.width !== width || view.height !== height || view.origin.x !== origin.x || view.origin.y !== origin.y || view.zoom !== zoom;
     if (canvas.width !== pixelsWide) { canvas.width = pixelsWide; changed = true; }
     if (canvas.height !== pixelsHigh) { canvas.height = pixelsHigh; changed = true; }
-    view = { width, height, pixelRatio, origin };
+    view = { width, height, pixelRatio, origin, zoom };
     if (changed) geometry = undefined;
     return changed;
   };
   const inView = (stroke: Stroke) => {
-    const box = strokeBounds(stroke), left = -view!.origin.x, top = -view!.origin.y;
-    return box.right >= left && box.left <= left + view!.width && box.bottom >= top && box.top <= top + view!.height;
+    const { origin, zoom, width, height } = view!, box = strokeBounds(stroke), left = -origin.x / zoom, top = -origin.y / zoom;
+    return box.right >= left && box.left <= left + width / zoom && box.bottom >= top && box.top <= top + height / zoom;
   };
   /** Bring the canvas to the current draft with the least painting: nothing
    * when it already shows the target, just the appended strokes when the
@@ -147,7 +197,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     // input, but never remember failed paint commands as a current display.
     if (context.isContextLost()) { painted = undefined; livePainted = undefined; return; }
     if (painted && painted.draftId === draft.id && painted.color === draft.color && painted.originX === view.origin.x &&
-      painted.originY === view.origin.y && painted.pixelsWide === canvas.width && painted.pixelsHigh === canvas.height) {
+      painted.originY === view.origin.y && painted.zoom === view.zoom && painted.pixelsWide === canvas.width && painted.pixelsHigh === canvas.height) {
       if (target === painted.visible) return;
       const shown = painted.visible;
       let prefix = shown.length <= target.length;
@@ -164,8 +214,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     }
     // paintStrokes leaves this transform set for incremental painting; a canvas
     // resize resets it, and always lands here through the size check above.
-    paintStrokes(context, view!.width, view!.height, target.filter(inView), draft.color, view!.origin);
-    painted = { draftId: draft.id, color: draft.color, originX: view.origin.x, originY: view.origin.y,
+    paintStrokes(context, view!.width, view!.height, target.filter(inView), draft.color, view!.origin, view!.zoom);
+    painted = { draftId: draft.id, color: draft.color, originX: view.origin.x, originY: view.origin.y, zoom: view.zoom,
       pixelsWide: canvas.width, pixelsHigh: canvas.height, visible: target };
     if (live?.tool === "pen") { paintStroke(context, live, draft.color); livePainted = live; }
     else livePainted = undefined;
@@ -182,12 +232,12 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     cancelInk(); renderChrome(); layout(); syncInk();
   };
   const measure = () => {
-    const rect = canvas.getBoundingClientRect(), origin = viewOrigin(rect.width, rect.height, state.pan, state.draft!.height);
-    return geometry = { left: rect.left, top: rect.top, originX: origin.x, originY: origin.y };
+    const rect = canvas.getBoundingClientRect(), origin = viewOrigin(rect.width, rect.height, state.pan, state.draft!.anchored);
+    return geometry = { left: rect.left, top: rect.top, originX: origin.x, originY: origin.y, zoom: state.zoom };
   };
   const point = (event: PointerEvent): Point => {
     const at = geometry ?? measure();
-    return { x: event.clientX - at.left - at.originX, y: event.clientY - at.top - at.originY,
+    return { x: (event.clientX - at.left - at.originX) / at.zoom, y: (event.clientY - at.top - at.originY) / at.zoom,
       pressure: event.pointerType === "pen" && event.pressure > 0 ? event.pressure : 0.5 };
   };
   const flush = () => {
@@ -213,7 +263,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const down = (event: PointerEvent) => {
     const rightButton = event.pointerType === "mouse" && event.button === 2;
-    if (preparing || failure || !state.draft || pointerId !== undefined || event.pointerType === "touch" ||
+    if (!state.draft || pointerId !== undefined || event.pointerType === "touch" ||
       (event.pointerType !== "pen" && event.button !== 0 && !rightButton)) return;
     event.preventDefault(); viewport.focus({ preventScroll: true });
     // Snapshot each button before locking the gesture: after Clear, Undo is
@@ -228,12 +278,12 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
     else renderChrome();
   };
   const move = (event: PointerEvent) => {
-    if (preparing || failure || !state.draft || pointerId !== event.pointerId) return;
+    if (!state.draft || pointerId !== event.pointerId) return;
     if (panDrag) {
       // Releasing Right while another mouse button is held emits pointermove,
       // not pointerup. End this gesture before any unheld movement can pan.
       if (panDrag.rightButton && (event.buttons & 2) === 0) { finish(event); return; }
-      if (event.pointerType !== "pen" || event.pressure > 0) sheets.setPan(state,
+      if (event.pointerType !== "pen" || event.pressure > 0) sheets.setCamera(state,
         { x: panDrag.pan.x + event.clientX - panDrag.x, y: panDrag.pan.y + event.clientY - panDrag.y });
       return;
     }
@@ -253,7 +303,7 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   const finish = (event: PointerEvent) => {
     if (pointerId !== event.pointerId) return;
-    if (panDrag && event.type === "pointerup" && event.pointerType !== "pen") sheets.setPan(state,
+    if (panDrag && event.type === "pointerup" && event.pointerType !== "pen") sheets.setCamera(state,
       { x: panDrag.pan.x + event.clientX - panDrag.x, y: panDrag.pan.y + event.clientY - panDrag.y });
     if (active && event.type === "pointerup" && event.pointerType !== "pen") {
       const next = point(event);
@@ -276,55 +326,93 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   canvas.addEventListener("pointermove", move, { signal });
   for (const name of ["pointerup", "pointercancel", "lostpointercapture"] as const) canvas.addEventListener(name, finish, { signal });
   canvas.addEventListener("contextmenu", event => event.preventDefault(), { signal });
-  viewport.addEventListener("wheel", event => event.preventDefault(), { signal, passive: false });
+  viewport.addEventListener("wheel", event => {
+    event.preventDefault();
+    if (!editable()) return;
+    const change = wheelZoom(event as WheelEvent & { wheelDeltaY?: number });
+    if (!change) return;
+    const next = catchZoom(state.zoom, change, held); held = next.held;
+    zoomTo(next.zoom, fromOrigin(event.clientX, event.clientY));
+  }, { signal, passive: false });
   const changed = (reason: PublishReason) => {
     if (disposed) return;
     if (reason === "tool") { applyScheduledInk(); renderChrome(); syncInk(); }
     // Reference image and ink move together, in the same frame.
-    else if (reason === "camera") { geometry = undefined; scheduleInk(); }
+    else if (reason === "camera") { geometry = undefined; renderZoom(); scheduleInk(); }
     else if (reason === "ink") { applyScheduledInk(); renderChrome(); syncInk(); }
-    else render();
+    else {
+      // Turning the question off and on again retries a failed render.
+      if (!sheets.showQuestion) failed = undefined;
+      render(); prepare();
+    }
   };
+  const visible = () => viewport.clientWidth > 0 && viewport.clientHeight > 0 && !viewport.closest("[hidden], [inert]");
+  // Hiding a panel can retain full-size contents for motion, so a resize
+  // alone cannot tell us when to cancel (or resume) preparation.
+  const visibility = new MutationObserver(records => {
+    if (records.some(({ target }) => target.contains(viewport))) prepare();
+  });
+  visibility.observe(root.ownerDocument.documentElement, { subtree: true, attributes: true, attributeFilter: ["hidden", "inert"] });
+  /** A new sheet opens blank at once; a wanted question is then rendered into it. */
+  function prepare() {
+    if (state.draft) opening = false;
+    // A stale palette is repainted first, which publishes the sheet again.
+    const wanted = failed?.key !== renderKey() &&
+      (state.draft ? (questionMissing() || questionMisfit()) && state.draft.palette === appPalette().key : opening);
+    if (disposed || signal.aborted || !wanted || !visible()) { preparation?.abort(); return; }
+    if (preparation) return;
+    const attempt = preparation = new AbortController();
+    const captureSignal = AbortSignal.any([signal, attempt.signal]);
+    void (async () => {
+      let reference: HTMLElement | undefined, referenceMount: ReturnType<typeof mountReference> | undefined;
+      let key: string | undefined;
+      try {
+        await frame(captureSignal);
+        captureSignal.throwIfAborted();
+        if (!visible()) return;
+        const draft = state.draft;
+        if (!draft) {
+          const content = referenceFor(input);
+          sheets.create(state, { background: "", backgroundColor: getComputedStyle(root).backgroundColor, width: 0, height: 0,
+            pixelRatio: Math.min(window.devicePixelRatio || 1, 2), reference: content, question: content && questionOccurrence(input),
+            palette: appPalette().key });
+          return;
+        }
+        if (!draft.reference || !draft.palette) return;
+        key = renderKey();
+        reference = document.createElement("div"); reference.className = "drawing-pad-reference";
+        const wrap = wrapWidth(); reference.style.width = `${wrap}px`;
+        reference.setAttribute("aria-hidden", "true");
+        root.append(reference);
+        referenceMount = mountReference(reference, ctx, draft.reference, captureSignal);
+        const picture = await captureBackground(reference, referenceMount.slots, viewport.clientWidth, viewport.clientHeight,
+          draft.backgroundColor, captureSignal);
+        if (!visible() || captureSignal.aborted || draft.palette !== appPalette().key) return;
+        // Never swap a shown question under ink drawn meanwhile.
+        if (state.draft?.background && (active || state.draft.strokes.length)) return;
+        sheets.setQuestion(state, draft.id, draft.palette, { ...picture, wrap });
+      } catch (error) {
+        if (!captureSignal.aborted && visible()) {
+          failed = { key: key ?? renderKey(), message: `Could not prepare the question. ${error instanceof Error ? error.message : ""} Turn Show question off and on to try again.` };
+          renderChrome();
+        }
+      } finally {
+        referenceMount?.dispose(); reference?.remove(); preparation = undefined;
+        prepare();
+      }
+    })();
+  }
   const unsubscribe = sheets.onChange(changed);
-  const resize = new ResizeObserver(render); resize.observe(viewport);
+  const resize = new ResizeObserver(() => { render(); prepare(); }); resize.observe(viewport);
   const dispose = () => {
     if (disposed) return;
-    disposed = true; flush(); pointerId = undefined; cancelInk();
-    unsubscribe(); resize.disconnect(); referenceMount?.dispose();
+    disposed = true; preparation?.abort(); flush(); pointerId = undefined; cancelInk();
+    unsubscribe(); resize.disconnect(); visibility.disconnect();
     for (const button of buttons) button.dispose();
     signal.removeEventListener("abort", dispose); root.remove();
   };
   signal.addEventListener("abort", dispose, { once: true });
-  render();
-  if (preparing) void (async () => {
-    try {
-      await frame(signal);
-      signal.throwIfAborted();
-      const width = viewport.clientWidth, height = viewport.clientHeight;
-      const content = referenceFor(input);
-      let slots: HTMLElement[] = [];
-      if (content) {
-        reference = document.createElement("div"); reference.className = "drawing-pad-reference";
-        // CSS mirrors the native composer's normal question-content width,
-        // independent of the viewport. Freeze that wrapping once for this sheet.
-        reference.setAttribute("aria-hidden", "true");
-        root.append(reference);
-        referenceMount = mountReference(reference, ctx, content, signal); slots = referenceMount.slots;
-      }
-      let palette: string, sheet: Awaited<ReturnType<typeof captureBackground>>;
-      do {
-        palette = appPalette().key;
-        sheet = await captureBackground(reference, slots, width, height, getComputedStyle(root).backgroundColor, signal);
-      } while (palette !== appPalette().key);
-      if (disposed || signal.aborted) return;
-      preparing = false;
-      sheets.create(state, { ...sheet, reference: content, palette });
-    } catch (error) {
-      if (!disposed && !signal.aborted) {
-        preparing = false; failure = `Could not prepare the drawing background. ${error instanceof Error ? error.message : ""} Close and reopen Draw to try again.`;
-        render();
-      }
-    } finally { referenceMount?.dispose(); reference?.remove(); }
-  })();
-  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand };
+  render(); prepare();
+  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
+    zoomOut, zoomIn, resetZoom };
 }

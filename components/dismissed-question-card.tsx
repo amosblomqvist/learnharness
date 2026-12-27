@@ -2,7 +2,7 @@
 
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
-import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionTranscriptPrompt, QuestionWhy } from "@/components/question-transcript-presentation";
+import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { TranscriptChevron, TranscriptSummary } from "@/components/transcript-entry";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { questionCardLabel } from "@/components/question-dock";
@@ -36,7 +36,7 @@ export function DismissedQuestionCard({ label, question, details, options, expla
 						{description && <ToolContentResponse className="lh-prose block text-xs text-muted-foreground">{description}</ToolContentResponse>}
 					</AnsweredOptionRow>)}
 				</div>}
-				{explanation && <QuestionWhy explanation={explanation} />}
+				{explanation && <QuestionDisclosure label="Why" text={explanation} />}
 			</div>
 		</details>
 	);

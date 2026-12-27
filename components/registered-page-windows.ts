@@ -12,14 +12,14 @@ interface Opening {
 	dispose(): void;
 }
 const pages = new WeakMap<SurfaceBoundary, Map<string, Opening>>();
+const windowId = (source: RegisteredPageWindowSource) => ["plugin-window", source.pluginId, source.id] as const;
 const matches = (entry: PanelIntent, key: string) => panelIdentityKey(entry.id) === key;
 
 function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: RegisteredPageWindowSource, explicit: boolean): Opening | undefined {
 	const { panelView, readPanelContext, rightPanel: panel, signal, body } = boundary;
 	if (signal.aborted || source.signal.aborted || !panelView || !readPanelContext) return;
 	const layouts = rightPanelLayouts(body.ownerDocument);
-	const id = ["plugin-window", source.pluginId, source.id] as const;
-	const key = panelIdentityKey(id);
+	const id = windowId(source), key = panelIdentityKey(id);
 	let openings = pages.get(boundary);
 	if (!openings) { openings = new Map(); pages.set(boundary, openings); }
 	const live = openings;
@@ -107,6 +107,13 @@ export function openRegisteredPageWindow(ui: PluginUiStore, source: RegisteredPa
 	const opening = openWindow(ui, boundary, source, true);
 	if (!opening) throw new Error("Page window target is no longer active");
 	return Object.freeze({ dispose: opening.dispose });
+}
+
+export function closeRegisteredPageWindow(source: RegisteredPageWindowSource, target?: PluginSurfaceTarget): void {
+	const boundary = target === undefined ? findCurrentSurfaceBoundary(document) : requireSurfaceBoundary(target);
+	if (!boundary?.stack?.isConnected) return;
+	const opening = pages.get(boundary)?.get(panelIdentityKey(windowId(source)));
+	if (opening?.source === source) opening.dispose();
 }
 
 export function restoreRegisteredPageWindows(boundary: SurfaceBoundary, manager: PluginFrontendManager, ui: PluginUiStore): () => void {
