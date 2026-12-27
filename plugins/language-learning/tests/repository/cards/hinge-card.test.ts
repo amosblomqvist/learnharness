@@ -37,7 +37,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 /** Where each question's word sits, as practice-progress gives it for the fixture text. */
 const SPANS = [{ sentence: 2, tokens: [3] }, { sentence: 4, tokens: [4] }, { sentence: 5, tokens: [1] }, { sentence: 6, tokens: [5] }, { sentence: 6, tokens: [8] }];
 
-function mount(options: { answered?: string[] | Error; active?: boolean; payload?: HingePayload; spans?: unknown; problemId?: string; meanings?: Record<string, { itemId: number; meaning: string }> } = {}) {
+function mount(options: { answered?: string[] | Error; active?: boolean; payload?: HingePayload; spans?: unknown; problemId?: string; tapped?: string[]; meanings?: Record<string, { itemId: number; meaning: string }> } = {}) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
@@ -46,7 +46,8 @@ function mount(options: { answered?: string[] | Error; active?: boolean; payload
   let answered = options.answered ?? [];
   const call = async (op: string, input?: unknown) => {
     calls.push([op, input]);
-    if (op === "practice-progress") { if (answered instanceof Error) throw answered; return { answered, spans: options.spans ?? SPANS }; }
+    if (op === "practice-progress") { if (answered instanceof Error) throw answered; return { answered, spans: options.spans ?? SPANS, tapped: options.tapped }; }
+    if (op === "hinge-tap") return { tapped: true };
     if (op === "word-meanings" && options.meanings) return { words: options.meanings };
     if (op === "word-meanings") return { words: { "菜单": { itemId: 2, meaning: "menu (saved)" }, "羊肉面": { itemId: 4, meaning: "lamb noodles (saved)" }, "朋友": { itemId: 9, meaning: "friend (saved)" } } };
     throw new Error(op);
@@ -120,6 +121,15 @@ it("a focused option shows the same keyboard focus outline as the card's other c
   const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
   assert.ok(css.includes(".lh-hinge label.lh-listening-option:has(input:focus-visible) { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }"));
   assert.ok(!/\.lh-hinge label\.lh-listening-option:has\(input:focus\)/.test(css), "no outline on a mouse focus");
+});
+
+it("a tap is sent to the backend as it happens, and the words tapped before a reload go out with the next answer", async () => {
+  const { calls, word, click, pick, states } = mount({ tapped: ["博物馆", "朋友"] });
+  await flush();
+  click(word("香菜"));
+  assert.deepEqual(calls.filter(([op]) => op === "hinge-tap").map(([, input]) => input), [{ problemId: "p1", word: "香菜" }]);
+  pick("A museum");
+  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "A museum", tapped: ["博物馆", "朋友", "香菜"] } });
 });
 
 it("a tap shows the repository's meaning for a saved word and the tutor's for another, says when it is an open question's word, and goes out with the answer; the words are one stop for Tab, moved through with the arrow keys", async () => {

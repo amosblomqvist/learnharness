@@ -174,16 +174,17 @@ function hingeQuestion(document: Document, payload: HingePayload, problemId: str
   return { nodes: [qhead, asked, group], inputs };
 }
 
-/** practice-progress's answer: the questions the chat has answered, and where each question's word sits (null when the
- * answer gives no places). */
-function readProgress(result: unknown): { list: number[]; where: { sentence: number; tokens: number[] }[] | null } {
-  const reply = result as { answered?: unknown; spans?: unknown } | null;
+/** practice-progress's answer: the questions the chat has answered, where each question's word sits (null when the
+ * answer gives no places), and the words already tapped. */
+function readProgress(result: unknown): { list: number[]; where: { sentence: number; tokens: number[] }[] | null; tapped: string[] } {
+  const reply = result as { answered?: unknown; spans?: unknown; tapped?: unknown } | null;
+  const tapped = Array.isArray(reply?.tapped) ? reply.tapped.filter((w): w is string => typeof w === "string") : [];
   const list = Array.isArray(reply?.answered) ? reply.answered.map(Number).filter(n => Number.isInteger(n)) : [];
   const where = Array.isArray(reply?.spans) ? (reply.spans as { sentence?: unknown; tokens?: unknown }[]).map(span => ({
     sentence: typeof span?.sentence === "number" ? span.sentence : 0,
     tokens: Array.isArray(span?.tokens) ? span.tokens.filter((t): t is number => Number.isInteger(t)) : [],
   })) : null;
-  return { list, where };
+  return { list, where, tapped };
 }
 
 export function mountHingeEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<HingePayload>, deps: HingeDeps): PluginProblemEditorHandle {
@@ -303,7 +304,10 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     // A tap on any part of a question's word is a tap on that whole word: the word goes out as tapped, as the text
     // writes it, and it is that question's help while the question is not answered.
     const question = questionAt(word.button);
-    draft = { ...draft, tapped: addTap(draft.tapped, question === null ? word.token.w : spanWord(question)) };
+    const looked = question === null ? word.token.w : spanWord(question);
+    draft = { ...draft, tapped: addTap(draft.tapped, looked) };
+    // A failed call leaves the tap in the draft, which goes out with the answer; only a reload before that loses it.
+    deps.call("hinge-tap", { problemId: props.problemId, word: looked }).catch(() => {});
     word.button.setAttribute("data-looked", "true");
     const meaning = meanings[word.token.w]?.meaning ?? (word.token.meaning?.trim() ? word.token.meaning : undefined);
     const pronunciation = word.token.pronunciation?.trim();
@@ -375,9 +379,10 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   /** Asks the backend which questions the chat has answered; a newer request wins. */
   const refresh = () => {
     const mine = ++request;
-    deps.call("practice-progress", { chatId: props.chatId, problemId: props.problemId }).then(readProgress).then(({ list, where }) => {
+    deps.call("practice-progress", { chatId: props.chatId, problemId: props.problemId }).then(readProgress).then(({ list, where, tapped }) => {
       if (mine !== request) return;
       answered = new Set(list);
+      draft = { ...draft, tapped: tapped.reduce(addTap, draft.tapped) };
       loadFailed = false;
       if (where) spans = where;
       for (const n of list) lit.add(n);

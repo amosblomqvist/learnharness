@@ -53,6 +53,15 @@ it("tells the hinge card which questions the chat has answered, and gives the re
   assert.deepEqual(await progress({ chatId: "practice", problemId: "p2" }), { answered: [], spans: [] }, "another problem");
   assert.deepEqual(await progress({ chatId: "gone", problemId: "p1" }), { answered: [], spans: [] }, "a chat that is gone");
   await assert.rejects(async () => progress({ chatId: "practice" }), /Expected chatId and problemId/);
+  // A reload gets the look-ups back: those a saved answer carries, and those made since, which the card sends as they happen.
+  (h.records.get("practice") as unknown as { messages: unknown[] }).messages.push(envelope("s4", { status: "answered", question: 2, choice: "A coffee", tapped: ["mesa"] }),
+    envelope("other", { status: "answered", question: 1, choice: "A coffee", tapped: ["Ana"] }, "p2"));
+  const tap = (given: object) => h.handlers.get("hinge-tap")!(given);
+  await tap({ problemId: "p1", word: "vecino" });
+  await tap({ problemId: "p1", word: "mesa" });
+  await tap({ problemId: "p3", word: "café" });
+  assert.deepEqual((await progress({ chatId: "practice", problemId: "p1" }) as { tapped: string[] }).tapped, ["mesa", "vecino"]);
+  await assert.rejects(async () => tap({ problemId: "p1" }), /Expected word/);
   const meanings = (given: object) => h.handlers.get("word-meanings")!(given);
   assert.deepEqual(await meanings({ language: "es", forms: ["café", "cafe", "fui", "Mesa", "Ana", "pidió"] }), {
     words: { "café": { itemIds: [ids[0]], meaning: "coffee" }, fui: { itemIds: [ir], meaning: "to go" }, Mesa: { itemIds: [ids[2]], meaning: "table" } },

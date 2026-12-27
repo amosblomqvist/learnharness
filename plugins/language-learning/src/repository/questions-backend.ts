@@ -153,9 +153,10 @@ export function createPracticeProblems(ctx: Pick<PluginBackendContext, "register
 }
 
 /** What the practice cards' presses leave in the backend's memory, so a page reload cannot undo them: each dictogloss's
- * listens and its "Show text", and the story turns whose "Give me a start" was pressed. */
+ * listens and its "Show text", the story turns whose "Give me a start" was pressed, and the words tapped on each hinge
+ * reading. */
 export function practiceMemory() {
-  return { listens: createListenCounter(), storyStarts: new Set<string>() };
+  return { listens: createListenCounter(), storyStarts: new Set<string>(), hingeTaps: new Map<string, Set<string>>() };
 }
 export type PracticeMemory = ReturnType<typeof practiceMemory>;
 
@@ -233,10 +234,10 @@ function problemIdOf(input: unknown): string {
 }
 
 /** The handlers the question and practice cards call. `skipped` tells a message of a batch skipped after three failures. */
-export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts }: PracticeMemory, skipped: (chatId: string, messageId: string) => boolean): (() => void)[] {
+export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts, hingeTaps }: PracticeMemory, skipped: (chatId: string, messageId: string) => boolean): (() => void)[] {
   const { ctx } = q;
   return [
-    ctx.handle("practice-progress", input => practiceProgress(q, input)),
+    ctx.handle("practice-progress", input => practiceProgress(q, input, hingeTaps)),
     // The saved result of every answer to one practice problem, for its cards, in the
     // chat's language as its session kind names it (also once the language is off the list).
     ctx.handle("practice-results", (input): PracticeResults => {
@@ -276,6 +277,14 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
     }),
     ctx.handle("story-start", input => { storyStarts.add(problemIdOf(input)); return { startShown: true }; }),
     ctx.handle("story-start-shown", input => ({ startShown: storyStarts.has(problemIdOf(input)) })),
+    // A tap on a hinge reading's word, so a page reload before the next answer keeps the look-up.
+    ctx.handle("hinge-tap", input => {
+      const problemId = problemIdOf(input);
+      const { word } = input as { word?: unknown };
+      if (typeof word !== "string") throw new Error("Expected word.");
+      hingeTaps.set(problemId, (hingeTaps.get(problemId) ?? new Set()).add(word));
+      return { tapped: true };
+    }),
     // The card records "Show text" here, so a reload that loses its draft still refuses a rebuild.
     ctx.handle("dictogloss-show", input => { listens.showText(problemIdOf(input)); return { shown: true }; }),
   ];
@@ -283,8 +292,8 @@ export function registerCardHandlers(q: QuestionsContext, { listens, storyStarts
 
 /** Which of a practice problem's judged keys the chat has already answered (a hinge reading's question numbers, "I don't
  * know" included), so a reload or a new turn shows the next open question; and where each question's word sits in a
- * hinge reading's text. */
-function practiceProgress({ ctx, store }: QuestionsContext, input: unknown) {
+ * hinge reading's text; and the words already tapped there, from the saved answers and the taps since. */
+function practiceProgress({ ctx, store }: QuestionsContext, input: unknown, hingeTaps: PracticeMemory["hingeTaps"]) {
   const { chatId, problemId } = chatProblemOf(input);
   const session = ctx.learning.getSession(chatId);
   const messages = session?.messages ?? [];
@@ -302,7 +311,14 @@ function practiceProgress({ ctx, store }: QuestionsContext, input: unknown) {
     return result?.question === question && typeof result.word === "string" && result.word.trim() ? result.word : undefined;
   };
   const spans = hinge ? hingeSpans(hinge, store, languageKind(ctx.manifest.id, session?.kind)?.language ?? hinge.language, savedWord) : [];
-  return { answered: answered ? [...answered.keys()] : [], spans };
+  const sent = hinge ? messages.flatMap(m => {
+    if (m.role !== "custom" || m.customType !== "plugin-problem-submission") return [];
+    const envelope = m.details as { problemId?: unknown; submission?: { tapped?: unknown } } | null;
+    const list = envelope?.problemId === problemId ? envelope.submission?.tapped : undefined;
+    return Array.isArray(list) ? list.filter((w): w is string => typeof w === "string") : [];
+  }) : [];
+  const tapped = [...new Set([...sent, ...hingeTaps.get(problemId) ?? []])];
+  return { answered: answered ? [...answered.keys()] : [], spans, ...(tapped.length ? { tapped } : {}) };
 }
 
 /** The repository's meaning of each saved word among these forms, by the declared-word rule (key, mark variant, known
