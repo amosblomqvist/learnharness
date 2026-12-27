@@ -1,5 +1,5 @@
 import { acceptedTranscript } from "../../../src/repository/extraction/transcript.ts";
-import { closed, dismissed, occurrence, posed } from "../practice-messages.ts";
+import { closed, posed } from "../practice-messages.ts";
 // Batch selection, the open tail, dedupe and the processed record.
 import assert from "node:assert/strict";
 import { it } from "node:test";
@@ -7,7 +7,7 @@ import type { ChatRecord } from "learnharness-plugin-api";
 import { lookup, createTools } from "../../../src/repository/tools.ts";
 import { validateExtract, type ExtractInput } from "../../../src/repository/extraction/workers/extract.ts";
 import { tempStore } from "../helpers.ts";
-import { harness, resolveSame, user, teacher, freeRecall, acceptedConclusions } from "./pipeline-harness.ts";
+import { harness, resolveSame, user, teacher, freeRecall } from "./pipeline-harness.ts";
 
 it("extracts, saves and assesses on contradiction", async t => {
   const h = await harness([teacher("a1", "¿Cómo se dice house?"), user("u1", "Es casa"), user("u2", "Y voy al mercado"), teacher("a2", "¡Bien!")], (def, input) => {
@@ -250,46 +250,25 @@ it("finishes a save that stopped part way before asking the extractor anything",
   assert.equal(h.store.allObservations(item!.id).length, 1);
 });
 
-it("reads the end of a practice question only when the host accepted it", async t => {
+it("reads only the practice questions, answers and endings the host lists, in this batch or an earlier one", () => {
+  const result = (id: string, stamp: object) => ({ id, role: "toolResult", toolCallId: id, toolName: "drill", content: [], isError: false, timestamp: 1, ...stamp });
   const verdict = { outcome: "correct", rung: "none", missClass: "none" } as const;
+  const custom = (id: string, customType: string) => ({ id, role: "custom", customType, content: "", display: true, timestamp: 1, details: { problemId: "g1" } });
   const messages = [
-    { id: "p1", role: "toolResult", toolCallId: "p", toolName: "problem", content: [], isError: false, timestamp: 1, ...posed({ problemId: "g1", pluginId: "language-learning", typeId: "drill", input: {} }) },
-    { id: "c1", role: "toolResult", toolCallId: "c", toolName: "conclude_problem", content: [], isError: false, timestamp: 1, ...closed("g1", verdict) },
-    teacher("t1", "Bien."),
+    result("p1", posed({ problemId: "g1" })), custom("s1", "plugin-problem-submission"), custom("s2", "plugin-problem-submission"), result("c1", closed("g1", verdict)),
+    result("p2", posed({ problemId: "g2" })), custom("k2", "selected-practice-dismissed"), result("p3", posed({ problemId: "g3" })),
+    result("c3", closed("g3", verdict)), custom("k3", "selected-practice-dismissed"),
   ];
-  const accepted = acceptedTranscript({ messages: messages as never, context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } });
-  assert.equal("lhPracticeClose" in accepted[1]!, false, "a close the host did not name is dropped");
-  const named = acceptedTranscript({ messages: messages as never, context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: acceptedConclusions(messages) } });
-  assert.equal("lhPracticeClose" in named[1]!, true);
-});
-
-it("ends a question on a dismissal only when it names the posed question, and reads only the answers the host admits", () => {
-  const contract = { problemId: "g1", pluginId: "language-learning", typeId: "drill", contractVersion: 1 };
-  const submissionSchema = { type: "object", properties: { text: { type: "string", pattern: "\\S" } }, required: ["text"], additionalProperties: false };
-  const submission = (id: string, changed: object = {}, stamp: object = occurrence("g1")) => ({ id, role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: 1,
-    details: { kind: "plugin-problem-submission", ...contract, submission: { text: "x" }, thinking: "", submittedAt: "2026-11-18T00:00:00Z", ...changed }, lhPracticeAttempt: stamp });
-  const call = (problemId: string, stopReason = "toolUse") => ({ id: `${problemId}-call`, role: "assistant", stopReason, timestamp: 1,
-    content: [{ type: "toolCall", id: `${problemId}-tool`, name: "drill", arguments: {} }] });
-  const result = (id: string, problemId: string) => ({ id, role: "toolResult", toolCallId: `${problemId}-tool`, toolName: "drill", content: [], isError: false, timestamp: 1,
-    ...posed({ protocolVersion: 2, ...contract, problemId, input: {}, submissionSchema }) });
-  const pose = (id: string, problemId: string) => [call(problemId), result(id, problemId)];
-  const read = (...saved: (object | object[])[]) => { const messages = saved.flat(); return acceptedTranscript({ messages: messages as never,
-    context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [], practiceConclusions: [] } })
-    .slice(1).map(m => (m as { customType?: string }).customType === "plugin-problem-submission" ? `answer ${m.id}` : (m as { customType?: string }).customType ?? m.id); };
-  const refused = [submission("s2", {}, occurrence("g2")), submission("s3", { contractVersion: 2 }), submission("s4", { submission: { text: " " } }),
-    submission("s5", { submission: { text: "x", extra: 1 } }), submission("s6", { submittedAt: undefined }),
-    submission("s7", { processing: { result: 1, error: "x" } }), submission("s8", { processing: {} }),
-    submission("s9", { images: { thinking: [{ type: "image", mimeType: "image/png", data: "not base64" }] } })];
-  const graded = submission("s0", { processing: { error: "no grade" }, images: { thinking: [{ type: "image", mimeType: "image/png", data: "aGk=" }] } });
-  assert.deepEqual(read(pose("p1", "g1"), graded, submission("s1"), ...refused, dismissed("k1", "g1")),
-    ["p1", "answer s0", "answer s1", ...refused.map(() => "unadmitted-submission"), "selected-practice-dismissed"]);
-  // A result whose call did not end in a clean tool use is no pose.
-  assert.equal(read(call("g1", "aborted"), result("p1", "g1"), dismissed("k1", "g1")).at(-1), "unadmitted-dismissal");
-  // Another occurrence, a second pose while one is open, and an id used twice end nothing.
-  const wrong = { ...dismissed("k1", "g1"), details: { problemId: "g1", occurrence: occurrence("g2") } };
-  assert.equal(read(pose("p1", "g1"), wrong).at(-1), "unadmitted-dismissal");
-  assert.equal(read(pose("p1", "g1"), pose("p2", "g2"), dismissed("k2", "g2")).at(-1), "unadmitted-dismissal");
-  assert.equal(read(pose("p1", "g1"), dismissed("k1", "g1"), dismissed("k1", "g1")).at(-1), "unadmitted-dismissal");
+  const read = (practiceProblems?: unknown[]) => acceptedTranscript({ context: { messages: messages as never, batchMessageIndexes: [], batchMessageFingerprints: [],
+    practiceProblems: practiceProblems as never } }).map(m => {
+    const { id, customType } = m as { id: string; customType?: string };
+    return [id, customType, "lhPracticePose" in m ? "pose" : undefined, "lhPracticeClose" in m ? "close" : undefined].filter(Boolean).join(" ");
+  });
+  assert.deepEqual(read([
+    { problem: { resultMessageIndex: 0 }, attempts: [{ messageId: "s1", messageIndex: 1 }], end: { kind: "concluded", close: { resultMessageIndex: 3 } } },
+    { problem: { resultMessageIndex: 4 }, attempts: [], end: { kind: "dismissed", messageId: "k2", messageIndex: 5 } },
+  ]), ["p1 pose", "s1 plugin-problem-submission", "s2 unadmitted-submission", "c1 close", "p2 pose", "k2 selected-practice-dismissed", "p3", "c3", "k3 unadmitted-dismissal"]);
+  assert.deepEqual(read(), ["p1", "s1 unadmitted-submission", "s2 unadmitted-submission", "c1", "p2", "k2 unadmitted-dismissal", "p3", "c3", "k3 unadmitted-dismissal"]);
 });
 
 it("keeps the same batch of two chats apart", async t => {

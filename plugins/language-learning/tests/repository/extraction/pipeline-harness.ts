@@ -19,15 +19,20 @@ export type Script = (definitionId: string, input: any) => unknown;
 export const LESSON = "language-learning:es-lesson";
 export const PRACTICE = "language-learning:es-practice";
 
-/** The conclusions the host would name for these saved messages: each stamped close, with the submissions to its
- * problem before it. The host's own checks on what it accepts are tested in the host. */
-export function acceptedConclusions(messages: readonly any[]) {
-  return messages.flatMap((message, resultMessageIndex) => {
-    const problemId = message.lhPracticeClose?.problemId;
+/** The problems the host would name for these saved messages: each pose, the submissions to it until it ends, and its
+ * conclusion or dismissal. The host's own checks on what it accepts are tested in the host. */
+export function acceptedProblems(messages: readonly any[]) {
+  return messages.flatMap((pose, resultMessageIndex) => {
+    const problemId = pose.lhPracticePose?.snapshot.problemId;
     if (problemId === undefined) return [];
-    const attempts = messages.slice(0, resultMessageIndex).flatMap((m, messageIndex) =>
+    const at = messages.findIndex(m => m.lhPracticeClose?.problemId === problemId
+      || (m.customType === "selected-practice-dismissed" && m.details?.problemId === problemId));
+    const last = messages[at];
+    const attempts = messages.slice(0, at < 0 ? messages.length : at).flatMap((m, messageIndex) =>
       (m.customType === "plugin-problem-submission" && m.details?.problemId === problemId ? [{ messageId: m.id, messageIndex }] : []));
-    return [{ problem: { problemId }, close: { resultMessageIndex, resultMessageId: message.id }, attempts }] as never[];
+    const end = at < 0 ? undefined : last.lhPracticeClose ? { kind: "concluded", close: { resultMessageId: last.id, resultMessageIndex: at } }
+      : { kind: "dismissed", messageId: last.id, messageIndex: at };
+    return [{ problem: { problemId, resultMessageIndex }, attempts, ...(end ? { end } : {}) }] as never[];
   });
 }
 
@@ -68,12 +73,12 @@ export async function harness(messages: unknown[], script: Script, opts: { catal
   const pipeline = new Pipeline({ store: temp.store, workers, pluginId: "language-learning", catalog: opts.catalog ?? catalog(),
     signal: new AbortController().signal, changed() {}, now: () => new Date("2026-11-15T12:00:00Z") });
   /** Deliver one host batch: the messages with these ids (default: all of them), under a batchId made from the ids. */
-  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string; signal?: AbortSignal; practiceConclusions?: never[] } = {}) => {
+  const deliver = (ids?: string[], extra: { batchId?: string; sessionKindId?: string; signal?: AbortSignal; practiceProblems?: never[] } = {}) => {
     const chosen = ids ?? record.messages.map(m => m.id);
     const messages = record.messages.filter(m => chosen.includes(m.id));
     return pipeline.extractBatch({ recordKindId: "language-learning:repository", chatId: "chat1", sessionKindId: (extra.sessionKindId ?? record.kind) as never,
       batchId: extra.batchId ?? chosen.join(","), messages, context: { messages: record.messages, batchMessageIndexes: [], batchMessageFingerprints: [],
-        practiceConclusions: extra.practiceConclusions ?? acceptedConclusions(record.messages) },
+        practiceProblems: extra.practiceProblems ?? acceptedProblems(record.messages) },
       signal: extra.signal ?? new AbortController().signal });
   };
   return { ...temp, record, calls, pipeline, deliver };

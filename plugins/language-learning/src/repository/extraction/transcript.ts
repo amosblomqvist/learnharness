@@ -2,7 +2,6 @@
  * the host's rendering is repeated here. */
 import type { ChatRecord, PluginRecordBatch } from "learnharness-plugin-api";
 import { hasContent } from "../words/normalize.ts";
-import { acceptedDismissals } from "./dismissals.ts";
 import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/contract.ts";
 import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
 import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
@@ -582,30 +581,24 @@ function earlierSubmissions(messages: readonly LhMessage[]): Map<string, unknown
   return earlier;
 }
 
-/** A batch's saved chat with only the ends of questions the host accepted. The host names the accepted conclusions of
- * the batch's messages, each with the attempts it admitted: a batch message that carries another conclusion ends
- * nothing, and a submission to a concluded problem that was not admitted is not read. */
-export function acceptedTranscript(batch: Pick<PluginRecordBatch, "messages" | "context">): LhMessage[] {
-  const dismissals = acceptedDismissals(batch.context);
-  const members = new Set(batch.messages.map(m => m.id));
-  const conclusions = batch.context.practiceConclusions ?? [];
-  const accepted = new Set(conclusions.map(c => c.close.resultMessageIndex));
-  const admitted = new Map(conclusions.map(c => [c.problem.problemId, new Set(c.attempts.map(a => a.messageId))]));
-  return batch.context.messages.map((m, i) => {
-    // A dismissal the host did not admit ends nothing: the question stays open.
-    if (m.role === "custom" && m.customType === "selected-practice-dismissed" && !dismissals.indexes.has(i))
-      return { ...m, customType: "unadmitted-dismissal" } as unknown as LhMessage;
-    if (m.role === "toolResult" && members.has(m.id) && !accepted.has(i) && "lhPracticeClose" in m) {
-      const { lhPracticeClose: _close, ...rest } = m as LhMessage & { lhPracticeClose?: unknown };
-      return rest as LhMessage;
+/** A batch's saved chat with only the practice questions, answers and endings the host accepted, which it names by their
+ * indexes in the chat (practiceProblems). Any other pose or conclusion loses its stamp, and any other answer or
+ * dismissal becomes a message nothing renders. */
+export function acceptedTranscript({ context }: Pick<PluginRecordBatch, "context">): LhMessage[] {
+  const problems = context.practiceProblems ?? [];
+  const poses = new Set(problems.map(p => p.problem.resultMessageIndex));
+  const attempts = new Set(problems.flatMap(p => p.attempts.map(a => a.messageIndex)));
+  const conclusions = new Set(problems.flatMap(p => (p.end?.kind === "concluded" ? [p.end.close.resultMessageIndex] : [])));
+  const dismissals = new Set(problems.flatMap(p => (p.end?.kind === "dismissed" ? [p.end.messageIndex] : [])));
+  return context.messages.map((m, i) => {
+    if (m.role === "custom") {
+      if (m.customType === "plugin-problem-submission" && !attempts.has(i)) return { ...m, customType: "unadmitted-submission" } as unknown as LhMessage;
+      if (m.customType === "selected-practice-dismissed" && !dismissals.has(i)) return { ...m, customType: "unadmitted-dismissal" } as unknown as LhMessage;
+      return m;
     }
-    if (m.role === "custom" && m.customType === "plugin-problem-submission") {
-      const problemId = String((m.details as { problemId?: unknown } | null)?.problemId);
-      const attempts = admitted.get(problemId) ?? dismissals.attempts.get(problemId);
-      // A custom message of a type nothing renders.
-      if (attempts && !attempts.has(m.id)) return { ...m, customType: "unadmitted-submission" } as unknown as LhMessage;
-    }
-    return m;
+    if (m.role !== "toolResult") return m;
+    const { lhPracticePose, lhPracticeClose, ...rest } = m as LhMessage & { lhPracticePose?: unknown; lhPracticeClose?: unknown };
+    return { ...rest, ...(poses.has(i) ? { lhPracticePose } : {}), ...(conclusions.has(i) ? { lhPracticeClose } : {}) } as LhMessage;
   });
 }
 
