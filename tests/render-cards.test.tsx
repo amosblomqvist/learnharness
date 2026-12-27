@@ -24,6 +24,8 @@ import { JobsContext } from "../components/jobs-context.ts";
 import { ChatActionsContext } from "../components/chat.tsx";
 import type { JobRecord } from "../src/core/contracts.ts";
 import { AnsweredCard } from "../components/answered-card.tsx";
+import { AppearanceProvider } from "../components/settings/appearance.tsx";
+import { DEFAULT_THEME } from "../src/core/index.ts";
 import {
 	buildAnswer,
 	dismissedAnswer,
@@ -910,8 +912,21 @@ describe("question context renders as markdown everywhere (owner, 2026-10-12)", 
 		assert.equal(answer.questionType, "check");
 		assert.equal(answer.committed, input.correctAnswer);
 		const settledHtml = renderToStaticMarkup(<AnsweredCard answer={answer} input={input} />);
-		assert.match(settledHtml, /The answer:/, "settled explain card shows committed answer label");
-		assert.match(settledHtml, /Phrenic nerve \(C3–C5 keeps the diaphragm alive\)/);
+		const collapsedTrigger = parseHTML(settledHtml).document.querySelector('[data-testid="tucked-answer"] > button');
+		assert.equal(collapsedTrigger?.textContent, "Answer", "settled explain card renders collapsed Answer disclosure button");
+		assert.equal(collapsedTrigger?.getAttribute("aria-expanded"), "false");
+		assert.ok(!settledHtml.includes("keeps the diaphragm alive"), "committed answer stays hidden while disclosure is collapsed");
 		assert.ok(settledHtml.includes("katex"), "settled explain card renders details math from parseExplainInput");
+
+		const expandedHtml = renderToStaticMarkup(
+			<AppearanceProvider initialAppearance={{ expandByDefault: { why: true } }} initialTheme={DEFAULT_THEME}>
+				<AnsweredCard answer={answer} input={input} />
+			</AppearanceProvider>,
+		);
+		const expandedTrigger = parseHTML(expandedHtml).document.querySelector('[data-testid="tucked-answer"] > button');
+		assert.equal(expandedTrigger?.textContent, "Hide answer", "expanded explain disclosure switches button label");
+		assert.equal(expandedTrigger?.getAttribute("aria-expanded"), "true");
+		assert.match(expandedHtml, /Phrenic nerve \(C3–C5 keeps the diaphragm alive\)/, "expanded explain disclosure reveals committed answer");
+		assert.ok(expandedHtml.includes("katex"), "expanded explain card preserves details math from parseExplainInput");
 	});
 });

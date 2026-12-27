@@ -504,8 +504,8 @@ describe("adaptive teach prompt overrides (8-row composition matrix + token-delt
 		"teacher/10-planning.md",
 		"shared/20-question-tools.md",
 	] as const;
-	// Baseline char count of the 4 factory files (LF-normalized) prior to adaptive-teach-v1.
-	const BASELINE_FOUR_FILES_CHARS = 16132;
+	// Baseline char count of the 4 factory files (LF-normalized) on main prior to adaptive-teach-v1.
+	const BASELINE_FOUR_FILES_CHARS = 16262;
 
 	const SYNCED_OVERRIDES: Record<string, string> = {
 		"teacher/10-planning.md": [

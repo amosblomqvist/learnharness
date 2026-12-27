@@ -412,4 +412,52 @@ describe("createTeacherAgent adaptive single-question guard (integration)", () =
 		assert.equal(results.find((r) => r.toolCallId === "c-legacy-quiz")?.isError, false);
 		assert.equal(results.find((r) => r.toolCallId === "c-legacy-ask")?.isError, false);
 	});
+
+	it("computes enforceSingleQuestion against filtered phaseTools when a plugin teaching kind narrows tools", async () => {
+		const chat = createPlannedChat("Plugin teaching kind narrows explain");
+		// Kind disables explain even though teachQuestionMode is adaptive -> only quiz + ask_user_question survive in phaseTools
+		const narrowedEngine = makeEngine([
+			fauxAssistantMessage([
+				fauxToolCall("quiz", VALID_QUIZ, { id: "c-kind-quiz" }),
+				fauxToolCall("ask_user_question", VALID_ASK, { id: "c-kind-ask" }),
+			], { stopReason: "toolUse" }),
+		]);
+		const narrowed = createTeacherAgent(
+			{ chatId: chat.id, chatStore, jobStore, spawn: () => {} },
+			{
+				engine: narrowedEngine,
+				chatId: chat.id,
+				teachQuestionMode: "adaptive",
+				sessionKind: { id: "fixture:quiz-only", tools: { teacher: { explain: false } } },
+			},
+		);
+		const narrowedToolNames = narrowed.state.tools.map((t) => t.name);
+		assert.equal(narrowedToolNames.includes("quiz"), true);
+		assert.equal(narrowedToolNames.includes("explain"), false);
+		await narrowed.prompt("Narrowed kind");
+		const narrowedResults = narrowed.state.messages.filter((m) => m.role === "toolResult");
+		assert.equal(narrowedResults.find((r) => r.toolCallId === "c-kind-quiz")?.isError, false);
+		assert.equal(narrowedResults.find((r) => r.toolCallId === "c-kind-ask")?.isError, false);
+
+		// Kind narrows an unrelated tool (grep: false) -> both quiz & explain survive in phaseTools -> single-question guard stays active
+		const activeEngine = makeEngine([
+			fauxAssistantMessage([
+				fauxToolCall("quiz", VALID_QUIZ, { id: "c-kind2-quiz" }),
+				fauxToolCall("explain", VALID_EXPLAIN, { id: "c-kind2-explain" }),
+			], { stopReason: "toolUse" }),
+		]);
+		const active = createTeacherAgent(
+			{ chatId: chat.id, chatStore, jobStore, spawn: () => {} },
+			{
+				engine: activeEngine,
+				chatId: chat.id,
+				teachQuestionMode: "adaptive",
+				sessionKind: { id: "fixture:no-grep", tools: { teacher: { grep: false } } },
+			},
+		);
+		await active.prompt("Both quiz and explain kept");
+		const activeResults = active.state.messages.filter((m) => m.role === "toolResult");
+		assert.equal(activeResults.find((r) => r.toolCallId === "c-kind2-quiz")?.isError, false);
+		assert.equal(activeResults.find((r) => r.toolCallId === "c-kind2-explain")?.isError, true);
+	});
 });
