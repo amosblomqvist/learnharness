@@ -185,7 +185,7 @@ export function AmendConcludeCard({ part }: ArtifactPartProps) {
 	const outcome = typeof input.outcome === "string" ? input.outcome.trim() : "";
 	const badgeLabel = OUTCOME_LABEL[outcome] ?? null;
 	return (
-		<div data-testid="amend-conclude-card" className="my-1 px-1 text-xs text-muted-foreground/75">
+		<div data-testid="amend-conclude-card" className="px-1 text-xs text-muted-foreground/75">
 			Verdict amended{badgeLabel !== null ? ` · ${badgeLabel}` : ""}
 		</div>
 	);

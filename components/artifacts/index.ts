@@ -70,6 +70,6 @@ export function artifactTranscriptKind(Builtin: ComponentType<ArtifactPartProps>
 }
 
 export function artifactTranscriptEntryKind(Builtin: ComponentType<ArtifactPartProps>): PluginTranscriptEntry["kind"] {
-	if (Builtin === ProblemCard || Builtin === ConcludeCard) return "problem";
+	if (Builtin === ProblemCard || Builtin === ConcludeCard || Builtin === AmendConcludeCard) return "problem";
 	return Builtin === ToolCallCard ? "tool" : "artifact";
 }

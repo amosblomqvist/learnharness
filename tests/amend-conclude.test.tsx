@@ -27,6 +27,7 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { installModalDom } from "./modal-dom.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ConcludeCard, AmendConcludeCard } from "../components/practice-cards.tsx";
+import { artifactTranscriptEntryKind } from "../components/artifacts/index.ts";
 import { ToolPartRenderer, reservedToolRendererNames } from "../components/plugin-renderers.tsx";
 
 import * as nativeMessages from "../src/core/native-messages.ts";
@@ -45,7 +46,13 @@ import { toolActivityLabel } from "../src/core/pending.ts";
 import { projectView, type LiveExecution, type LiveTurnState } from "../src/core/view.ts";
 import { messageMarkdown, sessionMarkdown } from "../src/core/session-markdown.ts";
 import { sideChatLessonDocument } from "../src/core/side-chat.ts";
-import { readPluginProblemSnapshot, type PluginProblemSnapshot } from "../src/core/plugin-problems.ts";
+import { readPluginProblemSnapshot, type PluginProblemSnapshot, type PluginSelectedProblemSnapshot } from "../src/core/plugin-problems.ts";
+import type { SelectedPracticeCloseAck } from "../src/core/plugin-practice.ts";
+import { applySessionKindToolDelta } from "../src/core/plugin-session-kinds.ts";
+import { ToolCallIdUniquifier } from "../src/server/pi/call-ids.ts";
+import { pluginConcludeTools } from "../src/agent/plugin-problem-tools.ts";
+import { SelectedPracticeLedger } from "../src/agent/selected-practice.ts";
+import { Type } from "typebox";
 import type { ArtifactPartProps } from "../src/core";
 
 import * as practiceToolsMod from "../src/agent/tools/practice.ts";
@@ -564,7 +571,7 @@ describe("amend_conclude practice tool & gate", () => {
 
 		// Clean pose (native or plugin via admitPracticeProblem) clears lastConcludeCallId
 		const admitted = admitPracticeProblem(gate, {}, undefined, "code_problem");
-		assert.equal(admitted, undefined);
+		assert.equal("error" in admitted, false);
 		assert.equal(gate.problemActive, true);
 		assert.equal(gate.lastConcludeCallId, null);
 	});
@@ -665,8 +672,9 @@ describe("amend_conclude view, session-markdown & side-chat", () => {
 // ── 4. Component / UI ────────────────────────────────────────────────────────
 
 describe("amend_conclude UI components", () => {
-	it("reserves amend_conclude in reservedToolRendererNames", () => {
+	it("reserves amend_conclude in reservedToolRendererNames and classifies AmendConcludeCard as problem", () => {
 		assert.ok(reservedToolRendererNames().includes("amend_conclude"));
+		assert.equal(artifactTranscriptEntryKind(AmendConcludeCard), "problem");
 	});
 
 	it("ConcludeCard shows effective verdict + Amended badge, and MetadataPopover displays original + reason + revisions", async () => {
@@ -765,6 +773,7 @@ describe("amend_conclude UI components", () => {
 		);
 		assert.match(okHtml, /data-testid="amend-conclude-card"/);
 		assert.match(okHtml, /Verdict amended · Solved/);
+		assert.doesNotMatch(okHtml, /\bmy-1\b/);
 
 		for (const state of ["output-error", "input-available", "input-streaming"] as const) {
 			const hidden = renderToStaticMarkup(
@@ -898,5 +907,277 @@ describe("amend_conclude E2E practice flow (handleChatRequest)", () => {
 			msgs: readonly LhMessage[],
 		) => string | null;
 		assert.equal(amendable(afterNextPose), null);
+	});
+});
+
+// ── 6. v2 Selected Practice Boundary Isolation (#1745 / #1763) ───────────────
+
+describe("amend_conclude isolation across v2 selected plugin practice boundaries", () => {
+	const selectedSnapshot = (problemId = "sel_prob_1"): PluginSelectedProblemSnapshot => ({
+		protocolVersion: 2,
+		problemId,
+		pluginId: "fixture",
+		typeId: "drill",
+		label: "Selected drill",
+		contractVersion: 1,
+		input: { statement: "Solve the selected drill.", payload: { seed: 1 } },
+		problemSchema: { type: "object", properties: { seed: { type: "number" } }, required: ["seed"] },
+		submissionSchema: { type: "string" },
+		requiresSubmissionRefinement: false,
+		requiresProcessing: false,
+		conclude: {
+			typeId: "drill_close",
+			contractVersion: 1,
+			toolName: "drill_close",
+			conclusionSchema: { type: "object", properties: { score: { type: "number" } }, required: ["score"] },
+		},
+	});
+
+	function selectedPoseMessages(callId = "call_sel_1", problemId = "sel_prob_1") {
+		const snapshot = selectedSnapshot(problemId);
+		const occurrence = { messageId: `msg_sel_${callId}`, contentIndex: 0, toolCallId: callId, toolName: "drill_pose" };
+		const assistant: LhMessage & AssistantMessage = {
+			id: occurrence.messageId,
+			role: "assistant",
+			content: [{ type: "toolCall", id: callId, name: "drill_pose", arguments: snapshot.input as never }],
+			timestamp: 100,
+			...STAMPS,
+		};
+		const ack: LhMessage & ToolResultMessage = {
+			id: `msg_sel_ack_${callId}`,
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "drill_pose",
+			content: [{ type: "text", text: "Problem posed." }],
+			details: {},
+			isError: false,
+			timestamp: 101,
+			lhPracticePose: { occurrence, snapshot },
+		};
+		return { snapshot, occurrence, messages: [assistant, ack] as LhMessage[] };
+	}
+
+	function selectedCloseMessages(
+		pose: ReturnType<typeof selectedPoseMessages>,
+		callId = "call_sel_close_1",
+	): LhMessage[] {
+		const closeOccurrence = {
+			messageId: `msg_close_${callId}`,
+			contentIndex: 0,
+			toolCallId: callId,
+			toolName: "drill_close",
+		};
+		const closeInput = { statement: "Closed selected drill.", payload: { score: 1 } };
+		const closeAck: SelectedPracticeCloseAck = {
+			protocolVersion: 1,
+			problemId: pose.snapshot.problemId,
+			problem: pose.occurrence,
+			occurrence: closeOccurrence,
+			pluginId: "fixture",
+			typeId: "drill_close",
+			contractVersion: 1,
+			input: closeInput,
+			attemptIds: [],
+		};
+		const assistant: LhMessage & AssistantMessage = {
+			id: closeOccurrence.messageId,
+			role: "assistant",
+			content: [{ type: "toolCall", id: callId, name: "drill_close", arguments: closeInput }],
+			timestamp: 110,
+			...STAMPS,
+		};
+		const ack: LhMessage & ToolResultMessage = {
+			id: `msg_close_ack_${callId}`,
+			role: "toolResult",
+			toolCallId: callId,
+			toolName: "drill_close",
+			content: [{ type: "text", text: "Concluded." }],
+			details: {},
+			isError: false,
+			timestamp: 111,
+			lhPracticeClose: closeAck,
+		};
+		return [assistant, ack];
+	}
+
+	it("never reaches past a v2 selected pose, selected dismissal, or paired v2 close to amend an older native conclude", async () => {
+		const native1: LhMessage[] = [
+			assistantCalls([{ id: "p1", name: PRACTICE_PROBLEM_TOOL, arguments: POSE_ARGS }]),
+			toolResult("p1", PRACTICE_PROBLEM_TOOL),
+			assistantCalls([{ id: "c1", name: PRACTICE_CONCLUDE_TOOL, arguments: CONCLUDE_HINTS_ARGS }]),
+			toolResult("c1", PRACTICE_CONCLUDE_TOOL),
+		];
+		assert.equal(nativeMessages.amendableConcludeCallIdOf(native1), "c1");
+
+		// 1. Active v2 selected pose blocks amending c1
+		const sel = selectedPoseMessages("sel_p1", "sel_1");
+		const withSelectedActive: LhMessage[] = [...native1, ...sel.messages];
+		assert.equal(nativeMessages.amendableConcludeCallIdOf(withSelectedActive), null);
+
+		// 2. Dismissed v2 selected problem stops backward scan — never reaches c1
+		const dismissedSelected: LhMessage[] = [
+			...withSelectedActive,
+			{
+				id: "msg_sel_dismiss_1",
+				role: "custom",
+				customType: "selected-practice-dismissed",
+				content: "",
+				display: false,
+				details: { problemId: sel.snapshot.problemId, occurrence: sel.occurrence },
+				timestamp: 105,
+			},
+		];
+		assert.equal(nativeMessages.amendableConcludeCallIdOf(dismissedSelected), null);
+
+		// 3. Closed v2 selected problem stops backward scan — never reaches c1
+		const closedSelected: LhMessage[] = [...withSelectedActive, ...selectedCloseMessages(sel, "sel_c1")];
+		assert.equal(nativeMessages.amendableConcludeCallIdOf(closedSelected), null);
+
+		// Gate & amend_conclude tool refuse across all three boundaries
+		for (const transcript of [withSelectedActive, dismissedSelected, closedSelected]) {
+			const gate = createPracticeGate({
+				chatId: "sel-boundary",
+				chatStore: { getChat: () => ({ messages: transcript }) },
+			});
+			assert.equal(gate.lastConcludeCallId, null);
+			const res = await practiceToolsMod.amendConcludeTool(gate).execute("a_bad", AMEND_SOLVED_ARGS as never);
+			assert.equal(res.isError, true);
+		}
+
+		// 4. A LATER native problem + native conclude AFTER the closed selected problem IS amendable
+		const afterLaterNative: LhMessage[] = [
+			...closedSelected,
+			assistantCalls([{ id: "p2", name: PRACTICE_PROBLEM_TOOL, arguments: POSE_ARGS }]),
+			toolResult("p2", PRACTICE_PROBLEM_TOOL),
+			assistantCalls([{ id: "c2", name: PRACTICE_CONCLUDE_TOOL, arguments: CONCLUDE_HINTS_ARGS }]),
+			toolResult("c2", PRACTICE_CONCLUDE_TOOL),
+		];
+		assert.equal(nativeMessages.amendableConcludeCallIdOf(afterLaterNative), "c2");
+	});
+
+	it("clears gate.lastConcludeCallId in pluginConcludeTools and hides amend_conclude during active selected poses or native-off kinds", async () => {
+		const sel = selectedPoseMessages("sel_p2", "sel_2");
+		const gate = {
+			problemActive: true,
+			selected: { occurrence: sel.occurrence, snapshot: sel.snapshot },
+			lastConcludeCallId: "stale_native_conclude",
+		};
+		const ledger = new SelectedPracticeLedger(false);
+		const closeDef = {
+			id: "drill_close",
+			label: "Close drill",
+			contractVersion: 1,
+			tool: { toolName: "drill_close", description: "Close selected drill" },
+			conclusionSchema: Type.Object({ score: Type.Number() }),
+		};
+		const closeTool = pluginConcludeTools(
+			[{ pluginId: "fixture", definition: closeDef, signal: new AbortController().signal, requireActive() {} }],
+			gate,
+			ledger,
+			{ source: { authority: () => "record" } } as never,
+		)[0]!;
+		const closeArgs = { statement: "Done.", payload: { score: 1 } };
+		const assistantMsg: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call_sel_close", name: "drill_close", arguments: closeArgs }],
+			timestamp: 200,
+			...STAMPS,
+		};
+		// Seed validated call on the ledger so pluginConcludeTools succeeds
+		ledger.bind({ subscribe() { return () => {}; } } as never, ["drill_pose"], ["drill_close"]);
+		ledger.validatedCall({ assistantMessage: assistantMsg, toolCall: assistantMsg.content[0] as never, args: closeArgs } as never);
+		const closed = await closeTool.execute("call_sel_close", closeArgs);
+		assert.equal(closed.isError, undefined);
+		assert.equal(gate.problemActive, false);
+		assert.equal(gate.selected, undefined);
+		assert.equal(gate.lastConcludeCallId, null, "paired v2 close must clear lastConcludeCallId");
+
+		// teacher-agent hides amend_conclude when pendingPose (gate.selected) is active
+		const faux = createFauxCore({});
+		const agent = createPracticeAgent(
+			{ chatId: "sel-hide", chatStore: { getChat: () => ({ messages: sel.messages }) } },
+			{
+				chatId: "sel-hide",
+				engine: { model: faux.getModel(), streamFn: faux.streamSimple },
+				sessionKind: {
+					id: "fixture:drill",
+					shape: "practice",
+					selected: { shape: "practice", pluginId: "fixture", pairs: [{ problemTypeId: "drill", concludeTypeId: "drill_close" }] },
+				} as never,
+			},
+		);
+		const toolNames = agent.state.tools.map((t) => t.name);
+		assert.equal(toolNames.includes("problem"), false);
+		assert.equal(toolNames.includes("conclude"), false);
+		assert.equal(toolNames.includes("amend_conclude"), false, "amend_conclude must stay hidden while a selected pose is pending");
+
+		// applySessionKindToolDelta hides amend_conclude when selected practice disables native problem
+		const filtered = applySessionKindToolDelta(
+			[{ name: "problem" }, { name: "conclude" }, { name: "amend_conclude" }, { name: "read" }],
+			{ problem: false },
+			"practice",
+			true,
+		).map((t) => t.name);
+		assert.deepEqual(filtered, ["read"]);
+	});
+
+	it("ToolCallIdUniquifier clears lastConcludeRemap on clean lhPracticePose results", () => {
+		const sel = selectedPoseMessages("call_0", "sel_remap");
+		const u = new ToolCallIdUniquifier(["call_0"]);
+		const concludeMsg: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call_0", name: "conclude", arguments: CONCLUDE_HINTS_ARGS }],
+			timestamp: 1,
+			...STAMPS,
+		};
+		const concludeRes: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: "call_0",
+			toolName: "conclude",
+			content: [],
+			details: null,
+			isError: false,
+			timestamp: 2,
+		};
+		const poseMsg = sel.messages[0]!;
+		const poseRes = sel.messages[1]!;
+		const strayAmendMsg: AssistantMessage = {
+			role: "assistant",
+			content: [{ type: "toolCall", id: "call_a", name: "amend_conclude", arguments: AMEND_SOLVED_ARGS }],
+			timestamp: 102,
+			...STAMPS,
+		};
+		const strayAmendRes: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: "call_a",
+			toolName: "amend_conclude",
+			content: [],
+			details: { targetConcludeCallId: "call_0" },
+			isError: false,
+			timestamp: 103,
+		};
+		u.event({ type: "message_start", message: { role: "assistant", content: [] } } as never);
+		u.event({ type: "message_end", message: concludeMsg } as never);
+		u.event({ type: "tool_execution_end", toolCallId: "call_0", toolName: "conclude", result: concludeRes, isError: false } as never);
+		u.event({ type: "message_start", message: { role: "assistant", content: [] } } as never);
+		u.event({ type: "message_end", message: poseMsg } as never);
+		u.event({ type: "tool_execution_end", toolCallId: "call_0", toolName: "drill_pose", result: poseRes, isError: false } as never);
+		u.event({ type: "message_start", message: { role: "assistant", content: [] } } as never);
+		u.event({ type: "message_end", message: strayAmendMsg } as never);
+		const amendEvt = u.event({
+			type: "tool_execution_end",
+			toolCallId: "call_a",
+			toolName: "amend_conclude",
+			result: strayAmendRes,
+			isError: false,
+		} as never) as { result: { details: { targetConcludeCallId: string } } };
+		assert.equal(amendEvt.result.details.targetConcludeCallId, "call_0", "lhPracticePose must clear prior conclude remap");
+
+		const settled = u.remapSettled([concludeMsg, concludeRes, poseMsg, poseRes, strayAmendMsg, strayAmendRes]) as ToolResultMessage[];
+		assert.equal(
+			(settled[5]!.details as { targetConcludeCallId: string }).targetConcludeCallId,
+			"call_0",
+			"remapSettled must also clear prior conclude remap on lhPracticePose",
+		);
 	});
 });

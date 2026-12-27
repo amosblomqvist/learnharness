@@ -685,8 +685,8 @@ describe("a practice-shaped plugin kind's prompt and tool delta", () => {
 		assert.ok(kind.state.systemPrompt.startsWith("KIND PRACTICE TEXT"));
 		assert.ok(!kind.state.systemPrompt.includes("You run practice sessions."));
 		assert.ok(native.state.systemPrompt.includes("You run practice sessions."), "native practice unchanged");
-		assert.deepEqual(tools(native), ["conclude", "find", "grep", "ls", "problem", "read"]);
-		assert.deepEqual(tools(kind), ["conclude", "find", "ls", "read"]);
+		assert.deepEqual(tools(native), ["amend_conclude", "conclude", "find", "grep", "ls", "problem", "read"]);
+		assert.deepEqual(tools(kind), ["amend_conclude", "conclude", "find", "ls", "read"]);
 		const listed = createPracticeAgent(ctxOf([]), { engine, sessionKind: { ...sessionKind, prompts: { practice: [{ text: "ONLY THIS" }] } } });
 		assert.equal(listed.state.systemPrompt, "ONLY THIS");
 	});
