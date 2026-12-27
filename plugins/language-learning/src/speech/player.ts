@@ -147,15 +147,7 @@ export function createSpeechPlayer(deps: {
     try {
       const loaded = await deps.load({ regenerate: true });
       if (disposed) return { outcome: "superseded" };
-      // Swap: anything still tied to the old clip is fenced, then the old clip is released.
-      token++;
-      stopWatching();
-      line = undefined;
-      speak(undefined);
-      release();
-      fresh = loaded;
-      deps.loaded?.(loaded);
-      update({ phase: "ready", ...(loaded.warning ? { message: loaded.warning } : {}) });
+      swap(loaded);
       return { outcome: "ready" };
     } catch (error) {
       if (disposed) return { outcome: "superseded" };
@@ -299,17 +291,24 @@ export function createSpeechPlayer(deps: {
     update({ phase: "loading", rate: requestedRate, preload: true });
     await fetchClip(current);
   }
-  /** A new take arrived that another player asked for (the card was closed and shown again meanwhile): what is loaded
-   * or loading here is the old one, which must not count as heard. It is dropped and the new one loaded. The player
-   * that asked swaps the take in itself. */
-  function replaced() {
-    if (disposed || regenerating || (!media && state.phase !== "loading")) return;
-    stop();
+  /** Puts a new take in place of whatever is loaded or loading, which must not count as heard; it never plays by
+   * itself. */
+  function swap(take: LoadedAudio) {
     token++;
+    stopWatching();
+    line = undefined;
+    speak(undefined);
     release();
-    fresh = undefined;
-    update({ phase: "idle" });
-    void preload();
+    fresh = take;
+    deps.loaded?.(take);
+    update({ phase: "ready", ...(take.warning ? { message: take.warning } : {}) });
+  }
+  /** A new take that another player asked for: the card was closed and shown again while it was made. The player
+   * that asked swaps it in itself. */
+  function replaced(take: LoadedAudio) {
+    if (disposed || regenerating) return;
+    stop();
+    swap(take);
   }
   /** A new speed for what plays now, a pause resumed and every later play. */
   function setRate(rate: PlaybackRate) {

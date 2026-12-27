@@ -466,17 +466,16 @@ test("the time reads whole seconds as m:ss, never below zero, and past an hour i
   assert.equal(clock(3600), "60:00");
 });
 
-test("a new take replaces only a kept clip: a card whose clip was let go asks again", async () => {
+test("a new take is kept even if the card's clip was let go while it was made: the card plays it without asking again", async () => {
   const store = createPlaybackStore();
   const asked: string[] = [];
   const open = (id: string) => cardLoader(store, id, async () => { asked.push(id); return clip(); })();
-  store.keepClip("never-open", await clip());
-  await open("never-open");
-  assert.deepEqual(asked, ["never-open"], "nothing was kept for it before");
-  const take = await clip();
-  store.keepClip("never-open", take);
-  assert.equal(await open("never-open"), take, "the kept clip is now the new take");
-  assert.deepEqual(asked, ["never-open"]);
+  await open("q1");
+  for (let n = 2; n <= KEPT_CLIPS + 1; n++) await open(`q${n}`);
+  const take = clip();
+  store.keepClip("q1", take);
+  assert.equal(await open("q1"), take);
+  assert.equal(asked.filter(id => id === "q1").length, 1);
 });
 
 test("a card shows the question's saved speed once it arrives and plays at it; a switch is saved", async () => {
@@ -530,3 +529,42 @@ test("a card holding the old take when a new one arrives drops it: the old recor
   assert.equal(store.get("q1").completed, true);
   again.close();
 });
+
+for (const reopened of ["before", "after"]) {
+  test(`a card whose clip was let go and that is opened again ${reopened} a new take arrives plays that take, with no request for it`, async () => {
+    const store = createPlaybackStore();
+    let finishTake!: (clip: LoadedAudio) => void, ordinary = 0;
+    const load = async (_text: string, _language: string, options?: { regenerate?: boolean }) =>
+      (options?.regenerate ? new Promise<LoadedAudio>(resolve => { finishTake = resolve; }) : (ordinary++, clip()));
+    const open = async () => {
+      const fake = environment(), container = document.createElement("div"), controller = new AbortController(), played: Blob[] = [];
+      fake.env.createURL = blob => { played.push(blob); return "blob:test"; };
+      mountQuestion(container, { ...mountProps(), signal: controller.signal }, { ui, load, store, environment: fake.env });
+      await flush();
+      return { ...fake, container, played, close: () => controller.abort() };
+    };
+    const first = await open();
+    click(parts(first.container).play);
+    await flush();
+    first.end();
+    click(first.container.querySelector("[data-testid=listening-regenerate]"));
+    await flush();
+    first.close();
+    // Other cards are shown meanwhile, so this one's clip is let go.
+    for (let n = 0; n < KEPT_CLIPS; n++) await cardLoader(store, `other${n}`, async () => clip())();
+    const take = clip();
+    let again = reopened === "before" ? await open() : undefined;
+    finishTake(take);
+    await flush();
+    again ??= await open();
+    const asked = ordinary;
+    click(parts(again.container).play);
+    await flush();
+    assert.equal(again.played.at(-1), take.blob);
+    assert.equal(ordinary, asked, "Play asked for nothing");
+    assert.equal(ordinary, reopened === "before" ? 2 : 1);
+    again.end();
+    assert.equal(store.get("q1").completed, true);
+    again.close();
+  });
+}

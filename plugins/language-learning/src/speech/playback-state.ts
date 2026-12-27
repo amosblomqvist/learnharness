@@ -52,9 +52,15 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
   const clips = new Map<string, { clip: Promise<LoadedAudio>; kind?: string }>();
   const listeners = new Map<string, Set<(record: PlaybackRecord) => void>>();
   /** Mounted players of open cards, told when their question gets a new take. */
-  const takeListeners = new Map<string, Set<() => void>>();
+  const takeListeners = new Map<string, Set<(take: LoadedAudio) => void>>();
+  const answered = new Set<string>();
   /** Dictogloss listens being given back to the backend, by question. */
   const givingBack = new Map<string, Promise<unknown>>();
+  const keep = (questionId: string, entry: { clip: Promise<LoadedAudio>; kind?: string }) => {
+    clips.delete(questionId);
+    clips.set(questionId, entry);
+    while (clips.size > KEPT_CLIPS) clips.delete(clips.keys().next().value!);
+  };
   let stopActive: (() => boolean) | undefined;
   const stopPlayback = () => stopActive?.() ?? false;
   /** Opened questions: their chat, what is on disk, and the load or save under way. */
@@ -138,26 +144,22 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
     clip(questionId: string, load: () => Promise<LoadedAudio>, kind?: string): Promise<LoadedAudio> {
       const known = clips.get(questionId);
       if (known) {
-        // Most recently used last, so the first entry is the one to let go.
-        clips.delete(questionId);
-        clips.set(questionId, known);
+        keep(questionId, known);
         return known.clip;
       }
       const pending = load();
       const entry = { clip: pending, ...(kind ? { kind } : {}) };
-      clips.set(questionId, entry);
-      while (clips.size > KEPT_CLIPS) clips.delete(clips.keys().next().value!);
+      keep(questionId, entry);
       pending.catch(() => { if (clips.get(questionId) === entry) clips.delete(questionId); });
       return pending;
     },
-    /** A new take replaces the kept clip. Only a kept clip is replaced: after an answer, or once the clip was let go,
-     * nothing is kept again (the speech cache already holds the new take). */
-    keepClip(questionId: string, clip: LoadedAudio): void {
-      const known = clips.get(questionId);
-      if (known) clips.set(questionId, { ...known, clip: Promise.resolve(clip) });
-      for (const listener of [...takeListeners.get(questionId) ?? []]) listener();
+    /** A new take replaces the question's clip, and is handed to every card showing it. It is kept even when the clip
+     * was let go while it was made, since the speech cache may have failed to save it. Not after an answer. */
+    keepClip(questionId: string, clip: LoadedAudio, kind?: string): void {
+      if (!answered.has(questionId)) keep(questionId, { clip: Promise.resolve(clip), ...(kind ? { kind } : {}) });
+      for (const listener of [...takeListeners.get(questionId) ?? []]) listener(clip);
     },
-    onNewTake(questionId: string, listener: () => void): () => void {
+    onNewTake(questionId: string, listener: (take: LoadedAudio) => void): () => void {
       const set = takeListeners.get(questionId) ?? new Set();
       set.add(listener);
       takeListeners.set(questionId, set);
@@ -169,10 +171,10 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
     },
     givenBack(questionId: string): Promise<unknown> { return givingBack.get(questionId) ?? Promise.resolve(); },
     /** The card is answered: its replay loads on Play, so the open card's clip is let go. */
-    forgetClip(questionId: string): void { clips.delete(questionId); },
+    forgetClip(questionId: string): void { answered.add(questionId); clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },
-    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); givingBack.clear(); clips.clear(); opened.clear(); },
+    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); answered.clear(); givingBack.clear(); clips.clear(); opened.clear(); },
   };
 }
 export type PlaybackStore = ReturnType<typeof createPlaybackStore>;
@@ -227,7 +229,7 @@ export const DIALOGUE_CLIPS = "dialogue";
  * full-playback gate here, so the gate follows the kept clip even when the card closed before the take arrived. */
 export function cardLoader(store: PlaybackStore, questionId: string, load: (options?: LoadOptions) => Promise<LoadedAudio>, kind?: string): (options?: LoadOptions) => Promise<LoadedAudio> {
   return options => options?.regenerate
-    ? load(options).then(clip => { store.keepClip(questionId, clip); store.update(questionId, regenerated); return clip; })
+    ? load(options).then(clip => { store.keepClip(questionId, clip, kind); store.update(questionId, regenerated); return clip; })
     : store.clip(questionId, () => load(), kind);
 }
 
