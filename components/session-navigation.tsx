@@ -5,6 +5,7 @@ import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to
 import { messageAnchorId, messageIdFromHash } from "@/src/core";
 import type { VirtualTranscriptHandle } from "./virtual-transcript";
 import type { OverviewDestination } from "./session-overview-model";
+import { ARRIVAL_MS } from "./arrival-flash";
 
 export type SessionScrollContext = Pick<StickToBottomContext, "scrollRef" | "stopScroll">;
 
@@ -40,7 +41,6 @@ export function scrollSessionTarget(target: Range | HTMLElement, scope: HTMLElem
 	}
 }
 
-const ARRIVAL_MS = 650;
 const flashes = new WeakMap<HTMLElement, { target: HTMLElement; band: HTMLElement; timer: number }>();
 function clearSourceHighlight(scope: HTMLElement) {
 	const flash = flashes.get(scope);

@@ -76,7 +76,7 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const input = document.createElement("input");
 		const range = document.createElement("input"); range.type = "range";
 		const select = document.createElement("select");
-		for (const control of [input, range, select]) {
+		for (const control of [input, select]) {
 			host.append(control); control.focus();
 			assert.equal((await key("1", control)).defaultPrevented, false, control.tagName);
 			assert.equal(row(host, 0).getAttribute("aria-checked"), "false");
@@ -90,6 +90,11 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); document.body.append(dialog);
 		try { await key("1", dialog); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "dialog"); } finally { dialog.remove(); }
 		assert.equal(row(host, 0).getAttribute("aria-checked"), "false"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "false");
+		// A slider is not a text field: it keeps its arrows, not digits.
+		host.append(range); range.focus();
+		assert.equal((await key("1", range)).defaultPrevented, true);
+		assert.equal(row(host, 0).getAttribute("aria-checked"), "true");
+		range.remove();
 	});
 });
 
