@@ -217,6 +217,22 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
     if (error instanceof SpeechError && error.missingPermission === "Voices: Read" && voicesReadable) { voicesReadable = false; changed(); }
   };
 
+  /** Asks the provider with the saved key. If that key is replaced or removed meanwhile, the answer (or failure) is
+   * the old key's: it is dropped, and asked for again with the key saved now. */
+  const withKey = async <T>(provider: { id: string; label: string }, request: (apiKey: string) => Promise<T>): Promise<T> => {
+    for (;;) {
+      const apiKey = store.key(provider.id);
+      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
+      try {
+        const answer = await request(apiKey);
+        if (store.key(provider.id) === apiKey) return answer;
+      } catch (error) {
+        if (store.key(provider.id) === apiKey) throw error;
+      }
+      assertActive();
+    }
+  };
+
   /** A listed voice is used as listed; a pasted one is checked with the provider. Without the
    * "Voices: Read" permission (or without a key) the bare ID is saved, so nothing that worked
    * before stops working. */
@@ -225,14 +241,15 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
     const provider = providerFor(settings);
     const known = listedVoices.get(provider.id)?.find(voice => voice.voiceId === voiceId);
     if (known) return known;
-    const apiKey = store.key(provider.id);
-    if (!apiKey) return { voiceId };
+    if (!store.key(provider.id)) return { voiceId };
     try {
-      const voice = await provider.getVoice(apiKey, voiceId, lifetime);
+      const voice = await withKey(provider, apiKey => provider.getVoice(apiKey, voiceId, lifetime));
       // The key can read voices after all (for example, the permission was turned on since).
       voicesReadable = true;
       return voice;
     } catch (error) {
+      // The key was removed during the check.
+      if (error instanceof SpeechError && error.code === "key_missing") return { voiceId };
       noteVoicesError(error);
       if (error instanceof SpeechError && error.missingPermission === "Voices: Read") return { voiceId };
       if (error instanceof SpeechError) throw new Error(error.message);
@@ -252,9 +269,7 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
     async listModels() {
       const settings = store.settings();
       const provider = providerFor(settings);
-      const apiKey = store.key(provider.id);
-      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
-      const models = await provider.listModels(apiKey, lifetime);
+      const models = await withKey(provider, apiKey => provider.listModels(apiKey, lifetime));
       assertActive();
       listed.set(provider.id, models);
       const dialogueModels = models.filter(model => provider.isDialogueModel(model));
@@ -275,10 +290,8 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
     async listVoices() {
       const settings = store.settings();
       const provider = providerFor(settings);
-      const apiKey = store.key(provider.id);
-      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key first.`);
       let voices: VoiceRef[];
-      try { voices = await provider.listVoices(apiKey, lifetime); }
+      try { voices = await withKey(provider, apiKey => provider.listVoices(apiKey, lifetime)); }
       catch (error) { noteVoicesError(error); throw error; }
       assertActive();
       listedVoices.set(provider.id, voices);

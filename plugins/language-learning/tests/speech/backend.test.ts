@@ -35,13 +35,15 @@ async function harness(t: { after(fn: () => Promise<unknown>): unknown }, dataDi
   const models = [other, flash];
   const voices: VoiceRef[] = [diego, lucia];
   const lookups: string[] = [];
-  const voiceBehavior: { list?: () => VoiceRef[]; get?: (voiceId: string) => VoiceRef } = {};
+  const voiceBehavior: { list?: () => VoiceRef[]; get?: (voiceId: string) => VoiceRef; hold?: (apiKey: string) => Promise<unknown> } = {};
+  /** Holds a request made with this key for as long as the test wants; every key here starts with KEY. */
+  const held = async (apiKey: string) => { assert.ok(apiKey.startsWith(KEY)); await voiceBehavior.hold?.(apiKey); };
   const provider: TtsProvider = {
     ...base,
-    listModels: async apiKey => { assert.equal(apiKey, KEY); return [...models]; },
-    listVoices: async apiKey => { assert.equal(apiKey, KEY); return voiceBehavior.list ? voiceBehavior.list() : [...voices]; },
+    listModels: async apiKey => { await held(apiKey); return [...models]; },
+    listVoices: async apiKey => { await held(apiKey); return voiceBehavior.list ? voiceBehavior.list() : [...voices]; },
     getVoice: async (apiKey, voiceId) => {
-      assert.equal(apiKey, KEY);
+      await held(apiKey);
       lookups.push(voiceId);
       if (voiceBehavior.get) return voiceBehavior.get(voiceId);
       const known = [...voices, rachel].find(voice => voice.voiceId === voiceId);
@@ -176,6 +178,38 @@ test("the reset notice clears once each reset file is saved again", async t => {
   const ready = await makeReady(h);
   assert.equal(ready.ready, true);
   assert.equal(ready.notice, undefined);
+  h.cleanup();
+});
+
+test("a list asked for with a key that is then replaced or removed is asked for again with the key saved now", async t => {
+  const h = await harness(t);
+  await h.call("save-key", { apiKey: KEY });
+  const asked: string[] = [];
+  let release!: () => void;
+  let gate = new Promise<void>(resolve => { release = resolve; });
+  h.voiceBehavior.hold = async apiKey => {
+    asked.push(apiKey);
+    if (apiKey !== KEY) return;
+    await gate;
+    throw new SpeechError("auth_failed", "ElevenLabs rejected the old key.", { missingPermission: "Voices: Read" });
+  };
+  const voices = h.call<{ voices: VoiceRef[]; status: ListeningStatus }>("list-voices");
+  const models = h.call<{ models: ModelInfo[] }>("list-models");
+  const chosen = h.call("choose-voice", { target: "listening", voiceId: rachel.voiceId });
+  await h.call("save-key", { apiKey: `${KEY}-new` });
+  release();
+  assert.deepEqual((await voices).voices, [diego, lucia]);
+  assert.equal((await voices).status.voicesReadable, true, "the old key's missing permission says nothing about the new one");
+  assert.deepEqual((await models).models, [other, flash]);
+  assert.equal((await chosen).voiceId, rachel.voiceId);
+  assert.equal((await chosen).voice?.name, "Rachel");
+  assert.deepEqual(asked.filter(key => key !== KEY).length, 3);
+  await h.call("save-key", { apiKey: KEY });
+  gate = new Promise<void>(resolve => { release = resolve; });
+  const stale = h.call("list-voices");
+  await h.call("remove-key");
+  release();
+  await assert.rejects(stale, /Add your ElevenLabs API key first/);
   h.cleanup();
 });
 
