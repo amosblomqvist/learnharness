@@ -162,3 +162,38 @@ it("get-pronunciations makes no call with words read before a removal was asked 
   assert.equal(result.error, "call_failed");
   assert.match(result.results[0].reason, /removed while/);
 });
+
+it("get-pronunciations never sends a word that is already being fetched a second time: a later call waits for that one and pays only for the other words", async t => {
+  const waiting: (() => void)[] = [];
+  let fails = false;
+  const s = await pronunciationSetup(t, { complete: async request => {
+    await new Promise<void>(resolve => { waiting.push(resolve); });
+    const words = JSON.parse(request.context.messages[0].content).words as { id: number }[];
+    return fails ? reply("", "error") : reply(answer(words.map(w => ({ id: w.id, rows: [["x", "x"]] }))));
+  } });
+  const [xing, hao, chi] = [s.ids["行"]!, s.ids["好"]!, s.ids["吃"]!];
+  const sent = () => s.requests.map(r => (JSON.parse(r.context.messages[0].content).words as { id: number }[]).map(w => w.id));
+  const finish = async () => { await flush(); for (const resolve of waiting.splice(0)) resolve(); await flush(); };
+  // One word's button, then the many-words button while that call runs.
+  const one = s.call({ itemIds: [xing] });
+  await flush();
+  const many = s.call({ itemIds: [xing, hao] });
+  const again = s.call({ itemIds: [hao] });
+  await finish();
+  assert.deepEqual(sent(), [[xing], [hao]]);
+  const [first, second, third] = await Promise.all([one, many, again]);
+  assert.deepEqual([first.error, first.saved], [null, 1]);
+  assert.deepEqual([second.error, second.saved, second.failed, second.results.map((r: any) => [r.itemId, r.ok])], [null, 2, 0, [[xing, true], [hao, true]]]);
+  assert.deepEqual([third.error, third.saved, third.results.map((r: any) => r.itemId)], [null, 1, [hao]]);
+  // A call that fails fails the waiting one too, and the word can be asked for again.
+  fails = true;
+  const failing = s.call({ itemIds: [chi] });
+  await flush();
+  const joined = s.call({ itemIds: [chi] });
+  await finish();
+  assert.deepEqual([(await failing).error, (await joined).error, s.requests.length], ["call_failed", "call_failed", 3]);
+  fails = false;
+  const retried = s.call({ itemIds: [chi] });
+  await finish();
+  assert.deepEqual([(await retried).saved, s.requests.length], [1, 4]);
+});

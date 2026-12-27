@@ -93,6 +93,8 @@ interface Repository extends QuestionsContext {
   kindOf(sessionKindId: string | undefined): LanguageKind | null;
   /** Whether the chat is older than the repository: nothing is read or saved from a development build's chats. */
   madeBefore(chatId: string): boolean;
+  /** The pronunciation calls under way, by the words each one is fetching. */
+  readonly fetching: Map<number, Promise<GetPronunciationsOutput>>;
 }
 
 export async function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): Promise<() => void> {
@@ -141,6 +143,7 @@ function repositoryOf(ctx: PluginBackendContext, options: RepositoryBackendOptio
       return !!created && Date.parse(created) < Date.parse(store.reliableSince());
     },
     changed: () => { if (live()) ctx.events.emit("changed", {}); },
+    fetching: new Map(),
     languageChat: chatId => kindOf(ctx.learning.getSession(chatId)?.kind),
   };
 }
@@ -408,22 +411,40 @@ async function itemDetail({ ctx, store }: Repository, input: unknown) {
   };
 }
 
-/** The page's pronunciation button, on the learner's click. One model call for 1 to 50 words of one language, with the
- * model pinned as extractor. It never throws: the page gets an error kind or each word's result; good words are saved,
- * failed ones stay as they were. */
-async function getPronunciations({ ctx, store, changed }: Repository, input: unknown): Promise<GetPronunciationsOutput> {
+/** The page's pronunciation button, on the learner's click, for 1 to 50 words of one language. Each call is paid, so a
+ * word already being fetched (its own button, then the button for many words) is waited for rather than sent again. It
+ * never throws: the page gets an error kind or each word's result; good words are saved, failed ones stay as they were. */
+async function getPronunciations(repo: Repository, input: unknown): Promise<GetPronunciationsOutput> {
+  const { store, fetching } = repo;
   const raw = (input as { itemIds?: unknown } | null)?.itemIds;
   const refuse = (message: string): GetPronunciationsOutput => ({ error: "invalid_request", message, results: [], saved: 0, failed: 0 });
   if (!Array.isArray(raw) || !raw.every(id => Number.isSafeInteger(id))) return refuse("Expected a list of word ids.");
   const ids = [...new Set(raw as number[])];
   if (ids.length === 0) return refuse("No words were given.");
   if (ids.length > PRONUNCIATION_BATCH) return refuse(`At most ${PRONUNCIATION_BATCH} words at a time.`);
-  // A word removed meanwhile fails on its own; the rest of the batch goes on (one language among the words that exist).
+  if (new Set(ids.flatMap(id => store.item(id)?.language ?? [])).size > 1) return refuse("The words are not all in one language.");
+  const calls = new Map(ids.flatMap(id => { const call = fetching.get(id); return call ? [[id, call] as const] : []; }));
+  const rest = ids.filter(id => !calls.has(id));
+  if (rest.length) {
+    const call = fetchPronunciations(repo, rest);
+    for (const id of rest) { calls.set(id, call); fetching.set(id, call); }
+    void call.finally(() => { for (const id of rest) fetching.delete(id); });
+  }
+  const outputs = await Promise.all(ids.map(async id => ({ id, output: await calls.get(id)! })));
+  const results = outputs.map(({ id, output }) => output.results.find(r => r.itemId === id)!);
+  const saved = results.filter(r => r.ok).length;
+  // A call's error is this one's only when none of the words asked for was saved.
+  const error = saved ? undefined : outputs.find(({ output }) => output.error !== null)?.output;
+  return { error: error?.error ?? null, ...(error?.message ? { message: error.message } : {}), results, saved, failed: ids.length - saved };
+}
+
+/** One model call for these words, with the model pinned as extractor. */
+async function fetchPronunciations({ ctx, store, changed }: Repository, ids: number[]): Promise<GetPronunciationsOutput> {
+  // A word removed meanwhile fails on its own; the rest of the batch goes on.
   const items = ids.flatMap(id => { const item = store.item(id); return item ? [item] : []; });
   const present = new Set(items.map(item => item.id));
   const goneResult = (itemId: number): PronunciationResult => ({ itemId, ok: false, reason: "The word is no longer in the repository.", gone: true });
   const language = items[0]?.language;
-  if (items.some(item => item.language !== language)) return refuse("The words are not all in one language.");
   const fail = (error: PronunciationError, message: string): GetPronunciationsOutput =>
     ({ error, message, results: ids.map(itemId => (present.has(itemId) ? { itemId, ok: false, reason: message } : goneResult(itemId))), saved: 0, failed: ids.length });
   if (language === undefined) return { error: null, results: ids.map(goneResult), saved: 0, failed: ids.length };
