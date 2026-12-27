@@ -87,13 +87,16 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
   return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, playbackRates: rates } };
 }
 
-export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi): PluginQuestionEditorHandle {
+/** `question` puts the open card's prompt and player at the top of the editor: the host's Tab goes only to the
+ * editor's own controls, so a player mounted outside it can't be reached by keyboard. */
+export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi, question?: (root: HTMLElement) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");
   // The open card's look: plain option rows, no outlines (the player's status line says what Submit waits for).
   root.className = "lh-listening-editor lh-listening-plain";
   container.append(root);
+  const removeQuestion = question?.(root);
 
   let disposed = false;
   let active = props.active;
@@ -201,6 +204,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
     picker?.dispose();
+    removeQuestion?.();
     root.remove();
   };
   if (props.signal.aborted) dispose();

@@ -70,14 +70,17 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
   return { status: listened && complete ? "ready" : "unready", value: { status: "answered", answers, playback } };
 }
 
-export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi): PluginQuestionEditorHandle {
+/** `question` puts the open card's prompt, speakers and player at the top of the editor, so the keyboard reaches the
+ * player (see `mountAnswerEditor`). */
+export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi, question?: (root: HTMLElement) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const { questions } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-listening-dialogue-editor");
   const list = element(document, "ol", "lh-listening-dialogue-questions");
   const waiting = element(document, "p", "lh-listening-editor__hint", "The questions appear after you listen to the whole dialogue once.");
-  root.append(waiting, list);
   container.append(root);
+  const removeQuestion = question?.(root);
+  root.append(waiting, list);
 
   let disposed = false;
   let active = props.active;
@@ -198,6 +201,7 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     unsubscribe();
     unsubscribeDisplay();
     for (const { handle } of pickers) handle.dispose();
+    removeQuestion?.();
     root.remove();
   };
   if (props.signal.aborted) dispose();
@@ -206,6 +210,8 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     publish();
   }
   const firstControl = () => textareas[0] ?? radios[0]?.find(radio => radio.checked) ?? radios[0]?.[0];
+  // Where the keyboard comes in: the first question, or the player while the questions wait for it.
+  const entry = () => shown() ? firstControl() : root.querySelector<HTMLElement>("button:not(:disabled)");
   return {
     update(next) {
       if (disposed) return;
@@ -215,10 +221,10 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
       apply();
     },
     focus() {
-      if (disposed || !active || !shown()) return;
-      firstControl()?.focus();
+      if (disposed || !active) return;
+      entry()?.focus();
     },
-    handleKeyDown: editorKeys(root, () => firstControl()),
+    handleKeyDown: editorKeys(root, entry),
     dispose,
   };
 }

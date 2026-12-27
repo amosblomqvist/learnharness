@@ -122,15 +122,16 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   const unregisterQuestion = registerBoth<ListeningPayload, ListeningAnswer>({
     id: QUESTION_TYPE_ID,
     supportedContractVersions: [1],
-    mountQuestion: (container, props) => mountQuestion(container, props, { ui: ctx.ui, load, store }),
-    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store, ctx.ui),
+    // The editor shows the question itself; this keeps the host from showing its own copy of the text.
+    mountQuestion: () => {},
+    mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store, ctx.ui, root => mountQuestion(root, props, { ui: ctx.ui, load, store })),
     mountAnswered: (container, props) => mountAnswered(container, props, { ui: ctx.ui, load, store }),
   });
   const unregisterDialogue = registerBoth<DialoguePayload, DialogueAnswer>({
     id: DIALOGUE_TYPE_ID,
     supportedContractVersions: [1],
-    mountQuestion: (container, props) => mountDialogueQuestion(container, props, { ui: ctx.ui, load: loadDialogue, store, display }),
-    mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui),
+    mountQuestion: () => {},
+    mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui, root => mountDialogueQuestion(root, props, { ui: ctx.ui, load: loadDialogue, store, display })),
     mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, store }),
   });
   const unregisterTyped = registerBoth<TypedPayload, TypedAnswer>({

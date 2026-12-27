@@ -299,7 +299,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     const unavailable = record().audioUnavailable;
     const open = locked() && !draft.textShown && !unavailable;
     play.textContent = errored() ? DICTOGLOSS_CARD_TEXT.retry : (listens ?? 0) >= 1 && (listens ?? 0) < DICTOGLOSS_LISTENS ? DICTOGLOSS_CARD_TEXT.playAgain : DICTOGLOSS_CARD_TEXT.play;
-    play.disabled = !playable() || unavailable;
+    // While a listen runs, Play does nothing but stays focusable: a disabled button drops the keyboard's focus.
+    const listening = busy(state.phase);
+    play.disabled = !listening && (!playable() || unavailable);
+    if (listening) play.setAttribute("aria-disabled", "true"); else play.removeAttribute("aria-disabled");
     pause.hidden = state.phase !== "playing" && state.phase !== "paused";
     pause.textContent = state.phase === "paused" ? DICTOGLOSS_CARD_TEXT.resume : DICTOGLOSS_CARD_TEXT.pause;
     continueButton.hidden = !(errored() && record().failures >= 2 && !unavailable);

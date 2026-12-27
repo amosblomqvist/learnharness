@@ -113,6 +113,12 @@ test("the card plays the passage twice, each listen spent in the backend when it
   await flush();
   assert.equal(c.$(".lh-dictogloss__count").textContent, "Listen 2 of 2");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Playing listen 2 of 2.");
+  const running = c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!;
+  assert.equal(running.disabled, false, "Play keeps the keyboard's focus while the listen runs");
+  assert.equal(running.getAttribute("aria-disabled"), "true");
+  running.click();
+  await flush();
+  assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2, "and does nothing");
   assert.equal(box.disabled, true, "still closed while the second listen plays");
   assert.equal(c.$(".lh-dictogloss__player").getAttribute("data-locked"), null, "not locked while the second listen plays");
   c.end();
@@ -122,6 +128,7 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.$(".lh-dictogloss__closed").hidden, true, "the line about the closed box goes");
   const play = c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!;
   assert.equal(play.disabled, true, "no third play");
+  assert.equal(play.getAttribute("aria-disabled"), null);
   play.click();
   await flush();
   assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2);

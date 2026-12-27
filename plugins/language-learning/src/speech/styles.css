@@ -56,8 +56,8 @@
   line-height: 1.4;
   cursor: pointer;
 }
-.lh-listening-button:hover:not(:disabled) { background: var(--accent, #262626); }
-.lh-listening-button:disabled { opacity: 0.5; cursor: default; }
+.lh-listening-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent, #262626); }
+.lh-listening-button:disabled, .lh-listening-button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 .lh-listening-button:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
 .lh-listening-button[hidden] { display: none; }
 
