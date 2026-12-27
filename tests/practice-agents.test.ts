@@ -455,6 +455,7 @@ describe("persistent practice nudges", () => {
 			assert.match(text, /post-conclude plugin bookkeeping/i, `${label} must explicitly allow post-conclude plugin bookkeeping tools`);
 			assert.match(text, /END YOUR TURN/, `${label} must keep the turn-end pause law`);
 			assert.match(text, /explicit go-ahead/i, `${label} must require the learner's explicit go-ahead before the next problem`);
+			assert.match(text, /plugin problem/i, `${label} must forbid posing another problem via plugin problem tools`);
 			assert.match(text, /plugin question tool/i, `${label} must forbid posing another problem via problem or plugin question tools`);
 		}
 	});
