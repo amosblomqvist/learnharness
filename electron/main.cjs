@@ -765,7 +765,9 @@ async function main() {
 		const cancelStartup = () => startup.abort(new Error("Development startup cancelled by application quit"));
 		app.once("before-quit", cancelStartup);
 		try {
-			await waitForDevServer(devUrl, { signal: startup.signal });
+			// Probe a static asset that does not require the homepage to compile.
+			// The renderer can then load the cold route without the readiness deadline.
+			await waitForDevServer(new URL("/plugin-loader.js", devUrl).href, { signal: startup.signal });
 			if (startup.signal.aborted) return;
 			log(`dev server ready: ${devUrl}`);
 		} catch (error) {
