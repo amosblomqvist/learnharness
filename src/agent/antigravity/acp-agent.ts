@@ -603,6 +603,23 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let inTool = false;
 		let terminal = false;
 		let toolStarts = 0;
+		// AGY announces a tool over stdio but calls it over HTTP, so the call that
+		// ends the turn can be announced after it has already run. Every executed
+		// call accounts for one announcement under its registered name.
+		const calledTools = new Map<string, number>();
+		const announcedTools = new Map<string, number>();
+		const permittedTools = new Map<string, string>();
+		let stoppingTool: string | undefined;
+		const count = (tally: Map<string, number>, name: string) => { tally.set(name, (tally.get(name) ?? 0) + 1); };
+		/** True only for the still missing announcement of the call that ended the turn. */
+		const announceTool = (update: AcpSessionUpdate): boolean => {
+			const name = typeof update.name === "string" ? update.name
+				: typeof update.toolCallId === "string" ? permittedTools.get(update.toolCallId) : undefined;
+			if (!name) return false;
+			const missing = (announcedTools.get(name) ?? 0) < (calledTools.get(name) ?? 0);
+			count(announcedTools, name);
+			return missing && name === stoppingTool;
+		};
 		let unapprovedToolRequest = false;
 		let actionDiagnostics: ReturnType<typeof createAgyActionDiagnostics> | undefined;
 		const bufferedUpdates: Array<() => void> = [];
@@ -1163,6 +1180,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					const eligible = canAllow();
 					const allowed = eligible && isLearnHarnessPermissionRequest(params, tools);
 					if (eligible && !allowed && wirePrompt && latestWirePrompt === wirePrompt && isRecord(params.toolCall)) unapprovedToolRequest = true;
+					if (allowed && isRecord(params.toolCall) && typeof params.toolCall.toolCallId === "string" && typeof params.toolCall.name === "string") permittedTools.set(params.toolCall.toolCallId, params.toolCall.name);
 					return { allowed, isCurrent: () =>
 						live === writer && !writer.invalidated && (!chatId || liveChatSessions.get(chatId) === writer) &&
 						authority === owner && latestWrite === prompt && !pendingJoin && hasAuthority() &&
@@ -1175,8 +1193,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			const acceptUpdate = (update: AcpSessionUpdate, sessionId?: string) => {
 				if (sessionId !== live?.sessionId || !dispatched || uncertain || !hasAuthority()) return;
 				if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") actionDiagnostics?.observe(update);
+				const ownAnnouncement = update.sessionUpdate === "tool_call" && announceTool(update);
 				if (terminal) {
-					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate)) lateWork = true;
+					if (["agent_message_chunk", "agent_thought_chunk", "tool_call"].includes(update.sessionUpdate) && !ownAnnouncement) lateWork = true;
 					return;
 				}
 				if (base.onProviderStreamEvent && ["usage_update", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(update.sessionUpdate)) {
@@ -1191,7 +1210,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					}
 					return;
 				}
-				if (appStopped && update.sessionUpdate === "tool_call") lateWork = true;
+				if (appStopped && update.sessionUpdate === "tool_call" && !ownAnnouncement) lateWork = true;
 				if (update.sessionUpdate !== "agent_message_chunk" && update.sessionUpdate !== "agent_thought_chunk") return;
 				const content = update.content as { type?: string; text?: unknown } | undefined;
 				if (content?.type !== "text" || typeof content.text !== "string" || !content.text) return;
@@ -1228,6 +1247,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				onToolStart: toolCall => {
 					ordinaryPracticeAck = undefined;
 					inTool = true;
+					count(calledTools, `mcp_${ACP_MCP_SERVER_NAME}_${toolCall.name}`);
 					release();
 					return serialize(async () => {
 						const assistant = await ensureAssistant();
@@ -1253,6 +1273,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					toolAssistant = undefined;
 					if (!signal.aborted && (decision?.action === "end" || (decision?.action !== "continue" && result.terminate))) {
 						appStopped = true;
+						stoppingTool = `mcp_${ACP_MCP_SERVER_NAME}_${toolCall.name}`;
 						if (bufferedUpdates.length) lateWork = true;
 						bufferedUpdates.length = 0;
 						if (!isError && (QUESTION_TOOLS as readonly string[]).includes(toolCall.name)) pendingQuestion = { toolCallId: toolCall.id, tool: toolCall.name };

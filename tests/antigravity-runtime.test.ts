@@ -1545,6 +1545,54 @@ test("a successful app stop tool requires a confirmed allowed native terminal re
 	}
 });
 
+test("a question stays answerable when AGY announces its tool call after the turn has stopped", { timeout: 10_000 }, async () => {
+	const own = "mcp_learnharness_ask_user_question";
+	const call = (toolCallId: string, name?: string) => ({ sessionUpdate: "tool_call", toolCallId, ...(name ? { name } : {}), status: "in_progress" });
+	const cases: Array<{ name: string; permit?: boolean; early?: object[]; late?: object[]; afterResponse?: object[]; accepted: boolean }> = [
+		{ name: "named", late: [call("native-1", own)], accepted: true },
+		{ name: "after-prompt-response", afterResponse: [call("native-1", own)], accepted: true },
+		{ name: "unnamed-but-permitted", permit: true, late: [call("native-1")], accepted: true },
+		{ name: "unnamed", late: [call("native-1")], accepted: false },
+		{ name: "native-tool", late: [call("native-2", "run_command")], accepted: false },
+		{ name: "other-app-tool", late: [call("native-2", "mcp_learnharness_read")], accepted: false },
+		{ name: "already-announced", early: [call("native-1", own)], late: [call("native-2", own)], accepted: false },
+		{ name: "second-late-call", late: [call("native-1", own), call("native-2", own)], accepted: false },
+	];
+	for (const item of cases) {
+		let promptId: number | undefined;
+		const fixture = fakeAgy(async (message, respond, update, requestPermission) => {
+			if (message.method === "session/cancel") {
+				for (const late of item.late ?? []) update(late);
+				respond({ stopReason: "cancelled" }, promptId);
+				for (const late of item.afterResponse ?? []) update(late);
+				return;
+			}
+			if (message.method !== "session/prompt") return;
+			promptId = message.id;
+			for (const early of item.early ?? []) update(early);
+			if (item.permit) await requestPermission({ toolCallId: "native-1", name: own });
+			const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
+			await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "A durable question" } } }) });
+		});
+		const chatId = `runtime-late-announcement-${item.name}`;
+		try {
+			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool, readTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run });
+			await wrapped.prompt("Ask a question");
+			const messages = transcript(wrapped.state.messages);
+			const final = messages.at(-1);
+			const resume = commitLiveAcpSession(chatId, messages.filter(message => message.role !== "toolResult"));
+			if (item.accepted) {
+				assert.equal(final?.role, "toolResult", `${item.name}: the posed question ends the turn`);
+				assert.ok(resume, `${item.name}: the answer can resume the native session`);
+			} else {
+				assert.ok(final?.role === "assistant" && final.stopReason === "error", `${item.name}: unknown work still fails the turn`);
+				assert.match(final.errorMessage ?? "", /unsynchronized native session/, item.name);
+				assert.equal(resume, undefined, item.name);
+			}
+		} finally { await closeLiveAcpSession(chatId); }
+	}
+});
+
 test("a lookalike terminating annotated question ACK without the ledger's exact proof cannot settle", { timeout: 5000 }, async () => {
 	let promptId: number | undefined;
 	const fixture = fakeAgy(async (message, respond) => {
