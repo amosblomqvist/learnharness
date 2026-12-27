@@ -101,6 +101,34 @@ describe("incrementalLayout", () => {
 		const orphanR = Math.hypot(next.get("orphan")!.x - c.x, next.get("orphan")!.y - c.y);
 		assert.ok(orphanR > coreMax, `orphan at r=${orphanR.toFixed(1)} should sit outside core max r=${coreMax.toFixed(1)}`);
 	});
+
+	it("seeds linked newcomers together regardless of node order", () => {
+		const core = ["a", "b", "c", "d", "e"].map(node);
+		const coreEdges = [edge("a", "b"), edge("b", "c"), edge("c", "d"), edge("d", "e"), edge("a", "e")];
+		const previous = incrementalLayout(core, coreEdges, new Map());
+		// "y" reaches the core through "x"; "x" and "z" have the same
+		// distance to the core and should not affect each other's seeds.
+		// The two detached groups have no link to the core at all.
+		const fresh = ["y", "x", "z", "r", "q", "p", "v", "u"].map(node);
+		const freshEdges = [
+			edge("b", "x"), edge("b", "z"), edge("x", "z"), edge("x", "y"),
+			edge("r", "q"), edge("q", "p"), edge("v", "u"),
+		];
+		const seed = (freshNodes: GraphNode[]) =>
+			incrementalLayout([...core, ...freshNodes], [...coreEdges, ...freshEdges], previous, { ticks: 0 });
+		const seeds = seed(fresh);
+		const reordered = seed([...fresh].reverse());
+		for (const { id } of fresh) assert.deepEqual(seeds.get(id), reordered.get(id), `${id} has the same seed in either node order`);
+		// Each detached group's first node uses its usual rim spot.
+		const rim = incrementalLayout([...core, node("p"), node("u")], coreEdges, previous, { ticks: 0 });
+		for (const id of ["p", "u"]) assert.deepEqual(seeds.get(id), rim.get(id));
+		for (const { from, to } of freshEdges) {
+			const a = seeds.get(from)!;
+			const b = seeds.get(to)!;
+			const d = Math.hypot(a.x - b.x, a.y - b.y);
+			assert.ok(d < 12, `${to} seeded ${d.toFixed(1)} away from its neighbor ${from}`);
+		}
+	});
 });
 
 describe("settleGraphLayout", () => {
@@ -118,6 +146,41 @@ describe("settleGraphLayout", () => {
 		// arg_ab is single-premise → collapsed to a direct arrow, NO imp
 		// node; arg_bcd is multi-premise → its imp node joins the layout.
 		assert.deepEqual(Object.keys(written[0]!).sort(), ["a", "arg_bcd", "b", "c", "d"], "positions for the unique nodes and ONLY the multi-premise chain's imp node");
+	});
+
+	it("settles linked newcomers into short edges without pulling an edgeless orphan off the rim", () => {
+		const previous = { a: { x: -400, y: 0 }, b: { x: 400, y: 0 } };
+		const written: Record<string, Position>[] = [];
+		settleGraphLayout({
+			readNodes: () => ["a", "b", "c", "d", "e", "p", "q", "r", "orphan"].map(node),
+			readChains: () => [
+				chain("arg_ab", ["a"], "b"),
+				// Only b already has a position. The newcomers join through
+				// a derived junction and then through another new proposition.
+				chain("arg_bcd", ["b", "c"], "d"),
+				chain("arg_de", ["d"], "e"),
+				chain("arg_pq", ["p"], "q"),
+				chain("arg_qr", ["q"], "r"),
+			],
+			readPositions: () => previous,
+			writePositions: (p: Record<string, Position>) => void written.push(p),
+		});
+		assert.equal(written.length, 1);
+		const next = written[0]!;
+		const distance = (a: Position, b: Position) => Math.hypot(a.x - b.x, a.y - b.y);
+		const radius = (id: string) => distance(next[id]!, { x: 0, y: 0 });
+		// Measure drawn edges, not logical premise-to-conclusion shortcuts.
+		for (const [from, to] of [["b", "arg_bcd"], ["c", "arg_bcd"], ["arg_bcd", "d"], ["d", "e"], ["p", "q"], ["q", "r"]] as const) {
+			const length = distance(next[from]!, next[to]!);
+			assert.ok(length < 400, `${from}–${to} settled at ${length.toFixed(1)}, less than half the old graph's span`);
+		}
+		for (const [id, anchor] of Object.entries(previous)) {
+			assert.ok(distance(next[id]!, anchor) < 20, `${id} stays near its saved position`);
+		}
+		for (const id of ["p", "q", "r"]) {
+			assert.ok(radius(id) < 400, `${id} settled inside the old core radius rather than staying anchored to the rim`);
+		}
+		assert.ok(radius("orphan") > 600, "the edgeless orphan stays well outside the old core");
 	});
 
 	it("does nothing on an empty graph", () => {

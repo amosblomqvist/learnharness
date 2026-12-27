@@ -20,13 +20,13 @@ const chrome = process.env.CHROME_PATH ?? ["/Applications/Google Chrome.app/Cont
 if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executable.");
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-browser-"));
 console.log(`Disposable browser evidence: ${evidence}`);
-const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
+const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts"; export {prepareInk} from "./src/appearance.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
 const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
-html{--foreground:#d8dee9;--lh-ink-code:#ff00ff}body{background:#171717;color:var(--foreground);font:16px system-ui;margin:24px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0}h2{font-size:15px}pre{white-space:pre-wrap}body.light{background:#f7f7f7}
+html{color-scheme:dark;--foreground:#d8dee9;--lh-ink-code:#ff00ff}html.light{color-scheme:light}body{background:#141414;color:var(--foreground);font:16px system-ui;margin:24px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0}h2{font-size:15px}pre{white-space:pre-wrap}html.light body{background:#f7f7f7}
 </style></head><body><h1>Rich code blocks — disposable fixture</h1><p id="reference-math">Chat LaTeX size: ${katex.renderToString("N+mg+R+x_1", { output: "html", throwOnError: true })}</p><div id="cards"></div><script type="module">
 import {activate} from '/main.js';
-import {sanitizeSvg} from '/test-utils.js';
-window.sanitizeSvg=sanitizeSvg;
+import {sanitizeSvg,prepareInk} from '/test-utils.js';
+window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
 const renders=new Map(), mounts=new Map(), notifications=new Set(), reconnects=new Set();
 let settings={version:1,revision:0,chemicalStructures:false,musicalNotation:false,technicalDiagrams:false,inkColor:'black'};let registration, ownedCleanup;
 window.host={settings, schema:null, renders, mounts, calls:[],
@@ -66,7 +66,7 @@ const server = http.createServer((req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 let browser;
-try {
+async function runBrowserTests() {
   browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
   const page = await browser.newPage(); await page.setViewport({ width: 1200, height: 1000 });
   const errors = [], network = [], consoleErrors = [];
@@ -97,6 +97,83 @@ try {
   const incomplete = await render("incomplete", "tikz", "\\begin{", true);
   assert.equal(incomplete.source, "\\begin{"); assert.equal(incomplete.svg, false);
   assert.ok(!requests.some(url => /tex-worker|core.dump|tex.wasm/.test(url)), "Incomplete TeX must not start the worker.");
+  // Exercise actual TeX output and its live/cached appearance in the app modes.
+  const blueSource = String.raw`\begin{document}\begin{tikzpicture}\draw[blue!70!black,->] (0,0)--(2,0) node[above,text=blue!70!black] {Highlight};\draw[red] (0,1)--(2,1);\fill[blue] (0,2) rectangle (1,3);\fill[white] (1,2) rectangle (2,3);\draw (0,0)--(0,3);\end{tikzpicture}\end{document}`;
+  const selectedBlue = await render('Blue TikZ', 'tikz', blueSource);
+  assert.ok(selectedBlue.svg, JSON.stringify(selectedBlue));
+  await page.evaluate(() => { window.blueSvg = document.getElementById('Blue TikZ').querySelector('svg'); });
+  const readBlue = (id = 'Blue TikZ') => page.evaluate(id => {
+    const svg = document.getElementById(id).querySelector('svg');
+    return {
+      strokes: [...svg.querySelectorAll('path,line,polyline')].map(node => getComputedStyle(node).stroke),
+      labels: [...svg.querySelectorAll('text,tspan')].map(node => getComputedStyle(node).fill),
+      paints: [...svg.querySelectorAll('path,rect')].flatMap(node => [getComputedStyle(node).fill, getComputedStyle(node).stroke]),
+      sameSvg: window.blueSvg.isConnected, posts: window.texPosts, calls: host.calls.length,
+    };
+  }, id);
+  const darkBlue = 'rgb(130, 186, 255)', originalBlue = 'rgb(0, 0, 179)';
+  function assertBlue(paints, expected) {
+    assert.ok(paints.strokes.includes(expected), `Highlighted arrow stroke: ${JSON.stringify(paints)}`);
+    assert.ok(paints.labels.includes(expected), `Highlighted label fill: ${JSON.stringify(paints)}`);
+    for (const color of ['rgb(255, 0, 0)', 'rgb(0, 0, 255)', 'rgb(255, 255, 255)', 'rgb(216, 222, 233)']) {
+      assert.ok(paints.paints.includes(color), `Unrelated paint ${color} is unchanged.`);
+    }
+  }
+  const beforeBlue = await readBlue(); assertBlue(beforeBlue, darkBlue);
+  await page.evaluate(() => { document.documentElement.classList.add('light'); });
+  const lightBlue = await readBlue(); assertBlue(lightBlue, originalBlue);
+  assert.ok((await render('Cached Blue TikZ', 'tikz', blueSource)).svg);
+  assertBlue(await readBlue('Cached Blue TikZ'), originalBlue);
+  await page.evaluate(() => { document.documentElement.classList.remove('light'); });
+  const afterBlue = await readBlue(); assertBlue(afterBlue, darkBlue);
+  const cachedBlue = await readBlue('Cached Blue TikZ'); assertBlue(cachedBlue, darkBlue);
+  for (const paints of [lightBlue, afterBlue, cachedBlue]) {
+    assert.equal(paints.posts, beforeBlue.posts, 'Theme switches and cache mounts require no new compilation.');
+    assert.equal(paints.calls, beforeBlue.calls, 'Theme switches and cache mounts require no backend requests.');
+    assert.ok(paints.sameSvg, 'The original mounted diagram stays connected.');
+  }
+  const protectedBlue = await page.evaluate(async () => {
+    // Ordinary artwork with one visible definition also used as mask ink.
+    // Sample actual SVG pixels, including inherited paint through local use.
+    const doc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" width="50" height="10" viewBox="0 0 50 10"><defs><rect id="blue-box" width="10" height="10" fill="#0000B3"/><mask id="blue-mask"><use href="#blue-box"/><rect x="10" width="10" height="10" fill="#0000b3"/></mask><pattern id="blue-pattern" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="10" fill="#0000b3"/></pattern></defs><rect width="20" height="10" fill="white" mask="url(#blue-mask)"/><use href="#blue-box" x="20"/><rect x="30" width="10" height="10" fill="url(#blue-pattern)"/><rect x="40" width="10" height="10" fill="#0000b3"/></svg>', 'image/svg+xml');
+    const svg = document.importNode(doc.documentElement, true);
+    prepareInk(svg, 'tikz');
+    const wrapper = document.createElement('div'); wrapper.className = 'rich-code-blocks rich-code-blocks--rendered'; wrapper.dataset.language = 'tikz';
+    wrapper.append(svg); document.body.append(wrapper);
+    const canvas = document.createElement('canvas'); canvas.width = 50; canvas.height = 10;
+    const context = canvas.getContext('2d');
+    async function sample(light) {
+      document.documentElement.classList.toggle('light', light);
+      // Standalone image rasterization needs the resolved outer CSS variables;
+      // inner mask/paint-server variable overrides remain as authored by prepareInk.
+      const clone = svg.cloneNode(true);
+      for (const name of ['black', 'tikz-blue']) {
+        const variable = '--rich-code-blocks-' + name;
+        clone.style.setProperty(variable, getComputedStyle(svg).getPropertyValue(variable));
+      }
+      const image = new Image(); image.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(clone));
+      await image.decode(); context.clearRect(0, 0, 50, 10); context.drawImage(image, 0, 0);
+      return [5,15,25,35,45].map(x => [...context.getImageData(x,5,1,1).data]);
+    }
+    const dark = await sample(false), light = await sample(true);
+    document.documentElement.classList.remove('light'); wrapper.remove();
+    const otherSvg = document.importNode(doc.documentElement, true); prepareInk(otherSvg, 'abc');
+    wrapper.dataset.language = 'abc'; wrapper.replaceChildren(otherSvg); document.body.append(wrapper);
+    const other = getComputedStyle(otherSvg.lastElementChild).fill; wrapper.remove();
+    return { dark, light, other };
+  });
+  assert.deepEqual(protectedBlue.dark.slice(0,2), protectedBlue.light.slice(0,2), 'Direct and shared-definition mask alpha must not change with theme.');
+  assert.ok(protectedBlue.dark.slice(0,2).every(pixel => pixel[3] > 0 && pixel[3] < 24), 'The original dark-blue mask retains low luminance.');
+  assert.deepEqual(protectedBlue.dark.slice(2), [[130,186,255,255],[0,0,179,255],[130,186,255,255]], 'Visible ink brightens but authored pattern paint stays original.');
+  assert.deepEqual(protectedBlue.light.slice(2), [[0,0,179,255],[0,0,179,255],[0,0,179,255]]);
+  assert.equal(protectedBlue.other, originalBlue, 'Other rendering families do not remap this blue.');
+  await page.evaluate(() => { host.abort('Blue TikZ'); host.abort('Cached Blue TikZ'); document.getElementById('Blue TikZ').remove(); document.getElementById('Cached Blue TikZ').remove(); });
+  if (process.argv.includes('--tikz-blue-only')) {
+    assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
+    assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
+    console.log('TikZ blue contrast, live/cache switching and protected paint passed.');
+    return;
+  }
   const examples = {
     "Chemical structure": ["smiles", "CC(=O)Oc1ccccc1C(=O)O"],
     "Musical notation": ["abc", "X:1\nT:Scale\nM:4/4\nL:1/4\nK:C\nC D E F | G A B c |]"],
@@ -170,7 +247,7 @@ try {
     assert.ok(root.paints.some(paint => paint.fill === 'rgb(216, 222, 233)' || paint.stroke === 'rgb(216, 222, 233)'), 'Each family follows theme Text, not legacy black ink or the inline-code token.');
   }
   await page.screenshot({ path: path.join(evidence, "dark-six-formats.png"), fullPage: true });
-  await page.evaluate(() => { host.setTextColor('#123456'); document.body.classList.add('light'); });
+  await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
   const switchedInk = await page.evaluate(() => ({ posts: window.texPosts, calls: host.calls.length,
     sameSvg: window.originalSvgs.every(svg => svg.isConnected),
     roots: [...document.querySelectorAll('.rich-code-blocks--rendered')].map(root => ({ background: getComputedStyle(root).backgroundColor, ink: getComputedStyle(root).color,
@@ -195,7 +272,7 @@ try {
     assert.equal(root.ink, 'rgb(124, 58, 237)'); assert.ok(root.paints.includes('rgb(124, 58, 237)'), 'Same-mode text overrides reach every rendering family.');
   }
   await page.screenshot({ path: path.join(evidence, 'text-override-six-formats.png'), fullPage: true });
-  await page.evaluate(() => { host.setTextColor('#d8dee9'); document.body.classList.remove('light'); });
+  await page.evaluate(() => { host.setTextColor('#d8dee9'); document.documentElement.classList.remove('light'); });
   const wide = await render('Wide sizing probe', 'tikz', String.raw`\begin{document}\begin{tikzpicture}\draw[->] (0,0)--(20,0) node[right] {$x_1$};\end{tikzpicture}\end{document}`);
   assert.ok(wide.svg, JSON.stringify(wide));
   const wideProof = await page.evaluate(() => {
@@ -412,4 +489,6 @@ C \arrow[r,"k"'] & D
   const report = { timings, authoringProof, healingProof, diagnostic, chemicalLabels, sizingProof, wideProof, inkProof, switchedInk, overrideInk, paletteProof, initialColors, textColors, referenceProof, cachedMs: cached.ms, timeout, heartbeatTicks: ticks, recoveredMs: recovered.ms, fontProof, requests, network, errors, consoleErrors };
   fs.writeFileSync(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify({ evidence, timings: Object.fromEntries(Object.entries(timings).map(([name,result])=>[name,Math.round(result.ms)])), cachedMs: Math.round(cached.ms), timeoutMs: Math.round(timeout.ms), heartbeatTicks: ticks, recoveredMs: Math.round(recovered.ms), bundledFontRequests: fontProof.requests.length, requests: requests.length, pageErrors: errors.length }, null, 2));
-} finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }
+}
+try { await runBrowserTests(); }
+finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); }

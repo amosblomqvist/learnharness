@@ -1,4 +1,5 @@
 import React, { act, useState } from "react";
+import { keyboardFocus } from "./helpers/keyboard-focus.ts";
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { parseHTML } from "linkedom";
@@ -9,7 +10,7 @@ import type { SideThreadState } from "../components/use-side-thread.ts";
 let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { await dispose?.(); dispose = undefined; });
 
-async function fixture(recording: boolean, mode: "popover" | "panel" = "popover") {
+async function fixture(recording: boolean, mode: "popover" | "panel" = "popover", restored = false) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	// Linkedom has no native oninput property; advertise modern input
 	// support so React does not select its legacy IE value-change polyfill.
@@ -20,18 +21,23 @@ async function fixture(recording: boolean, mode: "popover" | "panel" = "popover"
 		previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
 		Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 	}
+	const focusPrototype = dom.window.HTMLElement.prototype;
+	const focusDescriptor = Object.getOwnPropertyDescriptor(focusPrototype, "focus");
+	const originalFocus = focusPrototype.focus;
+	const focused: HTMLElement[] = [];
+	focusPrototype.focus = function () { focused.push(this); originalFocus.call(this); };
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(document.getElementById("root")!);
 	const sent: string[] = [];
 	let saved = ""; let toggles = 0; let finishes = 0; let mainSubmits = 0;
 	const levelRef = { current: 0 };
-	const state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [], answering: false,
-		streamText: "", mode, anchor: { kind: "composer" } };
+	let state: SideThreadState = { threadId: "side_lesson", segmentId: "lesson", messages: [], answering: false,
+		streamText: "", mode, anchor: { kind: "composer" }, restored };
 	function Harness() {
 		useEnterSubmits(() => { mainSubmits++; });
 		const [draft, setDraft] = useState(saved);
 		const [active, setActive] = useState(recording);
-		return <SideThreadBody state={state} draft={draft} readDraft={() => saved}
+		return <SideThreadBody key={state.threadId} state={state} draft={draft} readDraft={() => saved}
 			onDraftChange={(text) => { saved = text; }}
 			dictation={{ active, phase: active ? "recording" : "idle", blocked: false, error: null, levelRef,
 				toggle: () => { toggles++; }, finish: async () => {
@@ -41,13 +47,16 @@ async function fixture(recording: boolean, mode: "popover" | "panel" = "popover"
 	}
 	dispose = async () => {
 		await act(async () => root.unmount());
+		if (focusDescriptor) Object.defineProperty(focusPrototype, "focus", focusDescriptor);
+		else Reflect.deleteProperty(focusPrototype, "focus");
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 			else Reflect.deleteProperty(globalThis, key);
 		}
 	};
 	await act(async () => root.render(<Harness />));
-	return { dom, sent, saved: () => saved, finishes: () => finishes, toggles: () => toggles, levelRef, mainSubmits: () => mainSubmits };
+	return { dom, sent, saved: () => saved, finishes: () => finishes, toggles: () => toggles, levelRef, mainSubmits: () => mainSubmits, focused,
+		changeThread: async (change: Partial<SideThreadState>) => { state = { ...state, ...change }; await act(async () => root.render(<Harness />)); } };
 }
 
 test("side Send finishes speech before reading the authoritative draft, even before React commits", async () => {
@@ -58,6 +67,24 @@ test("side Send finishes speech before reading the authoritative draft, even bef
 	assert.equal(f.finishes(), 1);
 	assert.deepEqual(f.sent, ["Dictated clarification"]);
 	assert.equal(f.saved(), "");
+});
+
+test("a one-key dictate shortcut types into the side composer and works from the rest of the companion", async t => {
+	const f = await fixture(false);
+	Object.defineProperty(f.dom.window, "localStorage", { configurable: true, value: { getItem: () => JSON.stringify({ "toggle-dictation": "m" }) } });
+	// The linkedom window writes through to globals: don't leave the keymap behind.
+	t.after(() => { Reflect.deleteProperty(f.dom.window, "localStorage"); });
+	const press = async (target: Element) => {
+		const event = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), {
+			key: "m", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+		});
+		await act(async () => { target.dispatchEvent(event); });
+		return event;
+	};
+	assert.equal((await press(document.querySelector("textarea")!)).defaultPrevented, false);
+	assert.equal(f.toggles(), 0);
+	assert.equal((await press(document.querySelector('[data-testid="side-thread"]')!)).defaultPrevented, true);
+	assert.equal(f.toggles(), 1);
 });
 
 test("the dictate chord in the side composer is consumed locally, not also sent to the main recorder", async () => {
@@ -76,12 +103,34 @@ test("the dictate chord in the side composer is consumed locally, not also sent 
 test("docked side-control Enter stays native and cannot submit the main question", async () => {
 	const f = await fixture(false, "panel");
 	const button = document.querySelector<HTMLButtonElement>('[data-testid="side-dictation-toggle"]')!;
-	const enter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
-	await act(async () => { button.dispatchEvent(enter); });
+	const press = async () => {
+		const enter = Object.assign(new f.dom.window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Enter" });
+		await act(async () => { button.dispatchEvent(enter); });
+		return enter;
+	};
+	assert.equal((await press()).defaultPrevented, true, "Enter never presses a mouse-focused control");
+	keyboardFocus(button, f.dom.window);
+	const enter = await press();
 	assert.equal(f.mainSubmits(), 0);
 	assert.equal(enter.defaultPrevented, false, "the browser still owns native button activation");
 	await act(async () => button.click());
 	assert.equal(f.toggles(), 1);
+});
+
+test("restored side dock never autofocuses until an explicit open or presentation change", async () => {
+	const f = await fixture(false, "panel", true);
+	assert.deepEqual(f.focused, []);
+	await f.changeThread({ answering: true, streamText: "Live answer" });
+	assert.deepEqual(f.focused, [], "stream updates must not claim focus");
+	await f.changeThread({ restored: undefined });
+	assert.equal(f.focused.at(-1), document.querySelector("textarea"));
+	await f.changeThread({ mode: "popover" });
+	assert.equal(f.focused.length, 2, "explicit floating still requests focus");
+	await f.changeThread({ mode: "panel" });
+	assert.equal(f.focused.length, 3, "explicit docking still requests focus");
+	await f.changeThread({ threadId: "side_next", segmentId: "next" });
+	assert.equal(f.focused.length, 4, "explicit conversation switch still requests focus");
+	assert.equal(f.focused.at(-1), document.querySelector("textarea"));
 });
 
 test("side input bars follow actual microphone level, not a decorative animation", async (t) => {

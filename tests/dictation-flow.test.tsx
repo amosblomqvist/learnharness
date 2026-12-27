@@ -34,12 +34,37 @@ class Socket extends EventTarget {
 }
 
 class AudioGraph {
+	static sourceDisconnects = 0;
 	state = "running";
 	destination = {};
 	audioWorklet = { addModule: async () => {} };
-	createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+	createMediaStreamSource() {
+		return { connect() {}, disconnect() { AudioGraph.sourceDisconnects++; } };
+	}
 }
-class Worklet { port = {}; connect() {} disconnect() {} }
+class Worklet {
+	static current: Worklet;
+	autoFlush = true;
+	flushes = 0;
+	disconnects = 0;
+	constructor() { Worklet.current = this; }
+	port = {
+		onmessage: (_event: { data: unknown }) => {},
+		postMessage: (message: { type: string }) => {
+			if (message.type === "flush") {
+				this.flushes++;
+				if (this.autoFlush) this.acknowledgeFlush();
+			}
+		},
+	};
+	acknowledgeFlush() {
+		this.audio(new Int16Array([9]));
+		this.port.onmessage({ data: { type: "flushed" } });
+	}
+	audio(buffer: Int16Array) { this.port.onmessage({ data: { type: "audio", buffer } }); }
+	connect() {}
+	disconnect() { this.disconnects++; }
+}
 
 const globals = globalThis as Record<string, unknown>;
 let restore: (() => void) | undefined;
@@ -49,10 +74,14 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const state = {
 		record: { version: 1, dictation: { language } } as UserSettings,
-		nextRead: delayedRead,
+		nextRead: undefined as Promise<Response> | undefined,
 		nextWrite: undefined as Promise<Response> | undefined,
 		nextMic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
 		readFails: false,
+		deepgramReady: true,
+		readCacheModes: [] as RequestCache[],
+		batch: deferred<Response>(),
+		uploads: [] as { url: string; init: RequestInit }[],
 		reads: 0,
 		active: false,
 		captures: 0,
@@ -60,7 +89,10 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		appends: [] as string[],
 		claimed: undefined as ((text: string) => void) | undefined,
 	};
+	let initialRead = delayedRead;
+	if (initialRead) void initialRead.then(() => { initialRead = undefined; });
 	Socket.all = [];
+	AudioGraph.sourceDisconnects = 0;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, CustomEvent: dom.window.CustomEvent,
@@ -73,10 +105,18 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
+			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
+			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
+			if (url.startsWith("/api/stt/transcribe/")) {
+				state.uploads.push({ url, init: init! });
+				return state.batch.promise;
+			}
 			if (url === "/api/settings") {
 				state.reads++;
+				if (init?.cache) state.readCacheModes.push(init.cache);
+				if (initialRead) return initialRead.then(response => response.clone());
 				if (state.nextRead) { const response = state.nextRead; state.nextRead = undefined; return response; }
-				return state.readFails ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record });
+				return state.readFails ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.record.dictation?.engine ?? (state.deepgramReady ? "deepgram" : null) });
 			}
 			assert.equal(url, "/api/settings/dictation");
 			assert.equal(init?.method, "PUT");
@@ -132,6 +172,208 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 }
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
+
+for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
+		const f = await fixture();
+		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };
+		await f.mount();
+		const texts: string[] = [];
+		await act(async () => { f.dictation.toggleFor({ id: "side:test", append: text => { texts.push(text); } }); });
+		assert.equal(f.dictation.phase, "recording");
+		assert.equal(Socket.all.length, 0);
+		Worklet.current.audio(new Int16Array([1, -2, 3]));
+		assert.equal(f.state.uploads.length, 0);
+		let done!: Promise<void>;
+		await act(async () => { done = f.dictation.finishFor("side:test"); });
+		assert.equal(f.dictation.phase, "stopping");
+		assert.equal(f.state.stops, 1);
+		const { url, init } = f.state.uploads[0]!;
+		assert.equal(url, `/api/stt/transcribe/${engine}`);
+		assert.deepEqual([...new Int16Array((init.body as Uint8Array).buffer)], [1, -2, 3, 9]);
+		assert.equal(JSON.parse(decodeURIComponent(new Headers(init.headers).get("x-dictation-config")!)).engine, engine);
+		assert.deepEqual(texts, []);
+		await act(async () => { f.state.batch.resolve(Response.json({ text: "Final clip" })); await done; });
+		assert.deepEqual(texts, ["Final clip"]);
+		assert.equal(f.dictation.phase, "idle");
+		assert.equal(f.state.uploads.length, 1);
+	});
+}
+
+test("stop flushes the live source before stopping the mic and finishes after the drained tail", async () => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("opening words"); });
+	Worklet.current.autoFlush = false;
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.dictation.phase, "stopping");
+	assert.equal(Worklet.current.flushes, 1);
+	assert.equal(f.state.stops, 0, "the microphone stays live until the worklet drains");
+	assert.equal(AudioGraph.sourceDisconnects, 0, "the source disconnects only after the flush");
+	assert.equal(socket.sent.includes(JSON.stringify({ type: "CloseStream" })), false);
+	await act(async () => { Worklet.current.acknowledgeFlush(); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(socket.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
+	await act(async () => { socket.final("tail words"); socket.end(); });
+	assert.deepEqual(f.state.appends, ["opening words tail words"]);
+	assert.equal(f.dictation.error, null);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("at exactly one second without an ACK, finish salvages Deepgram speech but reports a possibly missing tail", async (t) => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("already finalized"); });
+	Worklet.current.autoFlush = false;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	try {
+		let finished!: Promise<void>;
+		await act(async () => {
+			finished = assert.rejects(f.dictation.finish(), /Audio capture did not finish/);
+		});
+		assert.equal(f.dictation.phase, "stopping");
+		await act(async () => { t.mock.timers.tick(999); });
+		assert.equal(f.state.stops, 0);
+		assert.ok(!socket.sent.includes(JSON.stringify({ type: "CloseStream" })));
+		await act(async () => { t.mock.timers.tick(1); });
+		assert.equal(f.state.stops, 1);
+		assert.equal(AudioGraph.sourceDisconnects, 1);
+		assert.equal(Worklet.current.disconnects, 1);
+		assert.equal(socket.readyState, Socket.OPEN);
+		assert.equal(socket.sent.at(-1), JSON.stringify({ type: "CloseStream" }));
+		await act(async () => { Worklet.current.acknowledgeFlush(); });
+		assert.equal(socket.sent.filter(value => value === JSON.stringify({ type: "CloseStream" })).length, 1);
+		assert.equal(Worklet.current.disconnects, 1);
+		await act(async () => { socket.final("provider tail"); socket.end(); await finished; });
+		assert.deepEqual(f.state.appends, ["already finalized provider tail"]);
+		assert.match(f.dictation.error!, /Audio capture did not finish/);
+		assert.equal(f.dictation.phase, "idle");
+	} finally {
+		t.mock.timers.reset();
+	}
+});
+
+test("failed flush post transcribes already-buffered batch audio once and reports incomplete capture", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([4, -5, 6]));
+	Worklet.current.port.postMessage = () => { throw new Error("fixture port unavailable"); };
+	let finished!: Promise<void>;
+	await act(async () => { finished = assert.rejects(f.dictation.finish(), /Audio capture did not finish/); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(f.state.uploads.length, 1);
+	assert.equal(f.state.uploads[0]!.url, "/api/stt/transcribe/parakeet");
+	assert.deepEqual([...new Int16Array((f.state.uploads[0]!.init.body as Uint8Array).buffer)], [4, -5, 6]);
+	await act(async () => { Worklet.current.acknowledgeFlush(); });
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "salvaged speech" })); await finished; });
+	assert.equal(f.state.uploads.length, 1);
+	assert.deepEqual(f.state.appends, ["salvaged speech"]);
+	assert.match(f.dictation.error!, /Audio capture did not finish/);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("cancel during a pending flush discards buffered speech and cancels the session", async (t) => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const socket = Socket.all[0]!;
+	await act(async () => { socket.open(); socket.final("discard me"); });
+	Worklet.current.autoFlush = false;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.dictation.phase, "stopping");
+	await act(async () => { f.dictation.cancel(); t.mock.timers.tick(1000); });
+	assert.equal(f.dictation.phase, "idle");
+	assert.equal(f.state.stops, 1);
+	assert.equal(AudioGraph.sourceDisconnects, 1);
+	assert.equal(Worklet.current.disconnects, 1);
+	assert.equal(socket.readyState, 3);
+	assert.equal(socket.sent.includes(JSON.stringify({ type: "CloseStream" })), false);
+	await act(async () => { Worklet.current.acknowledgeFlush(); socket.final("late words"); });
+	assert.deepEqual(f.state.appends, []);
+	assert.equal(f.dictation.error, null);
+});
+
+test("cancel during batch transcription aborts the upload and ignores late text", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([1]));
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.state.uploads.length, 1);
+	await act(async () => { f.dictation.cancel(); });
+	assert.equal(f.state.uploads[0]!.init.signal?.aborted, true);
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "late" })); });
+	assert.deepEqual(f.state.appends, []);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("failed batch is visible, not a successful empty transcript", async () => {
+	const f = await fixture(); f.state.record.dictation = { engine: "parakeet" }; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	Worklet.current.audio(new Int16Array([1]));
+	let finished!: Promise<void>;
+	await act(async () => { finished = assert.rejects(f.dictation.finish(), /Transcription failed/); });
+	await act(async () => { f.state.batch.resolve(Response.json({ message: "Transcription failed" }, { status: 502 })); await finished; });
+	assert.equal(f.dictation.error, "Transcription failed");
+	assert.deepEqual(f.state.appends, []);
+});
+
+test("terminal Deepgram failure appends all finalized words and rejects finish", async () => {
+	const f = await fixture(); await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	const first = Socket.all[0]!;
+	await act(async () => { first.open(); first.final("already finalized"); first.end(1006); });
+	const second = Socket.all[1]!;
+	await act(async () => { second.open(); second.final("more words"); });
+	let done!: Promise<void>;
+	await act(async () => { done = assert.rejects(f.dictation.finish(), /Deepgram connection lost/); });
+	await act(async () => { second.end(1006); await done; });
+	assert.deepEqual(f.state.appends, ["already finalized more words"]);
+	assert.match(f.dictation.error!, /Deepgram connection lost/);
+	assert.equal(f.dictation.phase, "idle");
+});
+
+test("recording rechecks routing without a window-local settings signal", async () => {
+	const f = await fixture(); await f.mount();
+	assert.equal(f.setting.selectedEngine, "deepgram");
+	const reads = f.state.reads;
+	f.state.record.dictation = { engine: "parakeet", language: "pl" };
+	await act(async () => { f.dictation.toggle(); });
+	assert.ok(f.state.reads > reads);
+	assert.equal(f.state.readCacheModes.at(-1), "no-store");
+	assert.equal(Socket.all.length, 0, "no audio sent to previously selected Deepgram");
+	assert.equal(f.dictation.phase, "recording");
+	Worklet.current.audio(new Int16Array([1]));
+	await act(async () => { f.dictation.stop(); });
+	assert.equal(f.state.uploads[0]?.url, "/api/stt/transcribe/parakeet");
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "local speech" })); });
+	assert.deepEqual(f.state.appends, ["local speech"]);
+});
+
+test("removing a legacy Deepgram key in another window leaves no engine selected", async () => {
+	const f = await fixture(); await f.mount();
+	assert.equal(f.setting.selectedEngine, "deepgram");
+	f.state.deepgramReady = false;
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 0);
+	assert.equal(Socket.all.length, 0);
+	assert.match(f.dictation.error!, /Choose a dictation engine/);
+	assert.equal(f.dictation.setupRow, "dictation");
+});
+
+test("no engine chosen and no Deepgram key cannot open a mic or socket", async () => {
+	const f = await fixture(); f.state.deepgramReady = false; await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 0);
+	assert.equal(Socket.all.length, 0);
+	assert.match(f.dictation.error!, /Choose a dictation engine/);
+	assert.equal(f.dictation.setupRow, "dictation");
+});
 
 test("side recording has a fixed destination, and main finish never waits for or stops it", async () => {
 	const f = await fixture(); await f.mount();
@@ -323,14 +565,16 @@ test("reopening settings during a save shares its busy state and rejects a compe
 	assert.equal(f.setting.language, "multi");
 });
 
-test("a confirmed save applies to capture even when subsequent settings GET requests would fail", async () => {
+test("even after a confirmed save, recording fails closed if routing confirmation fails", async () => {
 	const f = await fixture();
 	await f.mount();
 	f.state.readFails = true;
 	await act(async () => { assert.equal(await f.setting.save("multi"), true); });
 	assert.equal(f.state.record.dictation?.language, "multi");
 	await act(async () => { f.dictation.toggle(); });
-	assert.equal(Socket.all[0]!.language, "multi");
+	assert.equal(Socket.all.length, 0);
+	assert.equal(f.state.captures, 0);
+	assert.match(f.dictation.error!, /Could not load/);
 });
 
 test("unmount during a pending language read prevents orphaned capture", async () => {

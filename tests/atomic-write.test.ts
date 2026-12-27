@@ -153,23 +153,64 @@ describe("writeFileAtomicSync", () => {
 		assert.equal(fs.readFileSync(path.join(path.dirname(file), kept[0]!), "utf-8"), "new");
 	});
 
-	it("Windows: read-only files fail at once, like in-place writes", onWindows, () => {
+	function watchRetryWait(t: TestContext) {
+		// A slow fsync/rename or a descheduled process must not exhaust the
+		// retry deadline before we can see whether the writer would wait.
+		t.mock.method(Date, "now", () => 0);
+		return t.mock.method(Atomics, "wait", () => { throw new Error("unexpected rename retry wait"); });
+	}
+
+	it("Windows: read-only files fail at once, like in-place writes", onWindows, (t) => {
 		const file = target("record.json", "old");
 		fs.chmodSync(file, 0o444);
-		const started = Date.now();
-		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
-		assert.ok(Date.now() - started < 50, "no waiting on read-only files");
-		fs.chmodSync(file, 0o666);
+		const wait = watchRetryWait(t);
+		try {
+			assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
+			assert.equal(wait.mock.callCount(), 0, "no waiting on read-only files");
+		} finally {
+			fs.chmodSync(file, 0o666);
+		}
 		assert.equal(fs.readFileSync(file, "utf-8"), "old");
 		assert.deepEqual(temps(file), []);
 	});
 
-	it("folders in the way fail at once", () => {
+	it("folders in the way fail at once", (t) => {
 		const file = target("record.json");
 		fs.mkdirSync(file);
-		const started = Date.now();
+		const wait = watchRetryWait(t);
 		assert.throws(() => writeFileAtomicSync(file, "new"));
-		assert.ok(Date.now() - started < 50, "no waiting on folders");
+		assert.equal(wait.mock.callCount(), 0, "no waiting on folders");
+		assert.ok(fs.statSync(file).isDirectory());
+		assert.deepEqual(temps(file), []);
+	});
+
+	it("modeled Windows: a read-only target is not treated as a sharing violation", (t) => {
+		modelWindows(t);
+		const file = target("record.json", "old");
+		fs.chmodSync(file, 0o444);
+		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		const wait = watchRetryWait(t);
+		try {
+			assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
+			assert.equal(rename.mock.callCount(), 1);
+			assert.equal(wait.mock.callCount(), 0);
+		} finally {
+			fs.chmodSync(file, 0o666);
+		}
+		assert.equal(fs.readFileSync(file, "utf-8"), "old");
+		assert.deepEqual(temps(file), []);
+	});
+
+	it("modeled Windows: a folder target is not treated as a sharing violation", (t) => {
+		modelWindows(t);
+		const file = target("record.json");
+		fs.mkdirSync(file);
+		const rename = t.mock.method(fs, "renameSync", () => { throw fail("EPERM"); });
+		const wait = watchRetryWait(t);
+		assert.throws(() => writeFileAtomicSync(file, "new"), { code: "EPERM" });
+		assert.equal(rename.mock.callCount(), 1);
+		assert.equal(wait.mock.callCount(), 0);
+		assert.ok(fs.statSync(file).isDirectory());
 		assert.deepEqual(temps(file), []);
 	});
 

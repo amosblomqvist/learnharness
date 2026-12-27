@@ -23,12 +23,24 @@ import { extractionStatuses, type ExtractionPhase } from "../agent/subagents/ext
 import { chatStore } from "../store/chats.ts";
 import { graphRevision } from "./graph.ts";
 import { catalogContextLimits } from "./model-catalog.ts";
-import { listJobs } from "./jobs.ts";
+import { recoverStaleJobs } from "./jobs.ts";
 import { jobCost } from "./pricing.ts";
 import { pluginWorkerActivities, type PluginWorkerActivity } from "./plugin-worker-activity.ts";
+import { stores } from "./stores.ts";
 import type { JobRecord } from "../core/contracts.ts";
 
-export { abortExtraction, extractionStatuses, type ExtractionPhase, type RunningExtraction } from "../agent/subagents/extraction.ts";
+export {
+	abortExtraction,
+	clearExtractionError,
+	extractionError,
+	ExtractionStageUnavailableError,
+	extractionStatuses,
+	formatExtractionError,
+	isChatExtractionRunning,
+	type ExtractionPhase,
+	type RunningExtraction,
+	type StartChatExtractionResult,
+} from "../agent/subagents/extraction.ts";
 export { chatStore } from "../store/chats.ts";
 
 /** A running sub-agent job, joined with its chat's title for the dock.
@@ -52,11 +64,13 @@ export interface ActivityPluginWorker extends PluginWorkerActivity {
 /** One extraction-pipeline JOB (title joined), oldest first. Per-chunk
  *  jobs (owner, 2026-09-28): a multi-chunk source owns SEVERAL rows — id
  *  is the unique job key (source id, or "src#i"), chatId stays the SOURCE
- *  id (abort + chat links are source-scoped), and the title carries the
+ *  id (abort is source-scoped), and the title carries the
  *  "· i/N" part suffix. */
 export interface ActivityExtraction {
 	id: string;
 	chatId: string;
+	/** Present only when the source is an existing chat. */
+	sessionId?: string;
 	part?: { i: number; n: number };
 	title: string;
 	phase: ExtractionPhase;
@@ -82,8 +96,9 @@ export function activityFeed(): {
 	const chats = chatStore.listChats();
 	const limits = catalogContextLimits();
 	const jobs: ActivityJob[] = [];
+	if (process.env.NODE_ENV !== "test") recoverStaleJobs();
 	for (const chat of chats) {
-		for (const job of listJobs(chat.id)) {
+		for (const job of stores.jobStore.listJobs(chat.id)) {
 			if (job.status === "running") {
 				jobs.push({
 					...job,
@@ -97,6 +112,7 @@ export function activityFeed(): {
 	const extractions: ActivityExtraction[] = extractionStatuses().map((run) => ({
 		id: run.part ? `${run.chatId}#${run.part.i}` : run.chatId,
 		chatId: run.chatId,
+		...(run.kind === "chat" && chats.some(chat => chat.id === run.chatId) ? { sessionId: run.chatId } : {}),
 		part: run.part,
 		// The run's own label never reaches this feed (unlike the graph
 		// status route) — the chat store's title, or the bare id for notes

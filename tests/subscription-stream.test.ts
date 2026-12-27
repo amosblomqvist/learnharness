@@ -53,30 +53,53 @@ for (const p of NATIVE_SUBSCRIPTIONS) test(`${p.providerId}: every SDK transport
 		if (previousFlag === undefined) delete process.env.LH_BACKGROUND_CAPTURE; else process.env.LH_BACKGROUND_CAPTURE = previousFlag;
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
-	const apis = new Set<string>();
-	for (const native of piModels().getModels(p.providerId)) {
-		if (apis.has(native.api)) continue; apis.add(native.api);
+	const models = piModels().getModels(p.providerId);
+	for (const api of new Set(models.map((model) => model.api))) {
+		// Use a known beta-bearing model for Anthropic rather than relying on catalog order.
+		const native = models.find((model) => model.api === api && (api !== "anthropic-messages" || model.id === "claude-fable-5.1"));
+		assert.ok(native, `Missing test model for ${p.providerId}/${api}`);
 		const engine = piEngineForSpec({ provider: p.logicalId, id: native.id }, false);
-		let requests = 0, payloadObserved = false;
-		let actualBody: unknown;
+		let requests = 0, adapterProvider: string | undefined;
+		const wire: { request?: Request; body?: { model?: unknown } } = {};
 		const runId = `${p.providerId}-${native.api}`;
 		const capture = createBackgroundCapture({ role: "researcher", runId })!;
 		const result = await backgroundCaptureStream(engine.streamFn, capture)(engine.model, context, {
-			onPayload: (raw, selected) => { payloadObserved = true; assert.equal(selected.provider, p.providerId); return { ...raw as object, model: "caller-cannot-replace-selected" }; },
+			onPayload: (raw, selected) => { adapterProvider = selected.provider; return { ...raw as object, model: "caller-cannot-replace-selected" }; },
 			fetch: async (input, init) => {
-				requests++; const request = new Request(input, init), body = await request.json(); actualBody = body;
-				assert.equal(request.headers.get("authorization"), "Bearer fixture-oauth-only");
-				assert.equal(body.model, native.id);
-				if (p.providerId === "github-copilot") { assert.equal(new URL(request.url).origin, "https://api.business.githubcopilot.com"); assert.equal(request.headers.get("x-fixture-auth"), "native-retained"); }
-				else assert.equal(new URL(request.url).origin, "https://api.x.ai");
+				requests++;
+				wire.request = new Request(input, init);
+				wire.body = await wire.request.json();
 				return new Response('{"error":{"message":"private-fixture-provider-detail"}}', { status: 401, headers: { "content-type": "application/json" } });
 			},
 		}).result();
-		assert(payloadObserved); assert.equal(requests, 1); assert.equal(result.provider, p.logicalId); assert.equal(result.stopReason, "error");
+		// Assertions belong outside the adapter: it sanitizes transport errors,
+		// so a thrown assertion inside fetch could masquerade as the expected 401.
+		assert.equal(adapterProvider, p.providerId);
+		assert.equal(requests, 1);
+		assert.ok(wire.request);
+		assert.equal(wire.request.headers.get("authorization"), "Bearer fixture-oauth-only");
+		assert.equal(wire.body?.model, native.id);
+		if (p.providerId === "github-copilot") {
+			assert.equal(new URL(wire.request.url).origin, "https://api.business.githubcopilot.com");
+			assert.equal(wire.request.headers.get("x-fixture-auth"), "native-retained");
+		} else assert.equal(new URL(wire.request.url).origin, "https://api.x.ai");
+		assert.equal(result.provider, p.logicalId); assert.equal(result.stopReason, "error");
 		assert(!result.errorMessage?.includes("private-fixture-provider-detail")); assert(result.errorMessage?.includes("No API-key fallback"));
 		capture.reply(result); capture.finish();
 		const record = JSON.parse(fs.readFileSync(path.join(dir, `researcher-${runId}.json`), "utf8"));
-		assert.deepEqual(record.request.payload, actualBody, "Observe after the selected model is enforced, not the caller replacement");
+		const payload = record.request.payload;
+		assert.equal(payload.model, native.id, "capture sees the enforced selection, not the caller replacement");
+		if (api === "anthropic-messages") {
+			// pi-ai 1.10.0 puts Anthropic beta flags on params (observed by onPayload) when
+			// compat.supportsMidConvoEffort is true; @anthropic-ai/sdk lifts `betas` out of
+			// the HTTP JSON body into the `anthropic-beta` header.
+			const { betas, ...body } = payload;
+			assert.deepEqual(betas, ["mid-conversation-output-config-2026-07-01", "thinking-binding-controls-2026-08-01"]);
+			assert.deepEqual(wire.request.headers.get("anthropic-beta")?.split(",").map((beta) => beta.trim()), betas);
+			assert.deepEqual(wire.body, body);
+		} else {
+			assert.deepEqual(wire.body, payload);
+		}
 		assert.equal(record.request.model.provider, p.logicalId);
 		assert(!JSON.stringify(record).includes("fixture-oauth-only"));
 		assert(!JSON.stringify(record).includes("native-retained"));

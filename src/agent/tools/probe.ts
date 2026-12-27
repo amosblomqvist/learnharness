@@ -59,7 +59,7 @@ export function probeDoneTool(ctx: ProbeDoneContext): Record<string, AgentTool<a
 				"where their reasoning ran out, and what still needs checking. Report bounds supported by the evidence; " +
 				"don't force a miss once the learner has demonstrated what the lesson needs. The assessment streams to the learner live and " +
 				"becomes the handoff artifact the teacher plans from. Refused while a question is still open, and after " +
-				"the probe is already concluded. After it succeeds, say your closing sentence and end your turn.",
+				"the probe is already concluded. Calling it cleanly ends your turn immediately and hands off to the teaching phase — do not send a duplicate closing summary.",
 			// The core-owned schema (contracts/probe.ts) — the SAME schema the UI
 			// parse seam (tool-parts.ts) runs, so boundary-valid ⇔ consumer-parseable.
 			parameters: probeDoneInputSchema,

@@ -56,6 +56,7 @@ import {
 	noteSteersDurable,
 	discardChatDeliveries,
 	reconcileUserSteers,
+	readDispatchJobStatuses,
 	recoverStaleJobs,
 	registerLiveAgent,
 	setJobRespawn,
@@ -282,6 +283,22 @@ describe("job store", () => {
 		assert.equal(jobStore.findJobByToolCallId("chat_storetest", "call-missing"), null);
 	});
 
+	it("seeds dispatch status for one chat without including worker payloads", () => {
+		const chatId = "chat_dispatch_seed";
+		const job = jobStore.createJob({
+			kind: "plugin", chatId, toolCallId: "call-seed", input: { prompt: "worker input" },
+			plugin: { pluginId: "fixture", workerId: "worker", requestId: "request", toolName: "check", label: "Source checker", input: { prompt: "plugin input" } },
+		});
+		trackJob(job.id);
+		jobStore.updateJob(job.id, { status: "done", activity: "complete", result: { text: "worker result" }, delivery: { kind: "result", status: "pending" } });
+		assert.deepEqual(readDispatchJobStatuses(chatId), [{
+			id: job.id, kind: "plugin", toolCallId: "call-seed", status: "done", activity: "complete", createdAt: job.createdAt,
+			error: undefined, plugin: { toolName: "check", label: "Source checker" },
+		}]);
+		assert.deepEqual(readDispatchJobStatuses("other_chat"), []);
+		assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
+	});
+
 	// ── push-architecture S4 (2026-10-02): every WRITE announces on the
 	// events channel (notify-after-write); reads stay silent ──
 	it("every mutation emits jobs-changed {chatId}; reads emit nothing", () => {
@@ -498,6 +515,34 @@ function researchCallingTeacher(): PiEngine {
 }
 
 describe("dispatch (async protocol §2)", () => {
+	it("visual dispatch saves normalized job input without changing the tool call in history", async () => {
+		const chat = chatStore.createChat("Test: blank visual image dispatch");
+		trackChat(chat.id);
+		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
+		const args = { brief: "Draw a triangle.", image: "" };
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("visual", args, { id: "call-visual" })], { stopReason: "toolUse" }),
+			fauxAssistantMessage([fauxText("Here is the next step.")]),
+		]);
+		const spawned: unknown[] = [];
+		const tools = createTeacherTools({ chatId: chat.id, chatStore, jobStore, spawn: (job, input) => {
+			trackJob(job.id);
+			assert.deepEqual(jobStore.getJob(job.id)?.input, { brief: args.brief });
+			spawned.push(input);
+		} });
+		const agent: Parameters<typeof handleChatRequest>[1] = (opts) =>
+			createTeacherAgent(undefined, { engine, tools, messages: opts.messages });
+
+		await drainTurn(post(chat.id, { type: "text", text: "teach me geometry" }), agent);
+
+		assert.deepEqual(spawned, [{ brief: args.brief }]);
+		const call = chatStore.getChat(chat.id)!.messages.flatMap((message) =>
+			message.role === "assistant" ? message.content : [],
+		).find((part) => part.type === "toolCall" && part.id === "call-visual");
+		assert.ok(call?.type === "toolCall");
+		assert.deepEqual(call.arguments, { brief: "Draw a triangle.", image: "" });
+	});
+
 	it("the research call resolves immediately with an ack; the turn continues and the runner steers", async () => {
 		const chat = chatStore.createChat("Test: research dispatch");
 		trackChat(chat.id);

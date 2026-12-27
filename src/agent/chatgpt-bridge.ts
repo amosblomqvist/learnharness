@@ -11,6 +11,7 @@ interface Pending { op: string; resolve: (v: unknown) => void; reject: (e: Error
 interface BridgeState {
  status: ChatGPTStatus; stamp: Stamp; models: Model<"openai-responses">[]; catalogAccount: string | null;
  pending: Map<string, Pending>; controllers: Map<AbortController, boolean>; listeners: Set<() => void>; counter: number; catalogRequest: number;
+ catalogRefresh?: { sequence: number; completion: Promise<void> };
 }
 const key = Symbol.for("lh.chatgpt.bridge");
 const unavailable = (): ChatGPTStatus => ({ available: false, pending: false, allowBackgroundUse: true, activeId: null, accounts: [], error: null });
@@ -112,21 +113,34 @@ export async function chatGPTDenial(scope: AdmissionScope | undefined, controlle
  return !chatGPTBackgroundAllowed() ? "background" : "other";
 }
 /** Preserve account order; unknown capabilities/windows are never fabricated. */
-export async function refreshChatGPTModels(supported: Model<"openai-responses">[]): Promise<void> {
+export async function refreshChatGPTModels(supported: Model<"openai-responses">[], notifyCatalogReaders = true): Promise<void> {
  const state = bridge();
  if (!runtimeConnected()) { clearCatalog(state); return; }
  const sequence = ++state.catalogRequest;
- try {
-  const value = await chatGPTRequest<ModelsValue>("models");
-  if (sequence !== state.catalogRequest || !validStamp(value)) return;
-  acceptStatus(state, value);
-  if (value.epoch !== state.stamp.epoch || value.authorityRevision !== state.stamp.authorityRevision || value.accountId !== state.status.activeId || !chatGPTConnected()) return;
-  state.catalogAccount = value.accountId;
-  state.models = value.models.flatMap((entry) => {
-   const known = supported.find((m) => m.id === entry.id && m.api === "openai-responses");
-   return known ? [{ ...known, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] : [];
-  });
- } catch { if (sequence === state.catalogRequest) clearCatalog(state); }
+ const completion = (async () => {
+  try {
+   const value = await chatGPTRequest<ModelsValue>("models", { notifyCatalogReaders });
+   if (sequence !== state.catalogRequest || !validStamp(value)) return;
+   acceptStatus(state, value);
+   if (value.epoch !== state.stamp.epoch || value.authorityRevision !== state.stamp.authorityRevision || value.accountId !== state.status.activeId || !chatGPTConnected()) return;
+   state.catalogAccount = value.accountId;
+   state.models = value.models.flatMap((entry) => {
+    const known = supported.find((m) => m.id === entry.id && m.api === "openai-responses");
+    return known ? [{ ...known, provider: "chatgpt", name: entry.name, headers: undefined, samplingParams: undefined, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] : [];
+   });
+  } catch { if (sequence === state.catalogRequest) clearCatalog(state); }
+ })();
+ state.catalogRefresh = { sequence, completion };
+ await completion;
+ // A superseded response is deliberately discarded. Its caller must not
+ // mistake that completion for a hydrated catalog while the winning read
+ // is still pending. Follow only actual newer requests, not invalidations.
+ let awaited = sequence;
+ while (state.catalogRefresh && state.catalogRefresh.sequence === state.catalogRequest && state.catalogRefresh.sequence > awaited) {
+  const current = state.catalogRefresh;
+  awaited = current.sequence;
+  await current.completion;
+ }
 }
 export function chatGPTAbortController(background = true): { controller: AbortController; release: () => void } {
  const state = bridge(); const controller = new AbortController(); state.controllers.set(controller, background);

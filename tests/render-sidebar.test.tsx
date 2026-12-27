@@ -16,6 +16,7 @@ import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SessionRow, timeAgo } from "../components/sidebar.tsx";
 import type { ChatListItem } from "../src/core/index.ts";
+import type { CatalogSessionKind } from "../components/session-kind-catalog.ts";
 
 function item(overrides: Partial<ChatListItem>): ChatListItem {
 	return {
@@ -176,4 +177,74 @@ describe("SessionRow practice badge (practice sessions, 2026-10-04)", () => {
 		const html = render(item({ kind: "practice", pendingProblem: true }));
 		assert.match(html, /Problem waiting ·/);
 	});
+});
+
+it("a plugin practice session still shows its kind icon and practice status", () => {
+	const kind: CatalogSessionKind = { id: "lh:drill", label: "Drill", record: "graph", shape: "practice", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH" };
+	const html = renderToStaticMarkup(<SessionRow chat={item({ kind: "lh:drill", pendingProblem: true })} kind={kind} active={false} onOpen={() => {}} />);
+	assert.match(html, /Drill session/);
+	assert.match(html, /data-kind-icon/);
+	assert.match(html, /Problem waiting/);
+	assert.doesNotMatch(html, /session-kind-badge|lucide-dumbbell/);
+});
+
+it("opening delay replaces only the selected row's badge and restores it when navigation finishes", async t => {
+	const { parseHTML } = await import("linkedom");
+	const { createRoot } = await import("react-dom/client");
+	const { act } = React;
+	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+	const globals = { window: dom.window, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	Object.assign(globalThis, globals);
+	const root = createRoot(dom.document.querySelector("#root")!);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const kind: CatalogSessionKind = { id: "lh:drill", label: "Drill", record: "graph", shape: "practice", icon: "<svg data-kind-icon/>", pluginId: "lh", pluginName: "LH" };
+	const rows = [
+		{ chat: item({ id: "teach" }), kind: undefined },
+		{ chat: item({ id: "practice", kind: "practice", busy: true }), kind: undefined },
+		{ chat: item({ id: "plugin", kind: "lh:drill" }), kind },
+	];
+	const renderRows = (opening?: string) => act(async () => {
+		root.render(<>{rows.map(row => <SessionRow key={row.chat.id} {...row} active={false} opening={opening === row.chat.id} onOpen={() => {}} />)}</>);
+	});
+	const row = (id: string) => dom.document.querySelector(`[data-session-id="${id}"]`)!;
+	const spinner = (id: string) => row(id).querySelector('[aria-label="Opening chat"]');
+	const pluginIcon = () => row("plugin").querySelector('[aria-label="Drill session"]');
+	const tick = (ms: number) => act(async () => { t.mock.timers.tick(ms); });
+	try {
+		await renderRows("plugin");
+		assert.ok(pluginIcon());
+		await tick(149);
+		assert.equal(spinner("plugin"), null);
+		await renderRows("teach");
+		await tick(1);
+		assert.ok(pluginIcon(), "quick switch cancels old row timer");
+		assert.equal(spinner("plugin"), null);
+		assert.equal(spinner("teach"), null);
+		await tick(149);
+		assert.ok(spinner("teach"));
+		assert.equal(spinner("plugin"), null);
+		await renderRows("practice");
+		await tick(150);
+		assert.equal(spinner("teach"), null);
+		assert.ok(spinner("practice"));
+		assert.ok(row("practice").querySelector('[aria-label="Working"]'));
+		assert.equal(row("practice").querySelector('[aria-label="Practice session"]'), null);
+		await renderRows();
+		assert.ok(row("practice").querySelector('[aria-label="Practice session"]'));
+		assert.equal(spinner("practice"), null);
+		await renderRows("plugin");
+		await tick(150);
+		assert.ok(spinner("plugin"));
+		assert.equal(pluginIcon(), null);
+		await renderRows();
+		assert.ok(pluginIcon());
+		assert.equal(spinner("plugin"), null);
+	} finally {
+		await act(async () => root.unmount());
+		t.mock.timers.reset();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
 });

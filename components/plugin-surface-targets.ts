@@ -1,11 +1,18 @@
-import type { PluginSurfaceTarget } from "@/src/core";
+import type { PluginSidePanelContext, PluginSurfaceTarget } from "@/src/core";
+import type { PanelViewKey } from "./right-panel-layout";
 import type { InteractionLayersController } from "./interaction-layers";
+import { rightPanelState, type RightPanelState } from "./right-panel-state";
 
 /** Private, live view-instance registry. Tokens carry no serializable routing data. */
 export interface SurfaceBoundary {
 	target: PluginSurfaceTarget;
+	frame: HTMLElement;
 	body: HTMLElement;
 	stack: HTMLElement | null;
+	rightPanel?: RightPanelState;
+	/** Layout identity is host-private and stable; the target itself never persists. */
+	panelView?: PanelViewKey;
+	readPanelContext?: (signal: AbortSignal) => PluginSidePanelContext | undefined;
 	signal: AbortSignal;
 	controller: InteractionLayersController;
 	remembered: WeakMap<HTMLElement, HTMLElement>;
@@ -13,7 +20,7 @@ export interface SurfaceBoundary {
 const boundaries = new WeakMap<PluginSurfaceTarget, SurfaceBoundary>();
 const currentPages = new WeakMap<Document, SurfaceBoundary>();
 
-export function registerSurfaceBoundary(body: HTMLElement, signal: AbortSignal, controller: InteractionLayersController): SurfaceBoundary {
+export function registerSurfaceBoundary(body: HTMLElement, signal: AbortSignal, controller: InteractionLayersController, frame: HTMLElement = body, panel?: HTMLElement | null, panelView?: PanelViewKey): SurfaceBoundary {
 	const target = Object.freeze({}) as PluginSurfaceTarget;
 	// Child DOM is committed before page layout effects, while a view's mount
 	// callback may run before SurfaceRegion's target-driven follow-up effect.
@@ -22,8 +29,12 @@ export function registerSurfaceBoundary(body: HTMLElement, signal: AbortSignal, 
 	const stack = Array.from(body.children).find((child): child is HTMLElement =>
 		!!HtmlElement && child instanceof HtmlElement && child.isConnected && child.hasAttribute("data-session-surface-region") &&
 		Array.from(child.children).some(mount => mount instanceof HtmlElement && mount.hasAttribute("data-session-surface-mounts")));
-	const boundary: SurfaceBoundary = { target, body, stack: stack ?? null, signal, controller, remembered: new WeakMap() };
+	// The companion is a sibling of the entire main column, not a child of
+	// its overlay body. Bind only the explicitly committed region of this frame.
+	const ownPanel = panel?.isConnected && panel.parentElement === frame && frame.contains(body) && panel.hasAttribute("data-right-panel") ? panel : undefined;
+	const boundary: SurfaceBoundary = { target, frame, body, stack: stack ?? null, rightPanel: ownPanel ? rightPanelState(ownPanel, controller) : undefined, panelView, signal, controller, remembered: new WeakMap() };
 	if (signal.aborted) return boundary;
+	boundary.rightPanel?.bindPageLifetime(signal, panelView);
 	boundaries.set(target, boundary);
 	currentPages.set(body.ownerDocument, boundary);
 	signal.addEventListener("abort", () => {

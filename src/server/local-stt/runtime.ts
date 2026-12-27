@@ -1,0 +1,170 @@
+/** Native inference lives in a disposable child, never in the server process. */
+import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
+import path from "node:path";
+import { LOCAL_STT_MAX_BYTES } from "../../core/local-stt.ts";
+
+export const LOCAL_STT_IDLE_MS = 5 * 60_000;
+const REQUEST_TIMEOUT_MS = 5 * 60_000;
+const STOP_TIMEOUT_MS = 10_000;
+export const LOCAL_STT_CRASHED = "On-device dictation stopped unexpectedly";
+
+/** No provider keys, credential paths or desktop API secret. */
+export function transcriberEnv(env: Record<string, string | undefined>): NodeJS.ProcessEnv {
+	const out: Record<string, string | undefined> = {};
+	for (const name of ["ELECTRON_RUN_AS_NODE", "PATH", "Path", "SystemRoot", "TMPDIR", "TEMP", "TMP", "HOME", "USERPROFILE", "NODE_ENV"]) {
+		if (env[name] !== undefined) out[name] = env[name];
+	}
+	return out as NodeJS.ProcessEnv;
+}
+
+type Reply = { id?: number; text?: string; error?: string };
+interface Worker {
+	proc: ChildProcess;
+	closed: Promise<void>;
+	stopping: boolean;
+	pending?: { id: number; resolve: (text: string) => void; reject: (error: Error) => void };
+}
+
+export interface LocalTranscriberOptions {
+	workerPath?: string;
+	idleMs?: number;
+	timeoutMs?: number;
+	stopTimeoutMs?: number;
+	forkImpl?: (modulePath: string, args: readonly string[], options: ForkOptions) => ChildProcess;
+}
+
+function waitForClose(worker: Worker, signal: AbortSignal): Promise<void> {
+	signal.throwIfAborted();
+	return new Promise<void>((resolve, reject) => {
+		const abort = () => reject(signal.reason);
+		signal.addEventListener("abort", abort, { once: true });
+		worker.closed.then(() => {
+			signal.removeEventListener("abort", abort);
+			resolve();
+		});
+	});
+}
+
+export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
+	const workerPath = options.workerPath ?? path.join(/* turbopackIgnore: true */ process.cwd(), "src/server/local-stt/worker.cjs");
+	const spawn = options.forkImpl ?? fork;
+	let worker: Worker | null = null;
+	let nextId = 1;
+	let busy = false;
+	let operation: AbortController | null = null;
+	let stopping = false;
+	let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function clearIdle() {
+		clearTimeout(idleTimer);
+		idleTimer = undefined;
+	}
+
+	function terminate(current: Worker, error: Error) {
+		if (current.stopping) return;
+		current.stopping = true;
+		current.pending?.reject(error);
+		current.pending = undefined;
+		// A synchronous native decode may not handle SIGTERM or IPC promptly.
+		// Do not clear the worker until its close event confirms termination.
+		current.proc.kill("SIGKILL");
+	}
+
+	function start(): Worker {
+		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], {
+			env: transcriberEnv(process.env), execArgv: [], serialization: "advanced",
+			stdio: ["ignore", "ignore", "ignore", "ipc"],
+		});
+		let close!: () => void;
+		const current: Worker = { proc, stopping: false, closed: new Promise<void>((resolve) => { close = resolve; }) };
+		proc.on("message", (message: Reply) => {
+			const waiter = current.pending;
+			if (current.stopping || !waiter || message?.id !== waiter.id) return;
+			current.pending = undefined;
+			if (typeof message.error === "string") waiter.reject(new Error(message.error.slice(0, 300)));
+			else if (typeof message.text === "string") waiter.resolve(message.text);
+			else waiter.reject(new Error("Invalid on-device transcription response"));
+		});
+		proc.on("error", () => terminate(current, new Error(LOCAL_STT_CRASHED)));
+		proc.on("exit", () => {
+			current.stopping = true;
+			current.pending?.reject(new Error(LOCAL_STT_CRASHED));
+			current.pending = undefined;
+		});
+		// close also fires after failed spawn, when there is no exit event.
+		proc.once("close", () => {
+			current.stopping = true;
+			current.pending?.reject(new Error(LOCAL_STT_CRASHED));
+			current.pending = undefined;
+			if (worker === current) worker = null;
+			close();
+		});
+		worker = current;
+		return current;
+	}
+
+	async function run(dir: string, pcm: Uint8Array, signal: AbortSignal): Promise<string> {
+		if (worker?.stopping) await waitForClose(worker, signal);
+		signal.throwIfAborted();
+		if (stopping) throw new Error("On-device dictation is stopping");
+		const current = worker ?? start();
+		const id = nextId++;
+		const abort = () => terminate(current, new Error("On-device transcription cancelled or timed out"));
+		signal.addEventListener("abort", abort, { once: true });
+		try {
+			return await new Promise<string>((resolve, reject) => {
+				current.pending = { id, resolve, reject };
+				try {
+					current.proc.send({ id, type: "transcribe", dir, pcm }, (error) => {
+						if (error && current.pending?.id === id) terminate(current, new Error(LOCAL_STT_CRASHED));
+					});
+				} catch {
+					terminate(current, new Error(LOCAL_STT_CRASHED));
+				}
+			});
+		} finally {
+			signal.removeEventListener("abort", abort);
+		}
+	}
+
+	return {
+		/** Bounded admission: one clip in flight, no unbounded queue of PCM. */
+		async transcribe(dir: string, pcm: Uint8Array, signal: AbortSignal): Promise<string> {
+			signal.throwIfAborted();
+			if (pcm.byteLength > LOCAL_STT_MAX_BYTES || pcm.byteLength % 2) throw new Error("Invalid on-device audio size");
+			if (busy || stopping) throw new Error("On-device dictation is already busy");
+			if (!pcm.byteLength) return "";
+			busy = true;
+			clearIdle();
+			operation = new AbortController();
+			const deadline = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)]);
+			try {
+				return await run(dir, pcm, deadline);
+			} finally {
+				busy = false;
+				operation = null;
+				if (worker && !worker.stopping) {
+					const current = worker;
+					idleTimer = setTimeout(() => terminate(current, new Error("On-device dictation idle")), options.idleMs ?? LOCAL_STT_IDLE_MS);
+					idleTimer.unref?.();
+				}
+			}
+		},
+		/** Abort current inference and wait for the child's files to close. */
+		async stop(): Promise<void> {
+			clearIdle();
+			stopping = true;
+			operation?.abort(new Error("On-device dictation stopped"));
+			try {
+				const current = worker;
+				if (!current) return;
+				terminate(current, new Error("On-device dictation stopped"));
+				await waitForClose(current, AbortSignal.timeout(options.stopTimeoutMs ?? STOP_TIMEOUT_MS));
+			} finally {
+				stopping = false;
+			}
+		},
+	};
+}
+
+export type LocalTranscriber = ReturnType<typeof createLocalTranscriber>;

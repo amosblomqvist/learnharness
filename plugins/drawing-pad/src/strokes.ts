@@ -1,8 +1,11 @@
 /** Adapted from hrdkj/learnharness, codex/handwriting-contribution (48dd022).
  * See THIRD-PARTY.md. Coordinates and pressure remain in unrestricted world space. */
 export interface Point { x: number; y: number; pressure: number }
-export interface Stroke { tool: "pen" | "eraser"; points: Point[] }
-export type Tool = Stroke["tool"] | "hand";
+/** A "clear" entry has no points: it hides everything before it, and Undo removes it. */
+export interface Stroke { tool: "pen" | "eraser" | "clear"; points: Point[] }
+export type Tool = "pen" | "eraser" | "hand";
+/** True when the history's newest entry is a Clear. */
+export function endsInClear(history: readonly Stroke[]): boolean { return history.at(-1)?.tool === "clear"; }
 
 export function strokeWidth(a: Point, b: Point): number {
   return 1.5 + 3 * (a.pressure + b.pressure) / 2;
@@ -95,12 +98,13 @@ export function visibleStrokes(history: readonly Stroke[]): readonly Stroke[] {
   if (!visible) {
     if (extendsLast(history)) {
       const stroke = history.at(-1)!;
-      visible = stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
+      visible = stroke.tool === "clear" ? [] : stroke.tool === "pen" ? stroke.points.length ? [...last!.visible, stroke] : last!.visible : erase(last!.visible, stroke);
     } else {
       // Both arrays `erase` can return here are owned by this loop.
       let replay: Stroke[] = [];
       for (const stroke of history) {
-        if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
+        if (stroke.tool === "clear") replay = [];
+        else if (stroke.tool === "pen" && stroke.points.length) replay.push(stroke);
         else if (stroke.tool === "eraser") replay = erase(replay, stroke) as Stroke[];
       }
       visible = replay;
@@ -150,11 +154,11 @@ export function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, c
 /** Full repaint of already-resolved visible strokes. Leaves the world
  * transform set, so later segments can be painted on top incrementally. */
 export function paintStrokes(context: CanvasRenderingContext2D, width: number, height: number, visible: readonly Stroke[], color: string,
-  origin: { x: number; y: number } = { x: 0, y: 0 }): void {
+  origin: { x: number; y: number } = { x: 0, y: 0 }, zoom = 1): void {
   const canvas = context.canvas;
   context.resetTransform();
   context.clearRect(0, 0, canvas.width, canvas.height);
-  context.setTransform(canvas.width / width, 0, 0, canvas.height / height, origin.x * canvas.width / width, origin.y * canvas.height / height);
+  context.setTransform(zoom * canvas.width / width, 0, 0, zoom * canvas.height / height, origin.x * canvas.width / width, origin.y * canvas.height / height);
   for (const stroke of visible) paintStroke(context, stroke, color);
 }
 export function paintInk(canvas: HTMLCanvasElement, width: number, height: number, strokes: readonly Stroke[], color: string,
