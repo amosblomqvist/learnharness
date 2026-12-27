@@ -425,6 +425,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
   const rebuild = new Set(batch.messages.filter(m => m.rebuild).map(m => m.id));
   // The answer the code decided on a submission's judged word (a hinge answer).
   const codeAnswers = new Map(batch.messages.flatMap(m => (m.codeAnswer ? [[m.id, m.codeAnswer] as const] : [])));
+  const unchecked = new Set(batch.messages.filter(m => m.unchecked).map(m => m.id));
   // Each rebuild's judged words with the form the passage named for them (appears_as), from the question.
   const namedForms = new Map<string, { entry: unknown; form: string }[]>();
   for (const m of batch.messages) {
@@ -432,7 +433,7 @@ function messageMarks(store: Store, language: string, chatId: string, batch: Bat
     namedForms.set(m.id, m.test.target.flatMap(entry => { const form = namedForm(entry); return form === null ? [] : [{ entry, form }]; }));
   }
   return {
-    chatId, evidence, declaredOf, questions, rebuild, codeAnswers, namedForms,
+    chatId, evidence, declaredOf, questions, rebuild, codeAnswers, unchecked, namedForms,
     occurredAt: (messageId: string) => new Date(timestamps.get(messageId) ?? Date.now()).toISOString(),
     /** `laterWord`: the word's key in an open practice problem already had its first answer before this message. */
     helpOf: (messageId: string, help: string | undefined, laterWord: boolean) =>
@@ -534,7 +535,7 @@ interface BatchRead { store: Store; language: string; batch: Batch; extracted: E
  * rebuild rule and the code's answer on a judged word. A row on a word inside a phrase of the same message is dropped,
  * unless the question targeted that word. */
 function addExtractorRows(rows: BatchRows, { language, extracted, match: { targets, proposedKeys }, marks, facts }: BatchRead): void {
-  const { chatId, evidence, declaredOf, rebuild, codeAnswers, namedForms } = marks;
+  const { chatId, evidence, declaredOf, rebuild, codeAnswers, unchecked, namedForms } = marks;
   extracted.items.forEach((item, index) => {
     const target = targets[index];
     if (!target) return;
@@ -543,7 +544,8 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
     // word the question did not ask is dropped.
     const pressOnly = (o: { message_id: string; quote: string }) => !(evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
     const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey))
-      && !(!o.claim && pressOnly(o) && marks.tested(o.message_id) && !marks.testOf(o.message_id, target, proposedKey)));
+      && !(!o.claim && pressOnly(o) && marks.tested(o.message_id) && !marks.testOf(o.message_id, target, proposedKey))
+      && !(!o.claim && unchecked.has(o.message_id) && marks.testOf(o.message_id, target, proposedKey)));
     if (!kept.length) return;
     rows.use(target);
     for (const o of kept) {

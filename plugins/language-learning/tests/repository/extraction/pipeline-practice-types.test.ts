@@ -274,7 +274,7 @@ it("saves a story turn as helped when the backend saw \"Give me a start\", thoug
   assert.deepEqual([o.help, o.outcome], ["hinted", "right"]);
 });
 
-it("saves each hinge answer's right or wrong and help from the code's check at Submit, whatever the extractor says, and writes the row when the extractor gives none, so the card and the Words page agree; a processing error leaves the extractor's row", async t => {
+it("saves each hinge answer's right or wrong and help from the code's check at Submit, whatever the extractor says, and writes the row when the extractor gives none, so the card and the Words page agree; after a processing error no score is saved, as the card says Not checked", async t => {
   const marker = '(pressed "I don\'t know")';
   const pick = (message_id: string, quote: string, outcome = "right", help = "none") => ({ message_id, modality: "read", task: "options", help, outcome, used_form: quote, quote });
   const h = await harness([], (def, given) => {
@@ -286,7 +286,7 @@ it("saves each hinge answer's right or wrong and help from the code's check at S
       { kind: "word", form: "羊肉面", meaning: "lamb noodles", basis: "tested", observations: [pick("q4", "Two bowls of lamb noodles")] },
       // Not looked up, but the extractor says primed (the tutor named the word).
       { kind: "word", form: "博物馆", meaning: "museum", basis: "tested", observations: [pick("q1", "A museum", "right", "primed")] },
-      // A processing error: the extractor's row stands.
+      // A processing error: nothing checked this pick, so the extractor's score is dropped.
       { kind: "word", form: "博物馆", meaning: "museum", basis: "tested", observations: [pick("q6", "A shop", "wrong")] },
     ] };
     return { level: "understands", reason: "ok", cited_observation_ids: given.shownIds };
@@ -321,7 +321,7 @@ it("saves each hinge answer's right or wrong and help from the code's check at S
   assert.deepEqual([...row(written)!, written.quote, written.used_form], ["read", "options", "read_pick", "hinge_reading", "none", "right", null, "They were sold out", "They were sold out"], "the code writes the row");
   const dontKnow = at(cilantro!, "q5")!;
   assert.deepEqual([dontKnow.claim, dontKnow.question_type, dontKnow.outcome, dontKnow.quote], ["dont_know", null, null, marker], "the code writes the dont_know claim");
-  assert.deepEqual(row(at(museum!, "q6")), ["read", "options", "read_pick", "hinge_reading", "none", "wrong", null], "no saved check, so the extractor's row stands");
+  assert.equal(row(at(museum!, "q6")), null, "no saved check, so no score");
 });
 
 it("turns the extractor's row on a hinge answer into the code's answer: a claim on a pick is saved as the pick's answer, and an answer on \"I don't know\" as the dont_know claim", async t => {

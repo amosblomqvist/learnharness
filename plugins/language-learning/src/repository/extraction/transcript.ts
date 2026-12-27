@@ -70,6 +70,9 @@ export interface RenderedMessage {
   /** The answer the code decided for the judged word (a hinge answer): its row takes it whatever
    * the extractor says. `entry` is the judged word's declared entry. */
   codeAnswer?: CodeAnswer & { entry: CodeObservation["entry"] };
+  /** A submission only the code may score, with no result of its check (its card says "Not checked."): no score is saved
+   * on the judged word. */
+  unchecked?: true;
   /** This submission rebuilds a hidden passage: the extractor may list its judged words as said another
    * way, and a right answer on a judged word must hold the word in the rebuild. */
   rebuild?: true;
@@ -262,6 +265,7 @@ class Rendering {
   sceneHelp: RenderedMessage["sceneHelp"];
   codeObservations: RenderedMessage["codeObservations"];
   codeAnswer: RenderedMessage["codeAnswer"];
+  unchecked = false;
   rebuild = false;
   verdict = false;
   slowPlayback = false;
@@ -292,7 +296,7 @@ class Rendering {
     const teacher = evidence.length === 0 && (verdict || lines.some(l => l.startsWith("TEACHER ")));
     return { id: m.id, timestamp: m.timestamp, lines, evidenceText: evidence.join("\n"), teacher, verdict, declared: this.declared, handedOut: this.handedOut,
       ...(this.test ? { test: this.test } : {}), ...(this.question === undefined ? {} : { question: this.question }), ...(this.sceneHelp ? { sceneHelp: this.sceneHelp } : {}), ...(this.codeObservations ? { codeObservations: this.codeObservations } : {}),
-      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
+      ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
 }
@@ -540,6 +544,7 @@ function labelPracticeSubmission(envelope: SubmissionEnvelope, type: PracticeTyp
   // The code's answer on the judged word, which the pipeline also writes where the extractor gave none.
   const decided = type.codeAnswer?.(payload, envelope.submission, processed) ?? null;
   const entry = decided ? judgedEntry(judged.target) : null;
+  if (type.codeGraded && !(decided && entry)) out.unchecked = true;
   if (decided && entry) {
     out.codeAnswer = { ...decided, entry };
     written.push("claim" in decided ? { entry, quote: decided.quote, claim: decided.claim }

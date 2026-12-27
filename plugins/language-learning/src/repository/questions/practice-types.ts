@@ -72,9 +72,11 @@ export interface PracticeType<Payload = unknown, Submission = unknown> {
    * submissions to the same problem saved before it, in chat order. */
   codeObservations?(payload: Payload, submission: Submission, earlier: readonly unknown[]): CodeObservation[];
   /** The answer the code decided for the judged word (asked only of one that judges words), from the
-   * processing saved with the submission. Undefined or null when the code decided none (a processing error): the
-   * extractor's row stands. */
+   * processing saved with the submission. Undefined or null when the code decided none (a processing error). */
   codeAnswer?(payload: Payload, submission: Submission, processing?: unknown): CodeAnswer | null;
+  /** Only the code scores the judged word: where `codeAnswer` decides none, the extractor's score is not saved either.
+   * Otherwise the extractor's row stands. */
+  codeGraded?: true;
   /** Each answer that is not "I don't know" rebuilds a hidden passage. The extractor may list a judged word
    * of it as said another way (the code then writes nothing on it), and a right answer on a judged word whose form is not
    * in the answer is saved wrong, unless the answer holds it typed in a romanization (then saved as heard). */
@@ -158,6 +160,7 @@ const storyPracticeType: PracticeType<StoryPayload, StorySubmission> = {
  * the text's judges nothing. */
 const hingePracticeType: PracticeType<HingePayload, HingeSubmission> = {
   typeId: HINGE_TYPE_ID,
+  codeGraded: true,
   read: payload => {
     const p = object(payload);
     return p && Array.isArray(p.target) && Array.isArray(p.text) && Array.isArray(p.questions) ? p as unknown as HingePayload : null;
@@ -179,7 +182,7 @@ const hingePracticeType: PracticeType<HingePayload, HingeSubmission> = {
   codeHelp: (_payload, _submission, processing) => object(processing)?.lookedUp === true,
   // The check at Submit is what is saved: the pick against the committed answer and the help of a
   // looked-up word, read from the saved processing; "I don't know" is the dont_know claim. A processing that is not a
-  // result for this question (an error, an edited record) decides nothing.
+  // result for this question (an error, an edited record) decides nothing, and no one else scores the word.
   codeAnswer: (_payload, submission, processing) => {
     const result = object(processing);
     const given = object(submission);
