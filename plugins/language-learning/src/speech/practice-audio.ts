@@ -16,12 +16,26 @@ export function audioGate(record: PlaybackRecord): AudioGate {
   return { unavailable: false, listened: record.completed && record.rates.length > 0, playbackRates: [...record.rates] };
 }
 
-/** The player options of an open card: its clip asked for as the card appears and once per card (`kind`: see
+/** Holds an open card's early request for its clip until the learner has had the card open. The host mounts a card
+ * collapsed, or before its reveal, with `active` false, and nothing is sent to Text-to-speech from there. */
+export function createOpenLatch(active: boolean) {
+  let opened = active;
+  const waiting: (() => void)[] = [];
+  return {
+    /** Runs `run` once the card has been open: at once if it has. */
+    whenOpen: (run: () => void): void => { if (opened) run(); else waiting.push(run); },
+    /** The card is open. */
+    open(): void { opened = true; for (const run of waiting.splice(0)) run(); },
+  };
+}
+export type WhenOpen = ReturnType<typeof createOpenLatch>["whenOpen"];
+
+/** The player options of an open card: its clip asked for once the card is open and once per card (`kind`: see
  * `cardLoader`), and every playback event recorded under `id`. */
-function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOptions) => Promise<LoadedAudio>, kind?: string) {
+function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOptions) => Promise<LoadedAudio>, kind?: string, whenOpen?: WhenOpen) {
   return {
     load: cardLoader(store, id, load, kind),
-    preload: true,
+    preload: whenOpen ?? true,
     completed: () => store.get(id).completed,
     unavailable: () => store.get(id).audioUnavailable,
     onStarted: rate => store.update(id, record => startedAt(record, rate)),
@@ -49,6 +63,8 @@ export type GatedAudio = {
   lockedText?: string;
   /** A dialogue's line rows. */
   lines?: LineControls;
+  /** When the open card may ask for its clip; at once without it. */
+  whenOpen?: WhenOpen;
 };
 
 /** The player of a card: gated while open, a plain replay on the answered or submitted card. An answered card lets
@@ -63,5 +79,5 @@ export function mountGatedAudio(container: HTMLElement, audio: GatedAudio, mode:
     ...(audio.lines ? { lines: audio.lines } : {}),
   };
   if (mode === "replay") return mountAudioControl(container, { load, signal, slot: store, mode, subject, ...common });
-  return mountAudioControl(container, { ...pendingGate(store, id, load, audio.kind), signal, slot: store, mode, subject, ...common });
+  return mountAudioControl(container, { ...pendingGate(store, id, load, audio.kind, audio.whenOpen), signal, slot: store, mode, subject, ...common });
 }

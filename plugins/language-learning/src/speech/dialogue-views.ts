@@ -6,7 +6,7 @@ import type { DisplaySettings } from "./dialogue-editor.ts";
 import { element } from "./dom.ts";
 import { DONT_KNOW_LABEL } from "./dont-know.ts";
 import { DIALOGUE_CLIPS, lineStarted, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
-import { mountGatedAudio } from "./practice-audio.ts";
+import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import type { LineRange, LoadedAudio, LoadOptions } from "./player.ts";
 import type { LineTimings } from "./engine/provider.ts";
 import { answeredOptions, audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountWhy, type AnsweredContext, type Ui } from "./views.ts";
@@ -99,7 +99,7 @@ function speakersRow(container: HTMLElement, payload: DialoguePayload) {
 /** Pending dialogue: scene, speaker roles, gated audio and (after one full playback) line replay.
  * Never renders the lines: they are the post-answer transcript. "Show who's speaking" marks
  * the talking speaker and the playing line row, and follows the setting live. */
-export function mountDialogueQuestion(container: HTMLElement, props: MountContext<DialoguePayload>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; display: DisplaySettings; environment?: PlayerEnvironment }): () => void {
+export function mountDialogueQuestion(container: HTMLElement, props: MountContext<DialoguePayload>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; display: DisplaySettings; environment?: PlayerEnvironment; whenOpen?: WhenOpen }): () => void {
   if (props.signal.aborted) return () => {};
   const { questionId, signal } = props;
   const payload = props.input.payload;
@@ -127,7 +127,7 @@ export function mountDialogueQuestion(container: HTMLElement, props: MountContex
     cleanups.push(deps.display.subscribe(apply));
     cleanups.push(mountGatedAudio(card, {
       load: audio.load, subject: "dialogue", id: questionId, chatId: props.chatId, store: deps.store, kind: DIALOGUE_CLIPS,
-      ...(deps.environment ? { environment: deps.environment } : {}),
+      ...(deps.environment ? { environment: deps.environment } : {}), ...(deps.whenOpen ? { whenOpen: deps.whenOpen } : {}),
       lockedText: "Submit unlocks after you listen to the whole dialogue once.",
       lines: {
         labels: lineLabels(payload),

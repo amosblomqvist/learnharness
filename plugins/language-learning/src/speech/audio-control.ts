@@ -44,8 +44,9 @@ export interface AudioControlOptions {
   unavailable?(): boolean;
   /** The status while Submit waits for one full playback; the default is about a single clip. */
   lockedText?: string;
-  /** Ask for the clip as soon as the card mounts (open cards), quietly. */
-  preload?: boolean;
+  /** Ask for the clip before Play, quietly: at once (true), or when the given function calls back (an open card, once
+   * the learner has it open). */
+  preload?: boolean | ((run: () => void) => void);
   /** In place of the large Play, the waveform, the time and the speed switch: the small Play and Slower buttons of a
    * dialogue's line rows, which play the whole clip (the lesson summary's rows). */
   compact?: boolean;
@@ -197,8 +198,10 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const onPageHide = () => { player.stop(); };
   view?.addEventListener("pagehide", onPageHide);
   render();
-  // An open card asks for its clip at once, so Play starts without a wait. A failure here is quiet.
-  if (options.preload) void player.preload();
+  // An open card asks for its clip before Play, so Play starts without a wait. A failure here is quiet.
+  const preload = () => { if (!disposed) void player.preload(); };
+  if (typeof options.preload === "function") options.preload(preload);
+  else if (options.preload) preload();
 
   const dispose = () => {
     if (disposed) return;

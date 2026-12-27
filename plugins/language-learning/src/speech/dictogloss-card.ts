@@ -127,7 +127,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   let showing = false;
   let state: PlayerState = { phase: "idle" };
   let progress = 0;
-  /** The audio prepared when the card opens, while a listen is left and the text is not shown.
+  /** The audio prepared once the learner has the card open, while a listen is left and the text is not shown.
    * "none" until then (or when nothing is prepared); the first Play takes the prepared load; a failed one is the first
    * failure, and Retry loads again. */
   let prepared: { status: "none" | "loading" | "ready" | "failed"; message?: string } = { status: "none" };
@@ -368,9 +368,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     publish();
   });
 
-  /** Load the audio now, while a listen is left, the text is not shown and the audio is not given up. */
+  /** Load the audio now, while the card is open, a listen is left, the text is not shown and the audio is not given up.
+   * A card that is collapsed, or before its reveal, is not open: nothing is sent to Text-to-speech from there. */
   function prepare() {
-    if (prepared.status !== "none" || state.phase !== "idle" || (listens ?? 0) >= DICTOGLOSS_LISTENS || refused || draft.textShown || record().audioUnavailable) return;
+    if (!active || prepared.status !== "none" || state.phase !== "idle" || (listens ?? 0) >= DICTOGLOSS_LISTENS || refused || draft.textShown || record().audioUnavailable) return;
     prepared = { status: "loading" };
     const loading = deps.load(passage.text, passage.language);
     preload = loading;
@@ -398,6 +399,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       if (disposed) return;
       active = next.active;
       draft = readDictoglossDraft(next.submission, draft);
+      // The count comes first, so a passage with no listen left is never asked for.
+      if (listens !== null) prepare();
       apply();
     },
     focus() {

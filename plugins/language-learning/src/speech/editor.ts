@@ -6,6 +6,7 @@ import { dontKnowButton } from "./dont-know.ts";
 import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 import { editorEntry, editorKeys } from "./editor-keys.ts";
+import { createOpenLatch, type WhenOpen } from "./practice-audio.ts";
 
 /** mulberry32 seeded by a string, as the builtin quiz does: stable order per question. */
 export function seededRandom(seed: string): () => number {
@@ -89,14 +90,15 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
 
 /** `question` puts the open card's prompt and player at the top of the editor: the host's Tab goes only to the
  * editor's own controls, so a player mounted outside it can't be reached by keyboard. */
-export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi, question?: (root: HTMLElement) => () => void): PluginQuestionEditorHandle {
+export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");
   // The open card's look: plain option rows, no outlines (the player's status line says what Submit waits for).
   root.className = "lh-listening-editor lh-listening-plain";
   container.append(root);
-  const removeQuestion = question?.(root);
+  const latch = createOpenLatch(props.active);
+  const removeQuestion = question?.(root, latch.whenOpen);
 
   let disposed = false;
   let active = props.active;
@@ -219,6 +221,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
       // Adopt only: publishing here would echo the host's own answer back to it.
       draft = adoptDraft(draft, next.answer);
       apply();
+      if (active) latch.open();
     },
     focus() {
       if (disposed || !active) return;

@@ -103,7 +103,8 @@ plugin keeps the key; use **Remove** to delete it.
   Every question starts at 1×. There is no seeking. The waveform is drawn from the decoded
   clip; until the clip is ready the card shows a flat line and "Preparing audio…", and
   where the browser can't decode it a plain progress line stands in.
-- An open question asks for its clip as soon as the card appears, once per question
+- An open question asks for its clip once the learner has the card open (a card that is collapsed, or waiting for its
+  reveal, asks for nothing), once per question
   (a remount plays the same clip). The four most recently shown open cards keep their
   clip; a card whose clip was let go asks again when it shows, and the speech cache
   answers without a new generation. An answer lets the clip go, and a new **Pause between
@@ -224,7 +225,7 @@ it shows the cache warning and generates the audio again.
 ## Privacy and cost
 
 An open listening question, an open dialogue question, an open drill that plays audio and an open dictogloss ask for
-their audio as soon as the card appears (a dictogloss only while a listen is left and its text is not shown). All
+their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). All
 other audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line, a
 lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
 The spoken text, voice, model and language (none for Read aloud) are sent to ElevenLabs only when that exact audio

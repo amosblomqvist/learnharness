@@ -1,7 +1,7 @@
 import type { PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome } from "learnharness-plugin-api";
 import type { MountContext } from "./question-props.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
-import { mountGatedAudio } from "./practice-audio.ts";
+import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import { element } from "./dom.ts";
 import { DONT_KNOW_LABEL } from "./dont-know.ts";
 import { listeningOptionSeed, shuffleOptions } from "./editor.ts";
@@ -62,10 +62,10 @@ export function audioUnavailableNote(document: Document): HTMLElement {
 }
 
 /** What the listening cards play with. `environment` is the page's audio by default; tests give fakes. */
-export type CardDeps = { ui: Ui; load: Load; store: PlaybackStore; environment?: PlayerEnvironment };
+export type CardDeps = { ui: Ui; load: Load; store: PlaybackStore; environment?: PlayerEnvironment; whenOpen?: WhenOpen };
 
-/** Pending question: gated audio above the authored question. The player asks for the clip as soon as the card
- * appears, once per question (a remount reuses it). */
+/** Pending question: gated audio above the authored question. The player asks for the clip once the card is open,
+ * once per question (a remount reuses it). */
 export function mountQuestion(container: HTMLElement, props: MountContext<ListeningPayload>, deps: CardDeps): () => void {
   if (props.signal.aborted) return () => {};
   const { questionId, signal } = props;
@@ -75,7 +75,7 @@ export function mountQuestion(container: HTMLElement, props: MountContext<Listen
   try {
     cleanups.push(mountGatedAudio(container, {
       load: options => deps.load(text, language, options), subject: "listening", id: questionId, chatId: props.chatId, store: deps.store,
-      ...(deps.environment ? { environment: deps.environment } : {}),
+      ...(deps.environment ? { environment: deps.environment } : {}), ...(deps.whenOpen ? { whenOpen: deps.whenOpen } : {}),
     }, "pending", signal));
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
   } catch (error) { dispose(); throw error; }

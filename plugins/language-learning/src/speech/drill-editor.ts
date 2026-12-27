@@ -8,7 +8,7 @@ import { element } from "./dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { shuffleOptions } from "./editor.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
-import { audioGate, mountGatedAudio } from "./practice-audio.ts";
+import { audioGate, createOpenLatch, mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { audioUnavailableNote, combine, mountBadge, type Ui } from "./views.ts";
@@ -65,11 +65,11 @@ export function drillState(payload: DrillPayload, draft: Draft, record: Playback
 
 /** The player for a hear drill: gated while open, a plain replay on the submitted card, which lets the open drill's
  * kept clip go. */
-function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSource, null>, problemId: string, chatId: string, mode: "pending" | "replay", signal: AbortSignal, deps: DrillDeps): () => void {
+function mountDrillAudio(container: HTMLElement, source: Exclude<DrillAudioSource, null>, problemId: string, chatId: string, mode: "pending" | "replay", signal: AbortSignal, deps: DrillDeps, whenOpen?: WhenOpen): () => void {
   const load = (options?: LoadOptions): Promise<LoadedAudio> => source.kind === "voice" ? deps.load(source.text, source.language, options) : deps.loadDialogue(source.lines, source.language, options);
   const subject = source.kind === "dialogue" ? "dialogue" as const : "listening" as const;
   if (mode === "replay") deps.store.forgetClip(problemId);
-  return mountGatedAudio(container, { load, subject, id: problemId, chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}) }, mode, signal);
+  return mountGatedAudio(container, { load, subject, id: problemId, chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}), ...(whenOpen ? { whenOpen } : {}) }, mode, signal);
 }
 
 export function mountDrillEditor(container: HTMLElement, props: PluginSelectedProblemEditorProps<DrillPayload>, deps: DrillDeps): PluginProblemEditorHandle {
@@ -94,7 +94,8 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     props.onChange(drillState(payload, draft, record()));
   };
 
-  if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, props.chatId, "pending", props.signal, deps));
+  const latch = createOpenLatch(props.active);
+  if (source) cleanups.push(mountDrillAudio(root, source, props.problemId, props.chatId, "pending", props.signal, deps, latch.whenOpen));
   if (test.answer === "pick") {
     const group = element(document, "div", "lh-listening-options");
     group.setAttribute("role", "radiogroup");
@@ -158,6 +159,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
       active = next.active;
       draft = readDrillDraft(next.submission, draft);
       apply();
+      if (active) latch.open();
     },
     focus() {
       if (disposed || !active) return;

@@ -10,6 +10,7 @@ import type { ShowQuestions } from "./settings-shape.ts";
 import { dontKnowButton } from "./dont-know.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 import { editorEntry, editorKeys } from "./editor-keys.ts";
+import { createOpenLatch, type WhenOpen } from "./practice-audio.ts";
 
 /** The live display preferences; they apply to pending cards too. */
 export interface DisplaySettings {
@@ -72,14 +73,15 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
 
 /** `question` puts the open card's prompt, speakers and player at the top of the editor, so the keyboard reaches the
  * player (see `mountAnswerEditor`). */
-export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi, question?: (root: HTMLElement) => () => void): PluginQuestionEditorHandle {
+export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const { questions } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-listening-dialogue-editor");
   const list = element(document, "ol", "lh-listening-dialogue-questions");
   const waiting = element(document, "p", "lh-listening-editor__hint", "The questions appear after you listen to the whole dialogue once.");
   container.append(root);
-  const removeQuestion = question?.(root);
+  const latch = createOpenLatch(props.active);
+  const removeQuestion = question?.(root, latch.whenOpen);
   root.append(waiting, list);
 
   let disposed = false;
@@ -217,6 +219,7 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
       // Adopt only: publishing here would echo the host's own answer back to it.
       drafts = adoptDrafts(drafts, next.answer, questions.length);
       apply();
+      if (active) latch.open();
     },
     focus() {
       if (disposed || !active) return;
