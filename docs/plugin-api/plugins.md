@@ -38,7 +38,7 @@
 - [PluginRecordBatch](#pluginrecordbatch)
 - [PluginRecordKindDefinition](#pluginrecordkinddefinition)
 - [PluginRecordKindSummary](#pluginrecordkindsummary)
-- [PluginRecordPracticeConclusion](#pluginrecordpracticeconclusion)
+- [PluginRecordPracticeProblem](#pluginrecordpracticeproblem)
 - [PluginRecords](#pluginrecords)
 - [PluginRecordView](#pluginrecordview)
 - [PluginRegisteredPageWindow](#pluginregisteredpagewindow)
@@ -2746,13 +2746,13 @@ export interface PluginRecordBatch {
         readonly messages: readonly LhMessage[];
         readonly batchMessageIndexes: readonly number[];
         readonly batchMessageFingerprints: readonly string[];
-        readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+        readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
     };
     readonly signal: AbortSignal;
 }
 ```
 
-**Related types:** [ChatKind](contracts-chat.md#chatkind), [LhMessage](native-messages.md#lhmessage), [PluginRecordPracticeConclusion](plugins.md#pluginrecordpracticeconclusion).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [LhMessage](native-messages.md#lhmessage), [PluginRecordPracticeProblem](plugins.md#pluginrecordpracticeproblem).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2765,7 +2765,7 @@ export interface PluginRecordBatch {
 - [context.messages](#pluginrecordbatch-contextmessages)
 - [context.batchMessageIndexes](#pluginrecordbatch-contextbatchmessageindexes)
 - [context.batchMessageFingerprints](#pluginrecordbatch-contextbatchmessagefingerprints)
-- [context.practiceConclusions](#pluginrecordbatch-contextpracticeconclusions)
+- [context.practiceProblems](#pluginrecordbatch-contextpracticeproblems)
 - [signal](#pluginrecordbatch-signal)
 
 ### PluginRecordBatch recordKindId
@@ -2814,7 +2814,7 @@ readonly context: {
     readonly messages: readonly LhMessage[];
     readonly batchMessageIndexes: readonly number[];
     readonly batchMessageFingerprints: readonly string[];
-    readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+    readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 };
 ```
 
@@ -2840,13 +2840,16 @@ Opaque saved semantic revision for each member, in the same order.
 readonly batchMessageFingerprints: readonly string[];
 ```
 
-### PluginRecordBatch context.practiceConclusions
+### PluginRecordBatch context.practiceProblems
 
-Owner-only relations for accepted selected close results in this batch.
-Reading referenced poses/attempts does not give them another coverage credit.
+Owner-only: every accepted selected problem in `messages`, in saved order,
+the same in every batch of a run. Absent when there is none. A selected
+pose, attempt or end of this plugin that isn't listed doesn't count in this
+capture, even if it did when it was saved. Reading a listed message does not
+give it another coverage credit.
 
 ```ts
-readonly practiceConclusions?: readonly PluginRecordPracticeConclusion[];
+readonly practiceProblems?: readonly PluginRecordPracticeProblem[];
 ```
 
 ### PluginRecordBatch signal
@@ -2988,15 +2991,16 @@ Whether the record can remove one session's traces (offered on deletion).
 purge: boolean;
 ```
 
-## PluginRecordPracticeConclusion
+## PluginRecordPracticeProblem
 
-Public SDK type, exported as `PluginRecordPracticeConclusion`. Import with `import type`; the SDK has no runtime exports.
+Public SDK type, exported as `PluginRecordPracticeProblem`. Import with `import type`; the SDK has no runtime exports.
 
-One accepted selected practice conclusion in the owning record's batch.
-All indexes refer to `PluginRecordBatch.context.messages`, not `batch.messages`.
+One accepted selected practice problem of the record's own plugin, as the host
+admitted it. All indexes refer to `PluginRecordBatch.context.messages`, not
+`batch.messages`.
 
 ```ts
-export interface PluginRecordPracticeConclusion {
+export interface PluginRecordPracticeProblem {
     readonly problem: {
         readonly problemId: string;
         readonly pluginId: string;
@@ -3008,18 +3012,25 @@ export interface PluginRecordPracticeConclusion {
             readonly target?: readonly string[];
         };
     };
-    readonly close: {
-        readonly typeId: string;
-        readonly contractVersion: number;
-        readonly occurrence: Readonly<PluginQuestionOccurrence>;
-        readonly resultMessageId: string;
-        readonly resultMessageIndex: number;
-        readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
-    };
     readonly attempts: readonly {
         readonly messageId: string;
         readonly messageIndex: number;
     }[];
+    readonly end?: {
+        readonly kind: "concluded";
+        readonly close: {
+            readonly typeId: string;
+            readonly contractVersion: number;
+            readonly occurrence: Readonly<PluginQuestionOccurrence>;
+            readonly resultMessageId: string;
+            readonly resultMessageIndex: number;
+            readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
+        };
+    } | {
+        readonly kind: "dismissed";
+        readonly messageId: string;
+        readonly messageIndex: number;
+    };
 }
 ```
 
@@ -3027,25 +3038,29 @@ export interface PluginRecordPracticeConclusion {
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [problem](#pluginrecordpracticeconclusion-problem)
-- [problem.problemId](#pluginrecordpracticeconclusion-problemproblemid)
-- [problem.pluginId](#pluginrecordpracticeconclusion-problempluginid)
-- [problem.typeId](#pluginrecordpracticeconclusion-problemtypeid)
-- [problem.contractVersion](#pluginrecordpracticeconclusion-problemcontractversion)
-- [problem.occurrence](#pluginrecordpracticeconclusion-problemoccurrence)
-- [problem.resultMessageIndex](#pluginrecordpracticeconclusion-problemresultmessageindex)
-- [problem.input](#pluginrecordpracticeconclusion-probleminput)
-- [problem.input.target](#pluginrecordpracticeconclusion-probleminputtarget)
-- [close](#pluginrecordpracticeconclusion-close)
-- [close.typeId](#pluginrecordpracticeconclusion-closetypeid)
-- [close.contractVersion](#pluginrecordpracticeconclusion-closecontractversion)
-- [close.occurrence](#pluginrecordpracticeconclusion-closeoccurrence)
-- [close.resultMessageId](#pluginrecordpracticeconclusion-closeresultmessageid)
-- [close.resultMessageIndex](#pluginrecordpracticeconclusion-closeresultmessageindex)
-- [close.input](#pluginrecordpracticeconclusion-closeinput)
-- [attempts](#pluginrecordpracticeconclusion-attempts)
+- [problem](#pluginrecordpracticeproblem-problem)
+- [problem.problemId](#pluginrecordpracticeproblem-problemproblemid)
+- [problem.pluginId](#pluginrecordpracticeproblem-problempluginid)
+- [problem.typeId](#pluginrecordpracticeproblem-problemtypeid)
+- [problem.contractVersion](#pluginrecordpracticeproblem-problemcontractversion)
+- [problem.occurrence](#pluginrecordpracticeproblem-problemoccurrence)
+- [problem.resultMessageIndex](#pluginrecordpracticeproblem-problemresultmessageindex)
+- [problem.input](#pluginrecordpracticeproblem-probleminput)
+- [problem.input.target](#pluginrecordpracticeproblem-probleminputtarget)
+- [attempts](#pluginrecordpracticeproblem-attempts)
+- [end](#pluginrecordpracticeproblem-end)
+- [end.kind](#pluginrecordpracticeproblem-endkind) — 2 signatures/variants
+- [end.close](#pluginrecordpracticeproblem-endclose)
+- [end.close.typeId](#pluginrecordpracticeproblem-endclosetypeid)
+- [end.close.contractVersion](#pluginrecordpracticeproblem-endclosecontractversion)
+- [end.close.occurrence](#pluginrecordpracticeproblem-endcloseoccurrence)
+- [end.close.resultMessageId](#pluginrecordpracticeproblem-endcloseresultmessageid)
+- [end.close.resultMessageIndex](#pluginrecordpracticeproblem-endcloseresultmessageindex)
+- [end.close.input](#pluginrecordpracticeproblem-endcloseinput)
+- [end.messageId](#pluginrecordpracticeproblem-endmessageid)
+- [end.messageIndex](#pluginrecordpracticeproblem-endmessageindex)
 
-### PluginRecordPracticeConclusion problem
+### PluginRecordPracticeProblem problem
 
 ```ts
 readonly problem: {
@@ -3061,43 +3076,43 @@ readonly problem: {
 };
 ```
 
-### PluginRecordPracticeConclusion problem.problemId
+### PluginRecordPracticeProblem problem.problemId
 
 ```ts
 readonly problemId: string;
 ```
 
-### PluginRecordPracticeConclusion problem.pluginId
+### PluginRecordPracticeProblem problem.pluginId
 
 ```ts
 readonly pluginId: string;
 ```
 
-### PluginRecordPracticeConclusion problem.typeId
+### PluginRecordPracticeProblem problem.typeId
 
 ```ts
 readonly typeId: string;
 ```
 
-### PluginRecordPracticeConclusion problem.contractVersion
+### PluginRecordPracticeProblem problem.contractVersion
 
 ```ts
 readonly contractVersion: number;
 ```
 
-### PluginRecordPracticeConclusion problem.occurrence
+### PluginRecordPracticeProblem problem.occurrence
 
 ```ts
 readonly occurrence: Readonly<PluginQuestionOccurrence>;
 ```
 
-### PluginRecordPracticeConclusion problem.resultMessageIndex
+### PluginRecordPracticeProblem problem.resultMessageIndex
 
 ```ts
 readonly resultMessageIndex: number;
 ```
 
-### PluginRecordPracticeConclusion problem.input
+### PluginRecordPracticeProblem problem.input
 
 ```ts
 readonly input: Readonly<Omit<PluginSelectedProblemInput<ImmutableRecordJson>, "target">> & {
@@ -3105,13 +3120,56 @@ readonly input: Readonly<Omit<PluginSelectedProblemInput<ImmutableRecordJson>, "
 };
 ```
 
-### PluginRecordPracticeConclusion problem.input.target
+### PluginRecordPracticeProblem problem.input.target
 
 ```ts
 readonly target?: readonly string[];
 ```
 
-### PluginRecordPracticeConclusion close
+### PluginRecordPracticeProblem attempts
+
+Admitted attempt markers in saved order, including ones already covered.
+
+```ts
+readonly attempts: readonly {
+    readonly messageId: string;
+    readonly messageIndex: number;
+}[];
+```
+
+### PluginRecordPracticeProblem end
+
+How the problem ended. Absent while it is open.
+
+```ts
+readonly end?: {
+    readonly kind: "concluded";
+    readonly close: {
+        readonly typeId: string;
+        readonly contractVersion: number;
+        readonly occurrence: Readonly<PluginQuestionOccurrence>;
+        readonly resultMessageId: string;
+        readonly resultMessageIndex: number;
+        readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
+    };
+} | {
+    readonly kind: "dismissed";
+    readonly messageId: string;
+    readonly messageIndex: number;
+};
+```
+
+### PluginRecordPracticeProblem end.kind
+
+```ts
+readonly kind: "concluded";
+```
+
+```ts
+readonly kind: "dismissed";
+```
+
+### PluginRecordPracticeProblem end.close
 
 ```ts
 readonly close: {
@@ -3124,51 +3182,52 @@ readonly close: {
 };
 ```
 
-### PluginRecordPracticeConclusion close.typeId
+### PluginRecordPracticeProblem end.close.typeId
 
 ```ts
 readonly typeId: string;
 ```
 
-### PluginRecordPracticeConclusion close.contractVersion
+### PluginRecordPracticeProblem end.close.contractVersion
 
 ```ts
 readonly contractVersion: number;
 ```
 
-### PluginRecordPracticeConclusion close.occurrence
+### PluginRecordPracticeProblem end.close.occurrence
 
 ```ts
 readonly occurrence: Readonly<PluginQuestionOccurrence>;
 ```
 
-### PluginRecordPracticeConclusion close.resultMessageId
+### PluginRecordPracticeProblem end.close.resultMessageId
 
 ```ts
 readonly resultMessageId: string;
 ```
 
-### PluginRecordPracticeConclusion close.resultMessageIndex
+### PluginRecordPracticeProblem end.close.resultMessageIndex
 
 ```ts
 readonly resultMessageIndex: number;
 ```
 
-### PluginRecordPracticeConclusion close.input
+### PluginRecordPracticeProblem end.close.input
 
 ```ts
 readonly input: Readonly<PluginConcludeInput<ImmutableRecordJson>>;
 ```
 
-### PluginRecordPracticeConclusion attempts
-
-Admitted attempt markers in saved order, including ones already covered.
+### PluginRecordPracticeProblem end.messageId
 
 ```ts
-readonly attempts: readonly {
-    readonly messageId: string;
-    readonly messageIndex: number;
-}[];
+readonly messageId: string;
+```
+
+### PluginRecordPracticeProblem end.messageIndex
+
+```ts
+readonly messageIndex: number;
 ```
 
 ## PluginRecords
