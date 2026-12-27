@@ -1,8 +1,16 @@
 import type { PluginQuestionEditorKey } from "learnharness-plugin-api";
 
-/** The keys of a custom editor while one of its own controls is focused. Tab walks the controls, starting from the one
- * `focus()` takes and going round once, so a player before the answer is reached too, then goes on to the host's next
- * field. Enter presses a button the keyboard walked to; after a click it is the page's Enter, which sends the answer. */
+/** Where the keyboard comes into an editor: `preferred` if Tab can stop on it, else the first control it can, as when
+ * "I don't know" or Continue another way has locked the answer before the player was used. `focus()` and Tab both use
+ * it. */
+export function editorEntry(root: HTMLElement, preferred: HTMLElement | null | undefined): HTMLElement | undefined {
+  const stops = tabStops(root);
+  return preferred && stops.includes(preferred) ? preferred : stops[0];
+}
+
+/** The keys of a custom editor while one of its own controls is focused. Tab walks the controls, starting from the
+ * entry and going round once, so a player before the answer is reached too, then goes on to the host's next field.
+ * Enter presses a button the keyboard walked to; after a click it is the page's Enter, which sends the answer. */
 export function editorKeys(root: HTMLElement, entry: () => HTMLElement | null | undefined): (key: PluginQuestionEditorKey) => "handled" | "pass" {
   let clicked: Element | null = null;
   root.addEventListener("pointerdown", event => { clicked = (event.target as Element).closest("button"); });
@@ -20,9 +28,8 @@ export function editorKeys(root: HTMLElement, entry: () => HTMLElement | null | 
     const group = radioGroup(focused);
     const at = stops.findIndex(node => node === focused || (group !== null && radioGroup(node) === group));
     if (at < 0) return "pass";
-    const first = entry();
     const next = (at + 1) % stops.length;
-    if (next === Math.max(0, first ? stops.indexOf(first) : 0)) return "pass";
+    if (next === stops.indexOf(editorEntry(root, entry())!)) return "pass";
     stops[next]!.focus();
     return "handled";
   };

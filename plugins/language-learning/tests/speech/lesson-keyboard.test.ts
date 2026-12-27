@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mountDrillEditor } from "../../src/speech/drill-editor.ts";
 import { activate } from "../../src/speech/main.ts";
+import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import { flush, newDocument, trackFocus } from "../repository/words-dom.ts";
 
 const document = newDocument();
@@ -8,22 +10,22 @@ trackFocus(document);
 // trackFocus stubs some element kinds; the answer box takes the same stub.
 Object.defineProperty(Object.getPrototypeOf(document.createElement("textarea")), "focus", { configurable: true, writable: true, value: document.createElement("button").focus });
 
-/** The frontend as it registers itself, on a fake host whose audio never arrives. */
-async function frontend(showQuestions: "start" | "after_playback") {
+/** The frontend as it registers itself, on a fake host whose audio never arrives, or fails at once. */
+async function frontend(showQuestions: "start" | "after_playback", audio: "waits" | "fails" = "waits") {
   type Renderer = { id: string; mountQuestion(container: HTMLElement, props: unknown): void; mountAnswerEditor(container: HTMLElement, props: unknown): { focus(): void; handleKeyDown(key: string): string; dispose(): void } };
   const renderers = new Map<string, Renderer>();
   const off = () => () => {};
   const widget = () => ({ update() {}, dispose() {} });
   const ctx = {
-    call: (operation: string) => operation.startsWith("synthesize") ? new Promise(() => {}) : Promise.resolve(operation === "get-status" ? { dialogue: { showQuestions } } : null),
+    call: (operation: string) => operation.startsWith("synthesize") ? (audio === "waits" ? new Promise(() => {}) : Promise.reject(new Error("No audio."))) : Promise.resolve(operation === "get-status" ? { dialogue: { showQuestions } } : null),
     ui: {
       mountMarkdown: (root: HTMLElement, { text }: { text: string }) => { root.textContent = text; return widget(); },
       mountBadge: widget,
-      mountConfidencePicker: (root: HTMLElement) => {
-        const slider = Object.assign(root.ownerDocument.createElement("input"), { type: "range" });
+      mountConfidencePicker: (root: HTMLElement, props: { disabled?: boolean }) => {
+        const slider = Object.assign(root.ownerDocument.createElement("input"), { type: "range", disabled: !!props.disabled });
         slider.setAttribute("aria-label", "Confidence");
         root.append(slider);
-        return { update() {}, dispose() { slider.remove(); } };
+        return { update(next: { disabled?: boolean }) { slider.disabled = !!next.disabled; }, dispose() { slider.remove(); } };
       },
     },
     registerQuestionRenderer: (renderer: Renderer) => { renderers.set(renderer.id, renderer); return () => {}; },
@@ -83,4 +85,67 @@ test("Tab reaches the player of an open listening or dialogue card from its answ
 test("while a dialogue's questions wait for the first playback, the keyboard comes in at the player", async () => {
   const talk = await card("listening-dialogue", dialogue, "after_playback");
   assert.deepEqual(talk.stops, player);
+});
+
+/** Where the keyboard is after the host takes it away (its own fields) and Tabs back in, then everywhere Tab goes. */
+function cameBack(handle: { focus(): void; handleKeyDown?(key: "Tab"): string }) {
+  document.body.focus();
+  handle.focus();
+  const stops = [name()];
+  while (stops.length < 20 && handle.handleKeyDown!("Tab") === "handled") stops.push(name());
+  return stops;
+}
+const click = (root: HTMLElement, text: string) => {
+  const button = [...root.querySelectorAll("button")].find(node => node.textContent === text);
+  assert.ok(button, `${text} is shown`);
+  button.dispatchEvent(new document.defaultView!.Event("click"));
+};
+
+async function open(typeId: string, payload: object, answer: object = { status: "empty" }, audio: "waits" | "fails" = "waits") {
+  const { renderers, deactivate } = await frontend("start", audio);
+  const editor = document.createElement("div");
+  document.body.append(editor);
+  const handle = renderers.get(typeId)!.mountAnswerEditor(editor, { chatId: "c1", questionId: `q-${typeId}`, contractVersion: 1, signal: new AbortController().signal, active: true, answer, onChange() {},
+    input: { question: "The prompt.", payload } });
+  await flush();
+  return { editor, handle, close: () => { handle.dispose(); editor.remove(); deactivate(); } };
+}
+
+test("with the answer locked before the audio played, the keyboard still comes back in at the player", async () => {
+  const recallFirst = { ...dialogue, questions: [dialogue.questions[1], dialogue.questions[0]] };
+  const cases = [
+    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: [...player, "I don't know"], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
+    { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option", "Confidence"],
+      restored: { status: "unready", value: { status: "answered", answers: [{ dontKnow: true }, {}], playback: { playbackRates: [], lineReplays: [] } } } },
+  ];
+  for (const { typeId, payload, stops, restored } of cases) {
+    const pressed = await open(typeId, payload);
+    click(pressed.editor, "I don't know");
+    assert.deepEqual(cameBack(pressed.handle), stops, `${typeId}: "I don't know" pressed`);
+    pressed.close();
+    const reloaded = await open(typeId, payload, restored);
+    assert.deepEqual(cameBack(reloaded.handle), stops, `${typeId}: a saved draft restored`);
+    reloaded.close();
+  }
+});
+
+test("after Continue another way locks every answer, the keyboard still comes back in", async () => {
+  const { editor, handle, close } = await open("listening-dialogue", dialogue, { status: "empty" }, "fails");
+  for (let i = 0; i < 2; i++) { click(editor, ""); await flush(); }
+  click(editor, "Continue another way");
+  assert.deepEqual(cameBack(handle), player);
+  close();
+});
+
+test("a hear drill with \"I don't know\" pressed before the audio played is walked back to its player", async () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" }, onChange() {},
+    input: { statement: "Pick.", payload: { form: "hear_pick", target: [{ id: 1 }], audio: { text: "vecino", language: "es" }, options: [{ label: "neighbour" }, { label: "window" }], correctAnswer: "neighbour" } } } as never,
+    { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
+      load: () => new Promise(() => {}), loadDialogue: () => new Promise(() => {}) });
+  click(container, "I don't know");
+  assert.deepEqual(cameBack(handle), [...player, "I don't know"]);
+  handle.dispose();
+  container.remove();
 });

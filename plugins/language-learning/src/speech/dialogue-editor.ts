@@ -9,7 +9,7 @@ import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import type { ShowQuestions } from "./settings-shape.ts";
 import { dontKnowButton } from "./dont-know.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
-import { editorKeys } from "./editor-keys.ts";
+import { editorEntry, editorKeys } from "./editor-keys.ts";
 
 /** The live display preferences; they apply to pending cards too. */
 export interface DisplaySettings {
@@ -210,8 +210,6 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     publish();
   }
   const firstControl = () => textareas[0] ?? radios[0]?.find(radio => radio.checked) ?? radios[0]?.[0];
-  // Where the keyboard comes in: the first question, or the player while the questions wait for it.
-  const entry = () => shown() ? firstControl() : root.querySelector<HTMLElement>("button:not(:disabled)");
   return {
     update(next) {
       if (disposed) return;
@@ -222,9 +220,9 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     },
     focus() {
       if (disposed || !active) return;
-      entry()?.focus();
+      editorEntry(root, firstControl())?.focus();
     },
-    handleKeyDown: editorKeys(root, entry),
+    handleKeyDown: editorKeys(root, firstControl),
     dispose,
   };
 }

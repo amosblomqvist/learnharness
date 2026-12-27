@@ -14,7 +14,7 @@ import { RESULT_LINES, comesBackLater, type ResultEvents } from "./result-view.t
 import { HINGE_TYPE_ID, isWordToken, type HingePayload, type HingeSubmission, type HingeToken } from "../questions/hinge-reading.ts";
 import { joinWords } from "../words/word-match.ts";
 import { answerText, inLanguage, inLanguageRow, ownDirection } from "../page/words-nodes.ts";
-import { editorKeys } from "../../speech/editor-keys.ts";
+import { editorEntry, editorKeys } from "../../speech/editor-keys.ts";
 
 /** A label with its own final mark keeps it; any other ends with ".". */
 const ended = (label: string) => (/[.!?…。！？]$/u.test(label.trimEnd()) ? label : `${label}.`);
@@ -410,6 +410,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); refresh(); }
 
+  const preferred = () => radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle;
   return {
     update(next) {
       if (disposed) return;
@@ -422,9 +423,9 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     },
     focus() {
       if (disposed || !active) return;
-      (radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle).focus();
+      editorEntry(root, preferred())?.focus();
     },
-    handleKeyDown: editorKeys(root, () => radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle),
+    handleKeyDown: editorKeys(root, preferred),
     dispose,
   };
 }

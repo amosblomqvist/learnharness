@@ -17,7 +17,7 @@ import { RESULTS, type Result } from "../repository/results/results.ts";
 import type { AnswerResult, WordOutcome } from "../repository/results/practice-results.ts";
 import type { TextSpan } from "../repository/words/word-match.ts";
 import { inLanguage, ownDirection } from "../repository/page/words-nodes.ts";
-import { editorKeys } from "./editor-keys.ts";
+import { editorEntry, editorKeys } from "./editor-keys.ts";
 
 const HEADPHONES = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>';
 
@@ -377,9 +377,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     focus() {
       if (disposed || !active) return;
-      (box.disabled ? [play, pause, continueButton, dontKnow.button, show].find(node => !node.hidden && !(node as HTMLButtonElement).disabled) : box)?.focus();
+      editorEntry(root, box)?.focus();
     },
-    handleKeyDown: editorKeys(root, () => box.disabled ? undefined : box),
+    handleKeyDown: editorKeys(root, () => box),
     dispose,
   };
 }

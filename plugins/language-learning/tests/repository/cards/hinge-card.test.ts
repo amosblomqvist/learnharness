@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { addTap, currentQuestion, hingeRenderer, hingeState, mountHingeEditor, mountHingeSubmitted, onHingeAnswered, readHingeDraft, spacesBefore } from "../../../src/repository/cards/hinge-card.ts";
 import { shuffleOptions } from "../../../src/speech/editor.ts";
 import type { HingePayload } from "../../../src/repository/questions/hinge-reading.ts";
-import { newDocument } from "../words-dom.ts";
+import { newDocument, trackFocus } from "../words-dom.ts";
 import { hingePayload, sentence } from "../questions/hinge-fixtures.ts";
 
 /** Five questions: 博物馆 (id 1), 菜单 (id 2), 卖完 (id 3), 羊肉面 (id 4) and 香菜 brought by its form. */
@@ -563,4 +563,15 @@ it("the result card of a question on a word named by id shows that word's own me
   assert.deepEqual(asked, [{ language: "ar", forms: ["ذهب"], itemIds: [2] }]);
   assert.equal(container.querySelector(".lh-hinge__wordline")!.textContent, "ذهب · ḏahab · gold");
   dispose();
+});
+
+it("with \"I don't know\" locking the options, the keyboard still comes back into the card", async () => {
+  const { document, container, handle, click } = mount();
+  trackFocus(document);
+  await flush();
+  click([...container.querySelectorAll("button")].find(b => b.textContent === "I don't know")!);
+  document.body.focus();
+  handle.focus!();
+  assert.equal(document.activeElement?.textContent, "Show pronunciation", "the first control that can take it");
+  handle.dispose();
 });
