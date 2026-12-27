@@ -97,14 +97,18 @@ export function slowPlaybackUsed(answer: unknown): boolean {
 /** Stands in for the learner's words when they pressed "I don't know" on a question, so the press can be quoted. */
 export const DONT_KNOW_MARKER = '(pressed "I don\'t know")';
 
+/** "I don't know" on a question that tests one word: the word's claim, written by the code so it is never scored. */
+const dontKnowClaim = (submission: unknown): CodeAnswer | null =>
+  (object(submission)?.dontKnow === true ? { claim: "dont_know", quote: DONT_KNOW_MARKER } : null);
+
 
 /** The drill's one key: a drill judges all its words at once. */
 const DRILL_KEY = "all";
 
 /** The drill. One judged key per drill at its form; the picked label or the typed text is the
  * answer; thinking is evidence; slow playback is the help the code sets. A submission with no audio judges nothing.
- * "I don't know" is the drill's answer and owes a retest; on one word it reads as the press marker, which the
- * extractor records as that word's dont_know claim; on several words it is no evidence, so nothing is saved. */
+ * "I don't know" is the drill's answer and owes a retest; on one word the code writes that word's dont_know claim; on several
+ * words it is no evidence, so nothing is saved. */
 const drillPracticeType: PracticeType<DrillPayload, DrillSubmission> = {
   typeId: DRILL_TYPE_ID,
   read: payload => { const p = object(payload); return p && DRILL_FORMS.includes(p.form as DrillForm) ? p as unknown as DrillPayload : null; },
@@ -120,14 +124,15 @@ const drillPracticeType: PracticeType<DrillPayload, DrillSubmission> = {
   thinking: "evidence",
   dontKnow: submission => object(submission)?.dontKnow === true,
   codeHelp: (_payload, submission, processed) => slowPlaybackUsed(submission) || slowPlaybackUsed(processed),
+  codeAnswer: (_payload, submission) => dontKnowClaim(submission),
 };
 
 /** A story turn's one key: a turn judges its one word. */
 const STORY_KEY = "turn";
 
 /** A story turn. One judged key, its one word at the turn's form; the learner's sentence is the answer;
- * thinking is evidence, as on the drill; "Give me a start" is the help the code sets. "I don't know" reads as the press
- * marker, which the extractor records as the word's dont_know claim. */
+ * thinking is evidence, as on the drill; "Give me a start" is the help the code sets. On "I don't know" the code writes
+ * the word's dont_know claim. */
 const storyPracticeType: PracticeType<StoryPayload, StorySubmission> = {
   typeId: STORY_TYPE_ID,
   read: payload => { const p = object(payload); return p && STORY_FORMS.includes(p.form as StoryForm) && Array.isArray(p.target) ? p as unknown as StoryPayload : null; },
@@ -142,6 +147,7 @@ const storyPracticeType: PracticeType<StoryPayload, StorySubmission> = {
   dontKnow: submission => object(submission)?.dontKnow === true,
   // The processing saved with the submission says the start was shown when the backend saw the press.
   codeHelp: (_payload, submission, processing) => object(submission)?.startShown === true || object(processing)?.startShown === true,
+  codeAnswer: (_payload, submission) => dontKnowClaim(submission),
 };
 
 /** A hinge reading. One judged key per question, its number: each answer judges that question's one word

@@ -10,6 +10,7 @@ import { holdsForm, holdsWord, itemOf, namedForm, wordKeys } from "../words/word
 import { fitIds } from "../words/word-identity.ts";
 import { acceptedTranscript, parseDeclared, renderAll, selectBatch, type Batch } from "./transcript.ts";
 import { FORM_TESTS } from "../questions/drill.ts";
+import { DONT_KNOW_MARKER } from "../questions/practice-types.ts";
 import { languageKind } from "../sessions/kinds.ts";
 import { regionOf } from "../sessions/settings.ts";
 import { dueStatus, type ObservationFacts } from "../ladder/weights.ts";
@@ -538,7 +539,11 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
     const target = targets[index];
     if (!target) return;
     const proposedKey = proposedKeys[index] ?? null;
-    const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey)));
+    // "I don't know" is no answer. What quotes nothing but the press is a dont_know claim, never a score; a score on a
+    // word the question did not ask is dropped.
+    const pressOnly = (o: { message_id: string; quote: string }) => !(evidence[o.message_id] ?? "").replaceAll(DONT_KNOW_MARKER, "\n").includes(o.quote);
+    const kept = item.observations.filter(o => !(facts.insidePhrase(o.message_id, target, index) && !marks.testOf(o.message_id, target, proposedKey))
+      && !(!o.claim && pressOnly(o) && marks.tested(o.message_id) && !marks.testOf(o.message_id, target, proposedKey)));
     if (!kept.length) return;
     rows.use(target);
     for (const o of kept) {
@@ -577,10 +582,10 @@ function addExtractorRows(rows: BatchRows, { language, extracted, match: { targe
       }
       // The judged word's row takes the code's answer, whatever the extractor says: right or wrong
       // with the help the code saw, or the dont_know claim. The question's form and type stay as the test set them.
-      const decided = test ? codeAnswers.get(o.message_id) : undefined;
-      if (test && decided) {
-        if ("claim" in decided) Object.assign(base, { claim: decided.claim, modality: null, task: null, help: null, outcome: null, question_type: null, used_form: null, fix: null });
-        else Object.assign(base, { claim: null, outcome: decided.outcome, help: decided.help, modality: test.modality ?? "read", task: test.task, question_form: test.form,
+      const decided = (test ? codeAnswers.get(o.message_id) : undefined) ?? (pressOnly(o) ? { claim: "dont_know" as const } : undefined);
+      if (decided) {
+        if ("claim" in decided) Object.assign(base, { claim: decided.claim, modality: null, task: null, help: null, outcome: null, question_type: null, used_form: null, fix: null, spelling: false });
+        else if (test) Object.assign(base, { claim: null, outcome: decided.outcome, help: decided.help, modality: test.modality ?? "read", task: test.task, question_form: test.form,
           question_type: test.type, used_form: base.used_form ?? decided.quote, fix: decided.outcome === "right" ? null : base.fix });
       }
       rows.add(target, base);
