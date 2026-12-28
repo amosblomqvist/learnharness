@@ -64,6 +64,14 @@ export function pdfWasmDir(): string {
 	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "wasm") + "/";
 }
 
+/** pdfjs's predefined character maps. A CJK PDF may name one (UniGB-UCS2-H,
+ *  90ms-RKSJ-H) instead of carrying its own. Without this dir pdfjs cannot
+ *  read those fonts: their text is missing from pages and extracted text,
+ *  with no error. Same trailing slash rule as standardFontsDir. */
+export function pdfCMapsDir(): string {
+	return path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "node_modules", "pdfjs-dist", "cmaps") + "/";
+}
+
 async function openDocument(filePath: string) {
 	return openPdfBytes(new Uint8Array(await fs.readFile(filePath)));
 }
@@ -79,7 +87,7 @@ async function loadBytes(data: Uint8Array, signal?: AbortSignal): Promise<PdfLoa
 	// workerSrc needed); teardown is the loading task's destroy().
 	// verbosity 0 = errors only — scanned PDFs (JBIG2 XObjects) otherwise
 	// flood the log with per-page warnings (live-smoke finding 2026-09-19).
-	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
+	return pdfjs.getDocument({ data, standardFontDataUrl: standardFontsDir(), cMapUrl: pdfCMapsDir(), wasmUrl: pdfWasmDir(), verbosity: 0 });
 }
 
 /** Open caller-owned bytes (pdfjs may transfer them). The caller owns task destruction. */
