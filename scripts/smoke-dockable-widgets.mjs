@@ -157,7 +157,19 @@ try {
 	const absent = selector => page.waitForSelector(selector, { hidden: true });
 	const click = async selector => { await visible(selector); await page.click(selector); };
 	const action = label => click(`button[aria-label="${label}"]`);
-	const gotoChat = (id = chat) => page.goto(`${origin}/chat/${id}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	let fixtureEnabled = true;
+	const setFixtureEnabled = async enabled => {
+		await page.evaluate((id, enabled) => window.__lhPluginWindow.manager.setEnabled(id, enabled), id, enabled);
+		fixtureEnabled = enabled;
+	};
+	const gotoChat = async (id = chat) => {
+		await page.goto(`${origin}/chat/${id}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+		if (!fixtureEnabled) return;
+		// The fixture's late-loaded toolbar actions move the Plan chip. Wait for
+		// the last action's width probe, even if the button itself overflows.
+		await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="plugin-top-bar-actions"] > [aria-hidden="true"] > span'))
+			.some(probe => probe.textContent === 'Inspect replay transcript'));
+	};
 	const float = '[data-testid="plugin-floating-window"]';
 	const cover = '[data-plugin-session-surface-frame]';
 	const helper = '[data-testid="side-thread-input"]';
@@ -450,7 +462,7 @@ try {
 	await page.setViewport({ width: 1440, height: 900 }); await visible(`${panel} ${float}`);
 	await liveIdentity('Window proof', true);
 	const beforeDisable = await counts('Window proof');
-	await page.evaluate(id => window.__lhPluginWindow.manager.setEnabled(id, false), id);
+	await setFixtureEnabled(false);
 	await absent(float); await absent(panel);
 	assert.equal((await counts('Window proof')).close, beforeDisable.close);
 	assert.equal((await counts('Window proof')).cleanup, beforeDisable.cleanup + 1);
@@ -482,7 +494,7 @@ try {
 	assert.ok(near(savedNative, await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON())), 'native Side Question returns at saved frame');
 	assert.ok(await page.$eval(nativeFloat, el => !el.contains(document.activeElement)), 'restored native float does not take focus');
 	await action("Close side conversation"); await absent(nativeFloat);
-	const gotoDemos = () => page.goto(`${origin}/chat/${demoChat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	const gotoDemos = () => gotoChat(demoChat);
 	const demoOpen = title => click(`[aria-label="Open ${title} in right panel"]:not([disabled])`);
 	const iframe = '[data-testid="demo-iframe"]';
 	const counter = `${iframe}[title="Counter demo"]`;
@@ -546,7 +558,7 @@ try {
 
 	// Drive a real Chat attachment with synthetic SSE. There is a paint
 	// after the replay reset but before either marker arrives again.
-	await page.evaluate(id => window.__lhPluginWindow.manager.setEnabled(id, true), id);
+	await setFixtureEnabled(true);
 	await page.evaluateOnNewDocument(({ chatId, demos, before, after }) => {
 		if (location.pathname !== `/chat/${chatId}`) return;
 		let events, active = false, recovering = false, settled = false;
@@ -582,7 +594,7 @@ try {
 			return Response.json({ ...record, turnInFlight: active && !settled, messages: settled ? [before, ...demos, after] : recovering ? [before, after] : [before] });
 		};
 	}, { chatId: replayChat, demos: replayDemos, before: beforeReplay, after: afterReplay });
-	await page.goto(`${origin}/chat/${replayChat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	await gotoChat(replayChat);
 	await page.waitForFunction(() => typeof window.__demoReplayStart === 'function');
 	await page.evaluate(() => window.__demoReplayStart());
 	await demoOpen('Inline replay demo'); await action('Show Inline replay demo inline');
