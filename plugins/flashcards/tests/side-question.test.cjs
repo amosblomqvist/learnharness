@@ -145,6 +145,29 @@ test('Stop keeps the partial reply, and a failed question can be retried without
   assert.deepEqual(h.rows, ['Why?', 'Half an [stopped]', 'Again?', 'Done.']);
 });
 
+test('Stop pressed before the question is accepted still stops the reply', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  let accept; const accepted = new Promise(resolve => { accept = resolve; });
+  h.overrides['ask-side-question'] = async input => { delete h.overrides['ask-side-question']; await accepted; return h.call('ask-side-question', input); };
+  const asking = h.ask('Why?'); await flush();
+  assert.equal(h.panel.props.answering, true);
+  await h.panel.props.onStop(); accept(); await asking; await flush();
+  assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
+  assert.deepEqual(h.rows, ['Why?']);
+});
+
+test('a failed update clears once the reply loads again', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.overrides['get-side-question'] = async () => { throw new Error('Connection lost'); };
+  h.agents.partial(h.conversation.id, 'Because'); await flush();
+  assert.equal(h.error, 'Connection lost');
+  delete h.overrides['get-side-question'];
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  assert.equal(h.error, ''); assert.deepEqual(h.rows, ['Why?', 'Because it is.']);
+});
+
 test('retrying a lost response reuses the accepted question', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');

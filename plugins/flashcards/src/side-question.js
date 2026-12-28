@@ -18,13 +18,14 @@ export function createSideQuestions({ ctx, signal, button, addCue }) {
     const scope = new AbortController();
     const close = () => scope.abort();
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
-    let view = conversation.view, error = '', sending = false, refreshing = false, refreshAgain = false;
+    let view = conversation.view, askError = '', loadError = '', sending = false, stopRequested = false, refreshing = false, refreshAgain = false;
     const props = () => ({
-      messages: view.messages, partial: view.partial, answering: sending || view.answering, error: error || view.error,
+      messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error,
       draft: conversation.draft,
       onDraftChange: text => { conversation.draft = text; update(); },
       onAsk: ask,
-      onStop: async () => { if (conversation.id) { await stop(conversation); await refresh(); } },
+      // Before the question is accepted there is no reply to stop yet.
+      onStop: async () => { if (conversation.request) stopRequested = true; else { await stop(conversation); await refresh(); } },
       action: { label: 'Add cue', title: 'Turn what you learned into your own question for this target', onSelect: () => addCue(card.propositionId, cardSignal) },
       onClose: close,
     });
@@ -38,9 +39,10 @@ export function createSideQuestions({ ctx, signal, button, addCue }) {
         do {
           refreshAgain = false;
           view = conversation.view = await ctx.call('get-side-question', { conversationId: conversation.id });
+          loadError = '';
           update();
         } while (refreshAgain && !scope.signal.aborted);
-      } catch (cause) { error = message(cause); update(); }
+      } catch (cause) { loadError = message(cause); update(); }
       finally { refreshing = false; }
     }
     async function ask(text) {
@@ -48,7 +50,7 @@ export function createSideQuestions({ ctx, signal, button, addCue }) {
       if (!question || sending || view.answering) return false;
       // The same text after a failed request is a retry, not a second question.
       if (conversation.request?.question !== question) conversation.request = { question, requestId: uuid() };
-      sending = true; error = ''; update();
+      sending = true; stopRequested = false; askError = ''; update();
       try {
         const { conversationId } = await ctx.call('ask-side-question', {
           ...(conversation.id ? { conversationId: conversation.id } : { propositionId: card.propositionId, cueId: card.cueId }),
@@ -56,10 +58,10 @@ export function createSideQuestions({ ctx, signal, button, addCue }) {
         });
         conversation.id = conversationId; conversation.request = null;
         onStarted();
-        if (signal.aborted) { void stop(conversation).catch(() => {}); return true; }
+        if (signal.aborted || stopRequested) await stop(conversation).catch(cause => { askError = message(cause); });
         await refresh();
         return true;
-      } catch (cause) { error = message(cause); return false; }
+      } catch (cause) { askError = message(cause); return false; }
       finally { sending = false; update(); }
     }
     const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void refresh(); });
