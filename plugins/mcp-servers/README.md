@@ -25,9 +25,10 @@ source as a Community copy.
 When you add a server you choose **Read-only tools** (preselected: tools the server marks
 with `readOnlyHint`) or **All tools**. You can switch single tools on or off later.
 
-A new server is offered to the **teacher** and **practice** agents. The **prober** is off
-by default, because outside lookups during assessment could reveal answers. Each server
-has its own agent switches.
+A new server is offered to the **teacher** and **practice** agents. The **prober** and
+**free** agents are off by default: outside lookups during assessment could reveal
+answers, and free-form sessions do not follow a lesson plan. Each server has its own
+agent switches.
 
 Tools are named `<prefix>_<tool>`, where the prefix defaults to the server key. A tool
 whose name collides with another is not offered, and the reason is shown on the server

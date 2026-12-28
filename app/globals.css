@@ -4,6 +4,9 @@
 @source not inline("container");
 
 @custom-variant dark (&:is(.dark *));
+/* A ring marks what Enter presses, so a mouse-focused control shows none
+   (components/focus-origin.ts). */
+@custom-variant focus-visible (&:focus-visible:not([data-lh-mouse-focus]));
 
 /*
  * THE SKIN — wave 5. Design tokens, the single place to restyle the app.
@@ -289,7 +292,7 @@ body {
 	   menu content are portaled, not inside this clip. */
 	clip-path: inset(-1.5rem 0);
 }
-.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible {
+.lh-composer-dictation [data-testid="dictation-toggle"]:focus-visible:not([data-lh-mouse-focus]) {
 	outline: 1px solid var(--color-ring);
 	outline-offset: -2px;
 }
@@ -517,6 +520,21 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-prose :where([data-streamdown="heading-4"], [data-lh-md-heading="4"]) { @apply text-lg; }
 .lh-prose :where([data-streamdown="heading-5"], [data-lh-md-heading="5"]) { @apply text-base; }
 .lh-prose :where([data-streamdown="heading-6"], [data-lh-md-heading="6"]) { @apply text-sm; }
+
+/* The outline uses the transcript's inline rendering, not its block layout.
+   Let the surrounding single-line row set size, weight, and truncation. */
+.lh-structure-markdown .lh-prose {
+	display: inline;
+	font: inherit;
+}
+.lh-structure-markdown .lh-prose > :first-child { display: inline; }
+.lh-structure-markdown .lh-prose > :not(:first-child) { display: none; }
+.lh-structure-markdown .lh-prose br { display: none; }
+
+/* Match the live Plan's SVG stroke. The unlayered universal border rule
+   supplies muted ink to ordinary HTML cards and would override a utility. */
+.lh-structure-plan-box { border-color: var(--color-line-strong); }
+.lh-structure-plan-box:focus-visible:not([data-lh-mouse-focus]) { border-color: var(--color-ring); }
 
 /* lh-input (owner, typography round 2): lh-prose's 1.5 READING leading
    makes typing carets tower over the glyphs — the caret fills the line
@@ -1159,6 +1177,12 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
 .lh-electron header.lh-wco-gutter:has(> [data-right-panel-reveal]:not([hidden])) {
 	padding-right: calc(0.75rem + var(--lh-wco-right, 0px));
 }
+/* Keep a named plugin kind legible until the title reaches its minimum.
+   The tag retains a full shrink factor so it can then release all remaining
+   overflow without squeezing its icon or the More button. No other bar changes. */
+button[data-plugin-chrome-title]:has(~ [data-session-plugin-kind-label]) {
+	flex-shrink: 10000;
+}
 /* Normally the top-bar contents participate directly in the standard flex
    row. When the companion reveal is shown, give the rest of the chrome a
    bounded horizontal rail so its fixed controls cannot push the reveal
@@ -1179,6 +1203,19 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
    interactive in Electron too; the ordinary blank drag strip is unchanged. */
 .lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
 	-webkit-app-region: no-drag;
+}
+/* A narrow column can leave a top bar shorter than what it holds, and the rest
+   runs on under the next panel. The recording sign's Stop stays at the bar's
+   visible end then, over whatever is there. */
+header.lh-wco-gutter:has([data-testid="recording-sign"]) {
+	overflow: hidden;
+}
+header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
+	position: sticky;
+	right: 0.75rem;
+	z-index: 1;
+	background: var(--background);
+	box-shadow: -0.5rem 0 var(--background);
 }
 .lh-wco-floating {
 	right: calc(0.5rem + var(--lh-wco-right, 0px) + var(--lh-panel-reveal-offset, 0px));
@@ -1417,12 +1454,33 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	overflow: visible;
 }
 
-/* Source-message arrival: a brief, static theme-colored spotlight. */
+/* Source arrival is a full-width band inside the transcript scroller. */
 .lh-source-passage {
 	scroll-margin-top: 1rem;
 }
 .lh-source-highlight {
-	background-color: var(--accent);
-	outline: 1px solid var(--border);
-	border-radius: 0.25rem;
+	position: absolute;
+	inset-inline: 0;
+	z-index: 1;
+	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
+}
+/* Where a keyboard move landed: a panel or field, flashed by `flashFocus`. */
+.lh-focus-flash {
+	position: fixed;
+	border: 1px solid var(--color-ring);
+}
+.lh-source-highlight,
+.lh-focus-flash {
+	pointer-events: none;
+	animation-name: lh-source-arrival;
+	animation-fill-mode: both;
+	animation-timing-function: ease-out;
+}
+@keyframes lh-source-arrival {
+	from { opacity: 1; }
+	to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.lh-source-highlight,
+	.lh-focus-flash { animation-timing-function: step-end; }
 }

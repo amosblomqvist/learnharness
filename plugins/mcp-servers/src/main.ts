@@ -6,7 +6,11 @@ import { SIGN_IN_TOOL } from "./config.ts";
 type Ctx = PluginFrontendContext;
 type Child = Node | string | false | null | undefined;
 
-const AGENT_LABELS: Record<AgentKind, string> = { teacher: "Teacher", practice: "Practice", prober: "Prober (assessment)" };
+const AGENT_LABELS: Record<AgentKind, string> = { teacher: "Teacher", practice: "Practice", prober: "Prober (assessment)", free: "Free" };
+const AGENT_DESCRIPTIONS: Partial<Record<AgentKind, string>> = {
+  prober: "Off by default: outside lookups during assessment could reveal answers.",
+  free: "Off by default: lets free-form sessions use this server's tools.",
+};
 const STATUS: Record<ServerView["status"], { text: string; color?: string }> = {
   ready: { text: "Connected", color: "#16a34a" },
   connecting: { text: "Connecting" },
@@ -107,9 +111,9 @@ function settings(ctx: Ctx) {
       const patch = async (value: Partial<ServerConfig>) => { await call("update-server", { key: config.key, patch: value }); };
       const settingsRows: PluginSettingsRow[] = [
         { key: "enabled", type: "toggle", label: "On", value: config.enabled, onChange: enabled => patch({ enabled }) },
-        ...(["teacher", "practice", "prober"] as const).map(agent => ({
+        ...(["teacher", "practice", "prober", "free"] as const).map(agent => ({
           key: `agent-${agent}`, type: "toggle" as const, label: AGENT_LABELS[agent], value: config.agents.includes(agent),
-          ...(agent === "prober" ? { description: "Off by default: outside lookups during assessment could reveal answers." } : {}),
+          ...(AGENT_DESCRIPTIONS[agent] ? { description: AGENT_DESCRIPTIONS[agent] } : {}),
           onChange: (on: boolean) => patch({ agents: on ? [...config.agents, agent] : config.agents.filter(item => item !== agent) }),
         })),
         { key: "toolMode", type: "dropdown", label: "Tools", value: config.toolMode,

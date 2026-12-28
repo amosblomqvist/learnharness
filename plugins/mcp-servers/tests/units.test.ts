@@ -12,13 +12,16 @@ test("server input keeps secrets out of the stored config and applies the agreed
   assert.deepEqual(server.transport, { type: "stdio", command: "node", args: ["s.js"], envKeys: ["TOKEN"] });
   assert.deepEqual(secrets.env, { TOKEN: "abc" });
   assert.equal(JSON.stringify(server).includes("abc"), false);
-  assert.deepEqual(server.agents, ["teacher", "practice"], "the prober is off by default");
+  assert.deepEqual(server.agents, ["teacher", "practice"], "the prober and free agent are off by default");
   assert.equal(server.toolMode, "read-only");
   assert.equal(server.prefix, "notes");
   assert.equal(server.timeoutMs, 120_000);
   const http = parseServerInput({ key: "web-tools", transport: { type: "http", url: "https://example.com/mcp", headers: { "X-Key": "k" } } });
   assert.deepEqual(http.server.transport, { type: "http", url: "https://example.com/mcp", headerKeys: ["X-Key"] });
   assert.equal(http.server.prefix, "web_tools");
+  const free = parseServerInput({ key: "free-tools", transport: { type: "stdio", command: "x" }, agents: ["free"] });
+  assert.deepEqual(free.server.agents, ["free"]);
+  assert.throws(() => parseServerInput({ key: "bad-agent", transport: { type: "stdio", command: "x" }, agents: ["unknown"] }), /prober, teacher, practice or free/);
   assert.throws(() => parseServerInput({ key: "Bad Key", transport: { type: "stdio", command: "x" } }), /key/);
   assert.throws(() => parseServerInput({ key: "a", transport: { type: "http", url: "ftp://x" } }), /http/);
   assert.throws(() => parseServerInput({ key: "a", transport: { type: "http", url: "https://u:p@x" } }), /credentials/);
@@ -77,6 +80,10 @@ test("instructions name each server and include its own text only when enabled",
   assert.match(text, /## Beta/);
   assert.equal(text.includes("Hidden text."), false);
   assert.equal(instructionsFor([a, b], plan.offered, "prober"), "", "no servers serve the prober by default");
+  assert.equal(instructionsFor([a, b], plan.offered, "free"), "", "no servers serve the free agent by default");
+  const c = fakeConnection({ key: "c", label: "Gamma", agents: ["free"] }, [tool("z", undefined, true)], "Use gamma freely.");
+  const freePlan = planTools([a, b, c]);
+  assert.match(instructionsFor([a, b, c], freePlan.offered, "free"), /## Gamma \(tools prefixed `c_`\)\nUse gamma freely\./);
 });
 
 test("results are mapped and capped, and isError becomes a failed call", () => {

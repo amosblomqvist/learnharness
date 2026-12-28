@@ -47,6 +47,7 @@ test("stdio: connects, lists and calls tools, passes only configured env, follow
   const { offered } = planTools([connection]);
   const tools = new Map(createTools(offered, "teacher").map(tool => [tool.name, tool]));
   assert.equal(createTools(offered, "prober").length, 0, "the prober gets no tools by default");
+  assert.equal(createTools(offered, "free").length, 0, "the free agent gets no tools by default");
   const run = (name: string, input: unknown = {}) => tools.get(name)!.execute("call-1", input as never, new AbortController().signal);
   assert.equal(text(await run("fx_echo", { text: "hi" })), "echo: hi");
   assert.deepEqual(JSON.parse(text(await run("fx_env"))), { secret: "s3cret", leaked: null });

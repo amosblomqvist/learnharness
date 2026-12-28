@@ -44,7 +44,8 @@ it("a fresh hidden pad prepares only when shown and cancels pending capture when
 	};
 	const sheets = new Sheets(() => {}, () => {});
 	const state = sheets.session("hidden", "teaching");
-	const ctx = { ui: { mountButton: () => ({ update() {}, dispose() {} }) } } as unknown as Parameters<typeof mountSheet>[1];
+	const widget = () => ({ update() {}, dispose() {} });
+	const ctx = { ui: { mountButton: widget } } as unknown as Parameters<typeof mountSheet>[1];
 	const input = { type: "unavailable", expanded: false, revealed: false } as const;
 	const scope = new AbortController();
 	try {

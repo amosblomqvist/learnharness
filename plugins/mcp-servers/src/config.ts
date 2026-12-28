@@ -3,7 +3,7 @@
 
 /** Fixed name of the plugin's own sign-in tool. */
 export const SIGN_IN_TOOL = "mcp_servers_sign_in";
-export const AGENT_KINDS = ["prober", "teacher", "practice"] as const;
+export const AGENT_KINDS = ["prober", "teacher", "practice", "free"] as const;
 export type AgentKind = typeof AGENT_KINDS[number];
 export type ToolMode = "read-only" | "all";
 
@@ -100,7 +100,7 @@ function stringRecord(value: unknown, what: string, name: RegExp): Record<string
 }
 function agentList(value: unknown): AgentKind[] {
   if (value === undefined) return [...DEFAULT_AGENTS];
-  if (!Array.isArray(value) || !value.every(item => (AGENT_KINDS as readonly unknown[]).includes(item))) fail("agents must list prober, teacher or practice");
+  if (!Array.isArray(value) || !value.every(item => (AGENT_KINDS as readonly unknown[]).includes(item))) fail("agents must list prober, teacher, practice or free");
   return AGENT_KINDS.filter(kind => (value as unknown[]).includes(kind));
 }
 function httpUrl(raw: unknown): string {

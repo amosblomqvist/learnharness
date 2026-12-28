@@ -21,7 +21,7 @@ process.env.LH_AUTH_FILE = path.join(root, "auth.json");
 fs.writeFileSync(process.env.LH_AUTH_FILE, "{}");
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 const { createPluginHost } = await import("../src/server/plugin-host.ts");
-const { createProberAgent, createTeacherAgent, createPracticeAgent } = await import("../src/agent/teacher-agent.ts");
+const { createProberAgent, createTeacherAgent, createPracticeAgent, createFreeAgent } = await import("../src/agent/teacher-agent.ts");
 const { isSensitivePath, resolveSourcePath } = await import("../src/agent/tools/fs-shared.ts");
 
 const source = path.resolve("plugins/mcp-servers");
@@ -50,13 +50,14 @@ test("MCP servers backend gives a stdio server's tools and instructions to the s
   assert.equal(host.list()[0]?.status, "active", JSON.stringify(host.list()));
 
   const faux = createFauxCore({});
-  const build = (role: "prober" | "teacher" | "practice") => {
+  const build = (role: "prober" | "teacher" | "practice" | "free") => {
     const opts: AgentBuildOptions = { chatId: `synthetic-${role}`, engine: { model: faux.getModel(), streamFn: faux.streamSimple }, toolToggles: { research: false, pdf: false }, pluginContributions: host.agentContributions };
     return role === "prober" ? createProberAgent({ chatId: opts.chatId } as never, opts)
       : role === "teacher" ? createTeacherAgent(undefined, opts)
+      : role === "free" ? createFreeAgent({ chatId: opts.chatId } as never, opts)
       : createPracticeAgent({ chatId: opts.chatId, chatStore: { getChat: () => null } } as never, opts);
   };
-  const mcpTools = (role: "prober" | "teacher" | "practice") => build(role).state.tools.map(tool => tool.name).filter(name => name.startsWith("fx_")).sort();
+  const mcpTools = (role: "prober" | "teacher" | "practice" | "free") => build(role).state.tools.map(tool => tool.name).filter(name => name.startsWith("fx_")).sort();
   const call = (operation: string, input: unknown) => host.call("mcp-servers", operation, input);
   const waitForTools = async () => {
     const deadline = Date.now() + 15_000;
@@ -73,10 +74,16 @@ test("MCP servers backend gives a stdio server's tools and instructions to the s
   assert.deepEqual(mcpTools("teacher"), ["fx_big", "fx_echo", "fx_env", "fx_fail"]);
   assert.deepEqual(mcpTools("practice"), ["fx_big", "fx_echo", "fx_env", "fx_fail"]);
   assert.deepEqual(mcpTools("prober"), [], "the prober is off by default");
+  assert.deepEqual(mcpTools("free"), [], "the free agent is off by default");
   const teacher = build("teacher");
   assert.ok(teacher.state.systemPrompt.includes(GENERIC_NOTE));
   assert.ok(teacher.state.systemPrompt.includes("Fixture instructions: be kind."));
   assert.equal(build("prober").state.systemPrompt.includes(GENERIC_NOTE), false);
+  assert.equal(build("free").state.systemPrompt.includes(GENERIC_NOTE), false);
+  await call("update-server", { key: "fx", patch: { agents: ["teacher", "practice", "free"] } });
+  assert.deepEqual(mcpTools("free"), ["fx_big", "fx_echo", "fx_env", "fx_fail"], "switching the free toggle on offers the server to free sessions");
+  assert.ok(build("free").state.systemPrompt.includes(GENERIC_NOTE));
+  await call("update-server", { key: "fx", patch: { agents: ["teacher", "practice"] } });
   assert.equal(teacher.state.tools.some(tool => tool.name === "mcp_servers_sign_in"), false, "no sign-in tool without HTTP servers");
   const echo = teacher.state.tools.find(tool => tool.name === "fx_echo")!;
   const result = await echo.execute("call-1", { text: "from the teacher" } as never, new AbortController().signal);
