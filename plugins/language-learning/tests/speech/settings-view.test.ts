@@ -158,3 +158,23 @@ test("the voice list takes the arrow keys, starting at the chosen voice", async 
   press(list, "Home");
   assert.equal(focused(), "");
 });
+
+test("Escape and Tab close the voice list and give focus back to its button; the list opens on the chosen voice", async () => {
+  const p = page({ languages: ["de"], languageVoices: { de: diego } });
+  await flush();
+  const trigger = p.rows()[0]!.trigger;
+  for (const key of ["Escape", "Tab"]) {
+    press(trigger, "ArrowDown");
+    await flush();
+    const list = p.popover.shown()!.querySelector<HTMLElement>(".lh-voices")!;
+    // As the host does when it has shown the popover: its first button gets focus.
+    const first = list.querySelector<HTMLElement>(".lh-voice-option")!;
+    first.focus();
+    first.dispatchEvent(new p.document.defaultView!.Event("focusin", { bubbles: true }));
+    await flush();
+    assert.equal((p.document.activeElement as HTMLElement).dataset.value, "voice-diego");
+    assert.equal(press(list, key).defaultPrevented, true, "the host leaves this key alone");
+    assert.equal(p.document.activeElement, trigger);
+    assert.equal(list.isConnected, false);
+  }
+});

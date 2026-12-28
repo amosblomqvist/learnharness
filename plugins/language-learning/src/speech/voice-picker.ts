@@ -76,9 +76,11 @@ export function mountVoiceRow(document: Document, ui: PluginFrontendContext["ui"
     trigger.disabled = busy || row.disabled === true;
   };
   const close = () => { popover?.dispose(); popover = undefined; };
+  /** Closes the list and takes focus back at once. Left to the host, a popover inside a dialog loses its focused option
+   * first, the dialog's focus trap takes focus, and the button does not get it back. */
+  const leave = () => { close(); trigger.focus(); };
   const choose = async (value: string) => {
-    close();
-    trigger.focus();
+    leave();
     if (value === row.value || busy) return;
     busy = true;
     error.textContent = "";
@@ -117,6 +119,8 @@ export function mountVoiceRow(document: Document, ui: PluginFrontendContext["ui"
       items[active]?.focus();
     };
     box.addEventListener("keydown", event => {
+      // Handled here, so the host neither closes the list a second time nor closes the dialog around it.
+      if (event.key === "Escape" || event.key === "Tab") { event.preventDefault(); leave(); return; }
       const to = event.key === "ArrowDown" ? active + 1 : event.key === "ArrowUp" ? active - 1 : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : undefined;
       if (to === undefined) return;
       event.preventDefault();
@@ -124,6 +128,8 @@ export function mountVoiceRow(document: Document, ui: PluginFrontendContext["ui"
     });
     items.forEach((item, index) => { item.tabIndex = index === start ? 0 : -1; });
     queueMicrotask(() => move(start));
+    // The host shows the popover after that and focuses its first button, so go to the chosen voice once more.
+    box.addEventListener("focusin", () => queueMicrotask(() => move(start)), { once: true });
   };
   const open = () => {
     if (trigger.disabled || !row.options.length) return;
