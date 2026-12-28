@@ -15,7 +15,7 @@ and fence names that could conflict. Do not copy this build into a Community
 Requires a matching host exposing `mountKnowledgePicker`, `mountMarkdown`, `mountTree`,
 page-body `openSurface`, public `mountButton` icons (`icon` / `iconOnly`) and custom
 colors (`variant: 'custom'` / `colors`), the surface `data-plugin-initial-focus`
-contract, and `ctx.workers`. A version string alone does not establish capabilities.
+contract, `mountComposer`, `openSidePanel`, `ctx.agents` and `ctx.workers`. A version string alone does not establish capabilities.
 File generation additionally requires `ctx.documents.toMarkdown`; without it, only
 Generate from file is disabled, while graph generation and existing reviews remain available.
 
@@ -52,9 +52,17 @@ The library uses the native Deck → Proposition → Cue tree, with search and C
 
 Branch selection includes descendants, mixed checkboxes show partial selection, and shared cues stay selected across decks. The action row is always visible: Review all / Practice all switch to Review selected / Practice selected when anything is selected, with natural button widths and a consistent gap as the labels expand. The selection count and Clear sit together on the right; Clear is disabled without a selection. A selection without active cues disables selected review/practice rather than falling back to the whole library; empty containers can still be selected for deletion. Selected review uses exactly the selected active cues, not all cues of their propositions. If a learning/relearning proposition's pinned cue is excluded, that proposition waits for a review scope containing that cue.
 
-Review opens on the host's dimmed, blurred main-pane surface, leaving the sidebar and top bar available. The centered card contains only the question and revealed answer; the controls and dimmed shortcut hints sit outside it. Review, practice and preview cards have a landscape 16:9 minimum height based on their width, with short content centered vertically. A short revealed answer stays within that minimum-sized box; longer content expands it naturally rather than overflowing a fixed aspect ratio. No generic heading appears on the question side; the proposition name appears only after reveal. Close using the host X or Escape. The host focuses the visible card region through the public initial-focus marker. Space only reveals: after reveal it never submits a scheduled-review rating, including on focused rating buttons. Use 1–4 when focus is not in a control, click a rating, or press Enter on a focused rating button. Rating buttons use red/amber/green/blue tints for Again/Hard/Good/Easy through the shared custom-color API. Reveal is a quieter outlined button with a short “Space” hint. The ready count hugs the card's bottom edge, aligned right above the controls. Think, reveal, then self-rate Again/Hard/Good/Easy. Review is local and makes no model calls. The “N ready” count includes the current proposition, due propositions and new propositions admissible under the daily limits; future learning steps are not counted until ready. It counts shared propositions, not every cue.
+Review opens on the host's dimmed, blurred main-pane surface, leaving the sidebar and top bar available. The centered card contains only the question and revealed answer; the controls and dimmed shortcut hints sit outside it. Review, practice and preview cards have a landscape 16:9 minimum height based on their width, with short content centered vertically. A short revealed answer stays within that minimum-sized box; longer content expands it naturally rather than overflowing a fixed aspect ratio. No generic heading appears on the question side; the proposition name appears only after reveal. Close using the host X or Escape. The host focuses the visible card region through the public initial-focus marker. Space only reveals: after reveal it never submits a scheduled-review rating, including on focused rating buttons. Use 1–4 when focus is not in a control, click a rating, or press Enter on a focused rating button. Rating buttons use red/amber/green/blue tints for Again/Hard/Good/Easy through the shared custom-color API. Reveal is a quieter outlined button with a short “Space” hint. The ready count hugs the card's bottom edge, aligned right above the controls. Think, reveal, then self-rate Again/Hard/Good/Easy. Review is local and makes no model calls unless you ask a side question. The “N ready” count includes the current proposition, due propositions and new propositions admissible under the daily limits; future learning steps are not counted until ready. It counts shared propositions, not every cue.
 
 Ready learning/relearning comes first, then due reviews, then new propositions. New allowance defaults to 20 per deck/day; due reviews are uncapped. A first rating counts in every containing deck; only the admitting/studied deck controls admission. Whole-library review finds an eligible deck without creating a separate global allowance.
+
+### Side questions
+
+After reveal, **Ask** beside the ratings (or beside Next in practice) opens a **Side question** panel to the right of the card. It is not offered earlier, so recall comes first and no reply can give the answer away. Replies stream in; you can stop them and ask follow-ups. Asking never changes ratings, schedules or history.
+
+The panel closes when you move to another card. The conversation comes back with its card, for example after a one-minute learning step, until that review or practice closes. The next review starts fresh. To keep what you learned, use **Add cue** in the panel: you write the question and answer yourself, and the cue joins the same target and schedule. The open card stays ratable.
+
+Each question is one model call and can incur cost. It uses the default model for new sessions, not the generation model, and a conversation keeps the model it started with. The model sees the card's target name, statement, question and answer plus that conversation, never other cards, sessions or files. The host stores conversations under `data/agents/` and offers plugins no way to delete them, so their text, including the quoted card, stays there after the review ends or the card is deleted.
 
 ### Delete Flashcards content
 
@@ -120,7 +128,7 @@ npm test
 
 The plugin tests cover storage/migrations, deletion and retry receipts, deck-bound
 source cleanup, manual creation, mocked generation/cancellation/recovery, cue-filtered
-review, memberships, scheduling and DST statistics, the dashboard, read-only practice,
+review, side questions, memberships, scheduling and DST statistics, the dashboard, read-only practice,
 tree selection and frontend lifetimes. Document conversion and host widgets are mocked;
 these checks do not call a model or establish actual-host document conversion or cue quality.
 
@@ -143,6 +151,9 @@ are not physical Electron-window, real-provider or human UX acceptance.
 
 - [`src/main.js`](src/main.js): public view/actions/settings, knowledge selection,
   document conversion and frontend/backend calls.
+- [`src/side-question.js`](src/side-question.js) and
+  [`src/side-question.cjs`](src/side-question.cjs): the side-question panel, its
+  prompt and the managed conversation behind it.
 - [`src/library-tree.js`](src/library-tree.js), [`src/review.js`](src/review.js),
   [`src/practice-queue.js`](src/practice-queue.js) and [`src/dashboard.js`](src/dashboard.js):
   controlled tree state, surface lifetimes, read-only practice and statistics UI.

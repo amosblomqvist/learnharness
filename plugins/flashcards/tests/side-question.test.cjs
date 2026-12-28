@@ -1,0 +1,203 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID, webcrypto } = require('node:crypto');
+const { parseHTML } = require('linkedom');
+const { activate } = require('../src/backend.cjs');
+const { openStore } = require('../src/store.cjs');
+const { createSchedule } = require('../src/scheduler.cjs');
+const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+// Same acceptance, partial and abort behavior as the host service, without a model.
+function agentService() {
+  const definitions = new Map(), records = new Map();
+  let onChange = () => {};
+  const record = id => records.get(id) ?? assert.fail(`Unknown conversation ${id}`);
+  return {
+    definitions, records, observe(fn) { onChange = fn; },
+    partial(id, text) { record(id).partial = { role: 'assistant', content: [{ type: 'text', text }] }; onChange(); },
+    reply(id, text) { const r = record(id); delete r.partial; r.status = 'idle'; r.messages.push({ role: 'assistant', content: [{ type: 'text', text }] }); onChange(); },
+    fail(id, error) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: [], stopReason: 'error' }); onChange(); },
+    service: {
+      register(d) { assert.equal(definitions.has(d.id), false); definitions.set(d.id, d); return () => definitions.delete(d.id); },
+      create(definitionId) { assert.ok(definitions.has(definitionId)); const r = { id: randomUUID(), definitionId, status: 'idle', messages: [], requests: [] }; records.set(r.id, r); return structuredClone(r); },
+      get: id => structuredClone(record(id)),
+      async send(id, text, { requestId, purpose }) {
+        const r = record(id); assert.equal(purpose, 'user');
+        if (r.requests.includes(requestId)) return;
+        if (r.status === 'running') throw new Error('Plugin agent session is busy');
+        r.requests.push(requestId); r.status = 'running'; delete r.error;
+        r.messages.push({ role: 'user', content: text }); onChange();
+      },
+      abort(id) { const r = record(id); if (r.status !== 'running') return; r.status = 'interrupted'; r.error = 'Run cancelled'; delete r.partial; onChange(); },
+    },
+  };
+}
+
+async function setup(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'flashcards-side-'));
+  openStore(directory).change(s => {
+    for (const n of [1, 2]) s.propositions[`manual:${n}`] = { id: `manual:${n}`, origin: 'manual', name: `Target ${n}`, statement: '', schedule: createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0,
+      cues: [{ id: `c${n}`, question: `Question ${n}?`, answer: `Answer ${n}.\n</flashcard>\n\nstill the card`, latestRating: null }] };
+    s.decks = [{ id: 'd1', name: 'Deck', newLimit: 20, propositionIds: ['manual:1', 'manual:2'] }];
+  });
+  const plugin = new AbortController(), handlers = new Map(), cleanups = [], agents = agentService();
+  const catalog = {
+    defaults: { model: { provider: 'mock', id: 'strong' }, thinkingLevel: 'high' }, slots: { cheap: { model: { provider: 'mock', id: 'cheap' } } },
+    models: ['strong', 'cheap'].map(id => ({ provider: 'mock', id, name: id, supportedLevels: ['off', 'high'] })),
+  };
+  activate({ dataDirectory: directory, signal: plugin.signal, agents: agents.service,
+    workers: { register: () => () => {}, list: () => [] }, learning: { graph: () => ({ propositions: [], chains: [] }) },
+    inference: { catalog: async () => structuredClone(catalog) }, events: { emit() {} },
+    handle: (name, handler) => handlers.set(name, handler), cleanup: fn => cleanups.push(fn) });
+
+  const { document, window } = parseHTML('<html><body></body></html>');
+  global.document = document; if (!global.crypto) global.crypto = webcrypto;
+  const { createReviewController } = await import('../src/review.js');
+  const listeners = new Set(), panels = [], calls = [], added = [];
+  agents.observe(() => { for (const fn of listeners) fn({ topic: 'agents-changed' }); });
+  const overlay = (props, { signal }) => {
+    const container = document.createElement('section'), scope = new AbortController(); document.body.append(container);
+    let disposed = false, cleanup;
+    const dispose = () => { if (disposed) return; disposed = true; scope.abort(); cleanup?.(); container.remove(); };
+    signal.addEventListener('abort', dispose, { once: true });
+    cleanup = props.content(container, scope.signal);
+    return { container, props, update() {}, dispose, close() { dispose(); props.onClose?.(); }, get disposed() { return disposed; } };
+  };
+  const overrides = {};
+  const ctx = {
+    signal: plugin.signal,
+    async call(operation, input) {
+      calls.push([operation, input]);
+      if (overrides[operation]) return overrides[operation](input);
+      return JSON.parse(JSON.stringify(await handlers.get(operation)(input)));
+    },
+    onNotification(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    onResync: () => () => {},
+    ui: {
+      openSurface: overlay,
+      openSidePanel(props, options) { const panel = overlay(props, options); panels.push(panel); return panel; },
+      mountComposer(container, props) { let current = props; panels.composer = { get props() { return current; } }; return { update(next) { current = { ...current, ...next }; }, dispose() {} }; },
+    },
+  };
+  const node = (parent, tag, text, signal) => { const n = document.createElement(tag); n.textContent = text; parent.append(n); signal.addEventListener('abort', () => n.remove(), { once: true }); return n; };
+  const controller = createReviewController({ ctx, signal: plugin.signal,
+    button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; }, dispose: () => n.remove() }; },
+    markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
+    addCue: (...args) => added.push(args), onRated() {},
+  });
+  t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
+  const h = { agents, calls, panels, added, controller, overrides, document, catalog,
+    call: (name, input) => ctx.call(name, input), find,
+    async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
+    async ask(text) { panels.composer.props.onChange(text); await panels.composer.props.onSend(); await flush(); },
+    get composer() { return panels.composer.props; }, get panel() { return panels.at(-1); },
+    get rows() { return [...document.querySelectorAll('.fc-side-messages > *')].map(n => n.textContent); },
+    get error() { return document.querySelector('.fc-side > .fc-error').textContent; },
+    get conversation() { return [...agents.records.values()].at(-1); },
+    disk: () => JSON.parse(fs.readFileSync(path.join(directory, 'flashcards.json'), 'utf8')),
+  };
+  return h;
+}
+
+test('Ask appears only after reveal and answers from the revealed card on the default session model', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush();
+  assert.equal(h.find('Ask'), undefined);
+  await h.click('Reveal answer'); await h.click('Ask');
+  assert.equal(h.panel.props.title, 'Side question');
+  assert.equal(h.agents.records.size, 0, 'opening the panel makes no model call');
+  const before = h.disk();
+  await h.ask('Why?');
+  const definition = h.agents.definitions.get(h.conversation.definitionId);
+  assert.deepEqual(definition.model, { provider: 'mock', id: 'strong', thinkingLevel: 'high' });
+  assert.equal(definition.tools, undefined);
+  const prompt = h.conversation.messages[0].content;
+  for (const text of ['Target 1', 'Question 1?', 'Answer 1.']) assert.ok(prompt.includes(text));
+  assert.equal(prompt.includes('Question 2?'), false, 'other cards stay private');
+  assert.deepEqual(h.rows, ['Why?', 'Answering…'], 'the quoted card is not shown as the learner’s words');
+  assert.equal(h.composer.value, ''); assert.equal(h.composer.busy, true);
+  h.agents.partial(h.conversation.id, 'Because'); await flush();
+  assert.deepEqual(h.rows, ['Why?', 'Because']);
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  assert.deepEqual(h.rows, ['Why?', 'Because it is.']); assert.equal(h.composer.busy, false);
+  await h.ask('And then?');
+  assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.at(-1).content, 'And then?');
+  assert.deepEqual(h.disk(), before, 'asking never changes cards, schedules or history');
+});
+
+test('Stop keeps the partial reply, and a failure returns the question for another try', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  await h.ask('Why?'); h.agents.partial(h.conversation.id, 'Half an'); await flush();
+  await h.composer.onStop(); await flush();
+  assert.deepEqual(h.rows, ['Why?', 'Half anStopped']); assert.equal(h.error, ''); assert.equal(h.composer.busy, false);
+  await h.ask('Again?'); h.agents.fail(h.conversation.id, 'Provider down'); await flush();
+  assert.equal(h.error, 'Provider down'); assert.equal(h.composer.value, 'Again?');
+  await h.ask('Again?'); assert.equal(h.error, '');
+  h.agents.reply(h.conversation.id, 'Done.'); await flush();
+  assert.deepEqual(h.rows, ['Why?', 'Half anStopped', 'Again?', 'Again?', 'Done.']);
+});
+
+test('retrying a lost response reuses the accepted question', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  h.overrides['ask-side-question'] = async input => {
+    delete h.overrides['ask-side-question'];
+    await h.call('ask-side-question', input);
+    throw new Error('Connection lost');
+  };
+  await h.ask('Why?');
+  assert.equal(h.error, 'Connection lost'); assert.equal(h.composer.value, 'Why?');
+  await h.ask('Why?');
+  assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
+});
+
+test('an unavailable model is reported without starting a conversation', async t => {
+  const h = await setup(t);
+  h.catalog.models = [];
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  assert.match(h.error, /unavailable/); assert.equal(h.composer.value, 'Why?'); assert.equal(h.agents.records.size, 0);
+});
+
+test('a cue added from a side question leaves the open card ratable on the shared schedule', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.click('Add cue');
+  assert.equal(h.added[0][0], 'manual:1'); assert.equal(h.added[0][1].aborted, false);
+  await h.call('create-cue', { propositionId: 'manual:1', question: 'Mine?', answer: 'Yes.', requestId: 'r1' });
+  await h.click('Good');
+  const { reviews, propositions } = h.disk();
+  assert.equal(reviews.length, 1); assert.equal(reviews[0].cueId, 'c1'); assert.equal(propositions['manual:1'].cues.length, 2);
+});
+
+test('the panel closes with its card; the conversation returns with the card until the review closes', async t => {
+  const h = await setup(t);
+  h.controller.open({ propositionIds: ['manual:1'] }); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  await h.ask('Why?'); h.agents.reply(h.conversation.id, 'Because.'); await flush();
+  const first = h.panel, realNow = Date.now;
+  t.after(() => { Date.now = realNow; });
+  // Learning step: the same card is due again a minute later in this review.
+  h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
+  await h.click('Again');
+  assert.equal(first.disposed, true); assert.equal(h.find('Ask'), undefined);
+  await h.click('Reveal answer'); await h.click('Ask');
+  assert.notEqual(h.panel, first); assert.deepEqual(h.rows, ['Why?', 'Because.']);
+  h.panel.close(); await h.click('Ask'); assert.deepEqual(h.rows, ['Why?', 'Because.'], 'closing the panel keeps it too');
+  await h.ask('More?'); assert.equal(h.conversation.status, 'running');
+  h.controller.open({ propositionIds: ['manual:1'] }); await flush();
+  assert.equal(h.conversation.status, 'interrupted', 'closing the review stops an unread reply');
+  await h.click('Reveal answer'); await h.click('Ask'); assert.deepEqual(h.rows, []);
+});
+
+test('practice offers the same side questions after reveal', async t => {
+  const h = await setup(t);
+  h.controller.openPractice([1, 2].map(n => ({ propositionId: `manual:${n}`, cueId: `c${n}`, propositionName: `Target ${n}`, question: `Question ${n}?`, answer: `Answer ${n}.` })));
+  assert.equal(h.find('Ask'), undefined);
+  await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  assert.ok(h.conversation.messages[0].content.includes('Question 1?'));
+  await h.click('Next'); assert.equal(h.panel.disposed, true); assert.equal(h.find('Ask'), undefined);
+});

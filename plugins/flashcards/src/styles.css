@@ -90,6 +90,11 @@
 .fc-root .fc-preview-card { text-align: center; }
 .fc-root .fc-review-card table { margin-inline: auto; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
+.fc-root.fc-side { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; height: 100%; padding: 12px; }
+.fc-root .fc-side-messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.fc-root .fc-side-question { align-self: flex-end; max-width: 70%; border-radius: 12px; background: var(--muted, #8882); padding: 8px 12px; font-family: var(--font-prose, inherit); font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fc-root.fc-side p { margin: 0; }
+.fc-root .fc-side-composer { border: 1px solid var(--border, #8885); border-radius: 10px; background: var(--card, transparent); }
 .fc-dialog { min-width: 0; }
 .fc-dialog .fc-dialog-heading { font-size: 16px; font-weight: 600; margin: 0 0 18px; }
 .fc-dialog .fc-actions { margin-top: 14px; }

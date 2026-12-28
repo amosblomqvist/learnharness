@@ -32,6 +32,7 @@ async function setup({ delayedMount = false } = {}) {
       if (operation === 'rate-review') return { ok: true };
       throw new Error(`Unexpected operation ${operation}`);
     },
+    onNotification: () => () => {}, onResync: () => () => {},
     ui: {
       openSurface(props, { signal }) {
         assert.equal(arguments.length, 2, 'targetless public overload');
@@ -437,7 +438,7 @@ test('scheduled revealed Space suppresses root and focused rating-button activat
     h.controller.open({}); await flush();
     h.key(h.stage, ' '); await flush();
     assert.equal(h.card.textContent, 'QUESTION **markdown**SECRET ANSWER');
-    const ratingButtons = [...h.footer.querySelectorAll('button')];
+    const ratingButtons = [...h.footer.querySelectorAll('.fc-rating button')];
     assert.equal(ratingButtons.length, 4);
     for (const target of [h.root, h.title, ...ratingButtons]) {
       target.focus();
@@ -617,9 +618,9 @@ test('practice visits snapshot cues once in order, reveals before Next, counts o
       assert.equal(title.textContent, cue.propositionName);
       assert.equal(title.hidden, false);
       assert.equal(h.card.textContent, cue.question + cue.answer);
-      assert.deepEqual([...h.footer.querySelectorAll('button')].map(node => node.textContent), ['Next']);
+      assert.deepEqual([...h.footer.querySelectorAll('button')].map(node => node.textContent), ['Next', 'Ask']);
       assert.equal(h.footer.querySelector('.fc-rating .fc-shortcut').textContent, 'Space');
-      assert.equal(h.handles.findLast(item => item.kind === 'button').options.variant, 'outline');
+      assert.equal(h.handles.findLast(item => item.node.textContent === 'Next').options.variant, 'outline');
       assert.equal(h.root.textContent.includes('Space rates Good'), false);
       assert.equal(h.root.querySelector('.fc-practice-note'), note);
       h.click('Next');

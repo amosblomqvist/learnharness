@@ -4,6 +4,7 @@ const path = require('node:path');
 const { openStore } = require('./store.cjs');
 const scheduler = require('./scheduler.cjs');
 const { statistics } = require('./statistics.cjs');
+const { createSideQuestions } = require('./side-question.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
 const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
@@ -96,7 +97,7 @@ function pack(graph, ids, state) {
 }
 
 function activate(ctx) {
-  if (!ctx.workers?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
+  if (!ctx.workers?.register || !ctx.agents?.register || !ctx.learning?.graph) fail('This app build does not provide the plugin capabilities required by Flashcards.');
   const store = openStore(ctx.dataDirectory);
   const preflights = new Map(), tickets = new Map(), observers = new Map(), applicationErrors = new Map();
   let disposed = false, sourceCleanupError = null;
@@ -228,9 +229,12 @@ function activate(ctx) {
     const catalog = await ctx.inference.catalog(); alive();
     const pin = settings.modelOverride ? { model: settings.modelOverride } : catalog.slots?.cheap;
     if (!pin?.model) fail('Configure the cheap model slot or choose a Flashcards model override.');
+    return modelFrom(catalog, pin, settings.thinkingOverride);
+  }
+  function modelFrom(catalog, pin, thinkingOverride) {
     const entry = catalog.models.find(m => m.provider === pin.model.provider && m.id === pin.model.id);
     if (!entry) fail('The selected model is unavailable. Choose a configured model.');
-    const thinkingLevel = settings.thinkingOverride ?? pin.thinkingLevel;
+    const thinkingLevel = thinkingOverride ?? pin.thinkingLevel;
     if (thinkingLevel && !entry.supportedLevels.includes(thinkingLevel)) fail('The selected thinking level is not supported by this model.');
     return { spec: { ...pin.model, ...(thinkingLevel ? { thinkingLevel } : {}) }, entry };
   }
@@ -265,9 +269,12 @@ function activate(ctx) {
       p.cues.push(cue); p.version++;
       s.creationReceipts ??= [];
       s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id });
-      return { propositionId: p.id, cueId: cue.id };
+      return { propositionId: p.id, cueId: cue.id, version: p.version };
     });
-    return { state: view(), ...created };
+    // Appending a cue leaves an open review's question, answer and schedule
+    // unchanged, so a cue added from its side question must not expire it.
+    for (const t of tickets.values()) if (t.propositionId === created.propositionId && t.version === created.version - 1) t.version = created.version;
+    return { state: view(), propositionId: created.propositionId, cueId: created.cueId };
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
@@ -564,6 +571,19 @@ function activate(ctx) {
     });
     tickets.delete(ticketId); return { ok: true };
   });
+  // New sessions' default model, not the cheap slot that generates cards.
+  const sideQuestions = createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
+    const catalog = await ctx.inference.catalog(); alive();
+    return modelFrom(catalog, catalog.defaults).spec;
+  } });
+  register('ask-side-question', ({ conversationId, propositionId, cueId, question, requestId }) => {
+    requiredText(question, 'Question'); requiredText(requestId, 'Request ID');
+    if (conversationId !== undefined) return sideQuestions.ask({ conversationId: requiredText(conversationId, 'Conversation ID'), question, requestId });
+    const p = prop(store.get(), propositionId), c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.');
+    return sideQuestions.ask({ card: { target: p.name, statement: p.statement, question: c.question, answer: c.answer }, question, requestId });
+  });
+  register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
+  register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }

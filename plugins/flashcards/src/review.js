@@ -1,5 +1,6 @@
 // Page-bound review, using only the public plugin UI and RPC contracts.
 import { uuid } from './uuid.js';
+import { createSideQuestions } from './side-question.js';
 const ratings = ["Again", "Hard", "Good", "Easy"];
 const ratingOptions = label => {
   const color = `var(--fc-rating-${label.toLowerCase()})`;
@@ -39,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, addCue, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -50,6 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, markdown, addCue });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -113,6 +115,8 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         wrapper.append(el("span", "fc-shortcut", hint));
         return handle;
       }
+      // Offered only once the answer is visible, so asking never replaces recall.
+      const askControl = (parent, card, cs) => button(parent, "Ask", () => sideQuestions.open(card, cs), cs, { variant: "outline", title: "Ask a side question about this card" });
       function nextPractice() {
         if (content.signal.aborted) return;
         // Capture this presentation's cue so an overlapping stale control cannot
@@ -133,6 +137,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
+          askControl(actions, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
@@ -203,6 +208,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
+              askControl(actions, ticket, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;
