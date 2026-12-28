@@ -43,7 +43,7 @@ function useAbortDictation(signal: AbortSignal | undefined, cancel: () => void) 
 	}, [signal, cancel]);
 }
 const reportDefault = (error: unknown) => console.error("Plugin UI callback failed", error);
-function run(callback: () => void | Promise<void>, report: (error: unknown) => void) {
+export function run(callback: () => void | Promise<void>, report: (error: unknown) => void) {
 	try { void Promise.resolve(callback()).catch(report); } catch (error) { report(error); }
 }
 

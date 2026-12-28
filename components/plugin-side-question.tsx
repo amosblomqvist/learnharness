@@ -2,6 +2,7 @@
 
 import type { PluginSideQuestionProps } from "@/src/core";
 import { Button } from "./ui/button";
+import { run } from "./plugin-composer";
 import { SideThreadBody } from "./side-thread";
 
 export function validateSideQuestion({ messages, draft, onDraftChange, onAsk, onStop, action }: PluginSideQuestionProps) {
@@ -22,17 +23,16 @@ export function PluginSideQuestion({ messages, answering = false, partial = "", 
 	pin: React.ReactNode;
 	startDrag: (event: React.PointerEvent<HTMLElement>) => void;
 }) {
-	const run = (callback: () => unknown) => { void Promise.resolve().then(callback).catch(report); };
 	const lastQuestion = messages.findLast(message => message.role === "user")?.text ?? "";
 	return <SideThreadBody
 		state={{ threadId: "plugin", segmentId: "plugin", mode: docked ? "panel" : "popover", anchor: { kind: "element", element: anchor },
 			messages: messages.map((message, index) => ({ id: String(index), at: "", ...message })), answering, streamText: partial, error }}
-		draft={draft} onDraftChange={text => run(() => onDraftChange(text))}
+		draft={draft} onDraftChange={text => run(() => onDraftChange(text), report)}
 		onAsk={async (question, retry) => {
 			try { return await onAsk(retry ? lastQuestion : question) !== false; }
 			catch (cause) { report(cause); return false; }
 		}}
-		onStop={() => run(onStop)} onClose={close} onExpand={() => {}} onFloat={() => {}}
+		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
-		inputAction={action && <Button type="button" variant="outline" size="xs" className="self-start font-ui" title={action.title} onClick={() => run(action.onSelect)}>{action.label}</Button>} />;
+		inputAction={action && <Button type="button" variant="outline" size="xs" className="self-start font-ui" title={action.title} onClick={() => run(action.onSelect, report)}>{action.label}</Button>} />;
 }
