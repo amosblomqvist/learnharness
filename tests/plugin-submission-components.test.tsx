@@ -4,6 +4,8 @@ import { afterEach, test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { SubmittedImages } from "../components/submitted-images.tsx";
+import { ClipboardImageDraft } from "../components/clipboard-images.ts";
+import { LearnerImageStrip, type LearnerImageClipboard } from "../components/learner-image-clipboard.tsx";
 import { readingThinkingEntry, ThinkingBlock } from "../components/thinking-block.tsx";
 import { ThinkingCard } from "../components/practice-cards.tsx";
 import { AnsweredCard } from "../components/answered-card.tsx";
@@ -16,12 +18,17 @@ const image = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/p
 const qd: QuestionData = { id: "call", kind: "explain", question: "Question?", mode: "text", options: [], createdAt: "now" };
 const answer = buildAnswer(qd, { text: "" });
 
-test("submitted images use explicit bytes, prose-sized previews, and no extra toolbar", () => {
-	const html = renderToStaticMarkup(<SubmittedImages images={[image]} />);
-	assert.match(html, /<figure[^>]*mx-auto[^>]*w-fit/); assert.match(html, /alt="Submitted image"/); assert.match(html, /data:image\/png;base64,iVBORw0KGgo=/);
-	assert.match(html, /opacity-100/); assert.match(html, /--lh-prose-size/); assert.match(html, /--lh-prose-leading/);
-	assert.match(html, /max-height:calc\([^;]*\* 5\)/); assert.match(html, /max-width:min\(100%, calc\(/);
-	assert.doesNotMatch(html, /60vh|download|invert/);
+test("submitted images keep the pending strip's thumbnail, without its remove button", () => {
+	const html = renderToStaticMarkup(<SubmittedImages images={[image, image]} />);
+	assert.match(html, /alt="Submitted image"/); assert.match(html, /data:image\/png;base64,iVBORw0KGgo=/);
+	const draft = new ClipboardImageDraft();
+	draft.add([new File(["x"], "pasted.png", { type: "image/png" })]);
+	const pending = parseHTML(renderToStaticMarkup(<LearnerImageStrip clipboard={{ images: draft.images, notice: "" } as unknown as LearnerImageClipboard} />)).document.querySelector("li")!;
+	const sent = Array.from(parseHTML(html).document.querySelectorAll("li"));
+	assert.equal(sent.length, 2);
+	for (const item of sent) assert.equal(item.getAttribute("class"), pending.getAttribute("class"));
+	assert.ok(pending.querySelector('[aria-label^="Remove"]'));
+	assert.doesNotMatch(html, /Remove|figure|download|invert/);
 	assert.equal(renderToStaticMarkup(<SubmittedImages />), "");
 });
 
