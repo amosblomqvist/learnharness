@@ -23,7 +23,7 @@ const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-dock-smo
 const data = path.join(home, "data"), auth = path.join(home, "auth.json");
 const id = "dock-smoke";
 const plugin = path.join(data, "plugins", id, "dist");
-const chat = "chat_dock_smoke", demoChat = "chat_dock_demos", replayChat = "chat_dock_replay";
+const chat = "chat_dock_smoke", planChat = "chat_dock_plan", demoChat = "chat_dock_demos", replayChat = "chat_dock_replay";
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1" };
 let server, browser, logs = "";
 try {
@@ -92,12 +92,15 @@ try {
 	const at = "2026-11-01T00:00:00.000Z";
 	const teach = (id, content) => ({ id, role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content, stopReason: "stop", timestamp: 2 });
 	const tree = { nodes: [{ id: "alpha", title: "Alpha" }, { id: "beta", title: "Beta" }], edges: [{ from: "alpha", to: "beta" }], version: 1 };
-	json(path.join(data, "chats", chat + ".json"), { version: 1, id: chat, title: "Dock smoke lesson", kind: "teach", createdAt: at, updatedAt: at, tree, messages: [
+	const planMessages = [
 		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
 		teach("plan", [{ type: "toolCall", id: "plan_init_call", name: "plan_init", arguments: { tree } }]),
 		{ id: "plan_result", role: "toolResult", toolCallId: "plan_init_call", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
 		teach("teaching", [{ type: "text", text: "The teaching passage belongs to Alpha." }, { type: "toolCall", id: "alpha_check", name: "quiz", arguments: { type: "check", nodeId: "alpha", question: "Can Plan follow its link?", options: [{ label: "Yes" }, { label: "No" }], correctAnswer: "Yes", explanation: "Yes." } }]),
-	] });
+	];
+	for (const [id, title] of [[chat, "Dock smoke lesson"], [planChat, "Another Plan lesson"]]) {
+		json(path.join(data, "chats", id + ".json"), { version: 1, id, title, kind: "teach", createdAt: at, updatedAt: at, tree, messages: planMessages });
+	}
 	const demoHtml = `<!doctype html><body style="margin:0;height:160px"><button id="count" onclick="this.textContent = Number(this.textContent) + 1">0</button></body>`;
 	json(path.join(data, "chats", demoChat + ".json"), { version: 1, id: demoChat, title: "Demo dock smoke", kind: "teach", createdAt: at, updatedAt: at, messages: [
 		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
@@ -350,7 +353,7 @@ try {
 	await click('[data-testid="plan-chip"]'); await visible(plan); await pin('Plan'); await visible(`${panel} ${plan}`);
 	await click(link); await visible(`${panel} ${plan}`);
 	await close('Plan'); await absent(plan);
-	await click('[data-testid="plan-chip"]'); await pin('Plan'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
 	await action('Open dockable cover'); await pin('Cover proof'); await visible(`${panel} ${cover}`);
 	const beforeLeave = await counts('Cover proof');
 	await click('[aria-label="Home"]');
@@ -362,6 +365,18 @@ try {
 	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`); await absent(cover);
 	assert.ok(await page.evaluate(() => !document.querySelector('[data-testid="plan-popup"]').contains(document.activeElement)));
 	await close('Plan'); await absent(plan); await absent(panel);
+	await gotoChat(planChat); await visible('[data-testid="plan-chip"]');
+	assert.equal(await page.$(plan), null, 'the Plan dock preference does not create an opening in another session');
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
+	await click(`${panel} ${link}`); assert.equal(new URL(page.url()).hash, '#message-teaching'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="plan-chip"]'); await absent(plan);
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
+	await unpin('Plan'); await visible(`[data-page-main-body] ${plan}`);
+	await click(link); await absent(plan);
+	await click('[data-testid="plan-chip"]'); await visible(`[data-page-main-body] ${plan}`);
+	await click('[data-testid="plan-popup-close"]'); await absent(plan);
+	await gotoChat(); await visible('[data-testid="plan-chip"]');
+	assert.equal(await page.$(plan), null, 'a closed Plan does not restore on return');
 
 	const rememberedFloat = `${float}[aria-label="Remembered float"]`;
 	const rememberedInput = '[aria-label="Remembered float draft"]';
