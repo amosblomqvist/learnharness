@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import type { ReactElement, ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
@@ -62,6 +63,7 @@ export function AbortTurnBody({
 	busy?: boolean;
 	renderFrame?: (frame: ReactElement<{ children: ReactNode }>) => ReactNode;
 }) {
+	const tr = useTranslate();
 	const backdropDismiss = useBackdropDismiss(onClose);
 	const copy = COPY[mode];
 	const frame = (
@@ -74,7 +76,7 @@ export function AbortTurnBody({
 				</h2>
 				<p className="mt-1.5 text-xs text-muted-foreground" data-testid="abort-turn-line">
 					{copy.line}
-					{busy && mode !== "turn" ? " The working turn stops too." : ""}
+					{busy && mode !== "turn" ? tr(" The working turn stops too.") : ""}
 				</p>
 				<div className="mt-4 flex justify-end gap-2">
 					<button
@@ -83,7 +85,7 @@ export function AbortTurnBody({
 						onClick={onClose}
 						className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
 					>
-						Cancel
+						{tr("Cancel")}
 					</button>
 					<button
 						type="button"

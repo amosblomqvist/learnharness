@@ -9,6 +9,7 @@
  * control together) and the control itself locks — the row owns the dim.
  */
 
+import { useTranslate } from "../language.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { MenuShell } from "@/components/menu-shell";
@@ -116,13 +117,14 @@ export function SettingsSegmentedControl<T extends string>({ label, options, val
 	testidPrefix?: string;
 	onChange: (value: T) => void;
 }) {
+	const tr = useTranslate();
 	return <div role="radiogroup" aria-label={label} className="flex rounded-lg border border-border/60 bg-muted/30 p-0.5">
 		{options.map(option => <button key={option.value} type="button" role="radio" aria-checked={option.value === value}
 			data-testid={testidPrefix ? `${testidPrefix}-${option.value}` : undefined} data-option-value={option.value}
 			disabled={disabled || option.disabled} onClick={() => onChange(option.value)}
 			className={cn("h-8 rounded-md px-3 text-sm font-medium transition-colors",
 				option.value === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
-			{option.label}
+			{tr(option.label)}
 		</button>)}
 	</div>;
 }
@@ -203,6 +205,7 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 	disabled?: boolean;
 	className?: string;
 }) {
+	const tr = useTranslate();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const returnFocusOnClose = useRef(false);
@@ -234,7 +237,7 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 	}, [shown, controller]);
 	const closeForTab = () => { returnFocusOnClose.current = true; setOpen(false); };
 	return <>
-		<SettingsMenuTrigger ref={triggerRef} id={id} value={current?.label ?? ""} aria-label={ariaLabel}
+		<SettingsMenuTrigger ref={triggerRef} id={id} value={tr(current?.label ?? "")} aria-label={ariaLabel}
 			aria-haspopup="menu" aria-expanded={shown} aria-controls={shown ? menuId : undefined}
 			data-thin-select="" data-testid={testid} disabled={disabled} className={cn("min-w-0", className)}
 			onClick={() => {
@@ -263,7 +266,7 @@ export function ThinSelect<T extends string>({ value, options, onChange, ariaLab
 					setOpen(false); triggerRef.current?.focus();
 					if (option !== current) onChange(option.value);
 				}}>
-				<span>{option.label}</span>{option === current && <span aria-hidden>✓</span>}
+				<span>{tr(option.label)}</span>{option === current && <span aria-hidden>✓</span>}
 			</button>)}
 		</MenuShell>}
 	</>;

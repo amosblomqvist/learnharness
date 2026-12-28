@@ -13,6 +13,7 @@
  * applied — re-importing it reproduces what is on screen.
  */
 
+import { useTranslate } from "../language.ts";
 import { useRef, useState } from "react";
 import { CheckIcon, DownloadIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,7 @@ export function ThemeCards({
 	/** After a successful import (the catalog must be re-read). */
 	onImported: (theme: Theme) => void;
 }) {
+	const tr = useTranslate();
 	const fileRef = useRef<HTMLInputElement>(null);
 	const [importError, setImportError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -127,9 +129,9 @@ export function ThemeCards({
 		<div data-testid="row-theme" className="flex flex-col gap-3 py-1">
 			<div className="flex items-end justify-between gap-4">
 				<span className="min-w-0">
-					<span className="block font-prose text-(length:--lh-prose-size)">Theme</span>
+					<span className="block font-prose text-(length:--lh-prose-size)">{tr("Theme")}</span>
 					<span data-testid="theme-hint" className="block text-xs text-muted-foreground/70">
-						{active.name} · {active.mode} · sets every color below
+						{active.builtin ? tr(active.name) : active.name} · {tr(active.mode)} {tr("· sets every color below")}
 					</span>
 				</span>
 				<button
@@ -139,7 +141,7 @@ export function ThemeCards({
 					className="flex h-7 shrink-0 items-center gap-2 rounded-sm border border-border bg-background px-2 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50"
 				>
 					<DownloadIcon className="size-3.5" />
-					Export JSON
+					{tr("Export JSON")}
 				</button>
 			</div>
 			<div className="grid grid-cols-3 gap-3">
@@ -161,10 +163,10 @@ export function ThemeCards({
 								<span className={cn("flex items-center justify-between gap-2", !theme.builtin && "pr-6")}>
 									<span className="flex min-w-0 items-center gap-1.5 font-prose text-base">
 										{selected && <CheckIcon className="size-3.5 shrink-0" strokeWidth={2.5} />}
-										<span className="truncate">{theme.name}</span>
+										<span className="truncate">{theme.builtin ? tr(theme.name) : theme.name}</span>
 									</span>
 									<span className="shrink-0 rounded-sm border border-border px-1.5 font-ui text-xs uppercase tracking-wider text-muted-foreground">
-										{theme.builtin ? theme.mode : "custom"}
+										{theme.builtin ? tr(theme.mode) : tr("custom")}
 									</span>
 								</span>
 							</button>
@@ -190,11 +192,11 @@ export function ThemeCards({
 					className="flex min-h-27 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-muted-foreground/50 p-3 text-center font-ui text-xs text-muted-foreground transition-colors hover:text-foreground"
 				>
 					<UploadIcon className="size-4" />
-					<span>Import JSON</span>
+					<span>{tr("Import JSON")}</span>
 					{importError ? (
 						<span data-testid="theme-import-error" className="text-error">{importError}</span>
 					) : (
-						<span className="text-muted-foreground/70">name · mode · colors</span>
+						<span className="text-muted-foreground/70">{tr("name · mode · colors")}</span>
 					)}
 				</button>
 				<input

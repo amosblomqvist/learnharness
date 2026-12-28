@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { FrontendPlugin } from "@/components/plugin-manager";
@@ -50,6 +51,7 @@ export function PluginSettingsPage({ plugin, records, onRecordsChange }: {
 	records?: RecordsSettings;
 	onRecordsChange?: (next: RecordsSettings) => void;
 }) {
+	const tr = useTranslate();
 	const { info, settings } = plugin;
 	const name = info.manifest?.name ?? info.id;
 	const hostRows = (info.recordKinds?.length ?? 0) > 0;
@@ -60,15 +62,16 @@ export function PluginSettingsPage({ plugin, records, onRecordsChange }: {
 		</div>
 		{plugin.error && <p role="alert" className="break-words text-xs text-destructive">{plugin.error}</p>}
 		{hostRows && <RecordExtractionRows plugin={plugin} records={records} onChange={(next) => onRecordsChange?.(next)} />}
-		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">Loading plugin settings…</p>
-			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">Plugin settings could not be loaded.</p>
-				: !settings ? !hostRows && <p className="text-xs text-muted-foreground">No settings available.</p>
+		{info.enabled && (plugin.phase === "loading" ? <p role="status" className="text-xs text-muted-foreground">{tr("Loading plugin settings…")}</p>
+			: plugin.phase === "error" ? !plugin.error && <p role="alert" className="text-xs text-destructive">{tr("Plugin settings could not be loaded.")}</p>
+				: !settings ? !hostRows && <p className="text-xs text-muted-foreground">{tr("No settings available.")}</p>
 					: typeof settings === "function" ? <PluginMountPoint pluginId={info.id} mount={settings} label={`${name} settings`} />
 						: <PluginSettingsRows schema={settings} />)}
 	</SettingsSection>;
 }
 
 function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedError?: string }) {
+	const tr = useTranslate();
 	const hub = useNotifyHub();
 	const [settings, setSettings] = useState<PluginUpdateSettings>();
 	const [readError, setReadError] = useState(false);
@@ -101,11 +104,11 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 		return () => { unsubscribe?.(); resync?.(); active?.abort(); };
 	}, [url, hub, refresh]);
 
-	if (!settings) return readError ? <p role="alert" className="text-xs text-destructive">Could not check plugin update status.</p>
-		: <p role="status" className="text-xs text-muted-foreground">Checking plugin update status…</p>;
+	if (!settings) return readError ? <p role="alert" className="text-xs text-destructive">{tr("Could not check plugin update status.")}</p>
+		: <p role="status" className="text-xs text-muted-foreground">{tr("Checking plugin update status…")}</p>;
 	if (settings.source === "core") return null;
 	if (settings.source !== "catalog") return <>
-		<p className="text-xs text-muted-foreground">{settings.source === "unverified" ? "Update recovery needs attention" : settings.source === "manual" ? "Installed manually" : "Modified locally"}</p>
+		<p className="text-xs text-muted-foreground">{settings.source === "unverified" ? tr("Update recovery needs attention") : settings.source === "manual" ? tr("Installed manually") : tr("Modified locally")}</p>
 		{settings.failure && !reportedError?.includes(settings.failure) && <p role="alert" className="break-words text-xs text-destructive">{settings.failure}</p>}
 	</>;
 
@@ -148,12 +151,12 @@ function CommunityUpdateSettings({ id, reportedError }: { id: string; reportedEr
 				{status && <span role="status" className="block break-words font-prose text-(length:--lh-prose-size)">{status}</span>}
 				{hint && <span className="block break-words text-xs text-muted-foreground/70">{hint}</span>}
 			</div>
-			<Button type="button" variant="outline" size="sm" className="shrink-0" disabled={!next || busy || settings.checking} onClick={() => void update()}>Update now</Button>
+			<Button type="button" variant="outline" size="sm" className="shrink-0" disabled={!next || busy || settings.checking} onClick={() => void update()}>{tr("Update now")}</Button>
 		</div>
 		{failure && <p role="alert" className="break-words text-xs text-destructive">{failure}</p>}
-		{suppressedVersion && <p className="break-words text-xs text-muted-foreground">Version {suppressedVersion} couldn’t be updated. Automatic updates won’t retry that version on this build. Choose Update now to try again.</p>}
-		{automaticUpdates !== undefined && <SettingsRow label="Automatic updates" hint="Turning this on checks for updates at startup and at most daily. Verified updates finish the next time LearnHarness starts.">
-			<Toggle label="Automatic updates" checked={automaticUpdates} disabled={savingAutomatic} onChange={enabled => void setAutomatic(enabled)} />
+		{suppressedVersion && <p className="break-words text-xs text-muted-foreground">{tr("Version")} {suppressedVersion} {tr("couldn’t be updated. Automatic updates won’t retry that version on this build. Choose Update now to try again.")}</p>}
+		{automaticUpdates !== undefined && <SettingsRow label={tr("Automatic updates")} hint={tr("Turning this on checks for updates at startup and at most daily. Verified updates finish the next time LearnHarness starts.")}>
+			<Toggle label={tr("Automatic updates")} checked={automaticUpdates} disabled={savingAutomatic} onChange={enabled => void setAutomatic(enabled)} />
 		</SettingsRow>}
 		{automaticError && <p role="alert" className="break-words text-xs text-destructive">{automaticError}</p>}
 	</>;

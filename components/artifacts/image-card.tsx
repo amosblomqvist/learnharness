@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { DownloadIcon, MaximizeIcon } from "lucide-react";
 import { useSessionMermaid } from "@/components/session-overlay";
 import { downloadFile } from "@/components/artifacts/download";
@@ -51,12 +52,13 @@ export function showsImageArtifact(part: { state?: string }): boolean {
 }
 
 export function ImageCard({ part }: ArtifactPartProps) {
+	const tr = useTranslate();
 	if (!showsImageArtifact(part)) return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Image shown, but it could not be displayed.
+				{tr("Image shown, but it could not be displayed.")}
 			</div>
 		);
 	}
@@ -64,13 +66,15 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
+	const tr = useTranslate();
 	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? tr("Image snapshot could not be loaded.") : tr("Loading image…")}</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 
 /** Resolved presentation shared by inline display, download and fullscreen. */
 export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption"> }) {
+	const tr = useTranslate();
 	const overlay = useSessionMermaid();
 	const save = () => {
 		const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
@@ -95,7 +99,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 			</div>
 			<figcaption className="mt-2 flex w-0 min-w-full items-start justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Image</span>
+					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{tr("Image")}</span>
 					{image.caption && (
 						<span className="text-sm text-muted-foreground" data-testid="image-caption">
 							{image.caption}
@@ -105,8 +109,8 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 				<div className="flex shrink-0 items-center gap-1.5">
 					<button
 						type="button"
-						aria-label="Download image"
-						title="Download image"
+						aria-label={tr("Download image")}
+						title={tr("Download image")}
 						onClick={save}
 						data-testid="image-download"
 						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -116,8 +120,8 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 					{overlay && (
 						<button
 							type="button"
-							aria-label="Open image fullscreen"
-							title="Open fullscreen"
+							aria-label={tr("Open image fullscreen")}
+							title={tr("Open fullscreen")}
 							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
 							data-testid="image-open"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"

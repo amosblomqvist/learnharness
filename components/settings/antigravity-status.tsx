@@ -1,4 +1,5 @@
 "use client";
+import { useTranslate } from "../language.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ANTIGRAVITY_MINIMUM_VERSION, type AntigravityStatus, type UserSettings } from "@/src/core";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
@@ -16,6 +17,7 @@ export function antigravityStatusLabel(status: AntigravityStatus | null): string
 }
 
 export function AntigravityInstallationStatus() {
+	const tr = useTranslate();
 	const [enabled, setEnabled] = useState(false);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
@@ -106,13 +108,13 @@ export function AntigravityInstallationStatus() {
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}
 		{enabled && <>
 			<div className="flex flex-wrap items-center gap-3">
-				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : antigravityStatusLabel(status)}</span>
-				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">Check again</Button>
+				<span role="status" className="text-xs text-muted-foreground">{busy ? tr("Checking…") : antigravityStatusLabel(status)}</span>
+				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="antigravity-check-again">{tr("Check again")}</Button>
 			</div>
 			{!busy && status?.catalogError && <p role="alert" className="text-xs text-error">{status.catalogError}</p>}
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install and sign in to Antigravity CLI (agy) in your terminal, then select a model in Models.</strong> LearnHarness starts it on demand; no background process required.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks version and discovers models without inference—not a guarantee of quota or successful inference. Antigravity controls billing. Requires v{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Setup ↗</a></p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Antigravity uses its native tool permissions. Actions already allowed by the CLI may not request LearnHarness approval.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">{tr("Install and sign in to Antigravity CLI (agy) in your terminal, then select a model in Models.")}</strong> {tr("LearnHarness starts it on demand; no background process required.")}</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">{tr("Checks version and discovers models without inference—not a guarantee of quota or successful inference. Antigravity controls billing. Requires v")}{ANTIGRAVITY_MINIMUM_VERSION}+. <a href="https://antigravity.google/docs/getting-started" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">{tr("Setup ↗")}</a></p>
+			<p className="text-xs leading-relaxed text-muted-foreground">{tr("Antigravity uses its native tool permissions. Actions already allowed by the CLI may not request LearnHarness approval.")}</p>
 		</>}
 	</div>;
 }

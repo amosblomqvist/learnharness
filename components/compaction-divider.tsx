@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import type { CompactionDetails } from "@/src/core";
 import { TranscriptCut, TranscriptNote } from "@/components/transcript-entry";
 
@@ -19,7 +20,8 @@ export interface CompactionDividerData {
  *  history was just summarized; the cut divider below carries the seam.
  *  Inert since release polish 2026-10-06 — plain text, no affordance. */
 export function CompactionMomentDivider({ data: _data }: { data: CompactionDividerData }) {
-	return <TranscriptNote align="center" testId="compaction-divider">Context compacted</TranscriptNote>;
+	const tr = useTranslate();
+	return <TranscriptNote align="center" testId="compaction-divider">{tr("Context compacted")}</TranscriptNote>;
 }
 
 /** The cut divider (owner round 14): the LONGER divider at the actual
@@ -29,6 +31,7 @@ export function CompactionMomentDivider({ data: _data }: { data: CompactionDivid
  *  since release polish 2026-10-06 — the token count stays, the summary
  *  is inspectable only in provider logs. */
 export function CompactionCutDivider({ data }: { data: CompactionDividerData }) {
+	const tr = useTranslate();
 	const kTok = data.details.tokensBefore > 0 ? ` · ${Math.round(data.details.tokensBefore / 1000)}k tok` : "";
-	return <TranscriptCut testId="compaction-cut-divider">History compacted{kTok}</TranscriptCut>;
+	return <TranscriptCut testId="compaction-cut-divider">{tr("History compacted")}{kTok}</TranscriptCut>;
 }

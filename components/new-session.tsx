@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -129,6 +130,7 @@ export function DraftShell({
 	 *  Passed as a node so the pick state stays in NewSession. */
 	overlay?: ReactNode;
 }) {
+	const tr = useTranslate();
 	const controller = useOptionalInteractionLayers();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
@@ -200,13 +202,13 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? "New practice session" : "New session"}
+									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? tr("New practice session") : tr("New session")}
 									description={
 										mode === "free" ? undefined
-											: mode === "teach" ? "The teacher will open by probing what you already know."
+											: mode === "teach" ? tr("The teacher will open by probing what you already know.")
 											: graphPicks
-												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
-												: "Describe what you want to practice, or bring your own problem."
+												? tr("Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem.")
+												: tr("Describe what you want to practice, or bring your own problem.")
 									}
 								/>
 							</ConversationContent>
@@ -223,7 +225,7 @@ export function DraftShell({
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
-										This kind of session needs the &ldquo;{pluginKind.pluginName}&rdquo; plugin, which is disabled or not installed.
+										{tr("This kind of session needs the &ldquo;")}{pluginKind.pluginName}{tr("&rdquo; plugin, which is disabled or not installed.")}
 									</p>
 								) : (
 								<div data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
@@ -242,7 +244,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "free" ? "Ask anything…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "free" ? tr("Ask anything…") : mode === "practice" ? tr("What do you want to practice?") : tr("What do you want to learn?")}
 									/>
 								</div>
 								)}
@@ -280,6 +282,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	/** Plugin kinds: the server's first-paint resolution (page.tsx). */
 	initialKind?: DraftKind;
 }) {
+	const tr = useTranslate();
 	const router = useRouter();
 	const kindCatalog = useKindCatalog();
 	const pluginKindId = isPluginSessionKindId(mode) ? mode as PluginSessionKindId : null;
@@ -437,7 +440,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 								onClick={() => setSetupOpen(true)}
 								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
-								Set up your models
+								{tr("Set up your models")}
 							</button>
 						)
 					)

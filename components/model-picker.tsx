@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
@@ -70,6 +71,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	seed?: ModelDisplaySeed;
 	onFit?: (modelCells: number, thinkingCells: number) => void;
 }) {
+	const tr = useTranslate();
 	const { catalog, refresh } = useModelCatalog();
 	const [models, setModels] = useState<ModelsSettings | null>();
 	// A successful read with no settings is a legacy session; undefined
@@ -322,7 +324,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		<div ref={containerRef} className="lh-composer-model relative flex items-center gap-1.5" data-testid="model-control"
 			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			<Hint
-				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
+				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : tr("Model selector")}
 				action="open-model-picker"
 				side="bottom"
 			>
@@ -336,7 +338,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 				// "Thinking" + its real shortcut via the registry (owner interlude
 				// 2026-09-25): ⇧⇥ cycles the level, so "Thinking (⇧⇥)" —
 				// rebind-live like every Hint suffix.
-				label="Thinking"
+				label={tr("Thinking")}
 				action="cycle-thinking"
 				side="bottom"
 			>
@@ -388,7 +390,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 						levels={catalog ? levels : []}
 						effectiveLevel={effectiveLevel}
 						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : tr("Loading…")}
 					/>
 					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>

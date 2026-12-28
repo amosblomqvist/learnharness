@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { CircleX } from "lucide-react";
 import type { PdfResult, ResearchResult, SubagentArtifactData } from "@/src/core";
 import type { LhViewMessage, PluginBackgroundResult, PluginSurfaceTarget, SubagentResultMeta } from "@/src/core";
@@ -46,6 +47,7 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 	restoreDemo?: boolean;
 	onDemoOpen?(id: string, running: boolean): void;
 }) {
+	const tr = useTranslate();
 	const { data, failedBrief } = presentation;
 	// The abort steer (2026-09 dock semantics): its message-type part is
 	// data-subagent-aborted (the custom-message scheme — the part, not
@@ -58,14 +60,14 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
 		// learner aborts and do not invent an outcome for an unreadable task.
 		if (typeof aborted?.data?.failure === "string") return (
 			<div data-testid="job-delivery-failure" role="alert" className="space-y-1 rounded-xl border bg-card p-4 text-sm">
-				<p className="font-medium">Background job recovery/delivery failed</p>
+				<p className="font-medium">{tr("Background job recovery/delivery failed")}</p>
 				<p className="whitespace-pre-wrap break-words text-muted-foreground">{aborted.data.failure}</p>
 			</div>
 		);
 		if (aborted?.data) return <AbortedBadge kind={aborted.data.kind ?? "job"} />;
 		return (
 				<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				A sub-agent finished, but its result could not be displayed.
+				{tr("A sub-agent finished, but its result could not be displayed.")}
 			</div>
 		);
 	}
@@ -98,11 +100,12 @@ export function SubagentSteerCard({ message, presentation = describeSubagentStee
  * teacher's wake turn acknowledges the abort in the lesson itself,
  * this just marks what happened. */
 function AbortedBadge({ kind }: { kind: string }) {
+	const tr = useTranslate();
 	return (
 		<TranscriptNote testId="job-aborted-badge">
 			<CircleX aria-hidden="true" className="size-3.5 shrink-0" />
 			<span className="font-medium uppercase tracking-wide">{kind}</span>
-			<span>aborted by the learner</span>
+			<span>{tr("aborted by the learner")}</span>
 		</TranscriptNote>
 	);
 }
@@ -112,16 +115,17 @@ function AbortedBadge({ kind }: { kind: string }) {
  * the badge marks delivery, the collapsed details carries the full text
  * + consulted pages. */
 function PdfCompleteBadge({ result }: { result: PdfResult }) {
+	const tr = useTranslate();
 	// The honest count is READ pages (extract/render — sources v1 split);
 	// the ?? is runtime tolerance for pre-split persisted steers.
 	const readPages = result.pagesRead ?? result.pagesConsulted;
 	return (
 		<WorkerResultDetails testId="pdf-complete-badge" heading={<>
 				<span className="font-medium uppercase tracking-wide">PDF</span>
-				<span>reading complete</span>
+				<span>{tr("reading complete")}</span>
 				{readPages.length > 0 && (
 					<span>
-						· read {readPages.length} page{readPages.length === 1 ? "" : "s"}
+						{tr("· read")} {readPages.length} {tr("page")}{readPages.length === 1 ? "" : "s"}
 					</span>
 				)}
 			</>}>
@@ -136,11 +140,12 @@ function PdfCompleteBadge({ result }: { result: PdfResult }) {
  * affordance): full markdown + sources, one click away, no extra fetch —
  * the artifact part in the record is the single source of truth. */
 function ResearchCompleteBadge({ result }: { result: ResearchResult }) {
+	const tr = useTranslate();
 	return (
 		<WorkerResultDetails testId="research-complete-badge" heading={<>
-				<span className="font-medium uppercase tracking-wide">Research</span>
-				<span>complete</span>
-				{result.sources.length > 0 && <span>· {result.sources.length} sources</span>}
+				<span className="font-medium uppercase tracking-wide">{tr("Research")}</span>
+				<span>{tr("complete")}</span>
+				{result.sources.length > 0 && <span>· {result.sources.length} {tr("sources")}</span>}
 			</>}>
 			<ResearchBriefCard output={result} />
 		</WorkerResultDetails>

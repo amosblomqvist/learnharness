@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRightIcon, DownloadIcon } from "lucide-react";
@@ -113,11 +114,12 @@ export function DemoOutputCard({
 	restore?: boolean;
 	onOpenChange?(id: string, running: boolean): void;
 }) {
+	const tr = useTranslate();
 	const result = output as DemoResult | undefined;
 	if (!result || typeof result.html !== "string" || typeof result.title !== "string") {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Demo completed, but the result could not be displayed.
+				{tr("Demo completed, but the result could not be displayed.")}
 			</div>
 		);
 	}
@@ -126,10 +128,10 @@ export function DemoOutputCard({
 		return (
 			<div className="rounded-xl border bg-card p-4 text-card-foreground" data-testid="demo-card-failed">
 				<div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-					Interactive demo
-					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">failed</span>
+					{tr("Interactive demo")}
+					<span className="rounded bg-error/15 px-1.5 py-0.5 text-error">{tr("failed")}</span>
 				</div>
-				<p className="mt-2 text-sm text-muted-foreground">{result.notes ?? "The demo could not be built."}</p>
+				<p className="mt-2 text-sm text-muted-foreground">{result.notes ?? tr("The demo could not be built.")}</p>
 			</div>
 		);
 	}
@@ -159,6 +161,7 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 	restore: boolean;
 	onOpenChange?(id: string, running: boolean): void;
 }) {
+	const tr = useTranslate();
 	const actions = useContext(ChatActionsContext);
 	const original = useRef<HTMLDivElement>(null);
 	const live = useRef<DemoMount | null>(null);
@@ -233,7 +236,7 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 					<ArrowUpRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground" />
 				</DemoHeading>
 			</Button>
-			{docked && !fits && <p role="status" className="mt-1 text-xs text-muted-foreground">Widen the window to show this demo.</p>}
+			{docked && !fits && <p role="status" className="mt-1 text-xs text-muted-foreground">{tr("Widen the window to show this demo.")}</p>}
 		</div>
 		<div ref={original} style={{ display: "contents" }} />
 		{current && createPortal(<DemoFrame title={title} html={html} dock={current.dock} docked={docked} inverted={inverted} onInvert={toggleInverted} sourcePending={sourcePending} />, current.target)}
@@ -241,8 +244,9 @@ function DemoPresentation({ title, html, messageId, initialInverted, pageTarget,
 }
 
 function DemoHeading({ title, children }: { title: string; children: ReactNode }) {
+	const tr = useTranslate();
 	return <span className="flex w-full min-w-0 items-center justify-between gap-3">
-		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Interactive demo</span>
+		<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{tr("Interactive demo")}</span>
 		<span className="flex min-w-0 items-center gap-2">
 			<span className="min-w-0 truncate text-right text-xs font-medium tracking-wide text-foreground" title={title}>{title}</span>
 			{children}
@@ -259,6 +263,7 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 	onInvert(next: boolean): void;
 	sourcePending: boolean;
 }) {
+	const tr = useTranslate();
 	const actions = useContext(ChatActionsContext);
 	const frameRef = useRef<HTMLDivElement>(null);
 	const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -330,14 +335,14 @@ function DemoFrame({ title, html, dock, docked, inverted, onInvert, sourcePendin
 				<Toggle
 					checked={inverted}
 					onChange={onInvert}
-					label="Invert demo brightness"
-					title="Invert colors"
+					label={tr("Invert demo brightness")}
+					title={tr("Invert colors")}
 					discIcon={<InvertDiscIcon className="size-3" />}
 				/>
 				<button
 					type="button"
-					aria-label="Download demo as HTML"
-					title="Download as HTML"
+					aria-label={tr("Download demo as HTML")}
+					title={tr("Download as HTML")}
 					onClick={() => downloadFile(`${slugFilename(title)}.html`, html, "text/html")}
 					data-testid="demo-download"
 					className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -358,12 +363,13 @@ export function DemoErrorChip({
 	message: string;
 	onSend?: () => void;
 }) {
+	const tr = useTranslate();
 	return (
 		<div
 			className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-error/10 px-3 py-2 text-sm text-error"
 			data-testid="demo-error-chip"
 		>
-			<span className="font-medium">This demo threw an error</span>
+			<span className="font-medium">{tr("This demo threw an error")}</span>
 			<span className="min-w-0 flex-1 truncate font-mono text-xs" title={message}>
 				{message}
 			</span>
@@ -374,7 +380,7 @@ export function DemoErrorChip({
 					className="rounded-md border border-error/40 px-2 py-1 text-xs font-medium hover:bg-error/15"
 					data-testid="demo-error-send"
 				>
-					Send to teacher
+					{tr("Send to teacher")}
 				</button>
 			)}
 		</div>

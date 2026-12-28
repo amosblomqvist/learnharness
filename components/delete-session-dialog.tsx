@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import type { ChatDeleteMode, ChatListItem, FolderDeletionScope } from "@/src/core";
@@ -210,6 +211,7 @@ export function DeleteSessionBody({
 	/** The wording; the folder Delete reuses this exact surface. */
 	copy?: DeleteDialogCopy;
 }) {
+	const tr = useTranslate();
 	const frame = (
 		<div
 			role="dialog"
@@ -264,7 +266,7 @@ export function DeleteSessionBody({
 						disabled={busy}
 						className="ml-3 text-xs text-foreground underline-offset-2 hover:underline disabled:opacity-40"
 					>
-						Try again
+						{tr("Try again")}
 					</button>
 				</div>
 			)}
@@ -279,7 +281,7 @@ export function DeleteSessionBody({
 					disabled={busy}
 					className="rounded-sm px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
 				>
-					Cancel
+					{tr("Cancel")}
 				</button>
 				<button
 					type="button"
@@ -288,7 +290,7 @@ export function DeleteSessionBody({
 					disabled={busy}
 					className="rounded-sm border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/20 disabled:opacity-40"
 				>
-					{busy ? "Deleting…" : "Delete"}
+					{busy ? tr("Deleting…") : tr("Delete")}
 				</button>
 			</div>
 		</div>

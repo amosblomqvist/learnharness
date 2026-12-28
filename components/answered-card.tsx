@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
@@ -48,6 +49,7 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * committed answer (including its reasoning) behind Answer, with no verdict.
  */
 function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
+	const tr = useTranslate();
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -227,7 +229,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
 			)}
 			{answer.dontKnow && isQuiz && (
-				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
+				<div className="mt-2 text-sm text-muted-foreground">{tr("Answered “I don't know”.")}</div>
 			)}
 			</div>
 			</div>
@@ -239,7 +241,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label="YOUR THINKING"
+					label={tr("YOUR THINKING")}
 					text={answer.thinking ?? answer.note ?? ""}
 					images={answer.images?.thinking}
 					inCard

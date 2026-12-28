@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { EllipsisVerticalIcon } from "lucide-react";
@@ -33,6 +34,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 	atAnchor?: boolean;
 	dockNeighbor?: DockOnlyTranscriptAction;
 }) {
+	const tr = useTranslate();
 	const rail = useRef<HTMLDivElement>(null);
 	const stack = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -176,7 +178,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 		}}>
 		<div ref={stack} className="lh-transcript-action-buttons" data-overflow={hasOverflow ? "" : undefined}>{children}</div>
 		{hasOverflow && <Button ref={trigger} type="button" variant="ghost" size="icon-xs" data-transcript-action-trigger=""
-			aria-label="Transcript actions" title="Transcript actions" aria-haspopup="menu" aria-expanded={showMenu} aria-controls={showMenu ? menuId : undefined}
+			aria-label={tr("Transcript actions")} title={tr("Transcript actions")} aria-haspopup="menu" aria-expanded={showMenu} aria-controls={showMenu ? menuId : undefined}
 			className={TRANSCRIPT_QUIET_ACTION_INK} onClick={() => setOpen(value => !value)}>
 			<EllipsisVerticalIcon aria-hidden className="size-3.5" />
 		</Button>}

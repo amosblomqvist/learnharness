@@ -6,6 +6,7 @@
  * icon (puzzle fallback, the plugin-action rule) and the live kind catalog.
  */
 
+import { useTranslate } from "./language.ts";
 import { useMemo } from "react";
 import { DumbbellIcon, PuzzleIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,7 @@ export function SessionKindIcon({ icon, label, className }: { icon?: string; lab
 
 /** The session top bar names the exact kind, independently of its lifecycle shape. */
 export function SessionKindTag({ kind, initialAppearance }: { kind: ChatKind; initialAppearance?: Pick<PluginSessionKindSummary, "label" | "icon"> }) {
+	const tr = useTranslate();
 	const catalog = useKindCatalog();
 	const nativePractice = kind === "practice";
 	if (!nativePractice && !isPluginSessionKindId(kind)) return null;
@@ -32,7 +34,7 @@ export function SessionKindTag({ kind, initialAppearance }: { kind: ChatKind; in
 			className={cn("pointer-events-none flex select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground",
 				plugin ? "min-w-3 max-w-48 shrink" : "shrink-0")}>
 			{nativePractice ? <DumbbellIcon aria-hidden className="size-3 shrink-0" />
-				: <SessionKindIcon icon={plugin?.icon} label={plugin ? undefined : "Plugin session (plugin unavailable)"} className="size-3" />}
+				: <SessionKindIcon icon={plugin?.icon} label={plugin ? undefined : tr("Plugin session (plugin unavailable)")} className="size-3" />}
 			{label && <span className="truncate">{label}</span>}
 		</span>
 	);

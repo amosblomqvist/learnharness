@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ViewReaderRef, NativeQuestionViewState } from "./session-view-readers";
 import { ArrowDownIcon, ChevronRightIcon, PlayIcon } from "lucide-react";
@@ -243,6 +244,7 @@ export function QuestionDock({
 	layoutRequest,
 	onLayout,
 }: QuestionDockProps) {
+	const tr = useTranslate();
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
 	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
@@ -279,7 +281,7 @@ export function QuestionDock({
 					label={
 						(canonical === "quiz" || canonical === "explain") &&
 						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
+							? tr("Prediction")
 							: undefined
 					}
 				/>
@@ -335,6 +337,7 @@ export function QuestionDockBar({
 	 *  label Probe/Recall — the phase boundary visible in the composer. */
 	toolLabel?: string;
 }) {
+	const tr = useTranslate();
 	if (variant === "reveal") {
 		return (
 			<button
@@ -347,13 +350,13 @@ export function QuestionDockBar({
 					<PlayIcon className="size-3.5" />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">Check your understanding</span>
+					<span className="block text-sm font-medium">{tr("Check your understanding")}</span>
 					<span className="block text-xs text-muted-foreground">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+					{tr("Open")} <ChevronRightIcon className="size-3.5" />
 				</span>
 			</button>
 		);
@@ -374,7 +377,7 @@ export function QuestionDockBar({
 				<QuestionPreview>{question}</QuestionPreview>
 			</span>
 			<span className="flex shrink-0 items-center gap-1 text-xs font-medium">
-				Answer <ArrowDownIcon className="size-3.5" />
+				{tr("Answer")} <ArrowDownIcon className="size-3.5" />
 			</span>
 		</button>
 	);
@@ -402,6 +405,7 @@ function QuestionDockForm({
 	layoutRequest,
 	onLayout,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
+	const tr = useTranslate();
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
@@ -874,8 +878,8 @@ function QuestionDockForm({
 		column's scroller (owner: the same in both arrangements). */
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
-				<ConfidenceControl label="Confidence" ariaLabel="Confidence — the probability your selected answer is correct"
-					title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
+				<ConfidenceControl label={tr("Confidence")} ariaLabel={tr("Confidence — the probability your selected answer is correct")}
+					title={tr("The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→.")}
 					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
 					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
 			</div>
@@ -942,7 +946,7 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>I don't know</span>
+						<span>{tr("I don't know")}</span>
 					</button>
 				)}
 
@@ -1065,7 +1069,7 @@ function QuestionDockForm({
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
+						{qd.mode === "text" ? tr("Your answer") : tr("YOUR THINKING")}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
@@ -1095,7 +1099,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Type your answer…"
+							placeholder={tr("Type your answer…")}
 							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
@@ -1127,7 +1131,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Why this answer? Whatever comes to mind."
+							placeholder={tr("Why this answer? Whatever comes to mind.")}
 							className={cn(
 								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
@@ -1138,14 +1142,14 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning ? tr("compacting session…") : tr("↵ submits · ⇧↵ newline")}
 						</span>
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
-							Submit answer
+							{tr("Submit answer")}
 						</Button>
 					</div>
 				</div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { TranscriptChevron, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { useDisclosure } from "@/components/disclosure-store";
@@ -28,10 +29,11 @@ function LearnerRail({ className, ...props }: ComponentProps<"div">) {
 /** The recorded answer is not a thinking disclosure. It stays readable even
  * when the learner collapses all thinking rows. */
 export function LearnerAnswer({ text, images }: { text?: string; images?: readonly Readonly<ImageContent>[] }) {
+	const tr = useTranslate();
 	if (!text && !images?.length) return null;
 	return (
 		<LearnerRail data-testid="your-answer" className="mt-2">
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">{tr("Your answer")}</div>
 			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
 			<SubmittedImages images={images} />
 		</LearnerRail>

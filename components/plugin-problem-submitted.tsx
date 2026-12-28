@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useMemo, useRef, useState, type ReactPortal } from "react";
 import { createPortal } from "react-dom";
 import { clonePluginQuestionJson, freezePluginQuestionValue, readPluginProblemSubmission,
@@ -20,10 +21,12 @@ export function PluginProblemSubmitted(props: { data: unknown; snapshot?: Plugin
 export function PluginProblemSubmittedContent({ data, snapshot, chatId, registration }: {
   data: unknown; snapshot?: PluginSavedProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration;
 }) {
+	const tr = useTranslate();
   const submitted = readPluginProblemSubmission(data);
-  return submitted ? <SubmittedBody submitted={submitted} snapshot={snapshot} chatId={chatId} registration={registration} /> : <p role="status">Problem unavailable</p>;
+  return submitted ? <SubmittedBody submitted={submitted} snapshot={snapshot} chatId={chatId} registration={registration} /> : <p role="status">{tr("Problem unavailable")}</p>;
 }
 function SubmittedBody({ submitted, snapshot, chatId, registration }: { submitted: PluginProblemSubmission; snapshot?: PluginSavedProblemSnapshot | null; chatId: string; registration?: ProblemRendererRegistration }) {
+	const tr = useTranslate();
   const root = useRef<HTMLDivElement>(null), header = useRef<HTMLSpanElement>(null), footer = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const [hostBadge, setHostBadge] = useState<{ owner: object; portal: ReactPortal } | null>(null);
@@ -67,14 +70,14 @@ function SubmittedBody({ submitted, snapshot, chatId, registration }: { submitte
     return release;
   }, [owner]);
   return <div data-testid="plugin-problem-submitted" data-plugin-mount="" className="rounded-2xl border bg-card px-4 py-3">
-    <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot?.label ?? "Problem"}<span ref={header} className="inline-flex items-center" /></div>
+    <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot?.label ?? tr("Problem")}<span ref={header} className="inline-flex items-center" /></div>
     {hostBadge?.owner === owner && current && hostBadge.portal}
     <div ref={root} hidden={!mount || failed} />
     {(!mount || failed) && <div className="whitespace-pre-wrap text-sm">{typeof submitted.submission === "string" ? submitted.submission : JSON.stringify(submitted.submission, null, 2)}
       {snapshot?.protocolVersion !== 2 && submitted.processing && <pre className="mt-2 overflow-auto text-xs">{JSON.stringify(submitted.processing, null, 2)}</pre>}
     </div>}
     <SubmittedImages images={submitted.images?.submission} />
-    {(submitted.thinking !== "" || !!submitted.images?.thinking?.length) && <ThinkingBlock label="YOUR THINKING" text={submitted.thinking} images={submitted.images?.thinking} inCard />}
+    {(submitted.thinking !== "" || !!submitted.images?.thinking?.length) && <ThinkingBlock label={tr("YOUR THINKING")} text={submitted.thinking} images={submitted.images?.thinking} inCard />}
     <div ref={footer} />
   </div>;
 }

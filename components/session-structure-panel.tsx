@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CheckIcon, CircleHelpIcon, FilmIcon, MinusIcon, XIcon } from "lucide-react";
 import { derivedNodeStatus, derivePlanStatuses, type DerivedPlanStatuses, type Phase3, type PlanNodeStatus, type PlanTree, type PluginSurfaceTarget } from "@/src/core";
@@ -241,6 +242,7 @@ export const SessionStructureTab = memo(function SessionStructureTab({ visible, 
 export function SessionStructurePanel({ phases, plan = null, planStatus, filters, onFilters, onJump }: StructureControls & {
 	phases: readonly OverviewPhase[]; plan?: PlanTree | null; planStatus?: DerivedPlanStatuses;
 }) {
+	const tr = useTranslate();
 	const opening = filters.learner ? phases.find(section => section.phase === "probe")?.entries.find(entry => entry.kind === "learner") : undefined;
 	const shown = phases.map(({ phase, entries }) => {
 		if (phase !== "teach") return { phase, rows: entryList(entries, phase, filters, 3, onJump) };
@@ -266,7 +268,7 @@ export function SessionStructurePanel({ phases, plan = null, planStatus, filters
 	return <nav aria-label={title} className="flex min-h-0 flex-1 flex-col font-ui" onKeyDown={moveFocus} data-session-structure="">
 		{/* Positioned content must stay inside the scroller's containing block. */}
 		<OverlayScrollArea className="relative px-3 py-3">
-			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">No entries to show.</p> : <div className="space-y-3">
+			{empty ? <p className="px-2 py-3 text-sm text-muted-foreground">{tr("No entries to show.")}</p> : <div className="space-y-3">
 				{opening && <LearnerRow entry={opening} onJump={onJump} />}
 				{shown.map(({ phase, rows }) => <section className="space-y-3" key={phase}>
 					<h2 className="flex items-center gap-2 px-2 text-xs font-medium uppercase tracking-wide text-muted-foreground after:flex-1 after:border-t after:border-dotted after:border-border">{phaseLabel[phase]}</h2>
@@ -274,7 +276,7 @@ export function SessionStructurePanel({ phases, plan = null, planStatus, filters
 				</section>)}
 			</div>}
 		</OverlayScrollArea>
-		<div role="group" aria-label="Show in session structure" className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-3 py-2">
+		<div role="group" aria-label={tr("Show in session structure")} className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border px-3 py-2">
 			{options.map(([key, label]) => <button key={key} type="button" data-overview-control="" aria-pressed={filters[key]}
 				className={cn("cursor-pointer rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring", filters[key] && "bg-accent text-foreground")}
 				onClick={() => onFilters({ ...filters, [key]: !filters[key] })}>{label}</button>)}

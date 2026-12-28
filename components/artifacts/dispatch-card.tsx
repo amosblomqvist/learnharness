@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { useContext, useEffect, useState } from "react";
 import { CheckIcon, CircleHelpIcon, SettingsIcon, XIcon } from "lucide-react";
 import { JobsContext, SavedDispatchReturnsContext, type DispatchOutcome } from "@/components/jobs-context";
@@ -28,6 +29,7 @@ export function showsToolDispatch(part: { state?: string }): boolean {
 }
 
 export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: JobKind }) {
+	const tr = useTranslate();
 	const jobs = useContext(JobsContext);
 	const saved = useContext(SavedDispatchReturnsContext).get(toolCallId);
 	const job = jobs.find((j) => j.toolCallId === toolCallId);
@@ -43,21 +45,22 @@ export function DispatchCard({ toolCallId, kind }: { toolCallId: string; kind: J
 	// whose key is gone reads as the key being needed — the deep-link
 	// lands on the SetupDialog's first-key stage on its own.
 	if (isModelsRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs model setup" button="Set up models" />;
+		return <DispatchRefusedCard label={label} line="needs model setup" button={tr("Set up models")} />;
 	}
 	if (isProviderKeyRefusal(job.error)) {
-		return <DispatchRefusedCard label={label} line="needs a provider key" button="Add a key" />;
+		return <DispatchRefusedCard label={label} line="needs a provider key" button={tr("Add a key")} />;
 	}
 	return <DispatchStatusLine label={label} outcome={job.status} />;
 }
 
 function DispatchStatusLine({ label, outcome }: { label: string; outcome?: DispatchOutcome }) {
+	const tr = useTranslate();
 	const Icon = outcome === "error" ? XIcon : outcome === "done" ? CheckIcon : CircleHelpIcon;
 	return (
 		<TranscriptNote testId={outcome ? "dispatch-settled" : "dispatch-unavailable"} className="whitespace-nowrap">
 			<Icon aria-hidden="true" className={outcome === "error" ? "size-3.5 shrink-0 text-error" : "size-3.5 shrink-0"} />
 			<span className="min-w-0 truncate font-medium uppercase tracking-wide">{label}</span>
-			<span>{outcome === "error" ? "failed" : outcome === "done" ? "finished" : "Status unavailable"}</span>
+			<span>{outcome === "error" ? tr("failed") : outcome === "done" ? tr("finished") : tr("Status unavailable")}</span>
 		</TranscriptNote>
 	);
 }

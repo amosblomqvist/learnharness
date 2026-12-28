@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
@@ -51,6 +52,7 @@ function RecordSwitcherLabel({ label }: { label: string }) {
  * record view exists besides the graph — never a one-entry dropdown.
  */
 function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRecord[]; current: HomeRecord; onPick: (id: string) => void }) {
+	const tr = useTranslate();
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
@@ -86,7 +88,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 			onClose={(reason) => { setOpen(false); if (reason === "escape") triggerRef.current?.focus(); return "closed"; }}
 			menuClass="flex w-56 flex-col gap-0.5 rounded-xl border bg-card p-2 text-xs shadow-xl"
 		>
-			<div id="home-record-options" role="group" aria-label="Shown record" className="contents">
+			<div id="home-record-options" role="group" aria-label={tr("Shown record")} className="contents">
 			{records.map((record) => (
 				<button
 					key={record.id}
@@ -122,6 +124,7 @@ export function Home({
 	 * changing the setting applies on the next visit home. */
 	rendering?: boolean;
 }) {
+	const tr = useTranslate();
 	const controller = useOptionalInteractionLayers();
 	const router = useRouter();
 	const pathname = usePathname();
@@ -374,7 +377,7 @@ export function Home({
 									onClick={() => setSetupOpen(true)}
 									className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 								>
-									Set up your models
+									{tr("Set up your models")}
 								</button>
 							)
 						)}
@@ -393,9 +396,9 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
-							sendLabel="Start session"
+							sendLabel={tr("Start session")}
 							onEscape={dictation.active ? dictation.cancel : undefined}
-							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}
+							placeholder={shape === "free" ? tr("Ask anything…") : practiceShaped ? tr("What do you want to practice?") : tr("What do you want to learn?")}
 							autoFocus
 						/>
 					</div>
@@ -424,7 +427,7 @@ export function Home({
 									>
 										{kind.id === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" />
 											: kind.icon ? <SessionKindIcon icon={kind.icon} className="size-3" /> : null}
-										<span className="min-w-0 truncate">{kind.label}</span>
+										<span className="min-w-0 truncate">{kind.id === "teach" || kind.id === "practice" ? tr(kind.label) : kind.label}</span>
 									</button>
 								))}
 							</div>

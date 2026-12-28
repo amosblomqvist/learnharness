@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
@@ -259,7 +260,8 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
-	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
+	const tr = useTranslate();
+	return <TranscriptWorkingNote label={evaluating ? tr("Evaluating") : tr("Thinking")} />;
 }
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
@@ -330,6 +332,7 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	const tr = useTranslate();
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -1294,8 +1297,8 @@ export function Chat({
 	const renderSideAction = (sourceMessageId: string, id?: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
 		return <Button id={id} type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-			title={hasHistory ? "Open side conversation" : "Ask a side question"}
+			data-has-history={hasHistory} aria-label={hasHistory ? tr("Open side conversation") : tr("Ask a side question")}
+			title={hasHistory ? tr("Open side conversation") : tr("Ask a side question")}
 			className={hasHistory ? "border border-border/60 text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
 			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
 			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
@@ -1374,7 +1377,7 @@ export function Chat({
 	const retryFailedTurn = () => { if (canStartModelWork()) retryFailedResponse(send, draftRef); };
 	const readOnlyNotice = kindUnavailable === null ? null : (
 		<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
-			This session is read-only. {kindUnavailable}
+			{tr("This session is read-only.")} {kindUnavailable}
 		</p>
 	);
 	const sendAllowed = kindUnavailable === null && !pluginOwnsDock && reconciliation === "ready" && !pending && !activeProblem && !compacting && !submissionRunner.occupied;
@@ -2000,7 +2003,7 @@ export function Chat({
 		};
 		if (part.pluginConclusion) return entry(<PluginPracticeConclusion statement={part.pluginConclusion.statement} data={selectedPracticeHistory?.accepted.find(candidate => candidate.resultMessageIndex === part.pluginConclusion?.resultMessageIndex)} chatId={chatId} />, "block", "problem");
 		if (part.type === "data-selected-practice-dismissed") return entry(<div className="px-1 text-sm text-muted-foreground/70">{part.text}</div>, "block", "problem");
-		if (part.type === "tool-selected-practice-unavailable") return part.state === "input-streaming" ? [] : entry(<p role="status" className="px-1 text-sm text-muted-foreground">Practice action unavailable</p>, "block");
+		if (part.type === "tool-selected-practice-unavailable") return part.state === "input-streaming" ? [] : entry(<p role="status" className="px-1 text-sm text-muted-foreground">{tr("Practice action unavailable")}</p>, "block");
 		if (part.pluginProblem || part.selectedProblem) return entry(<ProblemCard part={{ ...part, state: part.state ?? "input-available", toolCallId: part.toolCallId ?? "" }} />, "block", "problem");
 		if (part.pluginQuestion) {
 			const shownInDock = part.pluginQuestion.status === "posed" && part.pluginQuestion.snapshot.questionId === pendingPlugin?.questionId;
@@ -2013,7 +2016,7 @@ export function Chat({
 			return kind === "transient" ? [...questionAnchor(), ...rendered] : rendered;
 		}
 		if (part.state === "output-error" && part.type.startsWith("tool-") && part.errorText !== "Operation aborted") {
-			return entry(<TranscriptNote align="center" testId="tool-retry">Retrying…</TranscriptNote>, "work", "notice");
+			return entry(<TranscriptNote align="center" testId="tool-retry">{tr("Retrying…")}</TranscriptNote>, "work", "notice");
 		}
 		switch (part.type) {
 			case "text": {
@@ -2202,7 +2205,7 @@ export function Chat({
 					}
 					case "data-practice-thinking": node = <ThinkingCard data={part.data as PracticeThinkingData} />; actionKind = "thinking"; author = "learner"; break;
 					case "data-practice-next": node = <div data-testid="practice-next-line" className="flex items-center justify-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						<ArrowRightIcon className="size-3" /> Next problem
+						<ArrowRightIcon className="size-3" /> {tr("Next problem")}
 					</div>; actionKind = "notice"; break;
 					default: return [];
 				}
@@ -2214,7 +2217,7 @@ export function Chat({
 		const learnerImages = m.parts.filter(part => part.type === "image");
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
 			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">{tr("You")}</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
 				<PathText text={learnerText} />
 			</div>
@@ -2226,16 +2229,16 @@ export function Chat({
 
 	const transcriptTail: TranscriptEntry[] = [];
 	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
-		title="New session" description="The teacher will open by probing what you already know." /> });
+		title={tr("New session")} description={tr("The teacher will open by probing what you already know.")} /> });
 	// These cues use the spacing of reasoning but may disappear without
 	// leaving a row, so neither can commit a rule.
-	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });
+	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label={tr("Compacting context")} /> });
 	if (status === "submitted" || turnInFlight) transcriptTail.push({ key: "working", kind: "work", provisional: true, node: <PendingTurnIndicator evaluating={evaluating} /> });
 	if (openingError) transcriptTail.push({ key: "opening-error", kind: "block", node: <p role="alert" className="text-sm text-destructive">{openingError}</p> });
 	if (error) transcriptTail.push({ key: "error", kind: "block", node: (
 		<div className="flex items-center justify-between gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-			<span>Something went wrong: {error.message}</span>
-			{retryable && <Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>Retry</Button>}
+			<span>{tr("Something went wrong:")} {error.message}</span>
+			{retryable && <Button variant="outline" size="xs" data-testid="retry-failed-turn" onClick={retryFailedTurn}>{tr("Retry")}</Button>}
 		</div>
 	) });
 
@@ -2312,8 +2315,8 @@ export function Chat({
 								onBlur={() => void commitRename(titleDraft)}
 								spellCheck={false}
 								data-plugin-chrome-title
-								aria-label="Session title"
-								title="Rename this session"
+								aria-label={tr("Session title")}
+								title={tr("Rename this session")}
 								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
@@ -2325,7 +2328,7 @@ export function Chat({
 					<>
 						<Hint
 							// F2 renames (registry) — surfaced on the hover.
-							label="Rename session"
+							label={tr("Rename session")}
 							action="rename-session"
 							side="bottom"
 						>
@@ -2349,7 +2352,7 @@ export function Chat({
 					{/* The plan chip gives access to the full-DAG popup at every width;
 					    the marginalia is the wide-screen glance view. */}
 					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+						<Hint label={planOpen ? tr("Close the plan") : tr("Open the full plan")} side="bottom">
 							<button
 								type="button"
 								data-testid="plan-chip"
@@ -2366,18 +2369,18 @@ export function Chat({
 								)}
 							>
 								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
+								{tr("Plan")}
 							</button>
 						</Hint>
 					)}
 					{shape === "teaching" && (
-						<Hint label="Open session structure" side="bottom">
-							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
+						<Hint label={tr("Open session structure")} side="bottom">
+							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label={tr("Session structure")} aria-expanded={structurePanel.shown}
 								disabled={!surfaceTarget} onClick={event => structurePanel.open(event.currentTarget)}
 								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default",
 									structurePanel.shown ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground")}>
 								<ListTreeIcon className="size-3.5 text-primary" aria-hidden />
-								Structure
+								{tr("Structure")}
 							</button>
 						</Hint>
 					)}
@@ -2489,7 +2492,7 @@ export function Chat({
 										onClick={() => setSetupOpen(true)}
 										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 									>
-										Set up your models
+										{tr("Set up your models")}
 									</button>
 								</div>
 							)
@@ -2518,7 +2521,7 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : shape === "free" ? "Ask anything…" : undefined}
+							placeholder={nextReady ? tr("Ask anything, or press Enter for the next one.") : shape === "free" ? tr("Ask anything…") : undefined}
 						/>
 					)}
 					onSubmitAnswer={(output) => {
@@ -2894,6 +2897,7 @@ export function DockOverlay({
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
 }) {
+	const tr = useTranslate();
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
@@ -3341,7 +3345,7 @@ export function DockOverlay({
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
 					{setupCta}
-					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
+					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">{tr("Could not sync the saved session.")} <Button type="button" variant="ghost" onClick={onRetrySync}>{tr("Retry syncing")}</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet
 					    one-liners above the shell - right-aligned to where its corner
 					    rounding starts, truncated, no background, no container. A
@@ -3383,8 +3387,8 @@ export function DockOverlay({
 								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} dismissOnly={pluginDismissOnly} readOnly={pluginReadOnly} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (
 								<div className="px-4 py-3">
-									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">Preparing question…</p>}
-									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">Question unavailable</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>Dismiss question</Button></>}
+									{reconciliation === "syncing" && <p role="status" className="text-sm text-muted-foreground">{tr("Preparing question…")}</p>}
+									{reconciliation === "ready" && <><p role="status" className="text-sm text-muted-foreground">{tr("Question unavailable")}</p><Button type="button" variant="ghost" disabled={!pluginReady} onClick={() => { void finishDictation().then(onPluginDismiss, () => {}); }}>{tr("Dismiss question")}</Button></>}
 								</div>
 							) : pending ? (
 								<QuestionDock
@@ -3474,7 +3478,7 @@ export function DockOverlay({
 				    back in. Stop its left edge at right-4 when the flank runs
 				    out, so the button and its hidden SVG probe stay in the log. */}
 				{(pending || pluginQuestion) && plan && (
-					<Hint label="Open the full plan" side="bottom">
+					<Hint label={tr("Open the full plan")} side="bottom">
 <button
 						type="button"
 						data-testid="plan-marginalia"

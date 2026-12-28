@@ -156,3 +156,37 @@ it("same-instance Settings retarget synchronously invalidates an older pending o
 	assert.equal(f.controller().isOpeningCurrent(intent), false);
 	assert.equal(f.settingsReads(), 1);
 });
+
+it("switches the settings language immediately and saves the local preference", async () => {
+	const f = fixture();
+	const storage = new Map<string, string>();
+	const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+	Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+		getItem: (key: string) => storage.get(key) ?? null,
+		setItem: (key: string, value: string) => storage.set(key, value),
+	} });
+	try {
+		await f.mount();
+		await f.open("general");
+		const trigger = byTest("language");
+		assert.equal(trigger.textContent?.replace("▾", "").trim(), "English");
+		async function select(value: string) {
+			await act(async () => trigger.click());
+			const item = byTest("language-menu").querySelector<HTMLElement>('[role="menuitemradio"][value="' + value + '"]');
+			assert(item);
+			await act(async () => item.click());
+			assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		}
+		await select("zh-CN");
+		assert.equal(trigger.textContent?.replace("▾", "").trim(), "简体中文");
+		assert.equal(byTest("settings-nav-general").textContent?.trim(), "通用");
+		assert.equal(document.documentElement.lang, "zh-CN");
+		assert.equal(storage.get("learnharness.language"), "zh-CN");
+		await select("en");
+		assert.equal(byTest("settings-nav-general").textContent?.trim(), "General");
+		assert.equal(storage.get("learnharness.language"), "en");
+	} finally {
+		if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+		else Reflect.deleteProperty(globalThis, "localStorage");
+	}
+});

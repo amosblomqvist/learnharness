@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useId, useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
@@ -187,6 +188,7 @@ function ChoiceLabel({ option, renderContent, descriptionId }: { option: PluginC
 	</>;
 }
 export function PluginOptionList({ props, current, report, renderContent }: { props: PluginOptionListProps; current(): PluginOptionListProps; report: Report; renderContent: RenderContent }) {
+	const tr = useTranslate();
 	const controller = useOptionalInteractionLayers();
 	const walk = useChoiceWalk('button[data-plugin-choice]');
 	const descriptionPrefix = useId();
@@ -194,7 +196,7 @@ export function PluginOptionList({ props, current, report, renderContent }: { pr
 		{props.options.map((option, index) => {
 			const selected = props.selected.includes(option.key), descriptionId = `${descriptionPrefix}-${index}`;
 			return <QuestionOptionRow key={option.key} multiple={props.mode === "multiple"} selected={selected} letter={option.letter}
-				aria-label={option.label} aria-describedby={option.description !== undefined ? descriptionId : undefined} data-plugin-choice={option.key} disabled={props.disabled || option.disabled}
+				aria-label={tr(option.label)} aria-describedby={option.description !== undefined ? descriptionId : undefined} data-plugin-choice={option.key} disabled={props.disabled || option.disabled}
 				className={cn(!selected && "focus-visible:ring-1 focus-visible:ring-border focus-visible:bg-accent/40", "disabled:opacity-40 disabled:cursor-not-allowed")}
 				onClick={event => {
 					const latest = current();

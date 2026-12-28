@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import type { LhViewPart } from "@/src/core";
 import { readPluginQuestionAnswer, readPluginQuestionCancellation } from "@/src/core";
 import { usePlugins } from "./plugins";
@@ -33,6 +34,7 @@ export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean)
  *  `shownInDock`: this part is the pending question the dock is showing.
  *  The dock then carries it, so the transcript shows nothing for it. */
 export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part: LhViewPart; chatId: string; shownInDock?: boolean }) {
+	const tr = useTranslate();
 	const { snapshot: plugins } = usePlugins();
 	const presentation = pluginQuestionTranscript(part, shownInDock);
 	if (presentation.kind === "hidden") return null;
@@ -45,5 +47,5 @@ export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part
 		</>;
 	}
 	if (presentation.kind === "dismissed") return <DismissedQuestionCard label={presentation.label} question={presentation.question} />;
-	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? "Question unavailable" : "Preparing question…"}</p>;
+	return <p role="status" className="py-1 text-xs text-muted-foreground">{presentation.unavailable ? tr("Question unavailable") : tr("Preparing question…")}</p>;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useRef } from "react";
 import { serializeCitation, withCitationComment } from "@/src/core";
 import { AnchoredPopover } from "./anchored-popover";
@@ -21,6 +22,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	/** Save-and-send: the composer's own send, run after the link updates. */
 	onSend: () => void;
 }) {
+	const tr = useTranslate();
 	const anchorRef = useRef<HTMLElement | null>(null);
 	const draftRef = useRef<string | null>(null);
 	const { citation } = target;
@@ -74,7 +76,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	};
 
 	return (
-		<AnchoredPopover testid="citation-comment-popover" title="Edit citation comment" anchorRef={anchorRef}
+		<AnchoredPopover testid="citation-comment-popover" title={tr("Edit citation comment")} anchorRef={anchorRef}
 			getAnchorRect={getAnchorRect} legacyPlacement outsideAnchor className="w-80 rounded-xl border bg-popover p-2 text-sm shadow-xl"
 			onFocusOut={() => dismiss("focus-out")} onClose={reason => dismiss(reason === "escape" ? "escape" : "outside")}>
 			<CitationCommentEditor

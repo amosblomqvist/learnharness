@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { MaximizeIcon, MinusIcon, PlusIcon } from "lucide-react";
@@ -356,6 +357,7 @@ export function PlanDiagram({
 	nodeLink?: (id: string) => { href: string; label: string } | undefined;
 	onNodeClick?: (href: string, event: React.MouseEvent<Element>) => void;
 }) {
+	const tr = useTranslate();
 	// Pad only the full-extent render — the plan window's override viewBox is
 	// a deliberate viewport crop, and the popup keeps its own fit margins.
 	const pad = viewBoxOverride ? 0 : (padUnits ?? 0);
@@ -383,7 +385,7 @@ export function PlanDiagram({
 						: {}),
 			}}
 			role={nodeLink ? "group" : "img"}
-			aria-label="Plan diagram"
+			aria-label={tr("Plan diagram")}
 		>
 			<defs>
 				<marker
@@ -525,17 +527,18 @@ export function PlanDiagram({
  * future DAG window).
  */
 export function PlanBlock({ data, onOpen }: { data: PlanBlockData; onOpen: () => void }) {
+	const tr = useTranslate();
 	const markerId = useId().replace(/[^a-zA-Z0-9-]/g, "");
 	const statusMap = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.status] as const)), [data]);
 	const statusOf = (id: string): PlanNodeStatus => statusMap.get(id) ?? "upcoming";
 	const plan = usePlanLayout(data);
 	const { appearance } = useAppearance();
 	return (
-		<Hint label="Open the full plan" side="bottom">
+		<Hint label={tr("Open the full plan")} side="bottom">
 <button
 			type="button"
 			data-testid="plan-block-full"
-			aria-label="Open the full plan"
+			aria-label={tr("Open the full plan")}
 			onClick={onOpen}
 			className="block w-full text-left"
 		>
@@ -645,6 +648,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 	dock?: DockablePageWidget;
 	onDockChange?(docked: boolean): void;
 }) {
+	const tr = useTranslate();
 	const tree = useMemo(() => latestTree(messages), [messages]);
 	const statuses = useMemo(
 		() => (tree ? derivePlanStatuses(tree, messages as Parameters<typeof derivePlanStatuses>[1]) : null),
@@ -810,9 +814,9 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 	return (
 		<InteractionLayerOwner.Provider value={docked ? null : layer.id}>
 		<PageSurfaceFrame ref={rootRef} data-testid="plan-popup" zIndex={layer.zIndex} docked={docked}
-			role="region" aria-label="The full plan" tabIndex={dock ? -1 : undefined} className={dock ? "outline-none" : undefined}
-			cornerPin={!docked && dock ? <PageWidgetPin title="Plan" dock={dock} corner /> : undefined}
-			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label="Close" binding="escape" side={dock ? "bottom" : "left"}>{button}</Hint> }}>
+			role="region" aria-label={tr("The full plan")} tabIndex={dock ? -1 : undefined} className={dock ? "outline-none" : undefined}
+			cornerPin={!docked && dock ? <PageWidgetPin title={tr("Plan")} dock={dock} corner /> : undefined}
+			cornerClose={{ onClose, testId: "plan-popup-close", wrap: button => <Hint label={tr("Close")} binding="escape" side={dock ? "bottom" : "left"}>{button}</Hint> }}>
 			<div
 				ref={viewportRef}
 				data-plan-viewport=""
@@ -858,22 +862,22 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 						</div>
 						<PlanLayoutProbe probe={plan.probe} />
 						<div className="pointer-events-none absolute inset-x-2 bottom-2 flex flex-wrap items-end justify-between gap-2">
-							<span className="min-w-0 text-xs text-muted-foreground/60">Drag to pan · scroll to zoom</span>
+							<span className="min-w-0 text-xs text-muted-foreground/60">{tr("Drag to pan · scroll to zoom")}</span>
 							<div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
-								<Hint label="Zoom out" side="bottom">
+								<Hint label={tr("Zoom out")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom out"
+										aria-label={tr("Zoom out")}
 										onClick={() => stepZoom(1 / 1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
 										<MinusIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Fit plan to screen" side="bottom">
+								<Hint label={tr("Fit plan to screen")} side="bottom">
 									<button
 										type="button"
-										aria-label="Fit plan to screen"
+										aria-label={tr("Fit plan to screen")}
 										onClick={fitView}
 										data-testid="plan-popup-fit"
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
@@ -881,10 +885,10 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 										<MaximizeIcon className="size-3.5" />
 									</button>
 								</Hint>
-								<Hint label="Zoom in" side="bottom">
+								<Hint label={tr("Zoom in")} side="bottom">
 									<button
 										type="button"
-										aria-label="Zoom in"
+										aria-label={tr("Zoom in")}
 										onClick={() => stepZoom(1.25)}
 										className="pointer-events-auto flex size-7 items-center justify-center rounded-md border border-border/70 bg-card/80 text-muted-foreground backdrop-blur transition-colors hover:bg-accent hover:text-foreground"
 									>
@@ -896,7 +900,7 @@ export function PlanPopup({ messages, onClose, nodeLink, onFollowNode, dock, onD
 					</>
 				) : (
 					<div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-						No plan in this session yet.
+						{tr("No plan in this session yet.")}
 					</div>
 				)}
 			</div>

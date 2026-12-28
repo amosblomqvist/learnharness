@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import type { Ref } from "react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { useDisclosure } from "@/components/disclosure-store";
@@ -29,6 +30,7 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 
 /** Why and Answer share the same presentation and disclosure setting. */
 export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; text: string }) {
+	const tr = useTranslate();
 	const [open, setOpen] = useDisclosure("why");
 	return (
 		<div className="mt-2" data-testid={label === "Why" ? "tucked-explanation" : "tucked-answer"}>
@@ -41,12 +43,12 @@ export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; t
 				}}
 				className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium")}
 			>
-				{open ? `Hide ${label.toLowerCase()}` : label}
+				{tr(open ? `Hide ${label.toLowerCase()}` : label)}
 				<TranscriptChevron />
 			</button>
 			{open && (
 				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-					<span className="font-medium text-muted-foreground">{`${label}: `}</span>
+					<span className="font-medium text-muted-foreground">{`${tr(label)}: `}</span>
 					{/* Keep the first paragraph next to its label; later paragraphs remain separate. */}
 					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{text}</ToolContentResponse>
 				</div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "../language.ts";
 import { mouseFocusedControl } from "../enter-submits";
 import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { composingQuestionKey } from "@/components/plugin-question-keys";
@@ -100,6 +101,7 @@ function toolTraceKey(event: KeyboardEvent<HTMLDetailsElement>, hasReadImage: bo
 }
 
 function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: string; arg: string }) {
+	const tr = useTranslate();
 	const [open, setOpen] = useState(false);
 	const failed = p.state === "output-error" || typeof p.errorText === "string";
 	const readContent = tool === "read" && !failed && p.state === "output-available" ? storedReadContent(p) : undefined;
@@ -131,12 +133,12 @@ function ToolCallTrace({ part: p, tool, arg }: { part: ToolCallPart; tool: strin
 					{p.input != null && <ToolPayload kind="Input">{JSON.stringify(p.input, null, 2)}</ToolPayload>}
 					{typeof p.errorText === "string" ? (
 						<div className="min-w-0">
-							<div className="mb-1 font-medium uppercase tracking-wide text-error">Error</div>
+							<div className="mb-1 font-medium uppercase tracking-wide text-error">{tr("Error")}</div>
 							<ToolPayload kind="Error">{p.errorText}</ToolPayload>
 						</div>
 					) : out != null ? <ToolPayload kind="Output">{out}</ToolPayload> : null}
 				</div>}
-				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">running…</div>}
+				{p.errorText == null && out == null && p.state !== "output-available" && <div className="text-(--lh-transcript-quiet) italic">{tr("running…")}</div>}
 				{images.length > 0 && <SubmittedImages images={images}
 					labels={images.map((_, index) => images.length === 1 ? filename : `${filename} (${index + 1})`)} />}
 			</div>

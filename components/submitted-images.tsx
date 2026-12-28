@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslate } from "./language.ts";
 import { useState } from "react";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { useSessionMermaid } from "./session-overlay";
@@ -16,6 +17,7 @@ export function SubmittedImages({ images, labels }: { images?: readonly Readonly
 }
 
 function ImagePreview({ image, label }: { image: Readonly<ImageContent>; label?: string }) {
+	const tr = useTranslate();
 	const viewer = useSessionMermaid();
 	const [failedSource, setFailedSource] = useState<string>();
 	const src = `data:${image.mimeType};base64,${image.data}`;
@@ -28,7 +30,7 @@ function ImagePreview({ image, label }: { image: Readonly<ImageContent>; label?:
 			className="block h-auto max-w-full opacity-100" style={{ maxHeight: previewSize, maxWidth: `min(100%, ${previewSize})` }} />
 	);
 	return <figure className="mx-auto my-3 w-fit max-w-full">
-		{viewer?.openImage ? <button type="button" className="block max-w-full cursor-zoom-in" aria-label={label ? `Open ${label} fullscreen` : "Open submitted image fullscreen"}
+		{viewer?.openImage ? <button type="button" className="block max-w-full cursor-zoom-in" aria-label={label ? `Open ${label} fullscreen` : tr("Open submitted image fullscreen")}
 			onClick={event => {
 				const element = event.currentTarget.querySelector("img");
 				if (element?.naturalWidth && element.naturalHeight) viewer.openImage?.({
