@@ -270,32 +270,57 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
 .lh-listening-transcript__text { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .lh-listening-settings { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
-.lh-listening-settings__readiness { margin: 0; font-size: 0.875rem; color: var(--muted-foreground, #8d8d8d); }
-.lh-listening-settings__readiness[data-ready="true"] { color: var(--foreground, #e6e6e6); }
 .lh-listening-settings__error { margin: 0; color: var(--lh-error, #ef4444); font-size: 0.875rem; }
 .lh-listening-settings__error:empty { display: none; }
-.lh-listening-settings__hint, .lh-listening-settings__note {
+/* Descriptions, as the app's settings rows have them: small and dim. */
+.lh-listening-settings__hint, .lh-setup__hint {
   margin: 0;
-  color: var(--muted-foreground, #8d8d8d);
+  color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 70%, transparent);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 16px;
 }
-.lh-listening-key { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }
-.lh-listening-key__label { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.875rem; }
-.lh-listening-key__state { color: var(--muted-foreground, #8d8d8d); }
-.lh-listening-key__row { display: flex; flex-wrap: wrap; gap: 0.5rem; min-width: 0; }
-.lh-listening-key__input {
-  flex: 1 1 14rem;
+/* The API key row, as Settings → Keys draws it (components/settings/keys-section.tsx). */
+.lh-key { min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; }
+.lh-key__closed, .lh-key__editor { display: flex; align-items: center; min-width: 0; padding: 0.375rem 0.25rem; border-radius: 0.25rem; }
+.lh-key__closed { position: relative; gap: 0.5rem; }
+.lh-key__closed:hover { background: color-mix(in srgb, var(--accent, #262626) 50%, transparent); }
+.lh-key__editor { gap: 0.5rem; }
+.lh-key__closed[hidden], .lh-key__editor[hidden] { display: none; }
+.lh-key button { padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.lh-key button:disabled { cursor: default; }
+.lh-key button[hidden], .lh-key a[hidden] { display: none; }
+/* The label's button covers the whole row. */
+.lh-key .lh-key__toggle { flex: 1; min-width: 0; margin-right: 0.25rem; text-align: left; color: var(--foreground, #e6e6e6); }
+.lh-key__toggle::after { content: ""; position: absolute; inset: 0; border-radius: 0.25rem; }
+.lh-key__toggle:focus-visible { outline: none; }
+.lh-key__toggle:focus-visible::after { outline: 2px solid var(--ring, #8d8d8d); outline-offset: -2px; }
+.lh-key__docs { position: relative; flex: none; font-size: 10px; color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 60%, transparent); text-underline-offset: 2px; text-decoration: none; }
+.lh-key__docs:hover { color: var(--foreground, #e6e6e6); text-decoration: underline; }
+.lh-key__status { font-family: var(--font-mono); font-size: 11px; color: var(--muted-foreground, #8d8d8d); white-space: nowrap; }
+.lh-key__name { flex: none; color: var(--foreground, #e6e6e6); }
+.lh-key__input {
+  flex: 1;
   min-width: 0;
-  padding: 0.3rem 0.625rem;
+  height: 1.75rem;
+  padding: 0 0.375rem;
   border: 1px solid var(--border, #434343);
-  border-radius: 0.375rem;
-  background: transparent;
+  border-radius: 0.25rem;
+  background: var(--background, transparent);
   color: var(--foreground, #e6e6e6);
-  font: inherit;
-  font-size: 0.875rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
 }
-.lh-listening-key__input:focus { outline: 1px solid var(--muted-foreground, #8d8d8d); }
+.lh-key__input::placeholder { color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 60%, transparent); }
+.lh-key__input:focus { border-color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 50%, transparent); }
+.lh-key .lh-key__save { flex: none; color: var(--foreground, #e6e6e6); }
+.lh-key .lh-key__save:disabled { color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 40%, transparent); }
+.lh-key .lh-key__cancel, .lh-key .lh-key__delete { flex: none; color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 70%, transparent); }
+.lh-key .lh-key__cancel:hover:not(:disabled) { color: var(--foreground, #e6e6e6); }
+.lh-key .lh-key__delete:hover:not(:disabled) { color: var(--lh-error, #ef4444); }
+.lh-key .lh-key__save:hover:not(:disabled), .lh-key .lh-key__cancel:hover:not(:disabled), .lh-key .lh-key__delete:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 2px; }
+.lh-key__error { margin: 0; padding: 0 0.25rem; color: var(--lh-error, #ef4444); }
+.lh-key__error:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .lh-listening-why__toggle { transition: none; }
@@ -310,8 +335,11 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
   border: 1px solid var(--border, #434343);
   border-radius: 0.5rem;
 }
-.lh-listening-section__title { margin: 0; font-size: 0.875rem; font-weight: 600; }
-.lh-listening-voices__label { margin: 0; font-size: 0.875rem; }
+.lh-listening-section__title, .lh-listening-group__title { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.lh-listening-group { display: flex; flex-direction: column; gap: 0.625rem; min-width: 0; margin-top: 0.375rem; padding-top: 0.75rem; border-top: 1px solid var(--border, #434343); }
+.lh-listening-group[hidden] { display: none; }
+/* A setting's name, as the app's settings rows have it: the reading font. */
+.lh-listening-voices__label { margin: 0; font-family: var(--font-prose); font-size: var(--lh-prose-size); }
 .lh-listening-voices { display: flex; flex-direction: column; gap: 0.375rem; margin: 0; padding: 0; list-style: none; min-width: 0; }
 .lh-listening-voices__item { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
 .lh-listening-voices__name { min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
@@ -383,10 +411,12 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
   .lh-listening-speaker[data-speaking="true"] .lh-listening-speaker__bars i { animation: none; height: 14px; }
 }
 
-/* The settings page's two sections. */
-.lh-settings-section { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
-.lh-settings-section + .lh-settings-section { margin-top: 1.5rem; }
-.lh-settings-section__title { margin: 0; font-size: 1rem; font-weight: 600; }
+/* The settings page and the setup dialog. */
+.lh-settings { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.lh-settings__end { display: flex; flex-direction: column; align-items: flex-start; gap: 0.375rem; margin-top: 0.5rem; }
+.lh-setup { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+/* Room for the language list, which opens below the box. */
+.lh-setup--languages { min-height: 24rem; }
 
 /* "I don't know" on typed answers, a toggle like the app quiz's. */
 .lh-dont-know[aria-pressed="true"] { border-color: var(--primary, #e6e6e6); color: var(--foreground, #e6e6e6); }

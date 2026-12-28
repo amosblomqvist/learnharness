@@ -4,7 +4,7 @@ The language repository records the words and fixed phrases a learner shows in l
 
 ## Language sessions
 
-Pick your languages in the plugin's settings. Type a language's name or code in the search box, then pick it from the list with the mouse, or with the arrow keys and Enter. Picked languages show as chips; remove one with its × button, or with Backspace in the empty search box. The search covers every language the app's runtime can name. When speech is set up, each chip says whether the chosen voice model can speak the language. The setting is saved as a list of base codes, for example `es, zh`. The list is empty at first. If the plugin already holds items, it starts with their languages.
+Pick your languages with the **Language Learning** button in the sidebar (shown while none is listed) or in the plugin's settings. Type a language's name or code in the search box, then pick it from the list with the mouse, or with the arrow keys and Enter. Picked languages show as chips; remove one with its × button, or with Backspace in the empty search box. The search covers every language the app's runtime can name. When speech is set up, each chip says whether the chosen voice model can speak the language. The setting is saved as a list of base codes, for example `es, zh`. The list is empty at first. If the plugin already holds items, it starts with their languages.
 
 Each listed language gets two kinds:
 
@@ -70,7 +70,7 @@ A wrong link can't be undone in this version.
 
 The app decides when to read a session, in batches of about 2,000 tokens. It counts tokens its own way, so Chinese, Japanese and Korean text counts as fewer tokens than it is. After a turn ends, the app reads the new messages once there are enough of them. The plugin also asks the app to read the rest of a session:
 
-- once the session has been quiet for 10 minutes, so the end of a session gets recorded too. You can change the quiet period in the plugin's settings;
+- once the session has been quiet for 10 minutes, so the end of a session gets recorded too. The quiet period is `quietMinutes` in `repository/settings.json`;
 - when the app starts, for every language session that has been quiet that long;
 - in a practice session, right after each problem is closed or dismissed, so each result is recorded at once;
 - in a lesson, right after the turn that showed the lesson summary card;
@@ -112,7 +112,7 @@ An item is reassessed when the weight of its new observations reaches 6. It is r
 
 The ladders set a lowest and a highest level for each word, and the auditor picks inside that range. The level is at least "recognizes" when any ability is passed, at least "understands" when recalling it with a cue (or harder) or writing down what was heard is passed, and at least "produces" when recalling it with a cue is reliable. It is at most "claimed" when the learner only said they know it, "unknown" with no answer at all, "understands" when the learner was never asked to recall it, and "produces with help" when they were asked and never passed. The auditor sees the ability states and the range. A level outside the range is moved to the nearest end when it is saved.
 
-All weights and limits can be changed in the plugin's settings. Changes apply only to evidence that hasn't been assessed yet.
+The weights and limits have no controls. They are read from `repository/settings.json`, and **Reset to defaults** on the plugin's settings page restores them. Changes apply only to evidence that hasn't been assessed yet.
 
 ## Review schedule
 

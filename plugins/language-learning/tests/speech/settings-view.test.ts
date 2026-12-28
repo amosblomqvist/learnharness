@@ -56,19 +56,19 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
     holdVoices: () => { let release!: () => void; held = new Promise<void>(resolve => { release = resolve; }); return () => { held = undefined; release(); }; } };
 }
 
-test("Voice per language sits right after Listening questions, with the hint and one row per listed language, the listening voice by default", async () => {
+test("Voice per language sits inside Listening questions, with the hint and one row per listed language, the listening voice by default", async () => {
   const p = page({ languages: ["de", "fr"] });
   await flush();
   const section = p.section()!;
   assert.ok(section, "the section is shown");
-  assert.equal(section.previousElementSibling?.getAttribute("data-testid"), "listening-settings-listening");
-  assert.equal(section.querySelector("h3")?.textContent, "Voice per language");
-  assert.equal(section.querySelector("p")?.textContent, "Add a voice for each language you study. A voice made for a language sounds natural in it. A language with no voice of its own uses the listening voice.");
+  assert.equal(section.parentElement?.getAttribute("data-testid"), "listening-settings-listening");
+  assert.equal(section.querySelector("h4")?.textContent, "Voice per language");
+  assert.equal(section.querySelector("p")?.textContent, "A language with no voice of its own uses the listening voice.");
   assert.deepEqual(p.rows().map(row => [row.label, row.value]), [["German voice", ""], ["French voice", ""]]);
   assert.deepEqual(p.rows()[0]!.options!.map(option => [option.value, option.label]), [["", "Same as the listening voice"], ["voice-diego", "Diego · male"], ["voice-lucia", "Lucía"]]);
   assert.equal(p.rows()[0]!.description, "No German voice yet: the listening voice speaks German.");
   const listening = p.allRows().find(row => row.key === "voice")!;
-  assert.equal(listening.description, "Your ElevenLabs voices, including the default ones. This voice speaks every language that has no voice of its own below.");
+  assert.equal(listening.description, "Speaks every language that has no voice of its own below.");
 });
 
 test("choosing a language's voice saves it, Same as the listening voice removes it, and a saved voice of a language no longer listed keeps its row", async () => {
@@ -115,7 +115,7 @@ test("a key replaced elsewhere reloads the lists, and a reply from before it is 
   await flush();
   release();
   await flush();
-  assert.equal(p.container.querySelector(".lh-listening-key__state")!.textContent, "Not set");
+  assert.equal(p.container.querySelector(".lh-key__status")!.textContent, "not set");
   assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), [""]);
   // A restarted backend counts from the start again; its status is still the newer one.
   p.restart({ voices: [lucia] });
@@ -138,6 +138,6 @@ test("a reply from before the backend restarted is dropped, however high its rev
   release();
   await choosing;
   await flush();
-  assert.equal(p.container.querySelector(".lh-listening-key__state")!.textContent, "Not set");
+  assert.equal(p.container.querySelector(".lh-key__status")!.textContent, "not set");
   assert.equal(p.calls.length, asked, "no list is asked for with no key");
 });

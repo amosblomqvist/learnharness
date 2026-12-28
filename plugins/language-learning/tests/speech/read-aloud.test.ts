@@ -87,7 +87,7 @@ test("the length counts the text as the backend checks it: layout whitespace col
   assert.equal(label("a  b c"), "Shorten selection", "counts as \"a b c\", five code points");
 });
 
-test("not set up beats too long: the button stays Read aloud and opens Text-to-speech settings", async () => {
+test("not set up beats too long: the button stays Read aloud and opens Language Learning settings", async () => {
   const h = harness({ ready: false, model: READY.model });
   await settle();
   assert.equal(h.readAloud.selectionAction.disabledLabel!(selection("abcdef")), null);
@@ -98,7 +98,7 @@ test("not set up beats too long: the button stays Read aloud and opens Text-to-s
   assert.equal(h.readAloud.selectionAction.disabledLabel!(selection("abcdef")), "Shorten selection", "once ready, the limit applies");
 });
 
-test("not set up: the click opens Text-to-speech settings and synthesizes nothing", async () => {
+test("not set up: the click opens Language Learning settings and synthesizes nothing", async () => {
   const h = harness({ ready: false, model: READY.model });
   await h.readAloud.selectionAction.run(selection("hi"));
   assert.equal(h.settingsOpened(), 1);

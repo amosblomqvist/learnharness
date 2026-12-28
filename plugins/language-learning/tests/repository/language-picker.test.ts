@@ -89,7 +89,7 @@ it("a chip and an option read Supported for the twelve and Not tested for any ot
   assert.equal(support(chip("de")), "Supported");
   assert.equal(support(chip("nl")), "Not tested");
   assert.equal(chip("nl").querySelector(".lr-languages__support")!.getAttribute("data-support"), "untested");
-  const lines = [...container.querySelectorAll("p.lr-muted")].map(node => node.textContent);
+  const lines = [...container.querySelectorAll("p.lr-languages__hint")].map(node => node.textContent);
   assert.ok(lines.includes("Supported languages were tested in lessons and practice. A language marked Not tested still works, with the general rules only, so matching and judging may be less exact."), lines.join(" | "));
   const input = container.querySelector("input")!;
   change(input, "Swedish");

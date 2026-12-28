@@ -7,7 +7,7 @@ import { checkAndPredict } from "../repository/questions/variants.ts";
 import { DRILL_AUDIO_MAX, DRILL_DIALOGUE_UNAVAILABLE, DRILL_TOOL, HEAR_DRILL_UNAVAILABLE, type DrillAudio, type DrillDialogue } from "../repository/questions/drill.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import { createPlaybackFiles } from "./playback-files.ts";
-import { createSettingsStore, isBaseCode, isRecord, readVoiceRef, type ListeningSettings } from "./settings-store.ts";
+import { createSettingsStore, DEFAULT_SETTINGS, isBaseCode, isRecord, readVoiceRef, type ListeningSettings } from "./settings-store.ts";
 import { createSpeechCache, type SpeechCache } from "./engine/cache.ts";
 import { createElevenLabsProvider } from "./engine/elevenlabs.ts";
 import { codePointLength, dialogueLimit, SpeechError } from "./engine/limits.ts";
@@ -33,6 +33,8 @@ export interface ListeningStatus {
   providers: { id: string; label: string }[];
   provider: string;
   hasKey: boolean;
+  /** The saved key as the app shows its own keys: "…ab12 · 64". */
+  keyMasked?: string;
   voiceId: string;
   voice?: VoiceRef;
   modelId: string;
@@ -286,6 +288,20 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
     });
   };
 
+  /** `current` with the snapshots of its models from the provider's list: the saved choice as listed, or the default for
+   * a first choice. A choice that is no longer listed is kept. */
+  const withModels = (current: ListeningSettings, provider: TtsProvider, models: ModelInfo[]): ListeningSettings => {
+    const dialogueModels = models.filter(model => provider.isDialogueModel(model));
+    // Only a first choice uses the default rule; an existing choice is never replaced silently.
+    const selected = models.find(model => model.id === current.modelId) ?? (current.model ? undefined : chooseModel(models, current.modelId, provider.preferredDefaultModel));
+    const selectedDialogue = dialogueModels.find(model => model.id === current.dialogue.modelId)
+      ?? (current.dialogue.model ? undefined : chooseModel(dialogueModels, current.dialogue.modelId, provider.preferredDialogueModel));
+    const next = structuredClone(current);
+    if (selected) { next.modelId = selected.id; next.model = selected; }
+    if (selectedDialogue) { next.dialogue.modelId = selectedDialogue.id; next.dialogue.model = selectedDialogue; }
+    return next;
+  };
+
   return {
     voicesReadable: () => { revision(); return voicesReadable; },
     keyRevision: revision,
@@ -302,17 +318,19 @@ function voiceCatalog(deps: { store: SettingsStore; providerFor: Readiness["prov
         const dialogueModels = models.filter(model => provider.isDialogueModel(model));
         const current = store.settings();
         if (current.provider === settings.provider) {
-          // Only a first choice uses the default rule; an existing choice is never replaced silently.
-          const selected = models.find(model => model.id === current.modelId) ?? (current.model ? undefined : chooseModel(models, current.modelId, provider.preferredDefaultModel));
-          const selectedDialogue = dialogueModels.find(model => model.id === current.dialogue.modelId)
-            ?? (current.dialogue.model ? undefined : chooseModel(dialogueModels, current.dialogue.modelId, provider.preferredDialogueModel));
-          const next = structuredClone(current);
-          if (selected) { next.modelId = selected.id; next.model = selected; }
-          if (selectedDialogue) { next.dialogue.modelId = selectedDialogue.id; next.dialogue.model = selectedDialogue; }
+          const next = withModels(current, provider, models);
           if (JSON.stringify(next) !== JSON.stringify(current)) store.saveModelSnapshot(next);
         }
         return { models, dialogueModels, status: changed() };
       } });
+    },
+
+    /** Default settings ready to save: with the models already listed, so a reset needs no new list. */
+    withListedModels(settings: ListeningSettings): ListeningSettings {
+      revision();
+      const provider = providerFor(settings);
+      const models = listed.get(provider.id);
+      return models ? withModels(settings, provider, models) : settings;
     },
 
     async listVoices() {
@@ -450,6 +468,8 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   const lifetime = ended.signal;
   const assertActive = () => { if (lifetime.aborted) throw lifetime.reason; };
   const keyEpoch = randomUUID();
+  /** As the app masks its own keys: the last four characters and the length. */
+  const maskedKey = (key: string | undefined) => key ? { keyMasked: `…${key.slice(-4)} · ${key.length}` } : {};
   const ready = readiness(providers, store);
   const { providerFor, isReady, isDialogueReady } = ready;
   const status = (): ListeningStatus => store.atOneRead(() => {
@@ -458,6 +478,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       providers: [...providers.values()].map(({ id, label }) => ({ id, label })),
       provider: settings.provider,
       hasKey: store.hasKey(settings.provider),
+      ...maskedKey(store.key(settings.provider)),
       voiceId: settings.voiceId,
       ...(settings.voice ? { voice: settings.voice } : {}),
       modelId: settings.modelId,
@@ -610,6 +631,14 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       assertActive();
       return store.atOneRead(() => {
         store.saveSettings(patchedSettings(store.settings(), input, { providers, providerFor, listedModels: catalog.listedModels }));
+        return changed();
+      });
+    }),
+    // Everything the settings page shows goes back to its default. The key is not a setting and stays.
+    ctx.handle("reset-speech-settings", () => {
+      assertActive();
+      return store.atOneRead(() => {
+        store.saveSettings(catalog.withListedModels(structuredClone(DEFAULT_SETTINGS)));
         return changed();
       });
     }),

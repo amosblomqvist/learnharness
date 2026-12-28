@@ -249,7 +249,7 @@ test("ElevenLabs model list keeps usable text-to-speech models with limits and b
   assert.equal(seenUrl, "https://api.elevenlabs.io/v1/models");
   assert.equal((seen!.headers as Record<string, string>)["xi-api-key"], "secret");
   const denied = createElevenLabsProvider({ fetch: async () => new Response("no", { status: 401 }) });
-  await assert.rejects(denied.listModels("k"), { code: "auth_failed", message: "ElevenLabs rejected the API key. Check the key in Text-to-speech settings." });
+  await assert.rejects(denied.listModels("k"), { code: "auth_failed", message: "ElevenLabs rejected the API key. Check the key in Language Learning settings." });
 });
 
 test("ElevenLabs names the key permission a restricted key is missing, without showing its reply", async () => {
@@ -280,14 +280,14 @@ test("ElevenLabs JSON replies are read only up to a limit", async () => {
 });
 
 test("ElevenLabs replies recorded from the real service map to readable errors", async () => {
-  const rejected = { code: "auth_failed", message: "ElevenLabs rejected the API key. Check the key in Text-to-speech settings." };
+  const rejected = { code: "auth_failed", message: "ElevenLabs rejected the API key. Check the key in Language Learning settings." };
   const request = { text: "x", language: "en", voiceId: "v", model, apiKey: "k" };
   await assert.rejects(replying("invalid-api-key").listModels("k"), rejected, "a malformed key comes back as 400");
   await assert.rejects(replying("invalid-api-key").synthesize(request), rejected);
   await assert.rejects(replying("revoked-api-key").listModels("k"), rejected);
   await assert.rejects(replying("quota-exceeded").synthesize(request), { code: "quota_exceeded", message: "Your ElevenLabs credits are used up. Add credits or wait for your quota to reset, then try again." });
   await assert.rejects(replying("unknown-voice").synthesize(request), { code: "voice_unavailable" });
-  await assert.rejects(replying("unknown-model").synthesize(request), { code: "model_unavailable", message: "ElevenLabs no longer offers the saved model. Open Text-to-speech settings, reload the model list and choose a model again." });
+  await assert.rejects(replying("unknown-model").synthesize(request), { code: "model_unavailable", message: "ElevenLabs no longer offers the saved model. Open Language Learning settings, reload the model list and choose a model again." });
   const quotaAs400 = createElevenLabsProvider({ fetch: async () => { const reply = await recorded("quota-exceeded"); return new Response(reply.body, { status: 400, headers: reply.headers }); } });
   await assert.rejects(quotaAs400.synthesize(request), { code: "quota_exceeded" }, "ElevenLabs documents quota_exceeded as 400 or 401");
 });

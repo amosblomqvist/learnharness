@@ -15,15 +15,15 @@ small interface so others can be added later.
 
 ## Core plugin and setup
 
-Language Learning is a Core plugin, off until you enable it in **Settings → Core plugins**. Then open its settings page. Its **Text-to-speech** section has:
+Language Learning is a Core plugin, off until you enable it in **Settings → Core plugins**. Then press **Language Learning** in the sidebar: it asks for your languages and your API key. Everything can be changed later on the plugin's settings page, which has:
 
 1. **Provider**: ElevenLabs (the only provider in this version).
-2. **API key**: paste an ElevenLabs API key and press **Save key**. Only a format check
-   runs on save; the key is not tested against ElevenLabs. A restricted key needs
-   "Text to Speech" and "Models: Read". The voice lists also need "Voices: Read";
-   everything else works without it.
+2. **API key**: open the row, paste an ElevenLabs API key and press **Save**. Only a
+   format check runs on save; the key is not tested against ElevenLabs. A restricted key
+   needs "Text to Speech" and "Models: Read". The voice lists also need "Voices: Read";
+   everything else works without it. **Delete** removes the key.
 
-The section then has two parts that share the key.
+Then come two parts that share the key.
 
 **Listening questions**
 
@@ -57,7 +57,10 @@ The section then has two parts that share the key.
    the speaker who is talking, and the line that is playing is highlighted. Turn it off to
    show the plain list of speakers.
 
-Each kind of question is **Ready** on its own:
+**Reset to defaults** restores the models, voices (also the voice per language) and
+dialogue choices. It keeps the key.
+
+Each kind of question is ready on its own:
 
 - Listening questions need an API key, a voice and a loaded model.
 - Dialogue questions need an API key, an Eleven v3 or v4 model and at least 2 voices.
@@ -93,9 +96,10 @@ model and voice lists the old key saw.
 
 The plugin API gives backends no access to host credentials, so the key cannot sit in
 **Settings → Providers**. The plugin stores it in its own data folder and never returns
-it to the browser: the settings page only learns whether a key is saved. The key is not
+it to the browser: the settings page only learns whether a key is saved, with its last four
+characters and its length, as the app shows its own keys. The key is not
 in `auth.json`/`LH_AUTH_FILE` and isn't covered by host credential tooling. Disabling the
-plugin keeps the key; use **Remove** to delete it.
+plugin keeps the key; use **Delete** to remove it.
 
 ## Learner experience
 

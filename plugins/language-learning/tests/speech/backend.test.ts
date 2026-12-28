@@ -930,3 +930,27 @@ test("the agent's gender, age and accent are listed words; an ID with anything b
   assert.equal(readVoiceRef({ voiceId: " 21m00Tcm4TlvDq8ikWAM " })!.voiceId, "21m00Tcm4TlvDq8ikWAM");
   h.cleanup();
 });
+
+test("the saved key is told only as its last four characters and length, and goes with Delete", async t => {
+  const h = await harness(t);
+  assert.equal((await h.call("get-status")).keyMasked, undefined);
+  const saved = await h.call("save-key", { apiKey: `${KEY}9876` });
+  assert.equal(saved.keyMasked, `…9876 · ${KEY.length + 4}`);
+  assert.ok(!JSON.stringify(saved).includes(KEY));
+  assert.equal((await h.call("remove-key")).keyMasked, undefined);
+});
+
+test("reset restores every speech choice, keeps the key, and stays ready to choose a voice", async t => {
+  const h = await harness(t);
+  await makeReady(h);
+  await h.call("choose-voice", { target: "dialogue", voiceId: diego.voiceId });
+  await h.call("set-language-voice", { language: "es", voiceId: lucia.voiceId });
+  await h.call("save-speech-settings", { showSpeaker: false, showQuestions: "after_playback", pauseSeconds: 1 });
+  const status = await h.call("reset-speech-settings");
+  assert.equal(status.hasKey, true);
+  assert.equal(status.voiceId, "");
+  assert.equal(status.languageVoices, undefined);
+  assert.deepEqual({ ...status.dialogue, model: undefined }, { ...DIALOGUE_DEFAULTS, model: undefined });
+  assert.deepEqual(status.model, flash, "the listed default model is chosen again, with no new list needed");
+  assert.equal((await h.call("save-speech-settings", { voiceId: "voice-1" })).ready, true);
+});

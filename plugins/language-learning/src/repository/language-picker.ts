@@ -50,7 +50,7 @@ export function mountLanguagePicker(container: HTMLElement, ctx: Ctx, options: {
   const root = el("div", "lr-languages");
   const label = el("label", "lr-languages__label", "Languages");
   label.htmlFor = `${id}-input`;
-  const hint = el("p", "lr-muted", "Each language gets a lesson and a practice session. Search by name or code.");
+  const hint = el("p", "lr-languages__hint", "Each language gets a lesson and a practice session. Search by name or code.");
   const chips = el("ul", "lr-languages__chips");
   chips.setAttribute("aria-label", "Picked languages");
   const box = el("div", "lr-languages__box");
@@ -72,7 +72,7 @@ export function mountLanguagePicker(container: HTMLElement, ctx: Ctx, options: {
   box.append(input, list);
   const error = el("p", "lr-error");
   error.setAttribute("role", "alert");
-  const supportLine = el("p", "lr-muted", SUPPORT_TEXT.line);
+  const supportLine = el("p", "lr-languages__hint", SUPPORT_TEXT.line);
   root.append(label, hint, chips, box, supportLine, error);
   container.append(root);
 

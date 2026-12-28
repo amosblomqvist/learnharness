@@ -1,7 +1,7 @@
 import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle } from "learnharness-plugin-api";
 import type { ListeningStatus } from "./backend.ts";
 import { element } from "./dom.ts";
-import { SPEECH_CACHE_MAX_BYTES } from "./engine/limits.ts";
+import { keyFieldState, mountKeyField } from "./key-field.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, type ShowQuestions } from "./settings-shape.ts";
 import type { ModelInfo, VoiceRef } from "./engine/provider.ts";
 import { languageName } from "../repository/sessions/languages.ts";
@@ -11,20 +11,20 @@ type Ctx = Pick<PluginFrontendContext, "call" | "ui" | "onNotification" | "signa
 /** The "Voice per language" section's texts. */
 const LANGUAGE_VOICE_TEXT = {
   title: "Voice per language",
-  hint: "Add a voice for each language you study. A voice made for a language sounds natural in it. A language with no voice of its own uses the listening voice.",
+  hint: "A language with no voice of its own uses the listening voice.",
   row: (name: string) => `${name} voice`,
   same: "Same as the listening voice",
   none: (name: string) => `No ${name} voice yet: the listening voice speaks ${name}.`,
 } as const;
 
 /** Which voice speaks the learner's line in a correction scene. */
-export const SCENE_VOICE_HINT = "Correction scenes speak your own line in a voice no speaker in the scene uses. With three or more voices, the last one in this list is kept for your line in correction scenes. With two, your line takes the one the scene leaves free, or your listening voice.";
+export const SCENE_VOICE_HINT = "The agent picks who plays each role. With three voices, the last one is kept for your own line in correction scenes.";
 
 const message = (error: unknown) => error instanceof Error && error.message ? error.message : "Something went wrong. Try again.";
 
 /**
- * Provider · API key (masked, never read back) · Listening questions (model, voice) · Voice per language ·
- * Dialogue questions (model, voices, show questions), plus notes.
+ * Provider · API key (masked, never read back) · Listening questions (model, voice, voice per language) ·
+ * Dialogue questions (model, voices, show questions).
  * The host stores nothing; every change goes through the backend and is published after it saves.
  */
 export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, ctx: Ctx): () => void {
@@ -39,71 +39,41 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   const notice = element(document, "p", "lh-listening-settings__error");
   notice.setAttribute("role", "status");
   const providerSlot = element(document, "div", "");
-  const keyBlock = element(document, "div", "lh-listening-key");
-  // Two sections share the key; each is ready on its own.
+  const keySlot = element(document, "div", "");
   const listeningSection = element(document, "section", "lh-listening-section");
   listeningSection.dataset.testid = "listening-settings-listening";
-  const listeningReadiness = element(document, "p", "lh-listening-settings__readiness");
-  listeningReadiness.setAttribute("role", "status");
   const rowsSlot = element(document, "div", "");
+  // One voice per language of the repository's list, under the listening voice it falls back to.
+  const languageGroup = element(document, "div", "lh-listening-group");
+  languageGroup.dataset.testid = "listening-settings-languages";
+  const languageRowsSlot = element(document, "div", "");
+  languageGroup.append(
+    element(document, "h4", "lh-listening-group__title", LANGUAGE_VOICE_TEXT.title),
+    element(document, "p", "lh-listening-settings__hint", LANGUAGE_VOICE_TEXT.hint),
+    languageRowsSlot);
+  languageGroup.hidden = true;
   listeningSection.append(
     element(document, "h3", "lh-listening-section__title", "Listening questions"),
     element(document, "p", "lh-listening-settings__hint", "One voice reads a sentence; you answer."),
-    rowsSlot, listeningReadiness);
-  // One voice per language of the repository's list, right after the listening voice it falls back to.
-  const languageSection = element(document, "section", "lh-listening-section");
-  languageSection.dataset.testid = "listening-settings-languages";
-  const languageRowsSlot = element(document, "div", "");
-  languageSection.append(
-    element(document, "h3", "lh-listening-section__title", LANGUAGE_VOICE_TEXT.title),
-    element(document, "p", "lh-listening-settings__hint", LANGUAGE_VOICE_TEXT.hint),
-    languageRowsSlot);
-  languageSection.hidden = true;
+    rowsSlot, languageGroup);
   const dialogueSection = element(document, "section", "lh-listening-section");
   dialogueSection.dataset.testid = "listening-settings-dialogue";
-  const dialogueReadiness = element(document, "p", "lh-listening-settings__readiness");
-  dialogueReadiness.setAttribute("role", "status");
   const dialogueModelSlot = element(document, "div", "");
-  const voicesLabel = element(document, "p", "lh-listening-voices__label", `Voices (2–${MAX_DIALOGUE_VOICES})`);
+  const voicesLabel = element(document, "div", "");
+  voicesLabel.append(
+    element(document, "p", "lh-listening-voices__label", `Voices (2–${MAX_DIALOGUE_VOICES})`),
+    element(document, "p", "lh-listening-settings__hint", SCENE_VOICE_HINT));
   const voicesList = element(document, "ul", "lh-listening-voices");
   const addVoiceSlot = element(document, "div", "");
   const showQuestionsSlot = element(document, "div", "");
   dialogueSection.append(
     element(document, "h3", "lh-listening-section__title", "Dialogue questions"),
     element(document, "p", "lh-listening-settings__hint", "Two or three people talk; you work out what they mean to each other."),
-    dialogueModelSlot, voicesLabel, voicesList, addVoiceSlot,
-    element(document, "p", "lh-listening-settings__hint", SCENE_VOICE_HINT),
-    element(document, "p", "lh-listening-settings__hint", `Dialogues use up to ${MAX_DIALOGUE_VOICES} voices. ElevenLabs allows up to 10, but more than ${MAX_DIALOGUE_VOICES} voices is hard to follow.`),
-    element(document, "p", "lh-listening-settings__hint", "To use a voice from the ElevenLabs Voice Library, paste its Voice ID. Free ElevenLabs plans can't use Voice Library voices through the API."),
-    showQuestionsSlot, dialogueReadiness);
+    dialogueModelSlot, voicesLabel, voicesList, addVoiceSlot, showQuestionsSlot);
   const error = element(document, "p", "lh-listening-settings__error");
   error.setAttribute("role", "alert");
-  const cacheNote = element(document, "p", "lh-listening-settings__note",
-    `Generated audio is cached on this computer, up to ${SPEECH_CACHE_MAX_BYTES / (1024 * 1024)} MiB; the oldest clips are removed first. Spoken text, which can include your own words, is sent to the provider when its audio is not cached yet. Regenerate audio skips the cache and can use quota. Audio generation and replay limits are described in the plugin README.`);
-  root.append(notice, providerSlot, keyBlock, listeningSection, languageSection, dialogueSection, error, cacheNote);
+  root.append(notice, providerSlot, keySlot, listeningSection, dialogueSection, error);
   container.append(root);
-
-  // API key: a password field that is only ever written, never filled from the backend.
-  const keyLabel = element(document, "label", "lh-listening-key__label");
-  const keyName = element(document, "span", "lh-listening-key__name");
-  const keyState = element(document, "span", "lh-listening-key__state");
-  keyLabel.append(keyName, keyState);
-  const keyRow = element(document, "div", "lh-listening-key__row");
-  const keyInput = element(document, "input", "lh-listening-key__input");
-  keyInput.type = "password";
-  keyInput.autocomplete = "off";
-  keyInput.spellcheck = false;
-  keyInput.id = `lh-listening-key-${crypto.randomUUID()}`;
-  keyLabel.htmlFor = keyInput.id;
-  const saveKey = element(document, "button", "lh-listening-button", "Save key");
-  saveKey.type = "button";
-  const removeKey = element(document, "button", "lh-listening-button", "Remove");
-  removeKey.type = "button";
-  keyRow.append(keyInput, saveKey, removeKey);
-  const keyHint = element(document, "p", "lh-listening-settings__hint", "Stored only on this computer, in the Language Learning plugin's data folder. It is never shown again; to change it, save a new one.");
-  // Restricted ElevenLabs keys need one permission per kind of call the plugin makes.
-  const keyPermissions = element(document, "p", "lh-listening-settings__hint", "When you create the key in ElevenLabs, allow \"Text to Speech\", \"Models: Read\" and \"Voices: Read\". The voice lists need \"Voices: Read\"; everything else works without it.");
-  keyBlock.append(keyLabel, keyRow, keyPermissions, keyHint);
 
   let status: ListeningStatus | undefined;
   let models: ModelInfo[] | undefined;
@@ -120,16 +90,14 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   /** The repository's languages list, read from its settings; undefined until read. */
   let languages: string[] | undefined;
   let busy = false;
+  let keyField: ReturnType<typeof mountKeyField> | undefined;
 
-  const providerLabel = () => status?.providers.find(provider => provider.id === status?.provider)?.label ?? "Provider";
   const showError = (cause: unknown) => { if (!signal.aborted) error.textContent = message(cause); };
   const providerSchema = (current: ListeningStatus): PluginSettingsSchema => ({
     rows: [{
       key: "provider", type: "dropdown", label: "Provider", value: current.provider,
       options: current.providers.map(({ id, label }) => ({ value: id, label })),
-      description: current.providers.length === 1
-        ? `The text-to-speech service that voices listening and dialogue questions. ${current.providers[0]!.label} is the only one for now; more providers may be added later.`
-        : "The text-to-speech service that voices listening and dialogue questions.",
+      description: "Voices listening and dialogue questions.",
       onChange: async provider => { await save({ provider }); },
     }],
   });
@@ -180,14 +148,14 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     ];
     return {
       rows: [
-        modelRow("model", current, models, current.hasKey, "Loaded from your account. The model decides which languages work and how long the spoken text may be.", async modelId => { await save({ modelId }); }),
+        modelRow("model", current, models, current.hasKey, "The model decides which languages work and how long the spoken text may be.", async modelId => { await save({ modelId }); }),
         {
           key: "voice", type: "dropdown", label: "Voice", value: current.voiceId, options: voiceOptions,
           disabled: !voices,
-          description: voicesDescription(current, "Your ElevenLabs voices, including the default ones. This voice speaks every language that has no voice of its own below."),
+          description: voicesDescription(current, "Speaks every language that has no voice of its own below."),
           onChange: async voiceId => { if (voiceId) await choose("listening", voiceId); },
         },
-        pasteRow("voicePaste", "listening", false, "For a voice that isn't in the list above. The ID is checked with ElevenLabs before it's saved."),
+        pasteRow("voicePaste", "listening", false, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans)."),
       ],
     };
   };
@@ -232,10 +200,10 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
           key: "dialogueVoiceAdd", type: "dropdown", label: "Add from my voices", value: "",
           options: [{ value: "", label: full ? `${MAX_DIALOGUE_VOICES} voices chosen` : "Choose a voice…" }, ...available.map(voice => ({ value: voice.voiceId, label: voiceLabel(voice) }))],
           disabled: !voices || full,
-          description: full ? `Remove a voice to add another.` : voicesDescription(current, "The agent picks which voice plays each role, using the voices' labels."),
+          description: full ? `Remove a voice to add another.` : voicesDescription(current, "Your ElevenLabs voices."),
           onChange: async voiceId => { if (voiceId) await choose("dialogue", voiceId); },
         },
-        pasteRow("dialogueVoicePaste", "dialogue", full, "The ID is checked with ElevenLabs before it's added."),
+        pasteRow("dialogueVoicePaste", "dialogue", full, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans)."),
       ],
     };
   };
@@ -243,12 +211,12 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     rows: [{
       key: "showQuestions", type: "dropdown", label: "Show questions", value: current.dialogue.showQuestions,
       options: [{ value: "start", label: "From the start" }, { value: "after_playback", label: "After the first full playback" }],
-      description: "When a dialogue's questions appear. Either way, you can submit only after listening to the whole dialogue once.",
+      description: "Either way, you can submit only after hearing the whole dialogue once.",
       onChange: async value => { await save({ showQuestions: value as ShowQuestions }); },
     }, {
       key: "pauseSeconds", type: "slider", label: "Pause between lines", value: current.dialogue.pauseSeconds,
       min: LINE_PAUSE.min, max: LINE_PAUSE.max, step: LINE_PAUSE.step,
-      description: `${current.dialogue.pauseSeconds.toFixed(1)} s of silence added between lines, on top of the speakers' own short pause. 0 keeps ElevenLabs' timing. Applies the next time a dialogue's audio loads.`,
+      description: `${current.dialogue.pauseSeconds.toFixed(1)} s of silence added between lines.`,
       // Synchronous on purpose: an async save makes the host disable the slider, which cancels
       // the drag. The value is shown at once and saved shortly after the learner stops moving it.
       onChange: value => { previewPause(value); },
@@ -272,28 +240,16 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       voicesList.append(item);
     }
   };
-  const missing = (parts: (string | false)[]) => parts.filter(Boolean).join(", ");
   const render = () => {
     if (!status || signal.aborted) return;
-    listeningReadiness.textContent = status.ready
-      ? `Ready: the agent can pose listening questions with ${status.model?.label ?? status.modelId}.`
-      : `Not ready: ${missing([!status.hasKey && "an API key", !status.voiceId && "a voice", status.model?.id !== status.modelId && "a model"])} still needed. The agent won't pose listening questions until then.`;
-    listeningReadiness.dataset.ready = String(status.ready);
-    const dialogue = status.dialogue;
-    // The backend snapshots only dialogue-capable models, so a matching snapshot means a usable model.
-    const voicesNeeded = 2 - dialogue.voices.length;
-    dialogueReadiness.textContent = dialogue.ready
-      ? `Ready: the agent can pose dialogue questions with ${dialogue.model?.label ?? dialogue.modelId} and ${dialogue.voices.length} voices.`
-      : `Not ready: ${missing([!status.hasKey && "an API key", dialogue.model?.id !== dialogue.modelId && "an Eleven v3 or v4 model", voicesNeeded === 2 && "two voices", voicesNeeded === 1 && "one more voice"])} still needed. The agent won't pose dialogue questions until then.`;
-    dialogueReadiness.dataset.ready = String(dialogue.ready);
     notice.textContent = status.notice ?? "";
-    keyName.textContent = `${providerLabel()} API key`;
-    keyPermissions.hidden = status.provider !== "elevenlabs";
-    keyState.textContent = status.hasKey ? "Saved" : "Not set";
-    keyInput.placeholder = status.hasKey ? "Enter a new key to replace the saved one" : "Paste your API key";
-    removeKey.hidden = !status.hasKey;
-    saveKey.disabled = busy;
-    removeKey.disabled = busy;
+    const keyState = keyFieldState(status);
+    if (keyField) keyField.update(keyState);
+    else keyField = mountKeyField(keySlot, {
+      ...keyState, signal,
+      save: async apiKey => { apply(await ctx.call<ListeningStatus>("save-key", { apiKey })); error.textContent = ""; },
+      remove: async () => { apply(await ctx.call<ListeningStatus>("remove-key")); error.textContent = ""; },
+    });
     const mount = (handle: PluginWidgetHandle<PluginSettingsSchema> | undefined, slot: HTMLElement, schema: PluginSettingsSchema) => {
       if (handle) { handle.update(schema); return handle; }
       return ctx.ui.mountSettingsRows(slot, schema, { signal });
@@ -301,7 +257,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     providerRows = mount(providerRows, providerSlot, providerSchema(status));
     rows = mount(rows, rowsSlot, rowsSchema(status));
     const languageSchemaNow = languageSchema(status);
-    languageSection.hidden = languageSchemaNow.rows.length === 0;
+    languageGroup.hidden = languageSchemaNow.rows.length === 0;
     languageRows = mount(languageRows, languageRowsSlot, languageSchemaNow);
     dialogueModelRows = mount(dialogueModelRows, dialogueModelSlot, dialogueModelSchema(status));
     renderVoices(status);
@@ -415,17 +371,6 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     catch (cause) { showError(cause); }
     finally { busy = false; render(); }
   };
-  saveKey.addEventListener("click", () => {
-    const apiKey = keyInput.value.trim();
-    void run(async () => {
-      const next = await ctx.call<ListeningStatus>("save-key", { apiKey });
-      keyInput.value = "";
-      return next;
-    });
-  }, { signal });
-  keyInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); saveKey.click(); } }, { signal });
-  removeKey.addEventListener("click", () => { void run(() => ctx.call<ListeningStatus>("remove-key")); }, { signal });
-
   const unsubscribe = ctx.onNotification(event => {
     if (event.topic === "status-changed" && event.data && typeof event.data === "object") {
       const next = event.data as ListeningStatus;

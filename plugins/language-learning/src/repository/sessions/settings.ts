@@ -1,4 +1,4 @@
-/** User-adjustable weights and limits, and the languages list. Stored in repository/settings.json. */
+/** The weights and limits, which have no controls, and the languages list. Stored in repository/settings.json. */
 import { languageError } from "./languages.ts";
 import { profileOf } from "./language-profiles.ts";
 

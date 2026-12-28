@@ -262,9 +262,9 @@ test("the reply has no Play button for I don't know, or while the listening voic
   }
 });
 
-test("the Text-to-speech settings say, under the dialogue voices, which voice speaks the learner's line in scenes", async () => {
+test("the settings say, under the dialogue Voices heading, which voice speaks the learner's line in scenes", async () => {
   const { SCENE_VOICE_HINT } = await import("../../../src/speech/settings-view.ts");
-  assert.equal(SCENE_VOICE_HINT, "Correction scenes speak your own line in a voice no speaker in the scene uses. With three or more voices, the last one in this list is kept for your line in correction scenes. With two, your line takes the one the scene leaves free, or your listening voice.");
+  assert.equal(SCENE_VOICE_HINT, "The agent picks who plays each role. With three voices, the last one is kept for your own line in correction scenes.");
   const source = (await import("node:fs")).readFileSync(new URL("../../../src/speech/settings-view.ts", import.meta.url), "utf8");
-  assert.match(source, /voicesLabel, voicesList, addVoiceSlot,\n\s+element\(document, "p", "lh-listening-settings__hint", SCENE_VOICE_HINT\),/, "right under the voices");
+  assert.match(source, /element\(document, "p", "lh-listening-voices__label",[^\n]*\n\s+element\(document, "p", "lh-listening-settings__hint", SCENE_VOICE_HINT\)\);/, "with the voices' name");
 });

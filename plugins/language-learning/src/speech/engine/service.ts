@@ -138,7 +138,7 @@ export function createSpeechService({ cache, selection, key, maxConcurrent = MAX
     const { provider, modelId, model, languageVoices, ...selected } = selection();
     // A voice named in the request wins (a scene's reply), then the language's own voice, then the listening voice.
     const voiceId = request.voiceId ?? (language !== undefined && languageVoices && Object.hasOwn(languageVoices, language) ? languageVoices[language]!.voiceId : undefined) ?? selected.voiceId;
-    if (!voiceId.trim() || !model || model.id !== modelId) throw new SpeechError("not_ready", "Text-to-speech is not set up yet. Choose a voice and model in Text-to-speech settings.");
+    if (!voiceId.trim() || !model || model.id !== modelId) throw new SpeechError("not_ready", "Text-to-speech is not set up yet. Choose a voice and model in Language Learning settings.");
     if (codePointLength(text) > model.maxTextLength) throw new SpeechError("text_too_long", `The spoken text is longer than ${model.label} accepts (${model.maxTextLength.toLocaleString("en-US")} characters).`);
     const identity = speechCacheKey({ provider: provider.id, modelId, voiceId, language, text });
     return runner.join(joinIdentity(identity, regenerate), async (): Promise<SpeechResult> => {
@@ -149,9 +149,9 @@ export function createSpeechService({ cache, selection, key, maxConcurrent = MAX
       }
       // Same rule as pose-time validation; it sits after the cache so saved audio still plays.
       // Without a language (Read aloud) there is nothing to check.
-      if (language !== undefined && !model.languages.includes(language)) throw new SpeechError("unsupported_language", `${model.label} doesn't support this language (${language}). Choose another model in Text-to-speech settings.`);
+      if (language !== undefined && !model.languages.includes(language)) throw new SpeechError("unsupported_language", `${model.label} doesn't support this language (${language}). Choose another model in Language Learning settings.`);
       const apiKey = key(provider.id);
-      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key in Text-to-speech settings.`);
+      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key in Language Learning settings.`);
       const save = takes.begin(identity, regenerate);
       const result = await runner.generate(() => provider.synthesize({ text, ...(language === undefined ? {} : { language }), voiceId, model, apiKey, ...(lifetime ? { lifetime } : {}) }));
       try { await save(() => cache.put(identity, result.audio, result.mimeType)); }
@@ -207,7 +207,7 @@ export function createDialogueService({ cache, selection, key, maxConcurrent = M
   return async (input: unknown): Promise<DialogueResult> => {
     const { lines, language, regenerate } = parseDialogueRequest(input);
     const { provider, modelId, model } = selection();
-    if (!model || model.id !== modelId || !provider.isDialogueModel(model)) throw new SpeechError("not_ready", "Dialogue questions are not set up yet. Choose an Eleven v3 or v4 model in Text-to-speech settings.");
+    if (!model || model.id !== modelId || !provider.isDialogueModel(model)) throw new SpeechError("not_ready", "Dialogue questions are not set up yet. Choose an Eleven v3 or v4 model in Language Learning settings.");
     const length = dialogueLength(lines);
     const limit = dialogueLimit(model);
     if (length > limit) throw new SpeechError("text_too_long", `The dialogue is longer than ${model.label} accepts in one request (${limit.toLocaleString("en-US")} characters).`);
@@ -222,9 +222,9 @@ export function createDialogueService({ cache, selection, key, maxConcurrent = M
         } catch { warning = "Audio cache is unavailable; replay in this window still works."; }
       }
       // Same rule as pose-time validation; it sits after the cache so saved dialogues still play.
-      if (!model.languages.includes(language)) throw new SpeechError("unsupported_language", `${model.label} doesn't support this language (${language}). Choose another dialogue model in Text-to-speech settings.`);
+      if (!model.languages.includes(language)) throw new SpeechError("unsupported_language", `${model.label} doesn't support this language (${language}). Choose another dialogue model in Language Learning settings.`);
       const apiKey = key(provider.id);
-      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key in Text-to-speech settings.`);
+      if (!apiKey) throw new SpeechError("key_missing", `Add your ${provider.label} API key in Language Learning settings.`);
       const save = takes.begin(identity, regenerate);
       const result = await runner.generate(() => provider.synthesizeDialogue({ lines, language, model, apiKey, ...(lifetime ? { lifetime } : {}) }));
       try { await save(() => cache.put(identity, result.audio, result.mimeType, result.segments)); }

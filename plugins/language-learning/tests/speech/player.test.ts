@@ -207,10 +207,10 @@ test("a superseded play promise cannot pause a newer speed on the same media", a
 });
 
 test("failed loading reports the readable message and records no started speed", async () => {
-  const f = fixture(async () => { throw new Error("Add your ElevenLabs API key in Text-to-speech settings."); });
+  const f = fixture(async () => { throw new Error("Add your ElevenLabs API key in Language Learning settings."); });
   await f.player.play(0.75);
   assert.deepEqual(f.startedRates, []);
-  assert.deepEqual(f.state(), { phase: "error", message: "Add your ElevenLabs API key in Text-to-speech settings." });
+  assert.deepEqual(f.state(), { phase: "error", message: "Add your ElevenLabs API key in Language Learning settings." });
   f.player.dispose();
 });
 
@@ -410,7 +410,7 @@ test("a new take's status: making it, ready (with the gate only while pending), 
   assert.equal(takeStatus({ phase: "loading" }, "pending"), "Making a new take…");
   assert.equal(takeStatus({ phase: "ready" }, "pending"), "New take ready. Listen all the way through once before submitting.");
   assert.equal(takeStatus({ phase: "ready" }, "replay"), "New take ready.");
-  assert.equal(takeStatus({ phase: "failed", message: "Add your ElevenLabs API key in Text-to-speech settings." }, "replay"), "Add your ElevenLabs API key in Text-to-speech settings.");
+  assert.equal(takeStatus({ phase: "failed", message: "Add your ElevenLabs API key in Language Learning settings." }, "replay"), "Add your ElevenLabs API key in Language Learning settings.");
   assert.equal(REGENERATE_NOTE, "Speech models are non-deterministic, so each take sounds a little different. If this one sounds off, make a new one.");
 });
 
@@ -473,8 +473,8 @@ test("regenerate asks for a new take, never plays it, and the next play uses it 
 test("a failed regenerate shows its error without an error state, and Play loads the saved clip as usual", async () => {
   const f = takeFixture();
   const outcome = f.player.regenerate();
-  f.pending[0]!.reject(new Error("Add your ElevenLabs API key in Text-to-speech settings."));
-  assert.deepEqual(await outcome, { outcome: "failed", message: "Add your ElevenLabs API key in Text-to-speech settings." });
+  f.pending[0]!.reject(new Error("Add your ElevenLabs API key in Language Learning settings."));
+  assert.deepEqual(await outcome, { outcome: "failed", message: "Add your ElevenLabs API key in Language Learning settings." });
   assert.equal(f.state().phase, "idle", "not an audio failure");
   const playing = f.player.play();
   assert.deepEqual(f.calls, [{ regenerate: true }, undefined], "a normal load: the cached clip");

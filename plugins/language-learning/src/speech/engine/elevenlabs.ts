@@ -143,14 +143,14 @@ function failureFor(httpStatus: number, status: unknown, permission: KeyPermissi
   if (status === "quota_exceeded") return new SpeechError("quota_exceeded", "Your ElevenLabs credits are used up. Add credits or wait for your quota to reset, then try again.");
   if (status === "invalid_api_key") return statusError(401);
   // The saved model was withdrawn or renamed; the snapshot still names it.
-  if (status === "model_not_found") return new SpeechError("model_unavailable", "ElevenLabs no longer offers the saved model. Open Text-to-speech settings, reload the model list and choose a model again.");
+  if (status === "model_not_found") return new SpeechError("model_unavailable", "ElevenLabs no longer offers the saved model. Open Language Learning settings, reload the model list and choose a model again.");
   return statusError(httpStatus);
 }
 
 function statusError(status: number): SpeechError {
   if (status === 402) return new SpeechError("payment_required", "ElevenLabs requires a paid plan for this voice or request. Use a voice available on your plan, or update your ElevenLabs subscription.");
-  if (status === 401 || status === 403) return new SpeechError("auth_failed", "ElevenLabs rejected the API key. Check the key in Text-to-speech settings.");
-  if (status === 404) return new SpeechError("voice_unavailable", "The ElevenLabs voice is unavailable. Check the Voice ID in Text-to-speech settings.");
+  if (status === 401 || status === 403) return new SpeechError("auth_failed", "ElevenLabs rejected the API key. Check the key in Language Learning settings.");
+  if (status === 404) return new SpeechError("voice_unavailable", "The ElevenLabs voice is unavailable. Check the Voice ID in Language Learning settings.");
   if (status === 429) return new SpeechError("rate_limited", "ElevenLabs is rate-limiting requests. Wait a moment and try again.");
   return new SpeechError("provider_failed", "ElevenLabs could not generate this audio. Check your account or try again.");
 }
@@ -320,7 +320,7 @@ export function createElevenLabsProvider(options: { fetch?: typeof fetch; timeou
         if (!response.ok) {
           const error = await failure(response, "Text to Speech", signal);
           throw error.code === "voice_unavailable"
-            ? new SpeechError("voice_unavailable", "One of the dialogue voices is unavailable. Check the voices in Text-to-speech settings.")
+            ? new SpeechError("voice_unavailable", "One of the dialogue voices is unavailable. Check the voices in Language Learning settings.")
             : error;
         }
         const limit = maxAudioBytes(text);
