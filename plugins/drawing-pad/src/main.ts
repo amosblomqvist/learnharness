@@ -179,9 +179,10 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     run(context) { editingPad(context)?.togglePenEraser(); },
   };
   const penEraserActions: PluginAction[] = ([
-    ["pen", "Pen"], ["eraser", "Eraser"],
-  ] as const).map(([id, name]) => ({
-    id, name,
+    ["pen", "action.pen"], ["eraser", "action.eraser"],
+  ] as const).map(([id, nameKey]) => ({
+    id,
+    get name() { return t(locale, nameKey); },
     shortcut: { scope: { views: ["drawing-pad"] } },
     disabled: context => !editingPad(context),
     run(context) { editingPad(context)?.selectTool(id); },
@@ -195,11 +196,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   };
   // One-key shortcuts, so they are limited to the pad itself.
   const zoomActions: PluginAction[] = ([
-    ["zoom-out", "Zoom drawing out", "-", "zoomOut"],
-    ["zoom-in", "Zoom drawing in", "=", "zoomIn"],
-    ["zoom-reset", "Reset drawing zoom", "0", "resetZoom"],
-  ] as const).map(([id, name, defaultBinding, method]) => ({
-    id, name,
+    ["zoom-out", "action.zoomOut", "-", "zoomOut"],
+    ["zoom-in", "action.zoomIn", "=", "zoomIn"],
+    ["zoom-reset", "action.zoomReset", "0", "resetZoom"],
+  ] as const).map(([id, nameKey, defaultBinding, method]) => ({
+    id,
+    get name() { return t(locale, nameKey); },
     // Holding a step key keeps stepping.
     shortcut: { scope: { views: ["drawing-pad"] }, defaultBinding, repeat: method !== "resetZoom" },
     disabled: context => !editingPad(context),
@@ -218,8 +220,8 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
     validate: (input: number) => imageScaleError(input, locale),
     async onChange(imageScale) { applySettings(await ctx.call("set-image-scale", { imageScale })); },
   }, {
-    key: "showQuestion", type: "toggle", label: "Show question", value: value.showQuestion,
-    description: "Show the question on the drawing pad and include it in the image you send. Off by default.",
+    key: "showQuestion", type: "toggle", label: t(locale, "settings.showQuestion.label"), value: value.showQuestion,
+    description: t(locale, "settings.showQuestion.description"),
     onChange: setShowQuestion,
   }];
   async function setShowQuestion(showQuestion: boolean): Promise<void> {
