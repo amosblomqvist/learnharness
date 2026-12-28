@@ -24,7 +24,10 @@ fence names. Do not install this build into a Community `plugins/drawing-pad/` f
 - On hosts with registered page windows, **Pin to side** moves the open pad into
   the right panel. Unpin returns it to the main pane. Hiding the panel keeps the
   pad open. If you leave a session with its pad pinned, it comes back pinned when
-  you return. Closing the pad forgets the pin, not the session's unsent work.
+  you return. A closed pad stays closed until you choose Draw. On hosts that
+  remember the last Pin/Unpin choice, reopening the pad uses that choice even
+  in another session if there isn't a saved layout for that session. Closing the
+  pad does not discard unsent work.
 - The pad is blank unless the question is on (off by default). Switch it with
   **Show question** in Settings → Drawing Pad; the pad has no control for it, and an
   open pad follows the setting at once.
