@@ -27,6 +27,7 @@ import { streamClaudeCode, type ClaudeStreamOptions } from "./claude-code/stream
 import { antigravityModel } from "./antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
+import { markStreamWatchdogWrapped, streamWatchdog } from "./stream-watchdog.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
 
@@ -257,6 +258,18 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 	// ACP is an independent managed agent, not a Pi API transport. Keep model
 	// metadata for the app's configuration and refuse accidental raw calls.
 	if (model.provider === ANTIGRAVITY_PROVIDER) return { model, level, streamFn: rejectAntigravityStream, assertDispatch, acpAuthoritySignal: sessionSignal };
+	const watched = streamWatchdog((requestModel, context, requestOptions) => {
+		if (custom) {
+			return piModels().streamSimple(requestModel, context, requestOptions);
+		}
+		const purpose = typeof background === "function" ? background : () => background;
+		const stream = spec.provider === "chatgpt"
+			? chatGPTStream(purpose, admission)
+			: nativeId
+				? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, admission)
+				: models.streamSimple.bind(models);
+		return stream(requestModel, context, withGoogleSignatureGuard(requestModel, requestOptions ?? {}));
+	});
 	// A lesson's agent loop can stay alive through many tool calls. Remember
 	// only that this is a custom route, never its configuration for that run.
 	return {
@@ -266,23 +279,27 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 		// The agent loop forwards state.thinkingLevel as `reasoning` (undefined
 		// = off on pi-ai's scale). Built-ins keep the factory clamp; custom
 		// requests re-resolve thinking against their current metadata below.
-		streamFn: (requestModel, context, options) => {
+		// Resolve effective reasoning before invoking `watched` so the watchdog
+		// arms the 240s high-effort budget even when callers omit `options.reasoning`.
+		streamFn: markStreamWatchdogWrapped((requestModel, context, options) => {
 			// Read the slot preference for every operation, not just engine creation.
 			// Unset adds NOTHING: native defaults/env and explicit caller options survive.
 			const retention = cacheRetention?.();
-			const requestOptions: ClaudeStreamOptions = {
+			const baseOptions: ClaudeStreamOptions = {
 				...options,
 				...(retention !== undefined ? { cacheRetention: retention } : {}),
-				reasoning: level === "off" ? undefined : level,
 			};
+			if (options?.signal?.aborted) {
+				return watched(requestModel, context, baseOptions);
+			}
 			if (assertDispatch && spec.provider !== "chatgpt" && !nativeId) {
-				if (requestModel.api === CLAUDE_CODE_API) requestOptions.assertDispatch = assertDispatch;
+				if (requestModel.api === CLAUDE_CODE_API) baseOptions.assertDispatch = assertDispatch;
 				else if (requestModel.api === "bedrock-converse-stream") {
 					// Bedrock uses Smithy, not fetch. Its HTTP handlers check the
 					// linked signal after AWS signing and before each send/retry.
-					if (sessionSignal) requestOptions.signal = options?.signal ? AbortSignal.any([options.signal, sessionSignal]) : sessionSignal;
-					requestOptions.onPayload = async (payload, model) => {
-						const output = await options?.onPayload?.(payload, model);
+					if (sessionSignal) baseOptions.signal = options?.signal ? AbortSignal.any([options.signal, sessionSignal]) : sessionSignal;
+					baseOptions.onPayload = async (payload, targetModel) => {
+						const output = await options?.onPayload?.(payload, targetModel);
 						assertDispatch();
 						return output;
 					};
@@ -290,10 +307,10 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 					// Raw Pi Codex has a WebSocket send after async acquisition
 					// that can't be guarded. Saved bindings use existing SSE instead;
 					// native extraction keeps the unmodified transport selection.
-					if (requestModel.api === "openai-codex-responses" && transportPolicy === "saved-binding") requestOptions.transport = "sse";
+					if (requestModel.api === "openai-codex-responses" && transportPolicy === "saved-binding") baseOptions.transport = "sse";
 					// Models resolves auth and the SDK builds requests asynchronously.
 					// The HTTP adapters call this again for each actual retry attempt.
-					requestOptions.fetch = (input, init) => {
+					baseOptions.fetch = (input, init) => {
 						assertDispatch();
 						return (options?.fetch ?? globalThis.fetch)(input, init);
 					};
@@ -306,26 +323,32 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 				// Pi retains the setup of an operation already in flight.
 				const current = piModels();
 				const currentModel = current.getModel(spec.provider, spec.id);
-				if (!currentModel) return lazyStream(requestModel, async () => { throw new Error("The selected custom model is unavailable."); });
+				if (!currentModel) {
+					return lazyStream(requestModel, async () => {
+						throw new Error("The selected custom model is unavailable.");
+					});
+				}
 				const currentLevel = thinkingPreference
 					? clampThinkingLevel(currentModel, thinkingPreference)
 					: defaultThinkingLevel(currentModel);
 				const customModel = permitImages(currentModel);
-				return current.streamSimple(
-					customModel,
-					context,
-					{ ...requestOptions, reasoning: currentLevel === "off" ? undefined : currentLevel },
-				);
+				const customOptions: ClaudeStreamOptions = {
+					...baseOptions,
+					reasoning: currentLevel === "off" ? undefined : currentLevel,
+				};
+				return watched(customModel, context, customOptions);
 			}
-			const purpose = typeof background === "function" ? background : () => background;
-			const stream = spec.provider === "chatgpt" ? chatGPTStream(purpose, admission) : nativeId ? nativeSubscriptionStream(models.getProvider(nativeId)!, purpose, admission) : models.streamSimple.bind(models);
 			// Direct Anthropic auth is resolved per request. Keep full replay: Pi's
 			// message-thread fingerprint does not include that rotating credential.
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
-		},
+			const requestOptions: ClaudeStreamOptions = {
+				...baseOptions,
+				reasoning: level === "off" ? undefined : level,
+			};
+			return watched(wireModel, context, requestOptions);
+		}),
 	};
 }
 
