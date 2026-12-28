@@ -8,9 +8,15 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import nextConfig from "../next.config.ts";
 import { browserServiceSpawnEnv, parseBrowserServiceLine } from "../src/agent/subagents/headless.ts";
 
 describe("browser-service helper (pure halves)", () => {
+	it("keeps Electron's executable resolver external to the Next.js server bundle", () => {
+		assert.ok(nextConfig.serverExternalPackages?.includes("electron"),
+			"bundling Electron rewrites its package directory and breaks the dev browser helper");
+	});
+
 	it("parses the handshake line into a port", () => {
 		assert.equal(parseBrowserServiceLine("BROWSER_SERVICE_CDP 54321"), 54321);
 	});
