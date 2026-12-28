@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { placeSideThread } from "../components/side-thread-float.ts";
+import { placeBesideControl, placeSideThread } from "../components/side-thread-float.ts";
 import { clampDragged, fitFloatingHeightAt as fitSideThreadFrame, fitFloatingFrame as fitResizableSideThreadFrame, resizeFloatingFrame as resizeSideThread, FLOATING_WINDOW_MIN_HEIGHT as SIDE_THREAD_MIN_HEIGHT, FLOATING_WINDOW_WIDTH as SIDE_THREAD_WIDTH, type FloatingResizeEdge as SideThreadResizeEdge } from "../components/floating-window-geometry.ts";
 
 const viewport = { width: 1400, height: 900 };
+
+describe("placeBesideControl", () => {
+	it("opens beside the control when there is room, else above it, without moving as it grows", () => {
+		const roomy = { left: 900, right: 924, top: 700, bottom: 724 };
+		assert.deepEqual(placeBesideControl({ rect: roomy, viewport, contentHeight: 100 }).style, { left: 940, width: SIDE_THREAD_WIDTH, bottom: 176 });
+		const tight = { left: 1100, right: 1124, top: 700, bottom: 724 };
+		const small = placeBesideControl({ rect: tight, viewport, contentHeight: 100 });
+		assert.deepEqual(small.style, { left: 1124 - SIDE_THREAD_WIDTH, width: SIDE_THREAD_WIDTH, bottom: 208 });
+		assert.deepEqual(placeBesideControl({ rect: tight, viewport, contentHeight: 2000 }), small);
+	});
+});
 
 describe("placeSideThread", () => {
 	it("sits right above a composer anchor at its exact width", () => {

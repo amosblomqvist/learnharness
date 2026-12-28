@@ -77,8 +77,13 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 
 /** #451's companion body, rendering the durable raw messages supplied by
  * #487's service. There is no sharing toggle, generated note, or deletion. */
-export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart }: {
+export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart, pin, inputAction, docked = false }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
+	/** Replaces the native dock control, for a window with its own pinning. */
+	pin?: ReactNode;
+	inputAction?: ReactNode;
+	/** Another owner's panel already draws the caption. */
+	docked?: boolean;
 } & SideThreadHandlers) {
 	const controller = useOptionalInteractionLayers();
 	const panelChrome = useRightPanelChrome();
@@ -127,9 +132,9 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 					event.stopPropagation();
 				}
 			}}>
-			{!panelChrome && <FloatingWindowHeader title="Side question" testId="side-thread-header" startDrag={onDragStart}
+			{!panelChrome && !docked && <FloatingWindowHeader title="Side question" testId="side-thread-header" startDrag={onDragStart}
 				icon={<MessageCircleQuestion aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
-				actions={<FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
+				actions={pin !== undefined ? pin : <FloatingPinButton unpin={state.mode === "panel"} label={state.mode === "popover" ? "Dock side conversation" : "Float side conversation"}
 					title={state.mode === "popover" ? "Pin to side" : "Unpin to float"} onClick={state.mode === "popover" ? onExpand : onFloat} />}
 				close={onClose} closeLabel="Close side conversation" />}
 			<div ref={scrollRef} data-side-scroll="" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto font-prose">
@@ -158,6 +163,7 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
 				{dictation && <DictationNotice {...dictation} />}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
+				{inputAction}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
@@ -202,6 +208,13 @@ function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement |
 	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
 }
 
+/** The height the window needs to show its whole conversation. */
+export function sideThreadHeight(box: HTMLElement): number {
+	const content = box.firstElementChild as HTMLElement | null;
+	const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
+	return (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0) + 26;
+}
+
 /** Retains #451's anchored placement and draggable header; all eight
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
@@ -219,10 +232,7 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 		dock: anchor.kind === "composer" ? dockAnchor?.() : null,
 	}), [anchor.kind, dockAnchor]);
 	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
-		const content = box.firstElementChild as HTMLElement | null;
-		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
-		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
+		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: sideThreadHeight(box) });
 	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
 		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}

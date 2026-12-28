@@ -216,6 +216,43 @@ it("a floating window's content replacement and plugin/page expiry clean up with
 	assert.equal(document.querySelector("[data-plugin-floating-window]"), null);
 }));
 
+it("a side question opened from a surface stays in front of it, keeps it active and leaves with its content", async () => withFixture(async f => {
+	let anchor!: HTMLElement;
+	const review = await f.open("Review", container => { anchor = document.createElement("button"); container.append(anchor); });
+	const asked: string[] = [], drafts: string[] = [];
+	let closed = 0, actions = 0;
+	const props = { messages: [] as { role: "user" | "assistant"; text: string }[], draft: "Why?", onDraftChange: (text: string) => { drafts.push(text); }, onAsk: (question: string) => { asked.push(question); return true; },
+		onStop() {}, action: { label: "Add cue", onSelect: () => { actions++; } }, onClose: () => { closed++; } };
+	const caller = new AbortController();
+	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
+	const open = () => act(async () => { handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
+	const box = () => document.querySelector<HTMLElement>("[data-testid='plugin-floating-window']");
+	await open();
+	assert.ok(box()!.closest("[data-session-surface-mounts]"), "it shares the surface's stack, not the covered body");
+	assert.equal(box()!.closest("[inert]"), null);
+	assert.equal(surface("Review").hasAttribute("inert"), false, "the surface below stays usable");
+	assert.equal(document.querySelector("[data-native-body]")!.hasAttribute("inert"), true);
+	const field = box()!.querySelector<HTMLTextAreaElement>("[data-testid='side-thread-input']")!;
+	assert.equal(document.activeElement, field);
+	await act(async () => { box()!.querySelector<HTMLElement>("[aria-label='Send side question']")!.click(); });
+	assert.deepEqual(asked, ["Why?"]); assert.deepEqual(drafts, [""]);
+	await act(async () => handle.update({ messages: [{ role: "user", text: "Why?" }], error: "Provider down" }));
+	const buttons = [...box()!.querySelectorAll<HTMLElement>("button")];
+	await act(async () => { buttons.find(button => button.textContent === "Retry answer")!.click(); });
+	await act(async () => { buttons.find(button => button.textContent === "Add cue")!.click(); });
+	assert.deepEqual(asked, ["Why?", "Why?"]); assert.equal(actions, 1);
+
+	const newer = await f.open("Newer cover");
+	assert.ok(box()!.closest("[inert]"), "a later cover still wins");
+	await act(async () => newer.dispose());
+	assert.equal(box()!.closest("[inert]"), null);
+	await act(async () => { box()!.querySelector<HTMLElement>("[aria-label='Close side conversation']")!.click(); });
+	assert.equal(box(), null); assert.equal(closed, 1); assert.ok(surface("Review"));
+	await open();
+	await act(async () => review.dispose());
+	assert.equal(box(), null); assert.equal(closed, 1, "losing its owner is not a user close");
+}));
+
 it("a pinned cover follows title and latest dismissal updates without replacing its content", async () => withFixture(async f => {
 	const caller = new AbortController();
 	const input = document.createElement("input");

@@ -17,6 +17,18 @@ function clearTrafficLights(placement: FloatingPlacement, contentHeight: number,
 	return { style: { left: at.x, top: at.y, width: style.width }, maxHeight: Math.min(maxHeight, viewport.height - at.y - EDGE) };
 }
 
+/** Beside a control when the page has room, so the content around it stays
+ * readable; otherwise above it, clear of the actions that usually follow. */
+export function placeBesideControl({ rect, viewport, contentHeight }: { rect: Rect; viewport: FloatingViewport; contentHeight: number }): FloatingPlacement {
+	const width = Math.min(WIDTH, viewport.width - 2 * EDGE);
+	const beside = viewport.width - rect.right - 2 * GAP - EDGE >= width;
+	const bottom = beside ? rect.bottom : rect.top - GAP;
+	return clearTrafficLights({
+		style: { left: beside ? rect.right + 2 * GAP : Math.max(EDGE, rect.right - width), width, bottom: viewport.height - bottom },
+		maxHeight: Math.min(CAP_VH * viewport.height, bottom - EDGE),
+	}, contentHeight, viewport);
+}
+
 export function placeSideThread({ kind, rect, viewport, contentHeight }: {
 	kind: "composer" | "dock" | "rect";
 	rect: Rect;

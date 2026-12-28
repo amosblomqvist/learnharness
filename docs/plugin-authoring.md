@@ -773,9 +773,10 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
+| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `answering`, `partial`, `error`, `action`, `onClose` and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
-Mount methods take a container before props; `openMenu` and `openPopover` take an anchor. See the types
+Mount methods take a container before props; `openMenu`, `openPopover` and `openSideQuestion` take an anchor. See the types
 for complete signatures. Callbacks may be async; errors surface rather than count as success.
 
 Calling `openMenu` again from the same UI owner with the exact same anchor element
@@ -1075,6 +1076,15 @@ DOM nodes can still reload embedded frames, pause media, or lose editor focus or
 selection. The host restores focus or selection where safe and possible. The X
 on the tab is a real close. Don't add a second copy of the widget or its chrome.
 An ad hoc opening remains temporary even when pinned.
+
+**Side questions.** `ctx.ui.openSideQuestion(anchor, props, {signal})` opens the app's
+own Side question window beside a visible control, over a conversation your plugin owns,
+for example a [managed agent](#managed-conversational-agents). The host renders and places
+it; it makes no model call and saves nothing. Update `messages`, `partial` and `answering`
+as the reply arrives. `onAsk` returns `false` to keep the draft; **Retry answer** calls it
+again with the last question. Opened from a control inside a surface, the window stays in
+front of that surface and closes with the content that owns the control. A surface opened
+later covers it.
 
 #### Registered page windows
 
