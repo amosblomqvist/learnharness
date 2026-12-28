@@ -691,7 +691,7 @@ test('outlined deck Review keeps QA separate from controls and bottom counts; ra
     click(h, 'Reveal answer', surfaceRoot(h)); await flush();
     assert.equal(stage.querySelector('h2'), title); assert.equal(title.textContent, 'Fact one'); assert.equal(title.hidden, false);
     assert.equal(h.markdowns.filter(item => item.text === 'SECRET ANSWER').length, 1);
-    assert.ok(card.textContent.includes('SECRET ANSWER')); assert.equal(card.querySelector('button'), null);
+    assert.ok(card.textContent.includes('SECRET ANSWER')); assert.equal(card.querySelectorAll('button').length, 1, 'only the side-question icon');
     const ratings = h.handles.filter(handle => handle.kind === 'button' && /^(Again|Hard|Good|Easy) · /.test(handle.props.label));
     assert.deepEqual(ratings.map(handle => handle.props.label), ['Again · 1m', 'Hard · 5m', 'Good · 10m', 'Easy · 1d']);
     for (const [index, label] of ['Again', 'Hard', 'Good', 'Easy'].entries()) {
@@ -710,7 +710,7 @@ test('outlined deck Review keeps QA separate from controls and bottom counts; ra
     h.overrides['rate-review'] = async () => { throw new Error('Save unavailable'); };
     click(h, 'Good · 10m', surfaceRoot(h)); await flush();
     assert.ok(stage.textContent.includes('Save unavailable')); assert.equal(card.textContent.includes('Save unavailable'), false);
-    assert.equal(card.querySelector('button, [role=alert]'), null);
+    assert.equal(card.querySelector('[role=alert]'), null);
     h.overrides['rate-review'] = async () => ({ ok: true });
     click(h, 'Good · 10m', surfaceRoot(h)); await flush();
     const rates = h.calls.filter(([op]) => op === 'rate-review');

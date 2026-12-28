@@ -90,11 +90,13 @@ export function SurfaceRegion({ target, children }: { target: PluginSurfaceTarge
 		};
 		const reconcile = () => {
 			const views = controller.getSnapshot().filter(layer => layer.kind === "view" && !!layer.rootRef.current && stack.contains(layer.rootRef.current));
-			const foreground = views.at(-1)?.rootRef.current;
+			// A side question opened from a surface sits over it without covering it.
+			const cover = views.findLastIndex(layer => !layer.rootRef.current!.hasAttribute("data-plugin-floating-window"));
+			const foreground = views[cover]?.rootRef.current;
 			const covered = new Set<HTMLElement>();
 			if (foreground) {
 				for (const child of boundary.body.children) if (child !== stack && child instanceof HTMLElement) covered.add(child);
-				for (const view of views) if (view.rootRef.current && view.rootRef.current !== foreground) covered.add(view.rootRef.current);
+				for (const view of views.slice(0, cover)) if (view.rootRef.current) covered.add(view.rootRef.current);
 			}
 			for (const element of retained.keys()) if (!covered.has(element)) restore(element);
 			for (const element of covered) {

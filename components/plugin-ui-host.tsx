@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSideQuestionProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -28,10 +28,11 @@ import { HostDialog } from "@/components/host-dialog";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
 import { PluginSurface } from "./plugin-surface-shell";
 import { PluginFloatingWindow } from "./plugin-floating-window";
+import { PluginSideQuestion, validateSideQuestion } from "./plugin-side-question";
 import type { FloatingFrame } from "./floating-window-geometry";
 import type { PanelIntent } from "./right-panel-layout";
 import type { RegisteredPageWindowSource } from "./plugin-manager";
-import { createDockablePageWidget, type DockablePageWidget } from "./dockable-page-widget";
+import { PageWidgetPin, createDockablePageWidget, type DockablePageWidget } from "./dockable-page-widget";
 import { onRightPanelEntryHidden, type RightPanelState } from "./right-panel-state";
 import { isInteractionElementVisible, useInteractionLayers, useOptionalInteractionLayers, type CloseOutcome, type CloseReason, type InteractionLayersController } from "@/components/interaction-layers";
 export { PluginSettingsRows } from "@/components/plugin-settings-rows";
@@ -267,21 +268,29 @@ export function createPluginUiStore() {
 					dispose,
 				};
 			}
-			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating", targetOrProps: PluginSurfaceTarget | Props,
-				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }) {
+			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating" | "side-question", targetOrProps: PluginSurfaceTarget | Props,
+				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }, anchor?: HTMLElement) {
 				const options = explicitOptions ?? propsOrOptions as PluginDockableWidgetOptions;
 				// An expired caller has no authority to capture or validate a page.
 				if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
 				const dockable = options.dockable === true;
 				const props = (explicitOptions ? propsOrOptions : targetOrProps) as Props;
 				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
-				const original = kind === "cover" ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
+				const original = kind === "cover" || (anchor && boundary.stack!.contains(anchor)) ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
-				const opener = !registered?.passive && focused instanceof HTMLElement ? focused : null;
+				const opener = anchor ?? (!registered?.passive && focused instanceof HTMLElement ? focused : null);
 				const beforeDispose = {};
+				const anchorScope = anchor && anchorContentScope(anchor);
 				let frame = registered?.frame;
 				let frameReady: FloatingFrame | undefined;
 				return mount(original, props, options, (props, runtime) => {
+					if (kind === "side-question") {
+						const { title, content: _content, onClose: _onClose, background: _background, ...side } = props as unknown as PluginSideQuestionProps & PluginSurfaceProps;
+						return <PluginFloatingWindow title={title} pluginId={pluginId} boundary={boundary} opener={opener} dock={runtime.dock} requestClose={runtime.closePageWidget!}
+							signal={runtime.signal} beforeDispose={beforeDispose} anchor={anchor}>{(startDrag, docked) => <PluginSideQuestion {...side} anchor={anchor!}
+								startDrag={startDrag} docked={docked} close={runtime.closePageWidget!} report={runtime.report}
+								pin={runtime.dock ? <PageWidgetPin title={title} dock={runtime.dock} /> : null} />}</PluginFloatingWindow>;
+					}
 					const content = <PluginContent content={props.content} runtime={runtime} className="h-full w-full" />;
 					const common = { title: props.title, pluginId, viewId: registered?.viewId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
 					return kind === "cover" ? <PluginSurface {...common} background={props.background} runtime={runtime}>{content}</PluginSurface>
@@ -291,8 +300,9 @@ export function createPluginUiStore() {
 								if (runtime.signal.aborted || runtime.dock?.getSnapshot()) return;
 								frame = next; registered.commitFrame(next);
 							})}>{content}</PluginFloatingWindow>;
-				}, boundary.signal, true, props => {
-					if (kind === "floating") validateFloatingWindow(props);
+				}, anchorScope ? AbortSignal.any([boundary.signal, anchorScope]) : boundary.signal, true, props => {
+					if (kind === "side-question") validateSideQuestion(props as unknown as PluginSideQuestionProps);
+					else if (kind === "floating") validateFloatingWindow(props);
 					else {
 						validateSurfaceBackground(props);
 						if (dockable && (typeof props.title !== "string" || !props.title.trim())) throw new TypeError("Dockable surface title must be nonblank.");
@@ -468,6 +478,11 @@ export function createPluginUiStore() {
 					openPageWidget<PluginSurfaceProps>("cover", args[0], args[1], args[2]),
 				openFloatingWindow: (...args: [PluginFloatingWindowProps, PluginDockableWidgetOptions] | [PluginSurfaceTarget, PluginFloatingWindowProps, PluginDockableWidgetOptions]) =>
 					openPageWidget<PluginFloatingWindowProps>("floating", args[0], args[1], args[2]),
+				openSideQuestion: (anchor, props, options) => {
+					if (lifetime.aborted || options.signal.aborted || !isInteractionElementVisible(anchor)) return { update() {}, dispose() {} };
+					return openPageWidget<PluginSideQuestionProps & PluginFloatingWindowProps>("side-question",
+						{ ...props, title: "Side question", content: () => {} }, options, undefined, undefined, anchor);
+				},
 				openSidePanel: (targetOrProps: PluginSurfaceTarget | PluginSidePanelProps, propsOrOptions: PluginSidePanelProps | PluginWidgetOptions, explicitOptions?: PluginWidgetOptions) => {
 					const options = explicitOptions ?? propsOrOptions as PluginWidgetOptions;
 					if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };

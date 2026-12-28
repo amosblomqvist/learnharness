@@ -51,7 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, addCue, 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, markdown, addCue });
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, addCue });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -115,8 +115,6 @@ export function createReviewController({ ctx, signal, button, markdown, addCue, 
         wrapper.append(el("span", "fc-shortcut", hint));
         return handle;
       }
-      // Offered only once the answer is visible, so asking never replaces recall.
-      const askControl = (parent, card, cs) => button(parent, "Ask", () => sideQuestions.open(card, cs), cs, { variant: "outline", title: "Ask a side question about this card" });
       function nextPractice() {
         if (content.signal.aborted) return;
         // Capture this presentation's cue so an overlapping stale control cannot
@@ -137,7 +135,7 @@ export function createReviewController({ ctx, signal, button, markdown, addCue, 
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
-          askControl(actions, cue, cs);
+          sideQuestions.mountAction(card, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
@@ -208,7 +206,7 @@ export function createReviewController({ ctx, signal, button, markdown, addCue, 
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              askControl(actions, ticket, cs);
+              sideQuestions.mountAction(card, ticket, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

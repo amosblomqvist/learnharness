@@ -60,8 +60,9 @@ function createSideQuestions({ agents, cleanup, resolveModel }) {
       addStopped(snapshot.messages.length);
       const answering = snapshot.status === 'running';
       const partial = answering && snapshot.partial ? textOf(snapshot.partial) : '';
-      if (partial) messages.push({ role: 'assistant', text: partial });
-      return { messages, answering, ...(snapshot.status === 'error' ? { error: snapshot.error || 'The question could not be answered.' } : {}) };
+      // Retrying an unanswered question sends it again; show it once.
+      const shown = messages.filter((entry, index) => entry.role !== 'user' || messages[index + 1]?.role !== 'user' || messages[index + 1].text !== entry.text);
+      return { messages: shown, partial, answering, ...(snapshot.status === 'error' ? { error: snapshot.error || 'The question could not be answered.' } : {}) };
     },
     // The host drops an unfinished reply on abort; keep what was already readable.
     stop(id) {

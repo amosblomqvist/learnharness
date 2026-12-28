@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { PluginFloatingWindowProps } from "@/src/core";
 import { PageWidgetPin, useWidgetDocked, type DockablePageWidget } from "./dockable-page-widget";
 import { FloatingWindow, FloatingWindowHeader } from "./floating-window";
@@ -8,6 +8,9 @@ import { fitFloatingFrame, type FloatingFrame, type FloatingViewport } from "./f
 import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
+import { pageSurfaceRank } from "./page-surface-frame";
+import { sideThreadHeight } from "./side-thread";
+import { placeBesideControl } from "./side-thread-float";
 
 export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: FloatingViewport) {
 	const area = boundary.body.getBoundingClientRect();
@@ -16,7 +19,7 @@ export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: 
 }
 
 export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener, signal, requestClose, beforeDispose, dock,
-	passive = false, rememberedFrame, onFrameReady, onFrameCommit, children }: {
+	passive = false, anchor, rememberedFrame, onFrameReady, onFrameCommit, children }: {
 	title: PluginFloatingWindowProps["title"];
 	pluginId?: string;
 	/** Set only for a registered page window: its shortcut view ID. */
@@ -28,10 +31,13 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	beforeDispose: { current?: () => void };
 	dock?: DockablePageWidget;
 	passive?: boolean;
+	/** Side question only: place beside this control, and above the surface it is in. */
+	anchor?: HTMLElement;
 	rememberedFrame?: FloatingFrame;
 	onFrameReady?(frame: FloatingFrame): void;
 	onFrameCommit?(frame: FloatingFrame): void;
-	children: ReactNode;
+	/** A function draws the caption itself. */
+	children: ReactNode | ((startDrag: (event: PointerEvent<HTMLElement>) => void, docked: boolean) => ReactNode);
 }) {
 	const id = useId();
 	const root = useRef<HTMLDivElement>(null);
@@ -42,11 +48,18 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const controller = boundary.controller;
 	const docked = useWidgetDocked(dock);
 	const initialFrame = useRef<ReturnType<typeof fitFloatingFrame>>(undefined);
-	const place = useCallback((_box: HTMLElement, viewport: FloatingViewport) => {
+	const [overSurface] = useState(() => !!anchor && !!boundary.stack?.contains(anchor));
+	const anchorRect = useRef<DOMRect>(undefined);
+	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
+		if (anchor) {
+			if (anchor.isConnected || !anchorRect.current) anchorRect.current = anchor.getBoundingClientRect();
+			return placeBesideControl({ rect: anchorRect.current, viewport, contentHeight: sideThreadHeight(box) });
+		}
 		initialFrame.current ??= defaultPluginFloatingFrame(boundary, viewport);
 		const frame = fitFloatingFrame(initialFrame.current, viewport);
 		return { style: { left: frame.x, top: frame.y, width: frame.width, height: frame.height }, maxHeight: frame.height };
-	}, [boundary]);
+	}, [boundary, anchor]);
+	const observeAnchor = useCallback(() => ({ area: boundary.body }), [boundary]);
 	const focusInitial = () => {
 		if (!box.current || signal.aborted) return;
 		entering.current = true;
@@ -77,7 +90,8 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const enterWhenPlaced = () => {
 		if (passive || docked || entered.current || controller.getActiveModal() || !isInteractionElementVisible(box.current)) return;
 		const foreground = controller.getTopLayerFor(box.current);
-		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute("data-plugin-floating-window")) return;
+		if (foreground && foreground.id !== id && !foreground.rootRef.current?.hasAttribute("data-plugin-floating-window")
+			&& !(overSurface && foreground.rootRef.current?.contains(anchor!))) return;
 		entered.current = true;
 		focusInitial();
 	};
@@ -95,10 +109,11 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	};
 	return <InteractionLayerOwner.Provider value={docked ? null : id}>
 		<div ref={root} data-plugin-floating-window="" data-plugin-shortcut-owner={pluginId} data-plugin-shortcut-view={viewId} data-interaction-layer={docked ? undefined : id}
-			className={docked ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none absolute inset-0 z-[60]"}>
-			<FloatingWindow boxRef={box} title={title} place={place} zIndex={layer.order} className="pointer-events-auto" avoidWindowControls onPlaced={onPlaced} initialFrame={rememberedFrame} onFrameCommit={onFrameCommit}
+			className={docked ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none absolute inset-0 z-[60]"}
+			style={overSurface && !docked ? { zIndex: pageSurfaceRank(layer.order) } : undefined}>
+			<FloatingWindow boxRef={box} title={title} place={place} zIndex={layer.order} observeAnchor={anchor && observeAnchor} className={anchor && docked ? "pointer-events-auto p-3" : "pointer-events-auto"} avoidWindowControls onPlaced={onPlaced} initialFrame={rememberedFrame} onFrameCommit={onFrameCommit}
 				testId="plugin-floating-window" resizeTestPrefix="plugin-floating-resize" docked={docked}>
-				{drag => <>
+				{drag => typeof children === "function" ? children(drag, docked) : <>
 					{!docked && <FloatingWindowHeader title={title} startDrag={drag} close={requestClose} closeLabel={`Close ${title}`}
 						actions={dock && <PageWidgetPin title={title} dock={dock} />} />}
 					<div className={`${docked ? "" : "mt-3 "}min-h-0 w-full flex-1 overflow-y-auto`}>{children}</div>

@@ -15,7 +15,7 @@ and fence names that could conflict. Do not copy this build into a Community
 Requires a matching host exposing `mountKnowledgePicker`, `mountMarkdown`, `mountTree`,
 page-body `openSurface`, public `mountButton` icons (`icon` / `iconOnly`) and custom
 colors (`variant: 'custom'` / `colors`), the surface `data-plugin-initial-focus`
-contract, `mountComposer`, `openSidePanel`, `ctx.agents` and `ctx.workers`. A version string alone does not establish capabilities.
+contract, `openSideQuestion`, `ctx.agents` and `ctx.workers`. A version string alone does not establish capabilities.
 File generation additionally requires `ctx.documents.toMarkdown`; without it, only
 Generate from file is disabled, while graph generation and existing reviews remain available.
 
@@ -58,9 +58,9 @@ Ready learning/relearning comes first, then due reviews, then new propositions. 
 
 ### Side questions
 
-After reveal, **Ask** beside the ratings (or beside Next in practice) opens a **Side question** panel to the right of the card. It is not offered earlier, so recall comes first and no reply can give the answer away. Replies stream in; you can stop them and ask follow-ups. Asking never changes ratings, schedules or history.
+After reveal, the side-question icon in the card's bottom-right corner opens the app's floating **Side question** window, in review and practice. You can move it, resize it or pin it to the right panel. Once the card has a conversation, the icon is outlined and reopens it. It is not offered earlier, so recall comes first and no reply can give the answer away. Replies stream in; you can stop them, retry a failed one and ask follow-ups. Asking never changes ratings, schedules or history.
 
-The panel closes when you move to another card. The conversation comes back with its card, for example after a one-minute learning step, until that review or practice closes. The next review starts fresh. To keep what you learned, use **Add cue** in the panel: you write the question and answer yourself, and the cue joins the same target and schedule. The open card stays ratable.
+The window closes when you move to another card. The conversation comes back with its card, for example after a one-minute learning step, until that review or practice closes. The next review starts fresh. To keep what you learned, use **Add cue** above the input: you write the question and answer yourself, and the cue joins the same target and schedule. The open card stays ratable.
 
 Each question is one model call and can incur cost. It uses the default model for new sessions, not the generation model, and a conversation keeps the model it started with. The model sees the card's target name, statement, question and answer plus that conversation, never other cards, sessions or files. The host stores conversations under `data/agents/` and offers plugins no way to delete them, so their text, including the quoted card, stays there after the review ends or the card is deleted.
 
@@ -152,7 +152,7 @@ are not physical Electron-window, real-provider or human UX acceptance.
 - [`src/main.js`](src/main.js): public view/actions/settings, knowledge selection,
   document conversion and frontend/backend calls.
 - [`src/side-question.js`](src/side-question.js) and
-  [`src/side-question.cjs`](src/side-question.cjs): the side-question panel, its
+  [`src/side-question.cjs`](src/side-question.cjs): the side-question icon and window, their
   prompt and the managed conversation behind it.
 - [`src/library-tree.js`](src/library-tree.js), [`src/review.js`](src/review.js),
   [`src/practice-queue.js`](src/practice-queue.js) and [`src/dashboard.js`](src/dashboard.js):

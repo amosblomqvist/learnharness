@@ -79,13 +79,15 @@ async function setup(t) {
     onResync: () => () => {},
     ui: {
       openSurface: overlay,
-      openSidePanel(props, options) { const panel = overlay(props, options); panels.push(panel); return panel; },
-      mountComposer(container, props) { let current = props; panels.composer = { get props() { return current; } }; return { update(next) { current = { ...current, ...next }; }, dispose() {} }; },
+      openSideQuestion(anchor, props, { signal }) {
+        const panel = { anchor, props, disposed: false, close() { this.dispose(); this.props.onClose(); }, dispose() { this.disposed = true; }, update(next) { this.props = { ...this.props, ...next }; } };
+        signal.addEventListener('abort', () => panel.dispose(), { once: true }); panels.push(panel); return panel;
+      },
     },
   };
   const node = (parent, tag, text, signal) => { const n = document.createElement(tag); n.textContent = text; parent.append(n); signal.addEventListener('abort', () => n.remove(), { once: true }); return n; };
   const controller = createReviewController({ ctx, signal: plugin.signal,
-    button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; }, dispose: () => n.remove() }; },
+    button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; if (p.label) n.textContent = p.label; }, dispose: () => n.remove() }; },
     markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
     addCue: (...args) => added.push(args), onRated() {},
   });
@@ -94,23 +96,23 @@ async function setup(t) {
   const h = { agents, calls, panels, added, controller, overrides, document, catalog,
     call: (name, input) => ctx.call(name, input), find,
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
-    async ask(text) { panels.composer.props.onChange(text); await panels.composer.props.onSend(); await flush(); },
-    get composer() { return panels.composer.props; }, get panel() { return panels.at(-1); },
-    get rows() { return [...document.querySelectorAll('.fc-side-messages > *')].map(n => n.textContent); },
-    get error() { return document.querySelector('.fc-side > .fc-error').textContent; },
+    async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
+    get panel() { return panels.at(-1); },
+    get rows() { const { messages, partial } = h.panel.props; return [...messages.map(m => m.text + (m.stopped ? ' [stopped]' : '')), ...(partial ? [partial] : [])]; },
+    get error() { return h.panel.props.error ?? ''; },
     get conversation() { return [...agents.records.values()].at(-1); },
     disk: () => JSON.parse(fs.readFileSync(path.join(directory, 'flashcards.json'), 'utf8')),
   };
   return h;
 }
 
-test('Ask appears only after reveal and answers from the revealed card on the default session model', async t => {
+test('the card offers a side question only after reveal and answers from the revealed card on the default session model', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush();
   assert.equal(h.find('Ask'), undefined);
   await h.click('Reveal answer'); await h.click('Ask');
-  assert.equal(h.panel.props.title, 'Side question');
-  assert.equal(h.agents.records.size, 0, 'opening the panel makes no model call');
+  assert.ok(h.panel.anchor.closest('.fc-review-card'), 'the window opens from the icon on the card');
+  assert.equal(h.agents.records.size, 0, 'opening the window makes no model call');
   const before = h.disk();
   await h.ask('Why?');
   const definition = h.agents.definitions.get(h.conversation.definitionId);
@@ -119,28 +121,28 @@ test('Ask appears only after reveal and answers from the revealed card on the de
   const prompt = h.conversation.messages[0].content;
   for (const text of ['Target 1', 'Question 1?', 'Answer 1.']) assert.ok(prompt.includes(text));
   assert.equal(prompt.includes('Question 2?'), false, 'other cards stay private');
-  assert.deepEqual(h.rows, ['Why?', 'Answering…'], 'the quoted card is not shown as the learner’s words');
-  assert.equal(h.composer.value, ''); assert.equal(h.composer.busy, true);
+  assert.deepEqual(h.rows, ['Why?'], 'the quoted card is not shown as the learner’s words');
+  assert.equal(h.panel.props.draft, ''); assert.equal(h.panel.props.answering, true);
   h.agents.partial(h.conversation.id, 'Because'); await flush();
   assert.deepEqual(h.rows, ['Why?', 'Because']);
   h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
-  assert.deepEqual(h.rows, ['Why?', 'Because it is.']); assert.equal(h.composer.busy, false);
+  assert.deepEqual(h.rows, ['Why?', 'Because it is.']); assert.equal(h.panel.props.answering, false);
   await h.ask('And then?');
   assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.at(-1).content, 'And then?');
   assert.deepEqual(h.disk(), before, 'asking never changes cards, schedules or history');
 });
 
-test('Stop keeps the partial reply, and a failure returns the question for another try', async t => {
+test('Stop keeps the partial reply, and a failed question can be retried without repeating it', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
   await h.ask('Why?'); h.agents.partial(h.conversation.id, 'Half an'); await flush();
-  await h.composer.onStop(); await flush();
-  assert.deepEqual(h.rows, ['Why?', 'Half anStopped']); assert.equal(h.error, ''); assert.equal(h.composer.busy, false);
+  await h.panel.props.onStop(); await flush();
+  assert.deepEqual(h.rows, ['Why?', 'Half an [stopped]']); assert.equal(h.error, ''); assert.equal(h.panel.props.answering, false);
   await h.ask('Again?'); h.agents.fail(h.conversation.id, 'Provider down'); await flush();
-  assert.equal(h.error, 'Provider down'); assert.equal(h.composer.value, 'Again?');
+  assert.equal(h.error, 'Provider down'); assert.equal(h.panel.props.answering, false);
   await h.ask('Again?'); assert.equal(h.error, '');
   h.agents.reply(h.conversation.id, 'Done.'); await flush();
-  assert.deepEqual(h.rows, ['Why?', 'Half anStopped', 'Again?', 'Again?', 'Done.']);
+  assert.deepEqual(h.rows, ['Why?', 'Half an [stopped]', 'Again?', 'Done.']);
 });
 
 test('retrying a lost response reuses the accepted question', async t => {
@@ -152,7 +154,7 @@ test('retrying a lost response reuses the accepted question', async t => {
     throw new Error('Connection lost');
   };
   await h.ask('Why?');
-  assert.equal(h.error, 'Connection lost'); assert.equal(h.composer.value, 'Why?');
+  assert.equal(h.error, 'Connection lost'); assert.equal(h.panel.props.draft, 'Why?');
   await h.ask('Why?');
   assert.equal(h.agents.records.size, 1); assert.equal(h.conversation.messages.length, 1);
 });
@@ -161,12 +163,12 @@ test('an unavailable model is reported without starting a conversation', async t
   const h = await setup(t);
   h.catalog.models = [];
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
-  assert.match(h.error, /unavailable/); assert.equal(h.composer.value, 'Why?'); assert.equal(h.agents.records.size, 0);
+  assert.match(h.error, /unavailable/); assert.equal(h.panel.props.draft, 'Why?'); assert.equal(h.agents.records.size, 0);
 });
 
 test('a cue added from a side question leaves the open card ratable on the shared schedule', async t => {
   const h = await setup(t);
-  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.click('Add cue');
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); h.panel.props.action.onSelect();
   assert.equal(h.added[0][0], 'manual:1'); assert.equal(h.added[0][1].aborted, false);
   await h.call('create-cue', { propositionId: 'manual:1', question: 'Mine?', answer: 'Yes.', requestId: 'r1' });
   await h.click('Good');
@@ -184,9 +186,10 @@ test('the panel closes with its card; the conversation returns with the card unt
   h.overrides['next-review'] = input => { delete h.overrides['next-review']; Date.now = () => realNow() + 61000; return h.call('next-review', input); };
   await h.click('Again');
   assert.equal(first.disposed, true); assert.equal(h.find('Ask'), undefined);
-  await h.click('Reveal answer'); await h.click('Ask');
+  assert.equal(h.find('Open side conversation'), undefined);
+  await h.click('Reveal answer'); await h.click('Open side conversation');
   assert.notEqual(h.panel, first); assert.deepEqual(h.rows, ['Why?', 'Because.']);
-  h.panel.close(); await h.click('Ask'); assert.deepEqual(h.rows, ['Why?', 'Because.'], 'closing the panel keeps it too');
+  h.panel.close(); await h.click('Open side conversation'); assert.deepEqual(h.rows, ['Why?', 'Because.'], 'closing the panel keeps it too');
   await h.ask('More?'); assert.equal(h.conversation.status, 'running');
   h.controller.open({ propositionIds: ['manual:1'] }); await flush();
   assert.equal(h.conversation.status, 'interrupted', 'closing the review stops an unread reply');
