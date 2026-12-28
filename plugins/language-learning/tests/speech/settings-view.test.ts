@@ -2,22 +2,25 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PluginSettingsSchema } from "learnharness-plugin-api";
 import { mountSettings } from "../../src/speech/settings-view.ts";
-import { flush, newDocument } from "../repository/words-dom.ts";
+import { flush, newDocument, press, trackFocus } from "../repository/words-dom.ts";
+import { popovers } from "./voice-rows.ts";
 
 // The Text-to-speech settings' "Voice per language" section.
-type Row = PluginSettingsSchema["rows"][number] & { options?: { value: string; label: string }[]; onChange(value: unknown): unknown };
 const diego = { voiceId: "voice-diego", name: "Diego", labels: { gender: "male" } };
 const lucia = { voiceId: "voice-lucia", name: "Lucía" };
+const roger = { voiceId: "voice-roger", name: "Roger - Laid-Back, Casual", labels: { gender: "male", age: "middle_aged", accent: "american", description: "classy" } };
 
-function page(options: { languages: string[]; languageVoices?: Record<string, { voiceId: string; name?: string }> }) {
+function page(options: { languages: string[]; languageVoices?: Record<string, { voiceId: string; name?: string }>; voices?: { voiceId: string; name?: string }[] }) {
   const document = newDocument();
+  trackFocus(document);
+  const popover = popovers(document);
   const container = document.createElement("div");
   document.body.append(container);
   const calls: [string, unknown][] = [];
   const listeners = new Set<(event: { topic: string; data: unknown }) => void>();
   let languages = options.languages;
   let languageVoices = options.languageVoices;
-  let hasKey = true, keyEpoch = "first", keyRevision = 1, voices = [diego, lucia] as { voiceId: string; name?: string }[];
+  let hasKey = true, keyEpoch = "first", keyRevision = 1, voices = options.voices ?? [diego, lucia] as { voiceId: string; name?: string }[];
   let held: Promise<void> | undefined;
   const status = () => ({
     providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey, keyRevision, keyEpoch, voiceId: "voice-1", modelId: "m", ready: true,
@@ -35,20 +38,15 @@ function page(options: { languages: string[]; languageVoices?: Record<string, { 
   const schemas = new Map<HTMLElement, PluginSettingsSchema>();
   const ctx = {
     call: async (method: string, input?: unknown) => { calls.push([method, input]); const handler = handlers[method]; if (!handler) throw new Error(`no ${method}`); return handler(input); },
-    ui: { mountSettingsRows: (slot: HTMLElement, schema: PluginSettingsSchema) => { schemas.set(slot, schema); return { update: (next: PluginSettingsSchema) => { schemas.set(slot, next); } }; } },
+    ui: { openPopover: popover.openPopover, mountSettingsRows: (slot: HTMLElement, schema: PluginSettingsSchema) => { schemas.set(slot, schema); return { update: (next: PluginSettingsSchema) => { schemas.set(slot, next); } }; } },
     onNotification: (listener: (event: { topic: string; data: unknown }) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     signal: new AbortController().signal,
   };
   mountSettings(container, new AbortController().signal, ctx as never);
   const section = () => container.querySelector<HTMLElement>("[data-testid=listening-settings-languages]");
-  const rows = () => {
-    const node = section();
-    if (!node) return [];
-    for (const [slot, schema] of schemas) if (node.contains(slot)) return schema.rows as Row[];
-    return [];
-  };
-  const allRows = () => [...schemas.values()].flatMap(schema => schema.rows as Row[]);
-  return { container, calls, section, rows, allRows, setLanguages: (next: string[]) => { languages = next; }, notify: (topic: string) => { for (const listener of listeners) listener({ topic, data: {} }); },
+  const rows = () => [...(section()?.querySelectorAll<HTMLElement>(".lh-row") ?? [])].map(popover.read);
+  const row = (key: string) => popover.read(container.querySelector<HTMLElement>(`[data-plugin-setting=${key}]`)!);
+  return { container, calls, section, rows, row, popover, document, setLanguages: (next: string[]) => { languages = next; }, notify: (topic: string) => { for (const listener of listeners) listener({ topic, data: {} }); },
     replaceKey: (next: { hasKey: boolean; voices: typeof voices }) => { hasKey = next.hasKey; voices = next.voices; keyRevision++; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
     /** The backend started again: its count begins anew. */
     restart: (next: { hasKey?: boolean; voices: typeof voices }) => { hasKey = next.hasKey ?? hasKey; voices = next.voices; keyEpoch = "second"; keyRevision = 0; for (const listener of listeners) listener({ topic: "status-changed", data: status() }); },
@@ -65,10 +63,9 @@ test("Voice per language sits inside Listening questions, with the hint and one 
   assert.equal(section.querySelector("h4")?.textContent, "Voice per language");
   assert.equal(section.querySelector("p")?.textContent, "A language with no voice of its own uses the listening voice.");
   assert.deepEqual(p.rows().map(row => [row.label, row.value]), [["German voice", ""], ["French voice", ""]]);
-  assert.deepEqual(p.rows()[0]!.options!.map(option => [option.value, option.label]), [["", "Same as the listening voice"], ["voice-diego", "Diego · male"], ["voice-lucia", "Lucía"]]);
+  assert.deepEqual(p.rows()[0]!.options(), [["", "Same as the listening voice"], ["voice-diego", "Diego", "male"], ["voice-lucia", "Lucía"]]);
   assert.equal(p.rows()[0]!.description, "No German voice yet: the listening voice speaks German.");
-  const listening = p.allRows().find(row => row.key === "voice")!;
-  assert.equal(listening.description, "Speaks every language that has no voice of its own below.");
+  assert.equal(p.row("voice").description, "Speaks every language that has no voice of its own below.");
 });
 
 test("choosing a language's voice saves it, Same as the listening voice removes it, and a saved voice of a language no longer listed keeps its row", async () => {
@@ -106,7 +103,7 @@ test("a key replaced elsewhere reloads the lists, and a reply from before it is 
   p.replaceKey({ hasKey: true, voices: [lucia] });
   await flush();
   assert.equal(listed(), 2);
-  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), ["", "voice-lucia"]);
+  assert.deepEqual(p.rows()[0]!.options().map(option => option[0]), ["", "voice-lucia"]);
   // A list still on its way when the key is removed must not bring the old status back.
   const release = p.holdVoices();
   p.replaceKey({ hasKey: true, voices: [diego] });
@@ -116,14 +113,14 @@ test("a key replaced elsewhere reloads the lists, and a reply from before it is 
   release();
   await flush();
   assert.equal(p.container.querySelector(".lh-key__status")!.textContent, "not set");
-  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), [""]);
+  assert.equal(p.rows()[0]!.disabled, true);
   // A restarted backend counts from the start again; its status is still the newer one.
   p.restart({ voices: [lucia] });
   await flush();
-  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), [""], "no key, so no list");
+  assert.equal(p.rows()[0]!.disabled, true, "no key, so no list");
   p.replaceKey({ hasKey: true, voices: [lucia] });
   await flush();
-  assert.deepEqual(p.rows()[0]!.options!.map(option => option.value), ["", "voice-lucia"]);
+  assert.deepEqual(p.rows()[0]!.options().map(option => option[0]), ["", "voice-lucia"]);
 });
 
 test("a reply from before the backend restarted is dropped, however high its revision", async () => {
@@ -140,4 +137,24 @@ test("a reply from before the backend restarted is dropped, however high its rev
   await flush();
   assert.equal(p.container.querySelector(".lh-key__status")!.textContent, "not set");
   assert.equal(p.calls.length, asked, "no list is asked for with no key");
+});
+
+test("a voice shows its name, and under it gender, age and accent separated by commas", async () => {
+  const p = page({ languages: [], voices: [roger, diego] });
+  await flush();
+  assert.deepEqual(p.row("voice").options().slice(0, 2), [["voice-roger", "Roger", "male, middle aged, american"], ["voice-diego", "Diego", "male"]]);
+});
+
+test("the voice list takes the arrow keys, starting at the chosen voice", async () => {
+  const p = page({ languages: ["de"], languageVoices: { de: diego } });
+  await flush();
+  press(p.rows()[0]!.trigger, "ArrowDown");
+  await flush();
+  const list = p.popover.shown()!.querySelector(".lh-voices")!;
+  const focused = () => (p.document.activeElement as HTMLElement).dataset.value;
+  assert.equal(focused(), "voice-diego");
+  press(list, "ArrowDown");
+  assert.equal(focused(), "voice-lucia");
+  press(list, "Home");
+  assert.equal(focused(), "");
 });

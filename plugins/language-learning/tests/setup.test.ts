@@ -3,19 +3,22 @@ import { test } from "node:test";
 import { activateSetup } from "../src/setup.ts";
 import { mountKeyField } from "../src/speech/key-field.ts";
 import { flush, newDocument, press, trackFocus } from "./repository/words-dom.ts";
+import { popovers } from "./speech/voice-rows.ts";
 
 // First-time setup: the sidebar button, the two dialogs and the API key row they share with the settings page.
-function host(options: { languages?: string[]; hasKey?: boolean; saveFails?: string } = {}) {
+function host(options: { languages?: string[]; hasKey?: boolean; voiceId?: string; saveFails?: string } = {}) {
   const document = newDocument();
   trackFocus(document);
   (globalThis as { document?: Document }).document = document;
+  const popover = popovers(document);
   let languages = options.languages ?? [];
+  let hasKey = options.hasKey ?? false, voiceId = options.voiceId ?? "";
   const calls: [string, unknown][] = [];
   const actions = new Map<string, { name: string; icon?: string; run(): unknown }>();
   const placements = new Map<string, { actionId: string; location: string }>();
   const listeners = new Set<(event: { topic: string; data: unknown }) => void>();
   const dialogs: { title: string; node: HTMLElement; open: boolean; close(): void }[] = [];
-  const status = () => ({ providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey: options.hasKey ?? false, ready: false });
+  const status = () => ({ providers: [{ id: "elevenlabs", label: "ElevenLabs" }], provider: "elevenlabs", hasKey, ...(hasKey ? { keyMasked: "…6789 · 30" } : {}), voiceId, ready: hasKey && !!voiceId });
   const ctx = {
     signal: new AbortController().signal,
     call: async (method: string, input?: unknown) => {
@@ -23,7 +26,10 @@ function host(options: { languages?: string[]; hasKey?: boolean; saveFails?: str
       if (method === "get-settings") return { settings: { languages, regions: {} } };
       if (method === "save-repository-settings") { languages = (input as { languages: string[] }).languages; for (const listener of listeners) listener({ topic: "changed", data: {} }); return {}; }
       if (method === "get-status") return status();
-      if (method === "save-key") { if (options.saveFails) throw new Error(options.saveFails); return status(); }
+      if (method === "save-key") { if (options.saveFails) throw new Error(options.saveFails); hasKey = true; return status(); }
+      if (method === "list-models") return {};
+      if (method === "list-voices") return { voices: [{ voiceId: "voice-diego", name: "Diego" }], status: status() };
+      if (method === "choose-voice") { voiceId = (input as { voiceId: string }).voiceId; return status(); }
       throw new Error(`no ${method}`);
     },
     registerAction: (action: { id: string; name: string; run(): unknown }) => { actions.set(action.id, action); return () => { actions.delete(action.id); }; },
@@ -31,6 +37,7 @@ function host(options: { languages?: string[]; hasKey?: boolean; saveFails?: str
     onNotification: (listener: (event: { topic: string; data: unknown }) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     onResync: () => () => {},
     ui: {
+      openPopover: popover.openPopover,
       openDialog: (props: { title: string; content(container: HTMLElement, signal: AbortSignal): void; onClose?(): void }) => {
         const node = document.createElement("div"), scope = new AbortController();
         document.body.append(node);
@@ -43,7 +50,7 @@ function host(options: { languages?: string[]; hasKey?: boolean; saveFails?: str
         const button = document.createElement("button");
         button.textContent = props.label;
         let current = props;
-        const draw = () => { if (current.disabled) button.setAttribute("disabled", ""); else button.removeAttribute("disabled"); };
+        const draw = () => { button.textContent = current.label; if (current.disabled) button.setAttribute("disabled", ""); else button.removeAttribute("disabled"); };
         button.addEventListener("click", () => { if (!current.disabled) void current.onClick(); });
         draw();
         container.append(button);
@@ -61,7 +68,8 @@ function host(options: { languages?: string[]; hasKey?: boolean; saveFails?: str
     press(input, "Enter");
     await flush();
   };
-  return { document, calls, actions, placements, dialogs, stop, click, button, pick,
+  const voice = (root: Element) => popover.read(root.querySelector<HTMLElement>("[data-plugin-setting=voice]")!);
+  return { document, calls, actions, placements, dialogs, stop, click, button, pick, voice,
     setLanguages: async (next: string[]) => { languages = next; for (const listener of listeners) listener({ topic: "changed", data: {} }); await flush(); },
     saved: () => calls.filter(([method]) => method.startsWith("save-")) };
 }
@@ -86,7 +94,7 @@ test("with a language already listed there is no button", async () => {
   assert.equal(h.placements.size + h.actions.size, 0);
 });
 
-test("setup saves the languages with Save, then asks for the key, which Later leaves unset", async () => {
+test("setup saves the languages with Save, then asks for the key and a voice, which Later leaves unset", async () => {
   const h = host();
   await flush();
   await h.actions.get("setup")!.run();
@@ -103,32 +111,52 @@ test("setup saves the languages with Save, then asks for the key, which Later le
   const second = h.dialogs[1]!;
   assert.equal(second.node.querySelector(".lh-key__name")!.textContent, "ElevenLabs API key");
   assert.equal(second.node.querySelector<HTMLElement>(".lh-key__editor")!.hidden, false, "the field is open");
+  assert.equal(h.voice(second.node).disabled, true, "no voices without a key");
   await h.click(h.button(second.node, "Later"));
   assert.equal(second.open, false);
   assert.equal(h.saved().length, 1);
 });
 
-test("the key dialog saves the key and closes; a refused key stays with its reason", async () => {
-  for (const saveFails of [undefined, "That does not look like an ElevenLabs API key."]) {
-    const h = host({ saveFails });
-    await flush();
-    await h.actions.get("setup")!.run();
-    await flush();
-    await h.pick(h.dialogs[0]!.node, "Spanish");
-    await h.click(h.button(h.dialogs[0]!.node, "Save"));
-    const dialog = h.dialogs[1]!;
-    const input = dialog.node.querySelector<HTMLInputElement>(".lh-key__input")!;
-    input.value = "  sk_test_key_value_0123456789  ";
-    press(input, "Enter");
-    await flush();
-    assert.deepEqual(h.calls.filter(([method]) => method === "save-key"), [["save-key", { apiKey: "sk_test_key_value_0123456789" }]]);
-    assert.equal(dialog.open, saveFails !== undefined);
-    if (saveFails) assert.equal(dialog.node.querySelector(".lh-key__error")!.textContent, saveFails);
-  }
+test("saving the key lists the voices in the same dialog; choosing one saves it and Done closes", async () => {
+  const h = host();
+  await flush();
+  await h.actions.get("setup")!.run();
+  await flush();
+  await h.pick(h.dialogs[0]!.node, "Spanish");
+  await h.click(h.button(h.dialogs[0]!.node, "Save"));
+  const dialog = h.dialogs[1]!;
+  const input = dialog.node.querySelector<HTMLInputElement>(".lh-key__input")!;
+  input.value = "  sk_test_key_value_0123456789  ";
+  press(input, "Enter");
+  await flush();
+  assert.deepEqual(h.calls.filter(([method]) => method === "save-key"), [["save-key", { apiKey: "sk_test_key_value_0123456789" }]]);
+  assert.equal(dialog.open, true);
+  assert.equal(h.voice(dialog.node).disabled, false);
+  await h.voice(dialog.node).onChange("voice-diego");
+  assert.deepEqual(h.calls.filter(([method]) => method === "choose-voice"), [["choose-voice", { target: "listening", voiceId: "voice-diego" }]]);
+  await h.click(h.button(dialog.node, "Done"));
+  assert.equal(dialog.open, false);
 });
 
-test("a saved key is not asked for again, and closing the first dialog saves nothing", async () => {
-  const h = host({ hasKey: true });
+test("a refused key stays in the field with its reason, and no voices are asked for", async () => {
+  const saveFails = "That does not look like an ElevenLabs API key.";
+  const h = host({ saveFails });
+  await flush();
+  await h.actions.get("setup")!.run();
+  await flush();
+  await h.pick(h.dialogs[0]!.node, "Spanish");
+  await h.click(h.button(h.dialogs[0]!.node, "Save"));
+  const dialog = h.dialogs[1]!;
+  const input = dialog.node.querySelector<HTMLInputElement>(".lh-key__input")!;
+  input.value = "short";
+  press(input, "Enter");
+  await flush();
+  assert.equal(dialog.node.querySelector(".lh-key__error")!.textContent, saveFails);
+  assert.equal(h.calls.filter(([method]) => method === "list-voices").length, 0);
+});
+
+test("with a key and a voice already saved there is no second dialog, and closing the first saves nothing", async () => {
+  const h = host({ hasKey: true, voiceId: "voice-diego" });
   await flush();
   await h.actions.get("setup")!.run();
   await flush();
@@ -140,6 +168,18 @@ test("a saved key is not asked for again, and closing the first dialog saves not
   await h.pick(h.dialogs[1]!.node, "Spanish");
   await h.click(h.button(h.dialogs[1]!.node, "Save"));
   assert.equal(h.dialogs.length, 2);
+});
+
+test("with a key but no voice, the second dialog asks for the voice", async () => {
+  const h = host({ hasKey: true });
+  await flush();
+  await h.actions.get("setup")!.run();
+  await flush();
+  await h.pick(h.dialogs[0]!.node, "Spanish");
+  await h.click(h.button(h.dialogs[0]!.node, "Save"));
+  const dialog = h.dialogs[1]!;
+  assert.equal(dialog.node.querySelector<HTMLElement>(".lh-key__editor")!.hidden, true, "the saved key is not asked for again");
+  assert.equal(h.voice(dialog.node).disabled, false);
 });
 
 test("the key row in the settings: masked and closed, opens to Save, Cancel and Delete; Escape closes only the row", async () => {

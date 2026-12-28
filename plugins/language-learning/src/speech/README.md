@@ -15,7 +15,7 @@ small interface so others can be added later.
 
 ## Core plugin and setup
 
-Language Learning is a Core plugin, off until you enable it in **Settings → Core plugins**. Then press **Language Learning** in the sidebar: it asks for your languages and your API key. Everything can be changed later on the plugin's settings page, which has:
+Language Learning is a Core plugin, off until you enable it in **Settings → Core plugins**. Then press **Language Learning** in the sidebar: it asks for your languages, then for your API key and a listening voice. Everything can be changed later on the plugin's settings page, which has:
 
 1. **Provider**: ElevenLabs (the only provider in this version).
 2. **API key**: open the row, paste an ElevenLabs API key and press **Save**. Only a
@@ -33,7 +33,8 @@ Then come two parts that share the key.
    chosen model is never replaced automatically: if it later disappears from your
    account's list, it stays selected and the settings page warns you.
 4. **Voice**: choose one of your ElevenLabs voices (`GET /v2/voices`, including the
-   default voices, up to 300), or paste a Voice ID. A pasted ID is checked with
+   default voices, up to 300), or paste a Voice ID. A voice is listed by its name, without
+   any description that follows a dash in it, and under that its gender, age and accent. A pasted ID is checked with
    `GET /v1/voices/{id}` and shown by name. Without "Voices: Read" the list is
    unavailable and a pasted ID is saved as it is. One voice speaks every listening
    question. No voice ships with the plugin.

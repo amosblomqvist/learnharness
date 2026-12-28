@@ -112,7 +112,7 @@ An item is reassessed when the weight of its new observations reaches 6. It is r
 
 The ladders set a lowest and a highest level for each word, and the auditor picks inside that range. The level is at least "recognizes" when any ability is passed, at least "understands" when recalling it with a cue (or harder) or writing down what was heard is passed, and at least "produces" when recalling it with a cue is reliable. It is at most "claimed" when the learner only said they know it, "unknown" with no answer at all, "understands" when the learner was never asked to recall it, and "produces with help" when they were asked and never passed. The auditor sees the ability states and the range. A level outside the range is moved to the nearest end when it is saved.
 
-The weights and limits have no controls. They are read from `repository/settings.json`, and **Reset to defaults** on the plugin's settings page restores them. Changes apply only to evidence that hasn't been assessed yet.
+**Share of reviews you aim to remember** (`retention`, 80–97%) is a slider on the plugin's settings page. The other weights and limits have no controls. All are read from `repository/settings.json`, and **Reset to defaults** on the plugin's settings page restores them. Changes apply only to evidence that hasn't been assessed yet.
 
 ## Review schedule
 

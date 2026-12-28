@@ -4,6 +4,7 @@ import { element } from "./dom.ts";
 import { keyFieldState, mountKeyField } from "./key-field.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, type ShowQuestions } from "./settings-shape.ts";
 import type { ModelInfo, VoiceRef } from "./engine/provider.ts";
+import { mountVoiceRow, voiceLines, voiceName, type VoiceOption, type VoiceRow, type VoiceRowHandle } from "./voice-picker.ts";
 import { languageName } from "../repository/sessions/languages.ts";
 
 type Ctx = Pick<PluginFrontendContext, "call" | "ui" | "onNotification" | "signal">;
@@ -42,7 +43,9 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   const keySlot = element(document, "div", "");
   const listeningSection = element(document, "section", "lh-listening-section");
   listeningSection.dataset.testid = "listening-settings-listening";
-  const rowsSlot = element(document, "div", "");
+  const modelSlot = element(document, "div", "");
+  const voiceSlot = element(document, "div", "");
+  const pasteSlot = element(document, "div", "");
   // One voice per language of the repository's list, under the listening voice it falls back to.
   const languageGroup = element(document, "div", "lh-listening-group");
   languageGroup.dataset.testid = "listening-settings-languages";
@@ -55,7 +58,7 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   listeningSection.append(
     element(document, "h3", "lh-listening-section__title", "Listening questions"),
     element(document, "p", "lh-listening-settings__hint", "One voice reads a sentence; you answer."),
-    rowsSlot, languageGroup);
+    modelSlot, voiceSlot, pasteSlot, languageGroup);
   const dialogueSection = element(document, "section", "lh-listening-section");
   dialogueSection.dataset.testid = "listening-settings-dialogue";
   const dialogueModelSlot = element(document, "div", "");
@@ -65,11 +68,12 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     element(document, "p", "lh-listening-settings__hint", SCENE_VOICE_HINT));
   const voicesList = element(document, "ul", "lh-listening-voices");
   const addVoiceSlot = element(document, "div", "");
+  const addPasteSlot = element(document, "div", "");
   const showQuestionsSlot = element(document, "div", "");
   dialogueSection.append(
     element(document, "h3", "lh-listening-section__title", "Dialogue questions"),
     element(document, "p", "lh-listening-settings__hint", "Two or three people talk; you work out what they mean to each other."),
-    dialogueModelSlot, voicesLabel, voicesList, addVoiceSlot, showQuestionsSlot);
+    dialogueModelSlot, voicesLabel, voicesList, addVoiceSlot, addPasteSlot, showQuestionsSlot);
   const error = element(document, "p", "lh-listening-settings__error");
   error.setAttribute("role", "alert");
   root.append(notice, providerSlot, keySlot, listeningSection, dialogueSection, error);
@@ -82,11 +86,14 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
   let voices: VoiceRef[] | undefined;
   let voicesError: string | undefined;
   let providerRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
-  let rows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let modelRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let pasteRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let voiceRow: VoiceRowHandle | undefined;
   let dialogueModelRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
-  let addVoiceRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let addVoicePaste: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let addVoiceRow: VoiceRowHandle | undefined;
   let showQuestionsRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
-  let languageRows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  const languageRows = new Map<string, VoiceRowHandle>();
   /** The repository's languages list, read from its settings; undefined until read. */
   let languages: string[] | undefined;
   let busy = false;
@@ -123,11 +130,6 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       onChange,
     };
   };
-  /** "Name · gender · age · accent", or the bare ID when the name couldn't be read. */
-  const voiceLabel = (voice: VoiceRef) => {
-    const labels = ["gender", "age", "accent"].map(key => voice.labels?.[key]).filter((value): value is string => Boolean(value));
-    return [voice.name ?? `Voice ID ${voice.voiceId}`, ...labels].join(" · ");
-  };
   const voicesDescription = (current: ListeningStatus, fallback: string) =>
     !current.voicesReadable ? "Your API key lacks \"Voices: Read\", so your voices can't be listed. Turn it on in ElevenLabs, or paste a Voice ID below."
       : voicesError ? `Couldn't load your voices: ${voicesError}`
@@ -138,25 +140,16 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     validate: (value: string) => value.length > 200 ? "Voice IDs are shorter than 200 characters." : undefined,
     onChange: async (value: string) => { if (value.trim()) await choose(target, value.trim()); },
   });
-  const rowsSchema = (current: ListeningStatus): PluginSettingsSchema => {
+  const option = (voice: VoiceRef): VoiceOption => ({ value: voice.voiceId, voice });
+  const listeningVoice = (current: ListeningStatus): VoiceRow => {
     const listed = voices ?? [];
     const savedListed = listed.some(voice => voice.voiceId === current.voiceId);
-    const voiceOptions = [
-      ...(current.voiceId ? [] : [{ value: "", label: "Choose a voice…" }]),
-      ...listed.map(voice => ({ value: voice.voiceId, label: voiceLabel(voice) })),
-      ...(current.voiceId && !savedListed ? [{ value: current.voiceId, label: voiceLabel(current.voice ?? { voiceId: current.voiceId }) }] : []),
-    ];
     return {
-      rows: [
-        modelRow("model", current, models, current.hasKey, "The model decides which languages work and how long the spoken text may be.", async modelId => { await save({ modelId }); }),
-        {
-          key: "voice", type: "dropdown", label: "Voice", value: current.voiceId, options: voiceOptions,
-          disabled: !voices,
-          description: voicesDescription(current, "Speaks every language that has no voice of its own below."),
-          onChange: async voiceId => { if (voiceId) await choose("listening", voiceId); },
-        },
-        pasteRow("voicePaste", "listening", false, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans)."),
-      ],
+      key: "voice", label: "Voice", value: current.voiceId, placeholder: "Choose a voice…",
+      options: [...listed.map(option), ...(current.voiceId && !savedListed ? [option(current.voice ?? { voiceId: current.voiceId })] : [])],
+      disabled: !voices,
+      hint: voicesDescription(current, "Speaks every language that has no voice of its own below."),
+      onChange: async voiceId => { await choose("listening", voiceId); },
     };
   };
   /** The repository's languages in their order, then any other language that has a saved voice. */
@@ -165,46 +158,45 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
     const listedCodes = languages ?? [];
     return [...listedCodes, ...saved.filter(code => !listedCodes.includes(code))];
   };
-  const languageSchema = (current: ListeningStatus): PluginSettingsSchema => ({
-    rows: voicedLanguages(current).map(code => {
-      const name = languageName(code);
-      const saved = current.languageVoices?.[code];
-      const listedVoices = voices ?? [];
-      const options = [
-        { value: "", label: LANGUAGE_VOICE_TEXT.same },
-        ...listedVoices.map(voice => ({ value: voice.voiceId, label: voiceLabel(voice) })),
-        ...(saved && !listedVoices.some(voice => voice.voiceId === saved.voiceId) ? [{ value: saved.voiceId, label: voiceLabel(saved) }] : []),
-      ];
-      return {
-        key: `languageVoice-${code}`, type: "dropdown" as const, label: LANGUAGE_VOICE_TEXT.row(name), value: saved?.voiceId ?? "", options,
-        disabled: !voices,
-        ...(saved ? {} : { description: LANGUAGE_VOICE_TEXT.none(name) }),
-        onChange: async (voiceId: string) => {
-          if (voiceId === (saved?.voiceId ?? "")) return;
-          await chooseLanguage(code, voiceId);
-        },
-      };
-    }),
-  });
+  const languageVoice = (current: ListeningStatus, code: string): VoiceRow => {
+    const name = languageName(code);
+    const saved = current.languageVoices?.[code];
+    const listed = voices ?? [];
+    return {
+      key: `languageVoice-${code}`, label: LANGUAGE_VOICE_TEXT.row(name), value: saved?.voiceId ?? "",
+      options: [{ value: "", text: LANGUAGE_VOICE_TEXT.same }, ...listed.map(option), ...(saved && !listed.some(voice => voice.voiceId === saved.voiceId) ? [option(saved)] : [])],
+      disabled: !voices,
+      ...(saved ? {} : { hint: LANGUAGE_VOICE_TEXT.none(name) }),
+      onChange: async voiceId => { await chooseLanguage(code, voiceId); },
+    };
+  };
+  /** One row per language, in the list's order. A row is kept across draws, so its button keeps focus. */
+  const renderLanguages = (current: ListeningStatus) => {
+    const codes = voicedLanguages(current);
+    languageGroup.hidden = codes.length === 0;
+    for (const [code, handle] of languageRows) if (!codes.includes(code)) { handle.node.remove(); languageRows.delete(code); }
+    codes.forEach((code, index) => {
+      let handle = languageRows.get(code);
+      if (handle) handle.update(languageVoice(current, code));
+      else languageRows.set(code, handle = mountVoiceRow(document, ctx.ui, signal, languageVoice(current, code)));
+      if (languageRowsSlot.children[index] !== handle.node) languageRowsSlot.insertBefore(handle.node, languageRowsSlot.children[index] ?? null);
+    });
+  };
   const dialogueModelSchema = (current: ListeningStatus): PluginSettingsSchema => ({
     rows: [modelRow("dialogueModel", current.dialogue, dialogueModels, current.hasKey,
       dialogueModels && dialogueModels.length === 0 ? "Your account lists no Eleven v3 or v4 model. Dialogues need one of them." : "Dialogues need Eleven v3 or v4.",
       async dialogueModelId => { await save({ dialogueModelId }); })],
   });
-  const addVoiceSchema = (current: ListeningStatus): PluginSettingsSchema => {
+  const addVoice = (current: ListeningStatus): VoiceRow => {
     const full = current.dialogue.voices.length >= MAX_DIALOGUE_VOICES;
     const available = (voices ?? []).filter(voice => !current.dialogue.voices.some(chosen => chosen.voiceId === voice.voiceId));
     return {
-      rows: [
-        {
-          key: "dialogueVoiceAdd", type: "dropdown", label: "Add from my voices", value: "",
-          options: [{ value: "", label: full ? `${MAX_DIALOGUE_VOICES} voices chosen` : "Choose a voice…" }, ...available.map(voice => ({ value: voice.voiceId, label: voiceLabel(voice) }))],
-          disabled: !voices || full,
-          description: full ? `Remove a voice to add another.` : voicesDescription(current, "Your ElevenLabs voices."),
-          onChange: async voiceId => { if (voiceId) await choose("dialogue", voiceId); },
-        },
-        pasteRow("dialogueVoicePaste", "dialogue", full, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans)."),
-      ],
+      key: "dialogueVoiceAdd", label: "Add from my voices", value: "",
+      placeholder: full ? `${MAX_DIALOGUE_VOICES} voices chosen` : "Choose a voice…",
+      options: available.map(option),
+      disabled: !voices || full,
+      hint: full ? `Remove a voice to add another.` : voicesDescription(current, "Your ElevenLabs voices."),
+      onChange: async voiceId => { await choose("dialogue", voiceId); },
     };
   };
   const showQuestionsSchema = (current: ListeningStatus): PluginSettingsSchema => ({
@@ -234,9 +226,9 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       const remove = element(document, "button", "lh-listening-button", "Remove");
       remove.type = "button";
       remove.disabled = busy;
-      remove.setAttribute("aria-label", `Remove ${voice.name ?? voice.voiceId}`);
+      remove.setAttribute("aria-label", `Remove ${voiceName(voice)}`);
       remove.addEventListener("click", () => { void run(() => ctx.call<ListeningStatus>("remove-dialogue-voice", { voiceId: voice.voiceId })); }, { signal });
-      item.append(element(document, "span", "lh-listening-voices__name", voiceLabel(voice)), remove);
+      item.append(voiceLines(document, voice), remove);
       voicesList.append(item);
     }
   };
@@ -255,13 +247,16 @@ export function mountSettings(container: HTMLElement, hostSignal: AbortSignal, c
       return ctx.ui.mountSettingsRows(slot, schema, { signal });
     };
     providerRows = mount(providerRows, providerSlot, providerSchema(status));
-    rows = mount(rows, rowsSlot, rowsSchema(status));
-    const languageSchemaNow = languageSchema(status);
-    languageGroup.hidden = languageSchemaNow.rows.length === 0;
-    languageRows = mount(languageRows, languageRowsSlot, languageSchemaNow);
+    modelRows = mount(modelRows, modelSlot, { rows: [modelRow("model", status, models, status.hasKey, "The model decides which languages work and how long the spoken text may be.", async modelId => { await save({ modelId }); })] });
+    if (voiceRow) voiceRow.update(listeningVoice(status));
+    else voiceSlot.append((voiceRow = mountVoiceRow(document, ctx.ui, signal, listeningVoice(status))).node);
+    pasteRows = mount(pasteRows, pasteSlot, { rows: [pasteRow("voicePaste", "listening", false, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans).")] });
+    renderLanguages(status);
     dialogueModelRows = mount(dialogueModelRows, dialogueModelSlot, dialogueModelSchema(status));
     renderVoices(status);
-    addVoiceRows = mount(addVoiceRows, addVoiceSlot, addVoiceSchema(status));
+    if (addVoiceRow) addVoiceRow.update(addVoice(status));
+    else addVoiceSlot.append((addVoiceRow = mountVoiceRow(document, ctx.ui, signal, addVoice(status))).node);
+    addVoicePaste = mount(addVoicePaste, addPasteSlot, { rows: [pasteRow("dialogueVoicePaste", "dialogue", status.dialogue.voices.length >= MAX_DIALOGUE_VOICES, "For a voice that isn't listed, such as one from the Voice Library (not on free ElevenLabs plans).")] });
     showQuestionsRows = mount(showQuestionsRows, showQuestionsSlot, showQuestionsSchema(status));
   };
   /** Counts the times the lists were forgotten, so a list asked for before is dropped when it arrives. */

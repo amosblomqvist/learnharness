@@ -279,6 +279,29 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
   font-size: 12px;
   line-height: 16px;
 }
+/* A voice row, drawn as the app's settings rows are, and the voices in its popover. */
+.lh-row { min-width: 0; }
+.lh-row__line { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 0; padding: 0.25rem 0; }
+.lh-row__text { display: block; min-width: 0; }
+.lh-row__label { display: block; font-family: var(--font-prose); font-size: var(--lh-prose-size); }
+.lh-row__hint { display: block; font-size: 12px; line-height: 16px; color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 70%, transparent); }
+.lh-row__hint[hidden] { display: none; }
+.lh-row__error { margin: 0; font-size: 12px; color: var(--lh-error, #ef4444); }
+.lh-row__error:empty { display: none; }
+.lh-voice-trigger { display: flex; flex: 0 1 auto; align-items: center; gap: 0.25rem; min-width: 6rem; max-width: 14rem; height: 1.75rem; padding: 0 0.375rem; border: 1px solid var(--border, #434343); border-radius: 0.25rem; background: var(--background, transparent); color: var(--foreground, #e6e6e6); font-family: var(--font-ui); font-size: 12px; cursor: pointer; }
+.lh-voice-trigger:hover:not(:disabled) { border-color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 50%, transparent); }
+.lh-voice-trigger:disabled { opacity: 0.4; cursor: not-allowed; }
+.lh-voice-trigger__value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.lh-voice-trigger__arrow { color: var(--muted-foreground, #8d8d8d); }
+.lh-voices { display: flex; flex-direction: column; gap: 2px; width: 16rem; max-width: calc(100vw - 3rem); max-height: min(18rem, 50vh); overflow-y: auto; }
+.lh-voice-option { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 0.5rem; width: 100%; padding: 0.375rem 0.5rem; border: 0; border-radius: 0.5rem; background: transparent; text-align: left; color: var(--foreground, #e6e6e6); cursor: pointer; }
+.lh-voice-option[aria-selected="true"] { background: color-mix(in srgb, var(--muted, #262626) 60%, transparent); }
+.lh-voice-option:hover, .lh-voice-option:focus-visible { background: var(--accent, #262626); }
+.lh-voice-option:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: -2px; }
+.lh-voice { display: block; min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+.lh-voice__name { display: block; font-family: var(--font-ui); font-size: 12px; line-height: 16px; color: var(--foreground, #e6e6e6); }
+.lh-voice__traits { display: block; color: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 70%, transparent); }
+
 /* The API key row, as Settings → Keys draws it (components/settings/keys-section.tsx). */
 .lh-key { min-width: 0; font-family: var(--font-ui); font-size: 12px; line-height: 16px; }
 .lh-key__closed, .lh-key__editor { display: flex; align-items: center; min-width: 0; padding: 0.375rem 0.25rem; border-radius: 0.25rem; }
@@ -342,7 +365,6 @@ label.lh-listening-option:has(input:disabled) { cursor: default; opacity: 0.7; }
 .lh-listening-voices__label { margin: 0; font-family: var(--font-prose); font-size: var(--lh-prose-size); }
 .lh-listening-voices { display: flex; flex-direction: column; gap: 0.375rem; margin: 0; padding: 0; list-style: none; min-width: 0; }
 .lh-listening-voices__item { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; }
-.lh-listening-voices__name { min-width: 0; overflow-wrap: anywhere; font-size: 0.875rem; }
 .lh-listening-voices__empty { color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
 
 .lh-listening-lines { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.5rem 0 0; padding: 0; list-style: none; min-width: 0; }

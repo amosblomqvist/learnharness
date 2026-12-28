@@ -1,7 +1,7 @@
 /** Frontend entry: one activation for the speech part and the repository part, the first-time setup, and one settings
- * page: the languages, then speech, then the reset button. */
+ * page: the languages, then speech, then the review share and the reset button. */
 import type { PluginFrontendContext } from "learnharness-plugin-api";
-import { activate as activateRepository, mountSettings as mountRepositorySettings } from "./repository/main.ts";
+import { activate as activateRepository, mountReviewSetting, mountSettings as mountRepositorySettings } from "./repository/main.ts";
 import { activate as activateSpeech, type SharedSound } from "./speech/main.ts";
 import { mountSettings as mountSpeechSettings } from "./speech/settings-view.ts";
 import { activateSetup } from "./setup.ts";
@@ -19,11 +19,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<void> {
       node.className = className;
       return node;
     };
-    const page = part("lh-settings"), languages = part(""), speech = part(""), end = part("lh-settings__end");
-    page.append(languages, speech, end);
+    const page = part("lh-settings"), languages = part(""), speech = part(""), review = part(""), end = part("lh-settings__end");
+    page.append(languages, speech, review, end);
     container.append(page);
     mountRepositorySettings(ctx, languages, signal);
     const disposeSpeech = mountSpeechSettings(speech, signal, ctx);
+    mountReviewSetting(ctx, review, signal);
     mountReset(ctx, end, signal);
     return () => { disposeSpeech(); page.remove(); };
   }));

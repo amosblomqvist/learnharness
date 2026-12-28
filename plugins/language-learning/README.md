@@ -9,9 +9,9 @@ Which languages are supported, and how each one is handled: `docs/language-suppo
 
 It is a Core plugin, off until you enable it in **Settings → Core plugins**. Its id is `language-learning`. Its files live in `<learning data>/core-plugin-data/language-learning/`.
 
-The plugin has one settings page: the languages, then speech (provider, API key, listening and dialogue questions), then **Reset to defaults**, which restores the speech choices and keeps the languages and the key.
+The plugin has one settings page: the languages, then speech (provider, API key, listening and dialogue questions), then the share of reviews you aim to remember, then **Reset to defaults**, which restores the speech choices and the weights and limits, and keeps the languages and the key.
 
-While no language is listed, the sidebar has a **Language Learning** button (`src/setup.ts`). It asks for the languages, then for the ElevenLabs API key, which can be left for later.
+While no language is listed, the sidebar has a **Language Learning** button (`src/setup.ts`). It asks for the languages, then in one dialog for the ElevenLabs API key and the listening voice, which can be left for later.
 
 The speech part hands the repository's word page its player, its single playback slot and its "can speak this language" check (`src/main.ts`), so a Play on the page stops any other playback of the plugin.
 

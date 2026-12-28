@@ -27,14 +27,14 @@ export interface KeyFieldOptions extends KeyFieldState {
   /** A thrown error is shown under the row and the field stays open. */
   save(key: string): Promise<void>;
   remove?(): Promise<void>;
-  /** The setup dialog: the field is open from the start, and this button leaves it for later. */
-  later?(): void;
+  /** The setup dialog: the field is open from the start while no key is saved. */
+  setup?: boolean;
   signal: AbortSignal;
 }
 
 export function mountKeyField(container: HTMLElement, options: KeyFieldOptions): { update(state: KeyFieldState): void; focus(): void } {
   const document = container.ownerDocument;
-  const { signal, later } = options;
+  const { signal, setup } = options;
   const button = (className: string, text: string) => {
     const node = element(document, "button", className, text);
     node.type = "button";
@@ -64,10 +64,10 @@ export function mountKeyField(container: HTMLElement, options: KeyFieldOptions):
   input.spellcheck = false;
   input.placeholder = "Paste key…";
   const save = button("lh-key__save", "Save");
-  const cancel = button("lh-key__cancel", later ? "Later" : "Cancel");
+  const cancel = button("lh-key__cancel", "Cancel");
   const remove = button("lh-key__delete", "Delete");
   const editorLink = link();
-  editor.append(name, input, ...(later ? [editorLink] : []), save, cancel, remove);
+  editor.append(name, input, ...(setup ? [editorLink] : []), save, cancel, remove);
 
   const error = element(document, "p", "lh-key__error");
   error.setAttribute("role", "alert");
@@ -75,7 +75,7 @@ export function mountKeyField(container: HTMLElement, options: KeyFieldOptions):
   container.append(root);
 
   let current: KeyFieldState = options;
-  let open = later !== undefined;
+  let open = setup === true && !options.masked;
   let busy = false;
   const render = () => {
     row.hidden = open;
@@ -91,6 +91,8 @@ export function mountKeyField(container: HTMLElement, options: KeyFieldOptions):
     }
     input.disabled = busy;
     cancel.disabled = busy;
+    // With no key saved yet, the setup dialog has nothing to go back to.
+    cancel.hidden = setup === true && !current.masked;
     remove.disabled = busy;
     save.disabled = busy || !input.value.trim();
     remove.hidden = !current.masked || !options.remove;
@@ -123,11 +125,11 @@ export function mountKeyField(container: HTMLElement, options: KeyFieldOptions):
   input.addEventListener("input", render, { signal });
   input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); submit(); } }, { signal });
   save.addEventListener("click", submit, { signal });
-  cancel.addEventListener("click", () => { if (later) later(); else show(false); }, { signal });
+  cancel.addEventListener("click", () => show(false), { signal });
   remove.addEventListener("click", () => { void run(async () => { await options.remove!(); }, () => input.focus()); }, { signal });
   // Escape closes the open row and leaves the settings open. In the setup dialog it closes the dialog.
   editor.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !later) { event.preventDefault(); show(false); }
+    if (event.key === "Escape" && !setup) { event.preventDefault(); show(false); }
   }, { signal });
   signal.addEventListener("abort", () => root.remove(), { once: true });
   render();
