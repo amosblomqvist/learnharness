@@ -216,12 +216,23 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 					<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
 						{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 					</span>
+					{/* Same confirm-then-dismiss path as Esc (lh:kbd-abort-turn), made visible. */}
+					<Button
+						type="button"
+						variant="ghost"
+						data-testid="practice-skip"
+						disabled={compactionRunning}
+						onClick={() => window.dispatchEvent(new CustomEvent("lh:kbd-abort-turn"))}
+						className="ml-auto h-9 rounded-[6px] px-3 text-sm font-medium text-muted-foreground"
+					>
+						Skip
+					</Button>
 					<Button
 						type="button"
 						data-testid="practice-send"
 						disabled={(customInput ? !customInput.ready : (!thinking.trim() && !hasPendingInput && !clipboard.images.length)) || compactionRunning || preparing}
 						onClick={() => submit()}
-						className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+						className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
 					>
 						{customInput ? "Submit" : "Submit thinking"}
 					</Button>

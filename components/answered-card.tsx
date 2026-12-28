@@ -129,6 +129,14 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 		? { gridTemplateColumns: `minmax(0, 1fr) calc(${columns.answer}px - ${ANSWER_COLUMN_INSET_CSS})`, columnGap: COLUMN_GAP_CSS }
 		: undefined;
 
+	if (answer.dismissed) {
+		return (
+			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+				<bdi className="font-medium">{answer.questionText}</bdi> — skipped
+			</div>
+		);
+	}
+
 	const isQuiz = answer.kind === "quiz";
 	const isExplain = answer.kind === "explain";
 	const selectedIdx = new Set(answer.answers.map((a) => a.index));
@@ -205,14 +213,14 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span>“<PathText text={answer.other} />”</span>
+							<span dir="auto">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>
 			)}
 
 			{freeForm ? <LearnerAnswer text={answer.text} images={answer.images?.answer} /> : <>
-				{answer.text && <div className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
+				{answer.text && <div dir="auto" className="lh-prose mt-2 whitespace-pre-wrap">“<PathText text={answer.text} />”</div>}
 				<SubmittedImages images={answer.images?.answer} />
 			</>}
 

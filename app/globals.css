@@ -467,6 +467,28 @@ body {
 	--lh-md-list-inset: 1.5rem;
 	padding-left: var(--lh-md-list-inset);
 }
+/* Hebrew/RTL: real lists indent from the logical start edge, so a dir="auto"
+   list indents from the right. Nested lists too (streamdown's [li_&]:pl-6 is
+   physical-left). Source-editor lines (data-lh-md-list) keep upstream's rule. */
+.lh-prose :where(ul, ol) {
+	padding-left: 0;
+	padding-inline-start: var(--lh-md-list-inset, 1.5rem);
+}
+.lh-prose :where(li ul, li ol) {
+	padding-left: 0;
+	padding-inline-start: 1.5rem;
+}
+
+/* Bidi (Hebrew): each text block takes its own direction from dir="auto"
+   (components/md-bidi.ts). Inline math is an isolate so an equation never
+   reorders the Hebrew words around it, and stays LTR inside. */
+.lh-prose .katex {
+	unicode-bidi: isolate;
+	direction: ltr;
+}
+.lh-prose .katex-display {
+	direction: ltr;
+}
 
 /* A flat editable line carries its parser-proven container depth instead of
    multiple nested HTML boxes. Keep the same list item rules in both surfaces. */
@@ -1483,4 +1505,14 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 @media (prefers-reduced-motion: reduce) {
 	.lh-source-highlight,
 	.lh-focus-flash { animation-timing-function: step-end; }
+}
+
+/* Quiz option rows: useRtlRowMark (components/question-option-presentation.tsx)
+   sets data-rtl when the label text resolves RTL; mirror the row so the
+   letter/mark sits on the right, next to where the text starts. */
+.qc-opt-row[data-rtl] {
+	flex-direction: row-reverse;
+}
+.qc-opt-row[data-rtl] > .qc-opt-label {
+	flex: 1 1 0%;
 }

@@ -520,7 +520,7 @@ function QuestionDockForm({
 	const nativeCanSubmit =
 		qd.mode === "text"
 			? text.trim().length > 0 || clipboard.images.length > 0
-			: sel.dontKnow || (sel.otherSelected && other.trim().length > 0) || sel.selected.size > 0;
+			: sel.dontKnow || (sel.otherSelected && (other.trim().length > 0 || clipboard.images.length > 0)) || sel.selected.size > 0;
 
 	const canSubmit = nativeCanSubmit || hasPendingInput?.(qd) === true;
 	const currentQuestion = useRef(qd); currentQuestion.current = qd;
@@ -963,6 +963,11 @@ function QuestionDockForm({
 						<PathInput
 							ref={otherInputRef}
 							singleLine
+							onPasteImages={(event) => {
+								clipboard.onPasteImages(event);
+								// A pasted screenshot is part of the custom answer: select the row.
+								if (event.defaultPrevented) setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
+							}}
 							value={other}
 							onValueChange={(value) => {
 								setOther(value);
@@ -1141,9 +1146,19 @@ function QuestionDockForm({
 								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
 						</span>
 						<Button
+							type="button"
+							variant="ghost"
+							data-testid="question-skip"
+							disabled={compactionRunning}
+							onClick={() => window.dispatchEvent(new CustomEvent("lh:kbd-abort-turn"))}
+							className="ml-auto h-9 rounded-[6px] px-3 text-sm font-medium text-muted-foreground"
+						>
+							Skip
+						</Button>
+						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
-							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
+							className="h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
 							Submit answer
 						</Button>
