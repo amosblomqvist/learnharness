@@ -19,6 +19,7 @@ import {
 	resolveSettings,
 	resolveSideQuestionSpec,
 	resolveSlot,
+	resolveTeacherQuestionMode,
 } from "../src/core/settings-resolution.ts";
 import { BACKGROUND_MODEL_ROLES, sanitizeUserSettings, type UserSettings } from "../src/core/settings.ts";
 
@@ -297,5 +298,26 @@ describe("the graph channel gates (the wave's seam honoring)", () => {
 		assert.deepEqual(eff.agent.graphTools, {});
 		const off = resolveSettings({ version: 1, agent: { graphTools: { enabled: false } } });
 		assert.deepEqual(off.agent.graphTools, { enabled: false });
+	});
+});
+
+describe("resolveTeacherQuestionMode & resolveSettings passthrough (7-row compat matrix)", () => {
+	it("covers all legacy, adaptive, orthogonal, and corrupted disk states", () => {
+		assert.equal(resolveTeacherQuestionMode(undefined), "choice");
+		assert.equal(resolveTeacherQuestionMode({}), "choice");
+		assert.equal(resolveTeacherQuestionMode({ tools: { explain: false } }), "choice");
+		assert.equal(resolveTeacherQuestionMode({ tools: { explain: true } }), "free");
+		assert.equal(resolveTeacherQuestionMode({ teachQuestionMode: "adaptive", tools: { explain: false } }), "adaptive");
+		assert.equal(resolveTeacherQuestionMode({ teachQuestionMode: "adaptive", tools: { explain: true } }), "adaptive");
+		assert.equal(resolveTeacherQuestionMode({ teachQuestionMode: "choice", tools: { explain: true } }), "choice");
+
+		const bogusSanitized = sanitizeUserSettings({ version: 1, agent: { teachQuestionMode: "bogus", tools: { explain: true } } });
+		assert.equal(resolveTeacherQuestionMode(bogusSanitized?.agent), "free");
+
+		const effDefault = resolveSettings(null);
+		assert.equal(effDefault.agent.teachQuestionMode, undefined);
+		const effAdaptive = resolveSettings({ version: 1, agent: { teachQuestionMode: "adaptive", tools: { explain: false } } });
+		assert.equal(effAdaptive.agent.teachQuestionMode, "adaptive");
+		assert.equal(resolveTeacherQuestionMode(effAdaptive.agent), "adaptive");
 	});
 });
