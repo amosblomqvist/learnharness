@@ -5,7 +5,7 @@ import { PEN, ERASER, HAND, UNDO, MINUS, PLUS } from "./icons.ts";
 import { onLocaleChange, resolveLocale, t, type HasI18n, type Locale, type TranslationKey } from "./i18n.ts";
 import { referenceFor, mountReference, questionOccurrence } from "./reference.ts";
 import { catchZoom, questionWrap, referenceBounds, viewOrigin, wheelZoom, zoomAt, zoomStep, ZOOM_STEPS, type Offset } from "./geometry.ts";
-import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke } from "./strokes.ts";
+import { paintSegment, paintStroke, paintStrokes, strokeBounds, visibleStrokes, visibleUnderEraser, type Point, type Stroke, type Tool } from "./strokes.ts";
 import type { PublishReason, SessionSheet, Sheets } from "./state.ts";
 import { appPalette } from "./theme.ts";
 
@@ -16,7 +16,7 @@ export interface MountedSheet {
   canUndo(): boolean;
   undo(): void;
   togglePenEraser(): void;
-  selectHand(): void;
+  selectTool(tool: Tool): void;
   zoomOut(): void;
   zoomIn(): void;
   resetZoom(): void;
@@ -98,8 +98,8 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   const canUndo = () => editable() && !!state.draft?.strokes.length;
   const canClear = () => editable() && sheets.canClear(state);
   const undoHistory = () => { if (canUndo()) commitHistory(state.draft!.strokes.slice(0, -1)); };
-  const togglePenEraser = () => { if (editable()) sheets.setTool(state, state.tool === "pen" ? "eraser" : "pen"); };
-  const selectHand = () => { if (editable()) sheets.setTool(state, "hand"); };
+  const selectTool = (tool: Tool) => { if (editable() && state.tool !== tool) sheets.setTool(state, tool); };
+  const togglePenEraser = () => selectTool(state.tool === "pen" ? "eraser" : "pen");
   /** A client position relative to the unpanned origin, which zoomAt works in. */
   const fromOrigin = (clientX: number, clientY: number): Offset => {
     const rect = canvas.getBoundingClientRect(), base = viewOrigin(rect.width, rect.height, { x: 0, y: 0 }, state.draft!.anchored);
@@ -427,6 +427,6 @@ export function mountSheet(container: HTMLElement, ctx: PluginFrontendContext, s
   };
   signal.addEventListener("abort", dispose, { once: true });
   render(); prepare();
-  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectHand,
+  return { flush, dispose, canUseEditingShortcuts, canUndo, undo: undoHistory, togglePenEraser, selectTool,
     zoomOut, zoomIn, resetZoom };
 }

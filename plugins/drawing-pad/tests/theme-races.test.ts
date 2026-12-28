@@ -23,7 +23,7 @@ const bundle = await build({ stdin: { contents: `export {activate} from ${JSON.s
     builder.onLoad({ filter: /[\\/]src[\\/]sheet\.ts$/ }, () => ({ loader: "js", contents: `
       export const mountSheet=(_container,_ctx,sheets,state,input)=>{const probe=globalThis.__drawingThemeRace;Object.assign(probe,{sheets,state});
         probe.mounts.push({input,draft:state.draft});
-        return {flush(){},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
+        return {flush(){},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectTool(){}};};` }));
   } }] });
 const { activate } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0]!.text).toString("base64")}`) as {
   activate: typeof import("../src/main.ts").activate;

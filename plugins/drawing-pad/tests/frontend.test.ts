@@ -101,6 +101,11 @@ it("Draw declares the approved session shortcut and keyboard invocation toggles 
     assert.deepEqual(draw.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+d" });
     assert.deepEqual(undo.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+z" });
     assert.deepEqual(toggle.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+e" });
+    for (const [id, name] of [["pen", "Pen"], ["eraser", "Eraser"]]) {
+      const action = f.actions.get(id!)!;
+      assert.equal(action.name, name);
+      assert.deepEqual(action.shortcut, { scope: { views: ["drawing-pad"] } });
+    }
     const hand = f.actions.get("hand")!;
     assert.deepEqual(hand.shortcut, { scope: { sessions: ["teaching", "practice"] }, defaultBinding: "mod+shift+h" });
     for (const [id, defaultBinding] of [["zoom-out", "-"], ["zoom-in", "="], ["zoom-reset", "0"]])
@@ -111,6 +116,11 @@ it("Draw declares the approved session shortcut and keyboard invocation toggles 
     const disabled = undo.disabled as (context: PluginActionContext) => boolean;
     assert.equal((toggle.disabled as (context: PluginActionContext) => boolean)(context), true);
     await toggle.run(context);
+    for (const id of ["pen", "eraser"]) {
+      const action = f.actions.get(id)!;
+      assert.equal((action.disabled as (context: PluginActionContext) => boolean)(context), true);
+      await action.run(context);
+    }
     assert.equal((hand.disabled as (context: PluginActionContext) => boolean)(context), true); await hand.run(context);
     assert.equal(disabled(context), true); await undo.run(context); assert.equal(f.surface(), undefined);
     await draw.run(context); assert.equal(f.surface()?.title, "Drawing pad");
@@ -166,7 +176,7 @@ const refreshBundle = await build({ stdin: { contents: `export {activate} from $
       export const captureBackground=async()=>{throw new Error('not used');};` }));
     builder.onLoad({ filter: /[\\/]src[\\/]sheet\.ts$/ }, () => ({ loader: "js", contents: `
       export const mountSheet=(_container,_ctx,sheets,state,input,signal)=>{Object.assign(globalThis.__drawingRefreshProbe,{sheets,state,input,signal});
-        return {flush(){globalThis.__drawingRefreshProbe.flushed = state;},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectHand(){}};};` }));
+        return {flush(){globalThis.__drawingRefreshProbe.flushed = state;},dispose(){},canUseEditingShortcuts(){return false},canUndo(){return false},undo(){},togglePenEraser(){},selectTool(){}};};` }));
   } }] });
 const { activate: activateControlled } = await import(`data:text/javascript;base64,${Buffer.from(refreshBundle.outputFiles[0]!.text).toString("base64")}`) as {
   activate: typeof import("../src/main.ts").activate;
