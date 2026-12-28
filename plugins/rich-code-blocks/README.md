@@ -192,10 +192,16 @@ The renderer makes a compilation-only copy of each complete TikZ block. In a
 literal preamble it removes redundant top-level `\documentclass` and
 `\documentstyle` declarations (the fixed standalone wrapper still owns layout)
 and supplies `amsmath` immediately before `\begin{document}`. Loading it after
-authored packages preserves explicit package options. Class/style options are
-not applied; they do not select an alternative document class. Comments, grouped
-commands and document content are not stripped. Token-changing TeX primitives
-are not expanded or guessed at. Other packages/libraries still need declarations.
+authored packages preserves explicit package options. Without an explicit
+`document`, the copy wraps one complete top-level `tikzpicture`, `tikzcd`, or
+`circuitikz` in `document` and supplies `amsmath` without adding line breaks.
+This only applies when the diagram has no surrounding content except whitespace,
+comments and, before the diagram, literal class/style, package, TikZ or PGFPlots
+library and setup declarations (such as `\usepackage{pgfplots}` and
+`\pgfplotsset{compat=1.16}`). It does not evaluate arbitrary preamble commands or
+wrap multiple or mismatched environments, recognized verbatim constructs or
+blocks with trailing content. Class/style options are still ignored and diagrams
+still need their required packages and libraries.
 
 The original code block, saved chat history and model instructions are unchanged.
 There is no model repair request or retry loop. Genuine compilation failures show

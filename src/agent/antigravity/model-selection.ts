@@ -106,19 +106,28 @@ export async function setAdvertisedModel(client: AcpSelectionClient, session: un
 	return { ...record(result), sessionId };
 }
 
-async function ensurePermissionMode(client: AcpSelectionClient, session: unknown, sessionId: string, options?: AcpRequestOptions): Promise<unknown> {
+// A secondary setting may return only the changed option. If it also
+// reports an active model, it must still be the one selected for this turn.
+function assertUnchangedModel(result: unknown, modelId: string): void {
+	// A legacy confirmation may include the current ID without repeating its offers.
+	const active = acpModelOption(result)?.currentValue ?? nonempty(record(record(result)?.models)?.currentModelId);
+	if (active !== undefined && active !== modelId) throw new Error("Antigravity did not confirm the selected model.");
+}
+
+async function ensurePermissionMode(client: AcpSelectionClient, session: unknown, sessionId: string, modelId: string, options?: AcpRequestOptions): Promise<unknown> {
 	const mode = configSelect(session, (option) => option.id === "mode" || option.category === "mode");
 	if (!mode?.configId || mode.currentValue === "default") return session;
 	if (!mode.values.some((value) => value.id === "default")) throw new Error("Antigravity did not offer its default permission mode.");
 	const result = await client.request("session/set_config_option", { sessionId, configId: mode.configId, value: "default" }, options);
 	if (configSelect(result, (option) => option.id === mode.configId)?.currentValue !== "default") throw new Error("Antigravity did not confirm its default permission mode.");
+	assertUnchangedModel(result, modelId);
 	return result;
 }
 
 export async function selectAntigravityModel(client: AcpSelectionClient, session: unknown, modelId: string, thinkingLevel?: ThinkingLevel, options?: AcpRequestOptions): Promise<void> {
 	const sessionId = acpSessionId(session);
 	const selected = await setAdvertisedModel(client, session, modelId, options);
-	const permitted = await ensurePermissionMode(client, selected ?? session, sessionId, options);
+	const permitted = await ensurePermissionMode(client, selected ?? session, sessionId, modelId, options);
 	// Legacy model switching does not report the new model's effort choices.
 	const effort = selected === undefined ? undefined : acpEffortOption(permitted);
 	if (!effort?.configId) return;
@@ -133,4 +142,5 @@ export async function selectAntigravityModel(client: AcpSelectionClient, session
 	if (!value || value === effort.currentValue) return;
 	const result = await client.request("session/set_config_option", { sessionId, configId: effort.configId, value }, options);
 	if (acpEffortOption(result)?.currentValue !== value) throw new Error("Antigravity did not confirm the selected thinking level.");
+	assertUnchangedModel(result, modelId);
 }

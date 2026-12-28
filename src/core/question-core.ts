@@ -801,7 +801,7 @@ export function buildAnswer(qd: QuestionData, req: AnswerRequest, tool?: string)
 /** The dismissal record (ESC-abort from a pending question, owner
  *  2026-10-02): the minimum honest answer. The model sees
  *  {kind, dismissed:true} via compactAnswerForModel; the answered card
- *  renders the question text + "skipped". Rides the same answer path —
+ *  renders a collapsed question card. Rides the same answer path —
  *  the teacher acknowledges the skip in its next turn, exactly like any
  *  answer. */
 export function dismissedAnswer(kind: QuestionKind, questionText: string): QuestionAnswerData {

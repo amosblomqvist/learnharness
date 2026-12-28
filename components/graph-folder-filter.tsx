@@ -5,7 +5,6 @@ import { FolderIcon, FunnelIcon } from "lucide-react";
 import { graphFolderCheck, toggleGraphFolder, type SourceFolder, type SourceOrganization } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useInteractionLayers, type CloseReason } from "@/components/interaction-layers";
-import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { Hint } from "@/components/ui/hint";
 import { TreeCheckbox } from "@/components/tree-presentation";
 import { cn } from "@/lib/utils";
@@ -57,7 +56,7 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 		if (reason === "escape") triggerRef.current?.focus({ preventScroll: true });
 		setOpen(false);
 	}, []);
-	const popupLayer = usePopoverDismiss(rootRef, open, close, { layerRootRef: panelRef });
+	usePopoverDismiss(rootRef, open, close, { layerRootRef: panelRef });
 	const controls = () => Array.from(panelRef.current?.querySelectorAll<HTMLElement>("[data-folder-filter-control]:not(:disabled)") ?? []);
 	useLayoutEffect(() => {
 		if (!open || !enterAt.current) return;
@@ -138,9 +137,11 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 						: activeCount > 0 && <span className="text-xs tabular-nums">{activeCount}</span>}
 				</button>
 			</Hint>
+			{/* The panel, not its trigger, paints above the graph's z-10
+			    controls and node card. It stays below covers and floating windows. */}
 			{open && (
-				<div ref={panelRef} role="group" aria-label="Show folders" tabIndex={-1} data-testid="graph-folder-filter-panel" style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute left-0 top-full mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card/85 p-2 shadow-lg backdrop-blur">
+				<div ref={panelRef} role="group" aria-label="Show folders" tabIndex={-1} data-testid="graph-folder-filter-panel"
+					className="absolute left-0 top-full z-20 mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card/85 p-2 shadow-lg backdrop-blur">
 					<div className="mb-1 flex items-center justify-between gap-2 px-2">
 						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Show folders</span>
 						{activeCount > 0 && (

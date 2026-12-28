@@ -5,7 +5,9 @@ import {
 	useSyncExternalStore, type ReactNode, type RefObject,
 } from "react";
 
-import { capturePluginQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { closestThroughShadow, containsThroughShadow, parentThroughShadow } from "./focus-origin";
+import { capturePluginQuestionKey, composingQuestionKey, pluginQuestionKeySuppressed } from "./plugin-question-keys";
+import { claimEditorTab, claimToolbarTab } from "./plugin-editor-tab";
 
 export type LayerKind = "modal" | "popup" | "view";
 export type CloseReason = "escape" | "backdrop" | "outside" | "return-to" | "action" | "dismiss";
@@ -25,6 +27,8 @@ export interface InteractionLayer {
 	/** A retained popup with a covered or detached origin owns no events. */
 	isAvailable?: () => boolean;
 	focusInitial?: () => void;
+	/** A full-page view: what it is painted over is not on screen. */
+	coversPage?: boolean;
 	/** Optional exclusive opening authority, checked before registering DOM. */
 	openingLease?: OpeningLease;
 	order: number;
@@ -66,7 +70,7 @@ const nativeEvent = (event: KeyEvent): KeyboardEvent => "nativeEvent" in event ?
 /** DOM-only eligibility. No browser access during module initialization/SSR. */
 export function isInteractionElementVisible(element: HTMLElement | null): element is HTMLElement {
 	if (!element?.isConnected) return false;
-	for (let node: HTMLElement | null = element; node; node = node.parentElement) {
+	for (let node: HTMLElement | null = element; node; node = parentThroughShadow(node) as HTMLElement | null) {
 		if (node.hidden || node.hasAttribute("inert") || node.getAttribute("aria-hidden") === "true") return false;
 		const style = node.ownerDocument.defaultView?.getComputedStyle?.(node);
 		if (style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse") return false;
@@ -162,7 +166,7 @@ export function createInteractionLayers() {
 	};
 	const top = () => [...layers].reverse().find(layer => eligible(layer.id)) ?? null;
 	const ownerOf = (element: Element | null): InteractionLayer | null => {
-		for (let node = element; node; node = node.parentElement) {
+		for (let node = element; node; node = parentThroughShadow(node)) {
 			const layer = [...layers].reverse().find(candidate => candidate.rootRef.current === node);
 			if (layer) return layer;
 		}
@@ -182,7 +186,7 @@ export function createInteractionLayers() {
 			owner = owner.ownerId ? get(owner.ownerId) : ownerOf(anchor ?? null);
 		}
 	}
-	const closestPanel = (node: EventTarget | null | undefined) => (node as Element | null)?.closest?.("[data-right-panel]") ?? null;
+	const closestPanel = (node: EventTarget | null | undefined) => closestThroughShadow(node as Element | null, "[data-right-panel]");
 	const panelFor = (target: EventTarget | null) => {
 		const direct = closestPanel(target);
 		if (direct) return direct;
@@ -206,7 +210,7 @@ export function createInteractionLayers() {
 		const frame = panel?.parentElement;
 		if (!frame?.hasAttribute("data-page-frame")) return top();
 		const insideMain = (element: HTMLElement | null | undefined) =>
-			element?.closest("[data-page-main-body]")?.closest("[data-page-frame]") === frame;
+			closestThroughShadow(element, "[data-page-main-body]")?.closest("[data-page-frame]") === frame;
 		return [...layers].reverse().find(layer => {
 			if (!eligible(layer.id)) return false;
 			if (layer.kind === "view") return !insideMain(layer.rootRef.current);
@@ -221,6 +225,26 @@ export function createInteractionLayers() {
 			}
 			return !(mainOrigin && covered);
 		}) ?? null;
+	};
+	/** The topmost full-page view painted over an element. A view in the page's
+	 * main body leaves the companion beside it uncovered, and one inside the
+	 * companion leaves the page. The sidebar is beside all of them. */
+	const coverOf = (element: HTMLElement) => {
+		const own = ownerOf(element);
+		const below = own ? layers.indexOf(own) : -1;
+		const panel = closestPanel(element);
+		const sidebar = closestThroughShadow(element, '[data-lh-panel="sidebar"]');
+		for (let index = layers.length - 1; index > below; index--) {
+			const layer = layers[index]!;
+			const root = layer.rootRef.current;
+			if (!layer.coversPage || !eligible(layer.id) || !isInteractionElementVisible(root) || containsThroughShadow(root, element) ||
+				(sidebar && !containsThroughShadow(sidebar, root))) continue;
+			const rootPanel = closestPanel(root);
+			if (rootPanel ? rootPanel !== panel
+				: !!panel && panel.parentElement === closestThroughShadow(root, "[data-page-main-body]")?.closest("[data-page-frame]")) continue;
+			return layer;
+		}
+		return null;
 	};
 	const elementEligible = (element: HTMLElement | null) => {
 		if (!isInteractionElementVisible(element)) return false;
@@ -269,6 +293,7 @@ export function createInteractionLayers() {
 		ownerOf,
 		isLayerEligible: eligible,
 		isElementEligible: elementEligible,
+		coverOf,
 		/** Narrow opt-in for a popup's own originating control. Never use this
 		 * to authorize general field cycling or commands into covered fields. */
 		isPopupOrigin(element: HTMLElement | null): boolean {
@@ -416,8 +441,19 @@ export function createInteractionLayers() {
 			// Observe original ownership for action shortcuts too: a leaf closing
 			// a foreground must not expose the background to the same key.
 			snapshotEscape(event);
-			capturePluginQuestionKey(event);
-			if (event.key === "Tab") event.preventDefault();
+			if (event.key !== "Tab") { capturePluginQuestionKey(event); return; }
+			try {
+				// One gate before any host Tab action, including capture and
+				// delegated handlers. A claim consumes this physical keydown.
+				if (!event.ctrlKey && !event.metaKey && !event.altKey && !composingQuestionKey(event) && (claimEditorTab(event) || claimToolbarTab(event))) {
+					event.stopImmediatePropagation();
+					return;
+				}
+				capturePluginQuestionKey(event);
+			} finally {
+				// Never rely on the event bubbling to cancel native traversal.
+				event.preventDefault();
+			}
 		},
 		getEventOwner(event: KeyEvent): InteractionLayer | null { return snapshotEscape(event).owner; },
 		isEscapeOwned(event: KeyEvent): boolean {
@@ -506,6 +542,7 @@ export interface UseInteractionLayerOptions {
 	anchorRef?: InteractionLayer["anchorRef"];
 	isAvailable?: InteractionLayer["isAvailable"];
 	focusInitial?: InteractionLayer["focusInitial"];
+	coversPage?: boolean;
 	openingLease?: OpeningLease;
 }
 export function useInteractionLayer(options: UseInteractionLayerOptions) {
@@ -522,7 +559,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 	useLayoutEffect(() => {
 		if (!enabled) return;
 		const anchorOwner = controller.ownerOf(latest.current.anchorRef?.current ?? null);
-		const domOwner = controller.ownerOf(rootRef.current?.parentElement ?? null);
+		const domOwner = controller.ownerOf(rootRef.current && parentThroughShadow(rootRef.current));
 		const ownerId = explicitOwner === undefined ? anchorOwner?.id ?? domOwner?.id ?? inheritedOwner : explicitOwner;
 		return controller.register({
 			id, kind, rootRef, ownerId,
@@ -531,6 +568,7 @@ export function useInteractionLayer(options: UseInteractionLayerOptions) {
 			anchorRef: latest.current.anchorRef,
 			isAvailable: () => latest.current.isAvailable?.() ?? true,
 			focusInitial: () => latest.current.focusInitial?.(),
+			coversPage: latest.current.coversPage,
 			openingLease,
 		}, effectOwner.current);
 	}, [controller, id, enabled, kind, rootRef, explicitOwner, inheritedOwner, openingLease]);

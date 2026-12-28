@@ -2,8 +2,9 @@
 /**
  * The Keyboard section (thin settings wave): view / rebind / reset over
  * core/keyboard.ts's registry. The overrides persist in localStorage
- * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), so rebinding
- * is INSTANT — the dispatcher reads the map per keydown, no reload.
+ * (lh:keymap, overrides-only, merged over DEFAULT_BINDINGS), and in a device
+ * file on desktop (saved-shortcuts.ts). Rebinding is
+ * INSTANT — the dispatcher reads the map per keydown, no reload.
  *
  * Rebind flow: click Rebind → the row listens for the next keydown
  * (capture phase, preventDefault — nothing types anywhere), eventBinding
@@ -16,7 +17,7 @@
  * Existing core-to-core rebinding behavior is unchanged.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useOptionalInteractionLayers } from "../interaction-layers";
 import { isInteractionScopeEligible } from "../plugin-input-focus";
 import {
@@ -31,12 +32,15 @@ import {
 	type KeyScope,
 	isPluginShortcutBinding,
 	resolvePluginShortcuts,
+	effectiveKeymap,
 } from "@/src/core";
 import { SettingsRow } from "./controls.tsx";
 import { coreShortcutBindings, pluginShortcutScopeLabel, useKeymapRevision, usePluginShortcutRows } from "../plugin-shortcuts";
+import { shortcutsUnsaved, watchShortcutsUnsaved } from "../saved-shortcuts";
 
 const SCOPES: { scope: KeyScope; label: string }[] = [
 	{ scope: "global", label: "Global" },
+	{ scope: "right-panel", label: "Right panel" },
 	{ scope: "chat", label: "Chat" },
 	{ scope: "graph", label: "Graph" },
 ];
@@ -54,6 +58,12 @@ export function nextOverrides(
 	return next;
 }
 
+/** The other core action already on a key, which a second one may not take. */
+function holderOf(binding: string, id: KeyAction): string | undefined {
+	const overrides = loadOverrides();
+	return KEYBOARD_ACTIONS.find(action => !action.displayOnly && action.id !== id && !!binding && (overrides[action.id] ?? action.binding) === binding)?.label;
+}
+
 export function KeyboardSection() {
 	const controller = useOptionalInteractionLayers();
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -62,6 +72,7 @@ export function KeyboardSection() {
 	const [rebindError, setRebindError] = useState<string | null>(null);
 	const [nonce, setNonce] = useState(0);
 	const revision = useKeymapRevision();
+	const unsaved = useSyncExternalStore(watchShortcutsUnsaved, () => shortcutsUnsaved(window), () => false);
 	const { candidates, rows: pluginRows } = usePluginShortcutRows();
 	const beginRebind = (id: KeymapAction) => { setRebindError(null); setRebinding(id); };
 
@@ -75,7 +86,7 @@ export function KeyboardSection() {
 		if (!rebinding) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (!isInteractionScopeEligible(rootRef.current, controller)) return;
-			if (rebinding.startsWith("plugin:") && (e.repeat || e.isComposing || e.keyCode === 229)) return;
+			if (e.repeat || e.isComposing || e.keyCode === 229) return;
 			if (e.key === "Escape") controller?.claimEscape(e);
 			e.preventDefault();
 			e.stopPropagation();
@@ -89,9 +100,17 @@ export function KeyboardSection() {
 			if (e.key === "Control" || e.key === "Meta" || e.key === "Alt" || e.key === "Shift") return;
 			const binding = eventBinding(e);
 			if (!binding) return;
+			// Enter, Tab and Escape stay with the host. An action may be given
+			// back its own default, which for thinking level is Shift+Tab.
+			const own = KEYBOARD_ACTIONS.find(action => action.id === rebinding)?.binding;
+			if (binding !== own && /(?:^|\+)(?:enter|tab|escape|capslock|dead|process|unidentified)$/.test(binding)) {
+				setRebindError("That key can’t be a shortcut. Escape, Tab and Enter are reserved."); return;
+			}
+			const holder = rebinding.startsWith("plugin:") ? undefined : holderOf(binding, rebinding as KeyAction);
+			if (holder) { setRebindError(`Already used by ${holder}`); return; }
 			const next = nextOverrides(loadOverrides(), rebinding, binding);
 			if (rebinding.startsWith("plugin:")) {
-				if (!isPluginShortcutBinding(binding)) { setRebindError("Use a Mod/Alt chord or function key. Escape, Tab and Enter are reserved."); return; }
+				if (!isPluginShortcutBinding(binding)) { setRebindError("That key can’t be a shortcut. Use a single key or a Mod/Alt combination."); return; }
 				const row = resolvePluginShortcuts(candidates, next, coreShortcutBindings(next)).find(row => row.id === rebinding);
 				if (!row || row.status !== "active") { setRebindError(row?.reason ?? "This plugin action is no longer available."); return; }
 			}
@@ -105,11 +124,15 @@ export function KeyboardSection() {
 	}, [rebinding, controller, candidates]);
 
 	function resetOne(id: KeyAction) {
+		const holder = holderOf(KEYBOARD_ACTIONS.find(action => action.id === id)?.binding ?? "", id);
+		if (holder) { setRebinding(null); setRebindError(`Already used by ${holder}`); return; }
+		setRebindError(null);
 		saveOverrides(nextOverrides(loadOverrides(), id, null));
 		setNonce((n) => n + 1);
 	}
 
 	function resetAll() {
+		setRebindError(null);
 		saveOverrides({});
 		setNonce((n) => n + 1);
 	}
@@ -118,7 +141,7 @@ export function KeyboardSection() {
 
 	return (
 		<>
-			{rebindError && rebinding && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
+			{rebindError && <p role="alert" className="text-xs text-destructive">{rebindError}</p>}
 			{SCOPES.map(({ scope, label }) => {
 				const actions = KEYBOARD_ACTIONS.filter((a) => a.scope === scope);
 				if (!actions.length) return null;
@@ -128,11 +151,14 @@ export function KeyboardSection() {
 						<div className="flex flex-col gap-2">
 							{actions.map((def) => {
 								const effective = overrides[def.id] ?? def.binding;
+								// A key saved twice fires only its last action.
+								const winner = def.displayOnly || !effective ? undefined : effectiveKeymap().get(effective);
+								const loser = winner && winner !== def.id ? KEYBOARD_ACTIONS.find(action => action.id === winner)?.label : undefined;
 								return (
 									<SettingsRow
 										key={def.id}
 										label={def.label}
-										hint={def.displayOnly ? "Fixed — part of this screen" : undefined}
+										hint={def.displayOnly ? "Fixed — part of this screen" : loser ? `Inactive: Already used by ${loser}` : undefined}
 										testid={`kbd-row-${def.id}`}
 									>
 										<span className="flex items-center gap-2">
@@ -142,7 +168,7 @@ export function KeyboardSection() {
 											{def.displayOnly ? null : rebinding === def.id ? (
 												<button
 													type="button"
-													onClick={() => setRebinding(null)}
+													onClick={() => { setRebinding(null); setRebindError(null); }}
 													className="text-xs text-muted-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
 												>
 													Cancel
@@ -180,7 +206,7 @@ export function KeyboardSection() {
 			{[...new Set(pluginRows.map(row => row.pluginId))].map(pluginId => <div key={pluginId} data-testid={`kbd-plugin-${pluginId}`}>
 				<p className="mb-1 text-xs uppercase tracking-widest text-muted-foreground/70">{pluginRows.find(row => row.pluginId === pluginId)!.pluginName}</p>
 				<div className="flex flex-col gap-2">{pluginRows.filter(row => row.pluginId === pluginId).map(row => <SettingsRow key={row.id} label={row.name}
-					hint={`${pluginShortcutScopeLabel(row)}${row.reason ? ` · Inactive: ${row.reason}` : ""}`} testid={`kbd-row-${row.id}`}>
+					hint={`${pluginShortcutScopeLabel(row)}${row.reason ? ` · Inactive: ${row.reason}` : ""}${row.priorityOver ? ` · Takes priority over ${row.priorityOver} while this view is focused` : ""}`} testid={`kbd-row-${row.id}`}>
 					<span className="flex items-center gap-2">
 						<kbd className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-ui text-xs">{rebinding === row.id ? "Press keys…" : row.binding ? formatBinding(row.binding) : "Unbound"}</kbd>
 						{rebinding === row.id ? <button type="button" onClick={() => { setRebinding(null); setRebindError(null); }} className="text-xs text-muted-foreground">Cancel</button> : <>
@@ -191,8 +217,10 @@ export function KeyboardSection() {
 					</span>
 				</SettingsRow>)}</div>
 			</div>)}
-			<div className="mt-1 flex items-center justify-between">
-				<span className="text-xs text-muted-foreground/70">Stored on this device (lh:keymap) — overrides only.</span>
+			<div className="mt-1 flex items-center justify-between gap-3">
+				{unsaved
+					? <span role="alert" data-testid="kbd-unsaved" className="text-xs text-destructive">Your shortcuts can't be saved right now. Changes will be lost when you restart the app.</span>
+					: <span className="text-xs text-muted-foreground/70">Saved on this device. Only the shortcuts you changed are kept.</span>}
 				<button
 					type="button"
 					onClick={resetAll}

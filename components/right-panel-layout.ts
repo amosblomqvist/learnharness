@@ -17,6 +17,7 @@ export interface PanelLayoutStore {
 	forgetPlugin(pluginId: string, panelId?: string): void;
 	/** A pure predicate, also replayed across layouts loaded at startup. */
 	prunePlugins(keep: (pluginId: string, panelId: string) => boolean): void;
+	prunePageWindows(keep: (pluginId: string, windowId: string) => boolean): void;
 	subscribe(listener: () => void): () => void;
 	readonly ready: boolean;
 	readonly legacyWidth: number | undefined;
@@ -27,12 +28,20 @@ const EMPTY: PanelLayout = Object.freeze({ entries: Object.freeze([]), active: n
 
 function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean): PanelLayout {
 	const entries = layout.entries.filter(entry => keep(entry.id));
-	if (entries.length === layout.entries.length) return layout;
+	const floating = layout.floating?.filter(entry => keep(entry.id));
+	if (entries.length === layout.entries.length && floating?.length === layout.floating?.length) return layout;
 	const recent = Object.freeze(layout.recent.filter(keep));
-	return Object.freeze({ ...layout, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible });
+	const { floating: previousFloating, ...previous } = layout;
+	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
+		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
 }
+const intentCount = (layout: PanelLayout) => layout.entries.length + (layout.floating?.length ?? 0);
 function keepRecent(layout: PanelLayout, count: number): PanelLayout {
-	const keep = new Set(layout.recent.slice(layout.recent.length - count).map(panelIdentityKey));
+	// Keep the newest floating opening and selected panel ahead of older
+	// openings. Within either placement, discard least recent first.
+	const floating = layout.floating?.map(entry => entry.id) ?? [];
+	const ranked = [...layout.recent.slice(0, -1), ...floating, ...layout.recent.slice(-1)];
+	const keep = new Set(ranked.slice(ranked.length - count).map(panelIdentityKey));
 	return filterLayout(layout, id => keep.has(panelIdentityKey(id)));
 }
 
@@ -66,10 +75,10 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		const old = views.get(id);
 		let layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
 		if (!layout) return false;
-		if (layout.entries.length > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
+		if (intentCount(layout) > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
 		let next = savedView(key, layout);
-		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && layout.entries.length) {
-			layout = keepRecent(layout, layout.entries.length - 1);
+		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && intentCount(layout)) {
+			layout = keepRecent(layout, intentCount(layout) - 1);
 			next = savedView(key, layout);
 		}
 		if (emptyLayout(layout) || next.size + PREFIX.length + SUFFIX.length > MAX_BYTES) return views.delete(id);
@@ -78,10 +87,10 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		boundViews();
 		return true;
 	}
-	function prune(keep: (pluginId: string, panelId: string) => boolean): boolean {
+	function prune(kind: "plugin" | "plugin-window", keep: (pluginId: string, id: string) => boolean): boolean {
 		let changed = false;
 		for (const [key, view] of views) {
-			const layout = filterLayout(view.layout, id => id[0] !== "plugin" || keep(id[1], id[2]));
+			const layout = filterLayout(view.layout, id => id[0] !== kind || keep(id[1], id[2]));
 			if (layout === view.layout) continue;
 			if (emptyLayout(layout)) views.delete(key);
 			else views.set(key, savedView(view.key, layout));
@@ -124,8 +133,9 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 			const parsed = parseViewKey(key);
 			if (parsed) apply(() => change(parsed, mutate));
 		},
-		forgetPlugin(pluginId, panelId) { apply(() => prune((owner, id) => owner !== pluginId || (panelId !== undefined && id !== panelId))); },
-		prunePlugins(keep) { apply(() => prune(keep)); },
+		forgetPlugin(pluginId, panelId) { apply(() => prune("plugin", (owner, id) => owner !== pluginId || (panelId !== undefined && id !== panelId))); },
+		prunePlugins(keep) { apply(() => prune("plugin", keep)); },
+		prunePageWindows(keep) { apply(() => prune("plugin-window", keep)); },
 		subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
 		get ready() { return ready; },
 		legacyWidth: isWidth(legacyWidth) ? legacyWidth : undefined,

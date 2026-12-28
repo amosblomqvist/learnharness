@@ -1,8 +1,8 @@
 import {
 	clonePluginQuestionJson, freezePluginQuestionValue,
 	type PluginQuestionAnswerState, type PluginQuestionEditorHandle,
-	type PluginQuestionEditorKey, type PluginQuestionEditorProps,
-	type PluginProblemEditorHandle, type PluginProblemEditorProps,
+	type JsonValue, type PluginSavedQuestionSnapshot, type PluginQuestionEditorKey, type PluginQuestionEditorProps,
+	type PluginProblemEditorHandle, type PluginProblemEditorProps, type PluginSavedProblemSnapshot,
 } from "../src/core/index.ts";
 
 export function controlledPluginAnswer(value: PluginQuestionAnswerState): PluginQuestionAnswerState {
@@ -66,24 +66,26 @@ function createEditorLease<P, H extends EditorHandle>(options: {
 		fail, dispose,
 	};
 }
+type HostQuestionEditorProps = PluginQuestionEditorProps<JsonValue, PluginSavedQuestionSnapshot["input"]>;
 export function createQuestionEditorLease(options: {
-	props: PluginQuestionEditorProps;
+	props: HostQuestionEditorProps;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
-	return createEditorLease<PluginQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
+	return createEditorLease<HostQuestionEditorProps, PluginQuestionEditorHandle>({ ...options,
 		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
 		update: (handle, answer, active) => handle.update({ answer, active }),
 	});
 }
+type HostProblemEditorProps = Omit<PluginProblemEditorProps, "input"> & { readonly input: PluginSavedProblemSnapshot["input"] };
 export function createProblemEditorLease(options: {
-	props: PluginProblemEditorProps;
+	props: HostProblemEditorProps;
 	publish(state: PluginQuestionAnswerState): void;
 	changed(): void;
 	failed(): void;
 }) {
-	return createEditorLease<PluginProblemEditorProps, PluginProblemEditorHandle>({ ...options,
+	return createEditorLease<HostProblemEditorProps, PluginProblemEditorHandle>({ ...options,
 		props: (signal, onChange) => Object.freeze({ ...options.props, signal, onChange }),
 		update: (handle, submission, active) => handle.update({ submission, active }),
 	});

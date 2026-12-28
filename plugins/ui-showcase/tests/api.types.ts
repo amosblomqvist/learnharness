@@ -14,7 +14,10 @@ type Assert<T extends true> = T;
 
 export type GalleryMountContract = Assert<Equal<typeof mountGallery,
   (root: HTMLElement, context: Pick<PluginFrontendContext, "ui">, signal: AbortSignal, panels: ShowcasePanels) => () => void>>;
-export type EveryPublicWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>, never>>;
+// The showcase still targets hosts without these newer UI methods.
+export type EveryShowcaseWidgetIsRequired = Assert<Equal<Exclude<keyof PluginUi, typeof REQUIRED_UI_METHODS[number]>, "highlightCode" | "registerEditorTabHandler" | "openFloatingWindow">>;
+export type EditorTabIsOptionalForShowcase = Assert<Equal<PluginUi["registerEditorTabHandler"],
+  (editor: HTMLElement, handle: (event: KeyboardEvent) => boolean, options: PluginWidgetOptions) => { dispose(): void }>>;
 export type NativeTargetIsOpaque = Assert<Equal<{} extends PluginSurfaceTarget ? true : false, false>>;
 export type PopoverHasOnlyApprovedProps = Assert<Equal<keyof PluginPopoverProps, "title" | "content" | "preferredSide" | "align" | "onClose">>;
 export type PopoverIsAnchoredAndControlled = Assert<Equal<PluginUi["openPopover"],

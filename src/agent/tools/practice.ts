@@ -15,7 +15,7 @@
  */
 
 import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema } from "../../core/practice-problems.ts";
+import { practiceProblemInputSchema, practiceTargetParameters } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -26,10 +26,12 @@ import { jobTools, type JobToolContext } from "./jobs.ts";
 import { proberGraphTools, type GraphToolContext } from "./graph.ts";
 import { createShowImageTool } from "./show-image.ts";
 import type { ChatStore } from "../../core/ports.ts";
-import { activeProblemOf } from "../../core/native-messages.ts";
+import { activeProblemOf, activeProblemOccurrenceOf } from "../../core/native-messages.ts";
+import type { SelectedPracticePoseAck } from "../../core/plugin-practice.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import { concludeResult, invalidInputResult, problemResult } from "../tool-execute.ts";
 import { healEncodedArguments, healToolRecord } from "./heal.ts";
+import { omitEmptyPracticeTarget, type PracticeTargetLedger } from "../practice-targets.ts";
 
 
 /** The record-reading context the gates need (the plan-tools idiom). */
@@ -61,13 +63,17 @@ export interface PracticeToolContext {
  *  this closure — the intra-turn truth the record cannot hold yet. */
 export interface PracticeGate {
 	problemActive: boolean;
+	/** A selected pose stops the turn. Until saved it has no closable occurrence. */
+	selected?: SelectedPracticePoseAck | true;
 }
 
 /** Seed the turn's gate from the record (result-aware activeProblemOf —
  *  only a cleanly-posed problem counts). */
 export function createPracticeGate(ctx: PracticeToolContext): PracticeGate {
 	const record = ctx.chatStore.getChat(ctx.chatId);
-	return { problemActive: record ? activeProblemOf(record.messages) !== null : false };
+	const active = record ? activeProblemOf(record.messages) : null;
+	const occurrence = active?.pluginProblem?.protocolVersion === 2 && record ? activeProblemOccurrenceOf(record.messages) : null;
+	return { problemActive: active !== null, ...(occurrence && active?.pluginProblem?.protocolVersion === 2 ? { selected: { occurrence, snapshot: active.pluginProblem } } : {}) };
 }
 
 // ─── problem: the pose ───────────────────────────────────────────────────────
@@ -79,7 +85,9 @@ export type ProblemInput = Static<typeof problemInputObject>;
 export function problemTool(
 	gate: PracticeGate,
 	graphNodes?: PracticeToolContext["graphNodes"],
+	targets?: PracticeTargetLedger,
 ): AgentTool<typeof problemInputObject> {
+	const resolver = targets?.usesGraph ? undefined : targets;
 	return {
 		name: "problem",
 		label: "problem",
@@ -88,10 +96,11 @@ export function problemTool(
 			"traces and answer commits arrive back as labeled messages. The modelSolution rides this call's " +
 			"arguments and stays hidden from the learner until you conclude (conclude shows it verbatim — the " +
 			"reveal needs no new field). Only one problem may be active — conclude it before posing the next.",
-		parameters: problemInputObject,
+		parameters: resolver ? practiceTargetParameters(problemInputObject, resolver.source.capability?.description) : problemInputObject,
 		executionMode: "sequential",
 		prepareArguments: (args: unknown) => {
 			const healed = healEncodedArguments(args, problemInputObject);
+			if (resolver) return omitEmptyPracticeTarget(healed) as ProblemInput;
 			// TARGET NORMALIZATION (owner round 9): names silently become ids —
 			// the RECORD carries canonical ids (the mastery trace groups on
 			// them); unresolvable strings pass through for execute to reject.
@@ -115,22 +124,49 @@ export function problemTool(
 			if (normalized.every((t, i) => t === target[i])) return healed as never;
 			return { ...(healed as Record<string, unknown>), target: normalized } as never;
 		},
-		execute: async (_toolCallId, input) => {
-			return admitPracticeProblem(gate, input, graphNodes) ?? problemResult();
+		execute: async (_toolCallId, input, signal) => {
+			if (!resolver) {
+				const admission = admitPracticeProblem(gate, input, graphNodes);
+				if ("error" in admission) return admission.error;
+				const result = problemResult();
+				targets?.acknowledgeGraph(input, "problem", result, admission.graphTarget);
+				return result;
+			}
+			if (gate.problemActive) return activePracticeProblemError("problem");
+			const resolved = resolver.admit(input, "problem", signal);
+			if ("problems" in resolved) return invalidInputResult("problem", resolved.problems);
+			const result = problemResult();
+			if (!resolved.accepted.isCurrent()) return invalidInputResult("problem", ["The saved practice target source is no longer available."]);
+			const admission = admitPracticeProblem(gate, input);
+			if ("error" in admission) return admission.error;
+			resolved.accepted.acknowledge(result);
+			return result;
 		},
 	};
 }
 
 /** One synchronous admission for native AND plugin poses; no await can split the gate. */
-export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem") {
-	if (gate.problemActive) return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
+export function admitPracticeProblem(gate: PracticeGate, input: { target?: string[] }, graphNodes?: PracticeToolContext["graphNodes"], toolName = "problem"):
+	{ error: ReturnType<typeof invalidInputResult> } | { graphTarget?: readonly string[] } {
+	if (gate.problemActive) return { error: activePracticeProblemError(toolName) };
+	let graphTarget: string[] | undefined;
 	if (graphNodes && input.target?.length) {
 		const list = graphNodes();
-		const unknown = input.target.filter(target => resolveTargetId(target, list) === null);
-		if (unknown.length) return invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]);
+		const unknown: string[] = [];
+		graphTarget = [];
+		for (const target of input.target) {
+			const id = resolveTargetId(target, list);
+			if (id === null) unknown.push(target);
+			else graphTarget.push(id);
+		}
+		if (unknown.length) return { error: invalidInputResult(toolName, [`target ${JSON.stringify(unknown)} is not a known proposition — targets must be proposition ids from the session context; if the material is not in the map, omit target entirely`]) };
 	}
 	gate.problemActive = true;
-	return undefined;
+	return { graphTarget };
+}
+
+export function activePracticeProblemError(toolName: string) {
+	return invalidInputResult(toolName, ["a problem is already active — call conclude on it before posing the next one"]);
 }
 
 // ─── conclude: the end of a problem ──────────────────────────────────────────
@@ -186,6 +222,7 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 			if (!gate.problemActive) {
 				return invalidInputResult("conclude", ["no active problem to conclude — pose one first"]);
 			}
+			if (gate.selected) return invalidInputResult("conclude", ["The active problem requires its paired conclusion tool."]);
 			gate.problemActive = false;
 			return concludeResult();
 		},
@@ -193,7 +230,7 @@ export function concludeTool(gate: PracticeGate): AgentTool<typeof concludeInput
 }
 
 /** The practice toolset (the practice agent's whole registry). */
-export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = createPracticeGate(ctx)): Record<string, AgentTool<any>> {
+export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = createPracticeGate(ctx), targets?: PracticeTargetLedger): Record<string, AgentTool<any>> {
 	// ONE gate per turn, shared by native/plugin poses and conclude.
 	// THE RARELY-NEEDED SET (owner round 10): read/ls/find/grep over the
 	// learner's files (always — the same read-only set the teacher and
@@ -208,7 +245,7 @@ export function practiceTools(ctx: PracticeToolContext, gate: PracticeGate = cre
 	// keep their own (target-normalizing) prepareArguments as the composed
 	// inner pass; the double heal is idempotent by construction.
 	return healToolRecord({
-		problem: problemTool(gate, ctx.graphNodes),
+		problem: problemTool(gate, ctx.graphNodes, targets),
 		conclude: concludeTool(gate),
 		read: readTool,
 		ls: lsTool,

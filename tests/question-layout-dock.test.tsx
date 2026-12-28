@@ -359,6 +359,9 @@ test("geometry follows the root font size; text-metric styles are part of the la
 	assert.equal(dockContainerMax(1330, 16, null), 1314);
 	assert.equal(dockContainerMax(1330, 20, null), 1310);
 	assert.equal(dockContainerMax(1330, 20, 46), 920, "a set width caps in rem");
+	const compactOuter = dockContainerMax(330, 16, null);
+	assert.equal(compactOuter, 330, "the narrow base dock already fills the block");
+	assert.equal(compactOuter - questionCardGeometry(16, 56).chrome, 272, "the solver sees the opening between the compact shell borders");
 	const a = { fontFamily: null, proseFontSize: 16, codeLigatures: true, mdRendering: { headingWeight: 600 } };
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, codeLigatures: false }));
 	assert.notEqual(layoutFontKey(a), layoutFontKey({ ...a, mdRendering: { headingWeight: 700 } }));

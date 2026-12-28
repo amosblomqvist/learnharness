@@ -66,7 +66,7 @@ export function ProblemCard({ part }: ArtifactPartProps) {
 	const input = (part.input ?? {}) as { statement?: string };
 	const statement = typeof input.statement === "string" ? input.statement : "";
 	return (
-		<div data-testid="problem-card" className="lh-card-enter my-1 rounded-xl border bg-card p-4">
+		<div data-testid="problem-card" className="lh-card-enter rounded-xl border bg-card p-4">
 			<div className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">Problem</div>
 			<div className="lh-prose text-[15px]">
 				<ToolContentResponse>{statement}</ToolContentResponse>
@@ -111,14 +111,14 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 	// learner clicked; the record needs only the fact).
 	if (outcome === "dismissed") {
 		return (
-			<div data-testid="conclude-card" className="my-1 px-1 text-sm text-muted-foreground/70">
+			<div data-testid="conclude-card" className="px-1 text-sm text-muted-foreground/70">
 				Problem dismissed.
 			</div>
 		);
 	}
 
 	return (
-		<div data-testid="conclude-card" className="lh-card-enter relative my-1 rounded-xl border bg-card p-4">
+		<div data-testid="conclude-card" className="lh-card-enter relative rounded-xl border bg-card p-4">
 			{/* The heading row (owner round 3, 2026-10-05): plain 'Concluded'
 			    eyebrow + the outcome in the quiz cards' EXACT chip register —
 			    no more two same-weight headings stacked. */}
@@ -151,6 +151,7 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 			<MetadataPopover
 				concludeInput={input}
 				problemInput={(part.problemInput ?? {}) as { mode?: unknown; target?: unknown }}
+				practiceTarget={part.practiceTarget}
 			/>
 		</div>
 	);
@@ -162,9 +163,9 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
  * info-box register of the graph-view node cards (rounded-xl border
  * bg-card p-4 shadow-lg, opening BELOW the trigger — always); any scroll or
  * click outside closes it (plus Esc, claimed from the layered chain
- * per the popover law). Shows every field the agent filled in both the
- * problem call (mode, targets — names resolved lazily) and the
- * conclude call (outcome, rung, miss class, retest). Statement and
+ * per the popover law). Shows the problem's mode and accepted targets
+ * (only graph labels resolve lazily) and the conclude call's metadata
+ * (outcome, rung, miss class, retest). Statement and
  * modelSolution stay out — they are the visible card. The data keeps
  * the original SMALL register (text-xs rows, mono values — owner
  * correction: the 15px pass was way too large); the trigger matches
@@ -172,9 +173,11 @@ export function ConcludeCard({ part }: ArtifactPartProps) {
 function MetadataPopover({
 	concludeInput,
 	problemInput,
+	practiceTarget,
 }: {
 	concludeInput: { outcome?: string; rung?: unknown; missClass?: unknown; retest?: unknown };
 	problemInput: { mode?: unknown; target?: unknown };
+	practiceTarget: ArtifactPartProps["part"]["practiceTarget"];
 }) {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -186,12 +189,15 @@ function MetadataPopover({
 	// box, so there is nothing to track.
 	const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
 	const [names, setNames] = useState<Record<string, string> | null>(null);
-	const targets = Array.isArray(problemInput.target)
+	// Only true absence is legacy. A read failure or a saved untagged pose
+	// cannot promote the original model-supplied target into the display.
+	const legacy = practiceTarget === undefined;
+	const targets = legacy && Array.isArray(problemInput.target)
 		? problemInput.target.filter((t): t is string => typeof t === "string")
-		: [];
-	// Resolve names only when there is something to resolve.
+		: practiceTarget?.target ?? [];
+	const showGraphNames = legacy || practiceTarget?.recordKindId === "graph";
 	useEffect(() => {
-		if (!open || targets.length === 0 || names) return;
+		if (!open || !showGraphNames || targets.length === 0 || names) return;
 		let alive = true;
 		void nodeNameMap().then((m) => {
 			if (alive) setNames(m);
@@ -199,7 +205,7 @@ function MetadataPopover({
 		return () => {
 			alive = false;
 		};
-	}, [open, targets.length, names]);
+	}, [open, showGraphNames, targets.length, names]);
 
 	const popupLayer = usePopoverDismiss(rootRef, open, () => setOpen(false), { layerRootRef: panelRef });
 	// ANY scroll closes it (owner law): capture-phase, so every scroller
@@ -269,7 +275,7 @@ function MetadataPopover({
 									{targets.map((t, i) => (
 										<span key={t}>
 											{i > 0 && ", "}
-											{names?.[t] ?? t}
+											{(showGraphNames ? names?.[t] : undefined) ?? t}
 										</span>
 									))}
 								</span>

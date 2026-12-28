@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import type { ExtraProps } from "streamdown";
-import { ToolContentResponse } from "@/components/ai-elements/message";
+import { ToolContentResponse, streamdownPlugins } from "@/components/ai-elements/message";
+import { uncachedMarkdownCode } from "@/components/code-highlighting";
 import { MarkdownDisplayOnlyContext, mdComponents } from "@/components/md-blocks";
 import { cn } from "@/lib/utils";
 
@@ -53,6 +54,11 @@ function getPassiveComponents() {
 	return passiveComponents ??= { ...getComponents(), a: PassiveMarkdownLink };
 }
 const linkSafety = { enabled: false };
+let plugins: typeof streamdownPlugins;
+function getPlugins() {
+	// Plugin-fed fences must not read or populate the native adapter's cache.
+	return plugins ??= { ...streamdownPlugins, code: uncachedMarkdownCode };
+}
 
 /** Complete, display-only Markdown snapshots through the actual host message
  * pipeline, including its presentation-only tool-math recovery. The local
@@ -61,7 +67,7 @@ const linkSafety = { enabled: false };
 export function HostMarkdown({ text, passiveLinks = false }: { text: string; passiveLinks?: boolean }) {
 	return (
 		<MarkdownDisplayOnlyContext.Provider value={true}>
-			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} linkSafety={linkSafety}>
+			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
 				{text}
 			</ToolContentResponse>
 		</MarkdownDisplayOnlyContext.Provider>

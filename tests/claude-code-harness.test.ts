@@ -36,6 +36,7 @@ const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
 const { graphStore } = await import("../src/store/graph.ts");
+const { graphCoverage } = await import("../src/store/coverage.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -321,9 +322,9 @@ test("a question answered after the idle timeout starts a fresh CLI process that
 	assert.equal(getLastAssistantText(chatId), "hello there");
 
 	const replay = readFileSync(fakeRun.stdinFiles[1] ?? "", "utf8");
-	assert.ok(replay.includes("[tool call ask_user_question]"), replay);
+	assert.ok(replay.includes("[tool call mcp__learnharness__ask_user_question]"), replay);
 	assert.ok(replay.includes(ASK_INPUT.question), replay);
-	assert.ok(replay.includes("[tool result ask_user_question]"), replay);
+	assert.ok(replay.includes("[tool result mcp__learnharness__ask_user_question]"), replay);
 	assert.ok(replay.includes(ANSWER_TEXT), replay);
 });
 
@@ -395,7 +396,7 @@ for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
 	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes(reasonText)), "retry sees the rejected quiz result");
-	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore, coverage: graphCoverage,
 		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
 	const pluginRecord = learning.getSession(chatId);
 	assert.deepEqual(pluginRecord?.messages, messages);

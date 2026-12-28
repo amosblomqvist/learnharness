@@ -310,6 +310,8 @@ test("toClaudeArgs includes every isolation flag from Global Constraints", () =>
 		'{"disableAllHooks":true,"outputStyle":"default","env":{"CLAUDE_CODE_DISABLE_CLAUDE_MDS":"1"}}',
 		"--disable-slash-commands",
 		"--no-session-persistence",
+		"--permission-mode",
+		"default",
 		"--permission-prompts",
 		"none",
 		"--allowedTools",
@@ -563,6 +565,7 @@ for (const name of ["recall", "send_to_user"]) test(`a declared ${name} can reco
 });
 
 test("a bare-only rejection may finish with ordinary text instead of an MCP retry", async (t) => {
+	const warn = t.mock.method(console, "warn", () => {});
 	const bare: ToolUse = { id: "toolu_bare_then_text", name: "read", arguments: {} };
 	const { events, calls } = await runScenario(t, [
 		...toBareToolUseMessage([bare]), rejectBareCall(bare), ...readFixtureLines("text.jsonl"), HOLD,
@@ -572,6 +575,9 @@ test("a bare-only rejection may finish with ordinary text instead of an MCP retr
 	assert.equal(done.reason, "stop");
 	assert.equal(getText(done.message), "hello there");
 	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
+	assert.deepEqual(warn.mock.calls.map((call) => call.arguments), [
+		[`claude CLI skipped bare harness tool call read (session ${SESSION_ID})`],
+	]);
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
@@ -1164,6 +1170,46 @@ test("trailing toolResults matching a live process continue it: held calls answe
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
+test("CLI must still have authority when delayed initialization releases the user prompt", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "claude-code-test-stdin-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const stdinFile = join(dir, "stdin.jsonl");
+	const { runClaude, calls } = createFakeRun(t, [REPLY], { FAKE_CLAUDE_STDIN: stdinFile });
+	let current = true;
+	const wrappedRun: RunClaude = (...args) => {
+		const child = runClaude(...args);
+		// The child is started; revoke on the next host turn, after the
+		// initialize control is sent but before its async reply arrives.
+		setImmediate(() => { current = false; });
+		return child;
+	};
+	const guarded = createClaudeCodeStreamFunction(wrappedRun);
+	const context = normalizeContext({ messages: [HI] });
+	const result = await guarded(getModel(), context, { assertDispatch: () => {
+		if (!current) throw new DOMException("Registration revoked", "AbortError");
+	} }).result();
+	assert.equal(result.stopReason, "aborted");
+	assert.equal(existsSync(stdinFile), false);
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a live CLI cannot resume from a tool result sent after revocation", async (t) => {
+	const read: ToolUse = { id: "toolu_guarded_resume", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
+	const streamFunction = createClaudeCodeStreamFunction(runClaude);
+	let current = true;
+	const check = () => { if (!current) throw new DOMException("Registration revoked", "AbortError"); };
+	const launchOptions = { assertDispatch: check };
+	const toolMessage = await runTurn(streamFunction, [HI], { ...launchOptions, sessionId: SESSION_ID });
+	const resumed = streamFunction(getModel(), normalizeContext({ systemPrompt: "You are a tutor.",
+		messages: [HI, toolMessage, toToolResult(read, "must not reach the child")], tools: [READ_TOOL],
+	}), { sessionId: SESSION_ID, assertDispatch: () => { check(); queueMicrotask(() => { current = false; }); } });
+	const result = await resumed.result();
+	assert.equal(result.stopReason, "aborted");
+	assert.equal(getText(result), "");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
 test("sequential identical calls split one response and correlate results by id, not arguments", async (t) => {
 	const readA: ToolUse = { id: "toolu_many_a", name: "read", arguments: { path: "a" } };
 	const readB: ToolUse = { id: "toolu_many_b", name: "read", arguments: { path: "a" } };
@@ -1392,7 +1438,7 @@ test("user message after tool results starts fresh with unfinished calls in the 
 	await assertCleanedUp(oldCall);
 
 	const stdin = readFileSync(stdinFile, "utf8");
-	assert.ok(stdin.includes('[tool call read] {\\"path\\":\\"a\\"}'), stdin);
+	assert.ok(stdin.includes('[tool call mcp__learnharness__read] {\\"path\\":\\"a\\"}'), stdin);
 	assert.ok(stdin.includes("wait, explain sockets first"), stdin);
 });
 
@@ -1494,8 +1540,8 @@ test("a tool result arriving after the idle timeout starts fresh with the call a
 	await assertCleanedUp(getOnlyCall(fresh.calls));
 
 	const stdin = readFileSync(stdinFile, "utf8");
-	assert.ok(stdin.includes('[tool call read] {\\"path\\":\\"a\\"}'), stdin);
-	assert.ok(stdin.includes("[tool result read]"), stdin);
+	assert.ok(stdin.includes('[tool call mcp__learnharness__read] {\\"path\\":\\"a\\"}'), stdin);
+	assert.ok(stdin.includes("[tool result mcp__learnharness__read]"), stdin);
 	assert.ok(stdin.includes("contents of a"), stdin);
 });
 
@@ -1513,7 +1559,7 @@ test("an admitted parked child still expires and its tool result falls back to f
 	await assertCleanedUp(getOnlyCall(waiting.calls));
 	const reply = await runTurn(scope.streamFn, [HI, message, toToolResult(HELD_READ, "worker evidence")]);
 	assert.equal(getText(reply), "hello there");
-	assert.match(readFileSync(stdinFile, "utf8"), /\[tool result read\].*worker evidence/s);
+	assert.match(readFileSync(stdinFile, "utf8"), /\[tool result mcp__learnharness__read\].*worker evidence/s);
 	await assertCleanedUp(getOnlyCall(fresh.calls));
 });
 
