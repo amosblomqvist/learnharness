@@ -172,14 +172,19 @@ try {
 	const pin = title => action(`Pin ${title} to right panel`);
 	const unpin = title => action(`Unpin ${title}`);
 	const select = title => click(`${panel} [role="tab"][title="${title}"]`);
-	const close = title => click(`${panel} button[aria-label="Close ${title}"]`);
+	const panelSettled = () => page.waitForFunction(() => !document.querySelector('[data-right-panel][data-right-panel-motion]'));
+	const close = async title => {
+		// The header buttons have a box before the opening split stops clipping them.
+		await panelSettled();
+		await click(`${panel} button[aria-label="Close ${title}"]`);
+	};
 	await action("Open ordinary cover"); await visible(cover);
 	assert.equal(await page.$('[aria-label="Pin Plain proof to right panel"]'), null);
 	await click(`${cover} [data-page-surface-corner-close]`); await absent(cover);
 	if (!forceFallback) {
 		await action('Open other tab'); await action('Open second tab'); await select('Other tab');
 		await action('Hide right panel'); await absent(panel);
-		await page.waitForFunction(() => !document.querySelector('[data-right-panel][data-right-panel-motion]'));
+		await panelSettled();
 	}
 	await action("Open dockable window"); await visible(float);
 	await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Window proof draft");
