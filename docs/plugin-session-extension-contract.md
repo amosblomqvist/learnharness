@@ -336,9 +336,13 @@ and after Unpin, using the same presets as `openSurface`. Floating and docked pa
 unchanged. `open()` synchronously captures the active page and `open(target)` requires
 the exact live page; a repeated call reuses the opening for that registration and page. Explicitly opening a
 pinned instance, including a restored pin, selects its tab and requests that the right
-panel show, subject to narrow-width suppression. Registered windows use the same context
-shape as registered panels, with a fresh mount container and signal
-on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
+panel show, subject to narrow-width suppression. With no saved placement for this window
+on the page, an explicit `open()` uses the learner's last Pin/Unpin choice for the plugin
+and window ID. It starts in its declared presentation if docking isn't available, without
+changing the choice. Only a successful learner Pin or Unpin changes the choice; it is kept
+in browser storage with the same lifetime as the Side Questions preference. Registered
+windows use the same context shape as registered panels, with a fresh mount container and
+signal on each entry. Scope requests/child UI to the signal and return cleanup. Moving the live
 content between float, cover and pinned presentations uses the same rules as ad hoc Pin.
 
 Only layout survives view departure and app restart. A floating instance returns at its
@@ -347,12 +351,14 @@ returns directly into its remembered tab; selected tab, MRU, Hide/Show intent an
 width are shared with ordinary panel entries. Unpin goes back to the original presentation;
 a full-page cover lives only for that page visit unless pinned. Restoring is not a request
 to take focus or keyboard ownership. Factories, implementations, content and drafts do not
-persist. The X or the opening handle's `dispose()` closes and forgets this page's opening.
+persist. The X or the opening handle's `dispose()` closes and forgets this page's opening,
+not the last Pin/Unpin choice. A closed window does not restore when you return to its page.
 Registration `close(target?)` does the same without selecting or revealing the tab, even
 if the window was restored passively. It uses the same exact target rules as `open` and
 is a no-op if the live page has no opening for this registration. Registration `dispose()`
-aborts that registration's mounts and forgets it on all pages. An expired page handle does
-not close a fresh mount on return, and an expired registration does not close a replacement.
+aborts that registration's mounts and forgets its openings on all pages without changing
+the last Pin/Unpin choice. An expired page handle does not close a fresh mount on return,
+and an expired registration does not close a replacement.
 
 The host reads historical right-panel preferences and still writes the same v1 format for
 panel-only layout. When new window placement is saved, the profile/origin uses v2 in the

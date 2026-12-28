@@ -154,7 +154,7 @@ try {
 	const absent = selector => page.waitForSelector(selector, { hidden: true });
 	const click = async selector => { await visible(selector); await page.click(selector); };
 	const action = label => click(`button[aria-label="${label}"]`);
-	const gotoChat = () => page.goto(`${origin}/chat/${chat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	const gotoChat = (id = chat) => page.goto(`${origin}/chat/${id}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
 	const float = '[data-testid="plugin-floating-window"]';
 	const cover = '[data-plugin-session-surface-frame]';
 	const helper = '[data-testid="side-thread-input"]';
@@ -394,7 +394,17 @@ try {
 	await page.waitForSelector(`[data-right-panel][hidden] ${rememberedCover}`);
 	assert.equal(await page.$(`[data-page-main-body] ${rememberedCover}`), null, 'remembered cover goes straight to its saved hidden tab');
 	await action('Show right panel'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await gotoChat(demoChat); await visible('button[aria-label="Open remembered cover"]');
+	assert.equal(await page.$(rememberedCover), null, 'the dock preference does not open a window by itself');
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
 	await unpin('Remembered cover'); await visible(`[data-page-main-body] ${rememberedCover}`);
+	await click(`${rememberedCover} [data-page-surface-corner-close]`); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`[data-page-main-body] ${rememberedCover}`);
 	await gotoChat(); await visible(rememberedFloat); await absent(rememberedCover);
 	await pin('Remembered float'); await visible(`${panel} ${rememberedFloat}`);
 	await gotoChat(); await visible(`${panel} ${rememberedFloat}`);

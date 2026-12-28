@@ -15,6 +15,22 @@ const pages = new WeakMap<SurfaceBoundary, Map<string, Opening>>();
 const windowId = (source: RegisteredPageWindowSource) => ["plugin-window", source.pluginId, source.id] as const;
 const matches = (entry: PanelIntent, key: string) => panelIdentityKey(entry.id) === key;
 
+// Like Side Questions, remember explicit Pin/Unpin in browser storage, separately
+// from whether the window is open on any particular page.
+function dockPreference(win: Window | null, key: string) {
+	const storageKey = `lh:plugin-window-dock:${key}`;
+	return {
+		prefersDocked() {
+			try { return win?.localStorage.getItem(storageKey) === "docked"; }
+			catch { return false; }
+		},
+		remember(docked: boolean) {
+			try { win?.localStorage.setItem(storageKey, docked ? "docked" : "undocked"); }
+			catch { /* Storage unavailable. */ }
+		},
+	};
+}
+
 function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: RegisteredPageWindowSource, explicit: boolean): Opening | undefined {
 	const { panelView, readPanelContext, rightPanel: panel, signal, body } = boundary;
 	if (signal.aborted || source.signal.aborted || !panelView || !readPanelContext) return;
@@ -24,8 +40,9 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 	if (!openings) { openings = new Map(); pages.set(boundary, openings); }
 	const live = openings;
 	const existing = live.get(key);
+	const panelEntry = () => panel?.getSnapshot().entries.find(entry => entry.identity && panelIdentityKey(entry.identity) === key);
 	const select = () => {
-		const entry = panel?.getSnapshot().entries.find(entry => entry.identity && panelIdentityKey(entry.identity) === key);
+		const entry = panelEntry();
 		if (entry) panel?.select(entry.id);
 	};
 	if (existing?.source === source && (!explicit || !existing.failed)) {
@@ -73,6 +90,8 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 		if (!explicit && !pinned && !(floating && source.presentation === "floating")) { stop(); return; }
 		const intent = (frame?: PanelIntent["frame"]): PanelIntent => ({ id, ...(frame && { frame }) });
 		const win = body.ownerDocument.defaultView;
+		const preference = source.dockable ? dockPreference(win, key) : undefined;
+		const preferDocked = explicit && !pinned && !(floating && source.presentation === "floating") && preference?.prefersDocked();
 		let frame = source.presentation === "floating" ? (pinned ?? floating)?.frame : undefined;
 		if (!frame && source.presentation === "floating" && win) {
 			const next = defaultPluginFloatingFrame(boundary, floatingViewport(win, true));
@@ -80,7 +99,7 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 		}
 		try {
 			handle = ui.mountRegisteredWindow(source, { boundary, passive: !explicit, pinned: source.dockable ? pinned : undefined, frame, intent,
-				close: opening.dispose, failed,
+				preferDocked, rememberDock: preference?.remember, close: opening.dispose, failed,
 				commitFrame(next) {
 					if (!current() || opening.failed) return;
 					if (panel) panel.updateFloating(intent(next));
@@ -89,7 +108,7 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 			});
 			if (!current() || opening.failed) { handle.dispose(); handle = undefined; return; }
 			if (explicit && pinned && source.dockable) select();
-			else if (explicit && source.presentation === "floating" && !floating) {
+			else if (explicit && source.presentation === "floating" && !floating && !panelEntry()) {
 				if (panel) panel.rememberFloating(intent(frame));
 				else layouts.update(panelView, previous => ({ ...previous, floating: [...previous.floating ?? [], intent(frame)] }));
 			}
