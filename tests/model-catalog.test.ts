@@ -14,6 +14,7 @@ const {
 	catalogSlots,
 	clampChatLevel,
 	clampModelsLevels,
+	firstComposerModel,
 	modelCatalog,
 	rolePinsFor,
 	toModelDto,
@@ -112,6 +113,19 @@ describe("the model catalog projection", () => {
 				assert.equal(slots[name], null, name);
 			}
 		}
+	});
+
+	it("seeds the composer with the displayed record and only its thinking ladder", () => {
+		assert.equal(firstComposerModel(undefined).model, undefined);
+		const strong = { model: { provider: "openrouter", id: glmModel().id }, thinkingLevel: "low" as const };
+		assert.deepEqual(firstComposerModel({ strong }), { ...strong, levels: ["low", "high", "max"] });
+		const session = { model: { provider: "openrouter", id: qwenModel().id } };
+		assert.deepEqual(firstComposerModel({ strong }, session), {
+			...session, thinkingLevel: "low", levels: getSupportedThinkingLevels(qwenModel()),
+		});
+		// Disconnected/retired selections still display the stored name.
+		const retired = { model: { provider: "openrouter", id: "retired-fixture" }, thinkingLevel: "off" as const };
+		assert.deepEqual(firstComposerModel({ strong }, retired), { ...retired, levels: undefined });
 	});
 
 	it("defaults: the strong slot verbatim; null when unset (BYOK, per-session models 2026-09-28)", () => {

@@ -22,10 +22,22 @@
 - [PluginQuestionOccurrenceMap](#pluginquestionoccurrencemap)
 - [PluginQuestionRenderer](#pluginquestionrenderer)
 - [PluginQuestionSnapshot](#pluginquestionsnapshot)
+- [PluginQuestionTeachPresentation](#pluginquestionteachpresentation)
 - [PluginQuestionTypeDefinition](#pluginquestiontypedefinition)
 - [PluginQuestionValidationContext](#pluginquestionvalidationcontext)
 - [PluginQuestionValidationResult](#pluginquestionvalidationresult)
 - [PluginQuestionVariant](#pluginquestionvariant)
+- [PluginSavedQuestionAttempt](#pluginsavedquestionattempt)
+- [PluginSavedQuestionSnapshot](#pluginsavedquestionsnapshot)
+- [PluginSelectedQuestionAttempt](#pluginselectedquestionattempt)
+- [PluginSelectedQuestionInput](#pluginselectedquestioninput)
+- [PluginSelectedQuestionRenderer](#pluginselectedquestionrenderer)
+- [PluginSelectedQuestionSnapshot](#pluginselectedquestionsnapshot)
+- [PluginSelectedQuestionTypeDefinition](#pluginselectedquestiontypedefinition)
+- [QuestionAttemptFields](#questionattemptfields) — supporting declaration
+- [QuestionDefinition](#questiondefinition) — supporting declaration
+- [QuestionRenderer](#questionrenderer) — supporting declaration
+- [QuestionSnapshotFields](#questionsnapshotfields) — supporting declaration
 
 ## JsonValue
 
@@ -58,10 +70,10 @@ export type PluginQuestionAnnotationRead = {
     status: "absent";
 } | {
     status: "attempt";
-    attempt: PluginQuestionAttempt;
+    attempt: PluginSavedQuestionAttempt;
 } | {
     status: "posed";
-    snapshot: PluginQuestionSnapshot;
+    snapshot: PluginSavedQuestionSnapshot;
 } | {
     status: "unreadable";
     identity?: {
@@ -78,7 +90,7 @@ export type PluginQuestionAnnotationRead = {
 };
 ```
 
-**Related types:** [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot).
+**Related types:** [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence), [PluginSavedQuestionAttempt](plugin-questions.md#pluginsavedquestionattempt), [PluginSavedQuestionSnapshot](plugin-questions.md#pluginsavedquestionsnapshot).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -116,13 +128,13 @@ status: "unreadable";
 ### PluginQuestionAnnotationRead attempt
 
 ```ts
-attempt: PluginQuestionAttempt;
+attempt: PluginSavedQuestionAttempt;
 ```
 
 ### PluginQuestionAnnotationRead snapshot
 
 ```ts
-snapshot: PluginQuestionSnapshot;
+snapshot: PluginSavedQuestionSnapshot;
 ```
 
 ### PluginQuestionAnnotationRead identity
@@ -333,13 +345,13 @@ value: JsonValue;
 Public SDK type, exported as `PluginQuestionAnswerValidationContext`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionAnswerValidationContext<Q = JsonValue, A = JsonValue> extends PluginQuestionValidationContext<Q> {
+export interface PluginQuestionAnswerValidationContext<Q = JsonValue, A = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionValidationContext<Q, I> {
     readonly questionId: string;
     readonly answer: A;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -365,63 +377,21 @@ Public SDK type, exported as `PluginQuestionAttempt`. Import with `import type`;
 Visibility only: an unsuccessful attempt never grants pending authority.
 
 ```ts
-export interface PluginQuestionAttempt {
+export interface PluginQuestionAttempt extends QuestionAttemptFields {
     protocolVersion: 1 | 2;
-    requiresGrading?: true;
-    pluginId: string;
-    typeId: string;
-    label: string;
-    variant: PluginQuestionVariant;
 }
 ```
 
-**Related types:** [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant).
+**Related types:** [QuestionAttemptFields](plugin-questions.md#questionattemptfields).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [protocolVersion](#pluginquestionattempt-protocolversion)
-- [requiresGrading](#pluginquestionattempt-requiresgrading)
-- [pluginId](#pluginquestionattempt-pluginid)
-- [typeId](#pluginquestionattempt-typeid)
-- [label](#pluginquestionattempt-label)
-- [variant](#pluginquestionattempt-variant)
 
 ### PluginQuestionAttempt protocolVersion
 
 ```ts
 protocolVersion: 1 | 2;
-```
-
-### PluginQuestionAttempt requiresGrading
-
-Protocol v2 freezes grading at pose time; historical v1 omits this field.
-
-```ts
-requiresGrading?: true;
-```
-
-### PluginQuestionAttempt pluginId
-
-```ts
-pluginId: string;
-```
-
-### PluginQuestionAttempt typeId
-
-```ts
-typeId: string;
-```
-
-### PluginQuestionAttempt label
-
-```ts
-label: string;
-```
-
-### PluginQuestionAttempt variant
-
-```ts
-variant: PluginQuestionVariant;
 ```
 
 ## PluginQuestionCancellation
@@ -587,14 +557,14 @@ export type PluginQuestionEditorKey = "Tab" | "Enter" | "Shift+Enter" | "Escape"
 Public SDK type, exported as `PluginQuestionEditorProps`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionEditorProps<Q = JsonValue> extends PluginQuestionMountContext<Q> {
+export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionMountContext<Q, I> {
     readonly active: boolean;
     readonly answer: PluginQuestionAnswerState;
     onChange(answer: PluginQuestionAnswerState): void;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerState](plugin-questions.md#pluginquestionanswerstate), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -633,12 +603,12 @@ onChange(answer: PluginQuestionAnswerState): void;
 Public SDK type, exported as `PluginQuestionGradingContext`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionGradingContext<Q = JsonValue, A = JsonValue> extends PluginQuestionAnswerValidationContext<Q, A> {
+export interface PluginQuestionGradingContext<Q = JsonValue, A = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionAnswerValidationContext<Q, A, I> {
     readonly signal: AbortSignal;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerValidationContext](plugin-questions.md#pluginquestionanswervalidationcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerValidationContext](plugin-questions.md#pluginquestionanswervalidationcontext), [PluginQuestionInput](plugin-questions.md#pluginquestioninput).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -744,8 +714,8 @@ nodeId: string;
 Public SDK type, exported as `PluginQuestionMountContext`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionMountContext<Q = JsonValue> {
-    readonly input: PluginQuestionInput<Q>;
+export interface PluginQuestionMountContext<Q = JsonValue, I = PluginQuestionInput<Q>> {
+    readonly input: I;
     readonly chatId: string;
     readonly questionId: string;
     readonly contractVersion: number;
@@ -768,7 +738,7 @@ export interface PluginQuestionMountContext<Q = JsonValue> {
 ### PluginQuestionMountContext input
 
 ```ts
-readonly input: PluginQuestionInput<Q>;
+readonly input: I;
 ```
 
 ### PluginQuestionMountContext chatId
@@ -850,161 +820,48 @@ toolName: string;
 Public SDK type, exported as `PluginQuestionOccurrenceMap`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export type PluginQuestionOccurrenceMap = Record<string, PluginQuestionAttempt | PluginQuestionSnapshot>;
+export type PluginQuestionOccurrenceMap = Record<string, PluginSavedQuestionAttempt | PluginSavedQuestionSnapshot>;
 ```
 
-**Related types:** [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt), [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot).
+**Related types:** [PluginSavedQuestionAttempt](plugin-questions.md#pluginsavedquestionattempt), [PluginSavedQuestionSnapshot](plugin-questions.md#pluginsavedquestionsnapshot).
 
 ## PluginQuestionRenderer
 
 Public SDK type, exported as `PluginQuestionRenderer`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
-    id: string;
-    supportedContractVersions: number[];
-    mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
-    mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
-    formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
-    mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
-        readonly answer: A;
-        readonly grading?: PluginQuestionGradingOutcome;
-        readonly headerContainer?: HTMLElement;
-        readonly footerContainer?: HTMLElement;
-    }): void | PluginCleanup | Promise<void | PluginCleanup>;
+export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> extends QuestionRenderer<Q, A, PluginQuestionInput<Q>> {
+    availability?: never;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [QuestionRenderer](plugin-questions.md#questionrenderer).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [id](#pluginquestionrenderer-id)
-- [supportedContractVersions](#pluginquestionrenderer-supportedcontractversions)
-- [mountQuestion](#pluginquestionrenderer-mountquestion)
-- [mountAnswerEditor](#pluginquestionrenderer-mountanswereditor)
-- [formatGradingBadge](#pluginquestionrenderer-formatgradingbadge)
-- [mountAnswered](#pluginquestionrenderer-mountanswered)
+- [availability](#pluginquestionrenderer-availability)
 
-### PluginQuestionRenderer id
+### PluginQuestionRenderer availability
 
 ```ts
-id: string;
+availability?: never;
 ```
-
-### PluginQuestionRenderer supportedContractVersions
-
-```ts
-supportedContractVersions: number[];
-```
-
-### PluginQuestionRenderer mountQuestion
-
-```ts
-mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `container` | `HTMLElement` |
-| `context` | `PluginQuestionMountContext<Q>` |
-
-**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
-
-### PluginQuestionRenderer mountAnswerEditor
-
-```ts
-mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `container` | `HTMLElement` |
-| `context` | `PluginQuestionEditorProps<Q>` |
-
-**Returns:** `PluginQuestionEditorHandle \| Promise<PluginQuestionEditorHandle>`.
-
-### PluginQuestionRenderer formatGradingBadge
-
-Synchronous badge for saved grading, called with a detached, deeply frozen
-outcome before `mountAnswered` (if present). A valid descriptor replaces only
-the legacy `headerContainer`; returning undefined leaves that slot unchanged.
-
-```ts
-formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `grading` | `Readonly<PluginQuestionGradingOutcome>` |
-
-**Returns:** `PluginBadgeProps \| undefined`.
-
-### PluginQuestionRenderer mountAnswered
-
-```ts
-mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & {
-    readonly answer: A;
-    readonly grading?: PluginQuestionGradingOutcome;
-    readonly headerContainer?: HTMLElement;
-    readonly footerContainer?: HTMLElement;
-}): void | PluginCleanup | Promise<void | PluginCleanup>;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `container` | `HTMLElement` |
-| `context` | `PluginQuestionMountContext<Q> & {         readonly answer: A;         readonly grading?: PluginQuestionGradingOutcome;         readonly headerContainer?: HTMLElement;         readonly footerContainer?: HTMLElement;     }` |
-
-**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
 
 ## PluginQuestionSnapshot
 
 Public SDK type, exported as `PluginQuestionSnapshot`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionSnapshot extends PluginQuestionAttempt {
-    questionId: string;
-    occurrence: PluginQuestionOccurrence;
-    contractVersion: number;
+export interface PluginQuestionSnapshot extends PluginQuestionAttempt, QuestionSnapshotFields {
     input: PluginQuestionInput;
-    questionSchema: TSchema;
-    answerSchema: TSchema;
-    showThinking: boolean;
-    requiresAnswerRefinement: boolean;
 }
 ```
 
-**Related types:** [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence).
+**Related types:** [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [QuestionSnapshotFields](plugin-questions.md#questionsnapshotfields).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [questionId](#pluginquestionsnapshot-questionid)
-- [occurrence](#pluginquestionsnapshot-occurrence)
-- [contractVersion](#pluginquestionsnapshot-contractversion)
 - [input](#pluginquestionsnapshot-input)
-- [questionSchema](#pluginquestionsnapshot-questionschema)
-- [answerSchema](#pluginquestionsnapshot-answerschema)
-- [showThinking](#pluginquestionsnapshot-showthinking)
-- [requiresAnswerRefinement](#pluginquestionsnapshot-requiresanswerrefinement)
-
-### PluginQuestionSnapshot questionId
-
-```ts
-questionId: string;
-```
-
-### PluginQuestionSnapshot occurrence
-
-```ts
-occurrence: PluginQuestionOccurrence;
-```
-
-### PluginQuestionSnapshot contractVersion
-
-```ts
-contractVersion: number;
-```
 
 ### PluginQuestionSnapshot input
 
@@ -1012,28 +869,12 @@ contractVersion: number;
 input: PluginQuestionInput;
 ```
 
-### PluginQuestionSnapshot questionSchema
+## PluginQuestionTeachPresentation
+
+Public SDK type, exported as `PluginQuestionTeachPresentation`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-questionSchema: TSchema;
-```
-
-### PluginQuestionSnapshot answerSchema
-
-```ts
-answerSchema: TSchema;
-```
-
-### PluginQuestionSnapshot showThinking
-
-```ts
-showThinking: boolean;
-```
-
-### PluginQuestionSnapshot requiresAnswerRefinement
-
-```ts
-requiresAnswerRefinement: boolean;
+export type PluginQuestionTeachPresentation = "open" | "reveal";
 ```
 
 ## PluginQuestionTypeDefinition
@@ -1041,179 +882,51 @@ requiresAnswerRefinement: boolean;
 Public SDK type, exported as `PluginQuestionTypeDefinition`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> {
-    id: string;
-    label: string;
-    contractVersion: number;
-    incompatibleContractVersions?: number[];
-    showThinking: boolean;
-    questionSchema: Q;
-    answerSchema: A;
-    probe?: {
-        toolName: string;
-        description: string;
-    };
-    teach?: {
-        toolName: string;
-        description: string;
-    };
-    validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => undefined | string[];
-    validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>) => undefined | string[];
-    gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>>) => JsonValue | Promise<JsonValue>;
+export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> extends QuestionDefinition<Q, A, PluginQuestionInput<Static<Q>>> {
+    availability?: never;
+    sessionKinds?: ChatKind[];
+    teachPresentation?: never;
 }
 ```
 
-**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerValidationContext](plugin-questions.md#pluginquestionanswervalidationcontext), [PluginQuestionGradingContext](plugin-questions.md#pluginquestiongradingcontext), [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext).
+**Related types:** [ChatKind](contracts-chat.md#chatkind), [PluginQuestionInput](plugin-questions.md#pluginquestioninput), [QuestionDefinition](plugin-questions.md#questiondefinition).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
-- [id](#pluginquestiontypedefinition-id)
-- [label](#pluginquestiontypedefinition-label)
-- [contractVersion](#pluginquestiontypedefinition-contractversion)
-- [incompatibleContractVersions](#pluginquestiontypedefinition-incompatiblecontractversions)
-- [showThinking](#pluginquestiontypedefinition-showthinking)
-- [questionSchema](#pluginquestiontypedefinition-questionschema)
-- [answerSchema](#pluginquestiontypedefinition-answerschema)
-- [probe](#pluginquestiontypedefinition-probe)
-- [probe.toolName](#pluginquestiontypedefinition-probetoolname)
-- [probe.description](#pluginquestiontypedefinition-probedescription)
-- [teach](#pluginquestiontypedefinition-teach)
-- [teach.toolName](#pluginquestiontypedefinition-teachtoolname)
-- [teach.description](#pluginquestiontypedefinition-teachdescription)
-- [validateQuestion](#pluginquestiontypedefinition-validatequestion)
-- [validateAnswer](#pluginquestiontypedefinition-validateanswer)
-- [gradeAnswer](#pluginquestiontypedefinition-gradeanswer)
+- [availability](#pluginquestiontypedefinition-availability)
+- [sessionKinds](#pluginquestiontypedefinition-sessionkinds)
+- [teachPresentation](#pluginquestiontypedefinition-teachpresentation)
 
-### PluginQuestionTypeDefinition id
+### PluginQuestionTypeDefinition availability
 
 ```ts
-id: string;
+availability?: never;
 ```
 
-### PluginQuestionTypeDefinition label
+### PluginQuestionTypeDefinition sessionKinds
+
+Optional filter for offering this additive registration. Already-posed questions stay answerable regardless.
 
 ```ts
-label: string;
+sessionKinds?: ChatKind[];
 ```
 
-### PluginQuestionTypeDefinition contractVersion
+### PluginQuestionTypeDefinition teachPresentation
 
 ```ts
-contractVersion: number;
+teachPresentation?: never;
 ```
-
-### PluginQuestionTypeDefinition incompatibleContractVersions
-
-```ts
-incompatibleContractVersions?: number[];
-```
-
-### PluginQuestionTypeDefinition showThinking
-
-```ts
-showThinking: boolean;
-```
-
-### PluginQuestionTypeDefinition questionSchema
-
-```ts
-questionSchema: Q;
-```
-
-### PluginQuestionTypeDefinition answerSchema
-
-```ts
-answerSchema: A;
-```
-
-### PluginQuestionTypeDefinition probe
-
-```ts
-probe?: {
-    toolName: string;
-    description: string;
-};
-```
-
-### PluginQuestionTypeDefinition probe.toolName
-
-```ts
-toolName: string;
-```
-
-### PluginQuestionTypeDefinition probe.description
-
-```ts
-description: string;
-```
-
-### PluginQuestionTypeDefinition teach
-
-```ts
-teach?: {
-    toolName: string;
-    description: string;
-};
-```
-
-### PluginQuestionTypeDefinition teach.toolName
-
-```ts
-toolName: string;
-```
-
-### PluginQuestionTypeDefinition teach.description
-
-```ts
-description: string;
-```
-
-### PluginQuestionTypeDefinition validateQuestion
-
-```ts
-validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => undefined | string[];
-```
-
-| Parameter | Type |
-| --- | --- |
-| `context` | `PluginQuestionValidationContext<Static<Q>>` |
-
-**Returns:** `undefined \| string[]`.
-
-### PluginQuestionTypeDefinition validateAnswer
-
-```ts
-validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>) => undefined | string[];
-```
-
-| Parameter | Type |
-| --- | --- |
-| `context` | `PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>` |
-
-**Returns:** `undefined \| string[]`.
-
-### PluginQuestionTypeDefinition gradeAnswer
-
-```ts
-gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>>) => JsonValue | Promise<JsonValue>;
-```
-
-| Parameter | Type |
-| --- | --- |
-| `context` | `PluginQuestionGradingContext<Static<Q>, Static<A>>` |
-
-**Returns:** `JsonValue \| Promise<JsonValue>`.
 
 ## PluginQuestionValidationContext
 
 Public SDK type, exported as `PluginQuestionValidationContext`. Import with `import type`; the SDK has no runtime exports.
 
 ```ts
-export interface PluginQuestionValidationContext<Q = JsonValue> {
+export interface PluginQuestionValidationContext<Q = JsonValue, I = PluginQuestionInput<Q>> {
     readonly chatId: string;
     readonly variant: PluginQuestionVariant;
     readonly contractVersion: number;
-    readonly input: PluginQuestionInput<Q>;
+    readonly input: I;
 }
 ```
 
@@ -1247,7 +960,7 @@ readonly contractVersion: number;
 ### PluginQuestionValidationContext input
 
 ```ts
-readonly input: PluginQuestionInput<Q>;
+readonly input: I;
 ```
 
 ## PluginQuestionValidationResult
@@ -1298,4 +1011,585 @@ Public SDK type, exported as `PluginQuestionVariant`. Import with `import type`;
 
 ```ts
 export type PluginQuestionVariant = "probe" | "teach";
+```
+
+## PluginSavedQuestionAttempt
+
+Public SDK type, exported as `PluginSavedQuestionAttempt`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginSavedQuestionAttempt = PluginQuestionAttempt | PluginSelectedQuestionAttempt;
+```
+
+**Related types:** [PluginQuestionAttempt](plugin-questions.md#pluginquestionattempt), [PluginSelectedQuestionAttempt](plugin-questions.md#pluginselectedquestionattempt).
+
+## PluginSavedQuestionSnapshot
+
+Public SDK type, exported as `PluginSavedQuestionSnapshot`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginSavedQuestionSnapshot = PluginQuestionSnapshot | PluginSelectedQuestionSnapshot;
+```
+
+**Related types:** [PluginQuestionSnapshot](plugin-questions.md#pluginquestionsnapshot), [PluginSelectedQuestionSnapshot](plugin-questions.md#pluginselectedquestionsnapshot).
+
+## PluginSelectedQuestionAttempt
+
+Public SDK type, exported as `PluginSelectedQuestionAttempt`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedQuestionAttempt extends QuestionAttemptFields {
+    protocolVersion: 3;
+}
+```
+
+**Related types:** [QuestionAttemptFields](plugin-questions.md#questionattemptfields).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [protocolVersion](#pluginselectedquestionattempt-protocolversion)
+
+### PluginSelectedQuestionAttempt protocolVersion
+
+```ts
+protocolVersion: 3;
+```
+
+## PluginSelectedQuestionInput
+
+Public SDK type, exported as `PluginSelectedQuestionInput`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginSelectedQuestionInput<Q = JsonValue> = {
+    question: string;
+    payload: Q;
+    type?: never;
+    nodeId?: string;
+};
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [question](#pluginselectedquestioninput-question)
+- [payload](#pluginselectedquestioninput-payload)
+- [type](#pluginselectedquestioninput-type)
+- [nodeId](#pluginselectedquestioninput-nodeid)
+
+### PluginSelectedQuestionInput question
+
+```ts
+question: string;
+```
+
+### PluginSelectedQuestionInput payload
+
+```ts
+payload: Q;
+```
+
+### PluginSelectedQuestionInput type
+
+```ts
+type?: never;
+```
+
+### PluginSelectedQuestionInput nodeId
+
+```ts
+nodeId?: string;
+```
+
+## PluginSelectedQuestionRenderer
+
+Public SDK type, exported as `PluginSelectedQuestionRenderer`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedQuestionRenderer<Q = JsonValue, A = JsonValue> extends QuestionRenderer<Q, A, PluginSelectedQuestionInput<Q>> {
+    availability: "selected";
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginSelectedQuestionInput](plugin-questions.md#pluginselectedquestioninput), [QuestionRenderer](plugin-questions.md#questionrenderer).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [availability](#pluginselectedquestionrenderer-availability)
+
+### PluginSelectedQuestionRenderer availability
+
+```ts
+availability: "selected";
+```
+
+## PluginSelectedQuestionSnapshot
+
+Public SDK type, exported as `PluginSelectedQuestionSnapshot`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedQuestionSnapshot extends PluginSelectedQuestionAttempt, QuestionSnapshotFields {
+    input: PluginSelectedQuestionInput;
+    teachPresentation?: PluginQuestionTeachPresentation;
+}
+```
+
+**Related types:** [PluginQuestionTeachPresentation](plugin-questions.md#pluginquestionteachpresentation), [PluginSelectedQuestionAttempt](plugin-questions.md#pluginselectedquestionattempt), [PluginSelectedQuestionInput](plugin-questions.md#pluginselectedquestioninput), [QuestionSnapshotFields](plugin-questions.md#questionsnapshotfields).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [input](#pluginselectedquestionsnapshot-input)
+- [teachPresentation](#pluginselectedquestionsnapshot-teachpresentation)
+
+### PluginSelectedQuestionSnapshot input
+
+```ts
+input: PluginSelectedQuestionInput;
+```
+
+### PluginSelectedQuestionSnapshot teachPresentation
+
+Frozen at pose time on the teacher variant, never a model argument.
+
+```ts
+teachPresentation?: PluginQuestionTeachPresentation;
+```
+
+## PluginSelectedQuestionTypeDefinition
+
+Public SDK type, exported as `PluginSelectedQuestionTypeDefinition`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginSelectedQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> extends QuestionDefinition<Q, A, PluginSelectedQuestionInput<Static<Q>>> {
+    availability: "selected";
+    sessionKinds?: never;
+    teachPresentation?: PluginQuestionTeachPresentation;
+}
+```
+
+**Related types:** [PluginQuestionTeachPresentation](plugin-questions.md#pluginquestionteachpresentation), [PluginSelectedQuestionInput](plugin-questions.md#pluginselectedquestioninput), [QuestionDefinition](plugin-questions.md#questiondefinition).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [availability](#pluginselectedquestiontypedefinition-availability)
+- [sessionKinds](#pluginselectedquestiontypedefinition-sessionkinds)
+- [teachPresentation](#pluginselectedquestiontypedefinition-teachpresentation)
+
+### PluginSelectedQuestionTypeDefinition availability
+
+Offered only in teaching sessions whose kind explicitly selects this local id.
+
+```ts
+availability: "selected";
+```
+
+### PluginSelectedQuestionTypeDefinition sessionKinds
+
+```ts
+sessionKinds?: never;
+```
+
+### PluginSelectedQuestionTypeDefinition teachPresentation
+
+Effective only for a registered teach variant. Default: open.
+
+```ts
+teachPresentation?: PluginQuestionTeachPresentation;
+```
+
+## QuestionAttemptFields
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface QuestionAttemptFields {
+    requiresGrading?: true;
+    pluginId: string;
+    typeId: string;
+    label: string;
+    variant: PluginQuestionVariant;
+}
+```
+
+**Related types:** [PluginQuestionVariant](plugin-questions.md#pluginquestionvariant).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [requiresGrading](#questionattemptfields-requiresgrading)
+- [pluginId](#questionattemptfields-pluginid)
+- [typeId](#questionattemptfields-typeid)
+- [label](#questionattemptfields-label)
+- [variant](#questionattemptfields-variant)
+
+### QuestionAttemptFields requiresGrading
+
+Present for poses that require grading, never present in historical v1.
+
+```ts
+requiresGrading?: true;
+```
+
+### QuestionAttemptFields pluginId
+
+```ts
+pluginId: string;
+```
+
+### QuestionAttemptFields typeId
+
+```ts
+typeId: string;
+```
+
+### QuestionAttemptFields label
+
+```ts
+label: string;
+```
+
+### QuestionAttemptFields variant
+
+```ts
+variant: PluginQuestionVariant;
+```
+
+## QuestionDefinition
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface QuestionDefinition<Q extends TSchema, A extends TSchema, I> {
+    id: string;
+    label: string;
+    contractVersion: number;
+    incompatibleContractVersions?: number[];
+    showThinking: boolean;
+    questionSchema: Q;
+    answerSchema: A;
+    probe?: {
+        toolName: string;
+        description: string;
+    };
+    teach?: {
+        toolName: string;
+        description: string;
+    };
+    validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>, I>) => undefined | string[];
+    validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>, I>) => undefined | string[];
+    gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>, I>) => JsonValue | Promise<JsonValue>;
+}
+```
+
+**Related types:** [JsonValue](plugin-questions.md#jsonvalue), [PluginQuestionAnswerValidationContext](plugin-questions.md#pluginquestionanswervalidationcontext), [PluginQuestionGradingContext](plugin-questions.md#pluginquestiongradingcontext), [PluginQuestionValidationContext](plugin-questions.md#pluginquestionvalidationcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#questiondefinition-id)
+- [label](#questiondefinition-label)
+- [contractVersion](#questiondefinition-contractversion)
+- [incompatibleContractVersions](#questiondefinition-incompatiblecontractversions)
+- [showThinking](#questiondefinition-showthinking)
+- [questionSchema](#questiondefinition-questionschema)
+- [answerSchema](#questiondefinition-answerschema)
+- [probe](#questiondefinition-probe)
+- [probe.toolName](#questiondefinition-probetoolname)
+- [probe.description](#questiondefinition-probedescription)
+- [teach](#questiondefinition-teach)
+- [teach.toolName](#questiondefinition-teachtoolname)
+- [teach.description](#questiondefinition-teachdescription)
+- [validateQuestion](#questiondefinition-validatequestion)
+- [validateAnswer](#questiondefinition-validateanswer)
+- [gradeAnswer](#questiondefinition-gradeanswer)
+
+### QuestionDefinition id
+
+```ts
+id: string;
+```
+
+### QuestionDefinition label
+
+```ts
+label: string;
+```
+
+### QuestionDefinition contractVersion
+
+```ts
+contractVersion: number;
+```
+
+### QuestionDefinition incompatibleContractVersions
+
+```ts
+incompatibleContractVersions?: number[];
+```
+
+### QuestionDefinition showThinking
+
+```ts
+showThinking: boolean;
+```
+
+### QuestionDefinition questionSchema
+
+```ts
+questionSchema: Q;
+```
+
+### QuestionDefinition answerSchema
+
+```ts
+answerSchema: A;
+```
+
+### QuestionDefinition probe
+
+```ts
+probe?: {
+    toolName: string;
+    description: string;
+};
+```
+
+### QuestionDefinition probe.toolName
+
+```ts
+toolName: string;
+```
+
+### QuestionDefinition probe.description
+
+```ts
+description: string;
+```
+
+### QuestionDefinition teach
+
+```ts
+teach?: {
+    toolName: string;
+    description: string;
+};
+```
+
+### QuestionDefinition teach.toolName
+
+```ts
+toolName: string;
+```
+
+### QuestionDefinition teach.description
+
+```ts
+description: string;
+```
+
+### QuestionDefinition validateQuestion
+
+```ts
+validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>, I>) => undefined | string[];
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginQuestionValidationContext<Static<Q>, I>` |
+
+**Returns:** `undefined \| string[]`.
+
+### QuestionDefinition validateAnswer
+
+```ts
+validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>, I>) => undefined | string[];
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginQuestionAnswerValidationContext<Static<Q>, Static<A>, I>` |
+
+**Returns:** `undefined \| string[]`.
+
+### QuestionDefinition gradeAnswer
+
+```ts
+gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>, I>) => JsonValue | Promise<JsonValue>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `context` | `PluginQuestionGradingContext<Static<Q>, Static<A>, I>` |
+
+**Returns:** `JsonValue \| Promise<JsonValue>`.
+
+## QuestionRenderer
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface QuestionRenderer<Q, A, I> {
+    id: string;
+    supportedContractVersions: number[];
+    mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q, I>): void | PluginCleanup | Promise<void | PluginCleanup>;
+    mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q, I>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+    formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
+    mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q, I> & {
+        readonly answer: A;
+        readonly grading?: PluginQuestionGradingOutcome;
+        readonly headerContainer?: HTMLElement;
+        readonly footerContainer?: HTMLElement;
+    }): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+```
+
+**Related types:** [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginCleanup](plugins.md#plugincleanup), [PluginQuestionEditorHandle](plugin-questions.md#pluginquestioneditorhandle), [PluginQuestionEditorProps](plugin-questions.md#pluginquestioneditorprops), [PluginQuestionGradingOutcome](plugin-questions.md#pluginquestiongradingoutcome), [PluginQuestionMountContext](plugin-questions.md#pluginquestionmountcontext).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [id](#questionrenderer-id)
+- [supportedContractVersions](#questionrenderer-supportedcontractversions)
+- [mountQuestion](#questionrenderer-mountquestion)
+- [mountAnswerEditor](#questionrenderer-mountanswereditor)
+- [formatGradingBadge](#questionrenderer-formatgradingbadge)
+- [mountAnswered](#questionrenderer-mountanswered)
+
+### QuestionRenderer id
+
+```ts
+id: string;
+```
+
+### QuestionRenderer supportedContractVersions
+
+```ts
+supportedContractVersions: number[];
+```
+
+### QuestionRenderer mountQuestion
+
+```ts
+mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q, I>): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginQuestionMountContext<Q, I>` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+### QuestionRenderer mountAnswerEditor
+
+```ts
+mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q, I>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginQuestionEditorProps<Q, I>` |
+
+**Returns:** `PluginQuestionEditorHandle \| Promise<PluginQuestionEditorHandle>`.
+
+### QuestionRenderer formatGradingBadge
+
+Synchronous badge for saved grading, called with a detached, deeply frozen
+outcome before `mountAnswered` (if present). A valid descriptor replaces only
+the legacy `headerContainer`; returning undefined leaves that slot unchanged.
+
+```ts
+formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `grading` | `Readonly<PluginQuestionGradingOutcome>` |
+
+**Returns:** `PluginBadgeProps \| undefined`.
+
+### QuestionRenderer mountAnswered
+
+```ts
+mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q, I> & {
+    readonly answer: A;
+    readonly grading?: PluginQuestionGradingOutcome;
+    readonly headerContainer?: HTMLElement;
+    readonly footerContainer?: HTMLElement;
+}): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `context` | `PluginQuestionMountContext<Q, I> & {         readonly answer: A;         readonly grading?: PluginQuestionGradingOutcome;         readonly headerContainer?: HTMLElement;         readonly footerContainer?: HTMLElement;     }` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+## QuestionSnapshotFields
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+interface QuestionSnapshotFields {
+    questionId: string;
+    occurrence: PluginQuestionOccurrence;
+    contractVersion: number;
+    questionSchema: TSchema;
+    answerSchema: TSchema;
+    showThinking: boolean;
+    requiresAnswerRefinement: boolean;
+}
+```
+
+**Related types:** [PluginQuestionOccurrence](plugin-questions.md#pluginquestionoccurrence).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [questionId](#questionsnapshotfields-questionid)
+- [occurrence](#questionsnapshotfields-occurrence)
+- [contractVersion](#questionsnapshotfields-contractversion)
+- [questionSchema](#questionsnapshotfields-questionschema)
+- [answerSchema](#questionsnapshotfields-answerschema)
+- [showThinking](#questionsnapshotfields-showthinking)
+- [requiresAnswerRefinement](#questionsnapshotfields-requiresanswerrefinement)
+
+### QuestionSnapshotFields questionId
+
+```ts
+questionId: string;
+```
+
+### QuestionSnapshotFields occurrence
+
+```ts
+occurrence: PluginQuestionOccurrence;
+```
+
+### QuestionSnapshotFields contractVersion
+
+```ts
+contractVersion: number;
+```
+
+### QuestionSnapshotFields questionSchema
+
+```ts
+questionSchema: TSchema;
+```
+
+### QuestionSnapshotFields answerSchema
+
+```ts
+answerSchema: TSchema;
+```
+
+### QuestionSnapshotFields showThinking
+
+```ts
+showThinking: boolean;
+```
+
+### QuestionSnapshotFields requiresAnswerRefinement
+
+```ts
+requiresAnswerRefinement: boolean;
 ```

@@ -18,15 +18,24 @@ import { renderWithInteractionLayers as renderToStaticMarkup } from "./interacti
 import { describe, it } from "node:test";
 
 import { PracticeDock } from "../components/practice-dock.tsx";
+import { nextProblemReady } from "../components/practice-pause.ts";
+import { DraftShell, startDraftSession } from "../components/new-session.tsx";
+import { SessionRow } from "../components/sidebar.tsx";
 import { ConcludeCard, ProblemCard, ThinkingCard } from "../components/practice-cards.tsx";
+import { ToolPartRenderer } from "../components/plugin-renderers.tsx";
+import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 import { GraphContextCard } from "../components/graph-context-card.tsx";
 import { newGraphContextMessage } from "../src/core/native-messages.ts";
 import { projectView } from "../src/core/view.ts";
-import type { ArtifactPartProps } from "../src/core";
+import { SessionModel } from "../components/session-core.ts";
+import { isPluginRecordBoundPractice } from "../src/core/session-kinds.ts";
+import { BOUND_PLUGIN_CHAT_VERSION, type ArtifactPartProps, type SavedChatRecord } from "../src/core/contracts/chat.ts";
 import {
 	newThinkingMessage,
+	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	type LhMessage,
+	type PracticeTargetAnnotation,
 } from "../src/core/native-messages.ts";
 
 const part = (over: Partial<ArtifactPartProps["part"]>): ArtifactPartProps["part"] => ({
@@ -157,6 +166,107 @@ describe("the practice transcript cards", () => {
 		// shape is pinned by the view-join test in practice-record.
 	});
 
+	it("ConcludeCard: mounted metadata uses only the accepted record's targets, with graph lookup reserved for graph and legacy", async () => {
+		const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "pose-call", toolName: PRACTICE_PROBLEM_TOOL };
+		const rawTarget = ["raw-target"];
+		type SavedKind = Pick<SavedChatRecord, "kind" | "version" | "sessionKindBinding">;
+		const bound = { kind: "fixture:drill", version: BOUND_PLUGIN_CHAT_VERSION,
+			sessionKindBinding: { shape: "practice", recordKindId: "fixture:record" } } satisfies SavedKind;
+		const graphBound = { ...bound, sessionKindBinding: { ...bound.sessionKindBinding, recordKindId: "graph" } } satisfies SavedKind;
+		function conclude(annotation: PracticeTargetAnnotation | null | undefined, saved: SavedKind, adopt = false) {
+			const messages = [
+				{ id: occurrence.messageId, role: "assistant", timestamp: 1, stopReason: "toolUse", content: [{
+					type: "toolCall", id: occurrence.toolCallId, name: occurrence.toolName,
+					arguments: { statement: "Find the pair.", mode: "recall", target: rawTarget, modelSolution: "The pair is committed." },
+				}] },
+				{ id: "pose-ack", role: "toolResult", timestamp: 2, toolCallId: occurrence.toolCallId, toolName: occurrence.toolName,
+					details: null, isError: false, content: [{ type: "text", text: "Problem posed" }],
+					...(annotation === undefined ? {} : { lhPracticeTarget: annotation }) },
+				{ id: "conclusion", role: "assistant", timestamp: 3, stopReason: "toolUse", content: [{
+					type: "toolCall", id: "conclude-call", name: PRACTICE_CONCLUDE_TOOL, arguments: { outcome: "solved" },
+				}] },
+				{ id: "conclude-ack", role: "toolResult", timestamp: 4, toolCallId: "conclude-call", toolName: PRACTICE_CONCLUDE_TOOL,
+					details: null, isError: false, content: [{ type: "text", text: "Concluded" }] },
+			] as unknown as LhMessage[];
+			const model = new SessionModel({ chatId: "metadata-fixture", initialMessages: adopt ? [] : messages,
+				pluginRecordBoundPractice: isPluginRecordBoundPractice(saved) });
+			if (adopt) model.setMessages(messages);
+			const state = model.getState();
+			assert.deepEqual(state.nativeMessages, messages, "the raw call and ACK are still inspectable");
+			const view = state.messages.flatMap(message => message.parts).find(part => part.type === `tool-${PRACTICE_CONCLUDE_TOOL}`)!;
+			assert.equal(view.reveal, "The pair is committed.");
+			assert.deepEqual(view.problemInput, { statement: "Find the pair.", mode: "recall", target: rawTarget, modelSolution: "The pair is committed." });
+			return view;
+		}
+		// A record-only revocation before settlement retains the pose and its
+		// raw alias but leaves no acceptance stamp. Sync must not turn it into a
+		// Graph target, even though the same alias is a real Graph node ID.
+		const revoked = conclude(undefined, bound, true);
+		assert.equal(revoked.practiceTarget, null);
+		assert.deepEqual(conclude(undefined, bound), revoked, "first paint and canonical adoption agree");
+		const plugin = conclude({ occurrence, recordKindId: "fixture:record", target: ["shared-id", "plugin-id"] }, bound);
+		assert.deepEqual(plugin.practiceTarget, { recordKindId: "fixture:record", target: ["shared-id", "plugin-id"] });
+		const graph = conclude({ occurrence, recordKindId: "graph", target: ["shared-id", "missing-graph-id"] }, graphBound);
+		const untagged = conclude({ occurrence, recordKindId: "fixture:record" }, bound);
+		assert.deepEqual(untagged.practiceTarget, { recordKindId: "fixture:record" });
+		const invalid = conclude(null, bound);
+		assert.equal(invalid.practiceTarget, null);
+		const legacyV1 = conclude(undefined, { kind: "practice", version: 1 });
+		const legacyV2 = conclude(undefined, { kind: "practice", version: 2 });
+		const unstampedGraph = conclude(undefined, graphBound);
+		assert.equal(unstampedGraph.practiceTarget, undefined);
+		assert.deepEqual(legacyV1, unstampedGraph);
+		assert.deepEqual(legacyV2, unstampedGraph);
+		for (const notBound of [
+			{ ...bound, version: 2 },
+			{ ...bound, kind: "practice" as const },
+			{ ...bound, sessionKindBinding: { shape: "practice" as const, recordKindId: "invalid" } },
+			{ ...bound, sessionKindBinding: { ...bound.sessionKindBinding, shape: "teaching" as const } },
+		]) assert.equal(conclude(undefined, notBound).practiceTarget, undefined);
+
+		const graphRequests: string[] = [];
+		const app = await mountPluginChrome({ activate() {} }, <ToolPartRenderer part={revoked} />, {
+			fetch: async url => {
+				assert.equal(url, "/api/graph");
+				graphRequests.push(String(url));
+				return Response.json({ nodes: [{ id: "shared-id", name: "Graph label for shared ID" }, { id: "raw-target", name: "Legacy graph label" }] });
+			},
+		});
+		const toggle = () => app.click(app.document.querySelector<HTMLButtonElement>('[data-testid="metadata-toggle"]')!);
+		const targets = () => Array.from(app.document.querySelectorAll('[data-testid="metadata-box"] dt'))
+			.find(dt => dt.textContent === "Targets")?.nextElementSibling?.textContent;
+		try {
+			await toggle();
+			assert.equal(targets(), "untagged", "the unstamped alias collision makes no Graph claim");
+			assert.deepEqual(graphRequests, []);
+			await app.render(<ToolPartRenderer part={plugin} />);
+			assert.equal(targets(), "shared-id, plugin-id", "a valid exact stamp wins in a bound plugin-record chat");
+			assert.deepEqual(graphRequests, []);
+			await toggle();
+			await app.render(<ToolPartRenderer part={graph} />);
+			assert.deepEqual(graphRequests, [], "closed graph metadata does not load labels");
+			await toggle();
+			assert.equal(targets(), "Graph label for shared ID, missing-graph-id");
+			assert.deepEqual(graphRequests, ["/api/graph"]);
+			await app.render(<ToolPartRenderer part={plugin} />);
+			assert.equal(targets(), "shared-id, plugin-id", "even a warm graph cache cannot relabel a plugin ID");
+			await app.render(<ToolPartRenderer part={untagged} />);
+			assert.equal(targets(), "untagged", "an accepted untagged pose does not promote the raw target");
+			await app.render(<ToolPartRenderer part={invalid} />);
+			assert.equal(targets(), "untagged", "an invalid stamp does not promote the raw target");
+			await app.render(<ToolPartRenderer part={revoked} />);
+			assert.equal(targets(), "untagged", "the graph cache cannot restore an unstamped alias");
+			await app.render(<ToolPartRenderer part={unstampedGraph} />);
+			assert.equal(targets(), "Legacy graph label", "explicitly Graph-bound history keeps graph lookup");
+			const graphMarkup = app.document.querySelector('[data-testid="metadata-box"]')!.outerHTML;
+			for (const legacy of [legacyV1, legacyV2]) {
+				await app.render(<ToolPartRenderer part={legacy} />);
+				assert.equal(app.document.querySelector('[data-testid="metadata-box"]')?.outerHTML, graphMarkup);
+			}
+			assert.deepEqual(graphRequests, ["/api/graph"]);
+		} finally { await app.close(); }
+	});
+
 	it("ConcludeCard: no metadata trigger when the calls filled nothing beyond the visible card", () => {
 		const html = renderToStaticMarkup(
 			<ConcludeCard part={part({ type: "tool-conclude", input: { outcome: "dismissed" } })} />,
@@ -260,5 +370,54 @@ describe("GraphContextCard", () => {
 			[{ id: "n1", name: "A", statement: "S." }], [],
 		) as unknown as LhMessage]);
 		assert.equal((view[0]!.parts[0] as { type: string }).type, "data-graph-context");
+	});
+});
+
+// ── The practice surface in a practice-shaped plugin kind ────────────────
+
+describe("the practice surface follows the session's shape", () => {
+	const posed = (): LhMessage[] => [
+		{ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "call_p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "Show…" } }], timestamp: 1 } as unknown as LhMessage,
+		{ id: "r1", role: "toolResult", toolCallId: "call_p1", toolName: PRACTICE_PROBLEM_TOOL, content: [{ type: "text", text: "Problem posed" }], isError: false, timestamp: 2 } as unknown as LhMessage,
+		{ id: "a2", role: "assistant", content: [{ type: "toolCall", id: "call_c1", name: "conclude", arguments: { outcome: "solved", verdict: "ok", rung: null, missClass: null, retest: false } }], timestamp: 3 } as unknown as LhMessage,
+		{ id: "r2", role: "toolResult", toolCallId: "call_c1", toolName: "conclude", content: [{ type: "text", text: "Concluded" }], isError: false, timestamp: 4 } as unknown as LhMessage,
+	];
+
+	it("Next is ready between problems in any practice-shaped session, never in a teaching one", () => {
+		assert.equal(nextProblemReady({ shape: "practice", idle: true, messages: posed() }), true, "a plugin practice kind gets Next");
+		assert.equal(nextProblemReady({ shape: "teaching", idle: true, messages: posed() }), false);
+		assert.equal(nextProblemReady({ shape: "practice", idle: false, messages: posed() }), false, "busy or mid-problem: no Next");
+		assert.equal(nextProblemReady({ shape: "practice", idle: true, messages: [] }), false, "the opening turn is owed, not the move-on");
+	});
+
+	it("the draft of a practice-shaped kind reads as practice; graph picks only where the kind records to the graph", () => {
+		const graphDrill = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" graphPicks={true} pluginKind={{ label: "Graph drill", pluginName: "Lang", available: true }} />);
+		assert.match(graphDrill, /New Graph drill session/);
+		assert.match(graphDrill, /What do you want to practice\?/);
+		assert.match(graphDrill, /data-testid="practice-props-chip"/);
+		const recordDrill = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" graphPicks={false} pluginKind={{ label: "Drill", pluginName: "Lang", available: true }} />);
+		assert.match(recordDrill, /What do you want to practice\?/);
+		assert.doesNotMatch(recordDrill, /practice-props-chip/, "no graph picks for a plugin record");
+		assert.doesNotMatch(recordDrill, /knowledge graph/);
+		assert.doesNotMatch(recordDrill, /probing/);
+		const native = renderToStaticMarkup(<DraftShell busy={false} text="" onChange={() => {}} onSend={() => {}} mode="practice" />);
+		assert.match(native, /practice-props-chip/, "native practice unchanged");
+		assert.match(native, /Pick nodes from your knowledge graph/);
+	});
+
+	it("a plugin practice draft carries its picks into the create", async () => {
+		const bodies: unknown[] = [];
+		const fetchLike = (async (_url: string, init?: RequestInit) => { bodies.push(JSON.parse(String(init?.body))); return Response.json({ id: "chat_1", title: "t" }); }) as typeof fetch;
+		const picks = [{ id: "n_1", name: "Parity", statement: "Odd + odd = even." }];
+		await startDraftSession("drill me", fetchLike, "lang:graph-drill", picks, undefined, undefined, undefined, undefined, true);
+		await startDraftSession("drill me", fetchLike, "lang:lesson", picks);
+		assert.deepEqual(bodies, [{ title: "drill me", kind: "lang:graph-drill", graphContext: { propositions: picks } }, { title: "drill me", kind: "lang:lesson" }]);
+	});
+
+	it("the sidebar row shows a waiting problem for a practice-shaped plugin kind", () => {
+		const chat = { id: "c1", title: "Drill", createdAt: "2026-11-22T00:00:00.000Z", updatedAt: new Date().toISOString(), messageCount: 2, phase: "probe", pendingQuestion: false, pendingProblem: true, busy: false, compacting: false, kind: "lang:drill" } as never;
+		const kind = { id: "lang:drill", label: "Drill", record: "lang:vocab", shape: "practice", pluginId: "lang", pluginName: "Lang" } as const;
+		assert.match(renderToStaticMarkup(<SessionRow chat={chat} kind={kind} active={false} onOpen={() => {}} />), /Problem waiting/);
+		assert.doesNotMatch(renderToStaticMarkup(<SessionRow chat={chat} kind={{ ...kind, shape: "teaching" }} active={false} onOpen={() => {}} />), /Problem waiting/);
 	});
 });

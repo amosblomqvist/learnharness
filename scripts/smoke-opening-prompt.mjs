@@ -1,7 +1,7 @@
 /** Focused synthetic live-UI check. No model/provider calls: /api/chat is
  * intercepted, catalog is a fixture, app HOME/data/auth are throwaway, and
  * the browser uses a fresh profile. Creates only synthetic session records.
- * Run: node scripts/smoke-opening-prompt.mjs
+ * Run: node scripts/smoke-opening-prompt.mjs (optional LH_TEST_PORT override)
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -27,7 +27,7 @@ const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family 
 ]));
 fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
 const listener = net.createServer();
-listener.listen(0, "127.0.0.1");
+listener.listen(Number(process.env.LH_TEST_PORT ?? 0), "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise(resolve => listener.close(resolve));
@@ -58,7 +58,7 @@ try {
 	});
 	browser = await puppeteer.launch({
 		executablePath: process.env.LH_TEST_CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-		headless: true, userDataDir: path.join(home, "browser"), env,
+		headless: true, pipe: true, userDataDir: path.join(home, "browser"), env,
 		args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"],
 	});
 	page = await browser.newPage();
@@ -73,12 +73,20 @@ try {
 	const accepted = new Map();
 	let mode = "accepted";
 	let held = [];
+	let rejectOpeningRsc = false;
+	const rejectedRsc = [];
 	await page.setRequestInterception(true);
 	page.on("request", async request => {
 		try {
 			const url = new URL(request.url());
 			if (url.origin !== origin) { await request.abort(); return; }
 			const pathname = url.pathname;
+			// Simulate failure of just the client transition. Next falls back
+			// to a document GET, which is deliberately allowed to succeed.
+			if (rejectOpeningRsc && /^\/chat\/chat_/.test(pathname) && request.headers().rsc === "1") {
+				rejectedRsc.push(pathname);
+				return await request.abort();
+			}
 			const respond = body => request.respond({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
 			if (pathname === "/api/models") return await respond(catalog);
 			// Notifications are outside this handover check. 204 tells native
@@ -89,6 +97,7 @@ try {
 				if (mode === "held-post") { held.push(request); return; }
 				if (mode === "lost-ack") return await request.abort("failed");
 				if (mode === "refused") return await request.respond({ status: 503, contentType: "application/json", body: JSON.stringify({ code: "models_not_configured", missing: ["strong"] }) });
+				if (mode === "image-refused") return await request.respond({ status: 400, body: "Fixture image model refusal" });
 				accepted.set(body.chatId, [{ id: "saved_user", role: "user", content: body.input.text, timestamp: Date.now() }]);
 				return await respond({ ok: true });
 			}
@@ -178,6 +187,183 @@ try {
 		checks.push(`${route}: quota failure preserved visible draft/no navigation; retry reused creation`);
 	}
 
+	async function pasteImage(text = "", name = "opening.png") {
+		await page.$eval('[data-testid="composer"] [data-file-path-input]', async (editor, { text, name }) => {
+			const canvas = document.createElement("canvas");
+			canvas.width = canvas.height = 2;
+			const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([blob], name, { type: "image/png" }));
+			if (text) clipboardData.setData("text/plain", text);
+			editor.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+		}, { text, name });
+		await page.waitForSelector(`[data-testid="pending-images"] img[alt="${name}"]`);
+	}
+	const fallbackWarnings = [];
+	for (const [route, text] of [["/", "Mixed draft after failed transition"], ["/chat/new?mode=practice", ""]]) {
+		await open(route);
+		const n = creates.length, sent = posts.length;
+		await page.evaluate(() => { window.openingSourceDocument = true; });
+		await pasteImage(text);
+		rejectOpeningRsc = true;
+		await submit();
+		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname) && !window.openingSourceDocument);
+		const destination = new URL(page.url()).pathname;
+		assert.ok(rejectedRsc.includes(destination), "this is a document fallback from a failed RSC request");
+		rejectOpeningRsc = false;
+		await assertDraft(text);
+		const warning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => /pasted images? (didn’t|didn't) carry over.*paste (it|them) again/i.test(el.textContent)), { timeout: 3000 }).then(() => true, () => false);
+		fallbackWarnings.push({ route, warning });
+		assert.equal(creates.length, n + 1);
+		assert.deepEqual(creates.at(-1), text ? { title: text } : { title: "", kind: "practice" });
+		assert.equal(posts.length, sent, "the incomplete draft must not be sent");
+		assert.equal(await page.$('[data-testid="pending-images"] img'), null);
+		if (warning) {
+			const id = destination.split("/").at(-1);
+			assert.deepEqual(JSON.parse(await stash(id)), { text, attempted: true, imageCount: 1 });
+			await pasteImage(); await submit();
+			await page.waitForFunction(id => !sessionStorage.getItem(`lh.openingPrompt.${id}`), {}, id);
+			assert.equal(creates.length, n + 1);
+			assert.equal(posts.length, sent + 1);
+			assert.equal(posts.at(-1).chatId, id);
+			assert.equal(posts.at(-1).input.text, text);
+			assert.equal(posts.at(-1).input.images.length, 1);
+			checks.push(`${route}: failed RSC → new document, draft not sent, loss explained, repaste sends on existing session`);
+		}
+	}
+	assert.deepEqual(fallbackWarnings, [{ route: "/", warning: true }, { route: "/chat/new?mode=practice", warning: true }]);
+
+	const removals = [];
+	for (const text of ["", "Keep this opening text"]) {
+		mode = "image-refused";
+		await open("/chat/new?mode=practice");
+		await pasteImage(text);
+		if (text) await pasteImage("", "extra.png");
+		await submit();
+		await page.waitForFunction(() => document.body.textContent.includes("Fixture image model refusal"));
+		const id = new URL(page.url()).pathname.split("/").at(-1);
+		const count = posts.length;
+		let remaining;
+		if (text) {
+			await page.locator('button[aria-label="Remove extra.png"]').click();
+			remaining = JSON.parse(await stash(id)).imageCount;
+		}
+		await page.locator('button[aria-label="Remove opening.png"]').click();
+		const stored = JSON.parse(await stash(id));
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await assertDraft(text);
+		const warning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => el.textContent.includes("didn’t carry over")), { timeout: 1500 }).then(() => true, () => false);
+		assert.equal(posts.length, count);
+		removals.push({ remaining, stored, warning });
+	}
+	mode = "accepted";
+
+	await open("/chat/new?mode=practice");
+	const beforeDelete = posts.length;
+	await page.evaluate(() => { window.openingSourceDocument = true; });
+	await pasteImage();
+	rejectOpeningRsc = true;
+	await submit();
+	await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname) && !window.openingSourceDocument);
+	rejectOpeningRsc = false;
+	const deletePath = new URL(page.url()).pathname;
+	assert.ok(rejectedRsc.includes(deletePath));
+	const deleteId = deletePath.split("/").at(-1);
+	assert.deepEqual(JSON.parse(await stash(deleteId)), { text: "", attempted: true, imageCount: 1 });
+	await page.locator('a[aria-label="Home"]').click();
+	await page.waitForFunction(() => location.pathname === "/");
+	assert.ok(await stash(deleteId), "ordinary navigation must keep the handoff");
+	const row = `[data-session-id="${deleteId}"]`;
+	await page.waitForSelector(row, { visible: true });
+	await page.click(row);
+	await page.waitForFunction(path => location.pathname === path, {}, deletePath);
+	await page.click(row, { button: "right" });
+	await page.locator('[data-testid="ctx-delete"]').click();
+	const deleted = page.waitForResponse(response => response.request().method() === "DELETE" && new URL(response.url()).pathname === `/api/chats/${deleteId}`);
+	await page.locator('[data-testid="delete-confirm"]').click();
+	assert.equal((await deleted).status(), 200);
+	await page.waitForFunction(() => location.pathname === "/");
+	assert.equal(posts.length, beforeDelete);
+	assert.deepEqual({ removals, afterDelete: await stash(deleteId) }, {
+		removals: [
+			{ remaining: undefined, stored: null, warning: false },
+			{ remaining: 1, stored: { text: "Keep this opening text", attempted: true }, warning: false },
+		],
+		afterDelete: null,
+	});
+	checks.push("removing some or all opening images updates the stash; reload preserves remaining text without a false warning or send");
+	checks.push("ordinary navigation preserves an incomplete opening; successful session delete clears it");
+
+	mode = "image-refused";
+	await open("/chat/new");
+	const quotaText = "Keep this opening text";
+	await pasteImage(quotaText); await submit();
+	await page.waitForFunction(() => document.body.textContent.includes("Fixture image model refusal"));
+	const quotaId = new URL(page.url()).pathname.split("/").at(-1);
+	assert.deepEqual(JSON.parse(await stash(quotaId)), { text: quotaText, attempted: true, imageCount: 1 });
+	const quotaFill = "fixture-opening-removal-quota";
+	await page.evaluate(key => {
+		function fits(length) {
+			try { sessionStorage.setItem(key, "x".repeat(length)); return true; }
+			catch (error) { if (error.name === "QuotaExceededError") return false; throw error; }
+		}
+		// Use Chrome's actual quota; leave less than a character of headroom.
+		let low = 0, high = 8 * 1024 * 1024;
+		if (fits(high)) throw new Error("fixture failed to reach the storage quota");
+		while (high - low > 1) {
+			const size = (low + high) >>> 1;
+			if (fits(size)) low = size;
+			else high = size;
+		}
+	}, quotaFill);
+	const longerText = `${quotaText} ${"with unsaved edits ".repeat(10).trim()}`;
+	const quotaPosts = posts.length;
+	await fill(longerText);
+	await page.locator('button[aria-label="Remove opening.png"]').click();
+	await assertDraft(longerText);
+	const quotaStored = JSON.parse(await stash(quotaId));
+	await page.evaluate(key => sessionStorage.removeItem(key), quotaFill);
+	await page.reload({ waitUntil: "domcontentloaded" });
+	await assertDraft(quotaText);
+	const quotaWarning = await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(el => el.textContent.includes("didn’t carry over")), { timeout: 1500 }).then(() => true, () => false);
+	assert.deepEqual({ stored: quotaStored, warning: quotaWarning, posts: posts.length }, {
+		stored: { text: quotaText, attempted: true }, warning: false, posts: quotaPosts,
+	});
+	checks.push("real sessionStorage quota: removal keeps the visible edit, preserves older recoverable text, and clears the image warning without replay");
+	mode = "accepted";
+
+	for (const [source, route, link] of [["/", "/chat/new", '[data-testid="new-session"]'], ["/chat/new", "/", 'a[aria-label="Home"]']]) {
+		await open(source);
+		const posted = posts.length;
+		await page.evaluate(() => {
+			const fetch = window.fetch;
+			window.fetch = async (input, init) => {
+				const response = await fetch(input, init);
+				if (input === "/api/chats" && init?.method === "POST") {
+					const { id } = await response.clone().json();
+					// Simulate a success already received from the server, but
+					// not delivered to the composer until after it goes away.
+					await new Promise(release => { window.heldOpeningCreate = { id, release, signal: init.signal }; });
+				}
+				return response;
+			};
+		});
+		await pasteImage(); await submit();
+		await page.waitForFunction(() => window.heldOpeningCreate);
+		await page.locator(link).click();
+		await page.waitForFunction(route => location.pathname === route, {}, route);
+		const { id, aborted } = await page.evaluate(() => {
+			const { id, release, signal } = window.heldOpeningCreate;
+			release();
+			return { id, aborted: signal?.aborted };
+		});
+		assert.equal(aborted, true);
+		assert.equal(await stash(id), null);
+		assert.equal(new URL(page.url()).pathname, route);
+		assert.equal(posts.length, posted);
+		checks.push(`${source}: leaving during create retires the handoff even if a success arrives later`);
+	}
+
 	for (const failure of ["lost-ack", "refused", "held-post"]) {
 		mode = failure;
 		await open("/chat/new");
@@ -185,7 +371,10 @@ try {
 		await fill(text); await submit();
 		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
 		await page.waitForFunction(() => Object.values(sessionStorage).some(v => v.includes('"attempted":true')));
-		if (failure !== "held-post") await assertDraft(text);
+		if (failure === "held-post") {
+			await page.waitForFunction(value => document.querySelector('[data-testid="user-message"]')?.textContent.includes(value), {}, text);
+			await assertDraft("");
+		} else await assertDraft(text);
 		const count = posts.length;
 		await page.reload({ waitUntil: "domcontentloaded" });
 		await assertDraft(text);
@@ -238,6 +427,68 @@ try {
 	assert.equal(posts.length, legacyCount + 1);
 	assert.equal(posts.at(-1).input.text, "legacy opening");
 	checks.push("legacy short ?prompt link still sends its complete opening message");
+
+	const ime = await page.createCDPSession();
+	const composer = '[data-testid="composer"] [contenteditable=true]';
+	const imeText = "日本語";
+	async function startComposition() {
+		await page.focus(composer);
+		await page.$eval(composer, el => getSelection().collapse(el, el.childNodes.length));
+		await ime.send("Input.imeSetComposition", { text: imeText, selectionStart: imeText.length, selectionEnd: imeText.length });
+	}
+	for (const status of [400, 503]) {
+		await open(`/chat/${markerId}`);
+		mode = "held-post";
+		const beforeImePosts = posts.length;
+		const outgoing = "Original outgoing draft.";
+		const newer = "Newer draft prefix ";
+		await fill(outgoing);
+		await submit();
+		await page.waitForFunction(value => [...document.querySelectorAll('[data-testid="user-message"]')].some(row => row.textContent.includes(value)), {}, outgoing);
+		await assertDraft("");
+		await fill(newer);
+		await startComposition();
+		await assertDraft(newer + imeText);
+		const heldTurn = held.findIndex(request => new URL(request.url()).pathname === "/api/chat");
+		assert.notEqual(heldTurn, -1, "the learner POST is held separately from any stream");
+		const body = status === 503 ? JSON.stringify({ code: "models_not_configured", missing: ["strong"] }) : "Fixture refusal during composition.";
+		const reconciled = status === 503 ? page.waitForResponse(`${origin}/api/chats/${markerId}`) : null;
+		await held.splice(heldTurn, 1)[0].respond({ status, body });
+		if (reconciled) {
+			await reconciled;
+			await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+			assert.equal(await page.$('[data-testid="setup-dialog"]'), null, "setup must not steal focus while Chrome is composing");
+		} else await page.waitForFunction(() => document.body.textContent.includes("Fixture refusal during composition."));
+		await assertDraft(newer + imeText);
+		await ime.send("Input.insertText", { text: imeText });
+		await assertDraft(`${outgoing}\n\n${newer}${imeText}`);
+		if (status === 503) await page.waitForSelector('[data-testid="setup-dialog"]');
+		assert.equal(posts.length, beforeImePosts + 1);
+		checks.push(`${status} refusal waits for Chrome's active composition before restoring text above the entire newer draft`);
+	}
+
+	await open(`/chat/${markerId}`);
+	await page.evaluate(() => {
+		const read = FileReader.prototype.readAsDataURL;
+		FileReader.prototype.readAsDataURL = function(file) {
+			window.releaseComposerFile = () => read.call(this, file);
+		};
+	});
+	const slow = "A draft with a slow attachment.";
+	await fill(slow);
+	await pasteImage();
+	await submit();
+	await page.waitForFunction(() => window.releaseComposerFile);
+	await startComposition();
+	await assertDraft(slow + imeText);
+	await page.evaluate(() => window.releaseComposerFile());
+	await page.waitForFunction(value => [...document.querySelectorAll('[data-testid="user-message"]')].some(row => row.textContent.includes(value)), {}, slow);
+	await page.waitForFunction(() => !document.querySelector('[data-testid="pending-images"] img'));
+	await ime.send("Input.insertText", { text: imeText });
+	await assertDraft(slow + imeText);
+	assert.equal(posts.at(-1).input.text, slow);
+	await ime.detach();
+	checks.push("a preview after slow preparation clears its attachment without resetting a newer composition");
 	assert.deepEqual(errors, []);
 	console.log(JSON.stringify({ checks, pageErrors: errors, isolation: "synthetic catalog/POST+streams; empty auth; no providers", origin }, null, 2));
 } catch (err) {

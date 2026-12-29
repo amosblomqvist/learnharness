@@ -97,11 +97,12 @@ describe("side entry points", () => {
 	it("has one quiet selection Ask action, independent of whether a companion is already open", () => {
 		const actions = createSideQuestionActions({ open() {} });
 		assert.deepEqual(actions.map((action) => action.name), ["Ask"]);
-		assert.deepEqual(actions[0]!.availability({ messageId: "lesson", range: render().createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), { disabledLabel: null, busy: false });
+		const doc = render();
+		assert.deepEqual(actions[0]!.availability({ viewport: doc.body, messageId: "lesson", range: doc.createRange(), selector: { text: "Words", start: 0, end: 5, prefix: "", suffix: "" } }), { disabledLabel: null, busy: false });
 	});
 	it("the shared action preserves Ask's exact live range anchor and canonical passage", () => {
 		const range = {} as Range;
-		const capture = { messageId: "lesson", range: { cloneRange: () => range } as Range, selector: { text: "Words", start: 3, end: 8, prefix: "A: ", suffix: "." } };
+		const capture = { viewport: render().body, messageId: "lesson", range: { cloneRange: () => range } as Range, selector: { text: "Words", start: 3, end: 8, prefix: "A: ", suffix: "." } };
 		const opened: unknown[] = [];
 		const ask = createSideQuestionActions({ open: args => opened.push(args) })[0]!;
 		assert.equal(ask.invoke(capture), true);

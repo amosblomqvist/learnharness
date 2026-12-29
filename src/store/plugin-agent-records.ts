@@ -60,9 +60,9 @@ export function createPluginAgentRecordStore(directory: string): PluginAgentReco
 			const file = filename(record.id);
 			// Round-trip and validate before touching disk. Circular/non-JSON values
 			// fail the acceptance barrier rather than corrupting an existing record.
-			const previous = get(record.id);
-			const next = structuredClone(record);
+			const next = record.antigravityResume ? structuredClone(record) : record;
 			if (next.antigravityResume) {
+				const previous = get(record.id);
 				if (!validAntigravityResume(next.antigravityResume, next.messages.length)) throw new Error("Invalid Antigravity resume reference");
 				const count = next.antigravityResume.messageCount;
 				if (previous && sameAntigravityResume(previous.antigravityResume, next.antigravityResume) && (previous.definitionId !== next.definitionId || JSON.stringify(previous.messages.slice(0, count)) !== JSON.stringify(next.messages.slice(0, count)))) delete next.antigravityResume;

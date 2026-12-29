@@ -15,7 +15,7 @@ import {
 import { filterEnabledTools, type EnabledTools } from "../core/pending.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import type { JobStore } from "../core/ports.ts";
-import { jobTools, type DemoInput, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
+import { jobTools, type DemoInput, type JobToolContext, type PdfInput, type ResearchInput, type VisualInput } from "./tools/jobs.ts";
 import { planTools, type PlanToolContext } from "./tools/plan.ts";
 import { probeDoneTool, type ProbeDoneContext } from "./tools/probe.ts";
 import { proberGraphTools } from "./tools/graph.ts";
@@ -25,7 +25,24 @@ import { findTool } from "./tools/find.ts";
 import { grepTool } from "./tools/grep.ts";
 import { createShowImageTool } from "./tools/show-image.ts";
 import { healToolRecord } from "./tools/heal.ts";
-import type { GraphStore } from "../core/ports.ts";
+import type { ChatStore, GraphStore } from "../core/ports.ts";
+
+export interface FreeToolContext extends JobToolContext {
+	chatStore: Pick<ChatStore, "saveImageSnapshot">;
+}
+
+/** Ordinary conversation tools only. Session evidence is bound separately. */
+export function createFreeTools(ctx: FreeToolContext, enabled?: EnabledTools, delta?: Readonly<Record<string, boolean>>): Record<string, AgentTool<any>> {
+	return healToolRecord(filterEnabledTools({
+		ask_user_question: askUserQuestionTool,
+		read: readTool,
+		ls: lsTool,
+		find: findTool,
+		grep: grepTool,
+		show_image: createShowImageTool({ ...ctx, canAnnotate: enabled?.visual !== false && delta?.visual !== false }),
+		...jobTools(ctx),
+	}, enabled));
+}
 
 export { jobTools };
 export type { ProbeDoneContext } from "./tools/probe.ts";

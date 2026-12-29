@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ChevronRight, ExternalLink, FolderOpen, RefreshCw, Shield } from "lucide-react";
 import { usePlugins } from "@/components/plugins";
-import { PluginIcon } from "@/components/plugin-icon";
+import { PluginIdentityIcon } from "@/components/plugin-icon";
 import type { FrontendPlugin } from "@/components/plugin-manager";
 import { Button } from "@/components/ui/button";
 import { SettingsRow, SettingsSection } from "./controls";
@@ -115,7 +115,7 @@ function PluginRow({ plugin, onSettings }: { plugin: FrontendPlugin; onSettings:
 	const { info } = plugin;
 	const { manager, snapshot } = usePlugins();
 	const name = info.manifest?.name ?? info.id;
-	const nameWithIcon = <span className="inline-flex min-w-0 items-center gap-2"><PluginIcon name={info.manifest?.icon} className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{name}</span></span>;
+	const nameWithIcon = <span className="inline-flex min-w-0 items-center gap-2"><PluginIdentityIcon info={info} className="size-4 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{name}</span></span>;
 	const community = info.origin === "community";
 	const status = plugin.busy ? "Saving…" : plugin.phase === "loading" ? "Loading…" : undefined;
 	const controls = <div className="flex shrink-0 items-center gap-2">
