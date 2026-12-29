@@ -1663,7 +1663,10 @@ below the bar, so `position: sticky; top: 0` in the body sits right under it. Wi
 the page is unchanged.
 
 - **Layout:** `container` is a flex row with the width that is left, and it shrinks with
-  the window. Let your own controls shrink too (`min-width: 0`).
+  the window, the sidebar and the right panel. Adapt to its width, not the window's
+  (`ResizeObserver` or a container query). `min-width: 0` lets a control shrink but
+  doesn't keep it usable, so keep the main controls and move the rest into
+  `ctx.ui.openMenu` or `ctx.ui.openPopover` when they no longer fit.
 - **Window dragging:** empty bar space drags the window in the desktop app. Native
   buttons, inputs, selects, labels and links take clicks. Don't make anything else in the
   bar clickable.
