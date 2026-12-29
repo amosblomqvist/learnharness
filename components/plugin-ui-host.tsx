@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginScrollAreaProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginAnswerDisclosure, PluginLearnerAnswer, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -20,6 +20,7 @@ import { HostMarkdown } from "@/components/host-markdown";
 import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
+import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { AnchoredPopover } from "./anchored-popover";
 import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
@@ -126,6 +127,11 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 	if (preferredSide !== undefined && preferredSide !== "up" && preferredSide !== "down") throw new TypeError('Popover preferred side must be "up" or "down".');
 	if (align !== undefined && align !== "left" && align !== "right") throw new TypeError('Popover alignment must be "left" or "right".');
 	if (onClose !== undefined && typeof onClose !== "function") throw new TypeError("Popover onClose must be a callback.");
+}
+
+function validateScrollArea({ content, label }: PluginScrollAreaProps) {
+	if (typeof content !== "function" && content?.nodeType !== 1) throw new TypeError("Scroll area content must be an HTMLElement or mount callback.");
+	if (label !== undefined && (typeof label !== "string" || !label.trim())) throw new TypeError("Scroll area label must be nonblank.");
 }
 
 const SPACE_KEYS = [" "];
@@ -394,6 +400,36 @@ export function createPluginUiStore() {
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
 				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
+				mountScrollArea: (target, props, options) => {
+					const position: ScrollAreaPosition = { element: null, shown: undefined, start: { version: 0, top: 0 } };
+					const first: VersionedScrollAreaProps = { ...props, version: 0 };
+					let current = () => first, live = false;
+					const handle = mount(target, first, options, (props, runtime) => <PluginScrollArea {...props} position={position} runtime={runtime} />,
+						undefined, false, validateScrollArea, [], (runtime, getCurrent) => {
+							current = getCurrent; live = true;
+							runtime.target.className = "flex min-h-0 min-w-0 flex-1 flex-col";
+							runtime.signal.addEventListener("abort", () => { live = false; }, { once: true });
+						});
+					// Accepted content may not be on the page yet; its position waits with it.
+					const shown = () => position.shown === current().version ? position.element : null;
+					return { ...handle,
+						update(next) {
+							const { content, version } = current();
+							handle.update({ ...next, version: "content" in next && next.content !== content ? version + 1 : version });
+						},
+						get scrollTop() {
+							if (!live) return 0;
+							return shown()?.scrollTop ?? (position.start.version === current().version ? position.start.top : 0);
+						},
+						set scrollTop(top) {
+							if (!live) return;
+							if (typeof top !== "number" || !Number.isFinite(top)) throw new TypeError("Scroll position must be a finite number.");
+							const element = shown();
+							if (element) element.scrollTop = top;
+							else position.start = { version: current().version, top: Math.max(0, top) };
+						},
+					};
+				},
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validatePluginTree, ["cells"]),
 				mountWorkerResult: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginWorkerResultSurface label={props.label} status={props.status} text={props.text} presentation={props.presentation}>
@@ -540,7 +576,8 @@ function PluginMenu({ anchor, items, label, preferredSide = "down", closeMenu, r
 	</MenuShell>;
 }
 
-function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, "content"> & { runtime: Runtime; className?: string }) {
+/** A new `version` remounts the content even when it is the same object. */
+function PluginContent({ content, version, runtime, className }: Pick<PluginDialogProps, "content"> & { version?: number; runtime: Runtime; className?: string }) {
 	const root = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const scope = new AbortController();
@@ -565,8 +602,35 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 			} catch (error) { runtime.report(error); }
 		} else root.current!.append(content);
 		return () => { runtime.signal.removeEventListener("abort", dispose); dispose(); };
-	}, [content, runtime]);
+	}, [content, version, runtime]);
 	return <div ref={root} className={className} />;
+}
+
+/** Counts accepted replacements. The content's own identity can't tell them
+ * apart: a plugin may replace it and go back before React renders. */
+type VersionedScrollAreaProps = PluginScrollAreaProps & { version: number };
+
+interface ScrollAreaPosition {
+	element: HTMLDivElement | null;
+	/** The version on the page, which can lag the accepted one. */
+	shown: number | undefined;
+	/** Where a version not on the page yet starts. */
+	start: { version: number; top: number };
+}
+
+function PluginScrollArea({ content, label, version, position, runtime }: VersionedScrollAreaProps & { position: ScrollAreaPosition; runtime: Runtime }) {
+	const scroller = useRef<HTMLDivElement>(null);
+	// Runs after PluginContent's own layout effect, so the content is in place.
+	// That may have accepted a newer version, whose position is left alone.
+	useLayoutEffect(() => {
+		position.element = scroller.current;
+		position.shown = version;
+		scroller.current!.scrollTop = position.start.version === version ? position.start.top : 0;
+		return () => { position.element = null; position.shown = undefined; };
+	}, [version, position]);
+	return <OverlayScrollArea scrollRef={scroller} role={label ? "region" : undefined} aria-label={label} tabIndex={-1} className="overscroll-contain outline-none">
+		<PluginContent content={content} version={version} runtime={runtime} />
+	</OverlayScrollArea>;
 }
 
 function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialogProps & { runtime: Runtime; opener: HTMLElement | null }) {

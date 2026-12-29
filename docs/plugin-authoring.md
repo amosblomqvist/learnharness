@@ -769,6 +769,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountSettingsRows` | `{rows}` as described below |
 | `mountWorkerResult` | `label`, terminal `status`, `text`; optional `content`, `presentation` |
 | `mountMarkdown` | `text` (complete static Markdown) |
+| `mountScrollArea` | `content`; optional `label`; extra handle property `scrollTop` |
 | `mountTree` | Accessible `label`, controlled `rows`; optional `header`, trailing `columns` |
 | `openMenu` | `items: [{key,label,onSelect,disabled?}]`; optional `label`, `preferredSide`, `onClose` |
 | `openPopover` | Accessible `title`, `content`; optional `preferredSide`, `align`, `onClose` |
@@ -1007,6 +1008,34 @@ plugin fence renderers do not run. It omits auxiliary copy/download/retry/expand
 disclosure controls. Links retain native new-tab behavior with `noopener noreferrer`;
 invalid Mermaid shows its error/source directly. Do not fabricate a worker result just
 to obtain Markdown styling or import a private renderer.
+
+**Scrolling.** `mountScrollArea` puts your content in the app's own scroller, whose bar
+lies over the content and shows only while scrolling, hovering or focused from the
+keyboard. Mount it in a column flex box with a height or a `max-height`. Fixed rows, such
+as a header, go beside it:
+
+```ts
+panel.style.cssText = "display:flex; flex-direction:column; max-height:20rem";
+panel.append(header);
+if (typeof ctx.ui.mountScrollArea === "function") {
+  const area = ctx.ui.mountScrollArea(panel, { content: body }, { signal });
+  function redraw() {
+    const top = area.scrollTop;
+    renderInto(body);
+    area.scrollTop = top;
+  }
+} else {
+  body.style.overflowY = "auto";
+  panel.append(body);
+}
+```
+
+Under a `max-height` the area is as short as its content. Keep one `content` element and
+change what is inside it to redraw; passing a new `content` remounts it and starts at the
+top. A `scrollTop` set right after mounting or passing new `content` is applied when that
+content mounts. If an async mount function adds its content later, set `scrollTop` after
+adding it. Scrolling past either end doesn't scroll the page behind. Clicking the content's
+text focuses the scroller, so its arrow and Page keys work.
 
 **Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
 an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does
