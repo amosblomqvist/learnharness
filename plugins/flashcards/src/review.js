@@ -94,7 +94,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
       function reset() {
         // Move focus before removing a currently focused control, never reclaim
         // focus from outside this surface. The permanent heading survives reset.
-        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
+        if (card.contains(document.activeElement) || footer.contains(document.activeElement) || bottom.contains(document.activeElement) || title.contains(document.activeElement)) focusOwned();
         clearWait(); cardScope?.abort(); cardScope = lifetime(content.signal);
         revealAction = null; rateAction = null; advanceAction = null; revealed = false;
         title.textContent = ""; title.hidden = true;
@@ -109,13 +109,16 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        // A rephrased card replaces the revealed one in place, still unrated.
+        // An edited or rephrased card replaces the revealed one in place, still unrated.
         const reveal = text => {
           const shownAnswer = markdown(answer, text, cs);
-          sideQuestions.mountAction(card, ticket, cs, saved => {
+          const show = saved => {
+            if (cs.aborted) return;
             Object.assign(ticket, saved);
             shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
-          });
+          };
+          sideQuestions.mountAction(card, ticket, cs, show);
+          return show;
         };
         return { reveal, actions, error };
       }
@@ -187,15 +190,23 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              reveal(result.answer);
+              const show = reveal(result.answer);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
+              const editSlot = el("div", "fc-review-edit"); bottom.prepend(editSlot);
+              const editButton = button(editSlot, "Edit", async () => {
+                if (ratingBusy || cs.aborted) return;
+                // The dialog returns focus here, keeping the rating keys usable.
+                focusOwned(); error.textContent = "";
+                try { await editCard(ticket, cs, show); }
+                catch (cause) { if (!cs.aborted) error.textContent = message(cause); }
+              }, cs, { variant: "ghost" });
               rateAction = async rating => {
                 if (ratingBusy || cs.aborted) return;
                 focusOwned();
                 ratingBusy = true;
-                ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: true }));
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -208,7 +219,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) [...ratingButtons, editButton].forEach(handle => handle.update({ disabled: false }));
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }

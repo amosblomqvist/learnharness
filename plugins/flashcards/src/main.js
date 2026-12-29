@@ -4,6 +4,7 @@ import { mountDashboard } from './dashboard.js';
 import { buildPracticeCards } from './practice-queue.js';
 import { uuid } from './uuid.js';
 import { flashcardsIcon } from './icon.js';
+import { mountEditor } from '../../session-notes/src/editor.ts';
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -86,8 +87,8 @@ export function activate(ctx) {
     publish(value); return true;
   }
   function field(parent, label, value, type = 'text') {
-    const wrapper = el('label', 'fc-field'), input = el(type === 'textarea' ? 'textarea' : 'input', 'fc-input');
-    if (type !== 'textarea') input.type = type;
+    const wrapper = el('label', 'fc-field'), input = el('input', 'fc-input');
+    input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
   function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
@@ -127,17 +128,30 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function cueFields(root, cue = {}) {
-    return {
-      question: field(root, 'Question (Markdown)', cue.question, 'textarea'),
-      answer: field(root, 'Answer (Markdown)', cue.answer, 'textarea'),
-    };
+  // The Session Notes editor: formatted while you type, Markdown at the caret.
+  function markdownField(parent, label, value, signal) {
+    const wrapper = el('div', 'fc-field'), caption = el('span', 'fc-label', label), slot = el('div', 'fc-editor lh-session-notes');
+    wrapper.append(caption, slot); parent.append(wrapper);
+    // Untouched text is saved back exactly as it was loaded.
+    let text = String(value ?? '');
+    const editor = widget(mountEditor(slot, ctx.ui, text, signal, next => { text = next; }, label), signal);
+    caption.addEventListener('click', () => editor.focus(), { signal });
+    return { get value() { return text; } };
+  }
+  // Laid out like the revealed review card, so a cue reads the same while you edit it.
+  function cueFields(root, signal, cue = {}) {
+    root.classList.add('fc-cue-dialog');
+    const card = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
+    root.append(card);
+    const question = markdownField(card, 'Question', cue.question, signal);
+    card.append(answer);
+    return { question, answer: markdownField(answer, 'Answer', cue.answer, signal) };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();
     dialog(proposition ? 'Add cue' : 'Create card', signal, ({ root, actions, signal: ds, run, close }) => {
       const name = proposition ? null : field(root, 'Name', '');
-      const { question, answer } = cueFields(root);
+      const { question, answer } = cueFields(root, ds);
       button(actions, 'Save', run(async () => {
         const created = await ctx.call(proposition ? 'create-cue' : 'create-card', {
           ...(proposition ? { propositionId: proposition.id } : { deckId: deck.id, name: name.value }),
@@ -148,11 +162,17 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editCue(proposition, cue, signal) {
-    dialog('Edit cue', signal, ({ root, actions, signal: ds, run, close }) => {
-      const { question, answer } = cueFields(root, cue);
-      button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
+  function editCue(proposition, cue, signal, onSaved) {
+    dialog('Edit cue', signal, controls => {
+      cueEditor(controls, proposition, cue, cue, 'Save', onSaved);
     });
+  }
+  function cueEditor({ root, actions, signal, run, close }, proposition, cue, draft, saveLabel, onSaved) {
+    const { question, answer } = cueFields(root, signal, draft);
+    button(actions, saveLabel, run(async () => {
+      const saved = { question: question.value, answer: answer.value };
+      if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, ...saved, version: proposition.version }, signal)) { close(); onSaved?.(saved); }
+    }), signal, { variant: 'default' });
   }
   // A review edits the saved card, not the copy it is showing.
   async function savedCue({ propositionId, cueId }, signal) {
@@ -163,32 +183,21 @@ export function activate(ctx) {
     if (!cue) throw new Error('This flashcard no longer exists.');
     return { proposition, cue };
   }
-  async function editCueById(ids, signal) {
+  async function editCueById(ids, signal, onSaved) {
     const saved = await savedCue(ids, signal);
-    if (saved) editCue(saved.proposition, saved.cue, signal);
+    if (saved) editCue(saved.proposition, saved.cue, signal, onSaved);
   }
   async function rephraseCue(ids, rephrased, signal, onSaved) {
     const saved = await savedCue(ids, signal);
     if (!saved) return;
     const { proposition, cue } = saved;
-    dialog('Rephrase flashcard', signal, ({ root, actions, signal: ds, run, close }) => {
-      const preview = (label, card) => {
-        const section = el('section', 'fc-compare'), box = el('div', 'fc-compare-card'), answer = el('div', 'fc-answer');
-        section.append(el('h3', 'fc-label', label), box); root.append(section);
-        const question = markdown(box, card.question, ds); box.append(answer);
-        return { question, answer: markdown(answer, card.answer, ds) };
-      };
-      preview('Current card', cue);
-      const shown = preview('Rephrased card', rephrased), inputs = {};
-      for (const [key, label] of [['question', 'Question'], ['answer', 'Answer']]) {
-        const input = inputs[key] = field(root, label, rephrased[key], 'textarea');
-        input.classList.add('fc-compare-input');
-        input.addEventListener('input', () => shown[key].update({ text: input.value }));
-      }
-      button(actions, 'Replace card', run(async () => {
-        const next = { question: inputs.question.value, answer: inputs.answer.value };
-        if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, ...next, version: proposition.version }, ds)) { close(); onSaved(next); }
-      }), ds, { variant: 'default' });
+    dialog('Rephrase flashcard', signal, controls => {
+      const { root, signal: ds } = controls, current = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
+      root.classList.add('fc-compare');
+      root.append(el('h3', 'fc-label', 'Current card'), current);
+      markdown(current, cue.question, ds); current.append(answer); markdown(answer, cue.answer, ds);
+      root.append(el('h3', 'fc-label', 'Rephrased card'));
+      cueEditor(controls, proposition, cue, rephrased, 'Replace card', onSaved);
     });
   }
   function deleteContents(scope, signal) {
