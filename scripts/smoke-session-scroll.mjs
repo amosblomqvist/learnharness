@@ -440,6 +440,25 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.waitForFunction(selector => !document.querySelector(selector).hasAttribute("data-dock-opening-pull") && getComputedStyle(document.querySelector("[data-dock-folded]")).translate === "none", {}, overlay);
 					assert.ok(await page.$(bar), "short opening pull returns folded");
 					assert.deepEqual(await geometry(), foldedPullAtRest);
+					// A pixel of native bottom alignment during a held opening
+					// pull cannot bypass the actual resistance on a trackpad.
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
+					});
+					await delay(450);
+					const nearEnd = await geometry();
+					assert.ok(nearEnd.toEnd > 0 && nearEnd.toEnd <= 2, JSON.stringify(nearEnd));
+					const jitterStart = await startTrace(page, bar);
+					await wheelTranscriptPadding(page, 80, "short opening pull at the rounded bottom");
+					await page.mouse.wheel({ deltaX: 2, deltaY: 0 }); // pure horizontal sample
+					await page.mouse.wheel({ deltaX: 2, deltaY: 1 }); // diagonal native bottom alignment
+					await page.mouse.wheel({ deltaY: 60 });
+					await delay(500);
+					const jitterTrace = await page.evaluate(() => window.stopScrollSmokeTrace());
+					assert.ok(jitterTrace.some(sample => sample.top > jitterStart.top), "native diagonal reaches the rounded bottom");
+					assert.ok(jitterTrace.every(sample => sample.folded && Math.abs(sample.top - jitterStart.top) <= 2), "mixed-axis jitter below the threshold cannot open the folded dock");
+					assert.ok(await page.$(bar));
 					// Resizing the stats row during the folded spring still needs a
 					// real height offer; a translate transition is not a height morph.
 					await wheelTranscriptPadding(page, 120, "resize during folded spring");

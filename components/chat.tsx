@@ -3428,6 +3428,10 @@ export function DockOverlay({
 		const onScroll = () => {
 			const returning = el.scrollTop > lastTop;
 			const leaving = el.scrollTop < lastTop;
+			// A small native diagonal wheel sample can finish the subpixel
+			// bottom alignment during a held opening pull. It is not a new
+			// scrollbar/keyboard navigation intent and cannot bypass resistance.
+			const roundingDuringOpenPull = openResistance.active() && returning && el.scrollTop - lastTop <= 2 && physicallyAtEnd();
 			lastTop = el.scrollTop;
 			if (!pendingRef.current) return;
 			const nativeReturn = !expandedRef.current && returning && returnIntent.scroll(performance.now());
@@ -3443,7 +3447,7 @@ export function DockOverlay({
 			if (leaving) { resistance.reset(); openResistance.reset(); }
 			if (expandedRef.current) {
 				if (distance() > DOCK_COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (returning && !nativeReturn) reopenAtEdge();
+			} else if (returning && !nativeReturn && !roundingDuringOpenPull) reopenAtEdge();
 		};
 		const resistWheel = (event: WheelEvent, boundary: HTMLElement) => {
 			const vertical = verticalDockWheel(event);
