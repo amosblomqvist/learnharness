@@ -288,7 +288,8 @@ export interface PluginSideQuestionProps {
 	/** Send, or Retry answer with the last question. Resolve false to keep the draft. */
 	onAsk: (question: string) => boolean | Promise<boolean>;
 	onStop: () => void | Promise<void>;
-	/** Quiet buttons above the input, in order. A key stays with one action. */
+	/** Quiet buttons above the input, in order. Reusing a key keeps the button's
+	 * focus when its action changes; a disabled button keeps it too. */
 	actions?: readonly { key: string; label: string; title?: string; disabled?: boolean; onSelect: () => void | Promise<void> }[];
 	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;

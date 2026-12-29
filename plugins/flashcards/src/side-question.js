@@ -77,9 +77,10 @@ function createConversation({ ctx, signal, card, editCard }) {
   function actions(windowSignal) {
     if (creating) return [{ key: 'create', label: 'Creating flashcard…', disabled: true, onSelect() {} }];
     const answered = !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
+    const offered = answered && created?.messageCount !== view.messages.length;
     return [
-      ...(answered && created?.messageCount !== view.messages.length ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: createCard }] : []),
-      ...(created ? [{ key: 'edit', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => openDialog(() => editCard({ propositionId: created.propositionId, cueId: created.cueId }, windowSignal)) }] : []),
+      ...(offered ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: createCard }] : []),
+      ...(created ? [{ key: offered ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => openDialog(() => editCard({ propositionId: created.propositionId, cueId: created.cueId }, windowSignal)) }] : []),
     ];
   }
   // Nobody can read a reply that finishes after its review has closed.
