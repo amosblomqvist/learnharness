@@ -1170,6 +1170,46 @@ test("trailing toolResults matching a live process continue it: held calls answe
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
+test("CLI must still have authority when delayed initialization releases the user prompt", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "claude-code-test-stdin-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const stdinFile = join(dir, "stdin.jsonl");
+	const { runClaude, calls } = createFakeRun(t, [REPLY], { FAKE_CLAUDE_STDIN: stdinFile });
+	let current = true;
+	const wrappedRun: RunClaude = (...args) => {
+		const child = runClaude(...args);
+		// The child is started; revoke on the next host turn, after the
+		// initialize control is sent but before its async reply arrives.
+		setImmediate(() => { current = false; });
+		return child;
+	};
+	const guarded = createClaudeCodeStreamFunction(wrappedRun);
+	const context = normalizeContext({ messages: [HI] });
+	const result = await guarded(getModel(), context, { assertDispatch: () => {
+		if (!current) throw new DOMException("Registration revoked", "AbortError");
+	} }).result();
+	assert.equal(result.stopReason, "aborted");
+	assert.equal(existsSync(stdinFile), false);
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a live CLI cannot resume from a tool result sent after revocation", async (t) => {
+	const read: ToolUse = { id: "toolu_guarded_resume", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
+	const streamFunction = createClaudeCodeStreamFunction(runClaude);
+	let current = true;
+	const check = () => { if (!current) throw new DOMException("Registration revoked", "AbortError"); };
+	const launchOptions = { assertDispatch: check };
+	const toolMessage = await runTurn(streamFunction, [HI], { ...launchOptions, sessionId: SESSION_ID });
+	const resumed = streamFunction(getModel(), normalizeContext({ systemPrompt: "You are a tutor.",
+		messages: [HI, toolMessage, toToolResult(read, "must not reach the child")], tools: [READ_TOOL],
+	}), { sessionId: SESSION_ID, assertDispatch: () => { check(); queueMicrotask(() => { current = false; }); } });
+	const result = await resumed.result();
+	assert.equal(result.stopReason, "aborted");
+	assert.equal(getText(result), "");
+	await assertCleanedUp(getOnlyCall(calls));
+});
+
 test("sequential identical calls split one response and correlate results by id, not arguments", async (t) => {
 	const readA: ToolUse = { id: "toolu_many_a", name: "read", arguments: { path: "a" } };
 	const readB: ToolUse = { id: "toolu_many_b", name: "read", arguments: { path: "a" } };

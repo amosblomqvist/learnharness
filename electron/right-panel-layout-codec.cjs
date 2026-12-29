@@ -19,7 +19,7 @@ function record(value, fields) {
 function parseViewKey(value) {
 	if (!Array.isArray(value)) return;
 	if (value[0] === "home" && value.length === 1) return Object.freeze(["home"]);
-	if (value[0] === "draft" && value.length === 2 && (value[1] === "teaching" || value[1] === "practice")) return Object.freeze(["draft", value[1]]);
+	if (value[0] === "draft" && value.length === 2 && (value[1] === "teaching" || value[1] === "practice" || value[1] === "free")) return Object.freeze(["draft", value[1]]);
 	if (value[0] === "session" && value.length === 2 && isNativeId(value[1])) return Object.freeze(["session", value[1]]);
 	if (value[0] === "plugin-view" && value.length === 3 && isPluginId(value[1]) && isRegistrationId(value[2])) return Object.freeze(["plugin-view", value[1], value[2]]);
 }

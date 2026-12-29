@@ -705,7 +705,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(trigger);
 				await verifyRailFrames('direct', 'menu');
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
-				await page.keyboard.press("Enter");
+				// The app placed this focus, so Space presses it and Enter does not.
+				await page.keyboard.press("Space");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 				await page.keyboard.press("Escape");
@@ -1068,11 +1069,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
 					}, { timeout: 3000 }, selector, wasOpen);
 				};
+				// The script places focus on these rows, so Space presses them: Enter
+				// presses a control only when the keyboard put focus on it.
 				for (const selector of selectors) {
 					await page.hover(selector);
 					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 				}
 				const dismissed = '[data-testid="dismissed-question-card"]';
@@ -1094,7 +1097,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.hover(dismissedTrigger);
 				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				await page.waitForSelector(prompt, { visible: true });
 				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
 				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
@@ -1103,14 +1106,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await toggle(why, "Space");
 				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
 				const learnerAnswer = '[data-testid="your-answer"]';
 				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
 				assert.equal(await page.$(`${learnerAnswer} button`), null);
 
 				await keyboardFocus(selectors[3]);
-				await toggle(selectors[3], "Enter");
+				await toggle(selectors[3], "Space");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
 				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
 					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
@@ -1125,7 +1128,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check);
 				const read = selectors[1];
 				await keyboardFocus(read);
-				await toggle(read, "Enter");
+				await toggle(read, "Space");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
 				const assertImeUnclaimed = async (selector, key) => {
 					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
@@ -1147,6 +1150,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
 				await page.keyboard.press("ArrowLeft");
+				// The arrow keys brought focus back to the summary, so Enter presses it.
+				await toggle(read, "Enter");
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "Enter on a keyboard-focused summary should not reveal a waiting check");
 				await page.click(read);
 				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
 				assert.equal(await isOpen(read), false);
@@ -1156,7 +1163,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 
 				const worker = '[data-testid="plugin-worker-result"] > summary';
 				await keyboardFocus(worker);
-				await toggle(worker, "Enter");
+				await toggle(worker, "Space");
 				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
@@ -1164,7 +1171,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
 					await page.waitForSelector(selector, { visible: true });
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
 				}

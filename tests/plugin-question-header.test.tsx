@@ -245,3 +245,14 @@ test("footer is after host thinking, stays generation-owned on adoption, and can
 	await h.close();
 	assert.equal(original!.isConnected, false);
 });
+
+test("a legacy donor confidence field does not reach answered mounts or the fallback UI", async () => {
+	const h = await harness();
+	const withConfidence = { ...answer, confidence: { "1": 70 } };
+	let context!: AnsweredContext;
+	await h.render(<PluginQuestionAnswered snapshot={snapshot} answer={withConfidence} chatId="chat" registration={registration((_body, props) => { context = props; })} />);
+	assert.equal("confidence" in context, false);
+	assert.equal("mountConfidence" in context, false);
+	await h.render(<PluginQuestionAnswered snapshot={snapshot} answer={withConfidence} chatId="chat" />);
+	assert.equal(h.document.querySelector('[data-testid="answered-confidence"]'), null);
+});
