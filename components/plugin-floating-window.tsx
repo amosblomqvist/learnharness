@@ -9,8 +9,7 @@ import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
 import { pageSurfaceRank } from "./page-surface-frame";
-import { sideThreadHeight } from "./side-thread";
-import { placeBesideControl } from "./side-thread-float";
+import { placeBelowControls } from "./side-thread-float";
 
 export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: FloatingViewport) {
 	const area = boundary.body.getBoundingClientRect();
@@ -31,7 +30,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	beforeDispose: { current?: () => void };
 	dock?: DockablePageWidget;
 	passive?: boolean;
-	/** Side question only: place beside this control, and above the surface it is in. */
+	/** Side question only: the control that opens it, whose surface it stays in front of. */
 	anchor?: HTMLElement;
 	rememberedFrame?: FloatingFrame;
 	onFrameReady?(frame: FloatingFrame): void;
@@ -49,16 +48,17 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	const docked = useWidgetDocked(dock);
 	const initialFrame = useRef<ReturnType<typeof fitFloatingFrame>>(undefined);
 	const [overSurface] = useState(() => !!anchor && !!boundary.stack?.contains(anchor));
-	const anchorRect = useRef<DOMRect>(undefined);
-	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
+	const place = useCallback((_box: HTMLElement, viewport: FloatingViewport) => {
 		if (anchor) {
-			if (anchor.isConnected || !anchorRect.current) anchorRect.current = anchor.getBoundingClientRect();
-			return placeBesideControl({ rect: anchorRect.current, viewport, contentHeight: sideThreadHeight(box) });
+			const { top, right } = boundary.body.getBoundingClientRect();
+			// A surface has its own close button in that corner.
+			const close = overSurface ? anchor.closest("[data-plugin-session-surface]")?.querySelector("[data-page-surface-corner-close]")?.getBoundingClientRect().bottom ?? 0 : 0;
+			return placeBelowControls(viewport, { top: Math.max(top, close), right });
 		}
 		initialFrame.current ??= defaultPluginFloatingFrame(boundary, viewport);
 		const frame = fitFloatingFrame(initialFrame.current, viewport);
 		return { style: { left: frame.x, top: frame.y, width: frame.width, height: frame.height }, maxHeight: frame.height };
-	}, [boundary, anchor]);
+	}, [boundary, anchor, overSurface]);
 	const observeAnchor = useCallback(() => ({ area: boundary.body }), [boundary]);
 	const focusInitial = () => {
 		if (!box.current || signal.aborted) return;

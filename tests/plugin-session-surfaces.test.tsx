@@ -228,7 +228,10 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
 	const open = () => act(async () => { icon.focus(); handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
 	const box = () => document.querySelector<HTMLElement>("[data-testid='plugin-floating-window']");
+	document.querySelector<HTMLElement>("[data-page-main-body]")!.getBoundingClientRect = () => ({ top: 60, right: 928, width: 640 }) as DOMRect;
+	surface("Review").querySelector<HTMLElement>("[data-page-surface-corner-close]")!.getBoundingClientRect = () => ({ bottom: 92 }) as DOMRect;
 	await open();
+	assert.deepEqual([box()!.style.left, box()!.style.top], ["504px", "100px"], "top right, below the surface's close button and beside the right panel");
 	assert.ok(box()!.closest("[data-session-surface-mounts]"), "it shares the surface's stack, not the covered body");
 	assert.equal(box()!.closest("[inert]"), null);
 	assert.equal(surface("Review").hasAttribute("inert"), false, "the surface below stays usable");

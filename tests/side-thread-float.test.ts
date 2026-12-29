@@ -1,25 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { placeBesideControl, placeSideThread } from "../components/side-thread-float.ts";
+import { placeBelowControls, placeSideThread } from "../components/side-thread-float.ts";
 import { clampDragged, fitFloatingHeightAt as fitSideThreadFrame, fitFloatingFrame as fitResizableSideThreadFrame, resizeFloatingFrame as resizeSideThread, FLOATING_WINDOW_MIN_HEIGHT as SIDE_THREAD_MIN_HEIGHT, FLOATING_WINDOW_WIDTH as SIDE_THREAD_WIDTH, type FloatingResizeEdge as SideThreadResizeEdge } from "../components/floating-window-geometry.ts";
 
 const viewport = { width: 1400, height: 900 };
 
-describe("placeBesideControl", () => {
-	it("opens beside the control when there is room, else above it at the right edge, without moving as it grows", () => {
-		const roomy = { left: 900, right: 924, top: 700, bottom: 724 };
-		assert.deepEqual(placeBesideControl({ rect: roomy, viewport, contentHeight: 100 }).style, { left: 940, width: SIDE_THREAD_WIDTH, bottom: 176 });
-		const tight = { left: 1100, right: 1124, top: 700, bottom: 724 };
-		const small = placeBesideControl({ rect: tight, viewport, contentHeight: 100 });
-		assert.deepEqual(small.style, { left: viewport.width - SIDE_THREAD_WIDTH - 8, width: SIDE_THREAD_WIDTH, bottom: 208 });
-		assert.deepEqual(placeBesideControl({ rect: tight, viewport, contentHeight: 2000 }), small);
+describe("placeBelowControls", () => {
+	it("opens at the top right below the page controls and clear of a right panel", () => {
+		assert.deepEqual(placeBelowControls(viewport, { top: 60, right: 1400 }), { style: { left: 1400 - SIDE_THREAD_WIDTH - 8, width: SIDE_THREAD_WIDTH, top: 68 }, maxHeight: 540 });
+		assert.equal(placeBelowControls(viewport, { top: 60, right: 1048 }).style.left, 1048 - SIDE_THREAD_WIDTH - 8);
 	});
-	it("stays usable and inside the page for a control at or beyond an edge", () => {
-		for (const rect of [{ left: 1100, right: 1124, top: 4, bottom: 28 }, { left: 1100, right: 1124, top: -300, bottom: -276 }, { left: 20, right: 44, top: 890, bottom: 1200 }, { left: -300, right: -276, top: 400, bottom: 424 }]) {
-			const { style, maxHeight } = placeBesideControl({ rect, viewport, contentHeight: 300 });
-			assert.ok(maxHeight >= SIDE_THREAD_MIN_HEIGHT); assert.ok(style.left >= 8 && style.left + style.width <= viewport.width - 8);
-			assert.ok(style.bottom! >= 8 && style.bottom! + maxHeight <= viewport.height - 8);
-		}
+	it("stays inside a small page and below the native window controls", () => {
+		const small = placeBelowControls({ width: 360, height: 320 }, { top: 60, right: 360 });
+		assert.deepEqual(small, { style: { left: 8, width: 344, top: 68 }, maxHeight: 192 });
+		assert.equal(placeBelowControls({ ...viewport, windowControls: { width: 140, height: 40 } }, { top: 0, right: 1400 }).style.top, 40);
+		assert.equal(placeBelowControls({ width: 440, height: 900, trafficLights: { width: 80, height: 44 } }, { top: 0, right: 440 }).style.top, 44);
 	});
 });
 
