@@ -56,6 +56,7 @@ interface SideRun {
 	answerId: string;
 	model: string;
 	updatedAt: string;
+	persisted: boolean;
 	operationId?: string;
 	listeners: Set<(event: SideStreamEvent) => void>;
 	settled: Promise<void>;
@@ -143,7 +144,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const answering: Record<string, string> = {};
 		for (const thread of record.sideChats ?? []) {
 			const run = runs.get(runKey(chatId, thread.id));
-			if (run) answering[thread.id] = run.text;
+			if (run && !run.persisted && !thread.messages.some((m) => m.id === run.answerId)) {
+				answering[thread.id] = run.text;
+			}
 		}
 		return { threads: projectThreads(record), answering };
 	}
@@ -188,7 +191,9 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const record = read(chatId);
 		if (!record) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		const thread = projectThreads(record).find((entry) => entry.id === threadId);
-		return thread ? responseFor(chatId, thread, runs.get(runKey(chatId, threadId))) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
+		const run = runs.get(runKey(chatId, threadId));
+		const activeRun = run && !run.persisted ? run : undefined;
+		return thread ? responseFor(chatId, thread, activeRun) : Response.json({ error: "Unknown side conversation" }, { status: 404 });
 	}
 
 	async function ask(chatId: string, input: SideAskInput): Promise<Response> {
@@ -234,7 +239,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const key = runKey(chatId, target.id);
 		const active = runs.get(key);
 		if (input.requestId && (active?.operationId === input.requestId || target.messages.some((message) => message.id === input.requestId || message.requestId === input.requestId))) {
-			return responseFor(chatId, publicTarget, active);
+			const activeRun = active && !active.persisted ? active : undefined;
+			return responseFor(chatId, publicTarget, activeRun);
 		}
 		if (active) return Response.json({ error: "This side conversation is still being answered" }, { status: 409 });
 
@@ -287,6 +293,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const nativeOwner = nativeSideOwner(chatId, thread);
 		const run: SideRun = {
 			controller: new AbortController(), text: "", answerId: newMessageId(), updatedAt: new Date().toISOString(),
+			persisted: false,
 			model: `${engine.model.provider}:${engine.model.id}`, operationId: input.requestId,
 			listeners: new Set(), settled: Promise.resolve(),
 		};
@@ -327,6 +334,10 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 					settledThread = { ...entry, messages: [...entry.messages, answer] };
 					return settledThread;
 				}), writeOptions);
+				// Mark persisted immediately before any awaited ACP session teardown so
+				// concurrent snapshot()/list()/stop() never duplicate or re-abort the
+				// saved answer while the retiring lock holds runs until close completes.
+				if (settledThread) run.persisted = true;
 				if (result.usage && usageWasAdmitted(result.usage) && engine.sideUsageAdmitted?.() !== false) {
 					try {
 						deps.chatStore.appendTurnUsage(chatId, { id: run.answerId, messageId: answer.id, at, model: run.model, steps: [{
@@ -386,7 +397,8 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 		const record = deps.chatStore.getChat(chatId);
 		return (record?.sideChats ?? []).map((thread) => {
 			const run = runs.get(runKey(chatId, thread.id));
-			const messages = run ? [...thread.messages, {
+			const includeLive = run !== undefined && !run.persisted && !thread.messages.some((m) => m.id === run.answerId);
+			const messages = includeLive ? [...thread.messages, {
 				id: run.answerId, role: "assistant" as const, text: run.text, at: run.updatedAt, model: run.model, pending: true,
 			}] : [...thread.messages];
 			return { ...thread, messages };
@@ -412,12 +424,12 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 	}
 	function stop(chatId: string, threadId: string): boolean {
 		const run = runs.get(runKey(chatId, threadId));
-		if (!run) return false;
+		if (!run || run.persisted) return false;
 		run.controller.abort(); return true;
 	}
 	function stopAll(chatId: string): void {
 		unsavedSettlementErrors.delete(chatId);
-		for (const [key, run] of runs) if (key.startsWith(`${chatId}\u0000`)) run.controller.abort();
+		for (const [key, run] of runs) if (key.startsWith(`${chatId}\u0000`) && !run.persisted) run.controller.abort();
 	}
 	return { list, projectThreads, ask, watch, snapshot, setOpen, stop, stopAll,
 		settled: (chatId, threadId) => runs.get(runKey(chatId, threadId))?.settled ?? Promise.resolve() };

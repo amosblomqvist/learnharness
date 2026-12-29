@@ -323,6 +323,7 @@ function saveMessages(id: string, messages: LhMessage[], options?: ChatWriteOpti
 		for (const thread of record.sideChats ?? []) delete thread.antigravityResume;
 	}
 	record.messages = messages;
+	if (options?.tree !== undefined) record.tree = options.tree;
 	record.updatedAt = new Date().toISOString();
 	writeChat(record, "transcript", options?.nativeSettlement === true);
 }

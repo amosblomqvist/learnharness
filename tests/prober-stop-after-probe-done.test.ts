@@ -148,7 +148,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			await agent.prompt("Here is my answer.");
 
 			assert.equal(faux.state.callCount, 1, "prober must stop after 1 model call on clean probe_done");
-			assert.equal(delivered.length, 1, "handoff steer queued once");
+			assert.equal(delivered.length, 0, "probe_done.execute must not queue handoff mid-turn before persistTurn");
+			assert.equal(hasProbeDone(agent.state.messages as LhMessage[]), true, "clean probe_done concluded in turn state");
 			const pdResult = agent.state.messages.find((m) => m.role === "toolResult" && m.toolCallId === "pd-clean");
 			assert.ok(pdResult && pdResult.role === "toolResult");
 			assert.equal(pdResult.isError, false);
@@ -184,7 +185,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			await agent.prompt("Ready to move on.");
 
 			assert.equal(faux.state.callCount, 1, "mixed batch with clean probe_done must end in 1 model call");
-			assert.equal(delivered.length, 1);
+			assert.equal(delivered.length, 0, "probe_done.execute must not queue handoff mid-turn before persistTurn");
+			assert.equal(hasProbeDone(agent.state.messages as LhMessage[]), true);
 			const results = agent.state.messages.filter((m) => m.role === "toolResult");
 			assert.equal(results.length, hasSendToUser ? 2 : 1);
 			assert.ok(results.every((r) => r.role === "toolResult" && !r.isError));
@@ -280,7 +282,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 			await agent.prompt("Assess me.");
 
 			assert.equal(faux.state.callCount, 2, "errored probe_done continues to turn 2, then clean retry stops at turn 2");
-			assert.equal(delivered.length, 1);
+			assert.equal(delivered.length, 0, "probe_done.execute must not queue handoff mid-turn before persistTurn");
+			assert.equal(hasProbeDone(agent.state.messages as LhMessage[]), true);
 		});
 	}
 
@@ -365,10 +368,44 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 				return wakeStatus;
 			});
 			try {
-				assert.equal(await turn({ type: "text", text: "Teach me calculus." }), 200);
-				const concluded = chatStore.getChat(chatId)!;
-				assert.equal(prober.faux.state.callCount, 1, "no closing call even with an errored sibling probe_done");
-				assert.deepEqual(selections, [false]);
+				let concluded: ReturnType<typeof chatStore.getChat> & {};
+				if (withQuestion) {
+					// TURN-4's ProbeGate forbids producing [probe_done, probe] live in a
+					// single turn; seed the legacy/edge record shape directly so we keep
+					// verifying that the wake pipeline holds the handoff behind question
+					// and dismissal gates.
+					const legacyCall = {
+						...fauxAssistantMessage([
+							fauxToolCall("probe_done", { assessment: ASSESSMENT }, { id: "pd-ok" }),
+							fauxToolCall("probe_done", { assessment: { strands: [] } }, { id: "pd-invalid" }),
+							fauxToolCall("probe", PROBE_QUESTION, { id: "late-probe-q" }),
+						], { stopReason: "toolUse" }),
+						id: "legacy-pd-and-probe",
+					} as LhMessage;
+					const legacyPdOk: LhMessage = {
+						role: "toolResult", id: "legacy-pd-ok", toolCallId: "pd-ok", toolName: "probe_done",
+						content: [{ type: "text", text: "Concluded." }], isError: false, details: { ok: true }, timestamp: Date.now(),
+					};
+					const legacyPdErr: LhMessage = {
+						role: "toolResult", id: "legacy-pd-err", toolCallId: "pd-invalid", toolName: "probe_done",
+						content: [{ type: "text", text: "Invalid input" }], isError: true, details: {}, timestamp: Date.now(),
+					};
+					chatStore.saveMessages(chatId, [
+						{ id: "legacy-u", role: "user", content: "Teach me calculus.", timestamp: Date.now() },
+						legacyCall,
+						legacyPdOk,
+						legacyPdErr,
+					]);
+					const steer = buildProbeHandoffSteer(chatId);
+					queued.push(steer);
+					void deliverJobResult(steer).then(() => { delivered = true; });
+					concluded = chatStore.getChat(chatId)!;
+				} else {
+					assert.equal(await turn({ type: "text", text: "Teach me calculus." }), 200);
+					concluded = chatStore.getChat(chatId)!;
+					assert.equal(prober.faux.state.callCount, 1, "no closing call even with an errored sibling probe_done");
+					assert.deepEqual(selections, [false]);
+				}
 				assert.ok(hasProbeDone(concluded.messages));
 				assert.equal(phaseAt3Lh(concluded.messages), "plan");
 				if (mixedBatch) assert.ok(concluded.messages.some((m) => m.role === "toolResult" && m.toolCallId === "pd-invalid" && m.isError));
@@ -443,8 +480,8 @@ describe("issue #461: prober stops cleanly after probe_done", () => {
 				assert.equal(wakeStatus, 200);
 				assert.equal(wakes, 1);
 				if (!restarted) assert.equal(delivered, true);
-				assert.deepEqual(selections, withQuestion ? [false, true, true] : [false, true]);
-				assert.equal(prober.faux.state.callCount, 1);
+				assert.deepEqual(selections, withQuestion ? [true, true] : [false, true]);
+				assert.equal(prober.faux.state.callCount, withQuestion ? 0 : 1);
 				assert.equal(teacher.faux.state.callCount, withQuestion ? 3 : 2);
 				const saved = chatStore.getChat(chatId)!;
 				assert.equal(saved.messages.filter((m) => m.id === queued[0]!.id).length, 1);

@@ -90,6 +90,14 @@ export class ToolCallIdUniquifier {
 		}
 	}
 
+	/** Resolve a raw provider tool-call id from the active assistant message
+	 *  to its canonical uniquified id. Both pi-agent-core and ACP emit
+	 *  message_end before invoking tool.execute, so builtin job dispatch can
+	 *  query the already-minted id without running a second uniquifier. */
+	resolve(rawToolCallId: string): string {
+		return this.epoch?.get(rawToolCallId) ?? rawToolCallId;
+	}
+
 	/** Register + rewrite one message's tool-call blocks (idempotent across
 	 *  the repeated partials of message_update). Returns a cloned message
 	 *  when any id changed, else the original object. */

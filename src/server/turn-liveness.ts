@@ -22,7 +22,7 @@
  */
 
 import { emit } from "../core/events.ts";
-import { clearTurnFailureNotice } from "./turn-runs.ts";
+import { clearTurnFailureNotice, runningTurn, unregisterTurn } from "./turn-runs.ts";
 import { chatDeletionReserved } from "./chat-deletion-reservation.ts";
 
 interface TurnOwner {
@@ -53,14 +53,18 @@ const MAX_TURN_MS = 30 * 60_000;
  * chat — the caller rejects the request (only one turn may own a chat).
  * Announces "turn-started" AFTER the registry write: a listener that reads
  * isTurnRunning or fetches the record sees consistent truth. The rejected
- * double-begin (the 409 path) stays silent — no turn began. A private
- * preparation owner pins the entry until handoff; ordinary callers keep
- * the existing TTL behavior and need not pass an owner.
+ * double-begin (the 409 path) stays silent — no turn began. Passing an owner
+ * fences endTurn / isTurnOwner against a successor after MAX_TURN_MS eviction;
+ * `{ preparing: true }` additionally pins the entry until handoffTurn.
  */
-export function beginTurn(chatId: string, preparationOwner?: object): boolean {
+export function beginTurn(
+	chatId: string,
+	owner?: object,
+	options?: { preparing?: boolean },
+): boolean {
 	if (chatDeletionReserved(chatId) || isTurnRunning(chatId)) return false;
 	clearTurnFailureNotice(chatId);
-	if (preparationOwner) owners().set(chatId, { token: preparationOwner, preparing: true });
+	if (owner) owners().set(chatId, { token: owner, preparing: options?.preparing === true });
 	else owners().delete(chatId);
 	inFlight.set(chatId, Date.now());
 	emit("turn-started", { chatId });
@@ -100,13 +104,20 @@ export function handoffTurn(chatId: string, owner: object): boolean {
  * The eviction path is DELIBERATELY event-free: it is a leak guard for a
  * turn whose onFinish never fired (itself pathological), it runs lazily
  * from a read, and emitting from a read is a side-effect smell. Silence
- * here is a choice, not an oversight. */
+ * here is a choice, not an oversight. Any evicted handle is unregistered
+ * and aborted so its stale loop cannot keep running beside a successor. */
 export function isTurnRunning(chatId: string): boolean {
 	const since = inFlight.get(chatId);
 	if (since === undefined) return false;
 	if (!owners().get(chatId)?.preparing && Date.now() - since > MAX_TURN_MS) {
 		inFlight.delete(chatId);
 		owners().delete(chatId);
+		const evicted = runningTurn(chatId);
+		if (evicted) {
+			unregisterTurn(chatId, evicted);
+			try { evicted.abort(); }
+			catch (err) { console.error(`[chat ${chatId}] aborting evicted turn failed:`, err); }
+		}
 		return false;
 	}
 	return true;

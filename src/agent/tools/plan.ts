@@ -14,11 +14,23 @@ import { parseMermaidPlan } from "./mermaid-plan.ts";
 const PLAN_NODE_IDS_REMINDER =
 	"These are the plan's node ids — the only valid nodeId values for every quiz and explain call from here on. Reference them exactly.";
 
+/** Turn-scoped plan tree cell: plan_init updates this cell in memory during a
+ *  turn instead of writing record.tree mid-turn, so same-turn nodeId checks
+ *  observe the new tree while persistence stays atomic with record.messages
+ *  inside persistTurn. */
+export interface PlanTreeCell {
+	current?: PlanTree;
+}
+
 /** What the plan tools close over (the plan-tree half of the tool context). */
 export interface PlanToolContext {
 	chatId: string;
-	/** The storage port plan tools persist through. */
+	/** The storage port plan tools read from (and persist through directly when
+	 *  no turn-scoped planTree cell is provided). */
 	chatStore: ChatStore;
+	/** Optional turn-scoped cell updated by plan_init; committed atomically with
+	 *  record.messages inside persistTurn instead of writing mid-turn. */
+	planTree?: PlanTreeCell;
 }
 
 /**
@@ -87,7 +99,11 @@ export function planTools(ctx: PlanToolContext): Record<string, AgentTool<any>> 
 					// createTree validates the structure (duplicate ids, missing
 					// edge endpoints, self-loops, cycles → PlanTreeError).
 					const next = createTree(parsed.plan.nodes, parsed.plan.edges);
-					chatStore.saveTree(chatId, next);
+					if (ctx.planTree) {
+						ctx.planTree.current = next;
+					} else {
+						chatStore.saveTree(chatId, next);
+					}
 					// Context diet: content = the validated nodeIds + the reminder (the
 				// ids just became binding for every quiz/explain call); details =
 					// the full tree for the record/UI — the plan popup's latestTree
