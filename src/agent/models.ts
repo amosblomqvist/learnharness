@@ -128,7 +128,7 @@ export function piModels() {
 			// replace its lazy forwarding; preserve the native factory's auth/catalog.
 			collection.setProvider(withCatalogOverlay(provider.id === "amazon-bedrock"
 				? { ...provider, ...lazyApi(() => import("@earendil-works/pi-ai/api/bedrock-converse-stream")) }
-				: provider));
+				: provider.id === "anthropic" ? withAnthropicWorkspaceHeader(provider) : provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
 	}
@@ -192,29 +192,50 @@ export function ensureGeminiFunctionCallSignatures(payload: unknown): unknown {
 	return contentsChanged ? { ...payload, contents: nextContents } : payload;
 }
 
+const ANTHROPIC_ORIGIN = "https://api.anthropic.com";
 const ANTHROPIC_WORKSPACE_HEADER = "anthropic-workspace-id";
 
-/**
- * Anthropic rejects unscoped API keys unless the request names the workspace.
- * Reflect the documented ANTHROPIC_WORKSPACE_ID env value (real env or the
- * keys seam's reflected auth.json value) as a header for direct Anthropic
- * requests, preserving any explicit caller header. Other anthropic-messages
- * transports (e.g. gateway providers) never receive this Anthropic credential.
- */
-function withAnthropicWorkspaceHeader(
-	model: Model<Api>,
-	requestOptions: SimpleStreamOptions,
-): SimpleStreamOptions {
-	if (model.provider !== "anthropic" || model.api !== "anthropic-messages") return requestOptions;
-	const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID?.trim();
-	if (!workspaceId) return requestOptions;
-	const headers = requestOptions.headers;
-	if (headers && Object.keys(headers).some((name) => name.toLowerCase() === ANTHROPIC_WORKSPACE_HEADER)) {
-		return requestOptions;
-	}
+/** Only native Anthropic Messages requests authenticated by API key may use
+ * the configured workspace. Pi has resolved auth by the time it calls this
+ * provider. Its key slot is also used for OAuth tokens, so check the final
+ * wire auth header names, not the credential value or ambient key variables. */
+function withAnthropicWorkspaceHeader(provider: Provider): Provider {
 	return {
-		...requestOptions,
-		headers: { ...headers, [ANTHROPIC_WORKSPACE_HEADER]: workspaceId },
+		...provider,
+		streamSimple(model, context, options) {
+			// With no resolved key, keep the original transport (including the
+			// fetch identity Pi uses to cache workload federation clients).
+			if (model.api !== "anthropic-messages" || model.baseUrl !== ANTHROPIC_ORIGIN || !options?.apiKey) {
+				return provider.streamSimple(model, context, options);
+			}
+			const workspaceId = process.env.ANTHROPIC_WORKSPACE_ID?.trim();
+			// A caller can explicitly suppress a header with null, which the SDK
+			// removes before fetch. Respect that as well as a supplied value.
+			if (!workspaceId || Object.keys(options.headers ?? {}).some((name) => name.toLowerCase() === ANTHROPIC_WORKSPACE_HEADER)) {
+				return provider.streamSimple(model, context, options);
+			}
+			const fetch = options.fetch ?? globalThis.fetch;
+			return provider.streamSimple(model, context, {
+				...options,
+				fetch(input, init) {
+					const request = input instanceof Request ? input : undefined;
+					const url = input instanceof URL ? input : URL.parse(typeof input === "string" ? input : input.url);
+					const headers = init?.headers ?? request?.headers;
+					// The Anthropic SDK passes a Headers instance to fetch after
+					// merging and applying auth. Fail closed on any other shape.
+					if (url?.origin !== ANTHROPIC_ORIGIN || url.pathname !== "/v1/messages"
+						|| (init?.method ?? request?.method) !== "POST" || !(headers instanceof Headers)
+						|| !headers.has("x-api-key") || headers.has("authorization") || headers.has(ANTHROPIC_WORKSPACE_HEADER)) {
+						return fetch(input, init);
+					}
+					const updated = new Headers(headers);
+					updated.set(ANTHROPIC_WORKSPACE_HEADER, workspaceId);
+					// Still pass through the caller's fetch, which may check saved
+					// session authority immediately before every actual attempt.
+					return fetch(input, { ...init, headers: updated });
+				},
+			});
+		},
 	};
 }
 
@@ -350,7 +371,7 @@ export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (
 			const wireModel = requestModel.provider === "anthropic" && requestModel.api === "anthropic-messages"
 				? { ...requestModel, compat: { ...requestModel.compat, supportsMessageThreads: false } }
 				: requestModel;
-			return stream(wireModel, context, withAnthropicWorkspaceHeader(wireModel, withGoogleSignatureGuard(wireModel, requestOptions)));
+			return stream(wireModel, context, withGoogleSignatureGuard(wireModel, requestOptions));
 		},
 	};
 }
