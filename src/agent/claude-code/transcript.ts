@@ -117,9 +117,9 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 	return content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : toImageBlock(block)));
 }
 
-// Prompt caching matches only at block boundaries, and the CLI caches up to the end of each request.
-// The first learner message stays unlabelled, exactly as the first request sent it, and a block closes
-// after each later learner message, so the next replay starts with this one's blocks unchanged.
+// Keep a leading user message's original blocks and end a segment at each later projected user.
+// This preserves an earlier user-ending replay's blocks on append if its content and tool labels
+// still render the same. Tool names depend on the full history, and an open text tail can grow.
 function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlock[] {
 	const [first] = conversation;
 	const leadsWithUser = first?.role === "user";
