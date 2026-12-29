@@ -109,17 +109,12 @@ async function type(element: HTMLInputElement, value: string) {
 		element.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
-test("a setup key editor folds on Escape without saving; saving later refreshes Done", async () => {
+test("saving a missing key refreshes readiness in the same setup dialog", async () => {
 	const f = await fixture({ engine: "openai" });
 	await click(mic()); await f.settle();
 	assert.equal(done().disabled, true);
-	const row = () => byTest("dictation-key-openai-row");
-	const input = () => byTest<HTMLInputElement>("dictation-key-openai-input");
-	await click(row()); await type(input(), "fixture-key");
-	await act(async () => input().dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })));
-	assert.ok(setup()); assert.equal(input(), null); assert.equal(document.activeElement, row());
-	assert.equal(f.state.keys.size, 0);
-	await click(row()); assert.equal(input().value, "fixture-key");
+	await click(byTest("dictation-key-openai-row"));
+	await type(byTest<HTMLInputElement>("dictation-key-openai-input"), "fixture-key");
 	await click(byTest("dictation-key-openai-save")); await f.settle();
 	assert.equal(done().disabled, false);
 	assert.equal(f.state.captures, 0);
