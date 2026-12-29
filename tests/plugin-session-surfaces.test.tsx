@@ -223,7 +223,7 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	const asked: string[] = [], drafts: string[] = [];
 	let closed = 0, actions = 0;
 	const props = { messages: [] as { role: "user" | "assistant"; text: string }[], draft: "Why?", onDraftChange: (text: string) => { drafts.push(text); }, onAsk: (question: string) => { asked.push(question); return true; },
-		onStop() {}, action: { label: "Save it", onSelect: () => { actions++; } }, onClose: () => { closed++; } };
+		onStop() {}, actions: [{ label: "Save it", onSelect: () => { actions++; } }], onClose: () => { closed++; } };
 	const caller = new AbortController();
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
 	const open = () => act(async () => { icon.focus(); handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
@@ -245,8 +245,10 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	await act(async () => { buttons.find(button => button.textContent === "Retry answer")!.click(); });
 	await act(async () => { buttons.find(button => button.textContent === "Save it")!.click(); });
 	assert.deepEqual(asked, ["Why?", "Why?"]); assert.equal(actions, 1);
-	await act(async () => handle.update({ action: { label: "Saving…", disabled: true, onSelect() {} } }));
+	await act(async () => handle.update({ actions: [{ label: "Saving…", disabled: true, onSelect() {} }, { label: "Discard", onSelect() {} }] }));
 	assert.ok([...box()!.querySelectorAll("button")].find(button => button.textContent === "Saving…")!.disabled);
+	assert.deepEqual([...box()!.querySelectorAll("button")].map(button => button.textContent).filter(label => label === "Saving…" || label === "Discard"), ["Saving…", "Discard"]);
+	assert.throws(() => handle.update({ actions: [{ label: " ", onSelect() {} }] }), /nonblank label/);
 
 	field.focus();
 	let dialog!: { dispose(): void };
