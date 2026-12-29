@@ -3029,8 +3029,8 @@ openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps
 
 ### PluginUi openSideQuestion
 
-Open the native Side question window beside a visible control on the current
-page. Opened from inside a surface, it stays in front of that surface and
+Open the native Side question window from a visible control, at the top right
+of the current page below its controls. Opened from inside a surface, it stays in front of that surface and
 closes with the content that owns the control.
 
 ```ts

@@ -460,8 +460,8 @@ export interface PluginUi {
 	openFloatingWindow(props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
 	/** Open a floating window on the exact live page identified by target. */
 	openFloatingWindow(target: PluginSurfaceTarget, props: PluginFloatingWindowProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginFloatingWindowProps>;
-	/** Open the native Side question window beside a visible control on the current
-	 * page. Opened from inside a surface, it stays in front of that surface and
+	/** Open the native Side question window from a visible control, at the top right
+	 * of the current page below its controls. Opened from inside a surface, it stays in front of that surface and
 	 * closes with the content that owns the control. */
 	openSideQuestion(anchor: HTMLElement, props: PluginSideQuestionProps, options: PluginDockableWidgetOptions): PluginWidgetHandle<PluginSideQuestionProps>;
 	/** Open a nonmodal entry in the current page's shared right panel. Its body
