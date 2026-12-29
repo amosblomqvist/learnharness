@@ -77,9 +77,10 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 const QC_LABEL = "mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground";
 const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
-// Soft wrapping overrides PathInput's single-line presentation, not its editing
-// semantics. Padding contains the font's overhang; the margin offsets it.
-const QC_OTHER_INPUT = "lh-input -my-px max-h-48 w-full min-w-0 flex-1 overflow-x-hidden overflow-y-auto whitespace-pre-wrap break-words bg-transparent py-px outline-none placeholder:text-muted-foreground";
+// The scroll frame is shared with the empty layout stand-in. An emptied
+// probe clone never scrolls, even if it copied the live frame's overflow flag.
+const QC_OTHER_FRAME = "max-h-48 min-w-0 flex-1 data-[overflowing]:has-[>[data-empty=false]]:overflow-x-hidden data-[overflowing]:has-[>[data-empty=false]]:overflow-y-auto";
+const QC_OTHER_INPUT = "lh-input overflow-visible bg-transparent";
 const OTHER_PLACEHOLDER = "Type your own answer…";
 
 /** The question card's label: the tool's own name for probe-phase calls. */
@@ -134,10 +135,10 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	}
 	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
 	if (c.kind === "ask") {
-		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
+		const input = el("div", cn(pathInputClassName(false), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
 		input.dataset.placeholder = OTHER_PLACEHOLDER;
-		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
+		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), el("div", QC_OTHER_FRAME, input)));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
@@ -616,6 +617,21 @@ function QuestionDockForm({
 	   expanded — collapsed, the bar's native Enter expands it. */
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
+	const otherFrameRef = useRef<HTMLDivElement>(null);
+	useIsoLayoutEffect(() => {
+		const frame = otherFrameRef.current;
+		const editor = otherInputRef.current;
+		if (!frame || !editor || typeof ResizeObserver === "undefined") return;
+		// Use the editor's layout height, not its scrollHeight: ink can extend
+		// outside a line box even when every line fits. The frame scrolls only
+		// when its cap is smaller than the editor laid out at the current width.
+		const sync = () => frame.toggleAttribute("data-overflowing", editor.getBoundingClientRect().height > frame.getBoundingClientRect().height);
+		const observer = new ResizeObserver(sync);
+		observer.observe(frame);
+		observer.observe(editor);
+		sync();
+		return () => observer.disconnect();
+	}, [kind, qd.mode]);
 	// Selecting Other moves focus into its input during keydown. Remember only
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);
@@ -969,42 +985,43 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={qd.mode === "multi-select"} selected={sel.otherSelected} />
-						<PathInput
-							ref={otherInputRef}
-							singleLine
-							value={other}
-							onValueChange={(value) => {
-								setOther(value);
-								// Typing selects the row — displacing in
-								// single-select, alongside the siblings in multi.
-								setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
-							}}
-							onKeyDown={(e) => {
-								if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
-								// Esc escapes the typing (owner refinement round,
-								// 2026-09-24): focus leaves the input, the row STAYS
-								// selected — deselection is the next Space's job, acting
-								// on the row — and the arrow walk resumes from this
-								// row (kbdIdx pins it). stopPropagation keeps the
-								// window chain from reading this Esc as abort-turn.
-								if (e.key === "Escape") {
-									controller?.claimEscape(e);
-									e.preventDefault();
-									e.stopPropagation();
-									e.currentTarget.blur();
-									setKbdIdx(optionCount);
-								}
-								// Other wraps visually but takes no newlines. Every Enter
-								// still uses the button's submit step (including dictation).
-								if (e.key === "Enter") {
-									e.preventDefault();
-									submit();
-								}
-							}}
-							placeholder={OTHER_PLACEHOLDER}
-							className={QC_OTHER_INPUT}
-							onClick={(e) => e.stopPropagation()}
-						/>
+						<div ref={otherFrameRef} data-testid="other-answer-scroll" className={QC_OTHER_FRAME}>
+							<PathInput
+								ref={otherInputRef}
+								value={other}
+								onValueChange={(value) => {
+									setOther(value);
+									// Typing selects the row — displacing in
+									// single-select, alongside the siblings in multi.
+									setSel((prev) => (prev.otherSelected ? prev : toggleOther(selectMode, prev)));
+								}}
+								onKeyDown={(e) => {
+									if (!isInteractionScopeEligible(e.currentTarget, controller)) return;
+									// Esc escapes the typing (owner refinement round,
+									// 2026-09-24): focus leaves the input, the row STAYS
+									// selected — deselection is the next Space's job, acting
+									// on the row — and the arrow walk resumes from this
+									// row (kbdIdx pins it). stopPropagation keeps the
+									// window chain from reading this Esc as abort-turn.
+									if (e.key === "Escape") {
+										controller?.claimEscape(e);
+										e.preventDefault();
+										e.stopPropagation();
+										e.currentTarget.blur();
+										setKbdIdx(optionCount);
+									}
+									// Like Your thinking: Shift+Enter edits; Enter or Mod+Enter
+									// submits through the same step as the button.
+									if (e.key === "Enter" && (!e.shiftKey || e.metaKey || e.ctrlKey)) {
+										e.preventDefault();
+										submit();
+									}
+								}}
+								placeholder={OTHER_PLACEHOLDER}
+								className={QC_OTHER_INPUT}
+								onClick={(e) => e.stopPropagation()}
+							/>
+						</div>
 					</div>
 				)}
 			</div>

@@ -331,6 +331,34 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("Other enables scrolling only when the editor outgrows its frame", async () => {
+	const ask = { toolName: "ask_user_question" as const, input: askInput };
+	const { host, root } = await mount(null, [], "q-other-scroll", ask);
+	try {
+		const frame = host.querySelector<HTMLElement>('[data-testid="other-answer-scroll"]')!;
+		const field = frame.querySelector<HTMLElement>('[role="textbox"]')!;
+		let editorHeight = 20;
+		let frameHeight = 20;
+		Object.defineProperties(field, {
+			getBoundingClientRect: { value: () => ({ height: editorHeight }) },
+			scrollHeight: { get: () => editorHeight + 2 }, // Ink outside the line box, not another line.
+		});
+		Object.defineProperty(frame, "getBoundingClientRect", { value: () => ({ height: frameHeight }) });
+		const expectScroll = (editor: number, frameBox: number, expected: boolean) => {
+			editorHeight = editor;
+			frameHeight = frameBox;
+			resize(editor, field);
+			resize(frameBox, frame);
+			assert.equal(frame.hasAttribute("data-overflowing"), expected);
+		};
+		expectScroll(20, 20, false);
+		expectScroll(100, 100, false);
+		expectScroll(192, 192, false);
+		expectScroll(212, 192, true);
+		expectScroll(40, 40, false);
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("a deferred re-measure still obeys the current budget", async () => {
 	const layouts: (QuestionLayout | null)[] = [];
 	const { host, root, render } = await mount(request, layouts, "q-deferred");

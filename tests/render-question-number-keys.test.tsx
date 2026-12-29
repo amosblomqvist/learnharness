@@ -60,26 +60,39 @@ test("number keys toggle multi-select rows and Other without visible hints", asy
 	});
 });
 
-test("Other soft wrap keeps single-line paste, Escape and Enter submission", async () => {
+test("Other inserts a newline on Shift+Enter and sends the multiline answer on Enter", async () => {
 	await exercise("ask_user_question", false, async (host, key, submissions) => {
 		const other = host.querySelector<HTMLElement>('[data-testid="other-option"]')!;
 		const editor = other.querySelector<HTMLElement>('[role="textbox"]')!;
 		Object.defineProperty(editor, "isContentEditable", { value: true });
-		assert.equal(editor.getAttribute("aria-multiline"), "false");
+		assert.equal(editor.getAttribute("aria-multiline"), "true");
 		editor.focus();
-		const word = "A".repeat(200);
-		const value = `My answer ${word} ends here`;
-		const paste = new dom.window.Event("paste", { bubbles: true, cancelable: true });
-		Object.assign(paste, { clipboardData: { getData: (type: string) => type === "text/plain" ? `My answer\r\n ${word}\n ends here` : "" } });
-		await act(async () => editor.dispatchEvent(paste));
-		assert.equal(editor.textContent, value, "paste strips line breaks but preserves the long answer");
+		const pasteText = (text: string) => {
+			const event = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+			Object.assign(event, { clipboardData: { getData: (type: string) => type === "text/plain" ? text : "" } });
+			return act(async () => editor.dispatchEvent(event));
+		};
+		await pasteText("My answer");
+		assert.equal((await key("Enter", editor, { shiftKey: true })).defaultPrevented, false);
+		// linkedom doesn't synthesize beforeinput from an unclaimed keydown.
+		await act(async () => {
+			const lineBreak = new dom.window.Event("beforeinput", { bubbles: true, cancelable: true });
+			Object.assign(lineBreak, { inputType: "insertLineBreak" });
+			editor.dispatchEvent(lineBreak);
+		});
+		assert.equal(editor.textContent, "My answer\n");
+		assert.equal(submissions.length, 0, "Shift+Enter edits instead of submitting");
+		const rest = `${"A".repeat(200)}\nends here`;
+		await pasteText(rest);
+		const value = `My answer\n${rest}`;
+		assert.equal(editor.textContent, value, "pasting more text preserves hard breaks");
 		assert.equal(other.getAttribute("aria-checked"), "true");
 		assert.equal((await key("Escape", editor)).defaultPrevented, true);
 		assert.notEqual(document.activeElement, editor);
 		assert.equal(other.getAttribute("aria-checked"), "true", "Escape leaves Other selected");
 		assert.equal(submissions.length, 0);
 		editor.focus();
-		for (const modifiers of [{}, { shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+		for (const modifiers of [{}, { metaKey: true }, { ctrlKey: true }, { shiftKey: true, metaKey: true }, { shiftKey: true, ctrlKey: true }]) {
 			const previousCount: number = submissions.length;
 			assert.equal((await key("Enter", editor, modifiers)).defaultPrevented, true);
 			assert.equal(submissions.length, previousCount + 1);

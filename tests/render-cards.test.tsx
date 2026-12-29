@@ -99,7 +99,7 @@ describe("question submission draft restoration", () => {
 
 	it("restores an ask's custom answer and a free-text answer", () => {
 		const custom = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask1" input={{ question: "Fixture?", options: [{ label: "Listed answer" }, { label: "Another answer" }], multiSelect: true }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
-		assert.match(custom, /role="textbox"[^>]*aria-multiline="false"[^>]*>preserved custom answer<\/div>/);
+		assert.match(custom, /role="textbox"[^>]*aria-multiline="true"[^>]*>preserved custom answer<\/div>/);
 		assert.match(custom, /aria-checked="true" data-testid="other-option"/);
 		const text = renderToStaticMarkup(<QuestionDock toolName="ask_user_question" toolCallId="ask2" input={{ question: "Fixture?" }} expanded onExpand={() => {}} onSubmit={() => {}} initialDraft={draft} />);
 		assert.ok(text.includes("preserved free-text answer"));
@@ -303,11 +303,11 @@ describe("render smoke tests", () => {
 	});
 
 	it("AnsweredCard renders the learner's own Other answer AS an option row", () => {
-		const answer = buildAnswer(askQD(), { other: "Fairly confident — but shaky on applications" });
+		const answer = buildAnswer(askQD(), { other: "Fairly confident\nbut shaky on applications" });
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
 		assert.ok(html.includes('data-testid="answered-other"'), "the Other answer is an option row");
 		assert.match(html, /border-primary bg-accent/, "styled like its selected siblings");
-		assert.match(html, /shaky on applications/, "the typed words render");
+		assert.match(html, /class="whitespace-pre-wrap">“Fairly confident\nbut shaky on applications”/, "the rendered answer keeps its hard line break");
 		// Inside the options container — same list, not a loose quote outside it.
 		assert.ok(
 			html.indexOf("Very") < html.indexOf("answered-other"),
