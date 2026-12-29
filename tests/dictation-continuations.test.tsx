@@ -6,6 +6,7 @@ import { DraftShell } from "../components/new-session.tsx";
 import { Chat } from "../components/chat.tsx";
 import { PluginStandardComposer } from "../components/plugin-composer.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
+import { ServerEventsProvider, type NotifySource } from "../components/server-events.tsx";
 import { rightPanelLayouts } from "../components/right-panel-layout.ts";
 import { NATIVE_SIDE_PANEL_IDENTITY } from "../components/right-panel-state.ts";
 import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
@@ -40,7 +41,7 @@ const lesson: LhMessage[] = [{
 	content: [{ type: "text", text: "Synthetic lesson." }, { type: "toolCall", id: "pending", name: "recall", arguments: { question: "Explain the result", correctAnswer: "Fixture" } }],
 }];
 
-async function fixture(pathname: string, component: React.ReactNode, messages = lesson) {
+async function fixture(pathname: string, component: React.ReactNode, messages = lesson, sessionKind?: () => unknown) {
 	let rejectClip: ((response: Response) => void) | undefined;
 	let uploads = 0, posts = 0, preparations = 0;
 	const f = await mountPluginChrome({ activate(ctx) {
@@ -75,7 +76,7 @@ async function fixture(pathname: string, component: React.ReactNode, messages = 
 			if (url === "/api/stt/transcribe/parakeet") { uploads++; return new Promise<Response>(resolve => { rejectClip = resolve; }); }
 			if (init?.method === "POST") { posts++; return Response.json({ message: "Unexpected POST" }, { status: 500 }); }
 			if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
-			if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+			if (url === "/api/chats/one") return Response.json({ id: "one", messages, sessionKind: sessionKind?.() });
 			if (url === "/api/chats/one/side-chats") return Response.json({ threads: [], answering: {} });
 			if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: false });
 			if (url === "/api/chats") return Response.json({ chats: [] });
@@ -221,6 +222,25 @@ test("side send, close and navigation leave the companion and draft intact on fa
 			assert.equal(f.posts(), 0);
 		}
 		await f.click(close()); assert.equal(input(), null, "explicit retry closes after failure");
+	} finally { await f.close(); }
+});
+
+test("losing the kind mid-recording still lets the learner finish side dictation", async () => {
+	const handlers = new Map<string, (data: string) => void>();
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent(name, fn) { handlers.set(name, fn); } });
+	let available = true;
+	const f = await fixture("/chat/one", <ServerEventsProvider connect={connect}><Chat chatId="one" title="Synthetic lesson" initialMessages={lesson} kind="fixture:teaching" initialShape="teaching" /></ServerEventsProvider>, lesson, () => ({ available, shape: "teaching", reason: "Kind missing" }));
+	try {
+		await f.click(document.querySelector<HTMLElement>('[data-side-segment-id="question"]')!);
+		const mic = () => document.querySelector<HTMLElement>('[data-testid="side-dictation-toggle"]')!;
+		await f.click(mic());
+		available = false;
+		await act(async () => handlers.get("plugins-changed")!("{}"));
+		assert.match(document.querySelector('[data-testid="side-thread"]')?.textContent ?? "", /Kind missing/);
+		await f.click(mic());
+		await f.settle(Response.json({ text: "kept dictated words" }));
+		assert.equal(document.querySelector<HTMLTextAreaElement>('[data-testid="side-thread-input"]')!.value, "kept dictated words");
+		assert.equal(f.posts(), 0);
 	} finally { await f.close(); }
 });
 

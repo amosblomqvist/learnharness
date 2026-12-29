@@ -9,6 +9,7 @@ import { usageWasAdmitted } from "../subscription-request-cycle.ts";
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { providerEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture } from "../background-capture.ts";
+import { guardSavedWorkStream, savedWorkAvailable, savedWorkRevoked } from "../saved-work-consumption.ts";
 import type { ModelRole } from "../../../config.ts";
 
 /**
@@ -87,7 +88,11 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	// Captures have a core-role identity. Explicit plugin engines have no such
 	// role; do not misattribute them or invent a new capture product surface.
 	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
-	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal);
+	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal, engine.assertDispatch);
+	const assertDispatch = engine.assertDispatch;
+	const streamFn: PiEngine["streamFn"] = requests?.streamFn ?? (assertDispatch
+		? (...args) => { assertDispatch(); return engine.streamFn(...args); }
+		: engine.streamFn);
 	const nativeAcp = engine.model.provider === ANTIGRAVITY_PROVIDER;
 	const agent = createAppAgent({
 		identity: APP_IDENTITY,
@@ -97,25 +102,46 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 			systemPrompt: opts.systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools,
+			tools: assertDispatch ? tools.map((tool) => ({
+				...tool,
+				...(tool.prepareArguments && { prepareArguments(args: unknown) {
+					assertDispatch();
+					return tool.prepareArguments!(args);
+				} }),
+				execute(...args: Parameters<typeof tool.execute>) {
+					// Pi awaits listeners and tool preparation before actual execution.
+					assertDispatch();
+					return tool.execute(...args);
+				},
+			})) : tools,
 			messages: opts.messages ?? [],
 		},
-		streamFn: backgroundCaptureStream(requests?.streamFn ?? engine.streamFn, capture),
-		prepareRequest: async (request) => {
+		streamFn: guardSavedWorkStream(backgroundCaptureStream(streamFn, capture, assertDispatch), assertDispatch),
+		prepareRequest: async () => {
 			if (opts.abortSignal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" });
 			await opts.beforeRequest?.();
-			if (nativeAcp) capture?.begin(request.model, request.context, request.thinkingLevel);
+			if (nativeAcp) {
+				assertDispatch?.();
+				opts.abortSignal?.throwIfAborted();
+			}
 		},
 		...(providerEvents ? { onProviderStreamEvent: providerEvents } : {}),
 		// 0.87.1: shouldStopAfterTurn → finishTurn (same call point; "end"
 		// exits before the steering poll, exactly the old boolean-true).
 		finishTurn: (turn) => {
+			if (!savedWorkAvailable(assertDispatch)) return { action: "end" };
 			turns++;
 			return (opts.maxTurns !== undefined && turns >= opts.maxTurns) || opts.shouldStop?.(turn.message, turn.toolResults) === true
 				? { action: "end" }
 				: undefined;
 		},
-	}, { onUsage: opts.onUsage, acquireRequest: requests ? acquireNativeWorkerRequest : undefined, runAcp: opts.runAcp });
+	}, {
+		authority: assertDispatch ? { assertCurrent: assertDispatch, signal: engine.acpAuthoritySignal } : undefined,
+		onPromptDispatched: (messages) => {
+			if (!opts.abortSignal?.aborted) capture?.begin(engine.model, { messages, tools }, engine.level);
+		},
+		onUsage: opts.onUsage, acquireRequest: requests ? acquireNativeWorkerRequest : undefined, runAcp: opts.runAcp,
+	});
 
 	const onAbort = () => agent.abort();
 	opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
@@ -128,7 +154,9 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 
 	try {
 		agent.subscribe(async (event: AgentEvent) => {
+			if (!savedWorkAvailable(assertDispatch)) { agent.abort(); return; }
 			await opts.onEvent?.(event);
+			if (!savedWorkAvailable(assertDispatch)) { agent.abort(); return; }
 			switch (event.type) {
 				case "message_end":
 					if ((event.message as { role?: string }).role === "assistant") {
@@ -137,12 +165,13 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 						if (m.stopReason === "aborted") {
 							// The call was cancelled — no completed step, no billed
 							// usage (the abort path asserts zero steps).
-								aborted = true;
+							aborted = true;
 							break;
 						}
 						if (!usageWasAdmitted(m.usage)) { if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error"; break; }
 						step++;
 						if (!nativeAcp) opts.onUsage?.(m.usage);
+						if (!savedWorkAvailable(assertDispatch)) { agent.abort(); return; }
 						opts.onAssistantMessage?.(m, step);
 						if (m.stopReason === "error") errorMessage = m.errorMessage ?? "Subagent provider error";
 					} else if (event.message.role === "toolResult") {
@@ -166,9 +195,11 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	} finally {
 		opts.abortSignal?.removeEventListener("abort", onAbort);
 		requests?.close();
-		capture?.finish(runFailure);
+		const current = savedWorkAvailable(assertDispatch);
+		if (current || !nativeAcp) capture?.finish(current ? runFailure : savedWorkRevoked());
 	}
 
+	assertDispatch?.();
 	if (aborted || opts.abortSignal?.aborted) {
 		const err = new Error("aborted");
 		err.name = "AbortError";
