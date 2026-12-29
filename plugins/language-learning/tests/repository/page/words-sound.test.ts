@@ -11,7 +11,7 @@ import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
 import { HEARING_NEEDS_SPEECH, PRONUNCIATION, SET_UP_SPEECH } from "../../../src/repository/page/words-text.ts";
 import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
-import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../words-dom.ts";
+import { change, choose, fakeDeps, flush, newDocument, overview, select, trackFocus } from "../words-dom.ts";
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
 
 const text = (node: Element | null) => node?.textContent ?? "";
@@ -236,7 +236,7 @@ test("reopening a word joins its slow known-saved load without a Preparing annou
   assert.equal(first.querySelector(".lh-player__wave")!.getAttribute("data-mode"), "bars");
   page.fake.hold();
   first.querySelector<HTMLButtonElement>(".lh-player__play")!.click();
-  first.querySelector<HTMLButtonElement>(".lr-words-panel__close")!.click();
+  first.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
   const second = await page.open("买单");
   const play = second.querySelector<HTMLButtonElement>(".lh-player__play")!;
   play.click();
@@ -358,7 +358,7 @@ test("the word's Play stops when the panel steps to another word or closes", asy
     panel.querySelector<HTMLButtonElement>('[data-testid="listening-play"]')!.click();
     await flush();
     const before = page.fake.pauses();
-    (page.container.querySelector(leave === "next" ? '.lr-words-panel button[aria-label="Next word"]' : ".lr-words-panel__close") as HTMLButtonElement).click();
+    (page.container.querySelector(leave === "next" ? '.lr-words-panel button[aria-label="Next word"]' : ".lr-words-panel__close button") as HTMLButtonElement).click();
     await flush();
     assert.ok(page.fake.pauses() > before, `${leave} stops it`);
   }
@@ -381,6 +381,30 @@ test("quotes from right answers get the same small icon Play, and only those", a
   assert.equal(quote.getAttribute("aria-label"), "Play 我来买单。");
   assert.equal(panel.querySelector(".lr-words-setup"), null);
   assert.equal(panel.querySelector('[data-section="ladders"]')!.textContent!.includes(HEARING_NEEDS_SPEECH), false);
+});
+
+test("a quote hidden by a disclosure or Show newest five stops playing", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const met = panel.querySelector('[data-section="met"]')!;
+  const toggle = met.querySelector<HTMLButtonElement>(".host-disclosure")!;
+  const play = async (button: HTMLButtonElement) => {
+    button.click();
+    await flush();
+    assert.equal(button.dataset.state, "playing");
+    return page.fake.pauses();
+  };
+  let before = await play(met.querySelector<HTMLButtonElement>(".lr-words-play")!);
+  toggle.click();
+  assert.ok(page.fake.pauses() > before, "closing the section stops its audio");
+  toggle.click();
+  const more = met.querySelector<HTMLButtonElement>(".lr-words-more")!;
+  more.click();
+  const extra = [...met.querySelectorAll(".lr-words-entry")].slice(5)
+    .map(entry => entry.querySelector<HTMLButtonElement>(".lr-words-play")).find(Boolean)!;
+  before = await play(extra);
+  more.click();
+  assert.ok(page.fake.pauses() > before, "hiding the extra quotes stops their audio");
 });
 
 test("without speech: no Play on tiles or quotes, a Set up speech link in the panel, and the heard next test with its note", async () => {
@@ -424,7 +448,7 @@ test("audio the panel started stops when the panel closes, steps to another word
   };
   await page.open("买单");
   let before = await playQuote();
-  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  page.container.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
   await flush();
   assert.ok(page.fake.pauses() > before, "closing the panel stops it");
   await page.open("买单");
@@ -444,7 +468,7 @@ test("the note on what Play says for a word with several pronunciations shows on
       const word = overview().items.find(w => w.form === form)!;
       return plainDetail(id, form, { pronunciations: word.pronunciations, pronunciationsFetchedAt: word.pronunciationsFetchedAt, pronunciationsStale: word.pronunciationsStale });
     });
-    change(page.container.querySelector('select[data-control="language"]') as HTMLSelectElement, "ru");
+    choose(select(page.container, "language"), "ru");
     await flush();
     const panel = await page.open("замок");
     assert.equal(text(panel.querySelector('[data-section="pronunciation"]')).includes(PRONUNCIATION.multiple), speaks, `speech ${speaks ? "set up" : "not set up"}`);
@@ -477,5 +501,5 @@ test("a tile's audio stops when its tile leaves the grid: no match, or a reload 
   page.deps.notify("changed");
   await flush();
   assert.ok(page.fake.pauses() > playing, "a failed reload removes the tiles and stops them");
-  assert.equal(page.container.querySelector(".lr-words-many"), null, "and offers nothing for words no longer shown");
+  assert.equal(page.container.querySelectorAll(".lr-words-tile").length, 0);
 });

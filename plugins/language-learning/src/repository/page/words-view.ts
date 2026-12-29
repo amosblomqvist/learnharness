@@ -5,14 +5,15 @@ import type { PluginFrontendContext } from "learnharness-plugin-api";
 import type { WordSpeech } from "./word-speech.ts";
 import type { LadderBar } from "../backend.ts";
 import {
-  ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, SORT_KEYS, anyFilter, cleared, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
-  type FilterKey, type SortKey, type WordGroup, type WordSummary, type WordsState,
+  ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, anyFilter, cleared, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
+  type FilterKey, type WordGroup, type WordSummary, type WordsState,
 } from "./words-model.ts";
 import {
-  ALL_LANGUAGES, CLEAR, FILTER_LABELS, LANGUAGE_LABEL, LEGEND_BARS, LEGEND_RULE, LEGEND_STALE, STATE_NAMES, STEP_NAMES, stepLabel, LEVEL_ANY, LEVEL_FILTER, LOADING, NOT_ASSESSED, NO_MATCH, NO_WORDS,
-  LANGUAGE_COLUMNS, OPEN_MISS_MARK, PROCESSING_DETAILS, STATUS, lastRun, searchHint, SEARCH_LABEL, SHOW_PRONUNCIATION, SORT_LABEL, SORT_LABELS, STALE_MARK, TAGS, TRACK_NAMES, barLabel, outOfDateCount, shownCount, wordCount,
+  CLEAR, FILTER_LABELS, STATE_NAMES, STEP_NAMES, stepLabel, LEVEL_ANY, LEVEL_FILTER, LOADING, NOT_ASSESSED, NO_MATCH, NO_WORDS,
+  OPEN_MISS_MARK, STATUS, STALE_MARK, TAGS, TRACK_NAMES, barLabel, outOfDateCount, shownCount, wordCount,
 } from "./words-text.ts";
-import { el, inLanguage, levelName, plainButton } from "./words-nodes.ts";
+import { el, inLanguage, levelName, plainButton, pronunciationLine } from "./words-nodes.ts";
+import { mountWordsToolbar } from "./words-toolbar.ts";
 import { FILL, createWordPanel } from "./word-panel.ts";
 import { createPronunciations } from "./words-pronunciation.ts";
 import { mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
@@ -28,7 +29,7 @@ export interface WordsOverview {
 /** What the page needs from the host. */
 export interface WordsDeps {
   call<T>(method: string, input?: unknown): Promise<T>;
-  ui: Pick<PluginFrontendContext["ui"], "mountButton">;
+  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountSelect" | "mountDisclosure">;
   app: Pick<PluginFrontendContext["app"], "openSession" | "openSettings">;
   onNotification(listener: (event: { topic: string; data?: unknown }) => void): () => void;
   onResync(listener: () => void): () => void;
@@ -38,58 +39,9 @@ export interface WordsDeps {
 
 const SKELETON_TILES = 12;
 /** Widgets whose keys are their own: fields, menus, dialogs and lists. */
-const OTHER_WIDGETS = 'input, select, textarea, dialog, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="menubar"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"], [role="dialog"], [role="alertdialog"], [role="textbox"], [role="tree"], [role="grid"], [role="slider"], [role="spinbutton"]';
+const OTHER_WIDGETS = 'input, select, textarea, dialog, [contenteditable]:not([contenteditable="false"]), [aria-haspopup="menu"], [role="menu"], [role="menubar"], [role="menuitem"], [role="listbox"], [role="option"], [role="combobox"], [role="dialog"], [role="alertdialog"], [role="textbox"], [role="tree"], [role="grid"], [role="slider"], [role="spinbutton"]';
 /** The out-of-date mark: a circular arrow, drawn like the host's icons. */
 const STALE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>';
-
-/** Selects the option of `select` with `value` (one place, so tests and browsers agree). */
-function pick(select: HTMLSelectElement, value: string) {
-  // Unselect the others first: some DOMs drop the selection when a later option is set to false.
-  for (const option of select.options) if (option.value !== value) option.selected = false;
-  for (const option of select.options) if (option.value === value) option.selected = true;
-}
-function option(document: Document, value: string, text: string): HTMLOptionElement {
-  const node = el(document, "option", undefined, text);
-  node.value = value;
-  return node;
-}
-
-/** The width of `text` in the font of `select`, from a hidden probe beside it. */
-function probeWidth(select: HTMLSelectElement, text: string): number {
-  const document = select.ownerDocument;
-  const probe = document.createElement("span");
-  const style = document.defaultView?.getComputedStyle?.(select);
-  probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;pointer-events:none";
-  if (style) Object.assign(probe.style, { fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight, letterSpacing: style.letterSpacing });
-  probe.textContent = text;
-  (select.parentNode ?? document.body).appendChild(probe);
-  const width = probe.getBoundingClientRect?.().width ?? 0;
-  probe.remove();
-  return width;
-}
-const cssSupports = (property: string, value: string) => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports(property, value);
-/** A menu as wide as the option chosen, like the chips beside it. `field-sizing: content` does it in the stylesheet;
- * where the browser lacks it, the chosen label is measured and set as the width. */
-export function fitToSelected(select: HTMLSelectElement, seams: { supports?: typeof cssSupports; textWidth?: typeof probeWidth } = {}): void {
-  if ((seams.supports ?? cssSupports)("field-sizing", "content")) return;
-  const label = [...select.options].find(o => o.selected)?.textContent ?? select.options[0]?.textContent ?? "";
-  const width = (seams.textWidth ?? probeWidth)(select, label);
-  if (!width) return;
-  // border-box: the width holds the padding (and room for the chevron) and the border.
-  const style = select.ownerDocument.defaultView?.getComputedStyle?.(select);
-  const px = (value: string | undefined) => Number.parseFloat(value ?? "") || 0;
-  const extra = style ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth) : 0;
-  select.style.width = `${Math.ceil(width + extra)}px`;
-}
-
-/** Chrome rings a menu opened with the mouse as if by keyboard; this marks a mouse press so the stylesheet can drop the
- * ring, and a key press (or leaving the menu) brings it back, as for the chips. */
-function quietMouseFocus(select: HTMLSelectElement): void {
-  select.addEventListener("pointerdown", () => { select.dataset.pointer = "true"; });
-  const reset = () => { delete select.dataset.pointer; };
-  select.addEventListener("keydown", reset);
-  select.addEventListener("blur", reset);
-}
 
 /** Each step of a tile's bar with its ability's name and state, easiest first. */
 const stepLabels = (value: LadderBar) => value.steps.map(s => stepLabel(STEP_NAMES[s.form], STATE_NAMES[s.state]));
@@ -142,22 +94,15 @@ function wordTile(document: Document, word: WordSummary, options: TileOptions): 
   const open = el(document, "button", "lr-words-tile__open");
   open.type = "button";
   const tags = tileTags(word);
+  const stale = isStale(word);
   const { written, heard } = word.bars;
-  open.setAttribute("aria-label", [word.form, word.meaning, ...tags.map(t => t.text),
+  open.setAttribute("aria-label", [word.form, word.meaning, ...tags.map(t => t.text), stale ? STALE_MARK : "",
     barLabel(TRACK_NAMES.written, stepLabels(written), written.openMiss), barLabel(TRACK_NAMES.heard, stepLabels(heard), heard.openMiss)].filter(Boolean).join(", "));
   open.setAttribute("aria-expanded", String(options.open));
   open.addEventListener("click", options.onOpen);
   open.append(inLanguage(el(document, "span", "lr-words-tile__form", word.form), word.language));
-  if (options.showPronunciation && word.pronunciations.length) {
-    const line = el(document, "span", "lr-words-tile__pron");
-    word.pronunciations.forEach((p, i) => {
-      if (i) line.append(" / ");
-      line.append(inLanguage(el(document, "bdi", undefined, p.pronunciation), word.language));
-    });
-    open.append(line);
-  }
+  if (options.showPronunciation && word.pronunciations.length) open.append(pronunciationLine(document, "lr-words-tile__pron", word.language, word.pronunciations));
   open.append(el(document, "span", "lr-words-tile__meaning", word.meaning));
-  const stale = isStale(word);
   if (tags.length || stale) {
     const row = el(document, "span", "lr-words-tile__tags");
     for (const tag of tags) {
@@ -197,13 +142,14 @@ interface WordsHooks {
   /** Fills a tile's Play slot. */
   tilePlay?(slot: HTMLElement, word: WordSummary): void;
   /** Runs after each draw of the grid. */
-  drawn?(page: WordsPage): void;
+  drawn?(): void;
+  pronunciationChanged?(show: boolean): void;
   /** Runs after each load of the overview. */
   loaded?(data: WordsOverview): void;
 }
 
-/** Mounts the grid part of the page in `slots`: the toolbar, filters, legend and results. Returns the page. */
-function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; results: HTMLElement }, deps: WordsDeps, signal: AbortSignal, hooks: WordsHooks = {}) {
+/** Mounts the grid part of the page in `slots`: the toolbar, filters and results. Returns the page. */
+function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count: HTMLElement; results: HTMLElement }, deps: WordsDeps, signal: AbortSignal, hooks: WordsHooks = {}) {
   const document = slots.toolbar.ownerDocument;
   let data: WordsOverview | null = null;
   let state: WordsState | null = null;
@@ -211,87 +157,62 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
   let groups: WordGroup[] = [];
   let error: string | null = null;
 
-  // ─── the toolbar, built once (the search box keeps its focus while the grid redraws) ───
-  const language = el(document, "select", "lr-words-select");
-  language.dataset.control = "language";
-  language.setAttribute("aria-label", LANGUAGE_LABEL);
-  quietMouseFocus(language);
-  const searchBox = el(document, "label", "lr-words-search");
-  const search = el(document, "input", "lr-words-search__input");
-  search.type = "search";
-  search.dataset.control = "search";
-  search.placeholder = SEARCH_LABEL;
-  search.setAttribute("aria-label", SEARCH_LABEL);
-  search.autocomplete = "off";
-  searchBox.append(search);
-  const sort = el(document, "select", "lr-words-select");
-  sort.dataset.control = "sort";
-  sort.setAttribute("aria-label", SORT_LABEL);
-  quietMouseFocus(sort);
-  for (const key of SORT_KEYS) sort.append(option(document, key, SORT_LABELS[key]));
-  const switchLabel = el(document, "label", "lr-words-switch");
-  const toggle = el(document, "input");
-  toggle.type = "checkbox";
-  toggle.dataset.control = "pronunciation";
-  toggle.checked = false;
-  switchLabel.append(toggle, SHOW_PRONUNCIATION);
-  const bar = el(document, "div", "lr-words-toolbar");
-  bar.append(language, searchBox, sort, switchLabel);
-  // The hint follows the language filter.
-  const hint = el(document, "p", "lr-words-hint", searchHint(""));
-  slots.toolbar.append(bar, hint);
-
   const update = (change: (s: WordsState) => WordsState) => { if (state) { state = change(state); draw(); } };
-  language.addEventListener("change", () => { fitToSelected(language); update(s => ({ ...s, language: language.value })); });
-  search.addEventListener("input", () => update(s => ({ ...s, query: search.value })));
-  sort.addEventListener("change", () => { fitToSelected(sort); update(s => ({ ...s, sort: sort.value as SortKey })); });
-  toggle.addEventListener("change", () => { showPronunciation = toggle.checked; draw(); });
+  const toolbar = mountWordsToolbar(slots.toolbar, deps.ui, signal, {
+    language: language => update(s => ({ ...s, language })),
+    search: query => update(s => ({ ...s, query })),
+    sort: sort => update(s => ({ ...s, sort })),
+    pronunciation: show => { showPronunciation = show; hooks.pronunciationChanged?.(show); draw(); },
+  });
 
   const names = () => new Map((data?.languages ?? []).map(l => [l.code, l.name]));
   const nameOf = (code: string) => names().get(code) ?? code;
 
-  function drawLanguages(): void {
-    if (!data || !state) return;
-    const codes = [...new Set([...data.languages.map(l => l.code), ...data.items.map(i => i.language)])].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-    language.replaceChildren(...codes.map(code => option(document, code, nameOf(code))), option(document, ALL, ALL_LANGUAGES));
-    pick(language, state.language);
-    fitToSelected(language);
-    fitToSelected(sort);
-  }
-
   function clear(): void {
+    toolbar.clearSearch();
     update(cleared);
-    search.value = "";
   }
 
-  function drawChips(): void {
-    if (!data || !state) { slots.chips.replaceChildren(); return; }
+  // Mutate counts and pressed states in place. In particular never move the menu's anchor while it owns focus.
+  const staleCount = el(document, "span", "lr-words-chip__sub");
+  const chip = (key: FilterKey) => {
+    const node = el(document, "button", "lr-words-chip");
+    node.type = "button";
+    node.dataset.filter = key;
+    const count = el(document, "span", "lr-words-chip__count");
+    node.append(FILTER_LABELS[key], " ", count);
+    if (key === "pronunciation") node.append(" ", staleCount);
+    node.addEventListener("click", () => update(s => ({ ...s, filters: { ...s.filters, [key]: !s.filters[key] } })), { signal });
+    return { key, node, count };
+  };
+  const chips = [chip("due"), chip("readsNotHeard"), chip("missed"), chip("pronunciation")];
+  const levelSlot = el(document, "div", "lr-words-menu");
+  levelSlot.dataset.control = "level";
+  const clearButton = plainButton(document, "lr-words-clear", CLEAR, clear);
+  const anyLevel = { value: "", label: LEVEL_ANY };
+  slots.chips.hidden = true;
+  slots.chips.append(...chips.slice(0, -1).map(chip => chip.node), levelSlot, chips.at(-1)!.node, clearButton);
+  const level = deps.ui.mountSelect(levelSlot, { label: LEVEL_FILTER, value: "", options: [anyLevel], disabled: true,
+    onChange: level => update(s => ({ ...s, level })) }, { signal });
+
+  function drawControls(): void {
+    if (!data || !state) return;
+    const codes = new Set([...data.languages.map(l => l.code), ...data.items.map(i => i.language)]);
+    if (state.language !== ALL) codes.add(state.language);
+    toolbar.setLanguage(state.language, [...codes].map(value => ({ value, label: nameOf(value) })).sort((a, b) => a.label.localeCompare(b.label)));
+    toolbar.setSort(state.sort);
     const counts = filterCounts(data.items, state);
-    const nodes: HTMLElement[] = [];
-    const chip = (key: FilterKey) => {
-      const node = el(document, "button", "lr-words-chip");
-      node.type = "button";
-      node.dataset.filter = key;
-      node.setAttribute("aria-pressed", String(state!.filters[key]));
-      node.append(FILTER_LABELS[key], " ", el(document, "span", "lr-words-chip__count", String(counts.filters[key])));
-      if (key === "pronunciation" && counts.outOfDate) node.append(" ", el(document, "span", "lr-words-chip__sub", outOfDateCount(counts.outOfDate)));
-      node.addEventListener("click", () => update(s => ({ ...s, filters: { ...s.filters, [key]: !s.filters[key] } })));
-      return node;
-    };
-    nodes.push(chip("due"), chip("readsNotHeard"), chip("missed"));
-    const level = el(document, "select", "lr-words-chip lr-words-chip--select");
-    level.dataset.control = "level";
-    level.setAttribute("aria-label", LEVEL_FILTER);
-    quietMouseFocus(level);
-    level.dataset.on = String(!!state.level);
-    level.append(option(document, "", LEVEL_ANY));
-    for (const key of LEVEL_KEYS) level.append(option(document, key, `${key === NOT_ASSESSED_KEY ? NOT_ASSESSED : levelName(key)} (${counts.levels[key] ?? 0})`));
-    pick(level, state.level);
-    level.addEventListener("change", () => update(s => ({ ...s, level: level.value })));
-    nodes.push(level, chip("pronunciation"));
-    if (anyFilter(state)) nodes.push(plainButton(document, "lr-words-clear", CLEAR, clear));
-    slots.chips.replaceChildren(...nodes);
-    fitToSelected(level);
+    for (const { key, node, count } of chips) {
+      node.setAttribute("aria-pressed", String(state.filters[key]));
+      count.textContent = String(counts.filters[key]);
+    }
+    staleCount.textContent = counts.outOfDate ? outOfDateCount(counts.outOfDate) : "";
+    level.update({ value: state.level, disabled: false, options: [anyLevel, ...LEVEL_KEYS.map(value => ({ value,
+      label: `${value === NOT_ASSESSED_KEY ? NOT_ASSESSED : levelName(value)} (${counts.levels[value] ?? 0})`,
+    }))] });
+    if (anyFilter(state)) { if (!slots.chips.contains(clearButton)) slots.chips.append(clearButton); }
+    else clearButton.remove();
+    slots.chips.hidden = false;
   }
 
   function drawResults(): void {
@@ -299,6 +220,7 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
     // Every path below replaces the tiles: their players stop, and until new ones are drawn no word is on screen.
     hooks.drawing?.();
     groups = [];
+    slots.count.textContent = "";
     if (error !== null) { results.removeAttribute("aria-busy"); results.replaceChildren(el(document, "p", "lr-error", error)); return; }
     if (!data || !state) {
       results.setAttribute("aria-busy", "true");
@@ -308,17 +230,18 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
       return;
     }
     results.removeAttribute("aria-busy");
-    if (!data.items.length) { results.replaceChildren(el(document, "div", "lr-words-empty", NO_WORDS)); return; }
     const current = state;
     groups = wordGroups(data.items, current, names());
+    const total = data.items.filter(w => current.language === ALL || w.language === current.language).length;
+    slots.count.textContent = shownCount(shownInOrder(groups).length, total);
+    if (!data.items.length) { results.replaceChildren(el(document, "div", "lr-words-empty", NO_WORDS)); return; }
     if (!groups.length) {
       const empty = el(document, "div", "lr-words-empty", `${NO_MATCH} `);
       empty.append(plainButton(document, "lr-words-clear", CLEAR, clear));
       results.replaceChildren(empty);
       return;
     }
-    const total = data.items.filter(w => current.language === ALL || w.language === current.language).length;
-    const nodes: HTMLElement[] = [el(document, "p", "lr-words-count", shownCount(shownInOrder(groups).length, total))];
+    const nodes: HTMLElement[] = [];
     const openId = hooks.openId?.() ?? null;
     const grid = (list: WordSummary[]) => {
       const node = el(document, "div", "lr-words-grid");
@@ -341,31 +264,13 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
   }
 
   const page: WordsPage = { shown: () => shownInOrder(groups), data: () => data, refresh: () => draw() };
-  /** The filters are built again on each change: keyboard focus on one of them, or on a Clear, goes to the same filter
-   * after the redraw, or to the first filter when that control is gone. */
-  function focusedFilter(): string | null {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || active === document.body) return null;
-    if (slots.chips.contains(active)) {
-      if (active.dataset.filter) return `[data-filter="${active.dataset.filter}"]`;
-      if (active.dataset.control) return `[data-control="${active.dataset.control}"]`;
-      return ".lr-words-chip";
-    }
-    return slots.results.contains(active) && active.classList.contains("lr-words-clear") ? ".lr-words-chip" : null;
-  }
   function draw(): void {
-    hint.textContent = searchHint(state?.language ?? "");
-    const focus = focusedFilter();
-    // A menu chosen with the mouse stays without a ring once it is drawn again.
-    const pointer = (document.activeElement as HTMLElement | null)?.dataset?.pointer;
-    drawChips();
+    const active = document.activeElement;
+    const focusedClear = active?.classList.contains("lr-words-clear") && (slots.chips.contains(active) || slots.results.contains(active));
+    drawControls();
     drawResults();
-    if (focus) {
-      const next = (slots.chips.querySelector(focus) ?? slots.chips.querySelector(".lr-words-chip")) as HTMLElement | null;
-      if (next && pointer) next.dataset.pointer = pointer;
-      next?.focus();
-    }
-    hooks.drawn?.(page);
+    if (focusedClear && !document.contains(active)) chips[0]!.node.focus();
+    hooks.drawn?.();
   }
 
   let ticket = 0;
@@ -378,7 +283,6 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
       error = null;
       // The first load opens on the most recent session's language; later loads keep the learner's choice.
       state ??= initialState(openingLanguage(next.recentLanguage));
-      drawLanguages();
       hooks.loaded?.(next);
       draw();
     } catch (failure) {
@@ -396,37 +300,26 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; resul
 export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps: WordsDeps): void {
   const document = container.ownerDocument;
   const root = el(document, "div", "lr-words");
+  const layout = el(document, "div", "lr-words__layout");
   const main = el(document, "div", "lr-words__main");
   const side = el(document, "div", "lr-words__side");
-  const toolbar = el(document, "div"), chips = el(document, "div", "lr-words-chips"), legend = el(document, "div", "lr-words-legend"), results = el(document, "div", "lr-words-results");
+  const toolbar = el(document, "div"), chips = el(document, "div", "lr-words-chips"), results = el(document, "div", "lr-words-results");
   // A click on the grid's empty space keeps focus in the view, so the panel's keys keep working.
   results.tabIndex = -1;
-  const many = el(document, "div", "lr-words-many-slot");
-  // The status line and Process now at the top, small; the Languages table folded at the bottom.
-  const head = el(document, "div", "lr-words-head");
-  const status = el(document, "p", "lr-words-status"), problem = el(document, "p", "lr-error"), processSlot = el(document, "span", "lr-words-head__process");
-  head.append(status, processSlot, problem);
-  const processing = el(document, "details", "lr-words-processing");
-  processing.append(el(document, "summary", undefined, PROCESSING_DETAILS));
-  const processingBody = el(document, "div", "lr-words-processing__body");
-  processing.append(processingBody);
-  const sample = el(document, "span", "lr-words-legend__item");
-  // A sample: reliable, passed, then two with no pass, and the red mark.
-  const example = ladderBar(document, "written", { steps: [{ form: "read_pick", state: "reliable" }, { form: "write_cued", state: "passed" },
-    { form: "write_free", state: "not_tested" }, { form: "own_sentence", state: "not_tested" }], tested: true, openMiss: true });
-  example.setAttribute("aria-hidden", "true");
-  sample.append(example, ` ${LEGEND_BARS}`);
-  const stale = el(document, "span", "lr-words-legend__item");
-  stale.append(staleMark(document), ` ${LEGEND_STALE}`);
-  legend.append(sample, stale);
-  const rule = el(document, "p", "lr-words-rule", LEGEND_RULE);
-  main.append(head, toolbar, chips, legend, rule, many, results, processing);
-  root.append(main, side);
+  const status = el(document, "p", "lr-words-status"), problem = el(document, "p", "lr-error");
+  status.setAttribute("role", "status");
+  problem.setAttribute("role", "alert");
+  const countLine = el(document, "div", "lr-words-count-line");
+  const count = el(document, "p", "lr-words-count"), processSlot = el(document, "div", "lr-words-count-line__process");
+  countLine.append(count, processSlot);
+  main.append(toolbar, chips, status, problem, countLine, results);
+  layout.append(main, side);
+  root.append(layout);
   container.append(root);
   const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
   const sound = deps.sound;
   const voice = (language: string) => sound ? sound.speech.voice(language) : null;
-  let tileAudio = new AbortController(), quoteAudio = new AbortController();
+  let tileAudio = new AbortController();
   let wordAudio: { key: string; stop?: () => void } | undefined;
   const tileSlots = new Map<HTMLElement, { word: WordSummary; stop?: () => void }>();
   const drawTilePlay = (slot: HTMLElement, tile: { word: WordSummary; stop?: () => void }) => {
@@ -435,14 +328,13 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     const selection = voice(language);
     tile.stop = sound && selection ? mountPlayIcon(slot, sound, form, sound.speech.clip(form, language, selection), tileAudio.signal, true) : undefined;
   };
-  const pronunciations = createPronunciations({ call: deps.call, changed: () => void grid.load(), signal,
-    canPlay: language => !!voice(language) });
+  const pronunciation = createPronunciations({ call: deps.call, signal, canPlay: language => !!voice(language) });
   const panel = createWordPanel(side, {
-    pronunciation: pronunciations.section,
+    ui: deps.ui,
+    signal,
+    pronunciation,
     hearingReady: language => voice(language) !== null,
     wordPlay: (slot, word) => {
-      quoteAudio.abort(); // Those buttons live in the details that are being redrawn.
-      quoteAudio = new AbortController();
       const selection = voice(word.language);
       const clip = sound && selection ? sound.speech.clip(word.form, word.language, selection) : undefined;
       // Requests are shared by speech identity; the panel itself belongs to one record as well.
@@ -457,7 +349,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     languageName: code => grid.data()?.languages.find(l => l.code === code)?.name ?? code,
     quotePlay: (slot, text, language) => {
       const selection = voice(language);
-      if (sound && selection) mountPlayIcon(slot, sound, text, sound.speech.clip(text, language, selection), quoteAudio.signal, false);
+      if (sound && selection) return mountPlayIcon(slot, sound, text, sound.speech.clip(text, language, selection), signal, false);
     },
     call: deps.call, app: deps.app,
     shown: () => grid.shown(),
@@ -466,13 +358,12 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
       if (panel.openId() === null) {
         wordAudio?.stop?.();
         wordAudio = undefined;
-        quoteAudio.abort();
         root.removeAttribute("data-panel");
       } else root.dataset.panel = "open";
       grid.refresh();
     },
   });
-  const grid = mountWordsGrid({ toolbar, chips, results }, deps, signal, {
+  const grid = mountWordsGrid({ toolbar, chips, count, results }, deps, signal, {
     open: word => { void panel.open(word); },
     openId: () => panel.openId(),
     drawing: () => { tileAudio.abort(); tileSlots.clear(); tileAudio = new AbortController(); },
@@ -481,59 +372,39 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
       tileSlots.set(slot, tile);
       drawTilePlay(slot, tile);
     },
-    drawn: page => {
-      panel.position();
-      const names = new Map((page.data()?.languages ?? []).map(l => [l.code, l.name]));
-      pronunciations.bar(many, page.data() ? page.shown() : [], code => names.get(code) ?? code);
-    },
-    loaded: data => { panel.refresh(data.items); drawHead(data); },
+    drawn: panel.position,
+    pronunciationChanged: panel.showPronunciation,
+    loaded: data => { panel.refresh(data.items); drawStatus(data); },
   });
   /** What the last "Process now" said when it could not run everything, until the next press. */
   let notice: string | null = null, busy = false, last: WordsOverview | null = null;
   const processProps = (running: boolean) => ({ label: running ? STATUS.processing : STATUS.process, disabled: running, size: "sm" as const, variant: "outline" as const,
     onClick: async () => {
       busy = true; notice = null;
-      if (last) drawHead(last);
+      if (last) drawStatus(last);
       try { notice = (await deps.call<{ notice?: string | null }>("process-now"))?.notice ?? null; }
       catch (failure) { notice = failure instanceof Error ? failure.message : String(failure); }
       finally { busy = false; void grid.load(); }
     } });
   const processButton = deps.ui.mountButton(processSlot, processProps(false), { signal });
-  function drawHead(data: WordsOverview): void {
+  function drawStatus(data: WordsOverview): void {
     last = data;
     const running = busy || data.status.running;
-    status.textContent = running ? STATUS.running : notice ?? (data.status.waitingForModels ? STATUS.waiting :
-      data.status.lastRunAt ? lastRun(new Date(data.status.lastRunAt).toLocaleString()) : STATUS.notRun);
+    status.textContent = running ? STATUS.running : notice ?? (data.status.waitingForModels ? STATUS.waiting : "");
     problem.textContent = data.status.lastError ?? "";
-    problem.hidden = !data.status.lastError;
     processButton.update(processProps(running));
-    const table = el(document, "table", "lr-table");
-    const headRow = el(document, "tr");
-    for (const title of LANGUAGE_COLUMNS) headRow.append(el(document, "th", undefined, title));
-    const thead = el(document, "thead"), tbody = el(document, "tbody");
-    thead.append(headRow);
-    // In the language menu's order: by name.
-    for (const l of [...data.languages].sort((a, b) => a.name.localeCompare(b.name))) {
-      const row = el(document, "tr");
-      const words = data.items.filter(i => i.language === l.code);
-      for (const cell of [l.name, String(l.chats), String(words.length), String(words.filter(w => w.dueNow).length), String(l.skipped)]) row.append(el(document, "td", undefined, cell));
-      tbody.append(row);
-    }
-    table.append(thead, tbody);
-    const wrap = el(document, "div", "lr-table-wrap");
-    wrap.append(table);
-    processingBody.replaceChildren(wrap);
   }
-  // Esc closes the panel; up and down arrows step through the tiles. Only for keys pressed in this view (the grid
+  // Esc closes the panel; left and right arrows step through the tiles. Only for keys pressed in this view (the grid
   // or the panel), not in another widget inside it, and not once someone else handled them: the host's keys stay its own.
   const keys = (event: Event) => {
     if (panel.openId() === null || event.defaultPrevented) return;
-    const { key, target } = event as KeyboardEvent;
+    const { key, target, isComposing, altKey, ctrlKey, metaKey, shiftKey } = event as KeyboardEvent;
+    if (isComposing || altKey || ctrlKey || metaKey || shiftKey) return;
     if (!(target instanceof Object && "closest" in target) || !root.contains(target as unknown as Node)) return;
     const widget = (target as Element).closest(OTHER_WIDGETS);
     if (widget && root.contains(widget)) return;
     if (key === "Escape") { event.preventDefault(); panel.close(); }
-    else if (key === "ArrowDown" || key === "ArrowUp") { event.preventDefault(); panel.step(key === "ArrowDown" ? 1 : -1); }
+    else if (key === "ArrowRight" || key === "ArrowLeft") { event.preventDefault(); panel.step(key === "ArrowRight" ? 1 : -1); }
   };
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {
@@ -546,5 +417,5 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     if (language && changed(language)) panel.redraw();
   });
   const offSync = deps.onResync(() => void grid.load());
-  signal.addEventListener("abort", () => { offNote(); offSpeech?.(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); quoteAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });
+  signal.addEventListener("abort", () => { offNote(); offSpeech?.(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });
 }

@@ -1,6 +1,4 @@
-/** The side panel from fake handler data: the eight sections in order, ladder steps with their ability states,
- * marks, dates and what each still needs, mistakes with "fixed since", quotes with their session, claims, the review schedule, the folded
- * section, the one-day note, newest five with "Show all", and the keyboard. */
+/** The side panel from fake handler data: section and keyboard behavior, and the learner's word details. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -8,7 +6,7 @@ import { mountWordsView } from "../../../src/repository/page/words-view.ts";
 import { shortDate } from "../../../src/repository/page/words-nodes.ts";
 import { fixedSince, ladderView } from "../../../src/repository/tools.ts";
 import { HEARD_DONE_LINE, ONE_DAY, SCHEDULE, byStep, stillNeeds } from "../../../src/repository/page/words-text.ts";
-import { fakeDeps, flush, newDocument, overview, press, trackFocus } from "../words-dom.ts";
+import { fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
 import { billDetail, obs, plainDetail } from "./word-panel-fixtures.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 
@@ -23,15 +21,13 @@ async function mounted(pick: Record<string, (id: number) => WordDetail>) {
     overview: () => data,
     "item-detail": input => details((input as { itemId: number }).itemId),
   });
-  let focused: Element | null = null;
-  const proto = Object.getPrototypeOf(document.createElement("button")) as { focus(): void };
-  proto.focus = function (this: Element) { focused = this; };
+  const focused = trackFocus(document);
   mountWordsView(container, new AbortController().signal, deps);
   await flush();
   const tileOf = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => t.querySelector(".lr-words-tile__form")!.textContent === form)!;
   const open = async (form: string) => { (tileOf(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
   const idOf = (form: string) => data.items.find(w => w.form === form)!.id;
-  return { document, container, deps, byId, open, tileOf, idOf, focused: () => focused };
+  return { document, container, deps, byId, open, tileOf, idOf, focused };
 }
 const text = (node: Element | null) => node?.textContent ?? "";
 
@@ -40,15 +36,26 @@ test("a tile opens the side panel, labelled, with the grid still there; its tile
   const panel = await page.open("买单");
   assert.ok(panel, "the panel");
   assert.equal(panel.getAttribute("aria-label"), "Word page: 买单");
-  assert.ok(page.container.querySelector(".lr-words-grid"), "the grid stays");
+  const layout = page.container.querySelector(".lr-words__layout")!;
+  assert.ok(layout.querySelector(":scope > .lr-words__main .lr-words-grid"), "the grid stays");
+  assert.ok(panel.parentElement?.parentElement === layout, "the side panel and grid share the record's layout");
   assert.equal(page.container.querySelector(".lr-words")!.getAttribute("data-panel"), "open");
   assert.deepEqual(page.deps.calls.filter(c => c.method === "item-detail").map(c => c.input), [{ itemId: page.idOf("买单") }]);
   assert.equal(page.tileOf("买单").getAttribute("data-open"), "true");
-  assert.ok(page.focused() === panel.querySelector(".lr-words-panel__close")); // identity only: printing DOM nodes hangs
-  assert.equal(text(panel.querySelector(".lr-words-panel__position")), "Word 1 of 7 · arrow keys step · Esc closes");
+  assert.ok(page.focused() === panel.querySelector(".lr-words-panel__close button")); // identity only: printing DOM nodes hangs
+  assert.doesNotMatch(text(panel), /Word 1 of 7|arrow keys step|Esc closes/);
 });
 
-test("the eight sections come in the expected order, the last one folded shut", async () => {
+test("the panel layout responds to the record width; either tile button scrolls clear of the composer", () => {
+  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
+  assert.match(css, /\.lr-words\s*\{[^}]*container:\s*lr-words\s*\/\s*inline-size/);
+  assert.match(css, /@container lr-words\s*\(min-width:[^)]+\)\s*\{\s*\.lr-words\[data-panel="open"\] \.lr-words__layout\s*\{[^}]*grid-template-columns:/);
+  assert.match(css, /\.lr-words__side\s*\{[^}]*position:\s*sticky/);
+  assert.doesNotMatch(css, /\.lr-words-panel\s*\{[^}]*position:\s*fixed/);
+  assert.match(css, /\.lr-words-tile__open,\s*\.lr-words-tile__play button\s*\{[^}]*scroll-margin-block-end:\s*calc\(var\(--lr-words-composer-space\)\s*\+/);
+});
+
+test("the sections are in order and use app disclosures, all open except How the level was decided", async () => {
   const page = await mounted(({ "买单": billDetail }));
   const panel = await page.open("买单");
   const head = panel.querySelector(".lr-words-panel__head")!;
@@ -59,15 +66,52 @@ test("the eight sections come in the expected order, the last one folded shut", 
   const sections = [...panel.querySelectorAll(".lr-words-section")].map(s => s.getAttribute("data-section"));
   assert.deepEqual(sections, ["pronunciation", "level", "ladders", "mistakes", "met", "schedule", "decided"]);
   assert.ok(head.compareDocumentPosition(panel.querySelector('[data-section="pronunciation"]')!) & 4, "the word comes first");
-  const decided = panel.querySelector('[data-section="decided"] details')!;
-  assert.equal(text(decided.querySelector("summary")), "How the level was decided");
-  assert.equal(decided.hasAttribute("open"), false, "folded by default");
+  for (const key of sections) {
+    assert.equal(panel.querySelector(`[data-section="${key}"] .host-disclosure`)!.getAttribute("aria-expanded"), String(key !== "decided"));
+  }
+  assert.equal(text(panel.querySelector('[data-section="decided"]')), "How the level was decided");
 });
 
-test("\"How the level was decided\" shows the same keyboard focus outline as the page's other controls, on focus-visible only", () => {
-  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
-  assert.ok(css.includes(".lr-words-decided > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"));
-  assert.ok(!/\.lr-words-decided > summary:focus[^-]/.test(css), "no outline on a mouse focus");
+test("section state follows the page across words and is retained when a section is briefly absent", async () => {
+  const page = await mounted({ "买单": billDetail });
+  const panel = await page.open("买单");
+  const toggle = (key: string) => panel.querySelector<HTMLButtonElement>(`[data-section="${key}"] .host-disclosure`)!;
+  toggle("pronunciation").click();
+  toggle("ladders").click();
+  toggle("decided").click();
+  assert.ok(panel.querySelector(".lr-words-quote"), "other sections stay open");
+  assert.equal(panel.querySelector(".lr-words-ladder"), null);
+  press(panel, "ArrowRight");
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+  assert.equal(toggle("pronunciation"), null, "no rows in this word's details");
+  assert.equal(toggle("ladders").getAttribute("aria-expanded"), "false");
+  assert.equal(toggle("decided").getAttribute("aria-expanded"), "true");
+  press(panel, "ArrowLeft");
+  await flush();
+  assert.equal(toggle("pronunciation").getAttribute("aria-expanded"), "false");
+  toggle("ladders").click();
+  assert.equal(panel.querySelectorAll(".lr-words-ladder").length, 2);
+});
+
+test("the pronunciation switch updates the line under an open word immediately, without re-reading it", async () => {
+  const page = await mounted({ "买单": billDetail });
+  const panel = await page.open("买单");
+  const toggle = page.container.querySelector<HTMLInputElement>('[data-control="pronunciation"]')!;
+  const line = () => panel.querySelector(".lr-words-panel__pron");
+  const detailReads = () => page.deps.calls.filter(c => c.method === "item-detail").length;
+  assert.equal(line(), null);
+  const before = detailReads();
+  toggle.checked = true;
+  toggle.dispatchEvent(new page.document.defaultView!.Event("change"));
+  assert.equal(text(line()), "mǎidān");
+  assert.equal(line()!.previousElementSibling!.className, "lr-words-panel__word");
+  assert.equal(line()!.firstElementChild!.getAttribute("lang"), "zh");
+  assert.equal(text(page.tileOf("买单").querySelector(".lr-words-tile__pron")), text(line()));
+  toggle.checked = false;
+  toggle.dispatchEvent(new page.document.defaultView!.Event("change"));
+  assert.equal(line(), null);
+  assert.equal(detailReads(), before);
 });
 
 test("pronunciations show as rows with their notation and meaning", async () => {
@@ -82,11 +126,10 @@ test("the level is the tutor's assessment, named for what it is; a word never as
   let panel = await page.open("买单");
   const level = panel.querySelector('[data-section="level"]')!;
   assert.equal(text(level.querySelector(".lr-words-level__name")), "Produces with help");
-  // Changed: the ladders bound the level now, so it is no longer judged apart from them.
-  assert.equal(text(level.querySelector(".lr-words-small")), `assessed ${shortDate("2026-11-27T13:00:00.000Z")} · kept inside the range its ladders allow`);
+  assert.equal(text(level.querySelector(".lr-words-small")), `Tutor assessment · ${shortDate("2026-11-27T13:00:00.000Z")}`);
   panel = await page.open("刷卡");
   assert.equal(text(panel.querySelector('[data-section="level"] .lr-words-level__name')), "Not assessed yet");
-  assert.ok(text(panel.querySelector('[data-section="level"]')).includes("The tutor has not judged this word yet."));
+  assert.doesNotMatch(text(panel.querySelector('[data-section="level"]')), /range its ladders allow|ladders below/);
 });
 
 test("a level the app moved into its range is not called the tutor's assessment", async () => {
@@ -96,8 +139,7 @@ test("a level the app moved into its range is not called the tutor's assessment"
   };
   const page = await mounted(({ "买单": moved }));
   const level = (await page.open("买单")).querySelector('[data-section="level"]')!;
-  assert.equal(text(level.querySelector(".lr-words-section__note")), "moved by the app into the range its ladders allow");
-  assert.equal(text(level.querySelector(".lr-words-small")), `moved ${shortDate("2026-11-30T09:00:00.000Z")} · a fresh assessment follows`);
+  assert.equal(text(level.querySelector(".lr-words-small")), `Adjusted by the app · ${shortDate("2026-11-30T09:00:00.000Z")}`);
   assert.ok(!text(level).includes("tutor"), "the tutor did not judge it");
 });
 
@@ -126,18 +168,17 @@ test("ladder steps are abilities with their state chips, marks and dates; a miss
   assert.deepEqual(steps.map(s => text(s.querySelector(".lr-words-step__date"))),
     [shortDate("2026-11-26T11:15:00.000Z"), shortDate("2026-11-27T10:00:00.000Z"), shortDate("2026-11-26T11:00:00.000Z"), ""], "a pass's date; on an open miss, the miss's date");
   const notes = (step: Element) => [...step.querySelectorAll(".lr-words-step__note > *")].map(n => text(n));
-  const missed = shortDate("2026-11-27T10:00:00.000Z");
   assert.deepEqual(steps.map(notes), [
     [],
-    [`Missed on ${missed}. Its passes stay.`, "Still needs three right answers, on two different days, in two kinds of question.", `Counting starts again from the miss on ${missed}.`, `Helped answer ${shortDate("2026-11-27T11:00:00.000Z")}, not counted.`],
-    ["Still needs two more right answers, on another day, in two kinds of question.", `Counting starts again from the miss on ${shortDate("2026-11-25T10:00:00.000Z")}.`],
-    [`Helped answer ${shortDate("2026-11-25T12:00:00.000Z")}, not counted.`],
+    ["Still needs three right answers, on two different days, in two kinds of question.", `Helped answer ${shortDate("2026-11-27T11:00:00.000Z")}.`],
+    ["Still needs two more right answers, on another day, in two kinds of question."],
+    [`Helped answer ${shortDate("2026-11-25T12:00:00.000Z")}.`],
   ]);
   assert.ok(!/cancel/i.test(text(panel)), "nothing is cancelled anywhere");
   assert.ok(!/\d+ of \d+/.test(text(panel.querySelector('[data-section="ladders"]'))), "no counts on screen");
   assert.ok(steps[1]!.querySelector('.lr-words-step__name .lr-words-mark[data-mark="next"]'), "the next step is marked after its name");
   assert.equal(steps[1]!.querySelector('.lr-words-step__status [data-mark="next"]'), null);
-  assert.equal(text(written.querySelector(".lr-words-ladder__next")), "Next test: Recall it with a cue. It stays here until it is passed again.");
+  assert.equal(text(written.querySelector(".lr-words-ladder__next")), "Next test: Recall it with a cue");
   assert.equal(text(written.querySelector(".lr-words-ladder__next b")), "Recall it with a cue");
   for (const step of steps) assert.ok(!/read_pick|write_cued|write_free|own_sentence/.test(text(step)), "no form names");
   const heard = panel.querySelector('.lr-words-ladder[data-track="heard"]')!;
@@ -145,7 +186,7 @@ test("ladder steps are abilities with their state chips, marks and dates; a miss
   assert.deepEqual([...heard.querySelectorAll("li")].map(s => s.getAttribute("data-state")), ["passed", "passed"]);
   assert.deepEqual([...heard.querySelectorAll("li")].map(notes), [["Still needs one more right answer, in two kinds of question."], ["Still needs two more right answers, on another day, in two kinds of question."]]);
   assert.equal(text(heard.querySelector(".lr-words-ladder__next")), "Next test: Write down what you heard", "no open miss: nothing about staying");
-  assert.equal(text(panel.querySelector(".lr-words-unprompted")), "Used on your own 2 times. Not a test, so it does not count as a pass.");
+  assert.equal(text(panel.querySelector(".lr-words-unprompted")), "Used on your own 2 times.");
 });
 
 /** A word's panel from answers run through the ladder's own code, as item-detail builds it. */
@@ -170,7 +211,7 @@ test("a miss on an ability that was reliable says so, its passes stay and it mus
   assert.deepEqual(notes(pick!), []);
   assert.equal(cued!.getAttribute("data-state"), "passed");
   const day = shortDate(at(2026, 11, 4));
-  assert.deepEqual(notes(cued!), [`Reliable until the miss on ${day}. Its passes stay. It must be earned again.`, "Still needs three right answers, on two different days, in two kinds of question.", `Counting starts again from the miss on ${day}.`]);
+  assert.deepEqual(notes(cued!), [`Reliable until the miss on ${day}.`, "Still needs three right answers, on two different days, in two kinds of question."]);
 });
 
 test("right answers on one study day only still need a right answer on another day; old answers still need three", async () => {
@@ -183,24 +224,24 @@ test("right answers on one study day only still need a right answer on another d
   assert.deepEqual(notes(rows("written")[1]!), ["Still needs three right answers, on two different days, in two kinds of question."]);
 });
 
-test("a miss from before the upgrade is not where counting starts: the panel names a miss only when it is at or after the upgrade", async () => {
+test("the panel reports what is needed even when a miss changes the count, without restating the counting rule", async () => {
   // A miss on 15 Oct and a right answer on 20 Oct, both before the upgrade of 1 Nov: counting starts at the upgrade.
   let { rows, notes } = await built([obs({ occurred_at: at(2026, 10, 15), outcome: "wrong" }), obs({ occurred_at: at(2026, 10, 20) })], R);
   assert.equal(rows("written")[1]!.getAttribute("data-state"), "passed");
   assert.deepEqual(notes(rows("written")[1]!), ["Still needs three right answers, on two different days, in two kinds of question."]);
-  // A miss exactly at the upgrade, then a right answer: counting starts again from that miss.
+  // A miss exactly at the upgrade, then a pass: the new pass counts.
   ({ rows, notes } = await built([obs({ occurred_at: R, outcome: "wrong" }), obs({ occurred_at: at(2026, 11, 2) })], R));
-  assert.deepEqual(notes(rows("written")[1]!), ["Still needs two more right answers, on another day, in two kinds of question.", `Counting starts again from the miss on ${shortDate(R)}.`]);
+  assert.deepEqual(notes(rows("written")[1]!), ["Still needs two more right answers, on another day, in two kinds of question."]);
 });
 
 test("an open miss on an ability with no pass says when; a heard ladder whose top is reliable says so", async () => {
   const answers = [obs({ occurred_at: at(2026, 11, 2), outcome: "wrong" }),
     ...[2, 3, 4].map(d => obs({ occurred_at: at(2026, 11, d, 12), modality: "heard", task: "cued_recall", question_form: "hear_type", step: { track: "heard", form: "hear_type" } }))];
-  const { panel, rows, notes } = await built(answers, R, RULE_ON);
+  const { panel, rows } = await built(answers, R, RULE_ON);
   const cued = rows("written")[1]!;
   assert.equal(cued.getAttribute("data-state"), "not_passed");
   assert.deepEqual([...cued.querySelectorAll(".lr-words-step__status .lr-words-mark")].map(m => text(m)), ["not passed yet", "missed"]);
-  assert.deepEqual(notes(cued), [`Missed on ${shortDate(at(2026, 11, 2))}.`]);
+  assert.equal(text(cued!.querySelector(".lr-words-step__date")), shortDate(at(2026, 11, 2)));
   assert.deepEqual(rows("heard").map(r => r.getAttribute("data-state")), ["reliable", "reliable"]);
   assert.equal(text(panel.querySelector('.lr-words-ladder[data-track="heard"] .lr-words-ladder__next')), HEARD_DONE_LINE);
   assert.equal(HEARD_DONE_LINE, "Heard forms reliable.");
@@ -259,7 +300,7 @@ test("a miss cleared by a later pass at a harder step is no longer missed on its
   assert.deepEqual(steps.map(s => text(s.querySelector(".lr-words-step__date"))),
     [byStep(3), shortDate("2026-11-20T10:00:00.000Z"), shortDate("2026-11-22T10:00:00.000Z"), ""], "a pass implied by a harder pass says which step; the first pass stands with its date");
   assert.ok(!text(written).includes("cancelled"), "nothing is cancelled");
-  assert.ok(text(steps[1]!).includes(`Counting starts again from the miss on ${shortDate("2026-11-21T10:00:00.000Z")}.`), "a cleared miss still restarts the count");
+  assert.doesNotMatch(text(steps[1]!), /Counting starts again/);
   const mistakes = [...panel.querySelectorAll('[data-section="mistakes"] .lr-words-entry')];
   assert.equal(mistakes.length, 1);
   assert.ok(text(mistakes[0]!).includes("服务圆。") && text(mistakes[0]!).includes("fixed since"));
@@ -350,7 +391,7 @@ test("a word that is not scheduled shows no last review; a word with only claims
   assert.ok(!text(schedulePart).includes("Not scheduled"));
 });
 
-test("Review schedule in plain words; the scheduler's numbers only in the folded section", async () => {
+test("review schedule and assessment reasons remain; scheduler numbers and raw observations are not shown", async () => {
   const page = await mounted(({ "买单": billDetail }));
   const panel = await page.open("买单");
   const schedule = panel.querySelector('[data-section="schedule"]')!;
@@ -359,48 +400,62 @@ test("Review schedule in plain words; the scheduler's numbers only in the folded
   assert.ok(text(schedule).includes("1"));
   assert.ok(!text(schedule).includes("stability"));
   const decided = panel.querySelector('[data-section="decided"]')!;
+  decided.querySelector<HTMLButtonElement>(".host-disclosure")!.click();
   assert.ok(text(decided).includes("Asked for the bill unaided, then wrote 卖单."));
   assert.ok(text(decided).includes("Mixes up 买 and 卖."));
-  assert.ok(text(decided).includes("stability") && text(decided).includes("relearning"));
-  assert.ok(text(decided).includes("Raw observations (13)"));
+  assert.doesNotMatch(text(panel), /Scheduler numbers|Raw observations|stability|relearning/);
 });
 
 test("the one-day note shows only when every answer is from one day", async () => {
   const sameDay = (id: number) => plainDetail(id, "刷卡", { observations: [obs({ occurred_at: "2026-11-27T11:00:00.000Z" }), obs({ occurred_at: "2026-11-27T08:00:00.000Z" })] });
   const page = await mounted(({ "买单": billDetail, "刷卡": sameDay }));
   let panel = await page.open("刷卡");
-  assert.equal(text(panel.querySelector(".lr-words-oneday")), ONE_DAY);
+  assert.ok(text(panel.querySelector('[data-section="level"]')).includes(ONE_DAY));
   panel = await page.open("买单");
-  assert.equal(panel.querySelector(".lr-words-oneday"), null);
+  assert.ok(!text(panel.querySelector('[data-section="level"]')).includes(ONE_DAY));
 });
 
-test("Esc and the close button close the panel and give focus back to the tile; up and down arrows step through the tiles", async () => {
+test("Left/Right step through the tiles, Up/Down are free for scrolling, and closing returns focus to the tile", async () => {
   const page = await mounted(({ "买单": billDetail }));
-  await page.open("买单");
-  press(page.container.querySelector(".lr-words-panel")!, "ArrowDown");
+  const panel = await page.open("买单");
+  const closeButton = () => panel.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!;
+  assert.equal(press(panel, "ArrowUp").defaultPrevented, false);
+  assert.equal(press(panel, "ArrowDown").defaultPrevented, false);
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单");
+  press(panel, "ArrowRight");
   await flush();
-  assert.equal(page.container.querySelector(".lr-words-panel")!.getAttribute("aria-label"), "Word page: 服务员", "the next tile on screen");
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员", "the next tile on screen");
   assert.equal(page.tileOf("服务员").getAttribute("data-open"), "true");
-  press(page.tileOf("服务员").querySelector(".lr-words-tile__open")!, "ArrowUp");
+  press(page.tileOf("服务员").querySelector(".lr-words-tile__open")!, "ArrowLeft");
   await flush();
-  assert.equal(page.container.querySelector(".lr-words-panel")!.getAttribute("aria-label"), "Word page: 买单", "a key on a tile in the grid");
-  press(page.container.querySelector(".lr-words-panel__close")!, "ArrowUp");
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单", "a key on a tile in the grid");
+  press(closeButton(), "ArrowLeft");
   await flush();
-  assert.equal(page.container.querySelector(".lr-words-panel")!.getAttribute("aria-label"), "Word page: 买单", "the first stays the first");
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单", "the first stays the first");
   const typing = page.container.querySelector('input[data-control="search"]')!;
-  press(typing, "ArrowDown");
-  await flush();
-  assert.equal(page.container.querySelector(".lr-words-panel")!.getAttribute("aria-label"), "Word page: 买单", "arrows in the search box stay there");
-  const event = press(page.container.querySelector(".lr-words-panel__close")!, "Escape");
-  assert.equal(event.defaultPrevented, true);
+  assert.equal(press(typing, "ArrowRight").defaultPrevented, false);
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单", "arrows in the search box stay there");
+  assert.equal(press(closeButton(), "Escape").defaultPrevented, true);
   assert.equal(page.container.querySelector(".lr-words-panel"), null);
   assert.equal(page.container.querySelector(".lr-words")!.getAttribute("data-panel"), null);
-  assert.ok(page.focused() === page.tileOf("买单").querySelector(".lr-words-tile__open"), "focus back on its tile"); // identity only: printing DOM nodes hangs
-  await page.open("服务员");
-  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  assert.ok(page.focused() === page.tileOf("买单").querySelector(".lr-words-tile__open"), "focus back on its tile");
+  (await page.open("服务员")).querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
   assert.equal(page.container.querySelector(".lr-words-panel"), null);
-  assert.ok(page.focused() === page.tileOf("服务员").querySelector(".lr-words-tile__open")); // identity only: printing DOM nodes hangs
+  assert.ok(page.focused() === page.tileOf("服务员").querySelector(".lr-words-tile__open"));
   assert.equal(press(page.tileOf("服务员").querySelector(".lr-words-tile__open")!, "Escape").defaultPrevented, false, "Esc does nothing with the panel shut");
+});
+
+test("same-word redraws keep panel scroll; stepping to a different word starts at the top", async () => {
+  const page = await mounted({ "买单": billDetail });
+  const panel = await page.open("买单");
+  panel.scrollTop = 90;
+  page.deps.notify("changed");
+  await flush();
+  assert.equal(panel.scrollTop, 90);
+  press(panel, "ArrowRight");
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+  assert.equal(panel.scrollTop, 0);
 });
 
 test("a click on the panel's text or the grid's empty space keeps focus in the view, so the keys still work; a key on the host's page is ignored", async () => {
@@ -412,13 +467,13 @@ test("a click on the panel's text or the grid's empty space keeps focus in the v
   assert.equal(panel.getAttribute("tabindex"), "-1");
   assert.equal(page.container.querySelector(".lr-words-results")!.getAttribute("tabindex"), "-1");
   page.document.body.focus();
-  assert.equal(press(page.document.body, "ArrowDown").defaultPrevented, false, "nothing in the view was clicked: the key is the host's");
+  assert.equal(press(page.document.body, "ArrowRight").defaultPrevented, false, "nothing in the view was clicked: the key is the host's");
   assert.equal(press(page.document.body, "Escape").defaultPrevented, false);
   assert.equal(label(), "Word page: 买单");
   panel.focus();
-  assert.equal(press(active() as Element, "ArrowDown").defaultPrevented, true);
+  assert.equal(press(active() as Element, "ArrowRight").defaultPrevented, true);
   await flush();
-  assert.equal(label(), "Word page: 服务员", "ArrowDown steps after a click on the panel's text");
+  assert.equal(label(), "Word page: 服务员", "ArrowRight steps after a click on the panel's text");
   panel = page.container.querySelector(".lr-words-panel") as HTMLElement;
   panel.focus();
   press(active() as Element, "Escape");
@@ -436,21 +491,22 @@ test("keys pressed in the host's own UI, in another widget or already handled ar
   item.setAttribute("role", "menuitem");
   menu.append(item);
   page.document.body.append(menu);
-  for (const key of ["ArrowDown", "ArrowUp", "Escape"]) {
+  for (const key of ["ArrowRight", "ArrowLeft", "Escape"]) {
     assert.equal(press(item, key).defaultPrevented, false, `${key} in a host menu`);
     assert.equal(press(page.document.body, key).defaultPrevented, false, `${key} on the host's page`);
   }
   await flush();
   assert.equal(label(), "Word page: 买单", "the panel kept its word and stayed open");
   // A widget inside the view, like the sort menu, keeps its keys too.
-  const sort = page.container.querySelector('select[data-control="sort"]')!;
+  const sort = select(page.container, "sort");
   assert.equal(press(sort, "Escape").defaultPrevented, false);
+  assert.equal(press(sort, "ArrowRight").defaultPrevented, false);
   const editable = page.document.createElement("div");
   editable.setAttribute("contenteditable", "true");
   page.container.querySelector(".lr-words-panel__body")!.append(editable);
-  assert.equal(press(editable, "ArrowDown").defaultPrevented, false);
+  assert.equal(press(editable, "ArrowRight").defaultPrevented, false);
   // A key someone already handled.
-  const close = page.container.querySelector(".lr-words-panel__close")!;
+  const close = page.container.querySelector(".lr-words-panel__close button")!;
   const handled = (event: Event) => event.preventDefault();
   close.addEventListener("keydown", handled);
   press(close, "Escape");
@@ -461,17 +517,25 @@ test("keys pressed in the host's own UI, in another widget or already handled ar
   assert.equal(label(), null, "Esc in the panel closes it");
 });
 
-test("the panel's previous and next buttons step too, and a word out of the filter says so", async () => {
+test("the native icon buttons step, and disable when the open word leaves the filter", async () => {
   const page = await mounted(({ "买单": billDetail }));
   const panel = await page.open("买单");
-  const previous = panel.querySelector('button[aria-label="Previous word"]') as HTMLButtonElement;
+  const previous = panel.querySelector<HTMLButtonElement>('button[aria-label="Previous word"]')!;
+  const next = panel.querySelector<HTMLButtonElement>('button[aria-label="Next word"]')!;
+  const close = panel.querySelector<HTMLButtonElement>('button[aria-label="Close word page"]')!;
+  for (const button of [previous, next, close]) {
+    assert.equal(button.dataset.variant, "ghost");
+    assert.equal(button.dataset.size, "icon-sm");
+    assert.ok(button.querySelector('svg[aria-hidden="true"]'));
+  }
   assert.equal(previous.disabled, true);
-  (panel.querySelector('button[aria-label="Next word"]') as HTMLButtonElement).click();
+  next.click();
   await flush();
-  assert.equal(page.container.querySelector(".lr-words-panel")!.getAttribute("aria-label"), "Word page: 服务员");
-  (page.container.querySelector('.lr-words-chip[data-filter="missed"]') as HTMLButtonElement).click();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+  page.container.querySelector<HTMLButtonElement>('.lr-words-chip[data-filter="missed"]')!.click();
   await flush();
-  assert.ok(text(page.container.querySelector(".lr-words-panel__position")).startsWith("Not in the current filter"));
+  assert.equal(previous.disabled, true);
+  assert.equal(next.disabled, true);
 });
 
 test("with the two-types rule on, a passed ability's still needs names a kind of question, and one reliable when the rule turned on keeps it", async () => {
@@ -482,9 +546,8 @@ test("with the two-types rule on, a passed ability's still needs names a kind of
   ({ rows, notes } = await built([drill(2), drill(3), drill(4)], R, at(2026, 11, 3, 12)));
   assert.deepEqual(notes(rows("written")[1]!), ["Still needs a right answer in another kind of question."], "not yet reliable then: the full rule");
   ({ rows, notes } = await built([drill(2), drill(3), drill(4), drill(6, "wrong"), drill(7), drill(8), drill(8)], R, S));
-  const day = shortDate(at(2026, 11, 6));
   assert.equal(rows("written")[0]!.getAttribute("data-state"), "reliable", "the easier ability has no miss: it keeps it");
-  assert.deepEqual(notes(rows("written")[1]!), ["Still needs a right answer in another kind of question.", `Counting starts again from the miss on ${day}.`],
+  assert.deepEqual(notes(rows("written")[1]!), ["Still needs a right answer in another kind of question."],
     "after its next miss: two kinds of question");
   ({ rows, notes } = await built([drill(2), drill(3), drill(4), drill(6, "wrong"), drill(7), drill(8), { ...drill(8), question_type: "story_relay", question_form: "write_cued" }], R, S));
   assert.equal(rows("written")[1]!.getAttribute("data-state"), "reliable");

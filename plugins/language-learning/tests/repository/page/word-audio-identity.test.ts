@@ -214,7 +214,7 @@ for (const action of ["normal", "take"] as const) {
       const firstPanel = await page.open(), pending = page.holdCall();
       (action === "take" ? take(firstPanel) : play(firstPanel)).click();
       await flush();
-      if (close === "panel") firstPanel.querySelector<HTMLButtonElement>(".lr-words-panel__close")!.click(); else page.hide();
+      if (close === "panel") firstPanel.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click(); else page.hide();
       if (close === "page during event") page.set({ dialogue: { showSpeaker: true, pauseSeconds: 0.7 } });
       if (close !== "panel") await page.show();
       const other = await page.open();

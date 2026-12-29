@@ -1,6 +1,7 @@
-/** A linkedom page and a fake host for the word page's DOM tests: handlers by name, a host-like button, the app's
- * navigation and the plugin's notifications. */
+/** A linkedom page and a fake host for the word page's DOM tests. */
+import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import type { PluginButtonProps, PluginDisclosureProps, PluginSelectProps, PluginWidgetOptions } from "learnharness-plugin-api";
 import type { WordsDeps, WordsOverview } from "../../src/repository/page/words-view.ts";
 import { words } from "./page/words-fixtures.ts";
 
@@ -9,15 +10,27 @@ const linkedom = createRequire(import.meta.url)("linkedom") as { parseHTML(html:
 export const newDocument = () => linkedom.parseHTML("<html><body></body></html>").document;
 export const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
 
-/** Sets a select's option (linkedom has no value setter) or an input's value, then sends its event. */
+/** Inputs use an input event; the settings tests' select needs an explicit option in linkedom. */
 export function change(node: HTMLInputElement | HTMLSelectElement, value: string) {
   if (node.tagName === "SELECT") {
     const options = [...(node as HTMLSelectElement).options];
     for (const option of options) if (option.value !== value) option.selected = false;
     for (const option of options) if (option.value === value) option.selected = true;
-  }
-  else node.value = value;
+  } else node.value = value;
   node.dispatchEvent(new node.ownerDocument.defaultView!.Event(node.tagName === "SELECT" ? "change" : "input"));
+}
+const selectProps = new WeakMap<HTMLButtonElement, PluginSelectProps>();
+export function select(root: HTMLElement, name: string): HTMLButtonElement {
+  return root.querySelector(`[data-control="${name}"] .host-select`) as HTMLButtonElement;
+}
+export function selectOptions(node: HTMLButtonElement): readonly string[] {
+  return selectProps.get(node)!.options.map(option => option.label);
+}
+/** Propose a selection as the host menu would, not by mutating the controlled value. */
+export function choose(node: HTMLButtonElement, value: string) {
+  const props = selectProps.get(node)!;
+  assert.ok(!props.disabled && props.options.some(option => option.value === value && !option.disabled), `enabled option: ${value}`);
+  void props.onChange(value);
 }
 /** Keyboard focus for linkedom, which has none: `focus()` moves it and `document.activeElement` reads it, falling back
  * to the body once the focused node left the page, as a browser does. */
@@ -46,23 +59,71 @@ export const overview = (partial: Partial<WordsOverview> = {}): WordsOverview =>
   dueToday: 4, items: words(), recentLanguage: "zh", pronunciationsNeeded: 4, ...partial,
 });
 
-type ButtonProps = { label: string; title?: string; icon?: string; iconOnly?: boolean; disabled?: boolean; variant?: string; size?: string; onClick(): void };
 /** Like the host's button: the label is its accessible name only when it is icon-only, else its text. */
-function mountButton(root: HTMLElement, first: ButtonProps) {
+function mountButton(root: HTMLElement, first: PluginButtonProps, { signal }: PluginWidgetOptions) {
   let props = first;
   const node = root.ownerDocument.createElement("button");
   node.type = "button";
   node.className = "host-button";
   node.addEventListener("click", () => { if (!props.disabled) void props.onClick(); });
   const draw = () => {
-    node.textContent = props.iconOnly ? "" : props.label;
+    node.innerHTML = props.icon ?? "";
+    if (!props.iconOnly) node.append(props.label);
     if (props.iconOnly) node.setAttribute("aria-label", props.label); else node.removeAttribute("aria-label");
     node.dataset.variant = props.variant ?? "default";
+    node.dataset.size = props.size ?? "default";
     node.disabled = !!props.disabled;
   };
   draw();
   root.append(node);
-  return { update(next: Partial<ButtonProps>) { props = { ...props, ...next }; draw(); }, dispose() { node.remove(); } };
+  const dispose = () => { node.remove(); signal.removeEventListener("abort", dispose); };
+  signal.addEventListener("abort", dispose, { once: true });
+  return { update(next: Partial<PluginButtonProps>) { props = { ...props, ...next }; draw(); }, dispose };
+}
+
+function mountSelect(root: HTMLElement, props: PluginSelectProps, { signal }: PluginWidgetOptions) {
+  const button = root.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "host-select";
+  button.setAttribute("aria-haspopup", "menu");
+  const update = (patch: Partial<PluginSelectProps>) => {
+    props = { ...props, ...patch };
+    const selected = props.options.find(option => option.value === props.value);
+    assert.ok(selected, `select has its controlled value: ${props.value}`);
+    selectProps.set(button, props);
+    button.value = props.value;
+    button.textContent = selected.label;
+    button.setAttribute("aria-label", props.label);
+    button.disabled = !!props.disabled;
+  };
+  update({});
+  root.append(button);
+  const dispose = () => { button.remove(); selectProps.delete(button); signal.removeEventListener("abort", dispose); };
+  signal.addEventListener("abort", dispose, { once: true });
+  return { update, dispose, focus: () => button.focus() };
+}
+
+function mountDisclosure(root: HTMLElement, props: PluginDisclosureProps, { signal }: PluginWidgetOptions) {
+  const button = root.ownerDocument.createElement("button");
+  button.type = "button";
+  button.className = "host-disclosure";
+  button.addEventListener("click", () => { if (!props.disabled) void props.onChange(!props.expanded); });
+  const body = root.ownerDocument.createElement("div");
+  const update = (patch: Partial<PluginDisclosureProps>) => {
+    props = { ...props, ...patch };
+    button.textContent = props.label;
+    button.setAttribute("aria-expanded", String(props.expanded));
+    button.disabled = !!props.disabled;
+    if (!props.expanded) { body.replaceChildren(); body.remove(); return; }
+    assert.notEqual(typeof props.content, "function", "the word page supplies the disclosure's DOM");
+    if (body.firstChild !== props.content) body.replaceChildren(props.content as HTMLElement);
+    if (!root.contains(body)) root.append(body);
+  };
+  root.append(button);
+  update({});
+  const dispose = () => { root.replaceChildren(); signal.removeEventListener("abort", dispose); };
+  signal.addEventListener("abort", dispose, { once: true });
+  return { update, dispose, focus: () => button.focus() };
 }
 
 export type Handler = (input: unknown) => unknown;
@@ -79,7 +140,7 @@ export function fakeDeps(_document: Document, handlers: Record<string, Handler>,
       if (!handler) throw new Error(`No handler ${method}`);
       return await handler(input) as T;
     },
-    ui: { mountButton } as never,
+    ui: { mountButton, mountSelect, mountDisclosure },
     app: { openSession: id => { sessions.push(id); }, openSettings: () => { settings++; } },
     onNotification: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     onResync: listener => { resyncs.add(listener); return () => { resyncs.delete(listener); }; },
