@@ -16,6 +16,10 @@ function childIndex(node: Node): number {
 	return Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 }
 
+function isBlock(node: Node): boolean {
+	return node.nodeType === 1 && /^(DIV|P)$/.test((node as Element).tagName);
+}
+
 /** Browser editing can leave BR/block nodes; never use innerText (layout/whitespace dependent). */
 function segments(root: HTMLElement): Segment[] {
 	const result: Segment[] = [];
@@ -35,20 +39,19 @@ function segments(root: HTMLElement): Segment[] {
 			return;
 		}
 		if (element.tagName === "BR") {
-			// A BR that ends its line adds none: Chromium puts one there to hold
-			// an emptied line open, often beside an empty text node.
+			// Chromium holds an emptied line open with a BR at the end of its block,
+			// often beside an empty text node. At the end of an inline wrapper the
+			// BR can still break the line before the wrapper's next sibling.
+			const parent = node.parentNode!;
 			let next = node.nextSibling;
-			while (next?.nodeType === 3 && !(next as Text).length) next = next.nextSibling;
-			if (!next) return;
+			if (isBlock(parent)) while (next?.nodeType === 3 && !(next as Text).length) next = next.nextSibling;
+			if (isBlock(parent) ? !next : parent.childNodes.length === 1) return;
 			const index = childIndex(node);
 			result.push({ text: "\n", start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 } });
 			return;
 		}
 		Array.from(node.childNodes).forEach((child, index) => {
-			const block = child.nodeType === 1 && /^(DIV|P)$/.test((child as Element).tagName);
-			const previous = node.childNodes[index - 1];
-			const previousBlock = previous?.nodeType === 1 && /^(DIV|P)$/.test((previous as Element).tagName);
-			if (index > 0 && (block || previousBlock)) {
+			if (index > 0 && (isBlock(child) || isBlock(node.childNodes[index - 1]!))) {
 				result.push({ text: "\n", start: { node, offset: index }, end: { node, offset: index } });
 			}
 			walk(child);

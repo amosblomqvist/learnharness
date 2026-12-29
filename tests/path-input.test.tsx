@@ -65,7 +65,7 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "a\nb");
 });
 
-test("a BR that ends its line is the browser's placeholder, not a newline", () => {
+test("a BR that ends its block is the browser's placeholder, not a newline", () => {
 	const root = editor();
 	const doc = root.ownerDocument, text = (value: string) => doc.createTextNode(value), br = () => doc.createElement("br");
 	for (const [nodes, value] of [
@@ -83,6 +83,24 @@ test("a BR that ends its line is the browser's placeholder, not a newline", () =
 	}
 	root.innerHTML = "<div>a<br></div><div>b</div>";
 	assert.equal(readPathInput(root), "a\nb");
+});
+
+test("a dropped BR at the end of an inline wrapper stays a newline", async () => {
+	for (const [html, value] of [
+		["<b>A<br></b><i>B</i>", "A\nB"],
+		['<span style="color:red">A<br></span><span>B</span>', "A\nB"],
+		["<b>A<br></b>", "A\n"],
+	] as const) {
+		const f = await fixture("");
+		await f.event("beforeinput", { inputType: "insertFromDrop", isComposing: false });
+		// Chromium keeps the field's empty text node after the dropped markup.
+		f.root.innerHTML = html;
+		f.root.append(f.doc.createTextNode(""));
+		await f.event("input", { inputType: "insertFromDrop" });
+		assert.equal(f.value, value);
+		assert.equal(readPathInput(f.root), value);
+		await cleanup?.(); cleanup = undefined;
+	}
 });
 
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {
