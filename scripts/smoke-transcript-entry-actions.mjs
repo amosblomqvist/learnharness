@@ -257,12 +257,12 @@ test("public transcript entry actions in real Chrome", { timeout: 150_000 }, asy
 		const direct = `${directRow} ${inspect("message")}`;
 		await centered(direct);
 		await page.focus(direct);
-		await page.keyboard.press("Enter");
+		await page.keyboard.press("Space");
 		await page.waitForFunction(() => window.entrySmoke.calls.length === 1);
 		assert.match(await page.evaluate(() => window.entrySmoke.calls[0].text), /Offline transcript line 0/);
 		await centered(trigger);
 		await page.focus(trigger);
-		await page.keyboard.press("Enter");
+		await page.keyboard.press("Space");
 		await page.waitForSelector(menu, { visible: true });
 		await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 		assert.deepEqual(await page.$$eval(`${menu} [role="menuitem"]`, items => items.map(item => item.textContent)), ["Ask a side question", "Entry inspect message", "Entry other"]);

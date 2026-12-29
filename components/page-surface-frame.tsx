@@ -9,7 +9,7 @@ import { useInteractionLayer, type UseInteractionLayerOptions } from "./interact
 export const pageSurfaceRank = (order: number) => 100 + order;
 
 export function usePageSurfaceLayer(options: Omit<UseInteractionLayerOptions, "kind">) {
-	const layer = useInteractionLayer({ ...options, kind: "view" });
+	const layer = useInteractionLayer({ ...options, kind: "view", coversPage: true });
 	return { ...layer, zIndex: pageSurfaceRank(layer.order) };
 }
 
