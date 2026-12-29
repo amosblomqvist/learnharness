@@ -398,7 +398,7 @@ test("clearing each search restores the complete catalog order with Multilingual
 	}
 });
 
-for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} shows generic language hints without rewriting a saved Deepgram locale`, async () => {
+for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} labels the base-language picker without rewriting a saved Deepgram locale`, async () => {
 	const f = await fixture();
 	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
 	await act(async () => { notifySettingsSaved("dictation"); });
@@ -410,8 +410,10 @@ for (const engine of ["openai", "groq", "custom"] as const) test(`${engine} show
 	assert.equal(f.state.record.dictation?.engine, engine);
 	assert.equal(f.state.record.dictation?.language, "zh-HK");
 	assert.deepEqual(f.state.writes, ["zh-HK"], "only engine selection wrote settings");
-	assert.match(byTest("row-dictation-language").textContent!, /Language hint/);
-	assert.match(byTest("row-dictation-language").textContent!, engine === "custom" ? /support depends on your server/ : /no regional or script selection/);
+	const row = byTest("row-dictation-language");
+	assert.equal(row.querySelector(".font-prose")!.textContent, "Dictation language");
+	assert.doesNotMatch(row.textContent!, /Base language only/);
+	assert.equal(trigger().getAttribute("aria-label"), "Dictation language: Chinese");
 	assert.match(trigger().textContent!, /Chinese/);
 	assert.doesNotMatch(trigger().textContent!, /Cantonese|Mandarin|Traditional|Simplified/);
 	await click(trigger());

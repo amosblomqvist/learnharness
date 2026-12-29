@@ -194,6 +194,12 @@ open question's thinking field, else the message box, and focus stays where it
 is. Native Side Questions retain their own close, Enter and dictation behavior.
 The separator uses Left/Right to resize.
 
+If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
+Tab moves through the dialog; Escape closes it after any open menu or editor
+has handled its own Escape. **Done** closes setup without starting a recording.
+Other dictation failures leave focus in place and do not change the usual Tab
+cycle. Press **Mod+D** to try again.
+
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
 Up/Down and Home/End move between enabled native and plugin buttons; Enter/Space
