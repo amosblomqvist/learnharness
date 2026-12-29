@@ -186,3 +186,31 @@ test('retry ranges reject invalid offsets, overlapping spans and surrogate-pair 
     assert.throws(() => chunks('😀abc', { ranges }), /range|offset|overlap/i);
   }
 });
+
+test('prepareFileChunks forwards optional customInstructions without altering source splits and accounts for them in token estimates', () => {
+  const source = '# Section 1\n\n' + 'Water freezes under standard conditions.\n\n'.repeat(20);
+  const customInstructions = '  Emphasize mechanisms.\r\nKeep answers under 15 words.  ';
+  const normalized = 'Emphasize mechanisms.\nKeep answers under 15 words.';
+  const baseline = chunks(source, { chunkBudget: 40 });
+  const blank = chunks(source, { chunkBudget: 40, customInstructions: '  \r\n\t ' });
+  const custom = chunks(source, { chunkBudget: 40, customInstructions });
+
+  assert.ok(baseline.length > 1);
+  assert.deepEqual(blank, baseline);
+  assert.deepEqual(
+    custom.map(({ start, end, input }) => ({ start, end, markdown: input.markdown })),
+    baseline.map(({ start, end, input }) => ({ start, end, markdown: input.markdown })),
+  );
+
+  for (let i = 0; i < custom.length; i++) {
+    const plan = custom[i];
+    assert.deepEqual(Object.keys(plan), ['start', 'end', 'input', 'prompt', 'tokens']);
+    assert.deepEqual(Object.keys(plan.input), ['name', 'markdown']);
+    assert.ok(plan.prompt.includes('## Learner card preferences\n'));
+    assert.ok(plan.prompt.includes(JSON.stringify(normalized)));
+    assert.ok(plan.prompt.includes('## Task and source data\n'));
+    assert.deepEqual(JSON.parse(plan.prompt.slice(plan.prompt.lastIndexOf('\n') + 1)), plan.input);
+    assert.equal(plan.tokens, tokensFor(plan.prompt));
+    assert.ok(plan.tokens > baseline[i].tokens);
+  }
+});

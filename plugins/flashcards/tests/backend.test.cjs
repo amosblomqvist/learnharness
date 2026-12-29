@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { activate, pack, estimate } = require('../src/backend.cjs');
+const { activate, pack, estimate, validateSettings } = require('../src/backend.cjs');
 const { defaults } = require('../src/store.cjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const node = (id, source = 'source') => ({ id, name: `Fact ${id}`, statement: `Statement ${id}`, provenance: [{ chatId: source }] });
@@ -34,7 +34,7 @@ function workerService() {
       const prior = [...tasks.values()].find(task => task.requestId === options.requestId);
       if (prior) return structuredClone(prior);
       starts++;
-      const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), status: 'running', turns: 0, activity: 'waiting' };
+      const task = { id: randomUUID(), workerId, requestId: options.requestId, input: structuredClone(options.input), prompt: options.prompt, status: 'running', turns: 0, activity: 'waiting' };
       tasks.set(task.id, task);
       return structuredClone(task);
     },
@@ -1204,7 +1204,9 @@ test('settings validate atomically and model resolution fails explicitly without
   const h = harness(t);
   const before = h.state();
   for (const patch of [{ retention: .69 }, { retention: 1 }, { learningSteps: [] }, { relearningSteps: [10, 5] },
-    { learningSteps: [1440] }, { dayStart: 24 }, { chunkBudget: 0 }, { modelOverride: {} }, { thinkingOverride: 'invented' }, { unknown: true }]) {
+    { learningSteps: [1440] }, { dayStart: 24 }, { chunkBudget: 0 }, { modelOverride: {} }, { thinkingOverride: 'invented' },
+    { customInstructions: 123 }, { customInstructions: {} }, { customInstructions: [] }, { customInstructions: true },
+    { customInstructions: 'a'.repeat(1001) }, { customInstructions: 'bad\x00text' }, { customInstructions: 'bad\ud800surrogate' }, { unknown: true }]) {
     await assert.rejects(h.call('save-settings', patch));
     assert.deepEqual(h.state(), before);
   }
@@ -1212,4 +1214,100 @@ test('settings validate atomically and model resolution fails explicitly without
   await assert.rejects(h.call('preflight', { propositionIds: ['p1'] }), /Configure the cheap model slot/);
   assert.equal(h.workers.starts, 0);
   assert.deepEqual(h.state().propositions, []);
+});
+
+test('customInstructions validate, normalize, inject into graph/file/retry prompts, invalidate stale preflights, preserve active reviews, omit from review logs, and keep legacy stores untouched', async t => {
+  // Direct validateSettings deletes customInstructions on undefined (even when previously set).
+  const clearedDirect = validateSettings({ customInstructions: undefined }, { ...defaults(), customInstructions: 'Prior' });
+  assert.equal(Object.hasOwn(clearedDirect, 'customInstructions'), false);
+  const unsetDirect = validateSettings({ customInstructions: undefined }, defaults());
+  assert.equal(Object.hasOwn(unsetDirect, 'customInstructions'), false);
+
+  // Legacy store without customInstructions activates without rewriting disk and emits default 2-line prompts.
+  const h = harness(t, graph('p1', 'p2'));
+  await h.call('create-deck', { name: 'Legacy' });
+  const diskBefore = fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8');
+  assert.equal(diskBefore.includes('customInstructions'), false);
+  h.activate();
+  assert.equal(fs.readFileSync(path.join(h.directory, 'flashcards.json'), 'utf8'), diskBefore);
+  const baseGraphPlan = await h.call('preflight', { propositionIds: ['p1'] });
+  const baseFilePlan = await h.call('preflight-file', { name: 'notes.md', markdown: '# Title\n\nFact A.\n\nFact B.' });
+  await h.call('start-generation', { preflightId: baseGraphPlan.id, requestId: randomUUID() });
+  await flush();
+  const baseTask = h.workers.service.list().at(-1);
+  assert.equal(baseTask.prompt.includes('## Learner card preferences'), false);
+  assert.equal(baseTask.prompt.split('\n').length, 2);
+  await h.complete(baseTask, result(cards('p1', 'Q1')));
+
+  // Normalize CRLF + trim on save; blank / whitespace / null deletes the key.
+  await h.call('save-settings', { customInstructions: '  Emphasize mechanisms.\r\nKeep answers short.  ' });
+  const expectedNormalized = 'Emphasize mechanisms.\nKeep answers short.';
+  assert.equal(h.state().settings.customInstructions, expectedNormalized);
+  assert.equal(h.disk().settings.customInstructions, expectedNormalized);
+
+  for (const blank of ['', '   \n\t  ', null]) {
+    await h.call('save-settings', { customInstructions: expectedNormalized });
+    await h.call('save-settings', { customInstructions: blank });
+    assert.equal(Object.hasOwn(h.state().settings, 'customInstructions'), false);
+    assert.equal(Object.hasOwn(h.disk().settings, 'customInstructions'), false);
+  }
+
+  // Re-set customInstructions and verify graph preflight + dispatched task prompt & token estimate.
+  await h.call('save-settings', { customInstructions: expectedNormalized });
+  const graphPlan = await h.call('preflight', { propositionIds: ['p1'] });
+  assert.ok(graphPlan.estimatedTokens > baseGraphPlan.estimatedTokens);
+  await h.call('start-generation', { preflightId: graphPlan.id, requestId: randomUUID() });
+  await flush();
+  const graphTask = h.workers.service.list().at(-1);
+  assert.ok(graphTask.prompt.includes('## Learner card preferences\n'));
+  assert.ok(graphTask.prompt.includes(JSON.stringify(expectedNormalized)));
+  assert.ok(graphTask.prompt.includes('## Task and source data\n'));
+  assert.equal(JSON.stringify(graphTask.input).includes(expectedNormalized), false);
+  await h.complete(graphTask, result(cards('p1', 'Q2')));
+
+  // Verify preflight-file + dispatched task prompt & token estimate, then fail chunk and verify preflight-file-retry.
+  const filePlan = await h.call('preflight-file', { name: 'notes.md', markdown: '# Title\n\nFact A.\n\nFact B.' });
+  assert.ok(filePlan.estimatedTokens > baseFilePlan.estimatedTokens);
+  await h.call('start-generation', { preflightId: filePlan.id, requestId: randomUUID() });
+  await flush();
+  const fileBatchId = h.state().batch.id;
+  const fileTask = h.workers.service.list().at(-1);
+  assert.ok(fileTask.prompt.includes('## Learner card preferences\n'));
+  assert.ok(fileTask.prompt.includes(JSON.stringify(expectedNormalized)));
+  assert.ok(fileTask.prompt.includes('## Task and source data\n'));
+  assert.equal(JSON.stringify(fileTask.input).includes(expectedNormalized), false);
+  await h.complete(fileTask, null, 'failed');
+
+  const retryInstructions = 'Focus on causal contrasts only.';
+  await h.call('save-settings', { customInstructions: retryInstructions });
+  const retryPlan = await h.call('preflight-file-retry', { batchId: fileBatchId });
+  assert.ok(retryPlan.estimatedTokens > baseFilePlan.estimatedTokens);
+  await h.call('start-generation', { preflightId: retryPlan.id, requestId: randomUUID() });
+  await flush();
+  const retryTask = h.workers.service.list().at(-1);
+  assert.ok(retryTask.prompt.includes('## Learner card preferences\n'));
+  assert.ok(retryTask.prompt.includes(JSON.stringify(retryInstructions)));
+  assert.ok(retryTask.prompt.includes('## Task and source data\n'));
+  assert.equal(JSON.stringify(retryTask.input).includes(retryInstructions), false);
+  await h.complete(retryTask, fileResult(fileFact('Fact A', 'Stmt A', 'Cue A')));
+
+  // Changing customInstructions invalidates pending graph and file preflights.
+  const staleGraph = await h.call('preflight', { propositionIds: ['p2'] });
+  await h.call('save-settings', { customInstructions: 'Updated after graph preflight' });
+  await assert.rejects(h.call('start-generation', { preflightId: staleGraph.id, requestId: randomUUID() }), /changed/);
+
+  const staleFile = await h.call('preflight-file', { name: 'other.md', markdown: '# Other\n\nSupported fact.' });
+  await h.call('save-settings', { customInstructions: 'Updated after file preflight' });
+  await assert.rejects(h.call('start-generation', { preflightId: staleFile.id, requestId: randomUUID() }), /changed/);
+
+  // Changing customInstructions does NOT stale an open review ticket, and rate-review omits customInstructions from review snapshots.
+  const { ticket } = await h.call('next-review', { propositionIds: ['p1'] });
+  assert.ok(ticket);
+  await h.call('save-settings', { customInstructions: 'Changed mid-review without affecting scheduling' });
+  await h.call('reveal-review', { ticketId: ticket.id });
+  await h.call('rate-review', { ticketId: ticket.id, rating: 3, requestId: randomUUID() });
+  const recordedReview = h.disk().reviews.at(-1);
+  assert.ok(recordedReview);
+  assert.equal(Object.hasOwn(recordedReview.settings, 'customInstructions'), false);
+  assert.equal(recordedReview.settings.retention, h.state().settings.retention);
 });

@@ -90,6 +90,33 @@
 .fc-root .fc-preview-card { text-align: center; }
 .fc-root .fc-review-card table { margin-inline: auto; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
+.fc-root .fc-answer:has(ul, ol, br, p ~ p),
+.fc-root .fc-answer:has(.lh-prose > :nth-child(2)) {
+  width: 100%;
+  max-width: 38rem;
+  margin-inline: auto;
+  text-align: left;
+  line-height: 1.55;
+}
+.fc-root .fc-answer .lh-prose :is(ul, ol),
+.fc-root .fc-answer ul,
+.fc-root .fc-answer ol {
+  text-align: left;
+  list-style-position: outside;
+  padding-inline-start: 1.45rem;
+  margin: 0.35rem 0;
+}
+.fc-root .fc-answer ul { list-style-type: disc; }
+.fc-root .fc-answer ol { list-style-type: decimal; }
+.fc-root .fc-answer li { text-align: left; margin: 0; }
+.fc-root .fc-answer li + li { margin-top: 0.4rem; }
+.fc-root .fc-answer li > ul, .fc-root .fc-answer li > ol { margin-top: 0.25rem; }
+.fc-root .fc-answer p + p,
+.fc-root .fc-answer p + ul,
+.fc-root .fc-answer p + ol,
+.fc-root .fc-answer ul + p,
+.fc-root .fc-answer ol + p,
+.fc-root .fc-answer .lh-prose > * + * { margin-top: 0.65rem; }
 .fc-dialog { min-width: 0; }
 .fc-dialog .fc-dialog-heading { font-size: 16px; font-weight: 600; margin: 0 0 18px; }
 .fc-dialog .fc-actions { margin-top: 14px; }
@@ -99,4 +126,8 @@
 .fc-root .fc-model-settings { display: grid; gap: 16px; margin-top: 18px; }
 .fc-root .fc-model-overrides { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 10px; }
 .fc-root .fc-model-row, .fc-root .fc-thinking-row { display: inline-flex; }
+.fc-root .fc-instructions-settings { margin-top: 18px; }
+.fc-root .fc-instructions-hint { margin: 0 0 8px; }
+.fc-root textarea.fc-instructions-input { min-height: 88px; }
+.fc-root .fc-instructions-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
 @media (max-width: 600px) { .fc-library { padding: 10px; } .fc-root.fc-review-surface { padding: 40px 12px 24px; } .fc-root .fc-review-card { padding: 20px; } }
