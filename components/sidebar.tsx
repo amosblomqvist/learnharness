@@ -445,8 +445,8 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 	);
 }
 
-/** The kind filter (practice sessions, owner 2026-10-04): Teaching /
- *  Practice / one segment per plugin with active session kinds / All — a
+/** The kind filter (practice sessions, owner 2026-10-04): All /
+ *  Teaching / Practice / one segment per plugin with active session kinds — a
  *  client-side filter over the same snapshot, persisted in localStorage,
  *  defaulting to All. */
 export type SessionKindFilter = SessionFilter;
@@ -1034,10 +1034,9 @@ function SessionsSidebar() {
 				{/* The session filter, HEADING THE LIST (owner round 8b,
 				    2026-10-05 — moved below the search): it scopes what the
 				    list shows, so it sits directly above it as a caption row;
-				    search stays the top muscle-memory target. Order: Teaching /
-				    Practice / All — the real modes first, "All" as the escape
-				    hatch on the right, mirroring the create-buttons above.
-				    Persisted client-side. */}
+				    search stays the top muscle-memory target. Order: All (the
+				    default, owner 2026-12-29) / Teaching / Practice / plugins, so
+				    the row opens at its start. Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="px-3 pb-2">
 					<SegmentRow segments={filters} selected={kindFilter} onSelect={setFilter} testId="session-kind-filter" segmentTestId={(id) => `kind-filter-${id}`} />
 				</div>

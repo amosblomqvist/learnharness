@@ -106,18 +106,18 @@ export function recordOfKind(catalog: KindCatalog, kind: ChatKind | undefined, h
 	return record ? { status: "plugin", record } : { status: "unavailable", label: null };
 }
 
-/** Sidebar filter segments: Teaching / Practice / one per plugin with active
- *  session kinds / All. A plugin's segment covers every session saved under its
+/** Sidebar filter segments: All / Teaching / Practice / one per plugin with
+ *  active session kinds. A plugin's segment covers every session saved under its
  *  id, including kinds it no longer registers. Sessions of a plugin without a
  *  segment show under All only. `<pluginId>:*` can't be a kind id. */
 export type SessionFilter = "teach" | "practice" | "all" | `${string}:*`;
 export function sessionFilters(catalog: KindCatalog): { id: SessionFilter; label: string }[] {
 	const plugins = new Map(catalog.sessionKinds.map((kind) => [kind.pluginId, kind.pluginName]));
 	return [
+		{ id: "all", label: "All" },
 		{ id: "teach", label: "Teaching" },
 		{ id: "practice", label: "Practice" },
 		...[...plugins].map(([id, label]) => ({ id: `${id}:*` as const, label })),
-		{ id: "all", label: "All" },
 	];
 }
 export function matchesSessionFilter(kind: ChatKind | undefined, filter: SessionFilter): boolean {

@@ -40,11 +40,12 @@ describe("segment row geometry", () => {
 	});
 
 	it("goes all the way to an end it would stop just short of", () => {
-		const { spans, at } = layout(75, 75, 138, 40); // 68 too many
-		assert.equal(revealSegment(at(0), spans[2]!), 68);
-		assert.equal(revealSegment(at(61), spans[2]!), 61, "already clear");
-		const short = layout(50, 75, 138, 70); // 73 too many
-		assert.equal(revealSegment(short.at(73), short.spans[1]!), 0);
+		const { spans, at } = layout(38, 73, 73, 138); // All, Teaching, Practice, one plugin: 62 too many
+		assert.equal(revealSegment(at(62), spans[1]!), 0, "Teaching, with All before it");
+		assert.equal(revealSegment(at(62), spans[2]!), 62, "Practice, already clear");
+		assert.equal(revealSegment(at(0), spans[3]!), 62, "the plugin, at the end itself");
+		const more = layout(38, 73, 73, 138, 40); // a second plugin: 102 too many
+		assert.equal(revealSegment(more.at(0), more.spans[3]!), 102, "the first plugin, with the second after it");
 	});
 
 	it("shows the start of a segment too wide for the row", () => {
@@ -107,34 +108,37 @@ async function mount(segments: { id: string; label: string }[], selected: string
 	const fire = async (id: string, type: string) => { await act(async () => { find(id)!.dispatchEvent(new dom.window.Event(type, { bubbles: true, cancelable: true })); }); };
 	return { scrolls, picked, render, fire, find, position: () => left, arrows: () => [!!find("segment-row-left"), !!find("segment-row-right")], pointer: () => { focusVisible = false; }, observers };
 }
-const base = [{ id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }, { id: "all", label: "All" }];
-const withPlugin = [...base.slice(0, 2), { id: "lang", label: "Language Learning" }, base[2]!]; // 80, 80, 170, 30: 100 too many
+const base = [{ id: "all", label: "All" }, { id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }];
+const withPlugin = [...base, { id: "lang", label: "Language Learning" }]; // 30, 80, 80, 170: 100 too many
+const withTwo = [...base, { id: "cards", label: "Flashcards" }, withPlugin[3]!]; // 100 more before the last
 
 describe("SegmentRow", () => {
 	it("shows whole labels and no arrows when everything fits", async () => {
 		const row = await mount(base, "all");
 		assert.deepEqual(row.arrows(), [false, false]);
 		assert.deepEqual(row.scrolls, []);
-		assert.equal(row.find("row")!.textContent, "TeachingPracticeAll");
-		assert.deepEqual(["teach", "practice", "all"].map((id) => row.find(`segment-${id}`)!.getAttribute("aria-pressed")), ["false", "false", "true"]);
+		assert.equal(row.find("row")!.textContent, "AllTeachingPractice");
+		assert.deepEqual(["all", "teach", "practice"].map((id) => row.find(`segment-${id}`)!.getAttribute("aria-pressed")), ["true", "false", "false"]);
 	});
 
 	it("opens at the selected segment, also when plugins arrive after the first render", async () => {
-		const loaded = await mount(withPlugin, "all");
+		const loaded = await mount(withPlugin, "lang");
 		assert.deepEqual(loaded.scrolls, [{ left: 100, behavior: "instant" }]);
 		assert.deepEqual(loaded.arrows(), [true, false]);
+		await loaded.render(withTwo, "lang"); // the same selection, moved by a new segment
+		assert.deepEqual(loaded.scrolls.slice(1), [{ left: 200, behavior: "instant" }]);
 		await act(async () => root!.unmount()); restore!();
 		const late = await mount(base, "all");
 		await late.render(withPlugin, "all");
-		assert.deepEqual(late.scrolls, [{ left: 100, behavior: "instant" }]);
-		assert.deepEqual(late.arrows(), [true, false]);
+		assert.deepEqual(late.scrolls, [], "All is at the start already");
+		assert.deepEqual(late.arrows(), [false, true]);
 	});
 
 	it("follows a selection restored after the first render", async () => {
 		const row = await mount(withPlugin, "all");
-		await row.render(withPlugin, "teach");
-		assert.equal(row.position(), 0);
-		assert.deepEqual(row.arrows(), [false, true]);
+		await row.render(withPlugin, "lang");
+		assert.equal(row.position(), 100);
+		assert.deepEqual(row.arrows(), [true, false]);
 	});
 
 	it("a click selects and scrolls once, smoothly", async () => {

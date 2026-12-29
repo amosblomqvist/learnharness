@@ -230,7 +230,7 @@ describe("C2/C3 — the client catalog", () => {
 	});
 
 	it("the filter has one entry per active plugin, covering all of its kinds", () => {
-		assert.deepEqual(sessionFilters(catalog), [{ id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }, { id: "lang:*", label: "lang name" }, { id: "all", label: "All" }]);
+		assert.deepEqual(sessionFilters(catalog), [{ id: "all", label: "All" }, { id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }, { id: "lang:*", label: "lang name" }]);
 		assert.equal(matchesSessionFilter("lang:lesson", "lang:*"), true);
 		assert.equal(matchesSessionFilter("lang:review", "lang:*"), true);
 		assert.equal(matchesSessionFilter("lang:retired", "lang:*"), true, "a kind the plugin no longer registers");
