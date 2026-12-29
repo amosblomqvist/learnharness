@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
+import { SegmentRow } from "@/components/segment-row";
 import { isPluginSessionKindId } from "@/src/core";
 import { matchesSessionFilter, recordOfKind, savedSessionFilter, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
 import { clearOpeningPrompt } from "@/components/opening-prompt";
@@ -1036,28 +1037,9 @@ function SessionsSidebar() {
 				    search stays the top muscle-memory target. Order: Teaching /
 				    Practice / All — the real modes first, "All" as the escape
 				    hatch on the right, mirroring the create-buttons above.
-				    Persisted client-side. Labels are never cut off: segments wrap,
-				    and each row's segments share its full width equally, unless a
-				    label needs more than its share. */}
-				<div data-testid="session-kind-filter-band" className="pb-2">
-				<div className="mx-3 flex flex-wrap items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					{filters.map(({ id, label }) => (
-						<button
-							key={id}
-							type="button"
-							data-testid={`kind-filter-${id}`}
-							onClick={() => setFilter(id)}
-							className={cn(
-								"min-w-fit flex-1 wrap-anywhere rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
-								kindFilter === id
-									? "bg-accent text-foreground"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{label}
-						</button>
-					))}
-				</div>
+				    Persisted client-side. */}
+				<div data-testid="session-kind-filter-band" className="px-3 pb-2">
+					<SegmentRow segments={filters} selected={kindFilter} onSelect={setFilter} testId="session-kind-filter" segmentTestId={(id) => `kind-filter-${id}`} />
 				</div>
 
 				{folderFailure && (
