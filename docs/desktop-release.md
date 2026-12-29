@@ -53,7 +53,7 @@ npx electron-builder --linux --arm64 --publish never # Linux arm64
 
 ## CI and release modes
 
-[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, Linux x64, and Linux arm64. Its `macos-15` job does not compile the release icon.
+[CI](../.github/workflows/ci.yml) runs typecheck/tests/lint on Ubuntu, plus standalone/native checks on macOS, Windows, Linux x64, and Linux arm64. The Ubuntu ARM runner does not include Google Chrome, so only that job skips the plan-map label smoke; its native and standalone boot checks still run. The `macos-15` job does not compile the release icon.
 
 [Desktop release](../.github/workflows/release.yml) has two modes:
 

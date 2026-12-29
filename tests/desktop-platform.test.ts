@@ -414,6 +414,7 @@ describe("desktop release workflow", () => {
 			const native = steps.find(step => step.run?.includes("pdf-native-render.test.ts"));
 			assert.ok(native);
 			assert.ok(native.run?.startsWith("npx electron --import tsx --test "));
+			assert.equal(native.if, undefined, "every matrix job must run native renderer tests");
 			assert.equal(native.env?.ELECTRON_RUN_AS_NODE, "1");
 			assert.ok(steps.some(step => step.run === "node scripts/smoke-server.mjs --electron"));
 		}
@@ -467,10 +468,26 @@ describe("desktop release workflow", () => {
 		const ciUrl = new URL("../.github/workflows/ci.yml", import.meta.url);
 		const ci = yaml.load(readFileSync(ciUrl, "utf8"));
 
-		const ciArm = ci.jobs.standalone?.strategy?.matrix.include
-			.find(entry => entry.platform === "linux-arm64");
-
+		const standalone = ci.jobs.standalone;
+		assert.ok(standalone);
+		const ciArm = standalone.strategy?.matrix.include.find(entry => entry.platform === "linux-arm64");
 		assert.equal(ciArm?.os, "ubuntu-24.04-arm", "Next traces native binaries for the build host's arch");
+
+		const labels = standalone.steps.find(step => step.run === "node scripts/smoke-plan-labels.mjs");
+		assert.ok(labels);
+		assert.equal(labels.if, "matrix.platform != 'linux-arm64'", "only ARM skips the Chrome-only smoke");
+
+		const requiredOnArm = [
+			"npm run build",
+			"node scripts/smoke-provider-runtime.mjs",
+			"node scripts/build-server.mjs",
+			"node scripts/smoke-server.mjs --electron",
+		];
+		for (const command of requiredOnArm) {
+			const step = standalone.steps.find(step => step.run === command);
+			assert.ok(step, command);
+			assert.equal(step.if, undefined, `${command} must also run on ARM`);
+		}
 	});
 
 	it("creates exactly one unpublished draft when none matches", async () => {

@@ -186,6 +186,19 @@ describe("release gate — packaging-config drift guard", () => {
 });
 
 describe("release gate — asset inventory", () => {
+	for (const missing of [
+		`LearnHarness-${VERSION}-arm64.AppImage`,
+		`LearnHarness-${VERSION}-arm64.deb`,
+		"latest-linux-arm64.yml",
+	]) {
+		it(`rejects a draft missing only ${missing}`, () => {
+			const release = healthyRelease(VERSION);
+			release.assets = release.assets.filter((entry) => entry.name !== missing);
+			const verdict = verifyAssets(release, expectedAssets(VERSION));
+			assert.deepEqual(verdict, { ok: false, errors: [`${missing}: missing from the release`] });
+		});
+	}
+
 	it("passes a complete draft and names every deviation", () => {
 		assert.ok(verifyAssets(healthyRelease(VERSION), expectedAssets(VERSION)).ok);
 		const release = healthyRelease(VERSION);
