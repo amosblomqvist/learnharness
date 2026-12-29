@@ -13,7 +13,7 @@ export const LEVEL_FILTER = "Level";
 export const LEVEL_ANY = "Level: any";
 export const CLEAR = "Clear";
 /** The out-of-date part of the pronunciation filter's count. */
-export const outOfDateCount = (n: number) => `· ${n} out of date`;
+export const outOfDateCount = (n: number) => `(${n} out of date)`;
 
 /** The level names, by the assessor's level; null is a word never assessed. */
 export const NOT_ASSESSED = "Not assessed yet";
@@ -67,8 +67,7 @@ export const SECTIONS = {
   pronunciation: "Pronunciation", level: "Level", ladders: "Ladders", mistakes: "Mistakes and fixes", met: "Where you met it",
   schedule: "Review schedule", decided: "How the level was decided",
 } as const;
-export const movedNote = (date: string) => `Adjusted by the app · ${date}`;
-export const assessedNote = (date: string) => `Tutor assessment · ${date}`;
+export const MOVED_NOTE = "Adjusted by the app.";
 export const ONE_DAY = "All answers are from one day.";
 /** The ability names, by drill form. */
 export const STEP_NAMES = {
@@ -103,6 +102,7 @@ export function stillNeeds(counted: { answers: number; days: number; types: numb
 export const HEARING_NEEDS_SPEECH = "Hearing tests need speech set up.";
 export const unpromptedLine = (n: number) => `Used on your own ${n} ${n === 1 ? "time" : "times"}.`;
 export const NO_MISTAKES = "No mistakes on this word.";
+export const NO_EXAMPLES = "No examples yet.";
 export const MISTAKE_LABELS = { wrote: "You wrote", correct: "Correct", yours: "Your wording", natural: "Natural", fix: "Fix: " } as const;
 export const OUTCOMES = { wrong: "wrong", partial: "partly right", right: "right", unnatural: "unnatural", rightUnnatural: "right, unnatural", fixed: "fixed since" } as const;
 export const UNPROMPTED_PLACE = "used on your own";
@@ -113,16 +113,16 @@ export const SHOWN_PER_SECTION = 5;
 export const showAll = (n: number) => `Show all ${n}`;
 export const SHOW_NEWEST = "Show newest five";
 export const SCHEDULE = {
-  next: "Next review", last: "Last review", lapses: "Times forgotten", none: "None yet.",
+  next: "Next review", last: "Last review", lapses: "Times forgotten", none: "None yet",
   saidUnknown: "Not scheduled. You said you don't know it, so it waits for a lesson.",
   notYet: "Not scheduled yet.",
-  dueNow: "Due now.",
-  laterToday: "Later today.",
+  dueNow: "Due now",
+  laterToday: "Later today",
 } as const;
-export const overdueSince = (date: string) => `Overdue since ${date}.`;
-export const dueOn = (date: string, days: number) => `${date} (in ${days} ${days === 1 ? "day" : "days"}).`;
+export const overdueSince = (date: string) => `Overdue since ${date}`;
+export const dueOn = (date: string, days: number) => `${date} (in ${days} ${days === 1 ? "day" : "days"})`;
 export const DECIDED = {
-  reason: "Reason:", weak: "Weak points:", noWeak: "none noted.", noAssessment: "No assessment yet.",
+  weak: "Weak points:", noAssessment: "No assessment yet.",
 } as const;
 
 /** The pronunciation button in the panel. */

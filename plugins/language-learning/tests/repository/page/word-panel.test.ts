@@ -116,9 +116,17 @@ test("the level is the tutor's assessment, named for what it is; a word never as
   let panel = await page.open("买单");
   const level = panel.querySelector('[data-section="level"]')!;
   assert.equal(text(level.querySelector(".lr-words-level__name")), "Produces with help");
-  assert.equal(text(level.querySelector(".lr-words-small")), `Tutor assessment · ${shortDate("2026-11-27T13:00:00.000Z")}`);
+  assert.equal(level.querySelector(".lr-words-level__name")!.getAttribute("data-level"), "produces_with_help", "for its colour");
+  assert.equal(text(level.querySelector(".lr-words-date")), shortDate("2026-11-27T13:00:00.000Z"));
   panel = await page.open("刷卡");
-  assert.equal(text(panel.querySelector('[data-section="level"] .lr-words-level__name')), "Not assessed yet");
+  assert.equal(panel.querySelector('[data-section="level"] .lr-words-level'), null);
+  // Every empty section is one note in the same look.
+  panel.querySelector<HTMLButtonElement>('[data-section="decided"] .host-disclosure')!.click();
+  for (const [key, line] of [["level", "Not assessed yet."], ["mistakes", "No mistakes on this word."], ["met", "No examples yet."], ["decided", "No assessment yet."], ["schedule", SCHEDULE.notYet]] as const) {
+    const body = panel.querySelector(`[data-section="${key}"] .lr-words-section__body`)!;
+    assert.deepEqual([...body.children].map(node => [node.className, text(node)]), [["lr-words-small", line]], key);
+    assert.equal(text(panel.querySelector(`[data-section="${key}"] .lr-words-section__stat`)), "", `${key} has no count`);
+  }
 });
 
 test("a level the app moved into its range is not called the tutor's assessment", async () => {
@@ -128,7 +136,8 @@ test("a level the app moved into its range is not called the tutor's assessment"
   };
   const page = await mounted(({ "买单": moved }));
   const level = (await page.open("买单")).querySelector('[data-section="level"]')!;
-  assert.equal(text(level.querySelector(".lr-words-small")), `Adjusted by the app · ${shortDate("2026-11-30T09:00:00.000Z")}`);
+  assert.equal(text(level.querySelector(".lr-words-small")), "Adjusted by the app.");
+  assert.equal(text(level.querySelector(".lr-words-date")), shortDate("2026-11-30T09:00:00.000Z"));
   assert.ok(!text(level).includes("tutor"), "the tutor did not judge it");
 });
 
@@ -266,7 +275,9 @@ test("Mistakes and fixes: every wrong or partial answer newest first, helped or 
   assert.ok(text(items[1]!).includes("Your wording") && text(items[1]!).includes("我买单今天") && text(items[1]!).includes("今天我买单"), "an unnatural answer's two wordings");
   assert.ok(text(items[2]!).includes("partly right"));
   assert.ok(text(items[2]!).includes("fixed since"), "answered right at that step afterwards");
-  assert.ok(text(items[0]!).includes("Written · Recall it with a cue"));
+  assert.ok(text(items[0]!).includes("Written: Recall it with a cue"));
+  assert.equal(text(panel.querySelector('[data-section="mistakes"] .host-disclosure')), "Mistakes and fixes");
+  assert.equal(text(panel.querySelector('[data-section="mistakes"] .lr-words-section__stat')), "3", "the count is apart from the label");
 });
 
 test("a miss cleared by a later pass at a harder step is no longer missed on its step; it is a past mistake marked fixed since", async () => {
@@ -306,7 +317,8 @@ test("Where you met it: quotes newest first, each linked to its session by title
   assert.equal(text(entries[0]!.querySelector(".lr-words-quote")), "我来买单。");
   assert.equal(entries[0]!.querySelector(".lr-words-quote")!.getAttribute("lang"), "zh");
   const link = entries[0]!.querySelector(".lr-words-session") as HTMLButtonElement;
-  assert.equal(text(link), `Paying the bill · ${shortDate("2026-11-27T09:00:00.000Z")}`);
+  assert.equal(text(link), "Paying the bill");
+  assert.equal(text(entries[0]!.querySelector(".lr-words-date")), shortDate("2026-11-27T09:00:00.000Z"));
   link.click();
   assert.deepEqual(page.deps.sessions, ["c-y"], "opens the session, not the message");
   assert.ok(text(entries[2]!).includes("Fix: 服务员，我要买单。"));
@@ -383,7 +395,7 @@ test("the review schedule reports overdue dates, and the folded assessment gives
   const page = await mounted(({ "买单": billDetail }));
   const panel = await page.open("买单");
   const schedule = panel.querySelector('[data-section="schedule"]')!;
-  assert.ok(text(schedule).includes(`Overdue since ${shortDate("2026-11-27T09:00:00.000Z")}.`));
+  assert.ok(text(schedule).includes(`Overdue since ${shortDate("2026-11-27T09:00:00.000Z")}`));
   assert.ok(text(schedule).includes("Times forgotten"));
   assert.ok(text(schedule).includes("1"));
   const decided = panel.querySelector('[data-section="decided"]')!;
