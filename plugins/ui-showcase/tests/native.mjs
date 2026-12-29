@@ -399,9 +399,9 @@ await runPackagedProof(async ({ page, api, base, fixture, evidence, screenshot }
   await click("toggle"); await waitState("controls", { enabled: false });
   assert.equal(await page.$eval(`${example("text-input")} input`, node => node.disabled), true);
   await reset("controls"); await waitState("controls", { enabled: true, mixed: true, number: "3" });
-  await page.locator(`${example("single-options")} [aria-label="Plain option"]`).click();
+  await page.locator(`${example("single-options")} [aria-label="A Plain option"]`).click();
   await page.keyboard.press("ArrowDown");
-  assert.equal(await page.$eval(`${example("single-options")} [aria-label="Math option"]`, node => document.activeElement === node), true);
+  assert.equal(await page.$eval(`${example("single-options")} [aria-label="B Math option"]`, node => document.activeElement === node), true);
   await page.keyboard.press("Space"); await waitState("choices", { single: ["b"] });
   await page.locator(`${example("multi-options")} [aria-label="Plain option"]`).click();
   await page.locator(`${example("multi-options")} [aria-label="Rich option"]`).click(); await waitState("choices", { multiple: ["a", "c"] });

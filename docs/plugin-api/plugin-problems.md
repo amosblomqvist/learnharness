@@ -492,6 +492,7 @@ export interface PluginProblemEditorProps<Q = JsonValue> extends PluginProblemMo
     readonly active: boolean;
     readonly submission: PluginProblemSubmissionState;
     onChange(submission: PluginProblemSubmissionState): void;
+    readonly submitRowContainer?: HTMLElement;
 }
 ```
 
@@ -502,6 +503,7 @@ export interface PluginProblemEditorProps<Q = JsonValue> extends PluginProblemMo
 - [active](#pluginproblemeditorprops-active)
 - [submission](#pluginproblemeditorprops-submission)
 - [onChange](#pluginproblemeditorprops-onchange)
+- [submitRowContainer](#pluginproblemeditorprops-submitrowcontainer)
 
 ### PluginProblemEditorProps active
 
@@ -526,6 +528,14 @@ onChange(submission: PluginProblemSubmissionState): void;
 | `submission` | `PluginProblemSubmissionState` |
 
 **Returns:** `void`.
+
+### PluginProblemEditorProps submitRowContainer
+
+The same place beside Submit as in PluginQuestionEditorProps.
+
+```ts
+readonly submitRowContainer?: HTMLElement;
+```
 
 ## PluginProblemInput
 

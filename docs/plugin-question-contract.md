@@ -248,6 +248,15 @@ Apply controlled updates without echoing publication or resetting identical sele
 composition. Async mounts/late callbacks are exact-occurrence/generation scoped: obsolete
 handles cannot publish, focus, consume keys or receive speech.
 
+`submitRowContainer` is an empty element beside Submit for one small control of yours, such
+as an “I don't know” button. It takes no space while empty. It belongs to that one editor
+mount: the app hides it whenever it hides the editor and removes it with the editor.
+Disable your control when `active` is false. The control counts as part of the answer:
+Tab goes from it to the host's thinking field, Escape and Enter work as in the editor,
+Space only presses it, and a button there never submits the form. When the question has no
+thinking field and you use this place, the app leaves out the line above Submit. Older app
+versions don't pass it, so keep the control inside the editor when it is `undefined`.
+
 An editor handle can also opt into **Settings → Appearance → Adapt question layout**
 with `getPreferredContentWidth?(): number | undefined | Promise<number | undefined>`.
 Return a positive finite number of CSS pixels for the posed content, including the

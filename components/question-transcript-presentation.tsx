@@ -1,6 +1,6 @@
 "use client";
 
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { useDisclosure } from "@/components/disclosure-store";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
@@ -27,8 +27,21 @@ export function QuestionTranscriptPrompt({ question, details, questionRef, detai
 	</>;
 }
 
+/** Keeps the first paragraph next to its label; later paragraphs remain separate. */
+export const DISCLOSURE_TEXT = "inline [&>p:first-child]:inline [&>p:first-child]:m-0";
+export function DisclosureLabel({ children }: { children: string }) {
+	return <span className="font-medium text-muted-foreground">{`${children}: `}</span>;
+}
+
 /** Why and Answer share the same presentation and disclosure setting. */
 export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; text: string }) {
+	return <QuestionDisclosureFrame label={label}>
+		<DisclosureLabel>{label}</DisclosureLabel>
+		<ToolContentResponse className={DISCLOSURE_TEXT}>{text}</ToolContentResponse>
+	</QuestionDisclosureFrame>;
+}
+
+export function QuestionDisclosureFrame({ label, children }: { label: "Why" | "Answer"; children: ReactNode }) {
 	const [open, setOpen] = useDisclosure("why");
 	return (
 		<div className="mt-2" data-testid={label === "Why" ? "tucked-explanation" : "tucked-answer"}>
@@ -46,9 +59,7 @@ export function QuestionDisclosure({ label, text }: { label: "Why" | "Answer"; t
 			</button>
 			{open && (
 				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
-					<span className="font-medium text-muted-foreground">{`${label}: `}</span>
-					{/* Keep the first paragraph next to its label; later paragraphs remain separate. */}
-					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{text}</ToolContentResponse>
+					{children}
 				</div>
 			)}
 		</div>

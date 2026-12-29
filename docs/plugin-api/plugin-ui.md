@@ -4,8 +4,10 @@
 
 [API index](README.md) · [Controlled host UI](../plugin-authoring.md#controlled-host-ui)
 
+- [PluginAnswerDisclosureProps](#pluginanswerdisclosureprops)
 - [PluginAnsweredOption](#pluginansweredoption)
 - [PluginAnsweredOptionsProps](#pluginansweredoptionsprops)
+- [PluginAnswerPart](#pluginanswerpart)
 - [PluginBadgeProps](#pluginbadgeprops)
 - [PluginButtonColors](#pluginbuttoncolors)
 - [PluginButtonColorState](#pluginbuttoncolorstate)
@@ -29,6 +31,7 @@
 - [PluginHighlightCodeResult](#pluginhighlightcoderesult)
 - [PluginInputProps](#plugininputprops)
 - [PluginKnowledgePickerProps](#pluginknowledgepickerprops)
+- [PluginLearnerAnswerProps](#pluginlearneranswerprops)
 - [PluginMarkdownProps](#pluginmarkdownprops)
 - [PluginMenuItem](#pluginmenuitem)
 - [PluginMenuProps](#pluginmenuprops)
@@ -48,6 +51,7 @@
 - [PluginSurfaceTarget](#pluginsurfacetarget)
 - [pluginSurfaceTargetBrand](#pluginsurfacetargetbrand) — supporting declaration
 - [PluginTextareaProps](#plugintextareaprops)
+- [PluginTextDirection](#plugintextdirection)
 - [PluginTextFieldProps](#plugintextfieldprops)
 - [PluginThinkingPickerProps](#pluginthinkingpickerprops)
 - [PluginToggleProps](#plugintoggleprops)
@@ -57,6 +61,38 @@
 - [PluginWidgetHandle](#pluginwidgethandle)
 - [PluginWidgetOptions](#pluginwidgetoptions)
 - [PluginWorkerResultProps](#pluginworkerresultprops)
+
+## PluginAnswerDisclosureProps
+
+Public SDK type, exported as `PluginAnswerDisclosureProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAnswerDisclosureProps {
+    label: "Why" | "Answer";
+    parts: readonly PluginAnswerPart[];
+}
+```
+
+**Related types:** [PluginAnswerPart](plugin-ui.md#pluginanswerpart).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginanswerdisclosureprops-label)
+- [parts](#pluginanswerdisclosureprops-parts)
+
+### PluginAnswerDisclosureProps label
+
+```ts
+label: "Why" | "Answer";
+```
+
+### PluginAnswerDisclosureProps parts
+
+At least one. Each part starts on its own line.
+
+```ts
+parts: readonly PluginAnswerPart[];
+```
 
 ## PluginAnsweredOption
 
@@ -118,6 +154,57 @@ label: string;
 
 ```ts
 options: readonly PluginAnsweredOption[];
+```
+
+## PluginAnswerPart
+
+Public SDK type, exported as `PluginAnswerPart`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginAnswerPart {
+    label?: string;
+    markdown: string;
+    lang?: string;
+    dir?: PluginTextDirection;
+}
+```
+
+**Related types:** [PluginTextDirection](plugin-ui.md#plugintextdirection).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [label](#pluginanswerpart-label)
+- [markdown](#pluginanswerpart-markdown)
+- [lang](#pluginanswerpart-lang)
+- [dir](#pluginanswerpart-dir)
+
+### PluginAnswerPart label
+
+Heading of a later part, such as "Also accepted". The first part always uses
+the section's own label and must not have one.
+
+```ts
+label?: string;
+```
+
+### PluginAnswerPart markdown
+
+```ts
+markdown: string;
+```
+
+### PluginAnswerPart lang
+
+Language and direction of the text only, not of its label.
+
+```ts
+lang?: string;
+```
+
+### PluginAnswerPart dir
+
+```ts
+dir?: PluginTextDirection;
 ```
 
 ## PluginBadgeProps
@@ -478,6 +565,7 @@ Public SDK type, exported as `PluginChoiceOption`. Import with `import type`; th
 ```ts
 export interface PluginChoiceOption extends PluginChoiceContent {
     disabled?: boolean;
+    dontKnow?: true;
 }
 ```
 
@@ -486,11 +574,22 @@ export interface PluginChoiceOption extends PluginChoiceContent {
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
 - [disabled](#pluginchoiceoption-disabled)
+- [dontKnow](#pluginchoiceoption-dontknow)
 
 ### PluginChoiceOption disabled
 
 ```ts
 disabled?: boolean;
+```
+
+### PluginChoiceOption dontKnow
+
+The app's own dashed "I don't know" row. At most one, and it must be last,
+with only a key and a label. Choosing it clears every other choice in either
+mode, choosing another option clears it, and pressing it again selects nothing.
+
+```ts
+dontKnow?: true;
 ```
 
 ## PluginCodeHighlightRange
@@ -1151,6 +1250,48 @@ onChange: PluginUiCallback<readonly string[]>;
 
 ```ts
 disabled?: boolean;
+```
+
+## PluginLearnerAnswerProps
+
+Public SDK type, exported as `PluginLearnerAnswerProps`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginLearnerAnswerProps {
+    text: string;
+    lang?: string;
+    dir?: PluginTextDirection;
+}
+```
+
+**Related types:** [PluginTextDirection](plugin-ui.md#plugintextdirection).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [text](#pluginlearneranswerprops-text)
+- [lang](#pluginlearneranswerprops-lang)
+- [dir](#pluginlearneranswerprops-dir)
+
+### PluginLearnerAnswerProps text
+
+Plain text; line breaks are kept. Blank text shows nothing.
+
+```ts
+text: string;
+```
+
+### PluginLearnerAnswerProps lang
+
+Language and direction of the answer only, not of the heading.
+
+```ts
+lang?: string;
+```
+
+### PluginLearnerAnswerProps dir
+
+```ts
+dir?: PluginTextDirection;
 ```
 
 ## PluginMarkdownProps
@@ -2026,6 +2167,14 @@ export interface PluginTextareaProps extends PluginTextFieldProps {
 rows?: number;
 ```
 
+## PluginTextDirection
+
+Public SDK type, exported as `PluginTextDirection`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export type PluginTextDirection = "ltr" | "rtl" | "auto";
+```
+
 ## PluginTextFieldProps
 
 Public SDK type, exported as `PluginTextFieldProps`. Import with `import type`; the SDK has no runtime exports.
@@ -2224,6 +2373,8 @@ export interface PluginUi {
     mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
     mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
     mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
+    mountAnswerDisclosure(container: HTMLElement, props: PluginAnswerDisclosureProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnswerDisclosureProps>;
+    mountLearnerAnswer(container: HTMLElement, props: PluginLearnerAnswerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginLearnerAnswerProps>;
     mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginConfidencePickerProps>;
     mountConfidenceReadout(container: HTMLElement, props: PluginConfidenceReadoutProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginConfidenceReadoutProps>;
     mountSettingsRows(container: HTMLElement, props: PluginSettingsSchema, options: PluginWidgetOptions): PluginWidgetHandle<PluginSettingsSchema>;
@@ -2243,7 +2394,7 @@ export interface PluginUi {
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnswerDisclosureProps](plugin-ui.md#pluginanswerdisclosureprops), [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginLearnerAnswerProps](plugin-ui.md#pluginlearneranswerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2267,6 +2418,8 @@ export interface PluginUi {
 - [mountDisclosure](#pluginui-mountdisclosure)
 - [mountOptionList](#pluginui-mountoptionlist)
 - [mountAnsweredOptions](#pluginui-mountansweredoptions)
+- [mountAnswerDisclosure](#pluginui-mountanswerdisclosure)
+- [mountLearnerAnswer](#pluginui-mountlearneranswer)
 - [mountConfidencePicker](#pluginui-mountconfidencepicker)
 - [mountConfidenceReadout](#pluginui-mountconfidencereadout)
 - [mountSettingsRows](#pluginui-mountsettingsrows)
@@ -2583,7 +2736,8 @@ mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: P
 ### PluginUi mountOptionList
 
 Native question-option presentation and local selection mechanics only.
-No assessment, native question submission, or inferred special options.
+No assessment, native question submission, or inferred special options; mark
+an "I don't know" option with dontKnow yourself.
 
 ```ts
 mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
@@ -2612,6 +2766,40 @@ mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, 
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `PluginWidgetHandle<PluginAnsweredOptionsProps>`.
+
+### PluginUi mountAnswerDisclosure
+
+The app's own collapsible Why or Answer section for an answered card. The app
+owns whether it is open: it follows the learner's Appearance setting and the
+Why shortcut together with the app's own cards.
+
+```ts
+mountAnswerDisclosure(container: HTMLElement, props: PluginAnswerDisclosureProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnswerDisclosureProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginAnswerDisclosureProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginAnswerDisclosureProps>`.
+
+### PluginUi mountLearnerAnswer
+
+The app's own "Your answer" block for what the learner typed. Never collapsible.
+
+```ts
+mountLearnerAnswer(container: HTMLElement, props: PluginLearnerAnswerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginLearnerAnswerProps>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginLearnerAnswerProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginWidgetHandle<PluginLearnerAnswerProps>`.
 
 ### PluginUi mountConfidencePicker
 

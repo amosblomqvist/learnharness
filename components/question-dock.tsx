@@ -54,7 +54,7 @@ import type { PrepareBuiltinSubmission } from "./plugin-submission-adapters";
 import { LearnerImageStrip, useLearnerImageClipboard } from "./learner-image-clipboard";
 import type { ClipboardImageDraft } from "./clipboard-images";
 import { ConfidenceControl, QC_CONFIDENCE_ROW, QC_CONFIDENCE_LABEL, QC_CONFIDENCE_TRACK, QC_CONFIDENCE_VALUE } from "@/components/confidence-rail";
-import { QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
+import { DontKnowOptionRow, QuestionOptionRow, QuestionOptionMark, QC_OPTION_LIST, QC_OPTION_ROW, QC_OPTION_MARK, QC_OPTION_LABEL, QC_OPTION_LETTER } from "@/components/question-option-presentation";
 import {
 	ANSWER_COLUMN_FRAME,
 	ANSWER_OPTIONS_PAD,
@@ -926,24 +926,10 @@ function QuestionDockForm({
 				})}
 
 				{kind === "quiz" && (
-					<button
-						type="button"
-						onClick={() =>
-							setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))
-						}
-						data-kbdrow={optionCount}
-						aria-pressed={sel.dontKnow}
-						className={cn(
-							// Option-row layout + radio circle (owner); the dashed
-							// outline stays — this is the deliberate non-answer.
-							QC_OPTION_ROW, "border-dashed",
-							sel.dontKnow ? "border-primary text-foreground" : "text-muted-foreground",
-							kbdIdx === optionCount && !sel.dontKnow && "ring-1 ring-border bg-accent/40",
-						)}
-					>
-						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>I don't know</span>
-					</button>
+					<DontKnowOptionRow selected={sel.dontKnow} highlighted={kbdIdx === optionCount} data-kbdrow={optionCount}
+						onClick={() => setSel((prev) => ({ ...prev, selected: new Set(), otherSelected: false, dontKnow: !prev.dontKnow }))}>
+						I don't know
+					</DontKnowOptionRow>
 				)}
 
 				{kind === "ask" && (

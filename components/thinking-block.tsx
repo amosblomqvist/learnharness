@@ -27,12 +27,20 @@ function LearnerRail({ className, ...props }: ComponentProps<"div">) {
 
 /** The recorded answer is not a thinking disclosure. It stays readable even
  * when the learner collapses all thinking rows. */
-export function LearnerAnswer({ text, images }: { text?: string; images?: readonly Readonly<ImageContent>[] }) {
+export function LearnerAnswer({ text, images, plain = false, lang, dir }: {
+	text?: string;
+	images?: readonly Readonly<ImageContent>[];
+	/** Exactly the typed text: no file or citation chips. */
+	plain?: boolean;
+	/** Of the answer, not of the heading. */
+	lang?: string;
+	dir?: "ltr" | "rtl" | "auto";
+}) {
 	if (!text && !images?.length) return null;
 	return (
 		<LearnerRail data-testid="your-answer" className="mt-2">
 			<div className="font-medium uppercase tracking-wide text-muted-foreground">Your answer</div>
-			{text && <div className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground"><PathText text={text} /></div>}
+			{text && <div lang={lang} dir={dir} className="lh-prose mt-1.5 whitespace-pre-wrap text-foreground">{plain ? text : <PathText text={text} />}</div>}
 			<SubmittedImages images={images} />
 		</LearnerRail>
 	);

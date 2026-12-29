@@ -103,7 +103,13 @@ export interface PluginChoiceContent {
 	/** Rich noninteractive presentation in place of the visible label. */
 	content?: PluginUiContent;
 }
-export interface PluginChoiceOption extends PluginChoiceContent { disabled?: boolean }
+export interface PluginChoiceOption extends PluginChoiceContent {
+	disabled?: boolean;
+	/** The app's own dashed "I don't know" row. At most one, and it must be last,
+	 * with only a key and a label. Choosing it clears every other choice in either
+	 * mode, choosing another option clears it, and pressing it again selects nothing. */
+	dontKnow?: true;
+}
 export interface PluginOptionListProps {
 	/** Accessible group name, not a visible heading. */
 	label: string;
@@ -122,6 +128,28 @@ export interface PluginAnsweredOption extends PluginChoiceContent {
 export interface PluginAnsweredOptionsProps {
 	label: string;
 	options: readonly PluginAnsweredOption[];
+}
+export type PluginTextDirection = "ltr" | "rtl" | "auto";
+export interface PluginAnswerPart {
+	/** Heading of a later part, such as "Also accepted". The first part always uses
+	 * the section's own label and must not have one. */
+	label?: string;
+	markdown: string;
+	/** Language and direction of the text only, not of its label. */
+	lang?: string;
+	dir?: PluginTextDirection;
+}
+export interface PluginAnswerDisclosureProps {
+	label: "Why" | "Answer";
+	/** At least one. Each part starts on its own line. */
+	parts: readonly PluginAnswerPart[];
+}
+export interface PluginLearnerAnswerProps {
+	/** Plain text; line breaks are kept. Blank text shows nothing. */
+	text: string;
+	/** Language and direction of the answer only, not of the heading. */
+	lang?: string;
+	dir?: PluginTextDirection;
 }
 export type PluginConfidenceValue = 0 | 30 | 50 | 70 | 90 | 100;
 export interface PluginConfidencePickerProps {
@@ -378,10 +406,17 @@ export interface PluginUi {
 	/** Controlled inline disclosure. No modal layer or persisted expansion. */
 	mountDisclosure(container: HTMLElement, props: PluginDisclosureProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginDisclosureProps>;
 	/** Native question-option presentation and local selection mechanics only.
-	 * No assessment, native question submission, or inferred special options. */
+	 * No assessment, native question submission, or inferred special options; mark
+	 * an "I don't know" option with dontKnow yourself. */
 	mountOptionList(container: HTMLElement, props: PluginOptionListProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginOptionListProps>;
 	/** Native answered-option paint with caller-supplied selected/correct flags. */
 	mountAnsweredOptions(container: HTMLElement, props: PluginAnsweredOptionsProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnsweredOptionsProps>;
+	/** The app's own collapsible Why or Answer section for an answered card. The app
+	 * owns whether it is open: it follows the learner's Appearance setting and the
+	 * Why shortcut together with the app's own cards. */
+	mountAnswerDisclosure(container: HTMLElement, props: PluginAnswerDisclosureProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginAnswerDisclosureProps>;
+	/** The app's own "Your answer" block for what the learner typed. Never collapsible. */
+	mountLearnerAnswer(container: HTMLElement, props: PluginLearnerAnswerProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginLearnerAnswerProps>;
 	/** Native six-stop confidence control. No automatic submission/persistence. */
 	mountConfidencePicker(container: HTMLElement, props: PluginConfidencePickerProps, options: PluginWidgetOptions): PluginFocusableWidgetHandle<PluginConfidencePickerProps>;
 	/** Static native confidence rail and percentage, not an assessment. */

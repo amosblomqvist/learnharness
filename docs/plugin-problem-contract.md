@@ -218,6 +218,8 @@ and `onChange`. State is `{status:"empty"}` or `{status:"unready"|"ready",value:
 A ready editor value is mandatory even when an interceptor has pending external input.
 The required handle has `update`, `focus`, `dispose`; optional `handleKeyDown` and
 `appendTranscript` use the same editor-handle vocabulary as teaching questions.
+`submitRowContainer` is the [same place beside Submit](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime)
+as in a question editor.
 The optional `getPreferredContentWidth()` follows the [same width contract](plugin-question-contract.md#7-frontend-slots-drafts-and-lifetime):
 base a positive finite CSS-pixel preference on posed content, not the submission draft.
 Only an expanded, adopted editor with **Adapt question layout** enabled may widen

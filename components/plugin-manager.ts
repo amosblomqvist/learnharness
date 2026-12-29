@@ -541,10 +541,12 @@ export class PluginFrontendManager {
 				dispose,
 			};
 		}) as PluginFrontendContext["registerSettings"];
-		const ownedEditorMount = <Props extends { signal: AbortSignal }, Result>(mount: (container: HTMLElement, props: Props) => Result) =>
+		const ownedEditorMount = <Props extends { signal: AbortSignal; submitRowContainer?: HTMLElement }, Result>(mount: (container: HTMLElement, props: Props) => Result) =>
 			(container: HTMLElement, props: Props): Result => {
-				const unbind = bindPluginContentScope(container, props.signal, life.controller.signal, false);
-				props.signal.addEventListener("abort", unbind, { once: true });
+				// The place beside Submit belongs to the same editor mount.
+				for (const root of [container, props.submitRowContainer]) {
+					if (root) props.signal.addEventListener("abort", bindPluginContentScope(root, props.signal, life.controller.signal, false), { once: true });
+				}
 				return mount(container, props);
 			};
 		const thisManager = this;

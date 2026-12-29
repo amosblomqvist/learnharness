@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import { PluginProblemDockContent } from "../components/plugin-problem-dock.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
+import { managedSlotPlugin } from "./helpers/plugin-slot-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
@@ -30,7 +31,7 @@ async function dom() {
 	};
   parsed.window.HTMLElement.prototype.blur = function () { if (active === this) active = parsed.document.body; };
   const previous = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, HTMLElement: parsed.window.HTMLElement,
+  for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, MutationObserver: parsed.window.MutationObserver, HTMLElement: parsed.window.HTMLElement,
     CustomEvent: parsed.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, navigator: { userAgent: "", platform: "" }, ResizeObserver: class { observe() {} disconnect() {} },
     fetch: async () => Response.json({ settings: { version: 1 } }),
   })) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -39,7 +40,7 @@ async function dom() {
   cleanup = async () => { await act(async () => { root.unmount(); }); };
   return async (element: React.ReactNode) => { await act(async () => { root.render(element); }); };
 }
-async function fixture(options: { missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; choiceEditor?: boolean; handleKeyDown?: (key: PluginQuestionEditorKey) => "handled" | "pass" } = {}) {
+async function fixture(options: { submitControl?: boolean; missing?: boolean; available?: boolean; ready?: boolean; prepare?: PreparePluginProblemSubmission; choiceEditor?: boolean; handleKeyDown?: (key: PluginQuestionEditorKey) => "handled" | "pass" } = {}) {
   const renderRoot = await dom();
   const draft: PluginProblemDraft = { submission: { status: "empty" }, thinking: "original thinking" };
   const uiStore = createPluginUiStore(), activation = new AbortController(), ui = uiStore.createUi({ signal: activation.signal });
@@ -53,6 +54,7 @@ async function fixture(options: { missing?: boolean; available?: boolean; ready?
     }
     const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "code-editor"; textarea.value = "initial code";
     textarea.addEventListener("input", () => props.onChange({ status: "ready", value: textarea.value })); container.append(textarea);
+    if (options.submitControl) { const button = container.ownerDocument.createElement("button"); button.id = "submit-control"; props.submitRowContainer!.append(button); }
     props.onChange({ status: "ready", value: "initial code" });
     return { update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposals++; } };
   } } };
@@ -175,7 +177,7 @@ test("native plugin problem editor composes choice widget focus and selection wi
   assert.deepEqual(calls, ["Enter"]); assert.deepEqual(f.state.inputs[0], { type: "plugin-problem-submission", problemId: snapshot.problemId, occurrence, submission: "b", thinking: "original thinking" });
   // Tab flashes the box it lands in; the boxes are told apart by their left edge.
   const boxes = [...document.querySelectorAll<HTMLElement>("[data-lh-flash-box]")];
-  assert.equal(boxes.length, 2, "the editor and the thinking field");
+  assert.equal(boxes.length, 3, "the editor, the thinking field and the empty place beside Submit");
   boxes.forEach((box, index) => { box.getBoundingClientRect = () => ({ left: index * 100, top: 0, right: index * 100 + 50, bottom: 20, width: 50, height: 20 }) as DOMRect; });
   const flashed = () => [...document.querySelectorAll<HTMLElement>(".lh-focus-flash")].map(outline => outline.style.left);
   clearFocusFlash();
@@ -330,4 +332,31 @@ test("sync and async submitted mount failures remove partial footer content and 
     assert.match(document.body.textContent!, /saved code|YOUR THINKING/);
     assert.doesNotMatch(document.body.textContent!, /partial footer|partial code|PRIVATE_SOLUTION/);
   }
+});
+
+test("a plugin control beside practice Submit belongs to the editor", async () => {
+  const f = await fixture({ submitControl: true });
+  const control = document.getElementById("submit-control")!, slot = f.editorProps.submitRowContainer!;
+  const press = async (key: string) => { await act(async () => { capturePluginQuestionKey({ key, target: document.activeElement, preventDefault() {} } as unknown as KeyboardEvent); }); };
+  assert.equal(slot.parentElement!.nextElementSibling, document.querySelector('[data-testid="practice-send"]'));
+  assert.equal(control.closest("[data-lh-flash-box]"), slot);
+  for (const key of ["Tab", "Escape"]) {
+    control.focus(); await press(key);
+    assert.equal(document.activeElement, document.querySelector('[data-testid="practice-thinking-field"] [data-file-path-input]'));
+  }
+  control.focus(); await press("Enter"); assert.equal(f.state.inputs.length, 1);
+  f.state.available = false; await f.render();
+  assert.equal(slot.isConnected, false); assert.equal(document.querySelector("[data-plugin-submit-slot]")!.hasAttribute("hidden"), true);
+  clearFocusFlash();
+});
+
+test("a real plugin can bind Tab in the place beside practice Submit for as long as its editor lives", async () => {
+  const f = await fixture({ missing: true }), plugin = await managedSlotPlugin();
+  try {
+    f.replaceRegistration(plugin.problem()); await f.render();
+    assert.equal(plugin.mounts.length, 1); plugin.assertBound(0);
+    f.replaceRegistration({ ...plugin.problem() }); await f.render();
+    assert.equal(plugin.mounts.length, 2); plugin.assertRetired(0); plugin.assertBound(1);
+    f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
+  } finally { await plugin.manager.dispose(); }
 });

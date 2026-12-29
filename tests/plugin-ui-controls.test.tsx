@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { createRoot } from "react-dom/client";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host";
+import { applyExpandByDefault, toggleAllDisclosures } from "../components/disclosure-store";
 import { InteractionLayersProvider } from "../components/interaction-layers";
 import { installModalDom } from "./modal-dom";
 import { chooseDropdown, dropdownMenu } from "./helpers/dropdown.ts";
@@ -115,7 +116,7 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	const live = slot(target), answered = slot(target);
 	const handle = await mounted(() => ui.mountOptionList(live, { label: "Choices", mode: "single", options: rows, selected: ["a"], onChange: value => { chosen.push(value); } }, options));
 	await mounted(() => ui.mountAnsweredOptions(answered, { label: "Result", options: [
-		{ key: "a", label: "selected right", correct: true, selected: true }, { key: "b", label: "selected wrong", correct: false, selected: true },
+		{ key: "a", label: "selected right", letter: "A", correct: true, selected: true }, { key: "b", label: "selected wrong", correct: false, selected: true },
 		{ key: "c", label: "unselected right", correct: true, selected: false }, { key: "d", label: "unselected wrong", correct: false, selected: false },
 		{ key: "e", label: "ungraded selected", selected: true, description: "Feedback detail" }, { key: "f", label: "ungraded unselected", selected: false },
 	] }, options));
@@ -124,6 +125,7 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	assert.equal(c!.querySelector("a"), null, "markdown links inside an option are passive presentation"); assert.match(c!.textContent!, /Link.*math/s);
 	const description = document.getElementById(c!.getAttribute("aria-describedby")!);
 	assert.equal(description?.textContent, "Details"); assert.equal(description?.closest("[inert]"), null);
+	assert.deepEqual([a, b, c].map(row => row!.getAttribute("aria-label")), ["A Alpha", "Beta", "Gamma"], "a letter is part of the name, as on the app's own rows");
 	handle.focus(); assert.equal(document.activeElement, a);
 	await act(async () => { assert.equal(key(a!, "ArrowDown").defaultPrevented, true); }); assert.equal(document.activeElement, c); assert.deepEqual(chosen, []);
 	assert.equal(key(c!, "Enter").defaultPrevented, false, "the editor/host retains Enter ownership");
@@ -135,9 +137,52 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	assert.deepEqual(resultRows.map(row => row.querySelector('[data-mark]')?.getAttribute("data-mark") ?? null), ["check", "x", "check", null, null, null]);
 	assert.match(resultRows[0]!.className, /border-success\/60 bg-success\/10/); assert.match(resultRows[1]!.className, /border-error\/60 bg-error\/10/);
 	assert.match(resultRows[2]!.className, /border-success\/40/); assert.match(resultRows[4]!.className, /border-primary bg-accent/);
+	assert.equal(resultRows[0]!.getAttribute("aria-label"), "A selected right, selected, correct option");
 	assert.equal(resultRows[2]!.getAttribute("aria-label"), "unselected right, not selected, correct option");
 	const feedbackDetail = document.getElementById(resultRows[4]!.getAttribute("aria-describedby")!);
 	assert.equal(feedbackDetail?.textContent, "Feedback detail"); assert.equal(feedbackDetail?.closest("[inert]"), null);
+}));
+
+for (const mode of ["single", "multiple"] as const) test(`the "I don't know" row is the app's own dashed row and stays exclusive (${mode})`, () => fixture(async ({ ui, target, options }) => {
+	const chosen: (readonly string[])[] = [];
+	const rows: PluginChoiceOption[] = [{ key: "a", label: "Alpha" }, { key: "b", label: "Beta" }, { key: "idk", label: "I don't know", dontKnow: true }];
+	const handle = await mounted(() => ui.mountOptionList(target, { label: "Choices", mode, options: rows, selected: ["a"], onChange: value => { chosen.push(value); handle.update({ selected: value }); } }, options));
+	const [a, b, idk] = [...target.querySelectorAll<HTMLButtonElement>("button[data-plugin-choice]")];
+	assert.match(idk!.className, /border-dashed/); assert.equal(idk!.textContent, "I don't know"); assert.equal(idk!.getAttribute("aria-pressed"), "false");
+	b!.focus(); await act(async () => { key(b!, "ArrowDown"); }); assert.equal(document.activeElement, idk);
+	for (const button of [idk, idk, idk, b]) await act(async () => button!.click());
+	assert.deepEqual(chosen, [["idk"], [], ["idk"], ["b"]]);
+	await act(async () => a!.click()); assert.deepEqual(chosen.at(-1), mode === "single" ? ["a"] : ["b", "a"]);
+	const rejects = (props: object) => assert.throws(() => handle.update(props), TypeError);
+	rejects({ options: [rows[2]!, rows[0]!, rows[1]!] });
+	rejects({ options: [rows[0]!, rows[1]!, { ...rows[2]!, key: "x" }, rows[2]!] });
+	rejects({ options: [...rows.slice(0, 2), { ...rows[2]!, letter: "C" }] });
+	rejects({ options: [...rows.slice(0, 2), { ...rows[2]!, dontKnow: false }] });
+	rejects({ mode: "multiple", selected: ["a", "idk"] });
+}));
+
+test("Why/Answer and Your answer are the app's own, with language and direction on the text only", () => fixture(async ({ ui, target, options }) => {
+	const first = slot(target), second = slot(target), typed = slot(target);
+	const parts = [{ markdown: "**ذهبتُ**", lang: "ar", dir: "rtl" as const }, { label: "Also accepted", markdown: "رحتُ", lang: "ar", dir: "rtl" as const }, { label: "Why", markdown: "Past tense." }];
+	const handle = await mounted(() => ui.mountAnswerDisclosure(first, { label: "Answer", parts }, options));
+	await mounted(() => ui.mountAnswerDisclosure(second, { label: "Why", parts: [{ markdown: "Because." }] }, options));
+	const answer = await mounted(() => ui.mountLearnerAnswer(typed, { text: " @src/a.ts\nسوق ", lang: "ar", dir: "auto" }, options));
+	assert.equal(first.textContent, "Answer"); assert.equal(second.textContent, "Why");
+	await act(async () => first.querySelector("button")!.click());
+	assert.match(first.textContent!, /^Hide answerAnswer: ذهبتُAlso accepted: رحتُWhy: Past tense\.$/); assert.equal(second.textContent, "Why", "a press opens one section");
+	const texts = [...first.querySelectorAll("[lang]")];
+	assert.deepEqual(texts.map(node => [node.getAttribute("lang"), node.getAttribute("dir"), node.textContent]), [["ar", "rtl", "ذهبتُ"], ["ar", "rtl", "رحتُ"]]);
+	assert.ok(texts[0]!.querySelector('[data-streamdown="strong"], strong'));
+	await act(async () => { toggleAllDisclosures("why", false); }); assert.match(second.textContent!, /Because/); assert.match(first.textContent!, /Past tense/);
+	await act(async () => { applyExpandByDefault("why", false); }); assert.equal(first.textContent, "Answer"); assert.equal(second.textContent, "Why");
+	const rail = typed.querySelector('[data-testid="your-answer"]')!;
+	assert.equal(rail.querySelector("[lang]")!.textContent, " @src/a.ts\nسوق ", "exactly the typed text, without file chips");
+	assert.equal(rail.querySelector("[lang]")!.getAttribute("dir"), "auto"); assert.equal(rail.hasAttribute("lang"), false); assert.match(rail.textContent!, /^Your answer/);
+	await act(async () => answer.update({ text: " \n" })); assert.equal(typed.textContent, "");
+	assert.throws(() => handle.update({ parts: [] }), TypeError);
+	assert.throws(() => handle.update({ label: "Because" as "Why" }), TypeError);
+	assert.throws(() => handle.update({ parts: [{ ...parts[0]!, label: "Answer" }] }), TypeError);
+	assert.throws(() => answer.update({ dir: "sideways" as "auto" }), TypeError);
 }));
 
 test("confidence uses native geometry and six focused stops; readouts accept historical non-stop percentages", () => fixture(async ({ ui, target, options }) => {

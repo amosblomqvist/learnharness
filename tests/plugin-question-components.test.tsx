@@ -9,6 +9,7 @@ import { createInteractionLayers } from "../components/interaction-layers.tsx";
 import { PluginQuestionDockContent } from "../components/plugin-question-dock.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
+import { managedSlotPlugin } from "./helpers/plugin-slot-editor.ts";
 import type { PreparePluginQuestionSubmission } from "../components/plugin-submission-adapters.ts";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
@@ -35,7 +36,7 @@ let cleanup: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 afterEach(async () => { await cleanup?.(); restore?.(); cleanup = undefined; restore = undefined; });
 
-async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmission; keyboard?: boolean; thinking?: boolean; check?: boolean; missing?: boolean; available?: boolean; append?: boolean; asyncMount?: boolean; deferPublication?: boolean; ready?: boolean; reconciliation?: "ready" | "syncing" | "failed"; editorFails?: boolean; choiceEditor?: boolean; handleKeyDown?: PluginQuestionEditorHandle["handleKeyDown"]; question?: PluginQuestionRenderer["mountQuestion"] } = {}) {
+async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmission; keyboard?: boolean; thinking?: boolean; check?: boolean; missing?: boolean; available?: boolean; append?: boolean; asyncMount?: boolean; deferPublication?: boolean; ready?: boolean; reconciliation?: "ready" | "syncing" | "failed"; editorFails?: boolean; choiceEditor?: boolean; handleKeyDown?: PluginQuestionEditorHandle["handleKeyDown"]; question?: PluginQuestionRenderer["mountQuestion"]; submitControl?: boolean } = {}) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	let active: Element = dom.document.body;
 	Object.defineProperty(dom.document, "activeElement", { get: () => active });
@@ -45,7 +46,7 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	};
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
+	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } }, WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		fetch: async (url: string) => { if (url === "/api/stt/token") return Response.json({ token: "fake" }); assert.equal(url, "/api/settings"); return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" }); },
 	})) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -65,6 +66,7 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 			return { ...editor, update(value) { state.updates.push(value.active); editor.update(value.answer, value.active); } };
 		}
 		const textarea = container.ownerDocument.createElement("textarea"); textarea.id = "plugin-editor"; container.append(textarea);
+		if (options.submitControl) { const button = container.ownerDocument.createElement("button"); button.id = "submit-control"; button.textContent = "I don't know"; props.submitRowContainer!.append(button); }
 		if (!options.deferPublication) props.onChange({ status: "ready", value: "  code\n" });
 		const handle: PluginQuestionEditorHandle = { ...(options.handleKeyDown ? { handleKeyDown: options.handleKeyDown } : {}), update(value) { state.updates.push(value.active); }, focus() { textarea.focus(); }, dispose() { state.disposed++; },
 			...(options.append ? { async appendTranscript(text: string) { state.speech.push(text); await delivery.promise; props.onChange({ status: "ready", value: `  code\n${text}` }); } } : {}) };
@@ -248,6 +250,59 @@ async function pressQuestionKey(key: string, extra = {}) {
 	await act(async () => { capturePluginQuestionKey(event as unknown as KeyboardEvent); target.dispatchEvent(event); });
 	return event;
 }
+
+for (const thinking of [true, false]) test(`a plugin control beside Submit belongs to the editor (thinking field: ${thinking})`, async () => {
+	const calls: string[] = [];
+	const f = await fixture({ submitControl: true, thinking, handleKeyDown(key) { calls.push(key); return "pass"; } });
+	const control = document.getElementById("submit-control")!, slot = f.editorProps.submitRowContainer!;
+	const submit = document.querySelector('button[type="submit"]')!;
+	assert.equal(slot.parentElement!.nextElementSibling, submit, "it sits directly before Submit");
+	assert.equal(slot.closest("[data-plugin-mount]"), slot);
+	assert.equal(control.closest("[data-lh-flash-box]"), slot, "arriving here must not outline the thinking field");
+	control.focus(); await pressQuestionKey("Tab");
+	assert.equal(document.activeElement, thinking ? document.querySelector("[data-file-path-input]") : document.getElementById("plugin-editor"));
+	control.focus(); await pressQuestionKey("Escape");
+	assert.equal(document.activeElement, thinking ? document.querySelector("[data-file-path-input]") : document.body);
+	assert.deepEqual(calls, ["Tab", "Escape"], "the editor's own key hook goes first");
+	let page = 0; const onPage = () => { page++; }; document.addEventListener("keydown", onPage);
+	control.focus();
+	assert.equal((await pressQuestionKey(" ")).defaultPrevented, false); assert.equal(page, 0, "Space stays with the control");
+	await pressQuestionKey(" ", { ctrlKey: true }); assert.equal(page, 1);
+	document.removeEventListener("keydown", onPage);
+	const form = document.querySelector("form")!;
+	const send = async (submitter: Element) => { await act(async () => { form.dispatchEvent(Object.assign(new window.Event("submit", { bubbles: true, cancelable: true }), { submitter })); }); };
+	await send(control); assert.equal(f.state.sent.length, 0, "an untyped plugin button is no submit button");
+	await send(submit); assert.equal(f.state.sent.length, 1);
+	control.focus(); await pressQuestionKey("Enter"); assert.equal(f.state.sent.length, 2);
+});
+
+test("the place beside Submit follows its editor: hidden with it, replaced with it, gone with it", async () => {
+	const f = await fixture({ submitControl: true });
+	const first = f.editorProps.submitRowContainer!;
+	f.state.reconciliation = "syncing"; f.state.available = false; await f.render();
+	assert.equal(first.isConnected, true); assert.equal(first.parentElement!.hasAttribute("hidden"), false);
+	f.state.reconciliation = "ready"; f.state.available = true;
+	f.replaceRegistration({ ...f.registration!, renderer: { ...f.registration!.renderer } }); await f.render();
+	const second = f.editorProps.submitRowContainer!;
+	assert.notEqual(second, first); assert.equal(first.isConnected, false);
+	assert.equal(document.querySelectorAll("#submit-control").length, 1);
+	await act(async () => { f.editorProps.onChange({ status: "broken" } as never); });
+	assert.equal(document.querySelector("[data-plugin-submit-slot]")!.hasAttribute("hidden"), true, "a failed editor takes its control out of sight");
+	f.replaceRegistration(undefined); await f.render();
+	assert.equal(second.isConnected, false); assert.equal(document.getElementById("submit-control"), null);
+});
+
+test("a real plugin can bind Tab in the place beside Submit for as long as its editor lives", async () => {
+	const f = await fixture({ missing: true }), plugin = await managedSlotPlugin();
+	try {
+		f.replaceRegistration(plugin.question()); await f.render();
+		assert.equal(plugin.mounts.length, 1); plugin.assertBound(0);
+		assert.ok(plugin.mounts[0]!.fields[1]!.closest("[data-plugin-submit-slot]"));
+		f.replaceRegistration({ ...plugin.question() }); await f.render();
+		assert.equal(plugin.mounts.length, 2); plugin.assertRetired(0); plugin.assertBound(1);
+		f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
+	} finally { await plugin.manager.dispose(); }
+});
 
 test("native plugin question editor uses controlled option UI without bypassing capture, field cycle or host submission", async () => {
 	const calls: string[] = [];
@@ -591,11 +646,13 @@ for (const check of [false, true]) test(`healthy ${check ? "teach" : "probe"} th
 	assert.ok(submit); assert.equal(submit.disabled, false);
 	assert.equal(submit.textContent, "Submit answer");
 	assert.equal(input.classList.contains("min-h-[4.5rem]"), false, "even teaching starts with the approved compact field");
-	const hint = submit.parentElement?.querySelector('span[aria-hidden="true"]')!;
+	const row = submit.closest(".lh-submit-row")!;
+	const hint = row.querySelector('span[aria-hidden="true"]')!;
 	assert.ok(hint); assert.equal(hint.textContent, "↵ submits · ⇧↵ newline");
 	for (const token of ["pl-1.5", "text-xs", "text-muted-foreground"]) assert.ok(hint.classList.contains(token), token);
-	assert.ok(submit.parentElement?.classList.contains("p-1"));
-	for (const token of ["ml-auto", "h-9", "rounded-[6px]", "px-3.5", "text-sm", "font-medium"]) assert.ok(submit.classList.contains(token), token);
+	assert.ok(row.classList.contains("p-1"));
+	assert.ok(submit.parentElement?.classList.contains("ml-auto"));
+	for (const token of ["h-9", "rounded-[6px]", "px-3.5", "text-sm", "font-medium"]) assert.ok(submit.classList.contains(token), token);
 	assert.equal(document.getElementById("plugin-editor")?.closest("form"), null, "arbitrary plugin DOM stays outside the host form");
 	assert.equal(Array.from(document.querySelectorAll("button")).some(button => button.textContent === "Dismiss question"), false);
 	assert.equal(f.state.dismissed, 0);
