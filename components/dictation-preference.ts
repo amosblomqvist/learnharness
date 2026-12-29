@@ -8,6 +8,7 @@ import {
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 
 export type DictationRunConfig = Required<DictationSettings>;
+export type ConfirmedDictationRunConfig = DictationRunConfig & { deepgramKeyPresent?: boolean };
 const resolve = (section: DictationSettings): DictationRunConfig => ({ ...FACTORY_SETTINGS.dictation, ...section });
 const INITIAL = { section: undefined as DictationSettings | undefined, language: undefined as DictationLanguage | undefined, selectedEngine: undefined as DictationEngineId | null | undefined, saving: false, error: null as string | null };
 
@@ -19,6 +20,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	let revision = 0;
 	let needsRead = true;
 	let unconfirmedSelection = false;
+	let deepgramKeyPresent: boolean | undefined;
 	const listeners = new Set<() => void>();
 	const publish = (patch: Partial<typeof INITIAL>) => {
 		snapshot = { ...snapshot, ...patch };
@@ -35,7 +37,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 			try {
 				const res = await request("/api/settings", { cache: "no-store" });
 				if (!res.ok) throw new Error();
-				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown };
+				const body = await res.json() as { settings: UserSettings | null; dictationEngine?: unknown; deepgramKeyPresent?: unknown };
 				if (!("settings" in body)) throw new Error();
 				const record = sanitizeUserSettings(body.settings);
 				if (body.settings !== null && record === null) throw new Error();
@@ -44,6 +46,7 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 				needsRead = false;
 				unconfirmedSelection = false;
 				const selectedEngine = isDictationEngineId(body.dictationEngine) || body.dictationEngine === null ? body.dictationEngine : undefined;
+				deepgramKeyPresent = typeof body.deepgramKeyPresent === "boolean" ? body.deepgramKeyPresent : undefined;
 				publish({ section, language: resolve(section).language, selectedEngine, error: preserveSaveError && snapshot.error === "Could not save dictation settings. Try again." ? snapshot.error : null });
 				return resolve(section);
 			} catch {
@@ -105,12 +108,13 @@ export function createDictationLanguageStore(request: typeof fetch, saved: () =>
 	/** Preferences can remain cached for UI/navigation, but audio routing
 	 * must use a fresh server snapshot at each start. Failed engine writes
 	 * remain fail-closed until a confirmed save/explicit refresh. */
-	async function confirmRecordingConfig(): Promise<DictationRunConfig | null> {
+	async function confirmRecordingConfig(): Promise<ConfirmedDictationRunConfig | null> {
 		await getConfig();
 		await loadConfig(true, true);
 		const config = await getConfig();
 		if (snapshot.selectedEngine === undefined) throw new Error("Could not confirm dictation engine. Try again.");
-		return snapshot.selectedEngine === null ? null : { ...config, engine: snapshot.selectedEngine };
+		return snapshot.selectedEngine === null ? null : { ...config, engine: snapshot.selectedEngine,
+			...(snapshot.selectedEngine === "deepgram" ? { deepgramKeyPresent } : {}) };
 	}
 
 	return {

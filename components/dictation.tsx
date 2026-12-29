@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
-import { useSettingsDialog } from "@/components/settings/settings-dialog";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { publishRecording, setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
-import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
+import { DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
 export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
@@ -20,7 +20,6 @@ const METER_FLOOR_DB = -50;
 const METER_CEILING_DB = -10;
 export const METER_TICK_MS = 60;
 export const METER_CELLS = 48;
-export const DEEPGRAM_KEY_ID = "DEEPGRAM_API_KEY";
 export const DICTATION_ACTIVE_ELSEWHERE = "Dictation is active elsewhere";
 
 let recordingOwner: symbol | null = null;
@@ -108,6 +107,7 @@ export function useDictationTarget(append: (text: string) => void, claimed: bool
 
 export type DictationPhase = "idle" | "connecting" | "recording" | "stopping";
 export interface DictationDestination { id: string; append: (text: string) => void | Promise<void> }
+export type DictationSetupRequest = { focusRevision: number | undefined };
 export type Dictation = {
 	phase: DictationPhase;
 	destinationId: string;
@@ -115,8 +115,8 @@ export type Dictation = {
 	toggleFor: (destination: DictationDestination) => void;
 	finishFor: (destinationId: string) => Promise<void>;
 	error: string | null;
-	/** Settings destination for missing setup, not a transport failure. */
-	setupRow?: string | null;
+	/** A failed explicit start may offer setup only in its original surface. */
+	setupRequest?: DictationSetupRequest | null;
 	levelRef: { current: number };
 	active: boolean;
 	toggle: () => void;
@@ -137,6 +137,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const primary = destination === "primary";
 	const owner = useRef(Symbol("dictation")).current;
 	const { confirmRecordingConfig, selectedEngine } = useDictationLanguage();
+	const layers = useOptionalInteractionLayers();
 	const [phase, setPhaseState] = useState<DictationPhase>("idle");
 	const phaseRef = useRef<DictationPhase>("idle");
 	const setPhase = useCallback((next: DictationPhase) => { phaseRef.current = next; setPhaseState(next); }, []);
@@ -145,7 +146,9 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const disabledRef = useRef(disabled);
 	disabledRef.current = disabled;
 	const [error, setError] = useState<string | null>(null);
-	const [setupRow, setSetupRow] = useState<string | null>(null);
+	const [setupRequest, setSetupRequest] = useState<DictationSetupRequest | null>(null);
+	const startFocus = useRef<number | undefined>(undefined);
+	const clearError = useCallback(() => { setSetupRequest(null); setError(null); }, []);
 	const levelRef = useRef(0);
 	const appendRef = useRef(append);
 	appendRef.current = append;
@@ -171,7 +174,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 	selectedRef.current = selectedEngine;
 	// Warm only the selected streaming engine, not every mounted input.
 	useEffect(() => { if (selectedEngine === "deepgram") warmDeepgram(); }, [selectedEngine]);
-	useEffect(() => { if (phaseRef.current === "idle") { setError(null); setSetupRow(null); } }, [selectedEngine]);
 
 	const stopMic = useCallback(() => {
 		for (const track of streamRef.current?.getTracks() ?? []) track.stop();
@@ -203,7 +205,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			appendPendingRef.current = false;
 			appendFailureRef.current = deliveryFailure && failed ? failed : null;
 			if (failed) {
-				if (failed.error instanceof DictationSetupError) setSetupRow("dictation");
+				if (failed.error instanceof DictationSetupError) setSetupRequest({ focusRevision: startFocus.current });
 				setError(failed.error instanceof Error ? failed.error.message : "Dictation failed");
 			}
 			if (recordingOwner === owner) {
@@ -213,7 +215,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 			for (const waiter of waitersRef.current.splice(0)) {
 				if (failed) waiter.reject(failed.error); else waiter.resolve();
 			}
-			if (warmNext && wasOwner && selectedRef.current === "deepgram") warmDeepgram();
+			if (warmNext && wasOwner && selectedRef.current === "deepgram" && !(failed?.error instanceof DictationSetupError)) warmDeepgram();
 		};
 		if (appended && typeof (appended as PromiseLike<unknown>).then === "function") {
 			appendPendingRef.current = true;
@@ -260,12 +262,13 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const target = destination ?? { id: "main", append: primary ? questionTarget ?? appendRef.current : (text: string) => appendRef.current(text) };
 		if (recordingOwner !== null && recordingOwner !== owner) {
 			// Report on the mic that was pressed, not the last destination.
-			setDestinationId(target.id); setSetupRow(null); setError(DICTATION_ACTIVE_ELSEWHERE);
+			setDestinationId(target.id); setSetupRequest(null); setError(DICTATION_ACTIVE_ELSEWHERE);
 			return;
 		}
 		destinationRef.current = target; setDestinationId(target.id);
 		recordingOwner = owner; recordingTarget = target.append; setDictationActive(true);
-		setError(null); setSetupRow(null); appendFailureRef.current = null;
+		clearError(); appendFailureRef.current = null;
+		startFocus.current = layers?.getFocusRevision();
 		setPhase("connecting");
 		const gen = ++genRef.current;
 		const controller = new AbortController();
@@ -273,7 +276,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		try {
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
-			if (!config) throw new DictationSetupError("Choose a dictation engine in Settings.", "dictation");
+			if (!config) throw new DictationSetupError("Choose a dictation engine.");
 			const session = await startDictationSession(config, {
 				ready: () => { if (gen === genRef.current && phaseRef.current === "connecting") setPhase("recording"); },
 				limit: () => { if (gen === genRef.current) stop(); },
@@ -315,7 +318,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 				? "Microphone permission denied" : error instanceof Error ? error.message : "Dictation unavailable";
 			cleanup("", { error: new Error(message) });
 		}
-	}, [confirmRecordingConfig, cleanup, owner, primary, setPhase, stop]);
+	}, [confirmRecordingConfig, cleanup, clearError, layers, owner, primary, setPhase, stop]);
 
 	const cancel = useCallback(() => { if (phaseRef.current !== "idle") cleanup(); }, [cleanup]);
 	const finishCurrent = useCallback((): Promise<void> => new Promise((resolve, reject) => {
@@ -351,14 +354,12 @@ export function useDictation({ append, destination = "primary", disabled = false
 		return publishRecording({ kind, stopping: phase === "stopping", stop, controls });
 	}, [phase, kind, stop, controls]);
 	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
-	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, controlRef };
+	return { phase, destinationId, toggleFor, finishFor, error, setupRequest, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError, controlRef };
 }
 
 /** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
-	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, controlRef } = dictation;
-	const { open: openSettings } = useSettingsDialog();
-	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
+	const { phase, levelRef, toggle, active, blocked, controlRef } = dictation;
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
@@ -378,13 +379,10 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		return () => ro.disconnect();
 	}, [active]);
 	if (!active) {
-		return <Hint label={row ? "Open settings" : "Dictate"} action={row ? undefined : "toggle-dictation"} side="top">
-			<button type="button" onClick={() => {
-				if (row) { clearError(); openSettings("keys", row); } else toggle();
-			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Dictate"}
-				data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
+		return <Hint label="Dictate" action="toggle-dictation" side="top">
+			<button type="button" onClick={toggle} disabled={disabled || blocked} aria-label="Dictate" data-testid="dictation-toggle"
 				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
-				<MicIcon aria-hidden className={error ? "size-3.5 shrink-0 text-destructive" : "size-3.5 shrink-0"} />
+				<MicIcon aria-hidden className="size-3.5 shrink-0" />
 				<span className="lh-dictate-label max-w-full truncate">Dictate</span>
 			</button>
 		</Hint>;

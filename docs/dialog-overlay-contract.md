@@ -54,13 +54,15 @@ traversal. Accepted actions dismiss only that selection, never a selection made 
 while a plugin operation settles. Plugin result surfaces and panel entries use the
 existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
-### Dictation failure notice
+### Dictation setup and runtime errors
 
-The notice sits in the originating input's layout, including in an open dialog
-or a floating or docked companion. It is not a new interaction layer and does
-not move focus on failure. Its buttons accept explicit Tab entry only from its
-own eligible input or mic; covered or hidden notices cannot claim keys. Only
-setup errors offer the existing Settings deep link.
+A failed Dictate command with missing setup opens **Set up dictation** only
+while the originating input is eligible and focus hasn't moved to a newer
+owner. It uses the model setup frame and the Dictation controls from Settings.
+The recorder releases capture before setup opens. Closing returns focus to the
+originating input (or its mic) if still eligible; it never restarts capture.
+Other errors stay in the originating layout, including in a docked or floating
+Side Question, without acquiring a new layer or changing the Tab cycle.
 
 ### Recording sign over a dialog
 

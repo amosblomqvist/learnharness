@@ -24,7 +24,9 @@ export interface HostDialogProps {
 	ownerId?: LayerId | null;
 	openingLease?: OpeningLease;
 	initialFocusRef?: RefObject<HTMLElement | null>;
-	/** Context to focus if the original opener is no longer eligible. */
+	/** Prefer a command's input over its toolbar invoker, if still eligible. */
+	returnFocusTarget?: HTMLElement;
+	/** Context to focus if neither the preferred target nor opener is eligible. */
 	returnFocusFallback?: HTMLElement;
 	headingRef?: RefObject<HTMLElement | null>;
 	/** Existing visual root: classes, styles, ref and test IDs are retained. */
@@ -47,7 +49,7 @@ function assignRef(ref: Ref<HTMLElement> | undefined, node: HTMLElement | null) 
 }
 
 function OpenHostDialog({
-	onClose, layerId, ownerId, openingLease, initialFocusRef, headingRef, returnFocusFallback,
+	onClose, layerId, ownerId, openingLease, initialFocusRef, headingRef, returnFocusTarget, returnFocusFallback,
 	frame = <div />, backdropProps = {}, children, ...labels
 }: HostDialogProps) {
 	const controller = useInteractionLayers();
@@ -118,8 +120,11 @@ function OpenHostDialog({
 		const generation = controller.getGeneration();
 		const focusRevision = controller.getFocusRevision();
 		const opener = openerRef.current;
-		setTimeout(() => { controller.restoreFocus(opener, generation, focusRevision, openingLease, returnFocusFallback); }, 0);
-	}, [controller, openingLease, returnFocusFallback]);
+		setTimeout(() => {
+			controller.restoreFocus(returnFocusTarget ?? opener, generation, focusRevision, openingLease,
+				(returnFocusTarget && opener) || returnFocusFallback);
+		}, 0);
+	}, [controller, openingLease, returnFocusTarget, returnFocusFallback]);
 
 	const originalRef = frame.props.ref;
 	const frameRef = useCallback((node: HTMLElement | null) => {

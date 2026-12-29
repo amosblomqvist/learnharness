@@ -1175,7 +1175,7 @@ export function Chat({
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
 		active: recording.destinationId === "main" && recording.active,
 		error: recording.destinationId === "main" ? recording.error : null,
-		setupRow: recording.destinationId === "main" ? recording.setupRow : null,
+		setupRequest: recording.destinationId === "main" ? recording.setupRequest : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
 	/* When a dictation run ends, the bare composer takes focus (owner
@@ -1289,7 +1289,7 @@ export function Chat({
 		const owns = recording.destinationId === destinationId;
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
 			blocked: !owns && recording.active, error: owns ? recording.error : null,
-			setupRow: owns ? recording.setupRow : null, clearError: recording.clearError, levelRef: recording.levelRef,
+			setupRequest: owns ? recording.setupRequest : null, clearError: recording.clearError, levelRef: recording.levelRef,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
 	};

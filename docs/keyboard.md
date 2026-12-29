@@ -194,11 +194,11 @@ open question's thinking field, else the message box, and focus stays where it
 is. Native Side Questions retain their own close, Enter and dictation behavior.
 The separator uses Left/Right to resize.
 
-When dictation fails, focus stays in the current surface. Tab from its input or
-mic enters the notice's actions, including **Open settings** for setup errors.
-Enter or Space activates the focused action. Tab past the last action returns
-to the input or mic, then normal navigation resumes. This does not change
-Escape or the shortcut for retrying dictation.
+If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
+Tab moves through the dialog; Escape closes it after any open menu or editor
+has handled its own Escape. **Done** closes setup without starting a recording.
+Other dictation failures leave focus in place and do not change the usual Tab
+cycle. Press **Mod+D** to try again.
 
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
