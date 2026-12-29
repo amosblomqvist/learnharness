@@ -120,8 +120,9 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 						key={id}
 						type="button"
 						data-testid={segmentTestId(id)}
-						// Keyboard focus only: scrolling on press would move the
-						// segment out from under the pointer.
+						aria-pressed={id === selected}
+						// Not for focus from a press: scrolling would move the segment
+						// out from under the pointer.
 						onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) reveal(i, false); }}
 						onClick={() => {
 							if (id !== selected) clicked.current = id;
@@ -143,7 +144,7 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 	);
 }
 
-/** For the pointer only: Tab reaches every segment and scrolls it into view. */
+/** For the pointer only: focusing a segment scrolls it into view by itself. */
 function RowArrow({ side, onPage }: { side: "left" | "right"; onPage: () => void }) {
 	const left = side === "left", Icon = left ? ChevronLeftIcon : ChevronRightIcon;
 	return (

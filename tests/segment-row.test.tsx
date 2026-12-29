@@ -108,6 +108,7 @@ describe("SegmentRow", () => {
 		assert.deepEqual(row.arrows(), [false, false]);
 		assert.deepEqual(row.scrolls, []);
 		assert.equal(row.find("row")!.textContent, "TeachingPracticeAll");
+		assert.deepEqual(["teach", "practice", "all"].map((id) => row.find(`segment-${id}`)!.getAttribute("aria-pressed")), ["false", "false", "true"]);
 	});
 
 	it("opens at the selected segment, also when plugins arrive after the first render", async () => {
@@ -136,7 +137,7 @@ describe("SegmentRow", () => {
 		assert.deepEqual(row.scrolls, [{ left: 100, behavior: "smooth" }]);
 	});
 
-	it("keyboard focus reveals a segment; focus from a press does not move it", async () => {
+	it("focus reveals a segment, except focus from a press", async () => {
 		const row = await mount(withPlugin, "teach");
 		await row.fire("segment-lang", "focusin");
 		assert.equal(row.position(), 100);
