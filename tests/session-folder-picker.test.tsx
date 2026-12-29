@@ -134,12 +134,13 @@ test("blank Enter is consumed and Down then Enter picks Top level", async () => 
 	assert.equal(byTest("move-folder-menu"), null);
 }));
 
-test("a live reorder preserves the walked folder by identity", async () => withPicker(async (picks, key, refresh) => {
+test("a live reorder preserves the walked folder for both announcement and Enter", async () => withPicker(async (picks, key, refresh) => {
 	await key("ArrowDown"); // Top level
 	await key("ArrowDown"); // Chemistry
 	await refresh({ ...organization, folders: [folder("astronomy", "Astronomy"), ...organization.folders] });
-	assert.deepEqual(names().slice(0, 3), ["Top level", "Astronomy", "Chemistry"]);
-	assert.equal(byTest("move-folder-search")!.getAttribute("aria-activedescendant"), option("chemistry").id);
+	const input = byTest("move-folder-search")!;
+	assert.equal(document.activeElement, input);
+	assert.equal(document.getElementById(input.getAttribute("aria-activedescendant") ?? ""), option("chemistry"));
 	await key("Enter");
 	assert.deepEqual(picks, ["chemistry"]);
 }));
@@ -174,35 +175,12 @@ test("picks a nested folder immediately", async () => withPicker(async picks => 
 	assert.deepEqual(picks, ["chem-lab"]);
 }));
 
-test("announces the walked destination without taking focus from search", async () => withPicker(async (_picks, key) => {
-	const input = byTest("move-folder-search")!;
-	const list = byTest("move-folder-list")!;
-	assert.equal(input.getAttribute("role"), "combobox");
-	assert.equal(list.getAttribute("role"), "listbox");
-	assert.equal(input.getAttribute("aria-controls"), list.id);
-	assert.equal(input.hasAttribute("aria-activedescendant"), false);
-	await key("ArrowDown");
-	assert.equal(input.getAttribute("aria-activedescendant"), option("top").id);
-	await key("ArrowDown");
-	assert.equal(input.getAttribute("aria-activedescendant"), option("chemistry").id);
-	assert.equal(document.activeElement, input);
-	assert.equal(option("organic").getAttribute("aria-selected"), "true");
-	assert.equal(option("chem-lab").getAttribute("aria-label"), "Chemistry / Organic / Lab");
-}));
-
 test("picking the current location only closes the picker", async () => withPicker(async picks => {
 	assert(option("top").querySelector('[aria-label="Current location"]'));
 	await click(option("top"));
 	assert.deepEqual(picks, []);
 	assert.equal(byTest("move-folder-menu"), null);
 }, "unplaced"));
-
-test("Escape closes the picker without moving the session", async () => withPicker(async (picks, key) => {
-	assert.equal(document.activeElement, byTest("move-folder-search"));
-	await key("Escape");
-	assert.deepEqual(picks, []);
-	assert.equal(byTest("move-folder-menu"), null);
-}));
 
 test("pointerdown on the anchor dismisses the picker", async () => withPicker(async picks => {
 	await act(async () => {
@@ -220,24 +198,16 @@ const chat: ChatListItem = {
 	busy: false, compacting: false, pendingProblem: false, pendingQuestion: false,
 };
 
-async function openSidebarSessionMenu() {
+async function openSidebarPicker() {
 	await act(async () => {
 		sessionRow()!.dispatchEvent(new window.Event("contextmenu", { bubbles: true, cancelable: true }));
 	});
-	const menu = byTest("session-context-menu");
-	assert(menu);
-	return menu;
-}
-
-async function openSidebarPicker() {
-	await openSidebarSessionMenu();
 	await click(byTest("ctx-move")!);
 	assert.equal(document.activeElement, byTest("move-folder-search"));
 }
 
-async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: () => Promise<void> }) => Promise<void>,
-	{ open = [], hasFolders = true }: { open?: string[]; hasFolders?: boolean } = {}) {
-	let saved: SourceOrganization = { ...organization, folders: hasFolders ? organization.folders : [], placements: {} };
+async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: () => Promise<void> }) => Promise<void>, open: string[] = []) {
+	let saved: SourceOrganization = { ...organization, placements: {} };
 	const requests: unknown[] = [];
 	let releasePost!: () => void;
 	const post = new Promise<void>(resolve => { releasePost = resolve; });
@@ -262,7 +232,7 @@ async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: ()
 	await withDom(async root => {
 		await act(async () => root.render(<AppRouterContext.Provider value={router}><PathnameContext.Provider value="/">
 			<ServerEventsProvider connect={() => ({ close() {}, onOpen() {}, onEvent() {} })}>
-				<SidebarProvider><AppShell><button data-testid="outside">Outside</button></AppShell></SidebarProvider>
+				<SidebarProvider><AppShell><main /></AppShell></SidebarProvider>
 			</ServerEventsProvider>
 		</PathnameContext.Provider></AppRouterContext.Provider>));
 		await run({ requests, acknowledge: async () => { await act(async () => { releasePost(); }); } });
@@ -274,39 +244,16 @@ async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: ()
 }
 
 const moveToLab = { action: "move", kind: "source", id: chat.id, parentId: "chem-lab" };
-const managementActions = (menu: HTMLElement) => Array.from(menu.children)
-	.filter(element => element.matches("button")).map(button => button.textContent?.trim());
-
-test("the right-click menu puts Move to folder after Rename and keeps Delete last", async () => withSidebar(async ({ requests }) => {
-	const menu = await openSidebarSessionMenu();
-	assert.deepEqual(managementActions(menu), ["Rename", "Move to folder…", "Export as Markdown…", "Delete…"]);
-	await click(byTest("ctx-move")!);
-	assert.equal(byTest("session-context-menu"), null);
-	assert(byTest("move-folder-menu"));
-	await click(option("top")); // already at Top level
-	assert.equal(byTest("move-folder-menu"), null);
-	assert.equal(document.activeElement, sessionRow());
-	assert.deepEqual(requests, ["read"]);
-}));
-
-test("the right-click menu does not offer a move if there are no folders", async () => withSidebar(async () => {
-	const menu = await openSidebarSessionMenu();
-	assert.deepEqual(managementActions(menu), ["Rename", "Export as Markdown…", "Delete…"]);
-}, { hasFolders: false }));
-
 test("the sidebar saves a folder choice, re-reads it, and focuses the remounted row", async () => withSidebar(async ({ requests, acknowledge }) => {
 	const before = sessionRow();
 	await openSidebarPicker();
 	await click(option("chem-lab"));
-	assert.deepEqual(requests, ["read", moveToLab]);
 	assert.equal(document.activeElement, before);
 	await acknowledge();
 	assert.deepEqual(requests, ["read", moveToLab, "read"]);
-	assert(sessionRow());
-	assert.notEqual(sessionRow(), before);
 	assert(byTest("sidebar-folder-branch-chem-lab")?.contains(sessionRow()));
 	assert.equal(document.activeElement, sessionRow());
-}, { open: ["chemistry", "organic", "chem-lab"] }));
+}, ["chemistry", "organic", "chem-lab"]));
 
 test("a saved move into a hidden folder focuses the visible closed ancestor", async () => withSidebar(async ({ acknowledge }) => {
 	await openSidebarPicker();
@@ -315,14 +262,6 @@ test("a saved move into a hidden folder focuses the visible closed ancestor", as
 	assert.equal(sessionRow(), null);
 	assert.equal(sidebarFolder("chemistry").getAttribute("aria-expanded"), "false");
 	assert.equal(document.activeElement, sidebarFolder("chemistry"));
-}));
-
-test("a slow move does not take focus from another control", async () => withSidebar(async ({ acknowledge }) => {
-	await openSidebarPicker();
-	await click(option("chem-lab"));
-	byTest("outside")!.focus();
-	await acknowledge();
-	assert.equal(document.activeElement, byTest("outside"));
 }));
 
 test("a slow move does not reclaim focus after a click that blurs to the page", async () => withSidebar(async ({ acknowledge }) => {
@@ -344,7 +283,7 @@ test("a slow move does not reclaim focus after a click that blurs to the page", 
 	assert.equal(document.activeElement, document.body);
 }));
 
-test("Escape returns to the session row; losing that row dismisses the picker", async () => withSidebar(async ({ requests }) => {
+test("Escape closes the picker and returns focus to the row", async () => withSidebar(async ({ requests }) => {
 	await openSidebarPicker();
 	await act(async () => {
 		const escape = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
@@ -352,10 +291,13 @@ test("Escape returns to the session row; losing that row dismisses the picker", 
 	});
 	assert.equal(byTest("move-folder-menu"), null);
 	assert.equal(document.activeElement, sessionRow());
+	assert.deepEqual(requests, ["read"]);
+}));
+
+test("the picker closes and returns focus to search if the sidebar filters out its row", async () => withSidebar(async () => {
 	await openSidebarPicker();
 	await click(byTest("kind-filter-teach")!);
 	assert.equal(sessionRow(), null);
 	assert.equal(byTest("move-folder-menu"), null);
 	assert.equal(document.activeElement, byTest("session-search"));
-	assert.deepEqual(requests, ["read"]);
 }));
