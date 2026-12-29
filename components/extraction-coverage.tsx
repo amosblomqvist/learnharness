@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useActivity } from "@/components/activity-dock";
-import { usePopoverDismiss } from "@/components/popover-dismiss";
-import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { AnchoredPopover } from "./anchored-popover";
 import { useSettingsSaved } from "@/components/settings-signal";
+import { useServerEvent, useServerResync } from "@/components/server-events";
 import { formatTokens } from "@/components/usage-format";
 import { Hint } from "@/components/ui/hint";
 import { timeAgo } from "@/components/sidebar";
@@ -41,6 +41,22 @@ export interface SessionCoverage {
 	running: boolean;
 	lastFoldedAt: string | null;
 	lastError?: string | null;
+	/** Plugin session kinds only: the record the session extracts into. */
+	record?: { id: string | null; label: string | null; chunkTokens: number | null; available: boolean; extraction?: boolean };
+}
+
+/** What the ring measures against (stage C, owner C4): a plugin record's own
+ *  chunk budget and switch, or the graph's. "unavailable" = the record's
+ *  plugin is disabled or missing (q65) — the ring stays, inert. Null = no
+ *  ring (switch off, or no honest read yet). */
+export type RingBasis = { status: "ready"; chunkTokens: number } | { status: "unavailable" } | null;
+export function ringBasis(coverage: SessionCoverage | null, graph: GraphRead | null): RingBasis {
+	if (coverage === null) return null;
+	const record = coverage.record;
+	if (record && !record.available) return { status: "unavailable" };
+	if (record && record.chunkTokens !== null) return record.extraction === false ? null : { status: "ready", chunkTokens: record.chunkTokens };
+	if (graph === null || !graph.enabled) return null;
+	return { status: "ready", chunkTokens: graph.chunkTokens };
 }
 
 /** One session's coverage read — null on transport/404 (callers render
@@ -220,6 +236,9 @@ function SessionCoverageMenu({ chatId }: { chatId: string }) {
 	}, [load, coverage?.running]);
 
 	if (coverage === null) return null;
+	// A plugin record that is unavailable or switched off cannot extract:
+	// no Extract affordance that would only be refused (stage C, C4).
+	if (coverage.record && (!coverage.record.available || coverage.record.extraction === false)) return null;
 
 	const onExtract = async () => {
 		if (submittingRef.current) return;
@@ -320,13 +339,11 @@ export function ringFill(uncoveredTokens: number, chunkTokens: number): number {
 }
 
 /**
- * The ring meter (owner-locked: "a donut next to the PhaseChip"): how
- * close this session is to its next extraction run. Click → the exact
- * numbers (covered/uncovered tokens, messages, the threshold, the last
- * fold). Vanishes entirely while the graph is disabled or before the
- * first successful read. While a run is in flight the ring PULSES (the
- * implementer's visual call per the dispatch — motion is the honest
- * state signal in this app's quiet register; no new chrome).
+ * The top-bar ring meter shows how close this session is to its next
+ * extraction run. Click for the exact numbers (covered/uncovered tokens,
+ * messages, the threshold, the last fold). Vanishes while the graph is
+ * disabled or before the first successful read. The ring pulses while
+ * a run is in flight.
  *
  * Refresh chains: mount + `refreshKey` (the chat view bumps it at turn
  * settle, riding the existing refetch chains) + a 2s poll while running
@@ -343,8 +360,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	const [open, setOpen] = useState(false);
 	const [nonce, setNonce] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
-	const panelRef = useRef<HTMLDivElement>(null);
-	const popupLayer = usePopoverDismiss(rootRef, open && graph !== null && graph.enabled && coverage !== null, () => setOpen(false), { layerRootRef: panelRef });
+	const anchorRef = useRef<HTMLButtonElement>(null);
+	const basis = ringBasis(coverage, graph);
+	const ready = basis?.status === "ready";
+	useEffect(() => { if (!ready) setOpen(false); }, [ready]);
 
 	// The dock's debounced activity refresh also observes fast runs and
 	// preflight failures that never appear as a running row in a feed read.
@@ -354,9 +373,12 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 	}, []);
 	const load = useCoverageLoader(chatId, applyCoverage);
 
+	const refreshRecord = useCallback(() => setNonce((n) => n + 1), []);
 	useSettingsSaved((section) => {
-		if (section === "graph") setNonce((n) => n + 1);
+		if (section === "graph" || section === "records") refreshRecord();
 	});
+	useServerEvent("plugins-changed", refreshRecord);
+	useServerResync(refreshRecord);
 
 	useEffect(() => {
 		let alive = true;
@@ -382,11 +404,22 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 		return () => clearInterval(timer);
 	}, [load, coverage?.running]);
 
-	// Vanishes entirely when the graph is off, or before the first honest
-	// read (no fake zeros — the doctrine).
-	if (graph === null || !graph.enabled || coverage === null) return null;
+	// Vanishes entirely when the record's extraction is off, or before the
+	// first honest read (no fake zeros — the doctrine).
+	if (basis === null || coverage === null) return null;
+	if (basis.status === "unavailable") {
+		return (
+			<div className="lh-no-drag relative shrink-0">
+				<Hint label="Extraction is paused: this session's record plugin is disabled or not installed" side="bottom">
+					<span data-testid="coverage-ring-unavailable" className="relative flex size-5 items-center justify-center opacity-40">
+						<CoverageRingGlyph fill={0} running={false} />
+					</span>
+				</Hint>
+			</div>
+		);
+	}
 
-	const fill = ringFill(coverage.uncoveredTokens, graph.chunkTokens);
+	const fill = ringFill(coverage.uncoveredTokens, basis.chunkTokens);
 	return (
 		<div ref={rootRef} className="lh-no-drag relative shrink-0">
 			<Hint
@@ -395,8 +428,10 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 				side="bottom"
 			>
 				<button
+					ref={anchorRef}
 					type="button"
 					data-testid="coverage-ring"
+					aria-label="How much of this session isn't mapped yet"
 					onClick={() => setOpen((o) => !o)}
 					aria-expanded={open}
 					className="relative flex size-5 cursor-pointer items-center justify-center transition-opacity hover:opacity-80"
@@ -407,14 +442,11 @@ function SessionCoverageRing({ chatId, refreshKey }: { chatId: string; refreshKe
 				</button>
 			</Hint>
 			{open && (
-				<div
-					ref={panelRef}
-					data-testid="coverage-ring-popover"
-					style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }}
-					className="absolute top-full right-0 mt-1.5 w-64 rounded-xl border bg-card p-3 text-xs shadow-xl"
-				>
-					<CoverageRingDetail coverage={coverage} chunkTokens={graph.chunkTokens} />
-				</div>
+				<AnchoredPopover anchorRef={anchorRef} insideRef={rootRef} title="Extraction coverage" role="region"
+					followAnchor focus="none" gap={6} testid="coverage-ring-popover" onClose={() => { setOpen(false); return "closed"; }}
+					className="w-64 rounded-xl border bg-card p-3 text-xs shadow-xl">
+					<CoverageRingDetail coverage={coverage} chunkTokens={basis.chunkTokens} />
+				</AnchoredPopover>
 			)}
 		</div>
 	);

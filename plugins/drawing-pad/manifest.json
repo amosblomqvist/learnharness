@@ -2,6 +2,7 @@
   "apiVersion": 1,
   "id": "drawing-pad",
   "name": "Drawing Pad",
+  "icon": "pencil-line",
   "version": "0.1.0",
   "minAppVersion": "0.4.1",
   "description": "Draw over read-only question references and send your working with learner submissions.",

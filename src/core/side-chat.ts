@@ -29,10 +29,11 @@ import {
 	activeProblemOf,
 	failedOutputCallIds,
 	newMessageId,
+	nativePoseBlocked,
 	PRACTICE_CONCLUDE_TOOL,
 	PRACTICE_PROBLEM_TOOL,
 	questionCallsOf,
-	pluginQuestionResultMatches,
+	pluginQuestionResultMatches, selectedPracticeHistoryOf, isSelectedPracticeSubmission,
 	SEND_TO_USER_TOOL,
 	sendToUserText,
 	userFacingTextOf,
@@ -45,7 +46,7 @@ import { answeredOptionLetters } from "./answer-presentation.ts";
 import { displayedOptionLetter, questionDisplayOptions, type QuestionAnswerData } from "./question-core.ts";
 import { QUESTION_TOOLS, toolQuestionKind } from "./pending.ts";
 import { parseQuestionInput } from "./tool-parts.ts";
-import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation } from "./plugin-questions.ts";
+import { readPluginQuestionMessageAnnotation, readPluginQuestionAnswer, readPluginQuestionCancellation, pluginQuestionNeedsReveal } from "./plugin-questions.ts";
 import { pluginProblemForCall, readPluginProblemSubmission } from "./plugin-problems.ts";
 
 // ─── shared segment identity and main-agent history ──────────────────────────
@@ -63,15 +64,16 @@ function sidePluginQuestions(messages: readonly LhMessage[]) {
 		if (annotation.status === "absent") return [];
 		const occurrence = { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name };
 		const result = messages.slice(messageIndex + 1).find(result => pluginQuestionResultMatches(result, occurrence, annotation));
-		return [{ annotation, occurrence, result }];
+		return [{ annotation, occurrence, result, blocked: nativePoseBlocked(message, messages.slice(messageIndex + 1)) }];
 	}));
 }
 
 /** Only a submission of the then-active saved plugin problem supplies common
  * Thinking. Opaque payload/submission/processing data is never rendered. */
-function sidePluginSubmission(messages: readonly LhMessage[], index: number) {
+function sidePluginSubmission(messages: readonly LhMessage[], index: number, selectedPractice: ReturnType<typeof selectedPracticeHistoryOf>) {
 	const message = messages[index]!;
 	if (message.role !== "custom" || message.customType !== "plugin-problem-submission") return null;
+	if (isSelectedPracticeSubmission(message, selectedPractice)) return selectedPractice?.admittedAttempts.get(index)?.data ?? null;
 	const submission = readPluginProblemSubmission(message.details);
 	if (!submission) return null;
 	const problem = activeProblemOf(messages.slice(0, index))?.pluginProblem;
@@ -81,10 +83,11 @@ function sidePluginSubmission(messages: readonly LhMessage[], index: number) {
 
 function scanSideSegments(messages: readonly LhMessage[]) {
 	const pluginResults = new Set(sidePluginQuestions(messages).flatMap(question => question.result ? [question.result] : []));
+	const selectedPractice = selectedPracticeHistoryOf(messages);
 	let segment: string | null = null;
 	const byMessage = new Map<string, string | null>();
 	for (const [index, message] of messages.entries()) {
-		if (message.role === "user" || pluginResults.has(message) || sidePluginSubmission(messages, index) || (message.role === "toolResult" &&
+		if (message.role === "user" || pluginResults.has(message) || sidePluginSubmission(messages, index, selectedPractice) || (message.role === "toolResult" &&
 			(QUESTION_TOOLS as readonly string[]).includes(message.toolName) && !message.isError) ||
 			(message.role === "custom" && ["practice-thinking", "practice-next"].includes(message.customType))) {
 			segment = null;
@@ -117,7 +120,7 @@ export function sideEntryPoints(messages: readonly LhMessage[], view: readonly L
 					source = next; visible = false;
 				}
 			}
-			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || part.type === "tool-problem" ||
+			visible ||= (part.type === "text" && !!part.text?.trim()) || !!part.pluginQuestion || !!part.pluginProblem || !!part.selectedProblem || !!part.pluginConclusion || part.type === "tool-problem" ||
 				(part.type.startsWith("tool-") && (QUESTION_TOOLS as readonly string[]).includes(part.type.slice(5)));
 		}
 		if (source && visible && !source.startsWith("c_")) entries.set(parts.length, source);
@@ -399,12 +402,12 @@ function answeredQuestionMarkdown(result: ToolResultMessage, input: Record<strin
 }
 
 /** An OPEN question: the learner-visible half only — never the key. */
-function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string): string | null {
+function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string, blocked = false): string | null {
 	if (!input || typeof input !== "object") return null;
 	const args = input as Record<string, unknown>;
 	const question = typeof args.question === "string" ? args.question.trim() : "";
 	if (!question) return null;
-	const lines = ["### OPEN question — the learner has not answered it yet (its answer key is hidden from you)", `**Q:** ${question}`];
+	const lines = [blocked ? "### UNAVAILABLE question — native continuation is unavailable (its answer key is hidden from you)" : "### OPEN question — the learner has not answered it yet (its answer key is hidden from you)", `**Q:** ${question}`];
 	const details = typeof args.details === "string" ? args.details.trim() : "";
 	if (details) lines.push(details);
 	if (tool !== "explain" && tool !== "recall") {
@@ -427,12 +430,16 @@ function openQuestionMarkdown(tool: string, input: unknown, toolCallId: string):
 function sidePluginQuestionMarkdown(question: ReturnType<typeof sidePluginQuestions>[number]): string | null {
 	if (question.annotation.status !== "posed") return null;
 	const snapshot = question.annotation.snapshot;
-	if (!question.result) return openQuestionMarkdown("recall", { question: snapshot.input.question }, question.occurrence.toolCallId);
+	const details = question.result?.role === "toolResult" ? question.result.details : undefined;
+	const answer = readPluginQuestionAnswer(details, snapshot);
+	// Local reveal is UI state, so the helper only learns a selected held
+	// question's stem once a canonical answer proves it was shown.
+	if (snapshot.protocolVersion === 3 && pluginQuestionNeedsReveal(snapshot) && !answer) return null;
+	if (!question.result) return openQuestionMarkdown("recall", { question: snapshot.input.question }, question.occurrence.toolCallId, question.blocked);
 	const lines = ["### Question (answered)", `**Q:** ${snapshot.input.question}`];
-	if (readPluginQuestionCancellation(question.result.role === "toolResult" ? question.result.details : undefined, snapshot)) {
+	if (readPluginQuestionCancellation(details, snapshot)) {
 		lines.push("The learner skipped this question.");
 	} else {
-		const answer = readPluginQuestionAnswer(question.result.role === "toolResult" ? question.result.details : undefined, snapshot);
 		if (answer?.readingThinking?.trim()) lines.push(`*The learner's notes while reading, before this question:* ${answer.readingThinking.trim()}`);
 		if (answer?.thinking?.trim()) lines.push(`*The learner's notes:* ${answer.thinking.trim()}`);
 	}
@@ -440,31 +447,29 @@ function sidePluginQuestionMarkdown(question: ReturnType<typeof sidePluginQuesti
 }
 
 /** The practice pose: statement only. Open ⇔ it is the active problem. */
-function problemMarkdown(args: { statement?: unknown } | undefined, open: boolean): string | null {
+function problemMarkdown(args: { statement?: unknown } | undefined, open: boolean, blocked = false): string | null {
 	const statement = typeof args?.statement === "string" ? args.statement.trim() : "";
 	if (!statement) return null;
+	if (blocked) return `### UNAVAILABLE problem — native continuation is unavailable (its solution is hidden from you)\n\n${statement}`;
 	return open
 		? `### OPEN problem — the learner is working on it now (its solution is hidden from you)\n\n${statement}`
 		: `### Problem\n\n${statement}`;
 }
 
-/**
- * The lesson as one markdown document for the side model. Honors the
- * active compaction cut (retained tail, never its private summary).
- * An open assessment is preserved even before the cut. Teacher prose, learner text, practice
- * thinking, answered/open questions and practice problems render; other
- * tool traffic and scaffolding markers do not.
- */
-export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
-	const blocks: string[] = [];
+/** The shared spoiler-safe lesson projection. Source indices let the native
+ * transport budget whole turns without rescanning a cutoff slice for authority.
+ * Only the visible state of a live assessment may cross the compaction cut. */
+function projectSideChatLesson(messages: readonly LhMessage[], conservativeCut = false) {
+	const blocks: { index: number; text: string; assessment?: boolean }[] = [];
+	const add = (index: number, text: string, assessment = false) => { blocks.push({ index, text, assessment }); };
 	let start = 0;
 	const marker = activeCompactionOf(messages);
 	if (marker) {
 		const kept = keptIndexFor(messages, marker);
-		if (kept >= 0) {
-			start = kept;
+		if (kept >= 0 || conservativeCut) {
+			start = kept >= 0 ? kept : messages.indexOf(marker) + 1;
 			// A model-private summary may contain the open assessment's key.
-			blocks.push("### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
+			add(-1, "### Earlier session history\n\nEarlier history is omitted after compaction; its private summary is not supplied to the helper.");
 		}
 	}
 	const calls = new Map<string, { name: string; args: Record<string, unknown> | undefined }>();
@@ -483,90 +488,134 @@ export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
 		}
 	}
 	const pluginQuestions = sidePluginQuestions(messages);
+	const selectedPractice = selectedPracticeHistoryOf(messages);
+	const activeSelectedPose = selectedPractice?.active?.pluginProblem?.protocolVersion === 2 ? selectedPractice.active : undefined;
 	const pluginResults = new Map(pluginQuestions.flatMap(question => question.result ? [[question.result, question] as const] : []));
 	const pluginProblems = new Map(messages.flatMap((message, messageIndex) => message.role !== "assistant" ? [] : message.content.flatMap((block, contentIndex) => {
 		if (block.type !== "toolCall") return [];
 		const snapshot = pluginProblemForCall(messages, { messageId: message.id, contentIndex, toolCallId: block.id, toolName: block.name });
-		if (!snapshot) return [];
+		if (snapshot?.protocolVersion !== 1) return [];
 		const tail = messages.slice(messageIndex + 1);
 		const nextAssistant = tail.findIndex(result => result.role === "assistant");
 		const result = (nextAssistant < 0 ? tail : tail.slice(0, nextAssistant)).find(result => result.role === "toolResult" && !result.isError && result.toolCallId === block.id && result.toolName === block.name);
 		return result ? [[result, snapshot] as const] : [];
 	})));
-	const openQuestions = new Set(questionCallsOf(messages).filter((c) => c.status === "answerable").map((c) => c.toolCallId));
-	const activeProblem = activeProblemOf(messages)?.toolCallId ?? null;
+	const questionOccurrenceKey = (id: string, index: number) => JSON.stringify([id, index]);
+	const openQuestions = new Map<string, { blocked: boolean; active: boolean }>();
+	for (const call of questionCallsOf(messages)) {
+		const blocked = messages.some((message, index) => message.id === call.messageId && nativePoseBlocked(message, messages.slice(index + 1)));
+		if (blocked || call.status === "answerable") openQuestions.set(questionOccurrenceKey(call.messageId, call.contentIndex), { blocked, active: call.status === "answerable" });
+	}
+	// A blocked native problem is not answerable, but its unsubmitted
+	// solution remains private: host continuation failure is not a conclusion.
+	const activeProblem = activeProblemOf(messages, true)?.toolCallId ?? null;
+	const blockedProblem = activeProblem !== null && !activeProblemOf(messages);
 	const failedOutputs = failedOutputCallIds(messages);
 	// An assessment can outlive the retained tail: keep its visible question
 	// or statement without recovering the private summary or answer key.
 	for (const question of pluginQuestions) {
-		if (!question.result && messages.slice(0, start).some(message => message.id === question.occurrence.messageId)) {
+		const index = messages.findIndex(message => message.id === question.occurrence.messageId);
+		if (!question.result && index >= 0 && index < start) {
 			const md = sidePluginQuestionMarkdown(question);
-			if (md) blocks.push(md);
+			if (md) add(index, md, !question.blocked);
 		}
 	}
-	for (const m of messages.slice(0, start)) {
-		if (m.role === "assistant") for (const block of m.content) {
-			if (block.type === "toolCall" && openQuestions.has(block.id)) {
-				const open = openQuestionMarkdown(block.name, block.arguments, block.id);
-				if (open) blocks.push(open);
+	for (const [source, m] of messages.slice(0, start).entries()) {
+		if (m.role === "assistant") for (const [index, block] of m.content.entries()) {
+			const question = openQuestions.get(questionOccurrenceKey(m.id, index));
+			if (block.type === "toolCall" && question) {
+				const open = openQuestionMarkdown(block.name, block.arguments, block.id, question.blocked);
+				if (open) add(source, open, question.active);
 			}
 		}
-		if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
-			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true);
-			if (problem) blocks.push(problem);
+		if (m.role === "toolResult" && (m.lhPracticePose || m.lhPracticeClose)) {
+			const visible = selectedPractice?.publicResults.get(source);
+			if (visible?.kind === "Problem" && m.lhPracticePose?.snapshot.problemId === activeSelectedPose?.pluginProblem?.problemId) {
+				const problem = problemMarkdown(visible, true, blockedProblem);
+				if (problem) add(source, problem, true);
+			}
+		} else if (m.role === "toolResult" && m.toolCallId === activeProblem && !m.isError) {
+			const problem = problemMarkdown(pluginProblems.get(m)?.input ?? calls.get(m.toolCallId)?.args, true, blockedProblem);
+			if (problem) add(source, problem, true);
 		}
 	}
 
 	for (const [offset, m] of messages.slice(start).entries()) {
+		const source = start + offset;
 		if (m.role === "user") {
-			for (const text of userFacingTextOf(m.content)) blocks.push(`### Learner\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(m.content)) add(source, `### Learner\n\n${text.trim()}`);
 		} else if (m.role === "assistant") {
 			const assistant = m as AssistantMessage;
-			for (const text of userFacingTextOf(assistant.content, failedOutputs)) blocks.push(`### Teacher\n\n${text.trim()}`);
+			for (const text of userFacingTextOf(assistant.content, failedOutputs)) add(source, `### Teacher\n\n${text.trim()}`);
 			for (const question of pluginQuestions.filter(question => question.occurrence.messageId === m.id && !question.result)) {
 				const md = sidePluginQuestionMarkdown(question);
-				if (md) blocks.push(md);
+				if (md) add(source, md, !question.blocked);
 			}
-			for (const block of assistant.content) {
-				if (block.type === "toolCall" && openQuestions.has(block.id)) {
-					const open = openQuestionMarkdown(block.name, block.arguments, block.id);
-					if (open) blocks.push(open);
+			for (const [index, block] of assistant.content.entries()) {
+				const question = openQuestions.get(questionOccurrenceKey(m.id, index));
+				if (block.type === "toolCall" && question) {
+					const open = openQuestionMarkdown(block.name, block.arguments, block.id, question.blocked);
+					if (open) add(source, open, question.active);
 				}
 			}
 		} else if (m.role === "toolResult") {
 			const result = m as ToolResultMessage;
 			if (result.isError) continue;
+			if (m.lhPracticePose || m.lhPracticeClose) {
+				const visible = selectedPractice?.publicResults.get(source);
+				if (visible?.kind === "Concluded") add(source, `### Concluded\n\n${visible.statement}`);
+				else if (visible?.kind === "Problem") {
+					const active = m.lhPracticePose?.snapshot.problemId === activeSelectedPose?.pluginProblem?.problemId;
+					const problem = problemMarkdown(visible, active, active && blockedProblem);
+					if (problem) add(source, problem, active);
+				}
+				continue;
+			}
 			const pluginQuestion = pluginResults.get(m);
 			const pluginProblem = pluginProblems.get(m);
 			if (pluginQuestion) {
 				const md = sidePluginQuestionMarkdown(pluginQuestion);
-				if (md) blocks.push(md);
-			} else if (pluginProblem) {
-				const md = problemMarkdown(pluginProblem.input, result.toolCallId === activeProblem);
-				if (md) blocks.push(md);
+				if (md) add(source, md);
+			} else if (pluginProblem || result.toolName === PRACTICE_PROBLEM_TOOL) {
+				const active = result.toolCallId === activeProblem;
+				const md = problemMarkdown(pluginProblem?.input ?? calls.get(result.toolCallId)?.args, active, active && blockedProblem);
+				if (md) add(source, md, active);
 			} else if ((QUESTION_TOOLS as readonly string[]).includes(result.toolName)) {
 				const md = answeredQuestionMarkdown(result, answeredInputs.get(result));
-				if (md) blocks.push(md);
-			} else if (result.toolName === PRACTICE_PROBLEM_TOOL) {
-				const md = problemMarkdown(calls.get(result.toolCallId)?.args, result.toolCallId === activeProblem);
-				if (md) blocks.push(md);
+				if (md) add(source, md);
 			} else if (result.toolName === PRACTICE_CONCLUDE_TOOL) {
 				// Concluded: the shared engine reveals the committed solution.
 				const md = messageMarkdown(m, m.id, false, { messages, calls, failedOutputCalls: failedOutputs });
-				if (md) blocks.push(md);
+				if (md) add(source, md);
 			}
 		} else if (m.role === "custom") {
 			const marker = m as LhMarkerMessage;
-			if (marker.customType === "plugin-problem-submission") {
-				const submission = sidePluginSubmission(messages, start + offset);
-				if (submission?.thinking.trim()) blocks.push(`### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
+			if (marker.customType === "selected-practice-dismissed" && selectedPractice?.dismissals.has(source)) {
+				add(source, "### Dismissed\n\nThe learner dismissed the problem.");
+			} else if (marker.customType === "plugin-problem-submission") {
+				const submission = sidePluginSubmission(messages, source, selectedPractice);
+				if (submission?.thinking.trim()) add(source, `### Learner (notes on the problem)\n\n${submission.thinking.trim()}`);
 			} else if (marker.customType === "practice-thinking") {
 				const text = (marker.details as { text?: unknown } | null)?.text;
-				if (typeof text === "string" && text.trim()) blocks.push(`### Learner (notes on the problem)\n\n${text.trim()}`);
+				if (typeof text === "string" && text.trim()) add(source, `### Learner (notes on the problem)\n\n${text.trim()}`);
 			}
 		}
 	}
-	return citationsToReadableText(blocks.join("\n\n"));
+	return { start, blocks };
+}
+
+export function sideChatLessonDocument(messages: readonly LhMessage[]): string {
+	return citationsToReadableText(projectSideChatLesson(messages).blocks.map(block => block.text).join("\n\n"));
+}
+
+/** Separate just the safe live assessment state from evictable archived prose. */
+export function sideChatLessonHandoff(messages: readonly LhMessage[]) {
+	const { start, blocks } = projectSideChatLesson(messages, true);
+	return {
+		start,
+		assessment: citationsToReadableText(blocks.filter(block => block.assessment).map(block => block.text).join("\n\n")),
+		archive: blocks.flatMap(block => !block.assessment && block.index >= start ? [{ index: block.index, text: citationsToReadableText(block.text) }] : []),
+	};
 }
 
 // ─── the model turns ─────────────────────────────────────────────────────────
@@ -582,6 +631,19 @@ function quoteBlocks(quotes: readonly string[] | undefined): string {
 	return (quotes ?? []).map((q) => `<quote>\n${q}\n</quote>`).join("\n\n");
 }
 
+export function sideQuestionText(message: SideChatMessage): string {
+	const quotes = quoteBlocks(message.quotes);
+	return [quotes ? `The learner highlighted:\n\n${quotes}` : "", `Side question: ${message.text}`].filter(Boolean).join("\n\n");
+}
+
+export function sideAnchorContext(thread: SideChatThread): string {
+	return `The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`;
+}
+
+export function sideInitialContext(thread: SideChatThread, lessonDocument: string): string {
+	return [`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`, sideAnchorContext(thread)].join("\n\n");
+}
+
 /**
  * The full turn list for answering the thread's LAST (unanswered) user
  * message. The lesson document and the anchor passage ride the first
@@ -593,15 +655,8 @@ export function sideChatModelTurns(thread: SideChatThread, lessonDocument: strin
 	thread.messages.forEach((message, i) => {
 		if (message.role === "user") {
 			const parts: string[] = [];
-			if (i === 0) {
-				parts.push(
-					`<lesson>\n${lessonDocument || "(The session has no teaching content yet.)"}\n</lesson>`,
-					`The learner opened this side question on the following passage of the lesson:\n\n<passage>\n${thread.anchor.blockText}\n</passage>`,
-				);
-			}
-			const quotes = quoteBlocks(message.quotes);
-			if (quotes) parts.push(`The learner highlighted:\n\n${quotes}`);
-			parts.push(`Side question: ${message.text}`);
+			if (i === 0) parts.push(sideInitialContext(thread, lessonDocument));
+			parts.push(sideQuestionText(message));
 			turns.push({ role: "user", text: parts.join("\n\n") });
 		} else {
 			const notes: string[] = [];

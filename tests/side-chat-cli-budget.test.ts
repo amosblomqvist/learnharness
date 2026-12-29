@@ -30,7 +30,7 @@ const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/c
 const { newUserMessage } = await import("../src/core/native-messages.ts");
 const { sideConversationEntries } = await import("../src/core/side-chat.ts");
 const { estimateContextTokens, compactionCutIndex } = await import("../src/core/compaction.ts");
-const { SIDE_CONTEXT_BUDGET_ERROR } = await import("../src/server/side-context-budget.ts");
+const { SIDE_CONTEXT_BUDGET_ERROR, nativeSideBudget } = await import("../src/server/side-context-budget.ts");
 
 const model = { provider: "claude-code", api: "claude-code-cli", model: "opus" };
 const at = "2026-11-10T15:55:00Z";
@@ -44,6 +44,21 @@ function answer() {
 	return buildAnswer({ id: "check", kind: "quiz", question: args.question, mode: "single-select", options,
 		correctIndices: resolveCorrect(args.correctAnswer, options).indices, explanation: args.explanation, createdAt: at }, { values: ["yes"], confidence: 75 });
 }
+
+describe("Antigravity native context budget", () => {
+	it("uses only synchronized occupancy and actual trailing ACP cargo", () => {
+		const history = newUserMessage("old native history ".repeat(20_000));
+		const native: LhMessage = { ...fauxAssistantMessage("Native output"), id: "native-report", provider: "antigravity", api: "antigravity-acp", model: "native-model", cliContextWindow: 40_000, cliContextUsed: 20_000, usage: { ...zero, input: 500_000, totalTokens: 500_000 } };
+		const localFailure = { ...native, id: "refused", stopReason: "error" as const, cliContextUsed: undefined, cliContextWindow: undefined };
+		const delta = newUserMessage("New reference material");
+		assert.equal(nativeSideBudget([history, native, localFailure, delta], "native-model", 2, false), "fits");
+		assert.equal(nativeSideBudget([history, native, newUserMessage("X".repeat(20_000))], "native-model", 2, false), "over");
+		assert.equal(nativeSideBudget([history, native, delta], "native-model", 0, false), "unknown", "a native report without synchronized authority cannot authorize side cargo");
+		assert.equal(nativeSideBudget([history, native, delta], "another-model", 2, false), "unknown");
+		assert.equal(nativeSideBudget([history, native, { ...native, id: "fresh", cliContextUsed: undefined }, delta], "native-model", 2, true), "unknown", "no borrowing a stale report after a newly admitted response");
+		assert.equal(nativeSideBudget([history, native, { ...native, id: "fresh", cliContextUsed: 25_000 }, delta], "native-model", 2, true), "over");
+	});
+});
 
 describe("session CLI window × raw side delivery", () => {
 	for (const scenario of ["initial", "internal", "first-steer", "internal-steer", "first-steer-overflow", "internal-steer-overflow", "retry-local", "retry-real-error", "fresh-missing", "internal-fresh-missing", "wrong-model", "reserve-overflow"] as const) {

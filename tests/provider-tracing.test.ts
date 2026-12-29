@@ -53,6 +53,7 @@ describe("standalone JavaScript tracing exclusions and native workaround policy"
 			"node_modules/@resvg/resvg-js-*/**/*",
 			"src/server/local-stt/*.cjs",
 			"node_modules/sherpa-onnx-*/**/*",
+			"src/server/session-query/*.cjs",
 			"node_modules/@earendil-works/pi-ai/dist/providers/data/**/*",
 			"node_modules/@earendil-works/pi-ai/dist/auth/oauth/{load,github-copilot,xai,device-code,trusted-url}.js",
 			"node_modules/@earendil-works/pi-ai/dist/utils/sleep.js",

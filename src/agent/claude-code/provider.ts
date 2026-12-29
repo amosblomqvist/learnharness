@@ -1,6 +1,7 @@
 import { createProvider, type Api, type Model, type Provider, type SimpleStreamOptions, type StreamFunction } from "@earendil-works/pi-ai";
 
 import { CLAUDE_CODE_API, CLAUDE_CODE_PROVIDER } from "./constants.ts";
+import { CLAUDE_CODE_MODEL_ALIASES } from "../../core/contracts/claude-code.ts";
 
 const SHARED_MODEL_FIELDS = {
 	api: CLAUDE_CODE_API,
@@ -17,12 +18,7 @@ const SHARED_MODEL_FIELDS = {
 	maxTokens: 128_000,
 } satisfies Omit<Model<Api>, "id" | "name">;
 
-export const CLAUDE_CODE_MODELS: readonly Model<Api>[] = [
-	{ ...SHARED_MODEL_FIELDS, id: "opus", name: "Claude Opus" },
-	{ ...SHARED_MODEL_FIELDS, id: "sonnet", name: "Claude Sonnet" },
-	{ ...SHARED_MODEL_FIELDS, id: "haiku", name: "Claude Haiku" },
-	{ ...SHARED_MODEL_FIELDS, id: "fable", name: "Claude Fable" },
-];
+export const CLAUDE_CODE_MODELS: readonly Model<Api>[] = CLAUDE_CODE_MODEL_ALIASES.map(alias => ({ ...SHARED_MODEL_FIELDS, ...alias }));
 
 export function createClaudeCodeProvider(streamSimple: StreamFunction<Api, SimpleStreamOptions>): Provider {
 	return createProvider({

@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
+import type { AgentEvent, AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import { createAppAgent } from "../app-agent.ts";
 import type { AssistantMessage, Message, ToolResultMessage, Usage, Tool } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { processImage, type ProcessImageResult } from "../image-processing/index.ts";
 import { Type } from "typebox";
 import { resolveSourcePath } from "../tools/fs-shared.ts";
-import { piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
+import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
-import { createWorkerRequestScope } from "../worker-request-admission.ts";
+import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
+import { guardSavedWorkStream, savedWorkAvailable, savedWorkRevoked } from "../saved-work-consumption.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
@@ -74,6 +79,8 @@ export interface PdfReaderOptions {
 	maxIterations?: number;
 	/** Debug: raw provider-event recording key (LH_PROVIDER_EVENTS=1). */
 	chatId?: string;
+	/** Test seam for Antigravity ACP pdf-reader runs. */
+	runAcp?: RunAcpBinary;
 }
 
 export interface PdfReaderInput extends PdfToolInput {}
@@ -195,8 +202,9 @@ export async function runPdfReaderAgent(
 	const reasoning = engine.level;
 	const sessionId = randomUUID();
 	const capture = createBackgroundCapture({ role: "pdfReader", runId: sessionId, sourceId: opts.chatId });
-	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal);
-	const streamEngine = { ...engine, streamFn: backgroundCaptureStream(requests.streamFn, capture) };
+	const assertCurrent = engine.assertDispatch;
+	const requests = createWorkerRequestScope(engine.streamFn, opts.abortSignal, assertCurrent);
+	const streamEngine = { ...engine, streamFn: guardSavedWorkStream(backgroundCaptureStream(requests.streamFn, capture, assertCurrent), assertCurrent) };
 	const prompt = [
 		`PDF path: ${pdfPath}`,
 		`Question (what the teacher needs from this document): ${input.question || "(no question — give a structural overview)"}`,
@@ -215,7 +223,202 @@ export async function runPdfReaderAgent(
 	let nudged = false;
 	let captureError: unknown;
 
+	// The task owns tool execution and the citation ledger. Both frontends
+	// use these same operations; only the image carrier is transport-specific.
+	type RenderedPage = { page: number; image: ProcessImageResult };
+	type ToolOutcome = { kind: "text"; text: string } | { kind: "render"; dpi: number; images: RenderedPage[] };
+	const pageBlocks = (pages: RenderedPage[]) => pages.flatMap(({ page, image }) => image.ok
+		? [
+			{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
+			{ type: "image" as const, data: image.data, mimeType: image.mimeType },
+		]
+		: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]);
+	const executeTool = async (name: string, args: Record<string, unknown>): Promise<ToolOutcome> => {
+		assertCurrent?.();
+		switch (name) {
+			case "pdf_info": {
+				opts.onActivity?.("pdf_info: triaging");
+				assertCurrent?.();
+				return { kind: "text", text: await pdfInfoText(pdfPath) };
+			}
+			case "pdf_extract": {
+				const spec = String(args.pages ?? "all");
+				opts.onActivity?.(`pdf_extract: ${spec}`);
+				assertCurrent?.();
+				const text = await pdfExtractText(pdfPath, spec);
+				assertCurrent?.();
+				for (const page of specNumbers(spec, Infinity)) {
+					consulted.add(page);
+					read.add(page);
+				}
+				return { kind: "text", text };
+			}
+			case "pdf_search": {
+				const query = String(args.query ?? "");
+				const contextLines = numOr(args.context_lines, 3);
+				const literal = Boolean(args.literal);
+				opts.onActivity?.(`pdf_search: "${query}"`);
+				// Search-hit context lines count as consultation, not reading.
+				assertCurrent?.();
+				const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
+				assertCurrent?.();
+				for (const h of hits) consulted.add(h.page);
+				const cap = hits.slice(0, 40);
+				const text = cap.length === 0
+					? "No hits."
+					: cap.map((h) => `=== Page ${h.page}, line ${h.line} ===\n${h.context}`).join("\n") +
+						(hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
+				return { kind: "text", text };
+			}
+			case "pdf_render": {
+				const spec = String(args.pages ?? "1");
+				const dpi = numOr(args.dpi, 150);
+				const wanted = specNumbers(spec, RENDER_BATCH_CAP);
+				opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
+				const resize = engine.model.inputLimits?.images?.resize;
+				const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
+				// Bound the canvas before allocation; processImage enforces the
+				// model's individual width, height and byte constraints afterward.
+				const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
+				assertCurrent?.();
+				const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
+				assertCurrent?.();
+				if (pages.length === 0) return { kind: "text", text: "ERROR: no pages rendered (spec matched nothing?)" };
+				const images: RenderedPage[] = [];
+				for (const p of pages) {
+					const image = await processImage(p.png, "image/png", { resizeOptions: resize });
+					opts.abortSignal?.throwIfAborted();
+					assertCurrent?.();
+					images.push({ page: p.page, image });
+					if (image.ok) {
+						consulted.add(p.page);
+						read.add(p.page);
+					}
+				}
+				return { kind: "render", dpi, images };
+			}
+			default: return { kind: "text", text: `ERROR: unknown tool "${name}"` };
+		}
+	};
+
 	try {
+		if (engine.model.provider === ANTIGRAVITY_PROVIDER) {
+			const assertNativeCurrent = () => {
+				opts.abortSignal?.throwIfAborted();
+				engine.acpAuthoritySignal?.throwIfAborted();
+				assertCurrent?.();
+			};
+			assertNativeCurrent();
+			const acpSessionKey = `pdf-reader:${sessionId}`;
+			const labels = { pdf_info: "PDF Info", pdf_extract: "PDF Extract", pdf_search: "PDF Search", pdf_render: "PDF Render" };
+			const agentTools: AgentTool<any, any>[] = Object.entries(labels).map(([name, label]) => ({
+				...tools[name]!, label,
+				execute: async (_id, args: Record<string, unknown>) => {
+					const outcome = await executeTool(name, args ?? {});
+					assertCurrent?.();
+					if (outcome.kind === "text") return { content: [{ type: "text", text: outcome.text }], details: null, isError: outcome.text.startsWith("ERROR:") };
+					return {
+						content: [
+							{ type: "text", text: `Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI (${outcome.images.map((pg) => `p${pg.page}`).join(", ")}). Read the images carefully (equations, diagrams, layout).` },
+							...pageBlocks(outcome.images),
+						],
+						details: null,
+					};
+				},
+			}));
+			let turns = 0;
+			const agent = createAppAgent({
+				identity: APP_IDENTITY,
+				sessionId,
+				initialState: {
+					systemPrompt: INSTRUCTIONS,
+					model: engine.model,
+					thinkingLevel: reasoning,
+					tools: agentTools,
+					messages: messages as AgentMessage[],
+				},
+				streamFn: streamEngine.streamFn,
+				...(opts.chatId ? { onProviderStreamEvent: providerEventObserver(opts.chatId, "job:pdfReader") } : {}),
+				prepareRequest: (request) => {
+					opts.abortSignal?.throwIfAborted();
+					assertCurrent?.();
+					capture?.begin(request.model, request.context, request.thinkingLevel);
+				},
+				finishTurn: () => {
+					turns++;
+					if (maxIterations !== undefined && turns >= maxIterations) return { action: "end" };
+				},
+			}, {
+				chatId: acpSessionKey,
+				authority: assertCurrent ? { assertCurrent, signal: engine.acpAuthoritySignal } : undefined,
+				acquireRequest: acquireNativeWorkerRequest,
+				onUsage: (usage) => opts.onUsage?.(usage),
+				runAcp: opts.runAcp,
+			});
+			const onAbort = () => agent.abort();
+			opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+			let errorMessage: string | undefined;
+			let aborted = false;
+			agent.subscribe((event: AgentEvent) => {
+				if (event.type !== "message_end") return;
+				const role = (event.message as { role?: string }).role;
+				if (role === "assistant") {
+					const m = event.message as AssistantMessage;
+					capture?.reply(m);
+					if (m.stopReason === "aborted") aborted = true;
+					else if (m.stopReason === "error") errorMessage = m.errorMessage ?? "the model call failed";
+				} else if (role === "toolResult") {
+					capture?.toolResult(event.message as ToolResultMessage);
+				}
+			});
+			try {
+				await agent.continue();
+				assertNativeCurrent();
+				if (aborted) {
+					const err = new Error("aborted");
+					err.name = "AbortError";
+					throw err;
+				}
+				if (errorMessage !== undefined) throw new Error(errorMessage);
+				if (consulted.size === 0 && !nudged && (maxIterations === undefined || turns < maxIterations)) {
+					if (!commitLiveAcpSession(acpSessionKey, agent.state.messages)) throw new Error("Antigravity PDF reader's native continuation is not synchronized");
+					nudged = true;
+					await agent.prompt({
+						role: "user",
+						content: UNREAD_FINISH_MESSAGE,
+						timestamp: Date.now(),
+					});
+					assertNativeCurrent();
+					if (aborted) {
+						const err = new Error("aborted");
+						err.name = "AbortError";
+						throw err;
+					}
+					if (errorMessage !== undefined) throw new Error(errorMessage);
+				}
+				const assistants = agent.state.messages.filter((m) => (m as { role?: string }).role === "assistant") as AssistantMessage[];
+				const last = assistants[assistants.length - 1];
+				finalText = last
+					? last.content
+						.filter((c): c is { type: "text"; text: string } => c.type === "text")
+						.map((c) => c.text)
+						.join("")
+						.trim()
+					: "";
+				return {
+					path: pdfPath,
+					question: input.question,
+					brief: finalText || "(no brief text)",
+					pagesRead: [...read].sort((a, b) => a - b),
+					pagesConsulted: [...consulted].sort((a, b) => a - b),
+				};
+			} finally {
+				opts.abortSignal?.removeEventListener("abort", onAbort);
+				await closeLiveAcpSession(acpSessionKey);
+				assertNativeCurrent();
+			}
+		}
+
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
 			const result = await streamOnce(
 				streamEngine,
@@ -230,6 +433,7 @@ export async function runPdfReaderAgent(
 			);
 			// Money channel: each iteration is one model call.
 			opts.onUsage?.(result.usage);
+			assertCurrent?.();
 			messages = [...messages, result];
 
 			const toolCalls = result.content.filter(
@@ -259,84 +463,26 @@ export async function runPdfReaderAgent(
 			const toolResults: ToolResultMessage[] = [];
 			/** Rendered pages this batch, appended as images AFTER the tool
 			 *  results — the visual-maker's image-in-the-loop idiom. */
-			let renderedImages: { page: number; image: ProcessImageResult }[] | null = null;
+			let renderedImages: RenderedPage[] | null = null;
 
 			for (const call of toolCalls) {
-				const args = (call.arguments ?? {}) as Record<string, unknown>;
 				try {
-					if (call.name === "pdf_info") {
-						opts.onActivity?.("pdf_info: triaging");
-						const r = await pdfInfoText(pdfPath);
-						toolResults.push(toolText(call.id, call.name, String(r)));
-					} else if (call.name === "pdf_extract") {
-						const spec = String(args.pages ?? "all");
-						opts.onActivity?.(`pdf_extract: ${spec}`);
-						const r = await pdfExtractText(pdfPath, spec);
-						toolResults.push(toolText(call.id, call.name, String(r)));
-						for (const p of specNumbers(spec, Infinity)) {
-							consulted.add(p);
-							read.add(p);
-						}
-					} else if (call.name === "pdf_search") {
-						const query = String(args.query ?? "");
-						const contextLines = numOr(args.context_lines, 3);
-						const literal = Boolean(args.literal);
-						opts.onActivity?.(`pdf_search: "${query}"`);
-						// Direct call (not the tool's execute): the loop needs the hits'
-						// pages — a hit's context lines ARE consultation, so they join
-						// the citation set (the unread-finish gate counts them).
-						const { hits } = await pdfSearch(pdfPath, query, { contextLines, literal });
-						for (const h of hits) consulted.add(h.page);
-						const cap = hits.slice(0, 40);
-						const body =
-							cap.length === 0
-								? "No hits."
-								: cap.map((h) => `=== Page ${h.page}, line ${h.line} ===\n${h.context}`).join("\n") +
-									(hits.length > cap.length ? `\n\n[${hits.length - cap.length} more hits — narrow the query.]` : "");
-						toolResults.push(toolText(call.id, call.name, body));
-					} else if (call.name === "pdf_render") {
-						const spec = String(args.pages ?? "1");
-						const dpi = numOr(args.dpi, 150);
-						const wanted = specNumbers(spec, RENDER_BATCH_CAP);
-						opts.onActivity?.(`pdf_render: ${spec} @${dpi}dpi`);
-						const resize = engine.model.inputLimits?.images?.resize;
-						const rawFit = Math.max(resize?.maxWidth ?? 2000, resize?.maxHeight ?? 2000);
-						// Limit the canvas before allocation; the shared image processor still
-						// enforces the model's individual width, height and byte constraints.
-						const fitLongSide = Number.isFinite(rawFit) && rawFit > 0 ? Math.min(2048, rawFit) : 2000;
-						const pages = await headless.renderPdfPages(pdfPath, wanted, { dpi, fitLongSide });
-						const processed: { page: number; image: ProcessImageResult }[] = [];
-						for (const p of pages) {
-							const image = await processImage(p.png, "image/png", { resizeOptions: engine.model.inputLimits?.images?.resize });
-							opts.abortSignal?.throwIfAborted();
-							processed.push({ page: p.page, image });
-							// Only images actually delivered to the model count as read.
-							if (image.ok) {
-								consulted.add(p.page);
-								read.add(p.page);
-							}
-						}
-						if (pages.length === 0) {
-							toolResults.push(toolText(call.id, call.name, "ERROR: no pages rendered (spec matched nothing?)"));
-						} else {
-							renderedImages = [...(renderedImages ?? []), ...processed];
-							toolResults.push(
-								toolText(
-									call.id,
-									call.name,
-									`Rendered ${pages.length} page(s) at ${dpi} DPI — processed images or explicit omission notes follow below. Read the images carefully (equations, diagrams, layout).`,
-								),
-							);
-						}
-					} else {
-						toolResults.push(toolText(call.id, call.name, `ERROR: unknown tool "${call.name}"`));
+					const outcome = await executeTool(call.name, (call.arguments ?? {}) as Record<string, unknown>);
+					assertCurrent?.();
+					if (outcome.kind === "text") toolResults.push(toolText(call.id, call.name, outcome.text));
+					else {
+						renderedImages = [...(renderedImages ?? []), ...outcome.images];
+						toolResults.push(toolText(call.id, call.name,
+							`Rendered ${outcome.images.length} page(s) at ${outcome.dpi} DPI — processed images or explicit omission notes follow below. Read the images carefully (equations, diagrams, layout).`));
 					}
 				} catch (err) {
+					assertCurrent?.();
 					const msg = err instanceof Error ? err.message : String(err);
 					toolResults.push(toolText(call.id, call.name, `ERROR: ${msg}`));
 				}
 			}
 
+			assertCurrent?.();
 			for (const result of toolResults) capture?.toolResult(result);
 			messages = [...messages, ...toolResults];
 			if (renderedImages) {
@@ -349,12 +495,7 @@ export async function runPdfReaderAgent(
 								type: "text",
 								text: `The rendered page(s), in order (${renderedImages.map((p) => `p${p.page}`).join(", ")}):`,
 							},
-							...renderedImages.flatMap(({ page, image }) => image.ok
-								? [
-									{ type: "text" as const, text: [`Page ${page}`, ...image.hints].join("\n") },
-									{ type: "image" as const, data: image.data, mimeType: image.mimeType },
-								]
-								: [{ type: "text" as const, text: `Page ${page}: ${image.message}` }]),
+							...pageBlocks(renderedImages),
 						],
 						timestamp: Date.now(),
 					},
@@ -363,11 +504,12 @@ export async function runPdfReaderAgent(
 		}
 	} catch (err) {
 		captureError = err;
+		assertCurrent?.();
 		const msg = err instanceof Error ? err.message : String(err);
 		return { path: pdfPath, question: input.question, brief: `PDF failed: the reader crashed — ${msg}`, pagesRead: [...read].sort((a, b) => a - b), pagesConsulted: [...consulted].sort((a, b) => a - b) };
 	} finally {
 		requests.close();
-		capture?.finish(captureError);
+		capture?.finish(savedWorkAvailable(assertCurrent) ? captureError : savedWorkRevoked());
 	}
 
 	// Iteration limit: deliver whatever was honestly consulted (never invention).
@@ -446,6 +588,7 @@ async function streamOnce(
 		onProviderStreamEvent: onProviderStreamEvent as never,
 	} as never);
 	for await (const event of stream) {
+		engine.assertDispatch?.();
 		if (event.type === "done") { capture?.reply(event.message); return event.message; }
 		if (event.type === "error") {
 			capture?.reply(event.error);

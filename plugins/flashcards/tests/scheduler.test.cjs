@@ -9,9 +9,10 @@ const local = (day, hour = 12, minute = 0) => +new Date(2026, 0, day, hour, minu
 const numeric = (s) => [s.stability, s.difficulty, s.elapsed_days, s.scheduled_days,
   s.reps, s.lapses, s.learning_steps, s.state];
 
-// Fixed FSRS-6 fixtures, independently evaluated with ts-fsrs@5.2.3's published
-// parameters and logical review dates normalized to UTC noon. Dates deliberately
-// remain outside the fixtures: this plugin uses local study days, not UTC dates.
+// Fixed FSRS-6 fixtures, independently evaluated with ts-fsrs@5.3.1's published
+// parameters (including PR #315's learning-step fix) and logical review dates
+// normalized to UTC noon. Dates deliberately remain outside the fixtures: this
+// plugin uses local study days, not UTC dates.
 const FIXTURES = {
   new: [
     [0.212, 6.4133, 0, 0, 1, 0, 0, 1],
@@ -22,7 +23,7 @@ const FIXTURES = {
   learning: [
     [0.08335672, 8.80630447, 0, 0, 2, 0, 0, 1],
     [0.14339875, 7.60420977, 0, 0, 2, 0, 0, 1],
-    [0.24668919, 6.40211507, 0, 1, 2, 0, 0, 2],
+    [0.24668919, 6.40211507, 0, 0, 2, 0, 1, 1],
     [0.42437996, 5.20002037, 0, 1, 2, 0, 0, 2],
   ],
   review: [
@@ -93,8 +94,12 @@ test('reference learning/relearning steps, resets, and graduation', () => {
   assert.equal(good.learning_steps, 1);
   assert.equal(rate(good, 1, good.due).learning_steps, 0);
   assert.equal(rate(good, 3, good.due).state, 2);
-  // BasicScheduler advances its learning step before asking for Good's next step.
-  assert.equal(rate(first[1], 3, first[1].due).state, 2);
+  // Good from learning step 0 advances once to step 1 before graduating (ts-fsrs #315).
+  const recovered = rate(first[1], 3, first[1].due);
+  assert.equal(recovered.state, 1);
+  assert.equal(recovered.learning_steps, 1);
+  assert.equal(recovered.due, first[1].due + 10 * MINUTE);
+  assert.equal(rate(recovered, 3, recovered.due).state, 2);
   const lapse = rate(first[4], 1, local(9));
   assert.equal(lapse.state, 3);
   assert.equal(lapse.lapses, 1);
@@ -110,8 +115,14 @@ test('custom numeric steps, changed step counts, and empty steps', () => {
   const schedule = createSchedule(now);
   const settings = { learningSteps: [2, 20, 60], relearningSteps: [5, 30] };
   const good = rate(schedule, 3, now, settings);
+  assert.equal(good.state, 1);
+  assert.equal(good.learning_steps, 1);
   assert.equal(good.due, now + 20 * MINUTE);
-  assert.equal(rate(good, 3, good.due, settings).state, 2);
+  const secondGood = rate(good, 3, good.due, settings);
+  assert.equal(secondGood.state, 1);
+  assert.equal(secondGood.learning_steps, 2);
+  assert.equal(secondGood.due, good.due + 60 * MINUTE);
+  assert.equal(rate(secondGood, 3, secondGood.due, settings).state, 2);
   assert.equal(rate(good, 2, good.due, { learningSteps: [5] }).state, 1);
   assert.equal(rate(schedule, 1, now, { learningSteps: [] }).state, 2);
   const review = rate(schedule, 4, now);
@@ -120,6 +131,91 @@ test('custom numeric steps, changed step counts, and empty steps', () => {
   assert.equal(long.state, 2);
   assert.equal(long.scheduled_days, 1);
   assert.equal(long.due, now + 1500 * MINUTE);
+});
+
+test('learning and relearning Good ratings advance exactly one step without skipping', () => {
+  const now = local(1);
+
+  // Default [1, 10]: New -> Again -> Good moves to step 1 (+10m), next Good graduates.
+  const again = rate(createSchedule(now), 1, now);
+  assert.equal(again.state, 1);
+  assert.equal(again.learning_steps, 0);
+  const againGood = rate(again, 3, again.due);
+  assert.equal(againGood.state, 1);
+  assert.equal(againGood.learning_steps, 1);
+  assert.equal(againGood.due, again.due + 10 * MINUTE);
+  assert.equal(rate(againGood, 3, againGood.due).state, 2);
+
+  // Custom [5, 30]: New -> Hard -> Good moves to step 1 (+30m), next Good graduates.
+  const twoSteps = { learningSteps: [5, 30] };
+  const hard = rate(createSchedule(now), 2, now, twoSteps);
+  assert.equal(hard.state, 1);
+  assert.equal(hard.learning_steps, 0);
+  const hardGood = rate(hard, 3, hard.due, twoSteps);
+  assert.equal(hardGood.state, 1);
+  assert.equal(hardGood.learning_steps, 1);
+  assert.equal(hardGood.due, hard.due + 30 * MINUTE);
+  assert.equal(rate(hardGood, 3, hardGood.due, twoSteps).state, 2);
+
+  // 4-step [1, 10, 45, 180]: every Good advances one step; Easy graduates from any step.
+  const fourSteps = { learningSteps: [1, 10, 45, 180] };
+  const s0 = rate(createSchedule(now), 1, now, fourSteps);
+  assert.equal(s0.state, 1);
+  assert.equal(s0.learning_steps, 0);
+  assert.equal(s0.due, now + 1 * MINUTE);
+  assert.equal(rate(s0, 4, s0.due, fourSteps).state, 2);
+
+  const s1 = rate(s0, 3, s0.due, fourSteps);
+  assert.equal(s1.state, 1);
+  assert.equal(s1.learning_steps, 1);
+  assert.equal(s1.due, s0.due + 10 * MINUTE);
+  assert.equal(rate(s1, 4, s1.due, fourSteps).state, 2);
+
+  const s2 = rate(s1, 3, s1.due, fourSteps);
+  assert.equal(s2.state, 1);
+  assert.equal(s2.learning_steps, 2);
+  assert.equal(s2.due, s1.due + 45 * MINUTE);
+  assert.equal(rate(s2, 4, s2.due, fourSteps).state, 2);
+
+  const s3 = rate(s2, 3, s2.due, fourSteps);
+  assert.equal(s3.state, 1);
+  assert.equal(s3.learning_steps, 3);
+  assert.equal(s3.due, s2.due + 180 * MINUTE);
+  assert.equal(rate(s3, 4, s3.due, fourSteps).state, 2);
+
+  const graduated = rate(s3, 3, s3.due, fourSteps);
+  assert.equal(graduated.state, 2);
+  assert.equal(graduated.learning_steps, 0);
+
+  // 1-step [5]: both New -> Good and New -> Again -> Good graduate immediately.
+  const oneStep = { learningSteps: [5] };
+  assert.equal(rate(createSchedule(now), 3, now, oneStep).state, 2);
+  const oneAgain = rate(createSchedule(now), 1, now, oneStep);
+  assert.equal(oneAgain.state, 1);
+  assert.equal(oneAgain.due, now + 5 * MINUTE);
+  assert.equal(rate(oneAgain, 3, oneAgain.due, oneStep).state, 2);
+
+  // Relearning symmetry with [5, 30, 60]: Review -> Again -> Good -> Good -> Good.
+  const relearnSteps = { relearningSteps: [5, 30, 60] };
+  const review = rate(createSchedule(now), 4, now);
+  const r0 = rate(review, 1, local(9), relearnSteps);
+  assert.equal(r0.state, 3);
+  assert.equal(r0.learning_steps, 0);
+  assert.equal(r0.due, local(9) + 5 * MINUTE);
+
+  const r1 = rate(r0, 3, r0.due, relearnSteps);
+  assert.equal(r1.state, 3);
+  assert.equal(r1.learning_steps, 1);
+  assert.equal(r1.due, r0.due + 30 * MINUTE);
+
+  const r2 = rate(r1, 3, r1.due, relearnSteps);
+  assert.equal(r2.state, 3);
+  assert.equal(r2.learning_steps, 2);
+  assert.equal(r2.due, r1.due + 60 * MINUTE);
+
+  const regraduated = rate(r2, 3, r2.due, relearnSteps);
+  assert.equal(regraduated.state, 2);
+  assert.equal(regraduated.learning_steps, 0);
 });
 
 test('shortened step lists clamp stale indexes only when graded', () => {

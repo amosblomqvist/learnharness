@@ -19,12 +19,11 @@
  * - Display math: untouched visually, but gains the corner copy.
  *
  * THE ONE AFFORDANCE (user-decided): a small muted COPY icon at each block's
- * top-right corner, revealed on hover — copying the SOURCE (table →
- * Markdown, code → text, mermaid → chart source, math → the raw TeX). It
- * never fakes a table column or shifts layout, and hover-reveal keeps the
- * reading surface clean — the whole point of the melt. Text selection stays
- * free: the icon lives in dead corner space. Mermaid additionally gets an
- * EXPAND icon (opens the session overlay) when a chat page is mounted.
+ * top-right corner, revealed on hover — copying the SOURCE (table → GFM,
+ * ordinary code → text, Mermaid and plugin blocks → Markdown fences,
+ * math → TeX with display delimiters). Hover doesn't shift layout; the icon
+ * lives in dead corner space or outside the plugin mount. Mermaid also gets
+ * an EXPAND icon (opens the session overlay) when a chat page is mounted.
  */
 
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
@@ -137,12 +136,30 @@ export function codeSource(children: ReactNode): string {
 	return "";
 }
 
+/** Rebuild a fence from Streamdown's parsed info and code children. Use
+ *  tildes if the info contains backticks, and outrun any possible closer
+ *  in the body. The renderer's code children already include the final LF. */
+function fencedMarkdown(language: string, meta: string, source: string): string {
+	// Info strings decode punctuation escapes and entities when parsed.
+	// Re-encode line endings so the info stays on the opener line.
+	const info = escapeEntityText((meta ? `${language} ${meta}` : language).replace(/\\(?=[!-/:-@[-`{-~])/g, "\\\\"))
+		.replace(/\r/g, "&#13;").replace(/\n/g, "&#10;");
+	const marker = info.includes("`") ? "~" : "`";
+	const possibleClosers = source.matchAll(marker === "`" ? /^ {0,3}(`+)[\t ]*$/gm : /^ {0,3}(~+)[\t ]*$/gm);
+	let length = 3;
+	for (const [, run] of possibleClosers) length = Math.max(length, run!.length + 1);
+	const fence = marker.repeat(length);
+	// A leading marker in the language must not lengthen the opening fence.
+	const separator = info.startsWith(marker) ? " " : "";
+	return `${fence}${separator}${info}\n${source}${source && !source.endsWith("\n") ? "\n" : ""}${fence}`;
+}
+
 /** Mermaid, in the message flow: the bare chart rendered synchronously via pele
  *  (components/mermaid-render.ts, styled by --pele-* CSS tokens), the hover
  *  corner with copy + expand, and the house error fallback. No container
  *  chrome, no zoom pill — zoom/pan lives in the session overlay. While the
  *  fence is still streaming, a quiet skeleton avoids doomed parses. */
-function MermaidInline({ chart }: { chart: string }) {
+function MermaidInline({ chart, getSource }: { chart: string; getSource: () => string }) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const chartId = useId();
 	const holderRef = useRef<HTMLDivElement>(null);
@@ -178,7 +195,7 @@ function MermaidInline({ chart }: { chart: string }) {
 	return (
 		// data-streamdown="mermaid" keeps the house CSS hook (the svg
 		// width/max-width rules in globals.css) alive for this app-owned block.
-		<div data-testid="md-mermaid" data-streamdown="mermaid" className="group/md relative my-4">
+		<div data-testid="md-mermaid" data-streamdown="mermaid" data-selection-markdown={displayOnly ? undefined : getSource()} className="group/md relative my-4">
 			<div
 				ref={holderRef}
 				className="mx-auto flex w-full justify-center"
@@ -186,7 +203,7 @@ function MermaidInline({ chart }: { chart: string }) {
 				dangerouslySetInnerHTML={{ __html: svg ?? "" }}
 			/>
 			{!displayOnly && <div className="absolute top-0 right-0 flex items-start gap-0.5">
-				<CopyCorner getText={() => chart} label="Copy diagram source" />
+				<CopyCorner getText={getSource} label="Copy diagram source" />
 				{overlay && (
 					<Hint
 					// Full-screen overlay copy (tooltip wave) — "session view" was
@@ -228,7 +245,7 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	// Inline code: no data-block (the pre handler stamps block fences only).
 	if (!("data-block" in props)) {
 		return (
-			<code className={cn("rounded px-1.5 py-0.5 font-mono text-sm text-(--lh-ink-code)", className)} data-streamdown="inline-code" {...rest}>
+			<code className={className} data-streamdown="inline-code" {...rest}>
 				{children}
 			</code>
 		);
@@ -237,10 +254,11 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 	const language = /language-([^\s]+)/.exec(className ?? "")?.[1] ?? "";
 	const meta = (node?.properties?.metastring as string | undefined) ?? "";
 	const source = codeSource(children);
+	const getFence = () => fencedMarkdown(language, meta, source);
 
 	// Remote documents use the same code presentation but never dispatch
 	// charts or third-party fence renderers.
-	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} />;
+	if (language === BUILTIN_MERMAID_LANGUAGE && !passive) return <MermaidInline chart={source} getSource={getFence} />;
 
 	const startMatch = /startLine=(\d+)/.exec(meta);
 	const startLine = startMatch ? Number.parseInt(startMatch[1]!, 10) : undefined;
@@ -258,7 +276,8 @@ export function MarkdownCode(props: ComponentProps<"code"> & ExtraProps & { pass
 			/>
 		</div>
 	);
-	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback} />;
+	return displayOnly || passive ? fallback : <PluginCodeBlock language={language} source={source} meta={meta} incomplete={incomplete} fallback={fallback}
+		getMarkdown={getFence} corner={<CopyCorner getText={getFence} label="Copy source" />} />;
 }
 
 // ─── Key-idea callouts (the Streamdown `blockquote` override) ────────────────
@@ -332,14 +351,11 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 	const { children, node, ...rest } = props;
 	const alert = parseAlertMarker(children);
 	if (!alert) {
-		// Plain quote — Streamdown's own styling, restored by hand: overriding
-		// `blockquote` displaced its styled component (the classes below are
-		// its verbatim defaults), and bare <blockquote> rendered unstyled
-		// (owner report, 2026-10-07).
+		// Plain-quote ink, stroke and inset are shared with editable prose.
 		return (
 			<blockquote
 				{...rest}
-				className="my-4 border-l-4 border-muted-foreground/30 pl-4 text-muted-foreground italic"
+				className="my-4"
 				data-streamdown="blockquote"
 			>
 				{children}
@@ -359,15 +375,147 @@ export function MarkdownBlockquote(props: ComponentProps<"blockquote"> & ExtraPr
 
 // ─── Tables (the Streamdown `table` override) ────────────────────────────────
 
+type HastElement = NonNullable<ExtraProps["node"]>;
+
+/** Literal entity-like text must not decode to a different character on paste. */
+function escapeEntityText(value: string): string {
+	return value.replace(/&(?=#?[0-9A-Za-z]+;)/g, "\\&");
+}
+
+/** Literal cell text, escaped so a pasted copy reads it back as text: no
+ *  emphasis, links, math, entities or HTML out of what was plain. Encode
+ *  `]` as an entity, not `\]` (a legacy display-math delimiter here), so it
+ *  also preserves text within link and image labels. */
+function escapeMarkdownText(value: string): string {
+	const escaped = value
+		.replace(/[\\`*~[<>$|]/g, "\\$&")
+		.replace(/(^|[^\p{L}\p{N}])_|_(?=$|[^\p{L}\p{N}])/gu, (match) => match.replace("_", "\\_"));
+	return escapeEntityText(escaped).replace(/\]/g, "&#93;");
+}
+
+/** A link or image destination: bare when that parses back unchanged, else
+ *  the angle-bracket form (which allows spaces and parentheses). */
+function markdownDestination(url: string): string {
+	return escapeEntityText((/^[^\s()<>\\]*$/.test(url) ? url : `<${url.replace(/[\\<>]/g, "\\$&")}>`).replace(/\|/g, "\\|"));
+}
+
+function markdownTitle(title: unknown): string {
+	return typeof title === "string" && title ? ` "${escapeEntityText(title.replace(/["\\|]/g, "\\$&"))}"` : "";
+}
+
+/** TeX is already source, unlike literal text. In particular an escaped
+ *  pipe from the original table is still escaped in dataTex. Add a slash
+ *  only before pipes preceded by an even number of slashes, or the copied
+ *  cell will split. Fence with a longer dollar run when the TeX has dollars
+ *  of its own (as with inline math written with two dollar signs). */
+function markdownTableMath(source: string): string {
+	const value = source.replace(/(?<!\\)(?:\\\\)*\|/g, run => run.slice(0, -1) + "\\|");
+	const fence = "$".repeat(Math.max(0, ...(value.match(/\$+/g) ?? []).map(run => run.length)) + 1);
+	const pad = /^\$|\$$|^ .* $/.test(value) ? " " : "";
+	return `${fence}${pad}${value}${pad}${fence}`;
+}
+
+/** The corner copy for tables: the table's hast node back to GFM Markdown,
+ *  keeping inline code, emphasis, strikethrough, links, images, footnote
+ *  references, math and alignment; plain text is escaped so it stays plain.
+ *  Elements with no Markdown form (inline HTML such as kbd) keep their text.
+ *  Not the DOM: rendered links lose their href (link-safety buttons).
+ *  Transcript math stamps its raw TeX on the HTML-only KaTeX node. */
+export function tableNodeToMarkdown(node: HastElement): string {
+	const elements = (element: HastElement) => element.children.filter((child): child is HastElement => child.type === "element");
+	const text = (element: HastElement): string => element.children
+		.map(child => child.type === "text" ? child.value : child.type === "element" ? text(child) : "").join("");
+	const annotationTex = (element: HastElement): string | undefined => {
+		if (element.tagName === "annotation" && element.properties?.encoding === "application/x-tex") return text(element);
+		for (const child of elements(element)) {
+			const source = annotationTex(child);
+			if (source !== undefined) return source;
+		}
+		return undefined;
+	};
+	const hasClass = (element: HastElement, name: string) => String(element.properties?.className ?? "").split(/[,\s]+/).includes(name);
+	const inline = (element: HastElement): string => {
+		if (hasClass(element, "katex")) {
+			const source = element.properties?.dataTex;
+			const tex = typeof source === "string" ? source : annotationTex(element);
+			if (tex?.trim()) return markdownTableMath(tex);
+			// No source: copy the visual text, not an empty math span or
+			// a second copy from legacy MathML markup.
+			return escapeMarkdownText(text(elements(element).find(child => hasClass(child, "katex-html")) ?? element));
+		}
+		if (element.tagName === "code") {
+			const value = text(element).replace(/\r\n?|\n/g, " ");
+			const fence = "`".repeat(Math.max(0, ...(value.match(/`+/g) ?? []).map(run => run.length)) + 1);
+			const pad = /^`|`$/.test(value) || (/^ .* $/.test(value) && /[^ ]/.test(value));
+			return `${fence}${pad ? " " : ""}${value.replace(/\|/g, "\\|")}${pad ? " " : ""}${fence}`;
+		}
+		if (element.tagName === "img") {
+			const src = element.properties?.src;
+			const alt = escapeMarkdownText(String(element.properties?.alt ?? ""));
+			return typeof src === "string" && src ? `![${alt}](${markdownDestination(src)}${markdownTitle(element.properties?.title)})` : alt;
+		}
+		if (element.tagName === "a" && element.properties?.dataFootnoteRef !== undefined) {
+			// GFM footnote reference (`[^label]`): the label is the id after
+			// the generated `#…fn-` prefix of its href.
+			const label = /fn-(.+)$/.exec(String(element.properties?.href ?? ""))?.[1];
+			if (label) {
+				try {
+					return `[^${decodeURIComponent(label).replace(/\|/g, "\\|")}]`;
+				} catch {
+					// A malformed reference must not prevent copying the table.
+					return escapeMarkdownText(text(element));
+				}
+			}
+		}
+		const content = element.children.map(child =>
+			child.type === "text" ? escapeMarkdownText(child.value) : child.type === "element" ? inline(child) : ""
+		).join("");
+		switch (element.tagName) {
+			// An empty mark would paste as stray delimiters (`****`), not as
+			// an empty emphasis, so it contributes nothing.
+			case "strong": return content ? `**${content}**` : "";
+			case "em": return content ? `*${content}*` : "";
+			case "del": return content ? `~~${content}~~` : "";
+			case "a": {
+				const href = element.properties?.href;
+				return typeof href === "string" && href ? `[${content}](${markdownDestination(href)}${markdownTitle(element.properties?.title)})` : content;
+			}
+			case "br": return "<br>";
+			default: return content;
+		}
+	};
+	const rows = elements(node).flatMap(child =>
+		child.tagName === "tr" ? [child] :
+		/^(thead|tbody|tfoot)$/.test(child.tagName) ? elements(child).filter(row => row.tagName === "tr") : []
+	).map(row => elements(row).filter(cell => cell.tagName === "th" || cell.tagName === "td"));
+	const header = rows[0];
+	if (!header?.length) return "";
+	const alignment = (cell: HastElement | undefined): string => {
+		const value = String(cell?.properties?.align ?? "");
+		const style = String(cell?.properties?.style ?? "");
+		return (value || /(?:^|;)\s*text-align\s*:\s*(left|center|right)\b/i.exec(style)?.[1] || "").toLowerCase();
+	};
+	const separator = header.map((_, index) => {
+		const align = rows.map(row => alignment(row[index])).find(Boolean);
+		return align === "left" ? ":---" : align === "center" ? ":---:" : align === "right" ? "---:" : "---";
+	});
+	const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
+	const renderRow = (cells: HastElement[]) => line(cells.map(cell =>
+		inline(cell).replace(/\r\n?|\n/g, " ").trim()
+	));
+	return [renderRow(header), line(separator), ...rows.slice(1).map(renderRow)].join("\n");
+}
+
 /** A plain PROSE table: no wrapper box, no button rows — just the table
  *  (streamdown's inner cells keep their padding/typography; the hairline
  *  rules live in globals.css on the data-streamdown attributes) inside a
  *  horizontal-scroller for wide ones, with the corner copy. The copy
- *  serializes the REAL DOM table (the library's own extractor → Markdown). */
+ *  serializes the semantic tree, with the library's DOM extractor as fallback. */
 export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
 	const { children, node, ...rest } = props;
 	const ref = useRef<HTMLTableElement>(null);
+	const markdown = useMemo(() => !displayOnly && node ? tableNodeToMarkdown(node) : undefined, [displayOnly, node]);
 	return (
 		<div className="group/md relative my-4" data-testid="md-table">
 			{!displayOnly && <CopyCorner
@@ -378,7 +526,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 				// corner is fixed to the wrapper, not the scrolling table).
 				className="absolute top-1 right-1 z-10"
 				label="Copy table"
-				getText={() => (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
+				getText={() => markdown ?? (ref.current ? tableDataToMarkdown(extractTableDataFromElement(ref.current)) : "")}
 			/>}
 			<div className="overflow-x-auto">
 				<table
@@ -390,6 +538,7 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 					className="w-full border-collapse"
 					data-streamdown="table"
 					{...rest}
+					data-selection-markdown={markdown}
 				>
 					{children}
 				</table>
@@ -402,8 +551,8 @@ export function MarkdownTable(props: ComponentProps<"table"> & ExtraProps) {
 
 /** KaTeX display equations are wrapped in a SPAN.katex-display (rehype-katex
  *  renders them as spans with display:block CSS — NOT divs; verified in the
- *  static render). The corner copies TeX from the formula's data-tex,
- *  falling back to the MathML annotation for older markup. No re-parse.
+ *  static render). The corner wraps TeX from data-tex (or the legacy MathML
+ *  annotation) in standalone display delimiters. No re-parse.
  *  Every other span passes through untouched. */
 export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 	const displayOnly = useContext(MarkdownDisplayOnlyContext);
@@ -428,9 +577,11 @@ export function MathDisplay(props: ComponentProps<"span"> & ExtraProps) {
 			{!displayOnly && <CopyCorner
 				className="absolute top-0 right-0 z-10"
 				label="Copy equation source"
-				getText={() => ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
-					?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent
-					?? ""}
+				getText={() => {
+					const tex = ref.current?.querySelector(".katex[data-tex]")?.getAttribute("data-tex")
+						?? ref.current?.querySelector('annotation[encoding="application/x-tex"]')?.textContent;
+					return tex ? `$$\n${tex}\n$$` : "";
+				}}
 			/>}
 			<span ref={ref} className={className} {...rest}>
 				{children}
