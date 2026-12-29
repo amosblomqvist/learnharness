@@ -566,8 +566,9 @@ export interface UserSettings {
 	version: number;
 	general?: GeneralSettings;
 	dictation?: DictationSettings;
-	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
-	claudeCode?: { enabled?: boolean };
+	/** Explicit app-wide opt-in; absent/invalid is off, including older records.
+	 *  path: the CLI executable to use instead of discovery; absent = discover. */
+	claudeCode?: { enabled?: boolean; path?: string };
 	/** Explicit app-wide opt-in for Antigravity ACP CLI; absent/invalid is off. */
 	antigravity?: { enabled?: boolean };
 	agent?: AgentSettings;
@@ -986,9 +987,12 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	}
 	if (r.claudeCode !== undefined) {
 		const raw = r.claudeCode;
-		out.claudeCode = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+		out.claudeCode = {};
+		if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+			const { enabled, path } = raw as Record<string, unknown>;
+			if (typeof enabled === "boolean") out.claudeCode.enabled = enabled;
+			if (typeof path === "string" && path.trim()) out.claudeCode.path = path.trim();
+		}
 	}
 	if (r.antigravity !== undefined) {
 		const raw = r.antigravity;

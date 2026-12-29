@@ -1,11 +1,11 @@
 /** Real execFile boundary, authored fixture executables only. Never the installed CLI. */
 import assert from "node:assert/strict";
 import { type spawn } from "node:child_process";
-import { accessSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { resolveClaudeBinaries, resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
+import { configureClaudeBinaryPath, resolveClaudeBinaries, resolveClaudeBinary } from "../src/agent/claude-code/binary.ts";
 import { inspectClaudeInstallation, readClaudeVersion } from "../src/agent/claude-code/installation.ts";
 import { createClaudeLauncher } from "../src/agent/claude-code/launch.ts";
 
@@ -104,4 +104,34 @@ test("real version probes find the qualifying executable behind an older PATH hi
 	});
 	await launch(["-p"], { cwd: tmpdir(), env: { NODE_ENV: "test" } });
 	assert.deepEqual(spawned, [newer.binary]);
+});
+
+test("a configured path is the only installation probed and launched, with no fallback to PATH", { skip: unsupportedShebang }, async (t) => {
+	const configured = fixture(t, "normal", "claude-standalone", "2.1.318");
+	const onPath = fixture(t, "normal", "claude", "2.1.320");
+	const path = process.env.PATH;
+	process.env.PATH = join(onPath.dir, "bin");
+	let configuredPath: string | undefined = configured.binary;
+	configureClaudeBinaryPath(() => configuredPath);
+	t.after(() => {
+		configureClaudeBinaryPath(() => undefined);
+		if (path === undefined) delete process.env.PATH; else process.env.PATH = path;
+	});
+	assert.deepEqual(await inspectClaudeInstallation(), { state: "meets-minimum", version: "2.1.318", minimumVersion: "2.1.259" });
+	const spawned: string[] = [];
+	const launch = createClaudeLauncher({ spawnProcess: ((binary: string) => { spawned.push(binary); return null; }) as unknown as typeof spawn });
+	await launch(["-p"], { cwd: tmpdir(), env: { NODE_ENV: "test" } });
+	assert.deepEqual(spawned, [configured.binary]);
+
+	configuredPath = fixture(t, "normal", "claude", "2.1.74").binary;
+	assert.deepEqual(await inspectClaudeInstallation(), { state: "update-required", version: "2.1.74", minimumVersion: "2.1.259" });
+	chmodSync(configured.binary, 0o644);
+	configuredPath = configured.binary;
+	assert.deepEqual(await inspectClaudeInstallation(), { state: "not-found", version: null, minimumVersion: "2.1.259" });
+	for (const missing of [join(configured.dir, "bin"), join(configured.dir, "missing")]) {
+		configuredPath = missing;
+		assert.deepEqual(await inspectClaudeInstallation(), { state: "not-found", version: null, minimumVersion: "2.1.259" });
+	}
+	configuredPath = undefined;
+	assert.deepEqual(await inspectClaudeInstallation(), { state: "meets-minimum", version: "2.1.320", minimumVersion: "2.1.259" });
 });

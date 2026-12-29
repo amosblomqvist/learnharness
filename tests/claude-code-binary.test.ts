@@ -159,3 +159,28 @@ test("single-binary lookup stops checking directories at the first hit", () => {
 	}), binary);
 	assert.deepEqual(checked, ["/missing/claude", binary]);
 });
+
+test("a configured path is the only candidate; PATH and known dirs are not searched", () => {
+	const installed = ["/opt/claude/bin/claude", "/usr/bin/claude", `${HOME}/.local/bin/claude`];
+	const lookup = (configuredPath: string, executables = installed) => resolveClaudeBinaries({
+		env: { PATH: "/usr/bin" }, platform: "linux", homeDir: HOME, configuredPath, isExecutable: (p) => executables.includes(p),
+	});
+	assert.deepEqual(lookup("/opt/claude/bin/claude"), ["/opt/claude/bin/claude"]);
+	// Missing or not executable: no silent fallback to discovered installs.
+	assert.deepEqual(lookup("/opt/claude/bin/missing"), []);
+	// Relative paths would resolve differently for the probe and the model launch.
+	assert.deepEqual(lookup("opt/claude/bin/claude", [...installed, "/opt/claude/bin/opt/claude/bin/claude"]), []);
+	assert.deepEqual(lookup("~/.local/bin/claude"), []);
+	// Empty means discovery, unchanged.
+	assert.deepEqual(lookup(""), ["/usr/bin/claude", `${HOME}/.local/bin/claude`]);
+});
+
+test("a configured Windows path must be fully qualified", () => {
+	const lookup = (configuredPath: string) => resolveClaudeBinary({
+		env: { PATH: "C:\\bin" }, platform: "win32", homeDir: "C:\\Users\\u", cwd: "D:\\server", configuredPath,
+		isExecutable: (p) => p.toLowerCase().endsWith("claude.exe"),
+	});
+	assert.equal(lookup("C:\\Tools\\Claude\\claude.exe"), "C:\\Tools\\Claude\\claude.exe");
+	assert.equal(lookup("\\\\server\\share\\claude.exe"), "\\\\server\\share\\claude.exe");
+	for (const relative of ["\\Tools\\claude.exe", "C:Tools\\claude.exe", "claude.exe"]) assert.equal(lookup(relative), null);
+});
