@@ -15,6 +15,8 @@ const KEY_ROWS = [
 ] as const;
 const CUSTOM_ROW = "dictation:custom";
 export const isDictationEditor = (row: string | null) => row === CUSTOM_ROW || KEY_ROWS.some(item => item.row === row);
+export const dictationKeyForRow = (row: string | null) => KEY_ROWS.find(item => item.row === row)?.id;
+export const dictationEditorTrigger = (row: string) => row === CUSTOM_ROW ? "dictation-custom-editor-toggle" : `${KEY_ROWS.find(item => item.row === row)?.testid}-field`;
 export const dictationRowForEngine = (engine: DictationEngineId | null | undefined) => engine === "custom" ? CUSTOM_ROW : KEY_ROWS.find(item => item.engine === engine)?.row;
 
 /** These are the Settings controls, also available in place during setup. */
@@ -34,10 +36,10 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 		<DictationEngineSetting focusRef={engineFocus} />
 		{statuses && KEY_ROWS.map(item => {
 			const status = statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
-			return <KeyTableRow key={item.row} visible={engine === item.engine} escapeFolds={setup}
+			return <KeyTableRow key={item.row} visible={engine === item.engine}
 				label={status.info?.label ?? item.label} docsUrl={status.info?.docsUrl} status={status}
 				expanded={openRow === item.row} onToggle={() => toggleEditor(item.row)}
-				onSave={async value => { const err = await saveKey(item.id, value); if (!err) foldEditor(item.row); return err; }}
+				onSave={value => saveKey(item.id, value)}
 				onCancel={() => foldEditor(item.row)} onDelete={() => deleteKey(item.id)} testid={item.testid}
 			/>;
 		})}
@@ -46,7 +48,7 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 		{engine === "parakeet" ? <ParakeetDictationSettings onReadyChange={onLocalModelReady} /> : engine != null && <>
 			{engine === "groq" && <GroqDictationModelSetting />}
 			<DictationLanguageSetting />
-			{engine === "deepgram" && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
+			{engine === "deepgram" && statuses && !statuses.some(status => status.id === DICTATION_KEY_IDS.deepgram && status.source === "env") && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">
 				Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
 			</p>}
 			{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}

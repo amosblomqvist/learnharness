@@ -2638,6 +2638,7 @@ export function Chat({
 		    closable by design — the gate is the server, not this modal). */}
 		<SetupDialog
 			open={setupOpen}
+			returnFocusFallback={composerInputRef.current ?? undefined}
 			onClose={() => setSetupOpen(false)}
 			onDone={() => {
 				setSetupOpen(false);
