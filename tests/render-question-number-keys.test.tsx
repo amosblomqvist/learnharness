@@ -80,9 +80,9 @@ test("Other soft wrap keeps single-line paste, Escape and Enter submission", asy
 		assert.equal(submissions.length, 0);
 		editor.focus();
 		for (const modifiers of [{}, { shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
-			const before = submissions.length;
+			const previousCount: number = submissions.length;
 			assert.equal((await key("Enter", editor, modifiers)).defaultPrevented, true);
-			assert.equal(submissions.length, before + 1);
+			assert.equal(submissions.length, previousCount + 1);
 			assert.equal(submissions.at(-1)?.other, value);
 			assert.deepEqual(submissions.at(-1)?.answers, []);
 		}
