@@ -37,25 +37,25 @@ export interface SessionImage {
 	opener?: HTMLButtonElement;
 }
 
-/** A copy of an already-rendered diagram, at the size shown in the lesson. */
-export interface RenderedDiagram {
-	node: HTMLElement;
+/** A static copy from the completed core TikZ mount, with its source lifetime. */
+export interface TikzFocus {
+	instance: number;
+	svg: SVGSVGElement;
 	width: number;
 	height: number;
+	signal: AbortSignal;
+	opener: HTMLButtonElement;
 }
 
-/** The expand seam: md-blocks' mermaid hover button calls openMermaid with
- *  the chart source; the figure card's fullscreen button calls openFigure
- *  with the raw svg (+ its invert state); submitted images call openImage;
- *  TikZ blocks call openRendered with a copy of their DOM, because an
- *  isolated SVG image would lose the plugin's fonts and theme colors. The
- *  chat page (which provides this context) opens the overlay. Null when no
- *  chat page is mounted (sidebar previews etc.), so the buttons don't render. */
+/** Private chat expand seam. Mermaid passes chart source, figures pass raw SVG
+ *  and invert state, images pass their native dimensions, and core TikZ passes
+ *  an already sanitized SVG copy (kept inline to retain fonts and theme colors).
+ *  Null outside chat, so the transcript expand buttons don't render there. */
 export const SessionMermaidContext = createContext<{
 	openMermaid: (chart: string) => void;
 	openFigure: (svg: string, inverted: boolean) => void;
 	openImage?: (image: SessionImage) => void;
-	openRendered?: (diagram: RenderedDiagram) => void;
+	openTikz?: (diagram: TikzFocus) => void;
 } | null>(null);
 
 export function useSessionMermaid() {
@@ -132,14 +132,14 @@ export function MermaidOverlay({
 	chart,
 	svg: rawSvg,
 	image,
-	rendered,
+	tikz,
 	inverted = false,
 	onClose,
 }: {
 	chart?: string;
 	svg?: string;
 	image?: SessionImage;
-	rendered?: RenderedDiagram;
+	tikz?: TikzFocus;
 	inverted?: boolean;
 	onClose: () => void;
 }) {
@@ -149,45 +149,53 @@ export function MermaidOverlay({
 	const [attempt, setAttempt] = useState(0);
 	const { fontFamily: chartFont, fontEpoch } = useChartFont(rootRef);
 	const diagram = useMemo(() => {
-		if (image || rendered || rawSvg !== undefined || chart === undefined) return null;
+		if (image || tikz || rawSvg !== undefined || chart === undefined) return null;
 		void attempt;
 		void fontEpoch;
 		return renderMermaid(chart, chartFont, `ov-${chartId}`);
-	}, [image, rendered, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
-	const svg = image || rendered ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
-	const error = image || rendered || rawSvg !== undefined ? null : (diagram?.error ?? null);
+	}, [image, tikz, rawSvg, chart, chartFont, fontEpoch, chartId, attempt]);
+	const svg = image || tikz ? null : rawSvg !== undefined ? rawSvg : (diagram?.svg ?? null);
+	const error = image || tikz || rawSvg !== undefined ? null : (diagram?.error ?? null);
 
 	const controller = useInteractionLayers();
-	const opener = image?.opener;
+	const opener = image?.opener ?? tikz?.opener;
+	const sourceSignal = tikz?.signal;
 	const entered = useRef(false);
 	const dismissed = useRef(false);
 	const dismiss = () => { dismissed.current = true; onClose(); };
-	const focusImage = useCallback(() => {
-		if (controller.getTopLayer()?.id === chartId) rootRef.current?.focus({ preventScroll: true });
-	}, [controller, chartId]);
+	const focusMedia = useCallback(() => {
+		if (!sourceSignal?.aborted && controller.getTopLayer()?.id === chartId) rootRef.current?.focus({ preventScroll: true });
+	}, [controller, chartId, sourceSignal]);
+	// Retirement is not dismissal: no focus return to a stale transcript mount.
+	useLayoutEffect(() => {
+		if (!sourceSignal) return;
+		if (sourceSignal.aborted) { onClose(); return; }
+		sourceSignal.addEventListener("abort", onClose, { once: true });
+		return () => sourceSignal.removeEventListener("abort", onClose);
+	}, [sourceSignal, onClose]);
 	// Check authority before layer cleanup, then return after the page cover
 	// releases its inert siblings. Route changes and newer focus win.
 	useLayoutEffect(() => {
 		const frame = rootRef.current;
 		return () => {
-			if (!opener || !frame || !dismissed.current || controller.getTopLayer()?.id !== chartId) return;
+			if (!opener || !frame || !dismissed.current || sourceSignal?.aborted || controller.getTopLayer()?.id !== chartId) return;
 			const { activeElement, body } = frame.ownerDocument;
 			if (activeElement && activeElement !== body && activeElement !== opener && !frame.contains(activeElement)) return;
 			const generation = controller.getGeneration() + 1;
 			const revision = controller.getFocusRevision();
-			queueMicrotask(() => controller.restoreFocus(opener, generation, revision));
+			queueMicrotask(() => { if (!sourceSignal?.aborted) controller.restoreFocus(opener, generation, revision); });
 		};
-	}, [controller, chartId, opener]);
+	}, [controller, chartId, opener, sourceSignal]);
 	const layer = usePageSurfaceLayer({
 		id: chartId, enabled: true, rootRef,
 		onClose: () => { dismiss(); return "closed"; },
-		focusInitial: opener ? focusImage : undefined,
+		focusInitial: opener ? focusMedia : undefined,
 	});
 	useLayoutEffect(() => {
 		if (!opener || !layer.isTop || entered.current) return;
 		entered.current = true;
-		focusImage();
-	}, [opener, layer.isTop, focusImage]);
+		focusMedia();
+	}, [opener, layer.isTop, focusMedia]);
 
 	// ── pan/zoom viewport (same wiring as the plan popup) ──
 	const viewportRef = useRef<HTMLDivElement>(null);
@@ -200,14 +208,11 @@ export function MermaidOverlay({
 		return () => ro.disconnect();
 	}, []);
 
-	const media = image ?? rendered;
+	const media = image ?? tikz;
 	const box = useMemo(() => media ? { w: media.width, h: media.height } : svg ? chartSize(svg) : { w: 0, h: 0 }, [svg, media]);
-	const mountRendered = useCallback((holder: HTMLDivElement | null) => {
-		if (!holder || !rendered) return;
-		rendered.node.style.padding = "0";
-		rendered.node.style.overflow = "visible";
-		holder.replaceChildren(rendered.node);
-	}, [rendered]);
+	const mountTikz = useCallback((holder: HTMLDivElement | null) => {
+		if (holder && tikz && !tikz.signal.aborted) holder.replaceChildren(tikz.svg);
+	}, [tikz]);
 	const mediaName = image ? "Image" : "Diagram";
 	const fitLabel = image ? "Fit image to view" : "Fit diagram to view";
 	const fitZoom = useMemo(() => fitZoomFor(box, size), [box, size]);
@@ -333,8 +338,9 @@ export function MermaidOverlay({
 								// Reuse the figure viewport without re-encoding or inverting raster bytes.
 								// eslint-disable-next-line @next/next/no-img-element
 								<img src={image.src} alt={image.label ?? "Submitted image"} draggable={false} className="block h-auto w-full" />
-							) : rendered ? (
-								<div data-lh-overlay-chart ref={mountRendered} />
+							) : tikz ? (
+								<div key="tikz" data-lh-overlay-chart data-language="tikz" ref={mountTikz}
+									className="rich-code-blocks rich-code-blocks--rendered pointer-events-none" style={{ padding: 0, overflow: "visible" }} />
 							) : rawSvg !== undefined ? (
 								<div
 									data-lh-overlay-chart

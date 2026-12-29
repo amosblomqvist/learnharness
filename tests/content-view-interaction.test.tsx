@@ -5,7 +5,7 @@ import { after, afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
-import { MermaidOverlay } from "../components/session-overlay.tsx";
+import { MermaidOverlay, type TikzFocus } from "../components/session-overlay.tsx";
 import { PlanPopup } from "../components/plan-block.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
@@ -53,6 +53,51 @@ async function click(id: string) {
 	await act(async () => { target.click(); });
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"></svg>';
+
+it("the TikZ cover takes focus, closes with Escape or X, and expires with its source mount", async () => {
+	const signal = new AbortController();
+	const copiedSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	function Harness() {
+		const [tikz, setTikz] = useState<TikzFocus | null>(null);
+		return <>
+			<button data-testid="tikz-opener" type="button" onClick={({ currentTarget: opener }) => {
+				setTikz({ instance: 1, svg: copiedSvg, width: 960, height: 480, signal: signal.signal, opener });
+			}}>Expand diagram</button>
+			{tikz && <MermaidOverlay tikz={tikz} onClose={() => setTikz(null)} />}
+		</>;
+	}
+	await mount(<Harness />);
+	const opener = document.querySelector<HTMLElement>('[data-testid="tikz-opener"]')!;
+	const overlay = () => document.querySelector<HTMLElement>('[data-testid="mermaid-overlay"]');
+	opener.focus();
+	await click("tikz-opener");
+	const frame = overlay()!;
+	assert.equal(document.activeElement, frame);
+	assert.equal(frame.getAttribute("aria-label"), "Diagram focus");
+	const holder = frame.querySelector<HTMLElement>("[data-lh-overlay-chart]")!;
+	assert.equal(holder.dataset.language, "tikz");
+	assert.equal(holder.firstElementChild, copiedSvg);
+	assert.equal(holder.parentElement?.style.width, "960px");
+	assert.ok(frame.querySelector('[aria-label="Fit diagram to view"]'));
+	await act(async () => { holder.click(); });
+	assert.equal(overlay(), frame, "canvas hits never dismiss the cover");
+	assert.equal((await escape(frame)).defaultPrevented, true);
+	assert.equal(overlay(), null);
+	assert.equal(document.activeElement, opener);
+
+	await click("tikz-opener");
+	opener.hidden = true;
+	await click("mermaid-overlay-close");
+	assert.equal(overlay(), null);
+	assert.notEqual(document.activeElement, opener, "a now-ineligible opener never steals focus");
+	opener.hidden = false;
+
+	await click("tikz-opener");
+	assert.ok(overlay());
+	await act(async () => signal.abort());
+	assert.equal(overlay(), null);
+	assert.notEqual(document.activeElement, opener, "retirement is not a user dismissal");
+});
 for (const kind of ["chains", "diagram", "plan"] as const) {
 	it(`${kind} retains content-area bounds, sidebar eligibility and its existing focus policy`, async () => {
 		let closes = 0;
