@@ -392,6 +392,11 @@ describe("intent to return to the dock", () => {
 		for (const value of ["ArrowDown", "PageDown", "End", " "]) assert.equal(key(host.firstElementChild, value), true);
 		assert.equal(key(host.firstElementChild, "End", { defaultPrevented: true }), false);
 		assert.equal(key(host.firstElementChild, "ArrowDown", { shiftKey: true }), false);
+		for (const value of ["ArrowUp", "PageUp", "Home"]) {
+			assert.equal(isDockScrollKey({ target: host.firstElementChild, key: value } as unknown as KeyboardEvent, "up"), true);
+			assert.equal(isDockScrollKey({ target: host.querySelector("[role=slider]"), key: value } as unknown as KeyboardEvent, "up"), false);
+		}
+		assert.equal(isDockScrollKey({ target: host.firstElementChild, key: " ", shiftKey: true } as unknown as KeyboardEvent, "up"), true);
 	});
 	it("requires an ongoing single-finger vertical gesture, not a pinch or horizontal swipe", () => {
 		const gesture = dockTouchGesture();
@@ -410,6 +415,11 @@ describe("intent to return to the dock", () => {
 		gesture.start(event(touch(1, 100, 100)));
 		assert.equal(gesture.towardBottom({ ...event(touch(1, 100, 50)), defaultPrevented: true }), false);
 		assert.equal(gesture.towardBottom(event(touch(1, 100, 50))), false, "canceled plugin gesture is not revived");
+		gesture.start(event(touch(1, 100, 100)));
+		assert.deepEqual(gesture.move(event(touch(1, 101, 105))), { deltaY: -5, vertical: true });
+		assert.deepEqual(gesture.move(event(touch(1, 102, 125))), { deltaY: -20, vertical: true });
+		assert.equal(gesture.move(event(touch(1, 102, 125), touch(2, 200, 200))), null);
+		assert.equal(gesture.move(event(touch(2, 200, 230))), null, "remaining finger cannot resume a pull");
 	});
 });
 

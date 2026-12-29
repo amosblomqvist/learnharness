@@ -45,7 +45,8 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
+import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockWheelPixels, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
+import { createDockResistance, DOCK_COLLAPSE_DIST } from "@/components/dock-resistance";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -181,12 +182,8 @@ const DOCK = "lh-chat-dock mx-auto w-full max-w-[46rem] px-4";
 // mounted while the question owns the band so widening fades it back.
 const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
-// Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
-// from the bottom — position, not velocity. Leave the bottom → the box
-// folds; return to it → it re-opens. 96 (was 64, owner
-// round 3) tolerates a small peek upward without folding; the dead band
-// vs EXPAND_DIST absorbs trackpad drift.
-const COLLAPSE_DIST = 96;
+// Scrollbar/keyboard navigation still uses the established position threshold;
+// wheel/touch departure at the bottom now spends it on the dock itself.
 const EXPAND_DIST = 16;
 
 /**
@@ -2665,7 +2662,7 @@ export function Chat({
  * browser to clamp scrollTop to a new, smaller maximum; this moves upward,
  * not toward the end. Only a return toward the end reopens the form.
  *
- * Collapse: scroll up past COLLAPSE_DIST and the dock folds into a slim bar;
+ * Collapse: pull upward past DOCK_COLLAPSE_DIST and it folds into a slim bar;
  * click it (or scroll back to the bottom) to re-expand. The question form
  * stays MOUNTED while collapsed (hidden, not unmounted) so a half-made
  * selection survives.
@@ -2895,7 +2892,7 @@ export function DockOverlay({
 	setupCta?: React.ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
-	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+	const { isAtBottom, scrollToBottom, scrollRef, stopScroll } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
 	// frame too late. Assigned per render like the other refs below.
@@ -3212,7 +3209,9 @@ export function DockOverlay({
 	// same kind of motion".)
 	const expandIntentRef = useRef(false);
 	const intentTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+	const resetDockGestureRef = useRef<() => void>(() => {});
 	const suppressFoldDuringReveal = () => {
+		resetDockGestureRef.current();
 		expandIntentRef.current = true;
 		clearTimeout(intentTimerRef.current);
 		intentTimerRef.current = setTimeout(() => {
@@ -3244,64 +3243,177 @@ export function DockOverlay({
 
 	useEffect(() => {
 		const el = scrollRef.current;
-		if (!el) return;
 		const root = blockRef.current;
-		if (!root) return;
-		const atEdge = () => el.scrollHeight - el.clientHeight - el.scrollTop < EXPAND_DIST;
+		const overlay = root?.parentElement;
+		const transcript = el?.firstElementChild;
+		if (!el || !root || !overlay || !transcript) return;
+		const distance = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+		const atEdge = () => distance() < EXPAND_DIST;
+		const canPull = () => pendingRef.current && expandedRef.current && (distance() <= DOCK_COLLAPSE_DIST || atBottomRef.current);
+		const resistance = createDockResistance(offset => {
+			overlay.toggleAttribute("data-dock-pulling", offset > 0);
+			overlay.style.translate = offset > 0 ? `0 ${offset}px` : "";
+		});
+		// Transfer only movement beyond the resistance, after the folded reserve
+		// has settled. Otherwise the old tall spacer would eat that scroll.
+		let transfer: number | null = null;
+		let transferFrame = 0;
+		const clearTransfer = () => {
+			cancelAnimationFrame(transferFrame);
+			transferFrame = 0;
+			transfer = null;
+		};
+		const finishTransfer = () => {
+			transferFrame = 0;
+			if (transfer === null) return;
+			if (expandedRef.current || widthMorphRef.current?.animating() || shellRef.current?.getAnimations().some(animation => animation.playState === "running" || animation.pending)) {
+				transferFrame = requestAnimationFrame(finishTransfer);
+				return;
+			}
+			const excess = transfer;
+			clearTransfer();
+			if (excess > 0) {
+				stopScroll();
+				el.scrollTop -= excess;
+			}
+		};
+		const fold = (excess: number) => {
+			resistance.reset();
+			transfer = excess;
+			clearTimeout(intentTimerRef.current);
+			expandIntentRef.current = false;
+			stopScroll();
+			setExpanded(false);
+			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
+		};
+		const pullUp = (pixels: number, source: "wheel" | "touch") => {
+			if (transfer !== null) transfer += pixels;
+			else {
+				const excess = resistance.pull(pixels, source);
+				if (excess !== null) fold(excess);
+			}
+		};
+		const touchGesture = dockTouchGesture();
+		let touchHeld = false;
+		const endTouch = () => {
+			touchGesture.reset();
+			touchHeld = false;
+			resistance.reset();
+		};
+		const resetGesture = () => { endTouch(); clearTransfer(); };
+		resetDockGestureRef.current = resetGesture;
 		const reopenAtEdge = () => {
-			if (!expandedRef.current && pendingRef.current && atEdge()
+			if (transfer === null && !expandedRef.current && pendingRef.current && atEdge()
 				&& (!requiresRevealRef.current || revealedRef.current)) expandAndRevealRef.current();
 		};
 		let lastTop = el.scrollTop;
 		const onScroll = () => {
 			const returning = el.scrollTop > lastTop;
+			const leaving = el.scrollTop < lastTop;
 			lastTop = el.scrollTop;
-			if (!pendingRef.current) return;
-			// Resize mute (owner, resize round): a geometry change re-clamps
-			// scrollTop and the browser emits the clamp as a scroll event —
-			// reading the transient position folded the box to the bar for a
-			// flicker. Real scrolling resumes after the brief mute window.
-			if (Date.now() - geometryAtRef.current < 400) return;
-			// Growth mute (owner round, 2026-10-05): the transcript growing
-			// under a live turn is not the learner leaving.
-			if (Date.now() - growthAtRef.current < 400) return;
-			const d = el.scrollHeight - el.clientHeight - el.scrollTop;
+			if (!pendingRef.current || transfer !== null) return;
+			// Actual scrollbar and keyboard navigation retain the established
+			// position fallback. Resizing/streaming alone is not a departure.
+			if (Date.now() - geometryAtRef.current < 400 || Date.now() - growthAtRef.current < 400) return;
+			// Follow-mode's own downward catch-up can run while the learner
+			// pulls. It is not a reversal of their actual upward gesture.
+			if (leaving) resistance.reset();
 			if (expandedRef.current) {
-				// INTENT-GATED FOLD (owner ruling, 2026-10-05): distance alone
-				// folded on stick-to-bottom's catch-up transients; a real fold
-				// needs the distance AND stick-to-bottom agreeing the learner
-				// left the bottom.
-				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
+				if (distance() > DOCK_COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
 			} else if (returning) reopenAtEdge();
 		};
-		// If folding already clamped the transcript to its new bottom, the
-		// next downward gesture produces no scroll event. Honor it without
-		// stealing a wheel event from a nested editor or scrollable card.
+		const resistWheel = (event: WheelEvent, boundary: HTMLElement) => {
+			if (!verticalDockWheel(event) || canScrollInside(dockEventTarget(event), boundary, event.deltaY)) {
+				resistance.reset();
+				return false;
+			}
+			if (event.deltaY >= 0) {
+				resistance.reset();
+				if (transfer !== null) {
+					if (expandedRef.current) transfer = 0;
+					else clearTransfer();
+				}
+				return false;
+			}
+			if (!event.cancelable || (transfer === null && !canPull())) { resistance.reset(); return false; }
+			event.preventDefault();
+			// The stick-to-bottom listener ignores defaultPrevented and escapes
+			// on any upward wheel. Don't let a consumed pull unlock following.
+			if (event.target === el) event.stopImmediatePropagation();
+			else event.stopPropagation();
+			pullUp(-dockWheelPixels(event, el.clientHeight), "wheel");
+			return true;
+		};
+		// Listen on the transcript's content before the scrollport: nested
+		// controls can consume the event first, but the follower must not.
+		const onTranscriptWheel = (event: WheelEvent) => { resistWheel(event, el); };
+		const onBareScrollportWheel = (event: WheelEvent) => {
+			if (event.target === el) resistWheel(event, el);
+		};
 		const onWheel = (event: WheelEvent) => {
 			if (!expandedRef.current && verticalDockWheel(event) && event.deltaY > 0 && !canScrollInside(dockEventTarget(event), el, event.deltaY)) reopenAtEdge();
 		};
 		const onDockWheel = (event: WheelEvent) => {
-			if (forwardDockWheel(event, root, el) && event.deltaY > 0) reopenAtEdge();
+			if (!resistWheel(event, overlay) && forwardDockWheel(event, root, el) && event.deltaY > 0) reopenAtEdge();
 		};
 		const onKey = (event: KeyboardEvent) => {
-			if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
+			resistance.reset();
+			if (isDockScrollKey(event, "up") && !canScrollInside(dockEventTarget(event), el, -1) && canPull() && event.cancelable) {
+				event.preventDefault();
+				fold(0); // A discrete navigation key needs no analog resistance.
+			} else if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
 		};
-		const touchGesture = dockTouchGesture();
-		const onTouchMove = (event: TouchEvent) => {
-			if (touchGesture.towardBottom(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
+		const onTouchStart = (event: TouchEvent) => { endTouch(); touchGesture.start(event); };
+		const moveTouch = (event: TouchEvent, boundary: HTMLElement) => {
+			const motion = touchGesture.move(event);
+			if (!motion) { endTouch(); return; }
+			if (!motion.vertical) { resistance.reset(); return; }
+			const delta = motion.deltaY;
+			if (!touchHeld && canScrollInside(dockEventTarget(event), boundary, delta)) { endTouch(); return; }
+			if (!touchHeld && !(delta < 0 && canPull())) {
+				if (touchGesture.towardBottom(event)) reopenAtEdge();
+				return;
+			}
+			// Once a native pan has started, later moves may be uncancelable.
+			// Never pretend we can hold those; preserve native navigation.
+			if (!event.cancelable) { endTouch(); return; }
+			event.preventDefault();
+			touchHeld = true;
+			if (delta < 0 && (transfer !== null || expandedRef.current)) pullUp(-delta, "touch");
+			else if (expandedRef.current || transfer !== null) {
+				resistance.reset();
+				if (transfer !== null) transfer = 0;
+			}
+			else {
+				// Cancelled touch pans cannot resume native scrolling in the same
+				// contact. Continue with the remaining finger movement ourselves.
+				if (delta < 0) stopScroll();
+				el.scrollTop += delta;
+				if (delta > 0) reopenAtEdge();
+			}
 		};
+		const onTouchMove = (event: TouchEvent) => moveTouch(event, el);
+		const onDockTouchMove = (event: TouchEvent) => moveTouch(event, overlay);
 		const listeners = new AbortController();
 		const passive = { passive: true, signal: listeners.signal };
+		const active = { passive: false, signal: listeners.signal };
 		el.addEventListener("scroll", onScroll, passive);
+		transcript.addEventListener("wheel", onTranscriptWheel as EventListener, active);
+		el.addEventListener("wheel", onBareScrollportWheel, { ...active, capture: true });
 		el.addEventListener("wheel", onWheel, passive);
-		el.addEventListener("keydown", onKey, passive);
-		el.addEventListener("touchstart", touchGesture.start, passive);
-		el.addEventListener("touchmove", onTouchMove, passive);
-		el.addEventListener("touchend", touchGesture.reset, passive);
-		el.addEventListener("touchcancel", touchGesture.reset, passive);
-		root.parentElement?.addEventListener("wheel", onDockWheel, { passive: false, signal: listeners.signal });
-		return () => listeners.abort();
-	}, [scrollRef]);
+		el.addEventListener("keydown", onKey, active);
+		for (const region of [el, overlay]) {
+			region.addEventListener("touchstart", onTouchStart, passive);
+			region.addEventListener("touchmove", region === el ? onTouchMove : onDockTouchMove, active);
+			region.addEventListener("touchend", endTouch, passive);
+			region.addEventListener("touchcancel", endTouch, passive);
+			region.addEventListener("pointerdown", resetGesture, passive);
+		}
+		overlay.addEventListener("wheel", onDockWheel, active);
+		window.addEventListener("blur", resetGesture, passive);
+		document.addEventListener("visibilitychange", resetGesture, passive);
+		return () => { listeners.abort(); resetGesture(); resetDockGestureRef.current = () => {}; };
+	}, [scrollRef, stopScroll, chatId, mode]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph

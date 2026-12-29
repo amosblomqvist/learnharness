@@ -246,9 +246,12 @@ export function verticalDockWheel(event: WheelEvent): boolean {
 }
 
 /** A control's own navigation must not accidentally open the dock. */
-export function isDockScrollKey(event: KeyboardEvent): boolean {
-	if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
-	if (!["ArrowDown", "PageDown", "End", " "].includes(event.key) || focusKeepsKey(event)) return false;
+export function isDockScrollKey(event: KeyboardEvent, direction: "up" | "down" = "down"): boolean {
+	if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey) return false;
+	const scrollKey = direction === "up"
+		? (event.shiftKey ? event.key === " " : ["ArrowUp", "PageUp", "Home"].includes(event.key))
+		: !event.shiftKey && ["ArrowDown", "PageDown", "End", " "].includes(event.key);
+	if (!scrollKey || focusKeepsKey(event)) return false;
 	const target = dockEventTarget(event);
 	return !!target && !closestThroughShadow(target, "button, a, input, textarea, select, summary, [contenteditable]:not([contenteditable=false]), [role=button], [role=checkbox], [role=radio], [role=switch], [role=slider], [role=spinbutton], [role=textbox], [role=combobox], [role=listbox], [role=option], [role=tab], [role=treeitem], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]");
 }
@@ -256,20 +259,36 @@ export function isDockScrollKey(event: KeyboardEvent): boolean {
 /** Only a single continuing finger moving mainly up indicates scrolling down.
  * In particular, lifting one finger after a pinch must not arm a new gesture. */
 export function dockTouchGesture() {
-	let start: { identifier: number; x: number; y: number } | null = null;
+	let start: { identifier: number; x: number; y: number; lastX: number; lastY: number } | null = null;
 	const reset = () => { start = null; };
+	const current = (event: TouchEvent) => {
+		const touch = event.touches[0];
+		if (event.defaultPrevented || event.touches.length !== 1 || !touch || touch.identifier !== start?.identifier) {
+			reset();
+			return null;
+		}
+		return { touch, start };
+	};
 	return {
 		start(event: TouchEvent) {
 			const touch = event.touches[0];
 			start = !event.defaultPrevented && event.touches.length === 1 && touch
-				? { identifier: touch.identifier, x: touch.clientX, y: touch.clientY } : null;
+				? { identifier: touch.identifier, x: touch.clientX, y: touch.clientY, lastX: touch.clientX, lastY: touch.clientY } : null;
+		},
+		move(event: TouchEvent) {
+			const sample = current(event);
+			if (!sample) return null;
+			const { touch, start } = sample;
+			const deltaY = start.lastY - touch.clientY;
+			const deltaX = start.lastX - touch.clientX;
+			start.lastX = touch.clientX;
+			start.lastY = touch.clientY;
+			return { deltaY, vertical: Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(start.y - touch.clientY) > Math.abs(start.x - touch.clientX) };
 		},
 		towardBottom(event: TouchEvent) {
-			const touch = event.touches[0];
-			if (event.defaultPrevented || event.touches.length !== 1 || !touch || touch.identifier !== start?.identifier) {
-				reset();
-				return false;
-			}
+			const sample = current(event);
+			if (!sample) return false;
+			const { touch, start } = sample;
 			const dy = start.y - touch.clientY;
 			return dy > 8 && dy > Math.abs(start.x - touch.clientX);
 		},
@@ -290,9 +309,13 @@ export function canScrollInside(target: EventTarget | null, boundary: HTMLElemen
 	return false;
 }
 
+export function dockWheelPixels(event: WheelEvent, pageHeight: number) {
+	return event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? pageHeight : 1);
+}
+
 export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcript: HTMLElement) {
 	if (!verticalDockWheel(event) || canScrollInside(dockEventTarget(event), root.parentElement, event.deltaY)) return false;
 	event.preventDefault();
-	transcript.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? transcript.clientHeight : 1);
+	transcript.scrollTop += dockWheelPixels(event, transcript.clientHeight);
 	return true;
 }
