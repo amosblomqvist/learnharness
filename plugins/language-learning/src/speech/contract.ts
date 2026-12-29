@@ -3,6 +3,7 @@ import { codePointLength, LANGUAGE_TAG_PATTERN, PLAYBACK_RATES, spokenTextProble
 import { baseLanguage, type ModelInfo } from "./engine/provider.ts";
 import { TARGET_SCHEMA } from "../repository/questions/declare.ts";
 import { confidenceSchema } from "./confidence.ts";
+import { GRADED_OPTION_LETTERS, optionResult } from "../option-order.ts";
 
 export const QUESTION_TYPE_ID = "listening";
 export const PROBE_TOOL = "listening_probe";
@@ -154,23 +155,24 @@ export function answerProblems(payload: ListeningPayload, answer: ListeningAnswe
 }
 
 /** Observations for the teacher. Deterministic for choice; recall is judged by the teacher. */
-export function gradeListening(payload: ListeningPayload, answer: ListeningAnswer): JsonValue {
+export function gradeListening(payload: ListeningPayload, answer: ListeningAnswer, questionId?: string): JsonValue {
   if (answer.status === "audio_unavailable") return { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" };
   const playback = { playbackRates: answer.playbackRates, slowPlaybackUsed: answer.playbackRates.includes(0.75) };
-  if ("choice" in answer) return { modality: "listening", format: "choice", correct: answer.choice === payload.correctAnswer.trim(), ...playback };
+  if ("choice" in answer) return { modality: "listening", format: "choice", correct: answer.choice === payload.correctAnswer.trim(), ...playback, ...optionResult(payload.options ?? [], questionId, optionKey, answer.choice) };
   return { modality: "listening", format: "recall", ...("dontKnow" in answer ? { dontKnow: true } : {}), ...playback };
 }
 
-export function readGrading(value: unknown): { correct?: boolean; outcome?: "audio_unavailable" } {
+export function readGrading(value: unknown): { correct?: boolean; outcome?: "audio_unavailable"; optionOrder?: unknown } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const record = value as Record<string, unknown>;
   return {
     ...(typeof record.correct === "boolean" ? { correct: record.correct } : {}),
+    ...(Object.hasOwn(record, "optionOrder") ? { optionOrder: record.optionOrder } : {}),
     ...(record.outcome === "audio_unavailable" ? { outcome: "audio_unavailable" as const } : {}),
   };
 }
 
-const toolDescription = (phase: string) => `Pose a listening question ${phase}: the learner hears synthesized speech and answers. payload.audio.text is the hidden spoken text and payload.audio.language its ISO 639-1 code. format "choice" needs options and a correctAnswer option value; format "recall" takes a committed free-text correctAnswer. Commit the answer before posing. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback (1× or 0.75×) before submitting. In format "recall" the learner can press "I don't know" instead of typing. You receive the answer plus playbackRates/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable".`;
+const toolDescription = (phase: string) => `Pose a listening question ${phase}: the learner hears synthesized speech and answers. payload.audio.text is the hidden spoken text and payload.audio.language its ISO 639-1 code. format "choice" needs options and a correctAnswer option value; format "recall" takes a committed free-text correctAnswer. Commit the answer before posing. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback (1× or 0.75×) before submitting. In format "recall" the learner can press "I don't know" instead of typing. You receive the answer plus playbackRates/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable". ${GRADED_OPTION_LETTERS}`;
 
 /** `dialogues`: dialogue questions are ready too, so conversations go there. */
 export function listeningInstructions(model: ModelInfo, options: { dialogues?: boolean } = {}): string {

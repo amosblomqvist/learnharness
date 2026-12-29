@@ -8,7 +8,8 @@ import type { LineTimings, SpeechAudio } from "./provider.ts";
 export type CachedAudio = SpeechAudio & { segments?: LineTimings };
 
 export interface SpeechCache {
-  get(key: string): Promise<CachedAudio | null>;
+  /** `peek` reads existing audio without initializing, touching or cleaning up the cache. */
+  get(key: string, options?: { peek: true }): Promise<CachedAudio | null>;
   put(key: string, audio: Uint8Array, mimeType: string, segments?: LineTimings): Promise<void>;
 }
 
@@ -102,22 +103,28 @@ export function createSpeechCache({ directory, maxBytes = SPEECH_CACHE_MAX_BYTES
     }
     await evict(); initialized = true;
   }
-  function serial<T>(key: string, action: () => Promise<T>): Promise<T> {
+  function serial<T>(key: string, action: () => Promise<T>, prepare = true): Promise<T> {
     if (!validKey(key)) return Promise.reject(new Error("Invalid speech cache key"));
-    const result = tail.then(async () => { await initialize(); return action(); });
+    const result = tail.then(async () => { if (prepare) await initialize(); return action(); });
     tail = result.catch(() => {});
     return result;
   }
   return {
-    get(key) { return serial(key, async (): Promise<CachedAudio | null> => {
-      const loaded = await load(key);
-      if (!loaded) { await remove(key); return null; }
-      loaded.entry.accessed = tick();
-      await atomic(file(key, "json"), JSON.stringify(loaded.entry), false);
-      entries.set(key, loaded.entry);
-      await evict();
-      return { audio: loaded.audio, mimeType: loaded.entry.mimeType, ...(loaded.entry.segments ? { segments: loaded.entry.segments } : {}) };
-    }); },
+    get(key, options) {
+      const peek = options?.peek === true;
+      // Observe an already queued write, but do not update access times or evict just because a card rendered.
+      return serial(key, async (): Promise<CachedAudio | null> => {
+        const loaded = await load(key);
+        if (!loaded) { if (!peek) await remove(key); return null; }
+        if (!peek) {
+          loaded.entry.accessed = tick();
+          await atomic(file(key, "json"), JSON.stringify(loaded.entry), false);
+          entries.set(key, loaded.entry);
+          await evict();
+        }
+        return { audio: loaded.audio, mimeType: loaded.entry.mimeType, ...(loaded.entry.segments ? { segments: loaded.entry.segments } : {}) };
+      }, !peek);
+    },
     put(key, audio, mimeType, segments) { return serial(key, async () => {
       if (!audio.byteLength || mimeType !== "audio/mpeg") throw new Error("Invalid speech cache audio");
       if (segments !== undefined && !validSegments(segments)) throw new Error("Invalid speech cache line timings");

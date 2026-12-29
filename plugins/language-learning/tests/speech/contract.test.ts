@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Compile } from "typebox/compile";
 import { answerSchema, definition, listeningInstructions, questionSchema } from "../../src/speech/contract.ts";
-import { adoptDraft, answerState, shuffleOptions } from "../../src/speech/editor.ts";
+import { adoptDraft, answerState } from "../../src/speech/editor.ts";
+import { shuffleOptions } from "../../src/option-order.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
 
 const question = Compile(questionSchema);

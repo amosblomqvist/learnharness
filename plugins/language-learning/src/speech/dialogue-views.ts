@@ -9,12 +9,13 @@ import { DIALOGUE_CLIPS, lineStarted, type PlaybackRecord, type PlaybackStore } 
 import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import type { LineRange, LoadedAudio, LoadOptions } from "./player.ts";
 import type { LineTimings } from "./engine/provider.ts";
-import { answeredOptions, audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountWhy, type AnsweredContext, type Ui } from "./views.ts";
-import { dialogueOptionSeed } from "./editor.ts";
+import { audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountListeningOptions, mountWhy, type AnsweredContext, type ChoiceCardUi, type Ui } from "./views.ts";
+import { dialogueOptionSeed } from "../option-order.ts";
 import { answerText, inLanguage, inOwnScript, textDirection } from "../repository/page/words-nodes.ts";
 
 export type DialogueAudioResult = LoadedAudio & { segments: LineTimings };
 export type LoadDialogue = (lines: { text: string; voiceId: string }[], language: string, options?: LoadOptions) => Promise<DialogueAudioResult>;
+export type LoadCachedDialogue = (lines: Parameters<LoadDialogue>[0], language: string) => Promise<DialogueAudioResult | undefined>;
 
 /** Audio tags such as "[sarcastic]" vs the spoken words, for the transcript. */
 export function splitTags(text: string): { text: string; tag: boolean }[] {
@@ -158,7 +159,7 @@ function transcriptLine(document: Document, role: string, text: string, language
 }
 
 /** Answered dialogue: a result per question, then the transcript with whole and line replay. */
-export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: Ui; load: LoadDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
+export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: ChoiceCardUi; load: LoadDialogue; loadCached?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
@@ -193,7 +194,8 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
         item.append(element(document, "p", "lh-listening-dialogue-question__prompt lh-prose", question.prompt));
         const given = answer.answers[index];
         if (question.format === "choice") {
-          item.append(answeredOptions(document, question.options, question.correctAnswer, given && "choice" in given ? given.choice : undefined, dialogueOptionSeed(props.questionId, index), payload.language));
+          const result = grading.questions.find(result => result.index === index + 1);
+          cleanups.push(mountListeningOptions(item, deps.ui, question.prompt, question.options, question.correctAnswer, given && "choice" in given ? given.choice : undefined, dialogueOptionSeed(props.questionId, index), payload.language, signal, result));
           if (given && "choice" in given) cleanups.push(mountConfidenceRecord(item, deps.ui, given.confidence, `Confidence for question ${index + 1}`, signal));
           if (question.explanation?.trim()) cleanups.push(mountWhy(item, deps.ui, question.explanation, signal));
         } else {
@@ -214,6 +216,7 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
     const audio = dialogueLoader(payload, deps.load);
     cleanups.push(mountGatedAudio(transcript, {
       load: audio.load, subject: "dialogue", id: props.questionId, chatId: props.chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}),
+      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(voicedLines(payload), payload.language) } : {}),
       lines: { labels: lineLabels(payload), speakers: lineSpeakerNames(payload), available: () => true, range: audio.range },
     }, "replay", signal));
   } catch (error) { dispose(); throw error; }

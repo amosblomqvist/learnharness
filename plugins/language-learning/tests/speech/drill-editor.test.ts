@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
 import { newDocument } from "../repository/words-dom.ts";
+import { answeredRows, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
 import { audioGate } from "../../src/speech/practice-audio.ts";
 import { playerStatus } from "../../src/speech/audio-control-state.ts";
@@ -97,7 +98,7 @@ test("\"I don't know\" makes a drill ready with the press: at once on a read or 
 
 test("the drill's \"I don't know\" button toggles the press, locks the options or the box while pressed, and shows the press on the submitted card", () => {
   const document = newDocument();
-  const deps = { ui: { mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
+  const deps = { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
   const mount = (payload: DrillPayload) => {
     const container = document.createElement("div");
     const states: unknown[] = [];
@@ -107,15 +108,16 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
   };
   const picked = mount(read);
   assert.equal(picked.button.textContent, "I don't know");
-  const radios = [...picked.container.querySelectorAll("input[type=radio]")] as HTMLInputElement[];
-  radios[0]!.checked = true; radios[0]!.dispatchEvent(new document.defaultView!.Event("change"));
+  const options = optionButtons(picked.container);
+  pickOption(picked.container, "cup");
+  assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", choice: "cup" } });
   picked.button.dispatchEvent(new document.defaultView!.Event("click"));
   assert.equal(picked.button.getAttribute("aria-pressed"), "true");
-  assert.ok(radios.every(radio => radio.disabled && !radio.checked), "the options are locked and cleared");
+  assert.ok(options.every(option => option.disabled && option.getAttribute("aria-checked") === "false"), "the options are locked and cleared");
   assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
   picked.button.dispatchEvent(new document.defaultView!.Event("click"));
   assert.equal(picked.button.getAttribute("aria-pressed"), "false");
-  assert.ok(radios.every(radio => !radio.disabled));
+  assert.ok(options.every(option => !option.disabled));
   assert.deepEqual(picked.states.at(-1), { status: "empty" });
   picked.handle.dispose();
 
@@ -134,4 +136,18 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...write, modelSolution: "碗" } }, submission: { status: "answered", dontKnow: true } } as never, deps);
   assert.equal(submitted.textContent, "I don't know");
+
+  const submittedPick = document.createElement("div");
+  mountDrillSubmitted(submittedPick, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", payload: { ...read, modelSolution: "碗" } }, submission: { status: "answered", choice: "cup" } } as never, deps);
+  assert.deepEqual(answeredRows(submittedPick).map(row => row.textContent), options.map(row => row.textContent), "the submitted rows keep the order shown while open");
+  assert.equal(answeredRows(submittedPick).find(row => row.getAttribute("data-selected") === "true")?.textContent, "cup");
+  assert.ok(answeredRows(submittedPick).every(row => !row.hasAttribute("data-correct")), "the tutor, not the card, gives the verdict");
+  assert.ok(answeredRows(submittedPick).every(row => !row.hasAttribute("data-letter")), "old saved results carry no letters");
+  assert.deepEqual(options.map(row => row.getAttribute("data-letter")), ["A", "B"]);
+  const lettered = document.createElement("div");
+  mountDrillSubmitted(lettered, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", payload: { ...read, modelSolution: "碗" } }, submission: { status: "answered", choice: "cup" },
+    processing: { result: { optionOrder: { A: 2, B: 1 }, letter: "A" } } } as never, deps);
+  assert.deepEqual(answeredRows(lettered).map(row => [row.textContent, row.getAttribute("data-letter")]), [["cup", "A"], ["bowl", "B"]]);
 });

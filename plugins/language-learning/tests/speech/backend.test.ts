@@ -9,9 +9,10 @@ import { describeVoice } from "../../src/speech/dialogue-contract.ts";
 import { readVoiceRef } from "../../src/speech/settings-store.ts";
 import { activate, drillAudioInstructions, type ListeningBackendOptions, type ListeningStatus, type SpeechConnection } from "../../src/speech/backend.ts";
 import { definition, listeningInstructions, PREDICT_TOOL, PROBE_TOOL, TEACH_TOOL } from "../../src/speech/contract.ts";
-import { dialogueDefinition, dialogueInstructions, DIALOGUE_PREDICT_TOOL } from "../../src/speech/dialogue-contract.ts";
+import { dialogueDefinition, dialogueInstructions, DIALOGUE_OPTION_LETTERS, DIALOGUE_PREDICT_TOOL } from "../../src/speech/dialogue-contract.ts";
 import { createElevenLabsProvider } from "../../src/speech/engine/elevenlabs.ts";
 import { checkAndPredict } from "../../src/repository/questions/variants.ts";
+import { GRADED_OPTION_LETTERS } from "../../src/option-order.ts";
 import { SpeechError } from "../../src/speech/engine/limits.ts";
 import type { ModelInfo, TtsProvider, VoiceRef } from "../../src/speech/engine/provider.ts";
 import { KEY, memoryCache } from "../harness.ts";
@@ -92,7 +93,8 @@ test("the type registers at activation; poses are refused and instructions withh
   const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[0]!;
   assert.deepEqual(rest, checkAndPredict(definition, { toolName: PREDICT_TOOL })[0]);
   const { validateQuestion: _v, validateAnswer: _a, gradeAnswer: _g, ...prediction } = h.questions[1]!;
-  assert.deepEqual(prediction, checkAndPredict(definition, { toolName: PREDICT_TOOL })[1]);
+  assert.deepEqual(prediction, checkAndPredict(definition, { toolName: PREDICT_TOOL, resultDescription: GRADED_OPTION_LETTERS })[1]);
+  assert.ok(prediction.teach!.description.endsWith(GRADED_OPTION_LETTERS));
   assert.equal(rest.probe?.toolName, PROBE_TOOL);
   assert.equal(rest.teach?.toolName, TEACH_TOOL);
   for (const hook of [validateQuestion, validateAnswer, gradeAnswer]) assert.equal(typeof hook, "function");
@@ -430,13 +432,13 @@ test("answers are checked against the format, and grading reports observations",
   assert.match(validateAnswer!(context(choicePayload, { status: "answered", text: "x", playbackRates: [1] }))![0]!, /Choose/);
   assert.match(validateAnswer!(context(recallPayload, { status: "answered", choice: "x", playbackRates: [1] }))![0]!, /Write/);
   assert.deepEqual(validateAnswer!(context(recallPayload, { status: "audio_unavailable" })), []);
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [0.75, 1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [0.75, 1], slowPlaybackUsed: true });
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [0.75, 1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [0.75, 1], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false, optionOrder: { A: 2, B: 1 }, letter: "A" });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "answered", text: "hi", playbackRates: [1] })), { modality: "listening", format: "recall", playbackRates: [1], slowPlaybackUsed: false });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "audio_unavailable" })), { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" });
   // A slow listen another window saved counts, though this answer doesn't know of it.
   await h.call("save-playback", { questionId: "q", chatId: "c", rates: [0.75], lineReplays: [] });
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [1, 0.75], slowPlaybackUsed: true });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [1, 0.75], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
   h.cleanup();
 });
 
@@ -454,6 +456,29 @@ test("synthesize returns base64 audio, caches it and reports readable errors onl
   await assert.rejects(h.call("synthesize", { text: "hi", language: 7 }), /invalid/);
   await assert.rejects(h.call("synthesize", { text: "a".repeat(51), language: "en" }), /longer than/);
   h.cleanup();
+});
+
+test("saved-only speech and dialogue lookups return a quiet miss without generating or writing cache files", async t => {
+  const h = await harness(t, undefined, undefined, { cache: undefined });
+  h.models.push(v4);
+  await makeReady(h);
+  const input = { text: "hola", language: "es" };
+  const dialogue = { lines: [{ text: "hola", voiceId: diego.voiceId }, { text: "buenas", voiceId: lucia.voiceId }], language: "es" };
+  const cacheDir = path.join(h.directory, "cache", "speech");
+  assert.equal(await h.call("get-saved-speech", input), null);
+  assert.equal(await h.call("get-saved-dialogue", dialogue), null);
+  assert.deepEqual(h.syntheses, []);
+  await assert.rejects(fs.stat(cacheDir), { code: "ENOENT" }, "a preview does not even create the cache directory");
+
+  const speech = await h.call<{ mimeType: string; audioBase64: string }>("synthesize", input);
+  const spoken = await h.call<{ mimeType: string; audioBase64: string; segments: unknown }>("synthesize-dialogue", dialogue);
+  const files = async () => Promise.all((await fs.readdir(cacheDir)).sort().map(async name => [name, await fs.readFile(path.join(cacheDir, name))]));
+  const before = await files();
+  await h.call("remove-key");
+  assert.deepEqual(await h.call("get-saved-speech", input), { mimeType: speech.mimeType, audioBase64: speech.audioBase64 });
+  assert.deepEqual(await h.call("get-saved-dialogue", dialogue), { mimeType: spoken.mimeType, audioBase64: spoken.audioBase64, segments: spoken.segments });
+  assert.deepEqual(await files(), before, "cache hits on mount do not touch access times or rewrite files");
+  assert.equal(h.syntheses.length, 2, "only the explicit synthesis calls generate audio");
 });
 
 test("synthesize without a language (Read aloud) sends none and caches the clip apart", async t => {
@@ -704,6 +729,7 @@ test("the dialogue type registers at activation; poses need dialogue readiness a
   const h = await harness(t);
   const { validateQuestion, validateAnswer, gradeAnswer, ...rest } = h.questions[2]!;
   assert.deepEqual(rest, checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL })[0]);
+  assert.ok(h.questions[3]!.teach!.description.endsWith(DIALOGUE_OPTION_LETTERS));
   const payload = {
     language: "es",
     speakers: [{ role: "Friend 1", voiceId: diego.voiceId }, { role: "Friend 2", voiceId: lucia.voiceId }],
@@ -730,6 +756,18 @@ test("the dialogue type registers at activation; poses need dialogue readiness a
   const pending = { chatId: "c", questionId: "q", variant: "teach", contractVersion: 1, input: { question: "Two friends.", payload }, answer: { status: "audio_unavailable" }, signal: new AbortController().signal } as never;
   assert.deepEqual(validateAnswer!(pending), [], "a pending dialogue stays answerable when not ready");
   assert.deepEqual(await gradeAnswer!(pending), { modality: "listening", kind: "dialogue", outcome: "audio_unavailable", assessment: "unassessed" });
+  const options = [{ label: "Yes", value: "yes" }, { label: "No", value: "no" }];
+  const choice = { format: "choice", prompt: "Are they coming?", options, correctAnswer: "yes" };
+  const mixed = { ...payload, questions: [choice, payload.questions[0], choice] };
+  const context = { chatId: "c", questionId: "q", input: { question: "Two friends.", payload: mixed }, signal: new AbortController().signal,
+    answer: { status: "answered", answers: [{ choice: "yes", confidence: 50 }, { dontKnow: true }, { choice: "no", confidence: 70 }], playback: { playbackRates: [1], lineReplays: [] } } };
+  assert.deepEqual(await h.questions[3]!.gradeAnswer!(context as never), {
+    modality: "listening", kind: "dialogue", questions: [
+      { index: 1, format: "choice", correct: true, optionOrder: { A: 1, B: 2 }, letter: "A" },
+      { index: 2, format: "recall", dontKnow: true },
+      { index: 3, format: "choice", correct: false, optionOrder: { A: 1, B: 2 }, letter: "B" },
+    ], playbackRates: [1], slowPlaybackUsed: false, lineReplays: [],
+  });
   h.cleanup();
   assert.deepEqual(h.log.slice(-5), ["instructions-", "dialogue-", "dialogue-", "question-", "question-"]);
 });

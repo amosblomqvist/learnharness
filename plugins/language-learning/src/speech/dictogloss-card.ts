@@ -9,7 +9,7 @@ import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorP
 import { element, idOf } from "./dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
-import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerMedia, type PlayerState } from "./player.ts";
+import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
 import { combine, mountBadge, type Ui } from "./views.ts";
 import { DICTOGLOSS_LISTENS, DICTOGLOSS_LISTEN_PLAY_BY_MS, DICTOGLOSS_NO_LISTEN_LEFT, DICTOGLOSS_TYPE_ID, type DictoglossPayload, type DictoglossSubmission } from "../repository/questions/dictogloss.ts";
 import { RESULT_LINES, RESULT_TEXT, comesBackLater, mountResult, sameValue, watchResults, type ResultEvents } from "../repository/cards/result-view.ts";
@@ -19,7 +19,10 @@ import type { TextSpan } from "../repository/words/word-match.ts";
 import { inLanguage, ownDirection } from "../repository/page/words-nodes.ts";
 import { editorEntry, editorKeys } from "./editor-keys.ts";
 
-const HEADPHONES = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/></svg>';
+import { browserEnvironment, type PlayerEnvironment } from "./audio-control.ts";
+import { drawPlayButton, statusLine, waveformTransport } from "./audio-control-parts.ts";
+import { INITIAL_CONTROL, playButtonView } from "./audio-control-state.ts";
+import { mountWaveform } from "./waveform-view.ts";
 
 /** The card's text. */
 export const DICTOGLOSS_CARD_TEXT = {
@@ -75,7 +78,7 @@ export type DictoglossDeps = {
   load: Load;
   store: PlaybackStore;
   call(operation: string, input?: unknown): Promise<unknown>;
-  media?: { audio(): PlayerMedia; createURL(blob: Blob): string; revokeURL(url: string): void };
+  media?: Pick<PlayerEnvironment, "audio" | "createURL" | "revokeURL"> & Partial<Pick<PlayerEnvironment, "decode" | "watch">>;
 } & Partial<ResultEvents>;
 
 /** The editor's draft: the rebuild box's text, the press of "I don't know" and of "Show text". */
@@ -129,7 +132,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   /** "Show text" waits for the backend to keep the press. */
   let showing = false;
   let state: PlayerState = { phase: "idle" };
-  let progress = 0;
+  let reachedEnd = false;
   /** The audio prepared once the learner has the card open, while a listen is left and the text is not shown.
    * "none" until then (or when nothing is prepared); the first Play takes the prepared load; a failed one is the first
    * failure, and Retry loads again. */
@@ -142,32 +145,32 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 
   root.append(element(document, "p", "lh-dictogloss__intro", DICTOGLOSS_CARD_TEXT.intro), element(document, "p", "lh-listening-note lh-dictogloss__notes", DICTOGLOSS_CARD_TEXT.notes));
 
-  // The player: Play and Pause, the listen counter in text, a plain progress bar and the status line.
-  const player = element(document, "div", "lh-listening-audio lh-dictogloss__player");
+  // Same transport as the other speech cards, without seeking, speed or a new take: each listen is counted.
+  const player = element(document, "div", "lh-player lh-dictogloss__player");
   player.setAttribute("role", "group");
-  const row = element(document, "div", "lh-listening-audio__row");
-  const label = element(document, "span", "lh-listening-audio__label");
-  label.id = idOf("lh-dictogloss-listen", props.problemId);
-  label.innerHTML = HEADPHONES;
-  label.append(DICTOGLOSS_CARD_TEXT.player);
-  player.setAttribute("aria-labelledby", label.id);
-  const button = (text: string, className: string) => { const b = element(document, "button", `lh-listening-button ${className}`, text); b.type = "button"; return b; };
-  const play = button(DICTOGLOSS_CARD_TEXT.play, "lh-dictogloss__play");
-  const pause = button(DICTOGLOSS_CARD_TEXT.pause, "lh-dictogloss__pause");
-  const continueButton = button(DICTOGLOSS_CARD_TEXT.continueAnotherWay, "lh-dictogloss__continue");
-  const count = element(document, "span", "lh-dictogloss__count");
-  row.append(label, play, pause, continueButton, count);
-  const bar = element(document, "div", "lh-dictogloss__progress");
-  bar.setAttribute("role", "progressbar");
-  bar.setAttribute("aria-label", DICTOGLOSS_CARD_TEXT.progress);
-  bar.setAttribute("aria-valuemin", "0");
-  bar.setAttribute("aria-valuemax", "100");
-  const fill = element(document, "span", "lh-dictogloss__fill");
-  bar.append(fill);
-  const status = element(document, "p", "lh-listening-audio__status lh-dictogloss__status");
-  status.setAttribute("role", "status");
-  player.append(row, bar, status);
+  player.setAttribute("aria-label", DICTOGLOSS_CARD_TEXT.player);
+  const { element: transport, play, wave, row, time } = waveformTransport(document);
+  play.classList.add("lh-dictogloss__play");
+  const count = element(document, "span", "lh-player__listen-count lh-dictogloss__count");
+  row.append(count);
+  wave.classList.add("lh-dictogloss__progress");
+  wave.removeAttribute("aria-hidden");
+  wave.setAttribute("role", "progressbar");
+  wave.setAttribute("aria-label", DICTOGLOSS_CARD_TEXT.progress);
+  const status = statusLine(document, { continueAnotherWay: () => {
+    deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: true }));
+    apply();
+    publish();
+  } });
+  status.element.querySelector('[role="status"]')?.classList.add("lh-dictogloss__status");
+  player.append(transport, status.element);
   root.append(player);
+  const env = { ...browserEnvironment(document.defaultView), ...deps.media };
+  const waveform = mountWaveform(document, wave, time, {
+    decode: env.decode, watch: env.watch, position: () => speech.position(), rate: () => 1,
+    progress: fraction => wave.setAttribute("aria-valuenow", String(reachedEnd ? 100 : Math.round(fraction * 100))),
+  });
+  const button = (text: string, className: string) => { const b = element(document, "button", `lh-listening-button ${className}`, text); b.type = "button"; return b; };
 
   // The rebuild box, closed until the second listen ends.
   const box = document.createElement("textarea");
@@ -219,19 +222,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   /** The player failed, or the audio prepared at open failed and nothing has been played since. */
   const errored = () => state.phase === "error" || (state.phase === "idle" && prepared.status === "failed");
 
-  const setProgress = (value: number) => {
-    progress = Math.max(0, Math.min(100, Math.round(value)));
-    bar.setAttribute("aria-valuenow", String(progress));
-    fill.style.width = `${progress}%`;
-  };
-  let media: PlayerMedia | undefined;
-  let ticking: ReturnType<typeof setInterval> | undefined;
-  const stopTicking = () => { if (ticking !== undefined) clearInterval(ticking); ticking = undefined; };
-  const tick = () => {
-    const duration = (media as { duration?: number } | undefined)?.duration;
-    if (media && typeof duration === "number" && Number.isFinite(duration) && duration > 0) setProgress((media.currentTime / duration) * 100);
-  };
-
   /** The listens this card has asked for. */
   let presses = 0;
   const giveBack = (listen: unknown) => {
@@ -244,15 +234,13 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       preload = undefined;
       return ready ?? deps.load(passage.text, passage.language, options);
     },
-    audio: () => (media = (deps.media?.audio ?? (() => new Audio()))()),
-    createURL: blob => (deps.media?.createURL ?? (value => URL.createObjectURL(value)))(blob),
-    revokeURL: url => (deps.media?.revokeURL ?? (value => URL.revokeObjectURL(value)))(url),
+    audio: env.audio, createURL: env.createURL, revokeURL: env.revokeURL,
+    loaded: clip => waveform.clipLoaded(clip),
     slot: deps.store,
     changed: next => {
       if (next.phase === "error" && state.phase !== "error") deps.store.update(props.problemId, failed);
       state = next;
-      if (next.phase === "playing") { stopTicking(); ticking = setInterval(tick, 200); (ticking as { unref?: () => void }).unref?.(); }
-      else stopTicking();
+      waveform.follow(next.phase === "playing");
       apply();
       publish();
     },
@@ -299,24 +287,20 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       }
     },
     started: () => {
-      setProgress(0);
+      reachedEnd = false;
       if (record().audioUnavailable) deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: false }));
     },
-    ended: () => { setProgress(100); apply(); publish(); },
+    ended: () => { reachedEnd = true; apply(); publish(); },
   });
-  cleanups.push(() => { stopTicking(); speech.dispose(); });
+  cleanups.push(() => { waveform.dispose(); speech.dispose(); });
 
   play.addEventListener("click", () => {
+    if (state.phase === "playing") { speech.pause(); return; }
+    if (state.phase === "paused") { void speech.resume(); return; }
     if (!playable() || record().audioUnavailable || showing) return;
     failedPress = undefined;
     if (prepared.status === "failed") prepared = { status: "none" };
     void speech.play(1);
-  });
-  pause.addEventListener("click", () => { if (state.phase === "paused") void speech.resume(); else speech.pause(); });
-  continueButton.addEventListener("click", () => {
-    deps.store.update(props.problemId, current => ({ ...current, audioUnavailable: true }));
-    apply();
-    publish();
   });
   show.addEventListener("click", () => {
     if (!active || draft.textShown || showing || listens === null || record().audioUnavailable) return;
@@ -353,16 +337,15 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (disposed) return;
     const unavailable = record().audioUnavailable;
     const open = locked() && !draft.textShown && !unavailable;
-    play.textContent = errored() ? DICTOGLOSS_CARD_TEXT.retry : (listens ?? 0) >= 1 && (listens ?? 0) < DICTOGLOSS_LISTENS ? DICTOGLOSS_CARD_TEXT.playAgain : DICTOGLOSS_CARD_TEXT.play;
-    // While a listen runs, Play does nothing but stays focusable: a disabled button drops the keyboard's focus.
-    const listening = busy(state.phase);
-    play.disabled = !listening && (!playable() || unavailable);
-    if (listening) play.setAttribute("aria-disabled", "true"); else play.removeAttribute("aria-disabled");
-    pause.hidden = state.phase !== "playing" && state.phase !== "paused";
-    pause.textContent = state.phase === "paused" ? DICTOGLOSS_CARD_TEXT.resume : DICTOGLOSS_CARD_TEXT.pause;
-    continueButton.hidden = !(errored() && record().failures >= 2 && !unavailable);
+    const error = errored();
+    const playerState = error ? { ...state, phase: "error" as const } : state;
+    const view = playButtonView({ ...INITIAL_CONTROL, player: playerState });
+    const label = view.label === "Play" && (listens ?? 0) >= 1 && (listens ?? 0) < DICTOGLOSS_LISTENS ? DICTOGLOSS_CARD_TEXT.playAgain : view.label;
+    drawPlayButton(play, playerState.phase, view, label);
+    play.disabled = !busy(state.phase) && (!playable() || unavailable);
     count.textContent = DICTOGLOSS_CARD_TEXT.count(Math.min(DICTOGLOSS_LISTENS, Math.max(1, listens ?? 1)));
-    status.textContent = statusText();
+    status.render({ text: statusText(), error: error && !unavailable, offerContinue: error && record().failures >= 2 && !unavailable, offerRegenerate: false });
+    waveform.draw();
     if (!draft.dontKnow && !draft.textShown && box.value !== draft.rebuild) box.value = draft.rebuild;
     box.disabled = !active || !open || !!draft.dontKnow;
     closed.hidden = locked() || !!draft.textShown || unavailable;
@@ -381,7 +364,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     unavailableHint.hidden = !unavailable;
   };
   cleanups.push(deps.store.subscribe(props.problemId, () => { apply(); publish(); }));
-  setProgress(0);
   apply();
 
   /** Takes over what the backend counts, all of it before anything is drawn. */
@@ -435,7 +417,10 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     prepared = { status: "loading" };
     const loading = deps.load(passage.text, passage.language);
     preload = loading;
-    loading.then(() => { prepared = { status: "ready" }; }, error => {
+    loading.then(clip => {
+      prepared = { status: "ready" };
+      if (!disposed) waveform.clipLoaded(clip);
+    }, error => {
       if (preload === loading) preload = undefined;
       prepared = { status: "failed", message: readableError(error) };
       if (!disposed) deps.store.update(props.problemId, failed);

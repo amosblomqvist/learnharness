@@ -9,6 +9,7 @@ import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/sp
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountDialogueQuestion } from "../../src/speech/dialogue-views.ts";
 import { mountDrillEditor, mountDrillSubmitted } from "../../src/speech/drill-editor.ts";
+import { answeredRows, optionWidgets } from "../option-widgets.ts";
 import { answerState } from "../../src/speech/editor.ts";
 import type { ListeningAnswer, ListeningPayload } from "../../src/speech/contract.ts";
 import { cardLoader, createPlaybackStore, DIALOGUE_CLIPS, KEPT_CLIPS } from "../../src/speech/playback-state.ts";
@@ -16,14 +17,14 @@ import type { LoadedAudio } from "../../src/speech/player.ts";
 import { mountAnswered, mountQuestion, type AnsweredContext } from "../../src/speech/views.ts";
 import { mountSummary } from "../../src/repository/cards/summary-view.ts";
 import { flush } from "../repository/words-dom.ts";
-import { click, clip, counted, document, environment, Event, parts } from "./audio-fakes.ts";
+import { click, clip, counted, document, environment, Event, parts, seekAt } from "./audio-fakes.ts";
 import type { DrillPayload } from "../../src/repository/questions/drill.ts";
 
-const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
+const ui = { ...optionWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
 const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as MountContext<ListeningPayload>;
 
-test("the open card's player: a round Play, the speed switch at 1×, no panel label; a flat line and \"Preparing audio…\" while the clip loads", async () => {
+test("the open card's player: a round Play, the speed switch at 1×, no panel label; empty waveform bars and \"Preparing audio…\" while the clip loads", async () => {
   let finish!: (value: LoadedAudio) => void;
   const load = counted(() => new Promise(resolve => { finish = resolve; }));
   const { env } = environment();
@@ -37,7 +38,10 @@ test("the open card's player: a round Play, the speed switch at 1×, no panel la
   assert.equal(container.querySelector(".lh-player__speed")!.getAttribute("aria-label"), "Speed");
   assert.deepEqual([before.normal.textContent, before.normal.getAttribute("aria-pressed"), before.slow.textContent, before.slow.getAttribute("aria-pressed"), before.slow.title],
     ["1×", "true", "Slower", "false", "0.75 times normal speed"]);
-  assert.equal(before.wave.dataset.mode, "flat");
+  assert.equal(before.wave.dataset.mode, "empty");
+  assert.equal(before.bars, 44, "the empty waveform has the same number of bars as decoded audio");
+  assert.equal(before.wave.hasAttribute("tabindex"), false, "the waveform is not a Tab stop");
+  assert.equal(before.play.parentElement, before.wave.parentElement, "Play can align with the wave, not with the metadata below it");
   assert.equal(before.status, "Preparing audio…");
   assert.equal(container.querySelector(".lh-listening-audio__label"), null, "no Listen label");
   assert.equal(container.querySelector("[data-testid=listening-pause]"), null, "Play itself pauses");
@@ -50,6 +54,7 @@ test("the open card's player: a round Play, the speed switch at 1×, no panel la
   assert.equal(ready.status, LOCKED_TEXT);
   assert.equal(ready.time, "0:00 / 0:02");
   assert.equal(ready.regenerateShown, false, "Regenerate waits for one full playback");
+  assert.equal(ready.wave, before.wave, "only the bars change; the transport slot stays mounted");
   dispose();
 });
 
@@ -62,6 +67,9 @@ test("the waveform's bars come from the decoded clip and fill as currentTime mov
   const heights = [...container.querySelectorAll(".lh-player__wave i")].map(bar => (bar as HTMLElement).style.height);
   assert.equal(heights[0], "100%", "loud start");
   assert.equal(heights.at(-1), "10%", "quiet end, still drawn");
+  const reservedRegenerate = container.querySelector(".lh-listening-regenerate");
+  const reservedStatus = container.querySelector(".lh-player__status") as HTMLElement;
+  assert.ok(reservedRegenerate?.hasAttribute("hidden"));
   click(parts(container).play);
   await flush();
   assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
@@ -80,8 +88,141 @@ test("the waveform's bars come from the decoded clip and fill as currentTime mov
   assert.equal(parts(container).lit, 44);
   assert.equal(store.get("q1").completed, true);
   assert.equal(parts(container).status, "");
-  assert.equal(parts(container).regenerateShown, true, "Sounds off? Regenerate audio, once listened");
-  assert.equal(container.querySelector(".lh-listening-regenerate")!.textContent, "Sounds off? Regenerate audio");
+  assert.equal(parts(container).regenerateShown, true, "Regenerate audio, once listened");
+  const regenerate = container.querySelector(".lh-listening-regenerate")!;
+  assert.equal(regenerate.textContent, "Regenerate audio");
+  assert.equal(regenerate, reservedRegenerate, "the button's slot is already present before Play");
+  assert.equal(regenerate.parentElement?.className, "lh-player__row", "the button shares the timestamp and speed row");
+  assert.equal(container.querySelector(".lh-player__status"), reservedStatus);
+  assert.equal(reservedStatus.hidden, false, "empty status still reserves space");
+});
+
+test("waveform clicks stay inside the heard prefix until a whole listen, then can seek anywhere", async () => {
+  const { env, medias, end } = environment();
+  const store = createPlaybackStore();
+  const container = document.createElement("div");
+  const dispose = mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  const { wave, play } = parts(container);
+  seekAt(wave, 0.9);
+  click(play);
+  await flush();
+  const audio = medias[0]!;
+  assert.equal(audio.currentTime, 0, "clicking ahead before Play cannot skip the beginning");
+  audio.currentTime = 0.75;
+  seekAt(wave, 0.95);
+  assert.equal(audio.currentTime, 0.75, "an unheard part is not reachable");
+  click(play);
+  seekAt(wave, 0.125);
+  assert.equal(audio.currentTime, 0.25, "rewind while paused");
+  seekAt(wave, 0.3);
+  assert.equal(audio.currentTime, 0.6, "jump forward within what was heard");
+  assert.equal(answerState("choice", { choice: "a", confidence: 50 }, store.get("q1")).status, "unready");
+  click(play);
+  await flush();
+  assert.equal(audio.currentTime, 0.6, "Resume keeps the seek");
+  audio.currentTime = audio.duration;
+  end();
+  assert.equal(answerState("choice", { choice: "a", confidence: 50 }, store.get("q1")).status, "ready");
+  seekAt(wave, 0.95);
+  click(play);
+  await flush();
+  assert.equal(audio.currentTime, 1.9);
+  dispose();
+});
+
+function offscreenReplay() {
+  const { env, medias } = environment();
+  const container = document.createElement("div");
+  const signal = new AbortController();
+  const load = counted();
+  let lookups = 0;
+  let disconnects = 0;
+  let near!: () => void;
+  const dispose = mountAudioControl(container, {
+    load: load.load, loadCached: async () => { lookups++; return clip(); }, environment: {
+      ...env,
+      observeNear: (target, reveal) => {
+        assert.equal(target, container.firstElementChild, "observe the mounted player");
+        near = reveal;
+        return () => { disconnects++; };
+      },
+    },
+    mode: "replay", slot: createPlaybackStore(), signal: signal.signal,
+  });
+  return { container, signal, load, medias, lookups: () => lookups, disconnects: () => disconnects, near, dispose };
+}
+
+test("an off-screen replay holds an empty waveform, then checks the cache exactly once when near", async () => {
+  const replay = offscreenReplay();
+  await flush();
+  assert.equal(replay.lookups(), 0);
+  assert.equal(replay.load.calls(), 0);
+  assert.equal(parts(replay.container).wave.dataset.mode, "empty");
+  replay.near();
+  assert.equal(replay.disconnects(), 1, "don't observe the card again");
+  await flush();
+  replay.near(); // A second notification already queued before disconnection.
+  assert.equal(replay.lookups(), 1);
+  assert.equal(replay.load.calls(), 0);
+  assert.equal(parts(replay.container).wave.dataset.mode, "bars");
+  assert.equal(replay.medias[0]!.plays, 0);
+  replay.dispose();
+  assert.equal(replay.disconnects(), 1);
+});
+
+test("Play before a replay nears the screen loads once and cancels its preview", async () => {
+  const replay = offscreenReplay();
+  click(parts(replay.container).play);
+  assert.equal(replay.disconnects(), 1);
+  replay.near();
+  await flush();
+  assert.equal(replay.load.calls(), 1);
+  assert.equal(replay.lookups(), 0);
+  assert.equal(replay.medias[0]!.plays, 1);
+  replay.dispose();
+});
+
+test("disposal and abort disconnect an off-screen replay and ignore late visibility notifications", async () => {
+  for (const abort of [true, false]) {
+    const replay = offscreenReplay();
+    if (abort) replay.signal.abort(); else replay.dispose();
+    assert.equal(replay.disconnects(), 1);
+    replay.near();
+    await flush();
+    assert.equal(replay.lookups(), 0);
+    assert.equal(replay.load.calls(), 0);
+    assert.equal(replay.container.firstElementChild, null);
+  }
+});
+
+test("a replay cache miss is silent, including when Play is pressed during the lookup", async () => {
+  for (const pressEarly of [false, true]) {
+    const { env } = environment();
+    const container = document.createElement("div");
+    const load = counted();
+    let missing!: () => void;
+    const loadCached = () => new Promise<undefined>(resolve => { missing = () => resolve(undefined); });
+    const dispose = mountAudioControl(container, { load: load.load, loadCached, mode: "replay", slot: createPlaybackStore(), signal: new AbortController().signal, environment: env });
+    const { play, wave } = parts(container);
+    assert.equal(parts(container).status, "", "a quiet lookup never announces preparing audio");
+    assert.equal(wave.dataset.mode, "empty");
+    assert.equal(load.calls(), 0);
+    if (pressEarly) click(play);
+    missing();
+    await flush();
+    if (!pressEarly) {
+      assert.equal(load.calls(), 0, "a missed prefetch does not request speech");
+      assert.equal(parts(container).status, "");
+      assert.equal(wave.dataset.mode, "empty");
+      click(play);
+      await flush();
+    }
+    assert.equal(load.calls(), 1, "only the explicit Play authorizes the fallback load");
+    assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
+    assert.equal(wave.dataset.mode, "bars");
+    dispose();
+  }
 });
 
 test("where the browser can't decode the clip, a plain progress line stands in and playback still works", async () => {
@@ -201,9 +342,9 @@ test("the player's status: the gate, Preparing audio, errors, the unavailable no
   assert.equal(clock(65.9), "1:05");
 });
 
-test("Regenerate audio locks Submit again until the new take is heard all the way through", async () => {
+test("Regenerate audio locks Submit and bounds seeking again until the new take is heard all the way through", async () => {
   const store = createPlaybackStore();
-  const { env, end } = environment();
+  const { env, end, medias } = environment();
   const container = document.createElement("div");
   mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
   await flush();
@@ -215,24 +356,35 @@ test("Regenerate audio locks Submit again until the new take is heard all the wa
   await flush();
   assert.equal(store.get("q1").completed, false);
   assert.equal(parts(container).status, "New take ready. Listen all the way through once before submitting.");
+  seekAt(parts(container).wave, 1);
+  click(parts(container).play);
+  await flush();
+  assert.equal(medias.at(-1)!.currentTime, 0, "regenerating does not carry the old take's heard prefix");
 });
 
-test("an answered card doesn't preload: its replay loads on Play, small, with no gate", async () => {
+test("without a visibility observer, an answered card immediately draws the saved waveform without synthesizing or playing", async () => {
   const load = counted();
-  const { env } = environment();
+  const { env, medias } = environment();
   const container = document.createElement("div");
   const footer = document.createElement("div");
+  const looked: string[][] = [];
   mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer } as unknown as AnsweredContext<ListeningPayload, ListeningAnswer>,
-    { ui, load: load.load, store: createPlaybackStore(), environment: env });
+    { ui, load: load.load, loadCached: async (...source) => { looked.push(source); return clip(); }, store: createPlaybackStore(), environment: env });
   await flush();
+  assert.deepEqual(looked, [[payload.audio.text, payload.audio.language]]);
   assert.equal(load.calls(), 0);
   assert.ok(footer.querySelector(".lh-player--small"));
   assert.equal(parts(footer).status, "");
-  assert.equal((footer.querySelector(".lh-player__status") as HTMLElement).hidden, true);
+  assert.equal(parts(footer).wave.dataset.mode, "bars");
+  assert.equal(medias[0]!.plays, 0);
+  seekAt(parts(footer).wave, 0.75);
   click(parts(footer).play);
   await flush();
-  assert.equal(load.calls(), 1);
-  assert.equal(container.querySelector(".lh-listening-option__tag")!.textContent, "your answer");
+  assert.equal(load.calls(), 0);
+  assert.equal(medias[0]!.plays, 1);
+  assert.equal(medias[0]!.currentTime, 1.5, "a replay can start from the point clicked on its saved waveform");
+  assert.deepEqual(answeredRows(container).filter(row => row.getAttribute("data-selected") === "true").map(row => row.textContent), ["Where is the station?"]);
+  assert.ok(!container.textContent!.includes("your answer"));
 });
 
 test("the hear drill gets the new player, preloaded on the open drill and small on the submitted one", async () => {

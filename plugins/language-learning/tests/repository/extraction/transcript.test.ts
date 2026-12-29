@@ -406,6 +406,54 @@ it("marks an answer given after slow playback, from the speeds the card saved wi
   assert.ok(byId.get("s1")!.lines.some(l => l.startsWith("PROCESSING") && l.includes('"slowPlaybackUsed":true')));
 });
 
+it("does not feed display letters into listening, dialogue, drill or hinge evidence, and keeps saved results intact", () => {
+  const letters = { optionOrder: { A: 2, B: 1 }, letter: "B" };
+  const option = { label: "A museum" }, other = { label: "A garden" };
+  const target = [{ id: 1 }], options = [option, other];
+  const quiz = { format: "choice", options, prompt: "Which?" };
+  const listening = { modality: "listening", format: "choice", correct: true, playbackRates: [1], slowPlaybackUsed: false };
+  const choice = { index: 1, format: "choice", correct: true };
+  const recall = { index: 2, format: "recall", dontKnow: true };
+  const dialogue = { modality: "listening", kind: "dialogue", questions: [choice, recall], playbackRates: [1], slowPlaybackUsed: false, lineReplays: [] };
+  const drill = { form: "read_pick", modality: "read", task: "options", correct: true };
+  const hinge = { question: 1, word: "博物馆", correct: true, lookedUp: false };
+  const question = (typeId: string, payload: object, answer: object) => (result: object) => [
+    { id: "pose", role: "assistant", stopReason: "toolUse", timestamp: t, content: [{ type: "toolCall", id: "c1", name: "ask", arguments: {} }],
+      lhQuestions: { "0": { questionId: "q1", pluginId: "language-learning", typeId, label: "Question", input: { question: "?", payload } } } },
+    { id: "submission", role: "toolResult", toolCallId: "c1", toolName: "ask", content: [], isError: false, timestamp: t,
+      details: { kind: "plugin-question", questionId: "q1", pluginId: "language-learning", typeId, contractVersion: 1, answer, grading: { result } } },
+  ];
+  const problem = (typeId: string, payload: object, submission: object) => (result: object) => {
+    const input = { statement: "?", payload: { ...payload, modelSolution: "museum" } };
+    return [
+      { id: "pose", role: "assistant", content: [{ type: "toolCall", id: "c1", name: typeId, arguments: input }], stopReason: "toolUse", timestamp: t },
+      { id: "result", role: "toolResult", toolCallId: "c1", toolName: typeId, content: [], isError: false, timestamp: t,
+        ...stamped({ protocolVersion: 1, problemId: "p1", pluginId: "language-learning", typeId, label: "Problem", contractVersion: 1, input }) },
+      { id: "submission", role: "custom", customType: "plugin-problem-submission", content: "", display: true, timestamp: t,
+        details: { kind: "plugin-problem-submission", problemId: "p1", pluginId: "language-learning", typeId, contractVersion: 1, submission, processing: { result } } },
+    ];
+  };
+  const picked = { status: "answered", choice: option.label };
+  for (const [messages, old, updated] of [
+    [question("listening", { ...quiz, target }, { ...picked, playbackRates: [1] }), listening, { ...listening, ...letters }],
+    [question("listening-dialogue-predict", { questions: [quiz, { format: "recall" }], target }, { status: "answered", answers: [{ choice: option.label }, { dontKnow: true }] }),
+      dialogue, { ...dialogue, questions: [{ ...choice, ...letters }, recall] }],
+    [problem("drill", { ...drill, target, options, correctAnswer: option.label }, picked), drill, { ...drill, ...letters }],
+    [problem("hinge_reading", hingePayload(target), { ...picked, question: 1 }), hinge, { ...hinge, ...letters }],
+  ] as const) {
+    // These names at an unrelated nested location are not ours to strip.
+    const unrelated = { label: "other record", letter: "X", optionOrder: { X: 24 } };
+    const previous = { ...old, unrelated };
+    const current = { ...updated, unrelated };
+    const snapshot = structuredClone(current);
+    const render = (result: object) => renderAll(messages(result) as unknown as LhMessage[]).find(m => m.id === "submission")!;
+    const before = render(previous);
+    assert.equal(before.lines.find(line => line.startsWith("PROCESSING")), `PROCESSING [submission] ${JSON.stringify(previous)}`);
+    assert.deepEqual(render(current), before);
+    assert.deepEqual(current, snapshot);
+  }
+});
+
 it("passes a plugin answer's saved confidence on as a RESULT line, as for a quiz answer; none when absent or when the audio was unavailable", () => {
   const pose = (id: string) => ({ id: `a-${id}`, role: "assistant", stopReason: "toolUse", timestamp: t, content: [{ type: "toolCall", id, name: "listening_probe", arguments: {} }],
     lhQuestions: { "0": { questionId: `q-${id}`, pluginId: "language-learning", typeId: "listening", label: "Listening", input: { question: "?", payload: { format: "choice", options: [{ label: "Sí" }, { label: "No" }] } } } } });

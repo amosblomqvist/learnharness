@@ -6,7 +6,7 @@ import { QUESTION_TYPE_ID, type ListeningAnswer, type ListeningPayload } from ".
 import { spaceDialogue } from "./dialogue-audio.ts";
 import { DIALOGUE_TYPE_ID, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import { mountDialogueEditor, type DisplaySettings } from "./dialogue-editor.ts";
-import { mountDialogueAnswered, mountDialogueQuestion, type LoadDialogue } from "./dialogue-views.ts";
+import { mountDialogueAnswered, mountDialogueQuestion, type LoadCachedDialogue, type LoadDialogue } from "./dialogue-views.ts";
 import { storyRenderer } from "../repository/cards/story-card.ts";
 import { hingeRenderer } from "../repository/cards/hinge-card.ts";
 import type { ResultEvents } from "../repository/cards/result-view.ts";
@@ -99,12 +99,21 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   // The key stays in the backend; audio comes back as base64 over the JSON bridge.
   const flag = (options?: LoadOptions) => options?.regenerate ? { regenerate: true } : {};
   const load = async (text: string, language: string, options?: LoadOptions) => decodeAudio(await ctx.call("synthesize", { text, language, ...flag(options) }));
-  const loadDialogue: LoadDialogue = async (lines, language, options) => {
-    const result = await ctx.call("synthesize-dialogue", { lines, language, ...flag(options) });
+  const loadCached = async (text: string, language: string) => {
+    const result = await ctx.call("get-saved-speech", { text, language });
+    return result == null ? undefined : decodeAudio(result);
+  };
+  const decodeDialogue = async (result: unknown, lineCount: number) => {
     const audio = decodeAudio(result);
     // Pauses between turns, and line ranges that end inside silence (see dialogue-audio.ts).
-    const spaced = await spaceDialogue(audio.blob, decodeSegments(result, lines.length), await display.pauseSeconds());
+    const spaced = await spaceDialogue(audio.blob, decodeSegments(result, lineCount), await display.pauseSeconds());
     return { ...audio, ...spaced };
+  };
+  const loadDialogue: LoadDialogue = async (lines, language, options) =>
+    decodeDialogue(await ctx.call("synthesize-dialogue", { lines, language, ...flag(options) }), lines.length);
+  const loadCachedDialogue: LoadCachedDialogue = async (lines, language) => {
+    const result = await ctx.call("get-saved-dialogue", { lines, language });
+    return result == null ? undefined : decodeDialogue(result, lines.length);
   };
   // A lesson type and its prediction share one card. The multiple-choice and typed cards play nothing; they live here
   // with the other question cards.
@@ -125,14 +134,14 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     // The editor shows the question itself; this keeps the host from showing its own copy of the text.
     mountQuestion: () => {},
     mountAnswerEditor: (container, props) => mountAnswerEditor(container, props, store, ctx.ui, (root, whenOpen) => mountQuestion(root, props, { ui: ctx.ui, load, store, whenOpen })),
-    mountAnswered: (container, props) => mountAnswered(container, props, { ui: ctx.ui, load, store }),
+    mountAnswered: (container, props) => mountAnswered(container, props, { ui: ctx.ui, load, loadCached, store }),
   });
   const unregisterDialogue = registerBoth<DialoguePayload, DialogueAnswer>({
     id: DIALOGUE_TYPE_ID,
     supportedContractVersions: [1],
     mountQuestion: () => {},
     mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui, (root, whenOpen) => mountDialogueQuestion(root, props, { ui: ctx.ui, load: loadDialogue, store, display, whenOpen })),
-    mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, store }),
+    mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, loadCached: loadCachedDialogue, store }),
   });
   const unregisterTyped = registerBoth<TypedPayload, TypedAnswer>({
     id: TYPED_TYPE_ID,
@@ -181,7 +190,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     onAppEvent: listener => ctx.onAppEvent(listener),
     onResync: listener => ctx.onResync(listener),
   };
-  const problemRenderers = [drillRenderer({ ui: ctx.ui, load, loadDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
+  const problemRenderers = [drillRenderer({ ui: ctx.ui, load, loadDialogue, loadCached, loadCachedDialogue, store }), storyRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     hingeRenderer({ ui: ctx.ui, call: (operation, input) => ctx.call(operation, input), ...events }),
     dictoglossRenderer({ ui: ctx.ui, load, store, call: (operation, input) => ctx.call(operation, input), ...events })];
   const unregisterProblems = problemRenderers.map(renderer => ctx.registerProblemRenderer(renderer as PluginSelectedProblemRenderer));
@@ -191,7 +200,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     call: (method, input) => ctx.call(method, input),
     onNotification: listener => ctx.onNotification(listener),
     openSettings: () => ctx.app.openSettings(),
-    refreshActions: () => ctx.refreshActions(),
+    placeAction: placement => ctx.placeAction(placement),
     slot: store,
     audio: () => new Audio(),
     createURL: blob => URL.createObjectURL(blob),
@@ -199,19 +208,15 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   });
   const unregisterReadAloud = ctx.registerSelectionAction(readAloud.selectionAction);
   const unregisterStop = ctx.registerAction(readAloud.stopAction);
-  const unplaceStop = ctx.placeAction(readAloud.stopPlacement);
   return () => {
-    try { unplaceStop(); }
+    try { readAloud.dispose(); }
     finally {
       try { unregisterStop(); }
       finally {
         try { unregisterReadAloud(); }
         finally {
-          try { readAloud.dispose(); }
-          finally {
-            try { try { try { try { unregisterSummary(); } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
-            finally { try { unregisterAllProblems(); } finally { try { try { unregisterQuestion(); } finally { unregisterChoice(); } } finally { offPlayback(); display.dispose(); store.clear(); } } }
-          }
+          try { try { try { try { unregisterSummary(); } finally { unregisterScene(); } } finally { unregisterTyped(); } } finally { unregisterDialogue(); } }
+          finally { try { unregisterAllProblems(); } finally { try { try { unregisterQuestion(); } finally { unregisterChoice(); } } finally { offPlayback(); display.dispose(); store.clear(); } } }
         }
       }
     }

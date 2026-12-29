@@ -4,7 +4,8 @@ import type { ChatRecord, PluginRecordBatch } from "learnharness-plugin-api";
 import { hasContent } from "../words/normalize.ts";
 import { optionKey, QUESTION_TYPE_ID, type ListeningOption } from "../../speech/contract.ts";
 import { DIALOGUE_TYPE_ID } from "../../speech/dialogue-contract.ts";
-import { FORM_TESTS, type DrillForm } from "../questions/drill.ts";
+import { DRILL_TYPE_ID, FORM_TESTS, type DrillForm } from "../questions/drill.ts";
+import { HINGE_TYPE_ID } from "../questions/hinge-reading.ts";
 import { KIND_TASKS, TYPED_TYPE_ID, isDontKnow, typedKind } from "../questions/typed-task.ts";
 import { CHOICE_TYPE_ID } from "../questions/lesson-choice.ts";
 import { baseTypeId, isPredictTypeId } from "../questions/variants.ts";
@@ -314,8 +315,8 @@ class Rendering {
   }
 
   /** The result a plugin's processing or grading saved, when there is one. */
-  processing(saved: { result?: unknown } | undefined): void {
-    if (saved && "result" in saved) this.lines.push(`PROCESSING [${this.m.id}] ${JSON.stringify(saved.result)}`);
+  processing(saved: { result?: unknown } | undefined, typeId?: unknown): void {
+    if (saved && "result" in saved) this.lines.push(`PROCESSING [${this.m.id}] ${JSON.stringify(evidenceResult(typeId, saved.result))}`);
   }
 
   done(): RenderedMessage {
@@ -326,6 +327,27 @@ class Rendering {
       ...(this.codeAnswer ? { codeAnswer: this.codeAnswer } : {}), ...(this.unchecked ? { unchecked: true as const } : {}), ...(this.picked ? { pick: { own: this.own, target: this.target } } : {}), ...(this.pressed ? { pressed: this.pressed } : {}), ...(this.abstained ? { abstained: this.abstained } : {}), ...(this.rebuild ? { rebuild: true as const } : {}), ...(this.slowPlayback ? { slowPlayback: true as const } : {}),
       tokens: tokensOf(lines) };
   }
+}
+
+/** Display observations belong in the tutor's saved tool result, not in the extractor's evidence. */
+function evidenceResult(typeId: unknown, result: unknown): unknown {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const record = result as Record<string, unknown>;
+  if ((typeId === QUESTION_TYPE_ID && record.format === "choice") ||
+    (typeId === DRILL_TYPE_ID && (record.form === "read_pick" || record.form === "hear_pick")) || typeId === HINGE_TYPE_ID) {
+    return withoutOptionLetters(record);
+  }
+  if (typeId !== DIALOGUE_TYPE_ID || !Array.isArray(record.questions)) return result;
+  return { ...record, questions: record.questions.map(question =>
+    question && typeof question === "object" && !Array.isArray(question) && question.format === "choice" ? withoutOptionLetters(question) : question) };
+}
+
+function withoutOptionLetters(record: Record<string, unknown>): Record<string, unknown> {
+  if (!("optionOrder" in record || "letter" in record)) return record;
+  const evidence = { ...record };
+  delete evidence.optionOrder;
+  delete evidence.letter;
+  return evidence;
 }
 
 /** Render one message by its shape. Pass the context from renderAll so conclude and plugin-posed problems can see their results. */
@@ -477,7 +499,7 @@ function renderPluginAnswer(m: ToolResultMessage, answer: PluginAnswer, question
     const confidence = pickedConfidence(typeId, answer.answer);
     if (confidence) out.lines.push(`RESULT [${m.id}] ${JSON.stringify({ confidence })}`);
   }
-  out.processing(answer.grading);
+  out.processing(answer.grading, typeId);
   // Slow listening saved by another window is in the grading, which read it when the answer was accepted.
   if (listening !== null && !unavailable && (slowPlaybackUsed(answer.answer) || slowPlaybackUsed(answer.grading?.result))) out.slowPlayback = true;
 }
@@ -538,7 +560,7 @@ function renderSubmission(m: CustomMessage, out: Rendering, { problems, earlier 
   else if (envelope?.kind === "plugin-problem-submission") {
     out.learner("SUBMISSION", learnerText(envelope.submission));
     if (typeof envelope.thinking === "string") out.learner("LEARNER-THINKING", envelope.thinking);
-    out.processing(envelope.processing);
+    out.processing(envelope.processing, envelope.typeId);
   } else out.learner("SUBMISSION", m.content);
 }
 
@@ -558,7 +580,7 @@ function renderPracticeSubmission(envelope: SubmissionEnvelope, { type, payload 
       else out.context("LEARNER-NOTES", envelope.thinking);
     }
   }
-  out.processing(envelope.processing);
+  out.processing(envelope.processing, type.typeId);
   if (judged && answer !== null) labelPracticeSubmission(envelope, type, payload, judged, earlier, out);
 }
 

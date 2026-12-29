@@ -25,21 +25,19 @@ export function readableError(error: unknown): string {
 
 /**
  * The 1-based line playing at `time`: the line whose range holds it (start inclusive, end
- * exclusive). In the gap between two timed lines the previous line holds, so the speaker
- * stays marked through the pause. A line without a range never matches, and while one plays
- * (an untimed line after the last timed line that ended, before the next timed line or at the
- * end) there is none, so no one is marked for words we can't place. Before the first line there is none. Ranges are in order.
+ * exclusive). In the gap between two timed lines the preceding line holds, even if a seek
+ * jumped there. An untimed line clears that mark because we cannot place its words. Before
+ * the first line there is none. Ranges are in order.
  */
-export function lineAt(time: number, ranges: readonly (LineRange | null | undefined)[], previous: number | undefined): number | undefined {
-  let started = false, untimed = false;
+export function lineAt(time: number, ranges: readonly (LineRange | null | undefined)[]): number | undefined {
+  let previous: number | undefined;
   for (const [index, range] of ranges.entries()) {
-    if (!range) { untimed ||= started; continue; }
-    if (time < range.start) return started && !untimed ? previous : undefined;
+    if (!range) { previous = undefined; continue; }
+    if (time < range.start) return previous;
     if (time < range.end) return index + 1;
-    started = true;
-    untimed = false;
+    previous = index + 1;
   }
-  return started && !untimed ? previous : undefined;
+  return previous;
 }
 
 /** One activation plays one clip at a time: starting playback stops whichever player claimed the slot before. */
@@ -59,8 +57,8 @@ export type PlaybackAttempt = {
 };
 
 /**
- * Plays one spoken text. Every Play restarts from the beginning at its speed; Pause keeps
- * the position and the attempt, so a paused-then-resumed playback still ends naturally.
+ * Plays one spoken text. Play starts from the beginning unless an explicit seek picked its
+ * starting point. Pause keeps the position and attempt, so a resumed playback can end naturally.
  * A token fences stale network responses, play() promises and end/error events.
  *
  * A dialogue player can also play one line: it seeks to the line's start and stops at its
@@ -82,6 +80,8 @@ export function createSpeechPlayer(deps: {
   rateUsed?(rate: PlaybackRate): void;
   /** A clip was loaded (by Play, a preload or a ready new take), for drawing its waveform. */
   loaded?(clip: LoadedAudio): void;
+  /** Enables waveform seeks. False allows only already heard positions; omit to disable all seeks. */
+  seekUnrestricted?(): boolean;
   /** A full playback reached its natural end. */
   ended?(rate: PlaybackRate): void;
   /** Where a line sits in `clip`, the audio being played (timings may come with it). */
@@ -114,6 +114,10 @@ export function createSpeechPlayer(deps: {
   /** The load in flight should play when it arrives: a Play started it, or was pressed during a preload. */
   let autoplay = false;
   let media: PlayerMedia | undefined, url: string | undefined;
+  /** The contiguous prefix heard in whole-clip play. A seek never extends it, nor does playing a single line. */
+  let heardThrough = 0;
+  /** A waveform click while ready sets the starting position of the next whole play. */
+  let seekOnPlay: number | undefined;
   /** The audio behind media: line ranges come from it, never from a discarded load. */
   let clip: LoadedAudio | undefined;
   /** A new take that hasn't started playing yet. It survives a failed start, so Retry plays it. */
@@ -125,7 +129,13 @@ export function createSpeechPlayer(deps: {
   const unheard = () => { const given = attempt; attempt = undefined; given?.allowed.unheard(); };
   let state: PlayerState = { phase: "idle" };
   const update = (next: PlayerState) => { state = next; if (!disposed) deps.changed(next); };
+  const speakingRanges = (audio: LoadedAudio) => Array.from({ length: deps.lineCount ?? 0 }, (_, index) => deps.lineRange?.(index + 1, audio));
+  function observePlayback() {
+    if (state.phase === "playing" && !line && media) heardThrough = Math.max(heardThrough, media.currentTime);
+  }
   function release() {
+    heardThrough = 0;
+    seekOnPlay = undefined;
     if (media) { media.pause(); media.onended = null; media.onerror = null; media.src = ""; media.load(); }
     media = undefined;
     clip = undefined;
@@ -136,6 +146,7 @@ export function createSpeechPlayer(deps: {
     const active = state.phase === "loading" || state.phase === "playing" || state.phase === "paused";
     if (attempt && !attempt.heard) unheard();
     attempt = undefined;
+    observePlayback();
     token++;
     stopWatching();
     line = undefined;
@@ -186,7 +197,8 @@ export function createSpeechPlayer(deps: {
         if (!range) { update({ phase: "ready", rate, message: deps.lineUnavailableMessage ?? "This line can't be replayed on its own. Play the whole dialogue instead." }); return; }
         line = { line: requestedLine, range };
       }
-      target.currentTime = line ? line.range.start : 0;
+      target.currentTime = line ? line.range.start : seekOnPlay ?? 0;
+      seekOnPlay = undefined;
     }
     const playing = line;
     target.playbackRate = rate;
@@ -242,10 +254,9 @@ export function createSpeechPlayer(deps: {
         unwatch = watch(() => { if (current === token && state.phase === "playing" && target.currentTime >= playing.range.end) finishLine(current, rate); });
         if (fromStart) deps.lineStarted?.(playing.line, rate);
       } else {
-        const count = deps.lineCount ?? 0;
-        if (deps.speakingChanged && count > 0) {
-          const ranges = Array.from({ length: count }, (_, index) => deps.lineRange?.(index + 1, audio));
-          const tick = () => { if (current === token && state.phase === "playing") speak(lineAt(target.currentTime, ranges, speaking)); };
+        if (deps.speakingChanged && deps.lineCount) {
+          const ranges = speakingRanges(audio);
+          const tick = () => { if (current === token && state.phase === "playing") speak(lineAt(target.currentTime, ranges)); };
           unwatch = watch(tick);
           tick();
         }
@@ -271,6 +282,7 @@ export function createSpeechPlayer(deps: {
       return;
     }
     deps.slot.claimPlayback(stop);
+    observePlayback();
     stopWatching();
     media?.pause();
     const current = ++token;
@@ -281,11 +293,17 @@ export function createSpeechPlayer(deps: {
   }
   /** Loads the clip for `current`; plays it when someone is waiting for it, else leaves it ready. A failure nobody
    * waited for (a preload) is quiet: the player goes back to idle and the next Play asks again. */
-  async function fetchClip(current: number) {
+  async function fetchClip(current: number, preview?: () => Promise<LoadedAudio | undefined>) {
     try {
       // A new take was reported when it became ready.
       const take = fresh;
-      const loaded = take ?? await deps.load();
+      let loaded = take;
+      if (preview) {
+        try { loaded = await preview(); } catch { /* A preview failure is as quiet as a miss. */ }
+        if (disposed || current !== token) return;
+        if (!loaded && !autoplay) { update({ phase: "idle" }); return; }
+      }
+      loaded ??= await deps.load();
       if (disposed || current !== token) return;
       clip = loaded;
       url = deps.createURL(loaded.blob);
@@ -304,12 +322,12 @@ export function createSpeechPlayer(deps: {
   }
   /** Loads the clip ahead of the first Play, without playing it or claiming the slot. Only from an idle player
    * that has nothing loaded; while it runs, Play waits for it instead of asking again. */
-  async function preload() {
+  async function preload(preview?: () => Promise<LoadedAudio | undefined>) {
     if (disposed || regenerating || media || fresh || state.phase !== "idle") return;
     const current = ++token;
     autoplay = false;
     update({ phase: "loading", rate: requestedRate, preload: true });
-    await fetchClip(current);
+    await fetchClip(current, preview);
   }
   /** Puts a new take in place of whatever is loaded or loading, which must not count as heard; it never plays by
    * itself. */
@@ -340,12 +358,28 @@ export function createSpeechPlayer(deps: {
   }
   /** Where playback is in the loaded clip, in seconds of audio; the length is undefined until the media knows it. */
   function position(): { time: number; duration: number | undefined } | undefined {
-    if (!media) return undefined;
-    const duration = (media as Partial<HTMLAudioElement>).duration;
-    return { time: media.currentTime, duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0 ? duration : undefined };
+    if (!media && seekOnPlay === undefined) return undefined;
+    const duration = (media as Partial<HTMLAudioElement> | undefined)?.duration;
+    return { time: seekOnPlay ?? media?.currentTime ?? 0, duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0 ? duration : undefined };
+  }
+  function canSeek() {
+    return !disposed && !regenerating && !!deps.seekUnrestricted && !!(media || fresh) && !line
+      && (state.phase === "ready" || state.phase === "playing" || state.phase === "paused");
+  }
+  function seek(seconds: number, duration: number) {
+    if (!canSeek() || !Number.isFinite(seconds)) return;
+    observePlayback();
+    const limit = deps.seekUnrestricted?.() ? duration : heardThrough;
+    const target = Math.max(0, Math.min(seconds, duration, limit));
+    if (state.phase === "ready") seekOnPlay = target;
+    else if (media) {
+      media.currentTime = target;
+      if (clip && deps.speakingChanged) speak(lineAt(target, speakingRanges(clip)));
+    }
   }
   function pause() {
     if (disposed || state.phase !== "playing" || !media) return;
+    observePlayback();
     stopWatching();
     media.pause();
     update({ ...state, phase: "paused" });
@@ -356,7 +390,7 @@ export function createSpeechPlayer(deps: {
     await begin(token, state.rate ?? 1, false);
   }
   return {
-    play, preload, pause, resume, stop, regenerate, replaced, setRate, position,
+    play, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
     state: () => state,
     dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
   };

@@ -16,11 +16,11 @@ export const isPredictTypeId = (typeId: unknown) => typeof typeId === "string" &
 /** The check and the prediction registrations of one definition. The prediction has no probe tool: probe questions
  * always show open. */
 export function checkAndPredict<T extends Pick<PluginQuestionTypeDefinition, "id" | "label" | "teach">>(definition: T,
-  predict: { toolName: string; label?: string }): [T, T] {
+  predict: { toolName: string; label?: string; resultDescription?: string }): [T, T] {
   const { probe: _probe, ...shared } = definition as T & { probe?: unknown };
   const check = { ...definition, availability: "selected", teachPresentation: "reveal" } as T;
   const prediction = { ...shared, id: predictTypeId(definition.id), label: predict.label ?? definition.label,
     availability: "selected", teachPresentation: "open",
-    teach: { toolName: predict.toolName, description: `The predict form of ${definition.teach!.toolName}: the same arguments and rules, asked before you show something. Its card shows open.` } } as unknown as T;
+    teach: { toolName: predict.toolName, description: `The predict form of ${definition.teach!.toolName}: the same arguments and rules, asked before you show something. Its card shows open.${predict.resultDescription ? ` ${predict.resultDescription}` : ""}` } } as unknown as T;
   return [check, prediction];
 }

@@ -47,6 +47,8 @@ export interface AudioControlOptions {
   /** Ask for the clip before Play, quietly: at once (true), or when the given function calls back (an open card, once
    * the learner has it open). */
   preload?: boolean | ((run: () => void) => void);
+  /** Near the screen, look only for an already saved clip. Absence is quiet and only pressing Play can generate it. */
+  loadCached?(): Promise<LoadedAudio | undefined>;
   /** In place of the large Play, the waveform, the time and the speed switch: the small Play and Slower buttons of a
    * dialogue's line rows, which play the whole clip (the lesson summary's rows). */
   compact?: boolean;
@@ -73,14 +75,27 @@ export interface PlayerEnvironment {
   decode(blob: Blob): Promise<PcmAudio | undefined>;
   /** Calls `tick` often while audio plays, for the waveform's fill; returns a cancel function. */
   watch(tick: () => void): () => void;
+  /** Reports when the player nears the visible area. Omit if visibility can't be observed. */
+  observeNear?(element: HTMLElement, near: () => void): () => void;
 }
 
-function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEnvironment {
+export function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEnvironment {
+  const Observer = view?.IntersectionObserver;
   return {
     audio: () => new Audio(),
     createURL: blob => URL.createObjectURL(blob),
     revokeURL: url => URL.revokeObjectURL(url),
     decode: decodeInBrowser,
+    ...(Observer && view ? { observeNear(element: HTMLElement, near: () => void) {
+      // Match the native answered card's margin and nearest scrolling ancestor.
+      let root = element.parentElement;
+      while (root && !/(auto|scroll)/.test(view.getComputedStyle(root).overflowY)) root = root.parentElement;
+      const observer = new Observer(entries => {
+        if (entries.some(entry => entry.isIntersecting)) near();
+      }, { root, rootMargin: "100% 0px" });
+      observer.observe(element);
+      return () => observer.disconnect();
+    } } : {}),
     watch: tick => {
       if (view?.requestAnimationFrame) {
         let frame = 0;
@@ -89,6 +104,7 @@ function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEn
         return () => view.cancelAnimationFrame(frame);
       }
       const timer = setInterval(tick, 50);
+      (timer as { unref?: () => void }).unref?.();
       return () => clearInterval(timer);
     },
   };
@@ -98,9 +114,20 @@ function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEn
 export function mountAudioControl(container: HTMLElement, options: AudioControlOptions): () => void {
   const document = container.ownerDocument;
   const view = document.defaultView;
-  const env = options.environment ?? browserEnvironment(view as (Window & typeof globalThis) | null);
+  const env = options.environment ?? browserEnvironment(view);
   let control = rateChosen(INITIAL_CONTROL, options.speed?.current() ?? INITIAL_CONTROL.chosen);
   let disposed = false;
+  let previewDone = false;
+  let unobserve: (() => void) | undefined;
+  const skipPreview = () => {
+    previewDone = true;
+    unobserve?.();
+    unobserve = undefined;
+  };
+  const startPlayback = (rate: PlaybackRate, line?: number) => {
+    skipPreview();
+    void player.play(rate, line);
+  };
   /** The dialogue line being heard, as the speech player last said. */
   let speakingLine: number | undefined;
 
@@ -108,7 +135,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     const press = playPressed(control);
     if (press === "pause") player.pause();
     else if (press === "resume") void player.resume();
-    else if (press === "play") void player.play(control.chosen);
+    else if (press === "play") startPlayback(control.chosen);
   };
   const applyRate = (rate: PlaybackRate) => {
     control = rateChosen(control, rate);
@@ -137,11 +164,11 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const root = document.createElement("div");
   root.className = `lh-player${options.compact ? " lh-player--compact" : options.mode === "pending" ? "" : " lh-player--small"}`;
   root.dataset.testid = "listening-audio";
-  const full = options.compact ? undefined : fullPlayer(document, { play: pressPlay, choose });
-  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, regenerate });
-  const compact = options.compact ? compactButtons(document, rate => { void player.play(rate); }) : undefined;
-  root.append(full?.element ?? compact!.element, ...status.elements);
-  const rows = options.lines ? lineRows(document, options.lines, (rate, line) => { void player.play(rate, line); }) : undefined;
+  const full = options.compact ? undefined : fullPlayer(document, { play: pressPlay, choose, regenerate });
+  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, ...(options.compact ? { compactRegenerate: regenerate } : {}) });
+  const compact = options.compact ? compactButtons(document, startPlayback) : undefined;
+  root.append(full?.element ?? compact!.element, status.element);
+  const rows = options.lines ? lineRows(document, options.lines, startPlayback) : undefined;
   if (rows) root.append(rows.element);
   container.append(root);
   // The compact buttons draw no waveform, so nothing is decoded.
@@ -150,18 +177,24 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     watch: tick => env.watch(tick),
     position: () => player.position(),
     rate: () => shownRate(control),
+    seek: {
+      available: () => control.take.phase !== "loading" && player.canSeek(),
+      to: (seconds, duration) => player.seek(seconds, duration),
+    },
   });
   const markSpeaking = () => rows?.markSpeaking(speakingLine, control.player.phase === "paused");
 
   const render = () => {
-    full?.render(control);
-    status.render(playerStatus({
+    const display = playerStatus({
       take: control.take, mode: options.mode, subject: options.subject, state: control.player,
       completed: options.completed?.() ?? false,
       unavailable: options.unavailable?.() ?? false,
       continueAvailable: options.continueAnotherWay?.available() ?? false,
       loadedOnce: control.loadedOnce, lockedText: options.lockedText,
-    }));
+      quietPreload: options.loadCached !== undefined,
+    });
+    full?.render(control, display);
+    status.render(display);
     rows?.render(control, options.lines!.available());
     compact?.render(control);
     wave?.draw();
@@ -180,6 +213,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     revokeURL: url => env.revokeURL(url),
     slot: options.slot,
     loaded: clip => wave?.clipLoaded(clip),
+    ...(full ? { seekUnrestricted: () => options.mode === "replay" || options.completed?.() === true } : {}),
     changed: next => {
       if (isNewFailure(control.player, next)) options.onFailed?.();
       control = playerChanged(control, next);
@@ -201,15 +235,11 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const onPageHide = () => { player.stop(); };
   view?.addEventListener("pagehide", onPageHide);
   render();
-  // An open card asks for its clip before Play, so Play starts without a wait. A failure here is quiet.
-  const preload = () => { if (!disposed) void player.preload(); };
-  if (typeof options.preload === "function") options.preload(preload);
-  else if (options.preload) preload();
-
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     options.signal.removeEventListener("abort", dispose);
+    skipPreview();
     view?.removeEventListener("pagehide", onPageHide);
     unsubscribeSpeed?.();
     unsubscribeTake?.();
@@ -218,6 +248,24 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     root.remove();
   };
   if (options.signal.aborted) dispose();
-  else options.signal.addEventListener("abort", dispose, { once: true });
+  else {
+    options.signal.addEventListener("abort", dispose, { once: true });
+    if (options.loadCached) {
+      const near = () => {
+        if (previewDone || disposed || options.signal.aborted) return;
+        skipPreview();
+        void player.preload(options.loadCached);
+      };
+      const stop = env.observeNear?.(root, near);
+      if (!stop) near();
+      else if (previewDone) stop(); // A reporting seam may call back before returning.
+      else unobserve = stop;
+    } else {
+      // An open card asks for its clip before Play, so Play starts without a wait. A failure here is quiet.
+      const preload = () => { if (!disposed && !options.signal.aborted) void player.preload(); };
+      if (typeof options.preload === "function") options.preload(preload);
+      else if (options.preload) preload();
+    }
+  }
   return dispose;
 }

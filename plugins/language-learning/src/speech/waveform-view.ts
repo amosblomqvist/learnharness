@@ -1,10 +1,10 @@
 /** The full player's waveform and time. Each loaded clip is decoded once for its bars, which fill as it plays; where
- * the browser can't decode it, a plain progress line stands in. Before a clip loads the wave is a flat line. */
+ * the browser can't decode it, a plain progress line stands in. Before a clip loads, empty bars reserve its space. */
 import type { PcmAudio } from "./dialogue-audio.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 import type { LoadedAudio } from "./player.ts";
 import { clock } from "./audio-control-state.ts";
-import { pcmDuration, waveformBars } from "./waveform.ts";
+import { pcmDuration, WAVEFORM_BARS, waveformBars } from "./waveform.ts";
 
 export interface WaveformDeps {
   /** Decodes a clip for its bars; undefined (or a throw) where the browser can't. */
@@ -15,30 +15,36 @@ export interface WaveformDeps {
   position(): { time: number; duration: number | undefined } | undefined;
   /** The speed the time is counted at. */
   rate(): PlaybackRate;
+  /** Optional pointer-only seeking; ask again on the click so the player enforces its current gate. */
+  seek?: { available(): boolean; to(seconds: number, duration: number): void };
+  /** Reports the progress for a read-only accessible progress bar. */
+  progress?(fraction: number): void;
 }
+
+const EMPTY_BARS = Array<number>(WAVEFORM_BARS).fill(0.35);
 
 export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLElement, deps: WaveformDeps) {
   /** The clip being played: undefined until one loads; bars once decoded; failed where the browser can't decode it. */
   let shape: { blob: Blob; bars?: number[]; duration?: number; failed?: boolean } | undefined;
-  let drawn: "flat" | "bars" | "line" | undefined;
+  let drawn: "empty" | "bars" | "line" | undefined;
   let fills: HTMLElement[] = [];
   let unwatch: (() => void) | undefined;
   let disposed = false;
 
   const drawWave = () => {
-    const mode = shape?.bars ? "bars" : shape?.failed ? "line" : "flat";
+    const mode = shape?.bars ? "bars" : shape?.failed ? "line" : "empty";
     if (mode === drawn) return;
     drawn = mode;
     wave.dataset.mode = mode;
     fills = [];
-    if (mode === "bars") {
-      wave.replaceChildren(...shape!.bars!.map(value => {
+    if (mode !== "line") {
+      wave.replaceChildren(...(shape?.bars ?? EMPTY_BARS).map(value => {
         const bar = document.createElement("i");
         bar.style.height = `${Math.max(8, Math.round(value * 100))}%`;
         fills.push(bar);
         return bar;
       }));
-    } else if (mode === "line") {
+    } else {
       const track = document.createElement("span");
       track.className = "lh-player__track";
       const fill = document.createElement("span");
@@ -46,10 +52,6 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
       track.append(fill);
       fills = [fill];
       wave.replaceChildren(track);
-    } else {
-      const line = document.createElement("span");
-      line.className = "lh-player__flat";
-      wave.replaceChildren(line);
     }
   };
   /** The fill and the time, from where the media is now. */
@@ -57,11 +59,23 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
     const at = deps.position();
     const duration = at?.duration ?? shape?.duration;
     const progress = at && duration ? Math.min(1, Math.max(0, at.time / duration)) : 0;
+    if (duration && deps.seek?.available()) wave.dataset.seekable = "true"; else delete wave.dataset.seekable;
+    deps.progress?.(progress);
     if (drawn === "bars") fills.forEach((bar, index) => { if ((index + 0.5) / fills.length <= progress) bar.dataset.on = "true"; else delete bar.dataset.on; });
     else if (drawn === "line") fills[0]!.style.width = `${(progress * 100).toFixed(2)}%`;
     const rate = deps.rate();
     time.textContent = duration ? `${clock((at?.time ?? 0) / rate)} / ${clock(Math.round(duration / rate))}` : "";
   };
+
+  const click = (event: MouseEvent) => {
+    const duration = deps.position()?.duration ?? shape?.duration;
+    if (!duration || !deps.seek?.available()) return;
+    const rect = wave.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    deps.seek.to((event.clientX - rect.left) / rect.width * duration, duration);
+    drawProgress();
+  };
+  if (deps.seek) wave.addEventListener("click", click);
 
   return {
     /** A clip was loaded (by Play, a preload or a new take): decode it, unless it is the one already drawn. */
@@ -88,6 +102,6 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
       else if (!playing && unwatch) { unwatch(); unwatch = undefined; }
     },
     /** Stops following; a decode that settles later draws nothing. */
-    dispose() { disposed = true; unwatch?.(); unwatch = undefined; },
+    dispose() { disposed = true; wave.removeEventListener("click", click); unwatch?.(); unwatch = undefined; },
   };
 }

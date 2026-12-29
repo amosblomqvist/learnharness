@@ -52,6 +52,8 @@ function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOpti
 
 export type GatedAudio = {
   load(options?: LoadOptions): Promise<LoadedAudio>;
+  /** For answered cards only: read a saved clip without generating on a miss. */
+  loadCached?(): Promise<LoadedAudio | undefined>;
   subject: "listening" | "dialogue";
   /** The question or problem id its playback is recorded under, and its chat. */
   id: string;
@@ -79,6 +81,6 @@ export function mountGatedAudio(container: HTMLElement, audio: GatedAudio, mode:
     ...(audio.lockedText ? { lockedText: audio.lockedText } : {}),
     ...(audio.lines ? { lines: audio.lines } : {}),
   };
-  if (mode === "replay") return mountAudioControl(container, { load, signal, slot: store, mode, subject, ...common });
+  if (mode === "replay") return mountAudioControl(container, { load, signal, slot: store, mode, subject, ...common, ...(audio.loadCached ? { loadCached: audio.loadCached } : {}) });
   return mountAudioControl(container, { ...pendingGate(store, id, load, audio.kind, audio.whenOpen), signal, slot: store, mode, subject, ...common });
 }

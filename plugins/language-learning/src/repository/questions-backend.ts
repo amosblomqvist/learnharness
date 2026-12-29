@@ -8,6 +8,7 @@ import { concludeDefinition } from "./questions/conclude.ts";
 import { lessonTargetProblems, newEntryProblems } from "./questions/declare.ts";
 import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_LABEL, CHOICE_PREDICT_TOOL, choiceDefinition, gradeLessonChoice, lessonChoiceAnswerProblems, lessonChoiceProblems, type LessonChoiceAnswer, type LessonChoicePayload } from "./questions/lesson-choice.ts";
 import { checkAndPredict } from "./questions/variants.ts";
+import { GRADED_OPTION_LETTERS } from "../option-order.ts";
 import { DRILL_PRACTICE_ONLY, HEAR_DRILL_UNAVAILABLE, drillDefinition, drillProblems, drillSubmissionProblems, processDrill, type DrillAudio, type DrillDialogue, type DrillPayload, type DrillSubmission } from "./questions/drill.ts";
 import { declaredOnce, practiceTargetProblems } from "./questions/practice-target.ts";
 import { STORY_PRACTICE_ONLY, processStory, storyDefinition, storyProblems, storySubmissionProblems, type StoryPayload, type StorySubmission } from "./questions/story-relay.ts";
@@ -61,11 +62,11 @@ export function choiceQuizType({ ctx, store, languageChat }: QuestionsContext): 
     if (kind?.shape !== "lesson") return [CHOICE_LESSON_ONLY];
     return [...lessonTargetProblems(store, kind.language, payload.target), ...lessonChoiceProblems(payload)];
   };
-  return register(ctx, checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL, label: CHOICE_PREDICT_LABEL }).map(definition => ({
+  return register(ctx, checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL, label: CHOICE_PREDICT_LABEL, resultDescription: GRADED_OPTION_LETTERS }).map(definition => ({
     ...definition,
     validateQuestion,
     validateAnswer: (context: { input: { payload: unknown }; answer: unknown }) => lessonChoiceAnswerProblems(context.input.payload as LessonChoicePayload, context.answer as LessonChoiceAnswer),
-    gradeAnswer: (context: { input: { payload: unknown }; answer: unknown }) => gradeLessonChoice(context.input.payload as LessonChoicePayload, context.answer as LessonChoiceAnswer),
+    gradeAnswer: (context: { input: { payload: unknown }; answer: unknown; questionId: string }) => gradeLessonChoice(context.input.payload as LessonChoicePayload, context.answer as LessonChoiceAnswer, context.questionId),
   })));
 }
 
@@ -194,7 +195,7 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       dialogue: dialogue => speech.drillAudio?.dialogueProblems(dialogue) ?? [HEAR_DRILL_UNAVAILABLE],
     }),
     submissionProblems: (payload, submission) => drillSubmissionProblems(payload, submission),
-    process: (payload, submission, { chatId, problemId }) => processDrill(payload, submission, speech.heardSlow?.(chatId, problemId) ?? false),
+    process: (payload, submission, { chatId, problemId }) => processDrill(payload, submission, speech.heardSlow?.(chatId, problemId) ?? false, problemId),
   });
   // Story relay, one turn per problem, checked against the word's next test and the chat's last story turn.
   practice.registerPracticeProblem<StoryPayload, StorySubmission>(storyDefinition, {
@@ -221,7 +222,7 @@ export function registerPracticeTypes({ ctx, store, languageChat }: QuestionsCon
       const messages = ctx.learning.getSession(chatId)?.messages ?? [];
       const question = posedProblems(messages).get(problemId)?.question;
       const tapped = [...new Set([...submission.tapped ?? [], ...tappedWords(messages, hingeTaps, chatId, problemId)])];
-      return processHinge(payload, { ...submission, tapped }, { store, language: language ?? payload.language, ...(question ? { posed: { chatId, question } } : {}) });
+      return processHinge(payload, { ...submission, tapped }, { store, language: language ?? payload.language, problemId, ...(question ? { posed: { chatId, question } } : {}) });
     },
   });
   // Dictogloss, one passage heard twice and written down from memory, its passage checked by the speech part.

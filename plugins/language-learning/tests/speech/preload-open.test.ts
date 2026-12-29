@@ -20,7 +20,7 @@ async function frontend() {
       if (operation.startsWith("synthesize")) { sent.push(input.text ?? input.lines!.map(line => line.text).join(" ")); return new Promise(() => {}); }
       return Promise.resolve(operation === "dictogloss-listens" ? { listens: 0 } : operation === "get-status" ? { dialogue: { showQuestions: "start" } } : null);
     },
-    ui: { mountMarkdown: widget, mountBadge: widget, mountConfidencePicker: widget },
+    ui: { mountOptionList: widget, mountMarkdown: widget, mountBadge: widget, mountConfidencePicker: widget },
     registerQuestionRenderer: register, registerProblemRenderer: register,
     onNotification: off, onAppEvent: off, onResync: off, registerConcludeRenderer: off, registerToolRenderer: off,
     registerSelectionAction: off, registerAction: off, placeAction: off,

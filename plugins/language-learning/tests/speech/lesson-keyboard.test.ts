@@ -4,6 +4,7 @@ import { mountDrillEditor } from "../../src/speech/drill-editor.ts";
 import { activate } from "../../src/speech/main.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import { flush, newDocument, trackFocus } from "../repository/words-dom.ts";
+import { optionButtons, optionWidgets } from "../option-widgets.ts";
 
 const document = newDocument();
 trackFocus(document);
@@ -19,6 +20,7 @@ async function frontend(showQuestions: "start" | "after_playback", audio: "waits
   const ctx = {
     call: (operation: string) => operation.startsWith("synthesize") ? (audio === "waits" ? new Promise(() => {}) : Promise.reject(new Error("No audio."))) : Promise.resolve(operation === "get-status" ? { dialogue: { showQuestions } } : null),
     ui: {
+      ...optionWidgets,
       mountMarkdown: (root: HTMLElement, { text }: { text: string }) => { root.textContent = text; return widget(); },
       mountBadge: widget,
       mountConfidencePicker: (root: HTMLElement, props: { disabled?: boolean }) => {
@@ -39,7 +41,8 @@ async function frontend(showQuestions: "start" | "after_playback", audio: "waits
 
 const name = () => {
   const node = document.activeElement as HTMLElement;
-  return node.getAttribute("data-testid") ?? node.getAttribute("aria-label") ?? node.getAttribute("placeholder") ?? (node.getAttribute("type") === "radio" ? "option" : node.textContent!);
+  if (node.hasAttribute("data-test-option")) return `option: ${node.closest("[role=radiogroup]")?.getAttribute("aria-label")}`;
+  return node.getAttribute("data-testid") ?? node.getAttribute("aria-label") ?? node.getAttribute("placeholder") ?? node.textContent!;
 };
 
 /** Mounts an open card as the host does (its question slot, then its editor) and Tabs through the editor. */
@@ -70,16 +73,28 @@ const dialogue = { language: "es", speakers: [{ role: "A", voiceId: "v1" }, { ro
 
 test("Tab reaches the player of an open listening or dialogue card from its answer, and the card shows its question once", async () => {
   const choice = await card("listening", { ...listening, format: "choice", options: [{ label: "A big house" }, { label: "A small dog" }] });
-  assert.deepEqual(choice.stops, ["option", "Confidence", ...player]);
+  assert.deepEqual(choice.stops, ["option: Answer options", ...player]);
   const recall = await card("listening", { ...listening, format: "recall" });
   assert.deepEqual(recall.stops, ["Your answer", "I don't know", ...player]);
   const talk = await card("listening-dialogue", dialogue);
-  assert.deepEqual(talk.stops, ["option", "Confidence", "Answer in your own words", "I don't know", ...player]);
+  assert.deepEqual(talk.stops, ["option: What is offered?", "Answer in your own words", "I don't know", ...player]);
   for (const shown of [choice, recall, talk]) {
     assert.ok(shown.text.includes("The prompt."), "the editor shows the question");
     assert.equal(shown.duplicate, "", "the question slot stays empty");
     assert.equal(shown.left, 0, "disposing the editor takes the question with it");
   }
+});
+
+test("Tab from any row treats a dialogue option list as one stop, then reaches the next option list and the player", async () => {
+  const payload = { ...dialogue, questions: [dialogue.questions[0], { ...dialogue.questions[0], prompt: "What comes next?" }] };
+  const { editor, handle, close } = await open("listening-dialogue", payload);
+  optionButtons(editor)[1]!.focus();
+  assert.equal(handle.handleKeyDown("Tab"), "handled");
+  assert.equal(name(), "option: What comes next?");
+  assert.equal(handle.handleKeyDown("Tab"), "handled");
+  assert.equal(name(), player[0]);
+  assert.equal(handle.handleKeyDown("Enter"), "handled", "Enter can press a walked player control");
+  close();
 });
 
 test("while a dialogue's questions wait for the first playback, the keyboard comes in at the player", async () => {
@@ -115,7 +130,7 @@ test("with the answer locked before the audio played, the keyboard still comes b
   const recallFirst = { ...dialogue, questions: [dialogue.questions[1], dialogue.questions[0]] };
   const cases = [
     { typeId: "listening", payload: { ...listening, format: "recall" }, stops: [...player, "I don't know"], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
-    { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option", "Confidence"],
+    { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option: What is offered?"],
       restored: { status: "unready", value: { status: "answered", answers: [{ dontKnow: true }, {}], playback: { playbackRates: [], lineReplays: [] } } } },
   ];
   for (const { typeId, payload, stops, restored } of cases) {
@@ -142,7 +157,7 @@ test("a hear drill with \"I don't know\" pressed before the audio played is walk
   document.body.append(container);
   const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" }, onChange() {},
     input: { statement: "Pick.", payload: { form: "hear_pick", target: [{ id: 1 }], audio: { text: "vecino", language: "es" }, options: [{ label: "neighbour" }, { label: "window" }], correctAnswer: "neighbour" } } } as never,
-    { ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
+    { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
       load: () => new Promise(() => {}), loadDialogue: () => new Promise(() => {}) });
   click(container, "I don't know");
   assert.deepEqual(cameBack(handle), [...player, "I don't know"]);

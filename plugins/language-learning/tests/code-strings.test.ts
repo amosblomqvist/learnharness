@@ -16,12 +16,13 @@ import { ASSESS_INSTRUCTIONS } from "../src/repository/extraction/workers/assess
 import { RESOLVE_INSTRUCTIONS } from "../src/repository/extraction/workers/resolve.ts";
 import { PRONUNCIATION_INSTRUCTIONS } from "../src/repository/words/pronunciation.ts";
 import { MEANINGS_JOIN, NEW_DESCRIPTION, WORD_TEST, alreadySavedRefusal, manyFitsNewRefusal, newOnlyWithMeaningRefusal, notSavedNewRefusal } from "../src/repository/words/word-identity.ts";
-import { definition as listeningDefinition, listeningInstructions } from "../src/speech/contract.ts";
-import { dialogueDefinition, dialogueInstructions } from "../src/speech/dialogue-contract.ts";
+import { definition as listeningDefinition, listeningInstructions, PREDICT_TOOL } from "../src/speech/contract.ts";
+import { dialogueDefinition, dialogueInstructions, DIALOGUE_OPTION_LETTERS, DIALOGUE_PREDICT_TOOL } from "../src/speech/dialogue-contract.ts";
 import { drillAudioInstructions } from "../src/speech/backend.ts";
 import { LEARNER_LINE_AT_DESCRIPTION, LINES_DESCRIPTION, MARKED_CUE, MOMENT_KIND, NO_LAST_ANSWER, NO_TYPED_TEXT, ONE_NATURAL_LINE, SCENE_LESSON_ONLY, SECOND_SCENE, SETTING_DESCRIPTION, SPEAKERS_DESCRIPTION, UNKNOWN_WORD_CASE, UNKNOWN_WORD_DESCRIPTION, awkwardRefusal, cueAnswerRefusal, fewLinesRefusal, lateBubbleRefusal, misquoteRefusal, naturalRefusal, noLearnerVoiceRefusal, sceneDefinition, sceneInstructions, sceneQuestionSchema, unusedWordRefusal } from "../src/repository/questions/correction-scene.ts";
 import { CHOICE_LESSON_ONLY, CHOICE_PREDICT_TOOL, choiceDefinition } from "../src/repository/questions/lesson-choice.ts";
 import { checkAndPredict } from "../src/repository/questions/variants.ts";
+import { GRADED_OPTION_LETTERS } from "../src/option-order.ts";
 import { concludeDefinition } from "../src/repository/questions/conclude.ts";
 import { MODEL_SOLUTION_DESCRIPTION } from "../src/repository/questions-backend.ts";
 const MODEL = { id: "m", label: "Voice model", maxTextLength: 1000, languages: ["es", "zh"] };
@@ -39,8 +40,10 @@ const CODE_STRINGS: Record<string, string> = {
   dialogueInstructions: dialogueInstructions(MODEL, VOICES),
   typed_probe: typedDefinition.probe.description, typed_question: typedDefinition.teach.description,
   choice_probe: choiceDefinition.probe.description, choice_question: choiceDefinition.teach.description, CHOICE_LESSON_ONLY,
-  // Every prediction tool's description has this form.
-  choice_prediction: checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL })[1].teach!.description,
+  // Predictions with lettered results append the description of their result shape.
+  choice_prediction: checkAndPredict(choiceDefinition, { toolName: CHOICE_PREDICT_TOOL, resultDescription: GRADED_OPTION_LETTERS })[1].teach!.description,
+  listening_prediction: checkAndPredict(listeningDefinition, { toolName: PREDICT_TOOL, resultDescription: GRADED_OPTION_LETTERS })[1].teach!.description,
+  dialogue_prediction: checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL, resultDescription: DIALOGUE_OPTION_LETTERS })[1].teach!.description,
   lesson_summary: SUMMARY_DESCRIPTION, unreachedRefusal: unreachedRefusal("n2 (Order)"), SECOND_CARD,
   EXTRACT_INSTRUCTIONS, ASSESS_INSTRUCTIONS,
   // The correction scene, its voice note and its refusals, with their placeholders.
@@ -141,15 +144,17 @@ const HASHES: Record<string, string> = {
   PRACTICE_NOTE: "903c4156c6de5c3b4c15fb54c49d7de393c7c27b6e56fa69e6c7540f942b9b23",
   PROBER_NOTE: "2708141b2dbcad8b8c83821323cc98435784049d4e98ffa064c83be82b465cb5",
   TARGET_DESCRIPTION: "8ff1eecdba099a27593e92e9fd839c8b3bef18ad9fa73488402bdd32e85a2893",
-  drill: "70045bad57611610a6d3b41b75076fd5935d0ae7f66a393599e511daf692c1b4",
+  drill: "c7a571d9962a40d6920decce01eaa72022b526210f949c4dd0b6cc60ad965c32",
   HEAR_DRILL_UNAVAILABLE: "12a3c185bd845f8eb0bad5f604b3e9610d4db17834c0b8ba90a9f5c9858b3ac4",
   DRILL_DIALOGUE_UNAVAILABLE: "3dcdc3b0028f1b03a021f7f6040b8cf63e2fc1fe51bedc48c9fe38b4d5485284",
   drillAudioInstructions: "e5afdc44d743be33fae624554994c233e93b30932297645584d3605854c137e2",
-  listening_probe: "b2a91d3ff5ea979b09ad1f1aef4dba8ce13256a0662270d5f8e38c89e0642e16",
-  listening_question: "fed6cb0d45e80f3279782bc051196b0aa28386e75b5de89552463cde2ede2d1c",
+  listening_probe: "98c4dcf8d02cc4b4ef1e9d143ea3e775886c5fe6fdc9bf1e6fecdfd0d3ec149a",
+  listening_question: "bc0d314a253e50f9af508e2b003847d6d96f6dea0ee75ff072e999cbccd5138f",
+  listening_prediction: "6c635f2e9296768f77dcb16608e1172a19cc61e16a84a2335b33101156e3814d",
   listeningInstructions: "3b7860624e8b87edba4bd136ae490105563ca47c1a7d767ffce291be0eff6a90",
-  dialogue_probe: "92de9079df59f76760d56e7bc84d98cbdd795c9328d2a70f548c69d66a0958f2",
-  dialogue_question: "d7cf377bc14817d22d35c78d2a28c9158a9f1548bd30768cca7298b0871db06a",
+  dialogue_probe: "c895a16b9d86c5d9473d8a559a35bbff222f98e79103a81b07afdf0b8a252a25",
+  dialogue_question: "e94206a21fec5e99ab1634c7dbc2674fef1643154ffa0a016d30792786168d68",
+  dialogue_prediction: "b28a0f2f41cfd5e686b9296a53243d910327f03abcbeab8af83d32dd6fe48f56",
   dialogueInstructions: "406ab7041d0e044b42b31783f521dc7ac30245daedb2b8594e332244dbbd6156",
   typed_probe: "62716e7c9d8032244298b450b750a0a0a8f671d7c27888bf0f81b2472d1b137c",
   typed_question: "dafe19396cd0c0ca7cd55e7853e34290325bcdc70da1a5ad2112e1d9ee00e51f",
@@ -210,7 +215,7 @@ const HASHES: Record<string, string> = {
   STORY_BROKEN: "27e370131af39eec77c0c91999c2a854e47adfc233fa562b52267b378b6d36ad",
   storyByRefusal: "c6e9f5c826108e2340a6d3ac027a3176b4b931aa4b66e3ff48ccf4e05f0c5cfc",
   STORY_WRITE_SENTENCE: "34e5ac6b9953f1da6c4e41187fb500e9c8bc94e8c19779d770cf746ce77f21d8",
-  hinge_reading: "4b0f4e606e6bd0f41d73362af7af144161ea1589876490fdf5e0f46ee2a2e2ad",
+  hinge_reading: "ff287d9fb8774107dd46058d6f3f0d2102b80e457f4f72dd4be136fd84594d27",
   HINGE_TARGET_DESCRIPTION: "6f980d7cfebef71fd4588902287c6ec510c8dffb3fc119bd229d3420e328134f",
   HINGE_LANGUAGE_DESCRIPTION: "fa26b92f355496dd3223260bc472eaf4f3c7d64b128f9261959d1cbc6db8d56a",
   HINGE_TEXT_DESCRIPTION: "7af7b7399df0929993a52fde85ab0425f41073dd114e4f9f4e84d201d4343e6b",
@@ -296,10 +301,10 @@ const HASHES: Record<string, string> = {
   newOnlyWithMeaningRefusal: "7b44f75b70affa1c85084f73a39a2841426afeaeca782ecd8ea64004bf2d71cf",
   notSavedNewRefusal: "42ca55b71443c5f71ab48e3509302f67727d813c81a181229ced5bb585b04179",
   hingeNotSavedNewRefusal: "323f16def2c4c269422e979876ebc0e01c42431533a876bc9b81c6f72ffddeaf",
-  choice_probe: "23eea4b7ff2cfef1b3c0eba2bf805aaaf7eb01669ff18f2cd43693043db79c91",
-  choice_question: "8ddf7e9516976867a7229942e31d393d172adbb4e87f9b2c19ed633c42ac6ba1",
+  choice_probe: "c0c9b829cf0bb530f6ed326afc1a12e8f35430317478e354a9862ce3f88d17dc",
+  choice_question: "e7aa309b2efd85a825bc900482c9e9e59885853ce98bd20d9ca7480e29608729",
   CHOICE_LESSON_ONLY: "ff97995ca8dae7400b576f891b1b5dc26b97da34e284ea24143cb587d1a24f64",
-  choice_prediction: "2ca83865c2b011887a939a025b42c0e3a4deff7d43e1c4c5c3893e7912812164",
+  choice_prediction: "3ec5107ccfa560260e18116fb48369bdb80e227145c0c2f088c8ebe17a0f6338",
   WORD_TEST: "1c1fa9e2c3f7126dcef8dbd28c61b3c4e63f2d388a589ba2094c41308d5586d7",
   TYPED_TARGET_DESCRIPTION: "7b8fc832d668c6a541b13d15f7d3dd1d04dbdfc05d84841ce3e1a3f1e66b6efb",
   SCENE_TARGET_DESCRIPTION: "97cc64dfe42aa356e0e8a63f27eea44a6bb4e69cdbd4fdfd5d38c4616ae971cc",

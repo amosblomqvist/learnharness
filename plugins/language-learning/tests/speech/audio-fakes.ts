@@ -9,6 +9,12 @@ import { newDocument } from "../repository/words-dom.ts";
 export const document = newDocument();
 export const Event = document.defaultView!.Event;
 export const click = (node: Element | null) => { assert.ok(node, "the button exists"); node.dispatchEvent(new Event("click")); };
+export function seekAt(wave: HTMLElement, fraction: number) {
+  wave.getBoundingClientRect = () => ({ left: 10, width: 100 }) as DOMRect;
+  const event = new Event("click");
+  Object.defineProperty(event, "clientX", { value: 10 + fraction * 100 });
+  wave.dispatchEvent(event);
+}
 export const clip = (): LoadedAudio => ({ blob: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mpeg" }) });
 /** Two seconds at 8 samples a second: loud, then quiet. */
 const pcm = (): PcmAudio => ({ sampleRate: 8, channels: [Float32Array.from([1, 0.5, 1, 0.5, 1, 0.5, 1, 0.5, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1])] });

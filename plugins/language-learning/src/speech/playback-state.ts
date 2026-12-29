@@ -170,7 +170,7 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       givingBack.set(questionId, Promise.all([givingBack.get(questionId), sent.catch(() => {})]));
     },
     givenBack(questionId: string): Promise<unknown> { return givingBack.get(questionId) ?? Promise.resolve(); },
-    /** The card is answered: its replay loads on Play, so the open card's clip is let go. */
+    /** The card is answered: its replay looks up the saved clip, so the open card's copy is let go. */
     forgetClip(questionId: string): void { answered.add(questionId); clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },

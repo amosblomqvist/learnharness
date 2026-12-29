@@ -1,15 +1,16 @@
-import type { JsonValue, PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { JsonValue, PluginConfidencePickerProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
 import type { EditorProps } from "./question-props.ts";
 import { optionKey } from "./contract.ts";
 import { type DialoguePayload, type DialogueQuestion } from "./dialogue-contract.ts";
 import { element } from "./dom.ts";
-import { dialogueOptionSeed, readQuestionDraft, shuffleOptions, type ConfidenceUi, type QuestionDraft } from "./editor.ts";
+import { choiceEntries, mountSingleChoice, readQuestionDraft, type OptionUi, type QuestionDraft } from "./editor.ts";
+import { dialogueOptionSeed } from "../option-order.ts";
 import { DEFAULT_CONFIDENCE } from "./confidence.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import type { ShowQuestions } from "./settings-shape.ts";
 import { dontKnowButton } from "./dont-know.ts";
-import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
-import { editorEntry, editorKeys } from "./editor-keys.ts";
+import { ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
+import { bindConfidenceKeys, editorEntry, editorKeys } from "./editor-keys.ts";
 import { createOpenLatch, type WhenOpen } from "./practice-audio.ts";
 
 /** The live display preferences; they apply to pending cards too. */
@@ -73,7 +74,7 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
 
 /** `question` puts the open card's prompt, speakers and player at the top of the editor, so the keyboard reaches the
  * player (see `mountAnswerEditor`). */
-export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: ConfidenceUi, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
+export function mountDialogueEditor(container: HTMLElement, props: EditorProps<DialoguePayload>, store: PlaybackStore, display: DisplaySettings, ui: OptionUi & Pick<PluginUi, "mountConfidencePicker">, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const { questions } = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-listening-dialogue-editor");
@@ -87,10 +88,12 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
   let disposed = false;
   let active = props.active;
   let drafts = readDrafts(props.answer, questions.length);
-  const radios: HTMLInputElement[][] = [];
+  const choices: (ReturnType<typeof mountSingleChoice> | undefined)[] = [];
   const textareas: (HTMLTextAreaElement | undefined)[] = [];
-  const pickers: { index: number; handle: PluginWidgetHandle<PluginConfidencePickerProps> }[] = [];
+  const pickers: { index: number; handle: PluginWidgetHandle<PluginConfidencePickerProps>; unbind(): void }[] = [];
   const dontKnows: (ReturnType<typeof dontKnowButton> | undefined)[] = [];
+  const shown = () => questionsShown(display.showQuestions(), store.get(props.questionId));
+  const locked = () => disposed || !active || store.get(props.questionId).audioUnavailable;
 
   questions.forEach((question, index) => {
     const item = element(document, "li", "lh-listening-dialogue-question");
@@ -98,33 +101,21 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     const prompt = element(document, "p", "lh-listening-dialogue-question__prompt lh-prose", question.prompt);
     prompt.id = promptId;
     item.append(prompt);
-    const group: HTMLInputElement[] = [];
+    list.append(item);
     if (question.format === "choice") {
-      const options = rightToLeftRow(element(document, "div", "lh-listening-options"), question.options.map(option => option.label).join(" "));
-      options.setAttribute("role", "radiogroup");
-      options.setAttribute("aria-labelledby", promptId);
-      for (const option of shuffleOptions(question.options, dialogueOptionSeed(props.questionId, index))) {
-        const label = element(document, "label", "lh-listening-option");
-        const input = document.createElement("input");
-        input.type = "radio";
-        input.name = `lh-dialogue-${props.questionId}-${index}`;
-        input.value = optionKey(option);
-        // A label in the language's own script carries the language.
-        label.append(input, answerText(element(document, "span", "lh-prose", option.label), option.label, props.input.payload.language));
-        options.append(label);
-        group.push(input);
-        input.addEventListener("change", () => {
-          if (!input.checked || !active) return;
-          drafts = drafts.map((draft, at) => at === index ? { ...draft, choice: input.value } : draft);
+      const options = rightToLeftRow(document.createElement("div"), question.options.map(option => option.label).join(" "));
+      const slot = element(document, "div", "lh-listening-confidence-picker");
+      item.append(options, slot);
+      if (!props.signal.aborted) {
+        const entries = choiceEntries(document, question.options, dialogueOptionSeed(props.questionId, index), optionKey, "assign", props.input.payload.language);
+        choices[index] = mountSingleChoice(options, ui, question.prompt, entries, () => ({ ...drafts[index], disabled: locked() || !shown() }), choice => {
+          drafts = drafts.map((draft, at) => at === index ? { ...draft, choice } : draft);
+          apply();
           publish();
-        });
+        }, props.signal);
+        const handle = ui.mountConfidencePicker(slot, pickerProps(index), { signal: props.signal });
+        pickers.push({ index, handle, unbind: bindConfidenceKeys(options, () => pickerProps(index)) });
       }
-      item.append(options);
-      // One app Confidence slider per choice question; typed answers have none.
-      const slot = element(document, "div", "lh-listening-confidence");
-      item.append(slot);
-      if (!props.signal.aborted) pickers.push({ index, handle: ui.mountConfidencePicker(slot, pickerProps(index), { signal: props.signal }) });
-      textareas.push(undefined);
     } else {
       const textarea = element(document, "textarea", "lh-listening-recall lh-input");
       textarea.rows = 2;
@@ -147,20 +138,18 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
       const actions = element(document, "div", "lh-typed-actions");
       actions.append(dontKnow.button);
       item.append(textarea, actions);
-      textareas.push(textarea);
+      textareas[index] = textarea;
       dontKnows[index] = dontKnow;
     }
-    radios.push(group);
-    list.append(item);
   });
 
   function pickerProps(index: number): PluginConfidencePickerProps {
     return {
       label: `Confidence for question ${index + 1}`, value: drafts[index]?.confidence ?? DEFAULT_CONFIDENCE,
       // Nothing is picked once the audio is unavailable, so no confidence is sent.
-      disabled: !active || store.get(props.questionId).audioUnavailable,
+      disabled: locked() || !shown(),
       onChange: value => {
-        if (disposed || !active || store.get(props.questionId).audioUnavailable) return;
+        if (locked() || !shown() || props.signal.aborted) return;
         drafts = drafts.map((draft, at) => at === index ? { ...draft, confidence: value } : draft);
         apply();
         publish();
@@ -168,10 +157,8 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     };
   }
 
-  const shown = () => questionsShown(display.showQuestions(), store.get(props.questionId));
   const apply = () => {
-    const record = store.get(props.questionId);
-    const locked = !active || record.audioUnavailable;
+    const disabled = locked();
     for (const { index, handle } of pickers) handle.update(pickerProps(index));
     const visible = shown();
     list.hidden = !visible;
@@ -179,13 +166,13 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     waiting.hidden = visible || display.showQuestions() === undefined;
     questions.forEach((_, index) => {
       const draft = drafts[index];
-      for (const radio of radios[index]!) { radio.checked = radio.value === draft?.choice; radio.disabled = locked; }
+      choices[index]?.update();
       const textarea = textareas[index];
       if (textarea) {
         if (!draft?.dontKnow && textarea.value !== (draft?.text ?? "")) textarea.value = draft?.text ?? "";
-        textarea.disabled = locked || !!draft?.dontKnow;
+        textarea.disabled = disabled || !!draft?.dontKnow;
       }
-      dontKnows[index]?.set(!!draft?.dontKnow, locked);
+      dontKnows[index]?.set(!!draft?.dontKnow, disabled);
     });
   };
   const publish = () => {
@@ -202,7 +189,8 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
     unsubscribeDisplay();
-    for (const { handle } of pickers) handle.dispose();
+    for (const choice of choices) choice?.dispose();
+    for (const { handle, unbind } of pickers) { unbind(); handle.dispose(); }
     removeQuestion?.();
     root.remove();
   };
@@ -211,7 +199,8 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     props.signal.addEventListener("abort", dispose, { once: true });
     publish();
   }
-  const firstControl = () => textareas[0] ?? radios[0]?.find(radio => radio.checked) ?? radios[0]?.[0];
+  const firstControl = () => textareas[0] ?? choices[0]?.node;
+  const optionStops = choices.filter(choice => choice !== undefined);
   return {
     update(next) {
       if (disposed) return;
@@ -223,9 +212,9 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, firstControl())?.focus();
+      editorEntry(root, firstControl(), optionStops)?.focus();
     },
-    handleKeyDown: editorKeys(root, firstControl),
+    handleKeyDown: editorKeys(root, firstControl, optionStops),
     dispose,
   };
 }

@@ -3,7 +3,9 @@ import { it } from "node:test";
 import { Compile } from "typebox/compile";
 import { renderAll, type LhMessage } from "../../../src/repository/extraction/transcript.ts";
 import { typedAnswerSchema, typedDefinition, typedQuestionSchema } from "../../../src/repository/questions/typed-task.ts";
-import { answeredParts, kindLabel, readTypedDraft, typedAnswerState, TYPED_PLACEHOLDER } from "../../../src/repository/cards/typed-views.ts";
+import { answeredParts, mountTypedAnswered, mountTypedQuestion, readTypedDraft, typedAnswerState, TYPED_PLACEHOLDER } from "../../../src/repository/cards/typed-views.ts";
+import type { Ui } from "../../../src/speech/views.ts";
+import { newDocument } from "../words-dom.ts";
 
 const question = Compile(typedQuestionSchema);
 const answer = Compile(typedAnswerSchema);
@@ -30,7 +32,7 @@ it("names its tools typed_probe and typed_question with the approved description
   assert.equal(typedDefinition.showThinking, false);
 });
 
-it("the editor is ready with typed words or the I don't know press, and the card label follows the kind", () => {
+it("the editor is ready with typed words or the I don't know press", () => {
   assert.equal(TYPED_PLACEHOLDER, "Type your answer…");
   assert.deepEqual(typedAnswerState({}), { status: "empty" });
   assert.deepEqual(typedAnswerState({ text: "  " }), { status: "unready", value: { text: "  " } });
@@ -39,8 +41,29 @@ it("the editor is ready with typed words or the I don't know press, and the card
   assert.deepEqual(readTypedDraft({ status: "ready", value: { dontKnow: true } }), { dontKnow: true });
   assert.deepEqual(readTypedDraft({ status: "unready", value: { text: "a" } }), { text: "a" });
   assert.deepEqual(readTypedDraft({ status: "empty" }), {});
-  assert.equal(kindLabel({ kind: "recall" }), "Recall");
-  assert.equal(kindLabel({ kind: "construction" }), "Sentence construction");
+});
+
+it("open and answered typed tasks keep only the host's heading, for either task kind", () => {
+  const doc = newDocument();
+  const ui: Ui = {
+    mountMarkdown(slot, props) {
+      slot.textContent = props.text;
+      return { update() {}, dispose() { slot.textContent = ""; } };
+    },
+    mountBadge() { throw new Error("typed tasks have no badge"); },
+    mountConfidenceReadout() { throw new Error("typed tasks have no confidence"); },
+  };
+  for (const kind of ["recall", "construction"] as const) {
+    const props = { input: { question: "Translate this.", payload: { ...payload, kind } }, chatId: "c", questionId: "q", contractVersion: 1, variant: "teach" as const, signal: new AbortController().signal };
+    const opened = doc.createElement("div"), answered = doc.createElement("div");
+    const disposeOpen = mountTypedQuestion(opened, props, ui);
+    const disposeAnswered = mountTypedAnswered(answered, { ...props, answer: { text: "An answer" } }, ui);
+    assert.equal(opened.textContent, "Translate this.");
+    assert.match(answered.textContent!, /^Translate this\./);
+    assert.doesNotMatch(answered.textContent!, /Recall|Sentence construction|Typed task/);
+    disposeOpen();
+    disposeAnswered();
+  }
 });
 
 it("the answered card shows the learner's text, the answer, the other answers only when given, and why", () => {

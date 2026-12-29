@@ -4,17 +4,18 @@
  * chat has answered when it mounts and each time it turns active again, so a reload or a new turn shows the next open
  * question (taps live in the open card and go out with each answer). The submitted card shows the pick and no
  * verdict: the practice agent replies. */
-import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
+import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
 import { dontKnowButton } from "../../speech/dont-know.ts";
-import { shuffleOptions } from "../../speech/editor.ts";
-import { combine, mountBadge, type Ui } from "../../speech/views.ts";
+import { choiceEntries, mountSingleChoice, type OptionUi } from "../../speech/editor.ts";
+import { hingeOptionSeed } from "../../option-order.ts";
+import { combine, mountBadge, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
 import { spacedScript } from "../words/normalize.ts";
 import { RESULT_LINES, comesBackLater, type ResultEvents } from "./result-view.ts";
 import { HINGE_TYPE_ID, isWordToken, type HingePayload, type HingeSubmission, type HingeToken } from "../questions/hinge-reading.ts";
 import { joinWords } from "../words/word-match.ts";
-import { answerText, inLanguage, inLanguageRow, ownDirection } from "../page/words-nodes.ts";
-import { editorEntry, editorKeys } from "../../speech/editor-keys.ts";
+import { inLanguage, inLanguageRow, ownDirection } from "../page/words-nodes.ts";
+import { editorEntry, editorKeys, type OptionStop } from "../../speech/editor-keys.ts";
 
 /** A label with its own final mark keeps it; any other ends with ".". */
 const ended = (label: string) => (/[.!?…。！？]$/u.test(label.trimEnd()) ? label : `${label}.`);
@@ -35,19 +36,16 @@ export const HINGE_CARD_TEXT = {
   allAnswered: "Every question is answered. The tutor closes the text.",
   loadFailed: "Could not load your answers so far. Answer the question shown.",
   lookedUpBadge: "looked up",
-  /** The submitted card's result lines, the label of the lit word and the screen-reader names of
-   * the pick and the right option. */
+  /** The submitted card's result lines and the label of the lit word. */
   resultRight: "Right.",
   resultWrong: (label: string) => `Not quite. The answer is ${ended(label)}`,
   resultHelped: "Right, with help. Not a pass.",
   resultDontKnow: (label: string) => `Didn't know. The answer is ${ended(label)}`,
   hingeLabel: "The word it turns on",
-  yourPick: "Your pick",
-  rightAnswer: "The right answer",
 } as const;
 
 /** What the card calls in the plugin's backend, and the host's live events (when to look at results again). */
-type HingeDeps = { ui: Ui; call(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
+type HingeDeps = { ui: ChoiceCardUi & OptionUi; call(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
 
 /** The editor's draft: the open question's pick or "I don't know", and every word tapped on the card so far. */
 type HingeDraft = { question?: number; choice?: string; dontKnow?: true; tapped: string[] };
@@ -149,31 +147,6 @@ function hingeText(document: Document, payload: HingePayload, problemId: string)
   return { head, toggle, text, words, tokenButtons, places };
 }
 
-/** One open question: its heading, the question, and its options as radios in the problem's own shuffled order. */
-function hingeQuestion(document: Document, payload: HingePayload, problemId: string, open: number): { nodes: HTMLElement[]; inputs: HTMLInputElement[] } {
-  const question = payload.questions[open - 1]!;
-  const qhead = element(document, "h3", "lh-hinge__qhead", HINGE_CARD_TEXT.questionHeading(open, payload.questions.length));
-  qhead.id = idOf(`lh-hinge-q${open}`, problemId);
-  const asked = element(document, "p", "lh-hinge__question", question.question);
-  const group = element(document, "div", "lh-listening-options");
-  group.setAttribute("role", "radiogroup");
-  group.setAttribute("aria-label", HINGE_CARD_TEXT.options);
-  group.setAttribute("aria-describedby", qhead.id);
-  const inputs: HTMLInputElement[] = [];
-  for (const option of shuffleOptions(question.options, `${problemId}:${open}`)) {
-    const label = element(document, "label", "lh-listening-option");
-    const input = document.createElement("input");
-    input.type = "radio";
-    input.name = `lh-hinge-${problemId}-${open}`;
-    input.value = option.label;
-    // A label in the text's own script carries its language.
-    label.append(input, answerText(element(document, "span", "", option.label), option.label, payload.language));
-    group.append(label);
-    inputs.push(input);
-  }
-  return { nodes: [qhead, asked, group], inputs };
-}
-
 /** practice-progress's answer: the questions the chat has answered, where each question's word sits (null when the
  * answer gives no places), and the words already tapped. */
 function readProgress(result: unknown): { list: number[]; where: { sentence: number; tokens: number[] }[] | null; tapped: string[] } {
@@ -273,7 +246,8 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     apply();
     publish();
   });
-  let radios: HTMLInputElement[] = [];
+  let choices: ReturnType<typeof mountSingleChoice> | undefined;
+  const optionStops: OptionStop[] = [];
   let shownQuestion: number | null | undefined;
   /** The open question last shown once the answers were known; undefined before that. */
   let openShown: number | null | undefined;
@@ -345,7 +319,9 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     }
     if (shownQuestion === open && questions.childElementCount) return;
     shownQuestion = open;
-    radios = [];
+    choices?.dispose();
+    choices = undefined;
+    optionStops.length = 0;
     questions.replaceChildren();
     if (!answered) return;
     if (loadFailed) {
@@ -359,12 +335,22 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
       questions.append(all);
       return;
     }
-    const { nodes, inputs } = hingeQuestion(document, payload, props.problemId, open);
-    radios = inputs;
-    for (const input of inputs) input.addEventListener("change", () => { if (input.checked && active && !draft.dontKnow) { draft = { question: open, choice: input.value, tapped: draft.tapped }; publish(); } });
+    const question = payload.questions[open - 1]!;
+    const title = HINGE_CARD_TEXT.questionHeading(open, payload.questions.length);
+    const qhead = element(document, "h3", "lh-hinge__qhead", title);
+    const asked = element(document, "p", "lh-hinge__question", question.question);
+    const group = document.createElement("div");
     const actions = element(document, "div", "lh-typed-actions lh-hinge__actions");
     actions.append(dontKnow.button);
-    questions.append(...nodes, actions);
+    questions.append(qhead, asked, group, actions);
+    const entries = choiceEntries(document, question.options, hingeOptionSeed(props.problemId, open), option => option.label, "assign", payload.language);
+    choices = mountSingleChoice(group, deps.ui, `${title}: ${HINGE_CARD_TEXT.options}`, entries,
+      () => ({ choice: draft.question === open ? draft.choice : undefined, disabled: disposed || !active || !!draft.dontKnow }), choice => {
+        draft = { question: open, choice, tapped: draft.tapped };
+        apply();
+        publish();
+      }, props.signal);
+    optionStops.push(choices);
   };
 
   const apply = () => {
@@ -372,7 +358,7 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     const open = answered ? currentQuestion(payload, answered) : null;
     // A pick on a question now answered is dropped; the taps stay.
     if (answered && draft.question !== undefined && draft.question !== open) draft = { tapped: draft.tapped };
-    for (const radio of radios) { radio.checked = radio.value === draft.choice; radio.disabled = !active || !!draft.dontKnow; }
+    choices?.update();
     dontKnow.set(!!draft.dontKnow, !active || open === null);
   };
 
@@ -410,12 +396,12 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     disposed = true;
     props.signal.removeEventListener("abort", dispose);
     offAnswered();
-    release();
+    try { choices?.dispose(); } finally { release(); }
   };
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); refresh(); }
 
-  const preferred = () => radios.find(r => r.checked) ?? radios[0] ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle;
+  const preferred = () => choices?.node ?? words.find(w => w.button.getAttribute("tabindex") === "0")?.button ?? toggle;
   return {
     update(next) {
       if (disposed) return;
@@ -428,9 +414,9 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, preferred())?.focus();
+      editorEntry(root, preferred(), optionStops)?.focus();
     },
-    handleKeyDown: editorKeys(root, preferred),
+    handleKeyDown: editorKeys(root, preferred, optionStops),
     dispose,
   };
 }
@@ -450,16 +436,16 @@ function announceAnswered(problemId: string, question: number): void {
 
 /** The result the code saved at Submit, read from the processing; null when it is not a result for this question
  * (a processing error, an edited record). */
-type HingeResult = { kind: "right" | "helped" | "miss" | "didntKnow"; word?: string };
+type HingeResult = { kind: "right" | "helped" | "miss" | "didntKnow"; word?: string; optionOrder?: unknown };
 function readHingeResult(processing: unknown, submission: HingeSubmission): HingeResult | null {
   const result = processing && typeof processing === "object" && "result" in processing ? (processing as { result?: unknown }).result : undefined;
   if (!result || typeof result !== "object" || Array.isArray(result)) return null;
   const r = result as Record<string, unknown>;
   if (r.question !== submission.question || typeof r.lookedUp !== "boolean") return null;
-  const word = typeof r.word === "string" && r.word.trim() ? { word: r.word } : {};
-  if (r.dontKnow === true) return "dontKnow" in submission ? { kind: "didntKnow", ...word } : null;
+  const details = { ...(typeof r.word === "string" && r.word.trim() ? { word: r.word } : {}), optionOrder: r.optionOrder };
+  if (r.dontKnow === true) return "dontKnow" in submission ? { kind: "didntKnow", ...details } : null;
   if (typeof r.correct !== "boolean" || !("choice" in submission)) return null;
-  return { kind: !r.correct ? "miss" : r.lookedUp ? "helped" : "right", ...word };
+  return { kind: !r.correct ? "miss" : r.lookedUp ? "helped" : "right", ...details };
 }
 
 /** The question and its options in the order the editor showed them, the pick green when
@@ -486,21 +472,13 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
     if (question) {
       body.append(element(document, "h3", "lh-hinge__qhead", HINGE_CARD_TEXT.questionHeading(n, payload.questions.length)),
         element(document, "p", "lh-hinge__question", question.question));
-      const list = element(document, "div", "lh-listening-options lh-hinge__options");
-      for (const option of shuffleOptions(question.options, `${props.problemId}:${n}`)) {
-        const picked = choice !== null && option.label.trim() === choice;
-        const isRight = option === right;
-        const row = element(document, "div", "lh-listening-option lh-hinge__option");
-        if (picked) row.setAttribute("data-pick", "true");
-        if (result) row.setAttribute("data-right", String(isRight));
-        const mark = element(document, "span", "lh-listening-option__mark", result && isRight ? "✓" : result && picked ? "✗" : "");
-        mark.setAttribute("aria-hidden", "true");
-        row.append(mark, answerText(element(document, "span", "lh-listening-option__label lh-prose", option.label), option.label, payload.language));
-        if (picked) row.append(element(document, "span", "lh-hinge__sr", HINGE_CARD_TEXT.yourPick));
-        if (result && isRight) row.append(element(document, "span", "lh-hinge__sr", HINGE_CARD_TEXT.rightAnswer));
-        list.append(row);
-      }
-      body.append(list);
+      const slot = element(document, "div", "lh-hinge__options");
+      body.append(slot);
+      const entries = choiceEntries(document, question.options, hingeOptionSeed(props.problemId, n), option => option.label, { result }, payload.language);
+      const rows = entries.map(({ row, value }) => ({
+        ...row, selected: value.trim() === choice, ...(result ? { correct: value === right?.label } : {}),
+      }));
+      cleanups.push(mountOptionRecord(slot, deps.ui, HINGE_CARD_TEXT.options, rows, signal));
     }
     const label = right?.label ?? question?.correctAnswer ?? "";
     const line = !result ? RESULT_LINES.notChecked : result.kind === "right" ? HINGE_CARD_TEXT.resultRight : result.kind === "helped" ? HINGE_CARD_TEXT.resultHelped

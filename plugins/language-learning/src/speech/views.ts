@@ -1,16 +1,18 @@
-import type { PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome } from "learnharness-plugin-api";
+import type { PluginAnsweredOption, PluginConfidenceValue, PluginFrontendContext, PluginQuestionGradingOutcome, PluginUi } from "learnharness-plugin-api";
 import type { MountContext } from "./question-props.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import { element } from "./dom.ts";
 import { DONT_KNOW_LABEL } from "./dont-know.ts";
-import { listeningOptionSeed, shuffleOptions } from "./editor.ts";
+import { choiceEntries } from "./editor.ts";
 import { optionKey, readGrading, type ListeningAnswer, type ListeningOption, type ListeningPayload } from "./contract.ts";
 import type { PlaybackStore } from "./playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import { answerText, inLanguage, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 
 export type Ui = Pick<PluginFrontendContext["ui"], "mountMarkdown" | "mountBadge" | "mountConfidenceReadout">;
+export type AnsweredOptionUi = Pick<PluginUi, "mountAnsweredOptions">;
+export type ChoiceCardUi = Ui & AnsweredOptionUi;
 /** What the host hands `mountAnswered`. */
 export type AnsweredContext<Q, A> = MountContext<Q> & {
   readonly answer: A; readonly grading?: PluginQuestionGradingOutcome;
@@ -62,7 +64,7 @@ export function audioUnavailableNote(document: Document): HTMLElement {
 }
 
 /** What the listening cards play with. `environment` is the page's audio by default; tests give fakes. */
-export type CardDeps = { ui: Ui; load: Load; store: PlaybackStore; environment?: PlayerEnvironment; whenOpen?: WhenOpen };
+export type CardDeps = { ui: ChoiceCardUi; load: Load; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; store: PlaybackStore; environment?: PlayerEnvironment; whenOpen?: WhenOpen };
 
 /** Pending question: gated audio above the authored question. The player asks for the clip once the card is open,
  * once per question (a remount reuses it). */
@@ -109,39 +111,27 @@ export function mountWhy(container: HTMLElement, ui: Ui, explanation: string, si
 }
 
 /** The app's answered Confidence record under a picked answer. */
-export function mountConfidenceRecord(container: HTMLElement, ui: Ui, value: PluginConfidenceValue, label: string, signal: AbortSignal): () => void {
-  const slot = element(container.ownerDocument, "div", "lh-listening-confidence");
+export function mountConfidenceRecord(container: HTMLElement, ui: Pick<Ui, "mountConfidenceReadout">, value: PluginConfidenceValue, label: string, signal: AbortSignal): () => void {
+  const slot = element(container.ownerDocument, "div", "lh-listening-confidence-readout");
   container.append(slot);
   const handle = ui.mountConfidenceReadout(slot, { label, value }, { signal });
   return () => { try { handle.dispose(); } finally { slot.remove(); } };
 }
 
-/** Answered multiple choice: every option with ✓ for the correct one and ✗ for a wrong pick, in the order the learner
- * saw them, rebuilt from `seed`. */
-export function answeredOptions(document: Document, options: readonly ListeningOption[], correctAnswer: string, choice: string | undefined, seed: string, language?: string, tagPick = false): HTMLElement {
-  const list = rightToLeftRow(element(document, "div", "lh-listening-options lh-listening-options--answered"), options.map(option => option.label).join(" "));
-  const correctKey = correctAnswer.trim();
-  for (const option of shuffleOptions(options, seed)) {
-    const key = optionKey(option);
-    const selected = key === choice, correct = key === correctKey;
-    const row = element(document, "div", "lh-listening-option");
-    row.dataset.selected = String(selected);
-    row.dataset.correct = String(correct);
-    const mark = element(document, "span", "lh-listening-option__mark", correct ? "✓" : selected ? "✗" : "");
-    mark.setAttribute("aria-hidden", "true");
-    // A label in the language's own script carries the language.
-    const text = answerText(element(document, "span", "lh-listening-option__label lh-prose", option.label), option.label, language);
-    if (selected || correct) text.setAttribute("aria-label", `${option.label} (${[selected ? "your answer" : "", correct ? "correct" : ""].filter(Boolean).join(", ")})`);
-    row.append(mark, text);
-    // The listening card names the pick in words too; the label above already says it to a screen reader.
-    if (tagPick && selected) {
-      const tag = element(document, "span", "lh-listening-option__tag", "your answer");
-      tag.setAttribute("aria-hidden", "true");
-      row.append(tag);
-    }
-    list.append(row);
-  }
-  return list;
+export function mountOptionRecord(slot: HTMLElement, ui: AnsweredOptionUi, label: string, options: readonly PluginAnsweredOption[], signal: AbortSignal): () => void {
+  const list = ui.mountAnsweredOptions(slot, { label, options }, { signal });
+  return () => { try { list.dispose(); } finally { slot.remove(); } };
+}
+
+/** Listening and dialogue show the same shuffled rows as when open, with the pick and committed correct option. */
+export function mountListeningOptions(container: HTMLElement, ui: AnsweredOptionUi, label: string, options: readonly ListeningOption[], correctAnswer: string, choice: string | undefined, seed: string, language: string, signal: AbortSignal, result: unknown): () => void {
+  const document = container.ownerDocument;
+  const slot = rightToLeftRow(document.createElement("div"), options.map(option => option.label).join(" "));
+  container.append(slot);
+  const rows = choiceEntries(document, options, seed, optionKey, { result }, language).map(({ row, value }) => ({
+    ...row, correct: value === correctAnswer.trim(), selected: value === choice,
+  }));
+  return mountOptionRecord(slot, ui, label, rows, signal);
 }
 
 /** Answered card: verdict, options or answers, then the transcript with replay. */
@@ -168,7 +158,7 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     if (answer.status === "audio_unavailable") {
       body.append(audioUnavailableNote(document));
     } else if (payload.format === "choice" && "choice" in answer) {
-      body.append(answeredOptions(document, payload.options ?? [], payload.correctAnswer, answer.choice, listeningOptionSeed(props.questionId), payload.audio.language, true));
+      cleanups.push(mountListeningOptions(body, deps.ui, "Answer options", payload.options ?? [], payload.correctAnswer, answer.choice, props.questionId, payload.audio.language, signal, grading));
       cleanups.push(mountConfidenceRecord(body, deps.ui, answer.confidence, "Confidence", signal));
       if (payload.explanation?.trim()) cleanups.push(mountWhy(footer, deps.ui, payload.explanation, signal));
     } else if ("text" in answer || "dontKnow" in answer) {
@@ -185,6 +175,7 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     cleanups.push(() => transcript.remove());
     cleanups.push(mountGatedAudio(transcript, {
       load: options => deps.load(payload.audio.text, payload.audio.language, options), subject: "listening", id: props.questionId, chatId: props.chatId, store: deps.store,
+      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(payload.audio.text, payload.audio.language) } : {}),
       ...(deps.environment ? { environment: deps.environment } : {}),
     }, "replay", signal));
   } catch (error) { dispose(); throw error; }

@@ -1,4 +1,4 @@
-/** The typed task's card: the kind's label and the task while open; a text box with "I don't know";
+/** The typed task's card: the task while open; a text box with "I don't know";
  * after answering, the learner's text, then "The answer", "Also accepted" (only when given) and "Why". No right or
  * wrong mark: the tutor grades in its next message. The look reuses the listening card's committed answer. */
 import type { EditorProps, MountContext } from "../../speech/question-props.ts";
@@ -6,7 +6,7 @@ import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle }
 import { element } from "../../speech/dom.ts";
 import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, markdown, mountCommittedRow, type Ui } from "../../speech/views.ts";
-import { KIND_LABELS, isDontKnow, typedKind, type TypedAnswer, type TypedPayload } from "../questions/typed-task.ts";
+import { isDontKnow, type TypedAnswer, type TypedPayload } from "../questions/typed-task.ts";
 import { ownDirection } from "../page/words-nodes.ts";
 import { editorKeys } from "../../speech/editor-keys.ts";
 
@@ -29,12 +29,6 @@ export function typedAnswerState(draft: TypedDraft): PluginQuestionAnswerState {
   return { status: /\S/.test(text) ? "ready" : "unready", value: { text } };
 }
 
-/** The label above the task: "Recall" or "Sentence construction". */
-export function kindLabel(payload: unknown): string {
-  const kind = typedKind(payload);
-  return kind ? KIND_LABELS[kind] : "";
-}
-
 /** What the answered card shows, in order. `alsoAccepted` is null when the tutor gave none. */
 export function answeredParts(payload: TypedPayload, answer: TypedAnswer): { given: string; dontKnow: boolean; answer: string; alsoAccepted: string | null; why: string } {
   const dontKnow = isDontKnow(answer);
@@ -48,16 +42,10 @@ export function answeredParts(payload: TypedPayload, answer: TypedAnswer): { giv
   };
 }
 
-/** Open task: the kind's label above the task text. */
+/** Open task: the host already supplies the card's heading. */
 export function mountTypedQuestion(container: HTMLElement, props: MountContext<TypedPayload>, ui: Ui): () => void {
   if (props.signal.aborted) return () => {};
-  const label = element(container.ownerDocument, "div", "lh-typed-kind", kindLabel(props.input.payload));
-  container.append(label);
-  const cleanups: (() => void)[] = [() => label.remove()];
-  const dispose = combine(cleanups);
-  try { cleanups.push(markdown(container, ui, "lh-listening-prompt", props.input.question, props.signal)); }
-  catch (error) { dispose(); throw error; }
-  return dispose;
+  return markdown(container, ui, "lh-listening-prompt", props.input.question, props.signal);
 }
 
 export function mountTypedEditor(container: HTMLElement, props: EditorProps<TypedPayload>): PluginQuestionEditorHandle {
@@ -133,9 +121,6 @@ export function mountTypedAnswered(container: HTMLElement, props: MountContext<T
   const cleanups: (() => void)[] = [];
   const dispose = combine(cleanups);
   try {
-    const label = element(document, "div", "lh-typed-kind", kindLabel(props.input.payload));
-    container.append(label);
-    cleanups.push(() => label.remove());
     cleanups.push(markdown(container, ui, "lh-listening-prompt", props.input.question, signal));
     const body = element(document, "div", "lh-listening-answered");
     container.append(body);

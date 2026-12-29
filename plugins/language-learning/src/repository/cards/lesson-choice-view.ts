@@ -1,19 +1,24 @@
 import type { PluginAnsweredOption, PluginBadgeProps, PluginChoiceOption, PluginConfidencePickerProps, PluginConfidenceValue, PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionGradingOutcome, PluginUi } from "learnharness-plugin-api";
 import type { EditorProps, MountContext } from "../../speech/question-props.ts";
 import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
-import { shuffleOptions } from "../../speech/editor.ts";
-import { combine, markdown } from "../../speech/views.ts";
+import { displayOptions, displayedLetter, type Lettering } from "../../option-order.ts";
+import { combine, markdown, mountConfidenceRecord } from "../../speech/views.ts";
+import { bindConfidenceKeys } from "../../speech/editor-keys.ts";
 import { lessonChoiceCorrect, lessonChoiceKey, type LessonChoiceAnswer, type LessonChoicePayload } from "../questions/lesson-choice.ts";
 
 type ChoiceUi = Pick<PluginUi, "mountOptionList" | "mountAnsweredOptions" | "mountConfidencePicker" | "mountConfidenceReadout" | "mountMarkdown">;
 const DONT_KNOW_KEY = "dont-know";
 const DEFAULT_CONFIDENCE = 50;
 
-function orderedOptions(payload: LessonChoicePayload, questionId: string): { row: PluginChoiceOption; choice: string }[] {
-  return shuffleOptions(payload.options, questionId).map((option, index) => ({
-    row: { key: `option:${index}`, label: option.label, markdown: option.label },
-    choice: lessonChoiceKey(option),
-  }));
+function orderedOptions(payload: LessonChoicePayload, questionId: string, lettering: Lettering): { row: PluginChoiceOption; choice: string }[] {
+  const displayed = displayOptions(payload.options, questionId, payload.multiSelect ? undefined : lettering);
+  return displayed.options.map((option, index) => {
+    const letter = displayedLetter(displayed.optionOrder, index);
+    return {
+      row: { key: `option:${index}`, label: option.label, markdown: option.label, ...(letter ? { letter } : {}) },
+      choice: lessonChoiceKey(option),
+    };
+  });
 }
 
 function confidenceValue(value: unknown): PluginConfidenceValue {
@@ -32,9 +37,10 @@ function readDraft(state: PluginQuestionAnswerState, priorConfidence: PluginConf
 export function mountLessonChoiceEditor(container: HTMLElement, props: EditorProps<LessonChoicePayload>, ui: ChoiceUi): PluginQuestionEditorHandle {
   const { signal } = props;
   if (signal.aborted) return { update() {}, focus() {}, dispose() {} };
-  const choices = orderedOptions(props.input.payload, props.questionId);
+  const choices = orderedOptions(props.input.payload, props.questionId, "assign");
   const options = [...choices.map(({ row }) => row), { key: DONT_KNOW_KEY, label: DONT_KNOW_LABEL }];
   const selection = container.ownerDocument.createElement("div"), confidence = container.ownerDocument.createElement("div");
+  confidence.className = "lh-listening-confidence-picker";
   container.append(selection, confidence);
   const cleanups: (() => void)[] = [() => selection.remove(), () => confidence.remove()];
   const dispose = combine(cleanups);
@@ -78,7 +84,7 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
     const list = ui.mountOptionList(selection, selectionProps(), { signal });
     cleanups.push(() => list.dispose());
     const picker = ui.mountConfidencePicker(confidence, confidenceProps(), { signal });
-    cleanups.push(() => picker.dispose());
+    cleanups.push(() => picker.dispose(), bindConfidenceKeys(selection, confidenceProps));
     apply = () => { list.update(selectionProps()); picker.update(confidenceProps()); };
     if (signal.aborted) close();
     else signal.addEventListener("abort", close, { once: true });
@@ -92,13 +98,6 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
         apply();
       },
       focus() { if (live()) list.focus(); },
-      // The host's Tab leaves the editor; the slider is the editor's own next stop.
-      handleKeyDown(key) {
-        const focused = container.ownerDocument.activeElement;
-        if (key !== "Tab" || !live() || draft.dontKnow || !focused || !selection.contains(focused)) return "pass";
-        picker.focus();
-        return "handled";
-      },
       dispose: close,
     };
   } catch (error) { close(); throw error; }
@@ -114,7 +113,7 @@ export function lessonChoiceGradeBadge(grading: Readonly<PluginQuestionGradingOu
   return undefined;
 }
 
-export function mountLessonChoiceAnswered(container: HTMLElement, props: MountContext<LessonChoicePayload> & { readonly answer: LessonChoiceAnswer }, ui: ChoiceUi): () => void {
+export function mountLessonChoiceAnswered(container: HTMLElement, props: MountContext<LessonChoicePayload> & { readonly answer: LessonChoiceAnswer; readonly grading?: PluginQuestionGradingOutcome }, ui: ChoiceUi): () => void {
   const { signal, input: { question, payload }, answer } = props;
   if (signal.aborted) return () => {};
   const body = container.ownerDocument.createElement("div");
@@ -123,7 +122,8 @@ export function mountLessonChoiceAnswered(container: HTMLElement, props: MountCo
   const cleanups: (() => void)[] = [() => body.remove()];
   const dispose = combine(cleanups);
   const correct = lessonChoiceCorrect(payload);
-  const options: PluginAnsweredOption[] = orderedOptions(payload, props.questionId).map(({ row, choice }) => ({
+  const result = props.grading && "result" in props.grading ? props.grading.result : undefined;
+  const options: PluginAnsweredOption[] = orderedOptions(payload, props.questionId, { result }).map(({ row, choice }) => ({
     ...row, correct: correct.includes(choice), selected: "choices" in answer && answer.choices.includes(choice),
   }));
   if ("dontKnow" in answer) options.push({ key: DONT_KNOW_KEY, label: DONT_KNOW_LABEL, selected: true });
@@ -133,12 +133,7 @@ export function mountLessonChoiceAnswered(container: HTMLElement, props: MountCo
     body.append(answered);
     const list = ui.mountAnsweredOptions(answered, { label: "Answer options", options }, { signal });
     cleanups.push(() => list.dispose());
-    if ("confidence" in answer) {
-      const slot = body.ownerDocument.createElement("div");
-      body.append(slot);
-      const readout = ui.mountConfidenceReadout(slot, { label: "Confidence", value: answer.confidence }, { signal });
-      cleanups.push(() => readout.dispose());
-    }
+    if ("confidence" in answer) cleanups.push(mountConfidenceRecord(body, ui, answer.confidence, "Confidence", signal));
     cleanups.push(markdown(body, ui, "lh-listening-committed", payload.explanation, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;

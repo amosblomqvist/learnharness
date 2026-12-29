@@ -3,6 +3,7 @@
  * knowledge-map ids, so it is not used here. */
 import type { JsonValue } from "learnharness-plugin-api";
 import { squash } from "../words/normalize.ts";
+import { optionLetterDescription, optionResult } from "../../option-order.ts";
 import { PRACTICE_TARGET_SCHEMA } from "./practice-target.ts";
 import type { DeclaredTarget } from "../../speech/contract.ts";
 import { dialogueQuestionSchema, spokenWords, type DialogueLine, type DialogueSpeaker } from "../../speech/dialogue-contract.ts";
@@ -228,8 +229,8 @@ export function drillSubmissionProblems(payload: DrillPayload, submission: Drill
  * `dontKnow` for a press of "I don't know", and how the learner listened. Named like the Listening question's grading. */
 export function processDrill(payload: DrillPayload, submission: DrillSubmission,
   /** The saved playback of this problem holds a slow listen, which this window's submission may not know of yet. */
-  heardSlow = false): JsonValue {
-  const { modality, task } = FORM_TESTS[payload.form];
+  heardSlow = false, problemId?: string): JsonValue {
+  const { modality, task, answer } = FORM_TESTS[payload.form];
   const base = { form: payload.form, modality, task };
   if (submission.status === "audio_unavailable") return { ...base, outcome: "audio_unavailable", assessment: "unassessed" };
   const out: Record<string, JsonValue> = { ...base };
@@ -238,10 +239,10 @@ export function processDrill(payload: DrillPayload, submission: DrillSubmission,
   const given = submission.playbackRates;
   const rates = given && heardSlow && !given.includes(0.75) ? [...given, 0.75 as const] : given;
   if (rates) { out.playbackRates = [...rates]; out.slowPlaybackUsed = rates.includes(0.75); }
-  return out;
+  return answer === "pick" ? { ...out, ...optionResult(payload.options ?? [], problemId, option => option.label.trim(), "choice" in submission ? submission.choice.trim() : undefined) } : out;
 }
 
-const DESCRIPTION = `Pose one drill: a practice problem that tests one to ${MAX_DRILL_TARGET} items of the language being learned. Put the items in payload.target. Choose payload.form from the item's next_test or next_heard: read_pick (the learner reads a word or sentence in statement and picks its meaning), hear_pick (hears it and picks its meaning), write_cued (writes it from a cue in statement), hear_type (hears a sentence and types what they heard, or its meaning, as statement asks), write_free (writes it from a plain prompt), own_sentence (uses it in a sentence of their own). read_pick and hear_pick need options and correctAnswer, the label of the correct option. hear_pick and hear_type need payload.audio (one voice) or payload.dialogue (two or three voices, a practice dialogue); they are refused while speech isn't set up. The spoken text stays hidden: never print it, its translation or a giveaway in statement, options or chat, and quote it exactly in payload.modelSolution, which is shown when the drill concludes. Commit payload.modelSolution before posing. The learner can press "I don't know" instead of answering; on a hear drill, after one full playback. Each submission returns observations (the form's modality and task, correct for pick forms, playbackRates, dontKnow, or outcome "audio_unavailable"), not a verdict; use conclude_question to assess and close the drill.`;
+const DESCRIPTION = `Pose one drill: a practice problem that tests one to ${MAX_DRILL_TARGET} items of the language being learned. Put the items in payload.target. Choose payload.form from the item's next_test or next_heard: read_pick (the learner reads a word or sentence in statement and picks its meaning), hear_pick (hears it and picks its meaning), write_cued (writes it from a cue in statement), hear_type (hears a sentence and types what they heard, or its meaning, as statement asks), write_free (writes it from a plain prompt), own_sentence (uses it in a sentence of their own). read_pick and hear_pick need options and correctAnswer, the label of the correct option. hear_pick and hear_type need payload.audio (one voice) or payload.dialogue (two or three voices, a practice dialogue); they are refused while speech isn't set up. The spoken text stays hidden: never print it, its translation or a giveaway in statement, options or chat, and quote it exactly in payload.modelSolution, which is shown when the drill concludes. Commit payload.modelSolution before posing. The learner can press "I don't know" instead of answering; on a hear drill, after one full playback. Each submission returns observations (the form's modality and task, correct for pick forms, playbackRates, dontKnow, or outcome "audio_unavailable"), not a verdict; use conclude_question to assess and close the drill. ${optionLetterDescription("processing.result", "payload.options")}`;
 
 /** The registration without the hooks that need the plugin's state (see the repository backend). */
 export const drillDefinition = {

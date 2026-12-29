@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { readFileSync } from "node:fs";
 import { addTap, currentQuestion, hingeRenderer, hingeState, mountHingeEditor, mountHingeSubmitted, onHingeAnswered, readHingeDraft, spacesBefore } from "../../../src/repository/cards/hinge-card.ts";
-import { shuffleOptions } from "../../../src/speech/editor.ts";
+import { shuffleOptions } from "../../../src/option-order.ts";
 import type { HingePayload } from "../../../src/repository/questions/hinge-reading.ts";
 import { newDocument, trackFocus } from "../words-dom.ts";
+import { answeredRows, optionButtons, optionWidgets, pickOption } from "../../option-widgets.ts";
 import { hingePayload, sentence } from "../questions/hinge-fixtures.ts";
 
 /** Five questions: 博物馆 (id 1), 菜单 (id 2), 卖完 (id 3), 羊肉面 (id 4) and 香菜 brought by its form. */
@@ -53,16 +54,16 @@ function mount(options: { answered?: string[] | Error; active?: boolean; payload
     throw new Error(op);
   };
   const handle = mountHingeEditor(container, { chatId: "c1", problemId: options.problemId ?? "p1", contractVersion: 1, signal: new AbortController().signal, active: options.active ?? true, submission: { status: "empty" },
-    input: { statement: "Read the text.", payload: { ...options.payload ?? payload, modelSolution: "x" } }, onChange: (state: unknown) => states.push(state) } as never, { ui: {} as never, call });
+    input: { statement: "Read the text.", payload: { ...options.payload ?? payload, modelSolution: "x" } }, onChange: (state: unknown) => states.push(state) } as never, { ui: optionWidgets as never, call });
   const click = (node: Element) => node.dispatchEvent(new document.defaultView!.Event("click"));
   const word = (w: string) => [...container.querySelectorAll<HTMLButtonElement>("button.lh-hinge__word")].find(b => b.dataset.word === w)!;
-  const radios = () => [...container.querySelectorAll<HTMLInputElement>("input[type=radio]")];
-  const pick = (label: string) => { const radio = radios().find(r => r.value === label)!; radio.checked = true; radio.dispatchEvent(new document.defaultView!.Event("change")); };
-  return { document, container, states, calls, handle, click, word, radios, pick, setAnswered: (next: string[]) => { answered = next; } };
+  const buttons = () => optionButtons(container);
+  const pick = (label: string) => pickOption(container, label);
+  return { document, container, states, calls, handle, click, word, buttons, pick, setAnswered: (next: string[]) => { answered = next; } };
 }
 
 it("shows the text with every word a button and pronunciation hidden until the toggle, the hint, and the first open question with its options and \"I don't know\"", async () => {
-  const { container, word, radios, calls, handle } = mount();
+  const { container, word, buttons, calls, handle } = mount();
   await flush();
   assert.equal(container.querySelector(".lh-hinge__heading")!.textContent, "The text");
   const toggle = container.querySelector<HTMLButtonElement>(".lh-hinge__toggle")!;
@@ -78,8 +79,8 @@ it("shows the text with every word a button and pronunciation hidden until the t
   assert.equal(container.querySelector(".lh-hinge__hint")!.textContent, "Tap a word to see its meaning. Looking up the word a question is about makes that answer helped: it is saved, but it is not a pass.");
   assert.equal(container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5");
   assert.equal(container.querySelector(".lh-hinge__question")!.textContent, "What place did they visit in Shanghai before they went for noodles?");
-  assert.equal(container.querySelector("[role=radiogroup]")!.getAttribute("aria-label"), "Answer options");
-  assert.deepEqual(radios().map(r => r.value).sort(), ["A bridge", "A museum", "A shop", "A tea house"]);
+  assert.equal(container.querySelector("[role=radiogroup]")!.getAttribute("aria-label"), "Question 1 of 5: Answer options");
+  assert.deepEqual(buttons().map(row => row.textContent).sort(), ["A bridge", "A museum", "A shop", "A tea house"]);
   assert.ok([...container.querySelectorAll("button")].some(b => b.textContent === "I don't know"));
   assert.deepEqual(calls.map(([op]) => op).sort(), ["practice-progress", "word-meanings"]);
   assert.deepEqual(calls.find(([op]) => op === "practice-progress")![1], { chatId: "c1", problemId: "p1" });
@@ -117,10 +118,16 @@ it("the text has no space before punctuation, and none between the words of a sc
   assert.ok(css.includes(".lh-hinge__text[data-pronunciation=\"hidden\"] .lh-hinge__pron { width: 0; }"), "hidden pronunciation does not widen a word");
 });
 
-it("a focused option shows the same keyboard focus outline as the card's other controls, on focus-visible only", () => {
-  const css = readFileSync(new URL("../../../src/repository/styles.css", import.meta.url), "utf8");
-  assert.ok(css.includes(".lh-hinge label.lh-listening-option:has(input:focus-visible) { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }"));
-  assert.ok(!/\.lh-hinge label\.lh-listening-option:has\(input:focus\)/.test(css), "no outline on a mouse focus");
+it("enters the native options at the pick, then Tabs to I don't know instead of the next row", async () => {
+  const card = mount();
+  trackFocus(card.document);
+  await flush();
+  card.pick("A museum");
+  card.handle.focus!();
+  assert.equal(card.document.activeElement?.textContent, "A museum");
+  assert.equal(card.handle.handleKeyDown?.("Tab"), "handled");
+  assert.equal(card.document.activeElement?.textContent, "I don't know");
+  card.handle.dispose();
 });
 
 it("a tap is sent to the backend as it happens, and the words tapped before a reload go out with the next answer", async () => {
@@ -256,7 +263,7 @@ it("asks for the answers so far each time the card turns active again, and moves
   card.handle.update({ active: true, submission: { status: "empty" } });
   await flush();
   assert.equal(card.container.querySelector(".lh-hinge__all")!.textContent, "Every question is answered. The tutor closes the text.");
-  assert.equal(card.radios().length, 0);
+  assert.equal(card.buttons().length, 0);
   const failed = mount({ answered: new Error("down") });
   await flush();
   assert.equal(failed.container.querySelector(".lh-hinge__failed")!.textContent, "Could not load your answers so far. Answer the question shown.");
@@ -269,13 +276,13 @@ it("\"I don't know\" locks the options and gives the press; an inactive card loc
   const dontKnow = [...card.container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "I don't know")!;
   card.click(dontKnow);
   assert.equal(dontKnow.getAttribute("aria-pressed"), "true");
-  assert.ok(card.radios().every(r => r.disabled));
+  assert.ok(card.buttons().every(r => r.disabled));
   assert.deepEqual(card.states.at(-1), { status: "ready", value: { status: "answered", question: 1, dontKnow: true, tapped: [] } });
   card.click(dontKnow);
   assert.deepEqual(card.states.at(-1), { status: "empty" });
   const inactive = mount({ active: false });
   await flush();
-  assert.ok(inactive.radios().every(r => r.disabled));
+  assert.ok(inactive.buttons().every(r => r.disabled));
   assert.ok([...inactive.container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "I don't know")!.disabled);
 });
 
@@ -286,7 +293,7 @@ async function submitted(submission: object, processing?: object, options: { pro
   const container = document.createElement("div"), header = document.createElement("div");
   const badges: string[] = [];
   const calls: string[] = [];
-  const ui = { mountBadge: (_slot: HTMLElement, props: { text: string }) => { badges.push(props.text); return { update() {}, dispose() {} }; } };
+  const ui = { ...optionWidgets, mountBadge: (_slot: HTMLElement, props: { text: string }) => { badges.push(props.text); return { update() {}, dispose() {} }; } };
   const spans = [{ sentence: 2, tokens: [3] }, { sentence: 4, tokens: [4] }, { sentence: 5, tokens: [1] }, { sentence: 6, tokens: [5] }, { sentence: 6, tokens: [8] }];
   const call = async (op: string) => {
     calls.push(op);
@@ -298,13 +305,12 @@ async function submitted(submission: object, processing?: object, options: { pro
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission, ...(processing ? { processing } : {}) } as never, { ui: ui as never, call });
   const at = { result: container.querySelector(".lh-hinge__result")?.textContent ?? null };
   await flush();
-  const options_ = [...container.querySelectorAll<HTMLElement>(".lh-hinge__option")];
+  const options_ = answeredRows(container);
   return {
     container, badges, calls, dispose, resultAtOnce: at.result,
     heading: container.querySelector(".lh-hinge__qhead")?.textContent,
     question: container.querySelector(".lh-hinge__question")?.textContent,
-    options: options_.map(o => [o.querySelector(".lh-listening-option__label")!.textContent, o.getAttribute("data-pick"), o.getAttribute("data-right")]),
-    names: options_.map(o => [...o.querySelectorAll(".lh-hinge__sr")].map(n => n.textContent)),
+    options: options_.map(o => [o.textContent, o.getAttribute("data-selected") === "true" ? "true" : null, o.getAttribute("data-correct")]),
     result: container.querySelector(".lh-hinge__result"),
     lit: [...container.querySelectorAll(".lh-hinge__tok[data-lit=true]")].map(n => n.textContent),
     sentence: [...container.querySelectorAll(".lh-hinge__tok")].map(n => n.textContent).join(""),
@@ -321,9 +327,9 @@ it("the submitted card shows the result at once: the question, its options in th
   assert.equal(card.question, "What place did they visit in Shanghai before they went for noodles?");
   const order = shuffleOptions(payload.questions[0]!.options, "p1:1").map(o => o.label);
   assert.deepEqual(card.options.map(([label]) => label), order, "the order the editor showed");
+  assert.ok(answeredRows(card.container).every(row => !row.hasAttribute("data-letter")), "old saved results carry no letters");
   assert.deepEqual(card.options.find(([label]) => label === "A museum"), ["A museum", "true", "true"]);
   assert.ok(card.options.filter(([label]) => label !== "A museum").every(([, pick, right]) => pick === null && right === "false"));
-  assert.deepEqual(card.names[order.indexOf("A museum")], ["Your pick", "The right answer"], "screen readers hear the pick and the right answer");
   assert.equal(card.result!.getAttribute("data-result"), "right");
   assert.equal(card.label, "The word it turns on");
   assert.equal(card.sentence, "我们参观了博物馆。");
@@ -333,6 +339,15 @@ it("the submitted card shows the result at once: the question, its options in th
   assert.deepEqual(card.badges, []);
   card.dispose();
   assert.equal(card.container.children.length, 0);
+});
+
+it("the hinge options take their answered letters and order from the saved submission result", async () => {
+  const options = payload.questions[0]!.options;
+  const positions = options.map((_, i) => options.length - i);
+  const optionOrder = Object.fromEntries(positions.map((position, i) => [String.fromCharCode(65 + i), position]));
+  const card = await submitted({ status: "answered", question: 1, choice: "A museum", tapped: [] }, { result: { question: 1, word: "博物馆", correct: true, lookedUp: false, optionOrder } });
+  assert.deepEqual(answeredRows(card.container).map(row => [row.textContent, row.getAttribute("data-letter")]), positions.map((position, i) => [options[position - 1]!.label, String.fromCharCode(65 + i)]));
+  card.dispose();
 });
 
 it("the submitted card after a miss: the pick red, the right option green, \"Not quite. The answer is …\", the repository's meaning and \"comes back later\"", async () => {
@@ -436,7 +451,7 @@ it("lights a question's word at once when its submitted card says it is answered
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-b4", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
-    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: {} as never, call: async () => ({}) });
+    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: optionWidgets as never, call: async () => ({}) });
   const lit = [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")];
   assert.deepEqual(lit.map(node => node.querySelector(".lh-hinge__w")!.textContent), ["博物馆"], "lit while the card is still inactive");
   assert.equal(card.container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5", "the open question moves on when the turn ends, as before");
@@ -448,7 +463,7 @@ it("a word its submitted card lit stays lit after a refresh whose answers do not
   const document = newDocument();
   mountHingeSubmitted(document.createElement("div"), { chatId: "c1", problemId: "p-g5", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A museum", tapped: [] },
-    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: {} as never, call: async () => ({}) });
+    processing: { result: { question: 1, word: "博物馆", correct: true, lookedUp: false } } } as never, { ui: optionWidgets as never, call: async () => ({}) });
   await flush();
   const lit = () => [...card.container.querySelectorAll<HTMLElement>(".lh-hinge__text [data-lit=true]")].map(node => node.querySelector(".lh-hinge__w")!.textContent);
   assert.deepEqual(lit(), ["博物馆"], "announced before the first answers came back, which do not list it");
@@ -568,7 +583,7 @@ it("the result card of a question on a word named by id shows that word's own me
   const submission = { status: "answered", question: 1, choice: "Gold", tapped: [] };
   const dispose = mountHingeSubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...DHAHAB, modelSolution: "x" } }, submission, processing: { result: { question: 1, word: "ذهب", correct: true, lookedUp: false } } } as never,
-    { ui: { mountBadge: () => ({ update() {}, dispose() {} }) } as never, call });
+    { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }) } as never, call });
   await flush();
   assert.deepEqual(asked, [{ language: "ar", forms: ["ذهب"], itemIds: [2] }]);
   assert.equal(container.querySelector(".lh-hinge__wordline")!.textContent, "ذهب · ḏahab · gold");

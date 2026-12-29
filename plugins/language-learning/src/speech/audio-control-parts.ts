@@ -44,16 +44,13 @@ function renderSmallButtons(buttons: { play: HTMLButtonElement; slow: HTMLButton
   buttons.slow.disabled = disabled.slow;
 }
 
-/** The large Play, the waveform, the time and the "1× | Slower" switch. */
-export function fullPlayer(document: Document, on: { play(): void; choose(rate: PlaybackRate): void }) {
-  const main = document.createElement("div");
-  main.className = "lh-player__main";
+/** Transport shared by the listening and dictogloss players. Only the former offers speed or seeking. */
+export function waveformTransport(document: Document) {
+  const element = document.createElement("div");
+  element.className = "lh-player__main";
   const play = document.createElement("button");
   play.type = "button";
   play.className = "lh-player__play";
-  play.dataset.testid = "listening-play";
-  const body = document.createElement("div");
-  body.className = "lh-player__body";
   const wave = document.createElement("div");
   wave.className = "lh-player__wave";
   wave.setAttribute("aria-hidden", "true");
@@ -61,6 +58,24 @@ export function fullPlayer(document: Document, on: { play(): void; choose(rate: 
   row.className = "lh-player__row";
   const time = document.createElement("span");
   time.className = "lh-player__time";
+  row.append(time);
+  element.append(play, wave, row);
+  return { element, play, wave, row, time };
+}
+
+export function drawPlayButton(play: HTMLButtonElement, state: ControlState["player"]["phase"], view: ReturnType<typeof playButtonView>, label: string = view.label) {
+  play.dataset.state = state;
+  play.classList.toggle("lh-player__play--loading", view.waiting);
+  play.setAttribute("aria-label", label);
+  if (play.dataset.icon !== view.icon) { play.dataset.icon = view.icon; play.innerHTML = ICONS[view.icon]; }
+  // Kept focusable while busy, so a keyboard learner's focus never drops to the page.
+  if (view.busy) play.setAttribute("aria-disabled", "true"); else play.removeAttribute("aria-disabled");
+}
+
+/** The large Play, the waveform, the time and the "1× | Slower" switch. */
+export function fullPlayer(document: Document, on: { play(): void; choose(rate: PlaybackRate): void; regenerate(): void }) {
+  const { element, play, wave, row, time } = waveformTransport(document);
+  play.dataset.testid = "listening-play";
   const speed = document.createElement("div");
   speed.className = "lh-player__speed";
   speed.setAttribute("role", "group");
@@ -75,22 +90,18 @@ export function fullPlayer(document: Document, on: { play(): void; choose(rate: 
   slow.title = SLOWER_TITLE;
   slow.dataset.testid = "listening-slow";
   speed.append(normal, slow);
-  row.append(time, speed);
-  body.append(wave, row);
-  main.append(play, body);
+  const regenerate = regenerateButton(document, on.regenerate);
+  // Keep the existing tab order (Play, 1×, Slower, Regenerate). CSS places Regenerate visually between the time and speed.
+  row.append(speed, regenerate.button);
+  element.append(regenerate.note);
   play.addEventListener("click", () => on.play());
   normal.addEventListener("click", () => on.choose(1));
   slow.addEventListener("click", () => on.choose(0.75));
   return {
-    element: main, wave, time,
-    render(control: ControlState) {
-      const view = playButtonView(control);
-      play.dataset.state = control.player.phase;
-      play.classList.toggle("lh-player__play--loading", view.waiting);
-      play.setAttribute("aria-label", view.label);
-      if (play.dataset.icon !== view.label) { play.dataset.icon = view.label; play.innerHTML = ICONS[view.icon]; }
-      // Kept focusable while busy, so a keyboard learner's focus never drops to the page.
-      if (view.busy) play.setAttribute("aria-disabled", "true"); else play.removeAttribute("aria-disabled");
+    element, wave, time,
+    render(control: ControlState, status: StatusView) {
+      drawPlayButton(play, control.player.phase, playButtonView(control));
+      regenerate.button.hidden = !status.offerRegenerate;
       normal.setAttribute("aria-pressed", String(control.chosen === 1));
       slow.setAttribute("aria-pressed", String(control.chosen === 0.75));
     },
@@ -106,10 +117,26 @@ export function compactButtons(document: Document, start: (rate: PlaybackRate) =
   return { element, render: (control: ControlState) => renderSmallButtons(buttons, control, undefined) };
 }
 
-/** One status line: the text is the live region; Continue another way and Regenerate follow it as quiet links. The
- * regenerate note stays hidden and only describes the link. */
-export function statusLine(document: Document, on: { continueAnotherWay(): void; regenerate(): void }) {
-  const line = document.createElement("p");
+function regenerateButton(document: Document, run: () => void) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "lh-listening-regenerate lh-listening-regenerate__link";
+  button.textContent = "Regenerate audio";
+  button.dataset.testid = "listening-regenerate";
+  button.title = REGENERATE_NOTE;
+  button.addEventListener("click", run);
+  const note = document.createElement("p");
+  note.className = "lh-listening-regenerate__note";
+  note.id = `lh-listening-regenerate-${Math.random().toString(36).slice(2)}`;
+  note.textContent = REGENERATE_NOTE;
+  note.hidden = true;
+  button.setAttribute("aria-describedby", note.id);
+  return { button, note };
+}
+
+/** Live status and the retry fallback. A compact player has no time row, so its regenerate button stays here. */
+export function statusLine(document: Document, on: { continueAnotherWay(): void; compactRegenerate?: () => void }) {
+  const line = document.createElement("div");
   line.className = "lh-player__status";
   const status = document.createElement("span");
   status.setAttribute("role", "status");
@@ -118,34 +145,20 @@ export function statusLine(document: Document, on: { continueAnotherWay(): void;
   continueButton.className = "lh-listening-regenerate__link lh-player__continue";
   continueButton.textContent = "Continue another way";
   continueButton.dataset.testid = "listening-continue";
-  const offer = document.createElement("span");
-  offer.className = "lh-listening-regenerate";
-  const offerText = document.createTextNode("");
-  const regenerate = document.createElement("button");
-  regenerate.type = "button";
-  regenerate.className = "lh-listening-regenerate__link";
-  regenerate.textContent = "Regenerate audio";
-  regenerate.dataset.testid = "listening-regenerate";
-  regenerate.title = REGENERATE_NOTE;
-  offer.append(offerText, regenerate);
-  line.append(status, continueButton, offer);
-  const note = document.createElement("p");
-  note.className = "lh-listening-regenerate__note";
-  note.id = `lh-listening-regenerate-${Math.random().toString(36).slice(2)}`;
-  note.textContent = REGENERATE_NOTE;
-  note.hidden = true;
-  regenerate.setAttribute("aria-describedby", note.id);
   continueButton.addEventListener("click", () => on.continueAnotherWay());
-  regenerate.addEventListener("click", () => on.regenerate());
+  line.append(status, continueButton);
+  const regenerate = on.compactRegenerate && regenerateButton(document, on.compactRegenerate);
+  if (regenerate) line.append(regenerate.button, regenerate.note);
   return {
-    elements: [line, note],
+    element: line,
     render(view: StatusView) {
-      status.textContent = view.text;
+      if (status.textContent !== view.text) status.textContent = view.text;
       if (view.error) status.dataset.tone = "error"; else delete status.dataset.tone;
       continueButton.hidden = !view.offerContinue;
-      offer.hidden = !view.offerRegenerate;
-      offerText.textContent = view.text ? " · Sounds off? " : "Sounds off? ";
-      line.hidden = !view.text && !view.offerContinue && !view.offerRegenerate;
+      if (regenerate) {
+        regenerate.button.hidden = !view.offerRegenerate;
+        line.hidden = !view.text && !view.offerContinue && !view.offerRegenerate;
+      }
     },
   };
 }

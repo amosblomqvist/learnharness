@@ -54,6 +54,8 @@ it("a lesson kind asks with the plugin's own question types, with the host's gra
   }
   const tools = own.flatMap((id: string) => [h.questionTypes.get(id).probe?.toolName, h.questionTypes.get(id).teach.toolName]).filter(Boolean);
   assert.equal(new Set(tools).size, tools.length, "no two variants share a tool name");
+  assert.equal(h.questionTypes.get("typed-predict").teach.description,
+    "The predict form of typed_question: the same arguments and rules, asked before you show something. Its card shows open.");
 
   const casa = await addWord(h.db(), "es", "casa", "house");
   const payload = { target: [{ id: casa }], options: [{ label: "house" }, { label: "horse" }], explanation: "casa = house.", correctAnswer: "house" };
@@ -64,9 +66,13 @@ it("a lesson kind asks with the plugin's own question types, with the host's gra
     assert.deepEqual(pose("lesson", { target: [{ id: 999 }] }), ["id 999 is not a saved item in this language. Use an id from lookup_items or due_items, or declare the word by its dictionary form."]);
     assert.match(pose("lesson", { correctAnswer: "dog" })[0], /must match the key/);
     assert.deepEqual(pose("practice"), ["These questions are only available in language lessons."]);
-    const answered = { input: { question: "casa?", payload }, answer: { choices: ["house"], confidence: 70 } };
+    const answered = { questionId: "q", input: { question: "casa?", payload }, answer: { choices: ["house"], confidence: 70 } };
     assert.deepEqual(choice.validateAnswer(answered), []);
-    assert.deepEqual(choice.gradeAnswer(answered), { correct: true });
+    assert.deepEqual(choice.gradeAnswer(answered), { correct: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
+    assert.deepEqual(choice.gradeAnswer({ ...answered, answer: { dontKnow: true } }), { dontKnow: true, optionOrder: { A: 2, B: 1 } });
+    assert.deepEqual(choice.gradeAnswer({ ...answered, input: { ...answered.input, payload: { ...payload, multiSelect: true, correctAnswer: ["house"] } } }), { correct: true });
+    const many = { ...payload, options: [...payload.options, ...Array.from({ length: 25 }, (_, n) => ({ label: `Choice ${n}` }))] };
+    assert.deepEqual(choice.gradeAnswer({ ...answered, input: { ...answered.input, payload: many } }), { correct: true });
   }
 });
 

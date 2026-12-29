@@ -1,48 +1,60 @@
-import type { JsonValue, PluginConfidencePickerProps, PluginConfidenceValue, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
+import type { JsonValue, PluginChoiceOption, PluginConfidencePickerProps, PluginConfidenceValue, PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginUi, PluginWidgetHandle } from "learnharness-plugin-api";
 import type { EditorProps } from "./question-props.ts";
-import { optionKey, type ListeningOption, type ListeningPayload } from "./contract.ts";
+import { optionKey, type ListeningPayload } from "./contract.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import { dontKnowButton } from "./dont-know.ts";
 import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
-import { editorEntry, editorKeys } from "./editor-keys.ts";
+import { bindConfidenceKeys, editorEntry, editorKeys, type OptionStop } from "./editor-keys.ts";
 import { createOpenLatch, type WhenOpen } from "./practice-audio.ts";
+import { displayOptions, displayedLetter, type Lettering } from "../option-order.ts";
 
-/** mulberry32 seeded by a string, as the builtin quiz does: stable order per question. */
-export function seededRandom(seed: string): () => number {
-  let h = 2166136261;
-  for (let i = 0; i < seed.length; i++) {
-    h ^= seed.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  let a = h >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+type ChoiceEntry = { row: PluginChoiceOption; value: string };
+export type OptionUi = Pick<PluginUi, "mountOptionList">;
+type ChoiceEditorUi = OptionUi & Pick<PluginUi, "mountConfidencePicker">;
+
+/** A widget key names the displayed occurrence; the learner's existing answer value is kept separately. */
+export function choiceEntries<T extends { label: string }>(document: Document, options: readonly T[], seed: string, valueOf: (option: T) => string, lettering: Lettering, language?: string): ChoiceEntry[] {
+  const displayed = displayOptions(options, seed, lettering);
+  return displayed.options.map((option, index) => {
+    const content = document.createElement("span");
+    content.className = "lh-listening-choice-text lh-prose";
+    content.textContent = option.label;
+    answerText(content, option.label, language);
+    const letter = displayedLetter(displayed.optionOrder, index);
+    return { row: { key: `option:${index}`, label: option.label, content, ...(letter ? { letter } : {}) }, value: valueOf(option) };
+  });
 }
 
-/** The seeds of the option order the learner sees, so the answered card shows the same order. A listening
- * question's options follow its question id; a dialogue question's, the id and the question's place. */
-export const listeningOptionSeed = (questionId: string) => questionId;
-export const dialogueOptionSeed = (questionId: string, index: number) => `${questionId}:${index}`;
-
-export function shuffleOptions<T>(options: readonly T[], seed: string): T[] {
-  const random = seededRandom(seed);
-  const out = [...options];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
+/** A controlled single pick, keeping the host's mount and focus handles together. */
+export function mountSingleChoice(node: HTMLElement, ui: OptionUi, label: string, entries: readonly ChoiceEntry[], state: () => { choice?: string; disabled: boolean }, select: (value: string) => void, signal: AbortSignal): OptionStop & { update(): void; dispose(): void } {
+  const options = entries.map(({ row }) => row);
+  let disposed = false;
+  const enabled = () => !disposed && !signal.aborted && !state().disabled && options.length > 0;
+  const props = (): PluginOptionListProps => {
+    const { choice, disabled } = state();
+    const selected = entries.find(entry => entry.value === choice);
+    return {
+      label, mode: "single", options, selected: selected ? [selected.row.key] : [], disabled,
+      onChange: ([key]) => {
+        const picked = entries.find(entry => entry.row.key === key);
+        if (picked && enabled()) select(picked.value);
+      },
+    };
+  };
+  node.setAttribute("data-lh-option-editor", "");
+  const handle = ui.mountOptionList(node, props(), { signal });
+  return {
+    node,
+    enabled,
+    focus: () => { if (enabled()) handle.focus(); },
+    update: () => { if (!disposed && !signal.aborted) handle.update(props()); },
+    dispose: () => { if (!disposed) { disposed = true; handle.dispose(); } },
+  };
 }
 
 /** One question's unsent answer: a picked option, typed text, or a press of "I don't know". */
 export type QuestionDraft = { choice?: string; text?: string; dontKnow?: boolean; confidence?: PluginConfidenceValue };
-export type ConfidenceUi = Pick<PluginUi, "mountConfidencePicker">;
 
 /** A draft from a saved answer value; anything unreadable is an empty draft. */
 export function readQuestionDraft(value: unknown): QuestionDraft {
@@ -90,11 +102,10 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
 
 /** `question` puts the open card's prompt and player at the top of the editor: the host's Tab goes only to the
  * editor's own controls, so a player mounted outside it can't be reached by keyboard. */
-export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ConfidenceUi, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
+export function mountAnswerEditor(container: HTMLElement, props: EditorProps<ListeningPayload>, store: PlaybackStore, ui: ChoiceEditorUi, question?: (root: HTMLElement, whenOpen: WhenOpen) => () => void): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");
-  // The open card's look: plain option rows, no outlines (the player's status line says what Submit waits for).
   root.className = "lh-listening-editor lh-listening-plain";
   container.append(root);
   const latch = createOpenLatch(props.active);
@@ -103,47 +114,30 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   let disposed = false;
   let active = props.active;
   let draft = readDraft(props.answer);
-  const radios: HTMLInputElement[] = [];
+  let choices: ReturnType<typeof mountSingleChoice> | undefined;
   let textarea: HTMLTextAreaElement | undefined;
   let picker: PluginWidgetHandle<PluginConfidencePickerProps> | undefined;
+  let unbindConfidence: (() => void) | undefined;
   let dontKnow: ReturnType<typeof dontKnowButton> | undefined;
+  const locked = () => disposed || !active || store.get(props.questionId).audioUnavailable;
 
   if (payload.format === "choice") {
     const group = document.createElement("div");
-    group.className = "lh-listening-options";
-    // Options in a right-to-left script run right to left.
-    rightToLeftRow(group, (payload.options ?? []).map(option => option.label).join(" "));
-    group.setAttribute("role", "radiogroup");
-    group.setAttribute("aria-label", "Answer options");
-    const name = `lh-listening-${props.questionId}`;
-    for (const option of shuffleOptions<ListeningOption>(payload.options ?? [], listeningOptionSeed(props.questionId))) {
-      const label = document.createElement("label");
-      label.className = "lh-listening-option";
-      const input = document.createElement("input");
-      input.type = "radio";
-      input.name = name;
-      input.value = optionKey(option);
-      const text = document.createElement("span");
-      // Option texts in the app's reading font, as on its own cards.
-      text.className = "lh-prose";
-      text.textContent = option.label;
-      // A label in the language's own script carries the language.
-      answerText(text, option.label, payload.audio.language);
-      label.append(input, text);
-      group.append(label);
-      radios.push(input);
-      input.addEventListener("change", () => {
-        if (!input.checked || !active) return;
-        draft = { ...draft, choice: input.value };
-        publish();
-      });
-    }
-    root.append(group);
-    // The app's Confidence slider on the picked answer, as on a quiz.
+    const options = payload.options ?? [];
+    rightToLeftRow(group, options.map(option => option.label).join(" "));
     const slot = document.createElement("div");
-    slot.className = "lh-listening-confidence";
-    root.append(slot);
-    if (!props.signal.aborted) picker = ui.mountConfidencePicker(slot, pickerProps(), { signal: props.signal });
+    slot.className = "lh-listening-confidence-picker";
+    root.append(group, slot);
+    if (!props.signal.aborted) {
+      const entries = choiceEntries(document, options, props.questionId, optionKey, "assign", payload.audio.language);
+      choices = mountSingleChoice(group, ui, "Answer options", entries, () => ({ ...draft, disabled: locked() }), choice => {
+        draft = { ...draft, choice };
+        apply();
+        publish();
+      }, props.signal);
+      picker = ui.mountConfidencePicker(slot, pickerProps(), { signal: props.signal });
+      unbindConfidence = bindConfidenceKeys(group, pickerProps);
+    }
   } else {
     textarea = document.createElement("textarea");
     textarea.className = "lh-listening-recall lh-input";
@@ -174,9 +168,9 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     return {
       label: "Confidence", value: draft.confidence ?? DEFAULT_CONFIDENCE,
       // Nothing is picked once the audio is unavailable, so no confidence is sent.
-      disabled: !active || store.get(props.questionId).audioUnavailable,
+      disabled: locked(),
       onChange: value => {
-        if (disposed || !active || store.get(props.questionId).audioUnavailable) return;
+        if (locked() || props.signal.aborted) return;
         draft = { ...draft, confidence: value };
         apply();
         publish();
@@ -185,7 +179,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   }
 
   const apply = () => {
-    for (const radio of radios) { radio.checked = radio.value === draft.choice; radio.disabled = !active || store.get(props.questionId).audioUnavailable; }
+    choices?.update();
     if (textarea) {
       if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
       textarea.disabled = !active || store.get(props.questionId).audioUnavailable || !!draft.dontKnow;
@@ -205,6 +199,8 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     disposed = true;
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
+    unbindConfidence?.();
+    choices?.dispose();
     picker?.dispose();
     removeQuestion?.();
     root.remove();
@@ -214,6 +210,8 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.addEventListener("abort", dispose, { once: true });
     publish();
   }
+  const preferred = () => textarea ?? choices?.node;
+  const optionStops = choices ? [choices] : [];
   return {
     update(next) {
       if (disposed) return;
@@ -225,9 +223,9 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, textarea ?? radios.find(radio => radio.checked) ?? radios[0])?.focus();
+      editorEntry(root, preferred(), optionStops)?.focus();
     },
-    handleKeyDown: editorKeys(root, () => textarea ?? radios.find(radio => radio.checked) ?? radios[0]),
+    handleKeyDown: editorKeys(root, preferred, optionStops),
     dispose,
   };
 }

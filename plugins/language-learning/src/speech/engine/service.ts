@@ -132,7 +132,9 @@ export function createSpeechService({ cache, selection, key, maxConcurrent = MAX
   lifetime?: AbortSignal;
 }) {
   const takes = createTakeLedger();
-  return async (input: unknown): Promise<SpeechResult> => {
+  async function speech(input: unknown): Promise<SpeechResult>;
+  async function speech(input: unknown, peek: true): Promise<SpeechResult | null>;
+  async function speech(input: unknown, peek = false): Promise<SpeechResult | null> {
     const request = parseSpeechRequest(input);
     const { text, language, regenerate } = request;
     const { provider, modelId, model, languageVoices, ...selected } = selection();
@@ -141,6 +143,11 @@ export function createSpeechService({ cache, selection, key, maxConcurrent = MAX
     if (!voiceId.trim() || !model || model.id !== modelId) throw new SpeechError("not_ready", "Text-to-speech is not set up yet. Choose a voice and model in Language Learning settings.");
     if (codePointLength(text) > model.maxTextLength) throw new SpeechError("text_too_long", `The spoken text is longer than ${model.label} accepts (${model.maxTextLength.toLocaleString("en-US")} characters).`);
     const identity = speechCacheKey({ provider: provider.id, modelId, voiceId, language, text });
+    // Never enter the generation runner for a preview, even if a generation is already in flight for this key.
+    if (peek) {
+      const saved = await cache.get(identity, { peek: true });
+      return saved ? { ...saved, cache: "hit" } : null;
+    }
     return runner.join(joinIdentity(identity, regenerate), async (): Promise<SpeechResult> => {
       let warning: string | undefined;
       if (!regenerate) {
@@ -158,7 +165,8 @@ export function createSpeechService({ cache, selection, key, maxConcurrent = MAX
       catch { warning = "Audio could not be saved; replay in this window still works."; }
       return { ...result, cache: "miss", ...(warning ? { warning } : {}) };
     });
-  };
+  }
+  return speech;
 }
 
 export interface DialogueSelection {
@@ -204,7 +212,9 @@ export function createDialogueService({ cache, selection, key, maxConcurrent = M
   lifetime?: AbortSignal;
 }) {
   const takes = createTakeLedger();
-  return async (input: unknown): Promise<DialogueResult> => {
+  async function dialogue(input: unknown): Promise<DialogueResult>;
+  async function dialogue(input: unknown, peek: true): Promise<DialogueResult | null>;
+  async function dialogue(input: unknown, peek = false): Promise<DialogueResult | null> {
     const { lines, language, regenerate } = parseDialogueRequest(input);
     const { provider, modelId, model } = selection();
     if (!model || model.id !== modelId || !provider.isDialogueModel(model)) throw new SpeechError("not_ready", "Dialogue questions are not set up yet. Choose an Eleven v3 or v4 model in Language Learning settings.");
@@ -212,14 +222,17 @@ export function createDialogueService({ cache, selection, key, maxConcurrent = M
     const limit = dialogueLimit(model);
     if (length > limit) throw new SpeechError("text_too_long", `The dialogue is longer than ${model.label} accepts in one request (${limit.toLocaleString("en-US")} characters).`);
     const identity = dialogueCacheKey({ provider: provider.id, modelId, language, lines });
+    const read = async (options?: { peek: true }): Promise<DialogueResult | null> => {
+      const saved = await cache.get(identity, options);
+      // A clip without matching line timings can't replay single lines; treat it as missing.
+      return saved?.segments?.length === lines.length ? { audio: saved.audio, mimeType: saved.mimeType, segments: saved.segments, cache: "hit" } : null;
+    };
+    if (peek) return read({ peek: true });
     return runner.join(joinIdentity(identity, regenerate), async (): Promise<DialogueResult> => {
       let warning: string | undefined;
       if (!regenerate) {
-        try {
-          const saved = await cache.get(identity);
-          // A clip without matching line timings can't replay single lines; generate it again.
-          if (saved?.segments && saved.segments.length === lines.length) return { audio: saved.audio, mimeType: saved.mimeType, segments: saved.segments, cache: "hit" };
-        } catch { warning = "Audio cache is unavailable; replay in this window still works."; }
+        try { const saved = await read(); if (saved) return saved; }
+        catch { warning = "Audio cache is unavailable; replay in this window still works."; }
       }
       // Same rule as pose-time validation; it sits after the cache so saved dialogues still play.
       if (!model.languages.includes(language)) throw new SpeechError("unsupported_language", `${model.label} doesn't support this language (${language}). Choose another dialogue model in Language Learning settings.`);
@@ -231,5 +244,6 @@ export function createDialogueService({ cache, selection, key, maxConcurrent = M
       catch { warning = "Audio could not be saved; replay in this window still works."; }
       return { ...result, cache: "miss", ...(warning ? { warning } : {}) };
     });
-  };
+  }
+  return dialogue;
 }

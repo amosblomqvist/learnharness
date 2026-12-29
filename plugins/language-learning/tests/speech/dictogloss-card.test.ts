@@ -53,7 +53,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   let plays = 0;
   const calls: { operation: string; input: unknown }[] = [];
   const loads: unknown[][] = [];
-  let media: PlayerMedia & { pauses: number } | undefined;
+  let media: PlayerMedia & { pauses: number; duration: number } | undefined;
   const deps: DictoglossDeps = {
     ui: { mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never,
     store: options.store ?? createPlaybackStore(),
@@ -77,16 +77,17 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
       throw new Error(`unexpected ${operation}`);
     },
     media: {
-      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, play: async () => { plays++; await options.playing; }, pause() { this.pauses++; }, load: () => {} }),
+      audio: () => (media = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, pauses: 0, duration: 2, play: async () => { plays++; await options.playing; }, pause() { this.pauses++; }, load: () => {} }),
       createURL: () => "blob:test", revokeURL: () => {},
+      decode: async () => ({ sampleRate: 2, channels: [Float32Array.of(0.2, 0.6, 1, 0.3)] }),
     },
   };
   const states: unknown[] = [];
   const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
     input: { statement: "Listen twice, then write it down.", payload: { ...payload, modelSolution: PASSAGE } }, onChange: (state: unknown) => states.push(state) } as never, deps);
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
-  const button = (text: string) => [...container.querySelectorAll("button")].find(b => b.textContent === text) as HTMLButtonElement | undefined;
-  const end = () => media!.onended!.call(media as never, new Event("ended"));
+  const button = (text: string) => [...container.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
+  const end = () => { media!.currentTime = media!.duration; media!.onended!.call(media as never, new Event("ended")); };
   /** The text shown from another window, after this card was mounted. */
   const showElsewhere = () => { shown = true; };
   return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
@@ -118,6 +119,15 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.deepEqual(c.loads.map(args => args.slice(0, 2)), [[PASSAGE, "zh"]], "the first Play uses that load: still one load");
   assert.deepEqual(c.calls.map(call => call.operation).filter(operation => operation !== "dictogloss-listens"), ["dictogloss-listen", "dictogloss-started"], "the listen is spent before it starts, and reported once it has");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Playing listen 1 of 2.");
+  const wave = c.$(".lh-dictogloss__progress");
+  assert.equal(wave.dataset.mode, "bars");
+  assert.equal(wave.hasAttribute("tabindex"), false);
+  wave.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+  const seek = new c.document.defaultView!.Event("click");
+  Object.defineProperty(seek, "clientX", { value: 100 });
+  wave.dispatchEvent(seek);
+  assert.equal(wave.dataset.seekable, undefined);
+  assert.equal(c.media().currentTime, 0, "clicking the waveform cannot consume the end of a limited listen");
   c.button("Pause")!.click();
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Paused. Resume to finish this listen.");
   c.button("Resume")!.click();
@@ -134,11 +144,13 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.$(".lh-dictogloss__count").textContent, "Listen 2 of 2");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Playing listen 2 of 2.");
   const running = c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!;
-  assert.equal(running.disabled, false, "Play keeps the keyboard's focus while the listen runs");
-  assert.equal(running.getAttribute("aria-disabled"), "true");
+  assert.equal(running.disabled, false, "the same control keeps keyboard focus while the listen runs");
+  assert.equal(running, c.button("Pause"));
+  running.click();
+  assert.equal(running, c.button("Resume"));
   running.click();
   await flush();
-  assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2, "and does nothing");
+  assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2, "Pause and Resume spend no extra listen");
   assert.equal(box.disabled, true, "still closed while the second listen plays");
   assert.equal(c.$(".lh-dictogloss__player").getAttribute("data-locked"), null, "not locked while the second listen plays");
   c.end();

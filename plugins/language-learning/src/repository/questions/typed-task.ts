@@ -17,8 +17,6 @@ export const MAX_TYPED_TARGET = 3;
 
 const TYPED_KINDS = ["recall", "construction"] as const;
 type TypedKind = typeof TYPED_KINDS[number];
-/** The card's label by kind. */
-export const KIND_LABELS: Record<TypedKind, string> = { recall: "Recall", construction: "Sentence construction" };
 /** The code sets the task of a typed answer from its kind; the extractor never judges it. */
 export const KIND_TASKS: Record<TypedKind, "cued_recall" | "free_recall"> = { recall: "cued_recall", construction: "free_recall" };
 

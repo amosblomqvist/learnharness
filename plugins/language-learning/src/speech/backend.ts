@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { PluginBackendContext, PluginInstructions } from "learnharness-plugin-api";
 import { PREDICT_TOOL, answerProblems, definition, gradeListening, listeningInstructions, questionProblems, type ListeningAnswer, type ListeningPayload } from "./contract.ts";
-import { DIALOGUE_PREDICT_TOOL, describeVoice, dialogueAnswerProblems, dialogueDefinition, dialogueInstructions, dialogueProblems, gradeDialogue, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
+import { DIALOGUE_OPTION_LETTERS, DIALOGUE_PREDICT_TOOL, describeVoice, dialogueAnswerProblems, dialogueDefinition, dialogueInstructions, dialogueProblems, gradeDialogue, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import { checkAndPredict } from "../repository/questions/variants.ts";
+import { GRADED_OPTION_LETTERS } from "../option-order.ts";
 import { DRILL_AUDIO_MAX, DRILL_DIALOGUE_UNAVAILABLE, DRILL_TOOL, HEAR_DRILL_UNAVAILABLE, type DrillAudio, type DrillDialogue } from "../repository/questions/drill.ts";
 import { LINE_PAUSE, MAX_DIALOGUE_VOICES, readLinePause, SHOW_QUESTIONS, voiceIdProblem, type ShowQuestions } from "./settings-shape.ts";
 import { createPlaybackFiles } from "./playback-files.ts";
@@ -516,7 +517,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
   // are refused while not Ready, and the instructions only reach the agent while Ready.
   // The types are offered only where a session kind lists them (quizTypes), each with its prediction.
   const registerQuestions = () => {
-    const unregisterQuestions = checkAndPredict(definition, { toolName: PREDICT_TOOL }).map(type => ctx.registerQuestionType({
+    const unregisterQuestions = checkAndPredict(definition, { toolName: PREDICT_TOOL, resultDescription: GRADED_OPTION_LETTERS }).map(type => ctx.registerQuestionType({
       ...type,
       validateQuestion: context => {
         const settings = store.settings();
@@ -528,11 +529,11 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
         const answer = context.answer as ListeningAnswer;
         // Another window may have saved a slow listen that this answer doesn't know of yet.
         const slow = answer.status === "answered" && playback.heardSlow(context.chatId, context.questionId) && !answer.playbackRates.includes(0.75);
-        return gradeListening(context.input.payload as ListeningPayload, slow ? { ...answer, playbackRates: [...answer.playbackRates, 0.75] } : answer);
+        return gradeListening(context.input.payload as ListeningPayload, slow ? { ...answer, playbackRates: [...answer.playbackRates, 0.75] } : answer, context.questionId);
       },
     }));
     // Dialogue questions follow the same rule, with their own readiness.
-    const unregisterDialogues = checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL }).map(type => ctx.registerQuestionType({
+    const unregisterDialogues = checkAndPredict(dialogueDefinition, { toolName: DIALOGUE_PREDICT_TOOL, resultDescription: DIALOGUE_OPTION_LETTERS }).map(type => ctx.registerQuestionType({
       ...type,
       validateQuestion: context => {
         const settings = store.settings();
@@ -544,7 +545,7 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
       gradeAnswer: context => {
         const answer = context.answer as DialogueAnswer;
         const slow = answer.status === "answered" && playback.heardSlow(context.chatId, context.questionId) && !answer.playback.playbackRates.includes(0.75);
-        return gradeDialogue(context.input.payload as DialoguePayload, slow ? { ...answer, playback: { ...answer.playback, playbackRates: [...answer.playback.playbackRates, 0.75] } } : answer);
+        return gradeDialogue(context.input.payload as DialoguePayload, slow ? { ...answer, playback: { ...answer.playback, playbackRates: [...answer.playback.playbackRates, 0.75] } } : answer, context.questionId);
       },
     }));
     return () => { runAll([...unregisterQuestions, ...unregisterDialogues].reverse()); };
@@ -602,7 +603,17 @@ export function activate(ctx: PluginBackendContext, options: ListeningBackendOpt
     if (lifetime.aborted && error === lifetime.reason) throw error;
     throw new Error("Text-to-speech is unavailable. Try again.");
   };
+  // Preview requests only look up existing cache entries. Unavailable settings or disk access leave an empty wave;
+  // Play still uses the normal handler, with its usual retries and readable errors.
+  const savedSpeech = async (input: unknown, dialogue: boolean) => {
+    assertActive();
+    const result = await (dialogue ? dialogueSpeech(input, true) : speech(input, true)).catch(() => null);
+    assertActive();
+    return result ? { mimeType: result.mimeType, audioBase64: Buffer.from(result.audio).toString("base64"), ...("segments" in result ? { segments: result.segments } : {}) } : null;
+  };
   const handlers = [
+    ctx.handle("get-saved-speech", input => savedSpeech(input, false)),
+    ctx.handle("get-saved-dialogue", input => savedSpeech(input, true)),
     ctx.handle("get-status", () => { assertActive(); return status(); }),
     ctx.handle("get-playback", input => { assertActive(); return playback.read(input); }),
     ctx.handle("save-playback", input => {

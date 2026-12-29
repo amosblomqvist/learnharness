@@ -192,7 +192,7 @@ test("a waveform that fails to decode after playback started turns into a progre
   const player = mount({ load: async () => clip(), mode: "replay" }, () => new Promise((_resolve, reject) => { fail = reject; }));
   click(parts(player.container).play);
   await flush();
-  assert.equal(parts(player.container).wave.dataset.mode, "flat");
+  assert.equal(parts(player.container).wave.dataset.mode, "empty");
   assert.equal(parts(player.container).play.getAttribute("aria-label"), "Pause");
   player.medias[0]!.currentTime = 1;
   fail(new Error("EncodingError"));

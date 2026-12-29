@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PluginActionContext, PluginSelection } from "learnharness-plugin-api";
+import type { PluginActionContext, PluginActionPlacement, PluginSelection } from "learnharness-plugin-api";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../src/speech/player.ts";
 import { createReadAloud, type ReadAloudDeps } from "../../src/speech/read-aloud.ts";
@@ -20,7 +20,9 @@ function harness(status: unknown = READY, options: { synthesize?: (input: unknow
   const calls: { method: string; input: unknown }[] = [];
   const media: (PlayerMedia & { paused: boolean })[] = [];
   const listeners = new Set<(event: { topic: string; data?: unknown }) => void>();
-  let settingsOpened = 0, refreshes = 0;
+  let settingsOpened = 0;
+  const placements = new Set<PluginActionPlacement>();
+  const placementChanges: string[] = [];
   const deps: ReadAloudDeps = {
     call: async (method, input) => {
       calls.push({ method, input });
@@ -30,7 +32,11 @@ function harness(status: unknown = READY, options: { synthesize?: (input: unknow
     },
     onNotification: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     openSettings: () => { settingsOpened++; },
-    refreshActions: () => { refreshes++; },
+    placeAction: placement => {
+      placements.add(placement);
+      placementChanges.push("placed");
+      return () => { placements.delete(placement); placementChanges.push("removed"); };
+    },
     slot: store,
     audio: () => {
       const element = { src: "", currentTime: 0, playbackRate: 1, preservesPitch: true, onended: null, onerror: null, paused: true,
@@ -49,7 +55,7 @@ function harness(status: unknown = READY, options: { synthesize?: (input: unknow
     stopDisabled: () => { const { disabled } = readAloud.stopAction; return typeof disabled === "function" ? disabled(TOP_BAR) : disabled === true; },
     syntheses: () => calls.filter(call => call.method === "synthesize").map(call => call.input),
     settingsOpened: () => settingsOpened,
-    refreshes: () => refreshes,
+    placements, placementChanges,
     listeners,
   };
 }
@@ -63,7 +69,6 @@ test("the selection button and the top-bar Stop reading use the agreed names", (
   assert.match(readAloud.selectionAction.icon ?? "", /^<svg /);
   assert.equal(readAloud.stopAction.id, "stop-reading");
   assert.equal(readAloud.stopAction.name, "Stop reading");
-  assert.deepEqual(readAloud.stopPlacement, { id: "stop-reading-top-bar", actionId: "stop-reading", location: "top-bar", sessions: ["teaching", "practice"] });
 });
 
 test("a selection longer than the saved model's limit, in code points, asks to shorten it", async () => {
@@ -125,24 +130,23 @@ test("ready: the selected text is sent without a language and plays at 1×", asy
   assert.equal(h.media[0]!.paused, false);
 });
 
-test("Stop reading is enabled only while read-aloud audio loads or plays, with a refresh at each change", async () => {
+test("Stop reading is placed only while read-aloud audio loads or plays", async () => {
   const h = harness();
   await settle();
-  assert.equal(h.stopDisabled(), true);
+  assert.equal(h.placements.size, 0, "an idle session has no Stop reading button");
   await h.readAloud.selectionAction.run(selection("hi"));
+  assert.deepEqual([...h.placements], [{ id: "stop-reading-top-bar", actionId: "stop-reading", location: "top-bar", sessions: ["teaching", "practice"] }]);
   assert.equal(h.stopDisabled(), false);
-  assert.equal(h.refreshes(), 1, "loading then playing keeps it enabled: one refresh");
+  assert.deepEqual(h.placementChanges, ["placed"], "loading then playing keeps the same placement");
   await h.readAloud.stopAction.run(TOP_BAR);
   assert.equal(h.media[0]!.paused, true);
-  assert.equal(h.stopDisabled(), true);
-  await settle();
-  assert.equal(h.refreshes(), 2);
+  assert.equal(h.placements.size, 0, "Stop removes the button again");
   await h.readAloud.selectionAction.run(selection("hi"));
-  assert.equal(h.stopDisabled(), false);
+  assert.equal(h.placements.size, 1);
   h.end(1);
-  assert.equal(h.stopDisabled(), true, "the natural end disables it again");
   await settle();
-  assert.equal(h.refreshes(), 4);
+  assert.equal(h.placements.size, 0, "a natural end also removes it");
+  assert.deepEqual(h.placementChanges, ["placed", "removed", "placed", "removed"]);
 });
 
 test("Stop reading while the clip loads cancels the read, so it never plays", async () => {
@@ -152,16 +156,13 @@ test("Stop reading while the clip loads cancels the read, so it never plays", as
   const read = h.readAloud.selectionAction.run(selection("hi"));
   await settle();
   assert.equal(h.stopDisabled(), false, "enabled while loading");
-  assert.equal(h.refreshes(), 1, "entering loading refreshes the action");
+  assert.equal(h.placements.size, 1, "entering loading places the action");
   await h.readAloud.stopAction.run(TOP_BAR);
-  assert.equal(h.stopDisabled(), true);
-  await settle();
-  assert.equal(h.refreshes(), 2, "leaving loading refreshes it again");
+  assert.equal(h.placements.size, 0, "leaving loading removes it again");
   deliver(AUDIO);
   await read;
   assert.equal(h.media.length, 0, "the late clip never plays");
-  assert.equal(h.stopDisabled(), true);
-  assert.equal(h.refreshes(), 2);
+  assert.deepEqual(h.placementChanges, ["placed", "removed"], "the late response never places it again");
 });
 
 test("a second read stops the first; question audio stops read aloud too", async () => {
@@ -200,6 +201,7 @@ test("dispose stops reading and stops listening for status changes", async () =>
   h.readAloud.dispose();
   assert.equal(h.media[0]!.paused, true);
   assert.equal(h.listeners.size, 0);
+  assert.equal(h.placements.size, 0, "dispose removes Stop reading immediately");
   assert.equal(h.store.stopPlayback(), false, "the slot is released");
 });
 

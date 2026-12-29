@@ -302,21 +302,21 @@ test("pausing a line keeps it; stop abandons it; an unknown line explains itself
 
 test("lineAt finds the line whose range holds the time, holds the last one in gaps, and never guesses", () => {
   const ranges: (LineRange | null)[] = [{ start: 0.5, end: 2 }, null, { start: 3, end: 4 }];
-  assert.equal(lineAt(0, ranges, undefined), undefined, "before the first line");
-  assert.equal(lineAt(0.5, ranges, undefined), 1, "exactly at a start");
-  assert.equal(lineAt(1.99, ranges, undefined), 1);
-  assert.equal(lineAt(2, ranges, 1), undefined, "exactly at an end, with an untimed line next: no one is marked");
-  assert.equal(lineAt(2.5, ranges, 1), undefined, "while the untimed line plays, no one is marked");
-  assert.equal(lineAt(3, ranges, 1), 3, "the next line starts");
-  assert.equal(lineAt(9, ranges, 3), 3, "after the last line it holds");
-  assert.equal(lineAt(0.2, ranges, 3), undefined, "before the first line even after playing");
-  assert.equal(lineAt(1, [{ start: 0, end: 1 }, { start: 1, end: 2 }], 1), 2, "touching ranges: the later line starts at the boundary");
-  assert.equal(lineAt(1, [], undefined), undefined);
+  assert.equal(lineAt(0, ranges), undefined, "before the first line");
+  assert.equal(lineAt(0.5, ranges), 1, "exactly at a start");
+  assert.equal(lineAt(1.99, ranges), 1);
+  assert.equal(lineAt(2, ranges), undefined, "exactly at an end, with an untimed line next: no one is marked");
+  assert.equal(lineAt(2.5, ranges), undefined, "while the untimed line plays, no one is marked");
+  assert.equal(lineAt(3, ranges), 3, "the next line starts");
+  assert.equal(lineAt(9, ranges), 3, "after the last line it holds");
+  assert.equal(lineAt(0.2, ranges), undefined, "before the first line even after playing");
+  assert.equal(lineAt(1, [{ start: 0, end: 1 }, { start: 1, end: 2 }]), 2, "touching ranges: the later line starts at the boundary");
+  assert.equal(lineAt(1, []), undefined);
   const adjacent = [{ start: 0, end: 1 }, { start: 1.4, end: 2 }, null, undefined, { start: 3, end: 4 }];
-  assert.equal(lineAt(1.2, adjacent, 1), 1, "a gap between two timed lines holds the previous speaker");
-  assert.equal(lineAt(2.5, adjacent, 2), undefined, "untimed lines between: no one, null or missing");
-  assert.equal(lineAt(3.5, adjacent, undefined), 5);
-  assert.equal(lineAt(2.5, [{ start: 0, end: 1 }, { start: 1.4, end: 2 }, null], 2), undefined, "an untimed last line: no one");
+  assert.equal(lineAt(1.2, adjacent), 1, "a gap holds its own preceding speaker, independent of where playback was before");
+  assert.equal(lineAt(2.5, adjacent), undefined, "untimed lines between: no one, null or missing");
+  assert.equal(lineAt(3.5, adjacent), 5);
+  assert.equal(lineAt(2.5, [{ start: 0, end: 1 }, { start: 1.4, end: 2 }, null]), undefined, "an untimed last line: no one");
 });
 
 function speakingFixture(ranges: Record<number, LineRange>, lineCount: number) {

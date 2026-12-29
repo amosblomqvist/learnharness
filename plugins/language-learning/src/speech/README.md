@@ -108,9 +108,12 @@ plugin keeps the key; use **Delete** to remove it.
   becomes **Pause** while playing, then **Resume**), a waveform that fills as the clip
   plays, the time, and a **1× | Slower** switch. Slower is 0.75×. Both speeds use the same
   recording with pitch preservation, and switching takes effect at once, also mid-play.
-  Every question starts at 1×. There is no seeking. The waveform is drawn from the decoded
-  clip; until the clip is ready the card shows a flat line and "Preparing audio…", and
-  where the browser can't decode it a plain progress line stands in.
+  Every question starts at 1× until the learner has chosen a speed. The player starts at
+  the left edge, with Play centred on the waveform. An empty waveform keeps its space
+  before audio arrives. The waveform is drawn from the decoded clip; where the browser
+  can't decode it a plain progress line stands in. Click the waveform to jump within
+  the part already heard. After the first full listen (or when replaying an answered
+  card), click anywhere in the clip. Single-line replay remains separate.
 - An open question asks for its clip once the learner has the card open (a card that is collapsed, or waiting for its
   reveal, asks for nothing), once per question
   (a remount plays the same clip). The four most recently shown open cards keep their
@@ -118,15 +121,19 @@ plugin keeps the key; use **Delete** to remove it.
   answers without a new generation. An answer lets the clip go, and a new **Pause between
   lines** lets every kept dialogue clip go. If that early request fails, nothing is shown:
   **Play** asks again, and only tries started by the learner count as failures. An
-  answered card loads its clip on **Play**.
-- One status line under the player says what Submit waits for, shows errors, and offers
-  the quiet links. The drill uses the same player (small on the answered card and the
+  answered card checks for a saved clip once when it nears the visible area (immediately
+  if the browser cannot observe visibility). The empty waveform stays in place until the
+  clip can be decoded. A lookup never generates speech; press **Play** at any time to
+  play or request the clip.
+- The status area under the player reserves one line and grows if needed for a longer
+  message or **Continue another way**. The drill uses the same player (small on the answered card and the
   submitted drill). The lesson summary's rows get the dialogue line rows' small **Play**
   and **Slower** buttons instead, with no waveform or time.
 - The answer is single-answer multiple choice or free recall, chosen by the agent.
   Options are shuffled per question.
 - **Submit** unlocks only after one **full playback**: one play from start to end at
-  any speed. Pausing, resuming and switching speed mid-play still count. Replay is
+  any speed. Pausing, resuming, replaying an already heard part and switching speed
+  mid-play still count; you cannot skip any unheard part. Replay is
   unlimited, and an earlier full playback still counts. `playbackRates` lists every speed a
   whole playback ran at: the speed it started at, and a speed switched to while it played
   (or chosen while paused and then resumed).
@@ -136,8 +143,9 @@ plugin keeps the key; use **Delete** to remove it.
   playback undoes this choice.
 - **Regenerate audio**: speech models are non-deterministic, so each take of the same text
   sounds a little different, and now and then one comes out wrong. Once a clip has loaded
-  (on an open question: once it has been heard all the way through), the status line
-  offers **Sounds off? Regenerate audio**. It asks ElevenLabs for a new
+  (on an open question: once it has been heard all the way through), **Regenerate audio**
+  appears quietly between the time and the speed switch, where space is already reserved.
+  It asks ElevenLabs for a new
   take of the same spoken text and replaces the saved clip, so later replays use the new
   one. It doesn't play by itself; press **Play**. On a pending question, Submit locks again
   once the new take is ready, and unlocks after one full playback of it. In a dialogue,
@@ -151,9 +159,13 @@ plugin keeps the key; use **Delete** to remove it.
   the box; pressing it again brings the typed text back. It also waits for one full
   playback. The agent receives `dontKnow`, a genuine gap and never a wrong answer, and the
   repository records it as "does not know" for the items in `payload.target`.
-- Multiple choice shows the app's **Confidence** slider under the options, as on a quiz.
-  Free recall has none. Once the audio is unavailable the slider is grayed out and no
-  confidence is sent. In a dialogue, each choice question has its own slider.
+- Multiple choice uses the app's option rows and **Confidence** slider. Up/Down moves between options;
+  Left/Right changes Confidence for the focused question. Tab leaves the option list without stopping on
+  the slider; it still reaches other questions and audio controls. Free recall has no Confidence slider.
+  Once the audio is unavailable the slider is grayed out and no confidence is sent.
+- Single-select lists with at most 26 options show letters in their shuffled order. The tutor sees the
+  picked letter and the map to its original options, one map per choice question in a dialogue. Answered
+  cards saved before the map was recorded keep their shuffled order but show no letters.
 - After answering, multiple choice shows correct/incorrect, ✓/✗ marks, the confidence and
   an optional **Why**. Free recall shows the learner's answer, or "I don't know", and the
   agent's committed answer.
@@ -198,8 +210,8 @@ normal speed.
 - If listening questions are not ready yet, the button opens Text-to-speech settings. This
   happens even when the selection is too long.
 - **Stop reading** in the session top bar stops it. It also cancels a read that is still
-  loading, so that read never plays. The button is greyed out when nothing is loading or
-  being read.
+  loading, so that read never plays. The button only appears while a read is loading or
+  playing.
 - Only one clip plays at a time. A new read stops the one before. Playing a question's
   audio also stops a read, and a read stops a question's audio.
 - Read-aloud clips use the same cache as question audio. A clip is kept apart from
@@ -233,9 +245,9 @@ it shows the cache warning and generates the audio again.
 ## Privacy and cost
 
 An open listening question, an open dialogue question, an open drill that plays audio and an open dictogloss ask for
-their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). All
-other audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line, a
-lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
+their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). Answered listening and dialogue cards and submitted drills near the visible area look for already saved audio to draw their waveform. That lookup does not call ElevenLabs, change the cache, or show an error on a miss.
+Otherwise audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line,
+a lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
 The spoken text, voice, model and, where it applies, language are sent to ElevenLabs when that exact audio is not
 already cached. **Regenerate audio** skips the cache. Read aloud sends no language, and nor does a model that takes
 no language code, such as Multilingual v2. Most spoken text is the tutor's, but your own words are

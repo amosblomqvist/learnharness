@@ -3,6 +3,7 @@
 import type { PluginConfidenceValue, PluginQuestionTypeDefinition } from "learnharness-plugin-api";
 import type { DeclaredTarget } from "../../speech/contract.ts";
 import { TARGET_SCHEMA } from "./declare.ts";
+import { GRADED_OPTION_LETTERS, optionResult } from "../../option-order.ts";
 
 interface LessonChoiceOption { label: string; value?: string }
 
@@ -94,10 +95,11 @@ export function lessonChoiceAnswerProblems(payload: LessonChoicePayload, answer:
 
 /** Called after validation. The learner's confidence belongs to the answer, not the grade. A multi-select answer is
  * right only when it is exactly the correct set. */
-export function gradeLessonChoice(payload: LessonChoicePayload, answer: LessonChoiceAnswer): { correct: boolean } | { dontKnow: true } {
-  if ("dontKnow" in answer) return { dontKnow: true };
+export function gradeLessonChoice(payload: LessonChoicePayload, answer: LessonChoiceAnswer, questionId?: string) {
+  const display = payload.multiSelect ? {} : optionResult(payload.options, questionId, lessonChoiceKey, "choices" in answer ? answer.choices[0] : undefined);
+  if ("dontKnow" in answer) return { dontKnow: true as const, ...display };
   const correct = lessonChoiceCorrect(payload);
-  return { correct: answer.choices.length === correct.length && correct.every(key => answer.choices.includes(key)) };
+  return { correct: answer.choices.length === correct.length && correct.every(key => answer.choices.includes(key)), ...display };
 }
 
 export const CHOICE_TYPE_ID = "choice";
@@ -108,7 +110,7 @@ export const CHOICE_LABEL = "Quiz";
 export const CHOICE_PREDICT_LABEL = "Prediction";
 export const CHOICE_LESSON_ONLY = "These questions are only available in language lessons.";
 
-const toolDescription = (phase: string) => `Pose one multiple-choice question ${phase}. Write the question in question. The learner picks from payload.options, one option, or several with payload.multiSelect true; the app adds "I don't know", so never add your own. The card marks the pick right or wrong, then shows the correct answer and payload.explanation. Write payload.explanation before payload.correctAnswer: reason first, then commit. The tested words go in payload.target. You receive the picked options, whether they are correct and the learner's confidence, or dontKnow. The call ends your turn.`;
+const toolDescription = (phase: string) => `Pose one multiple-choice question ${phase}. Write the question in question. The learner picks from payload.options, one option, or several with payload.multiSelect true; the app adds "I don't know", so never add your own. The card marks the pick right or wrong, then shows the correct answer and payload.explanation. Write payload.explanation before payload.correctAnswer: reason first, then commit. The tested words go in payload.target. You receive the picked options, whether they are correct and the learner's confidence, or dontKnow. The call ends your turn. ${GRADED_OPTION_LETTERS}`;
 
 /** The registration without the hooks that need the plugin's state (see the repository backend). */
 export const choiceDefinition = {

@@ -2,6 +2,9 @@ import type { JsonValue, PluginQuestionTypeDefinition, PluginConfidenceValue } f
 import { formatProblems, optionKey, type DeclaredTarget, type ListeningOption } from "./contract.ts";
 import { TARGET_SCHEMA } from "../repository/questions/declare.ts";
 import { confidenceSchema } from "./confidence.ts";
+import { dialogueOptionSeed, optionLetterDescription, optionResult } from "../option-order.ts";
+
+export const DIALOGUE_OPTION_LETTERS = optionLetterDescription("grading.result.questions[]", "payload.questions[].options");
 import { dialogueLength, dialogueLimit, LANGUAGE_TAG_PATTERN, MAX_DIALOGUE_LINES, PLAYBACK_RATES, spokenTextProblem, type PlaybackRate } from "./engine/limits.ts";
 import { baseLanguage, type ModelInfo, type VoiceRef } from "./engine/provider.ts";
 
@@ -270,11 +273,15 @@ export function dialogueAnswerProblems(payload: DialoguePayload, answer: Dialogu
 }
 
 /** Observations for the teacher. Choice questions are checked here; recall is judged by the teacher. */
-export function gradeDialogue(payload: DialoguePayload, answer: DialogueAnswer): JsonValue {
+export function gradeDialogue(payload: DialoguePayload, answer: DialogueAnswer, questionId?: string): JsonValue {
   if (answer.status === "audio_unavailable") return { modality: "listening", kind: "dialogue", outcome: "audio_unavailable", assessment: "unassessed" };
   const questions = payload.questions.map((question, index): JsonValue => {
     const given = answer.answers[index];
-    if (question.format === "choice") return { index: index + 1, format: "choice", correct: given !== undefined && "choice" in given && given.choice === question.correctAnswer.trim() };
+    if (question.format === "choice") {
+      const picked = given && "choice" in given ? given.choice : undefined;
+      return { index: index + 1, format: "choice", correct: picked === question.correctAnswer.trim(),
+        ...optionResult(question.options, questionId === undefined ? undefined : dialogueOptionSeed(questionId, index), optionKey, picked) };
+    }
     return { index: index + 1, format: "recall", ...(given !== undefined && "dontKnow" in given ? { dontKnow: true } : {}) };
   });
   const { playbackRates, lineReplays } = answer.playback;
@@ -288,7 +295,7 @@ export function gradeDialogue(payload: DialoguePayload, answer: DialogueAnswer):
   };
 }
 
-export type DialogueGrading = { outcome?: "audio_unavailable"; questions: { index: number; correct?: boolean }[] };
+export type DialogueGrading = { outcome?: "audio_unavailable"; questions: { index: number; correct?: boolean; optionOrder?: unknown }[] };
 
 export function readDialogueGrading(value: unknown): DialogueGrading {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { questions: [] };
@@ -296,8 +303,8 @@ export function readDialogueGrading(value: unknown): DialogueGrading {
   const questions = Array.isArray(record.questions)
     ? record.questions.flatMap(item => {
       if (!item || typeof item !== "object") return [];
-      const { index, correct } = item as Record<string, unknown>;
-      return typeof index === "number" ? [{ index, ...(typeof correct === "boolean" ? { correct } : {}) }] : [];
+      const { index, correct, optionOrder } = item as Record<string, unknown>;
+      return typeof index === "number" ? [{ index, ...(typeof correct === "boolean" ? { correct } : {}), ...(Object.hasOwn(item, "optionOrder") ? { optionOrder } : {}) }] : [];
     })
     : [];
   return { questions, ...(record.outcome === "audio_unavailable" ? { outcome: "audio_unavailable" as const } : {}) };
@@ -332,7 +339,7 @@ export function describeVoice(voice: VoiceRef): string {
   return `${voice.voiceId}${labels.length ? ` (${labels.join(", ")})` : ""}`;
 }
 
-const toolDescription = (phase: string) => `Pose a dialogue question ${phase}: ${MIN_SPEAKERS}–${MAX_SPEAKERS} speakers talk to each other, the learner overhears them and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about what they mean to each other. payload.speakers gives each speaker a scene role and one of the dialogue voices; payload.lines is the hidden conversation; payload.questions are choice or recall questions, each with a committed correctAnswer. question is the visible scene setup only. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback of the whole dialogue before submitting. On a recall question the learner can press "I don't know" instead of typing. You receive the answers (dontKnow for a recall question the learner did not know), a result per choice question, playbackRates/slowPlaybackUsed and which lines were replayed, or outcome "audio_unavailable".`;
+const toolDescription = (phase: string) => `Pose a dialogue question ${phase}: ${MIN_SPEAKERS}–${MAX_SPEAKERS} speakers talk to each other, the learner overhears them and answers 1–${MAX_DIALOGUE_QUESTIONS} questions about what they mean to each other. payload.speakers gives each speaker a scene role and one of the dialogue voices; payload.lines is the hidden conversation; payload.questions are choice or recall questions, each with a committed correctAnswer. question is the visible scene setup only. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback of the whole dialogue before submitting. On a recall question the learner can press "I don't know" instead of typing. You receive the answers (dontKnow for a recall question the learner did not know), a result per choice question, playbackRates/slowPlaybackUsed and which lines were replayed, or outcome "audio_unavailable". ${DIALOGUE_OPTION_LETTERS}`;
 
 export function dialogueInstructions(model: ModelInfo, voices: VoiceRef[]): string {
   return [

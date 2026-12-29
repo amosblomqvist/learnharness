@@ -9,6 +9,7 @@ import { LANGUAGE_TAG_PATTERN } from "../../speech/engine/limits.ts";
 import { fitIds, fitsOf } from "../words/word-identity.ts";
 import { MAX_RUN, firstWordRun, holdsWord, isWordText, itemOf, joinWords, namedForm, wordKeys } from "../words/word-match.ts";
 import { text } from "./json.ts";
+import { hingeOptionSeed, optionLetterDescription, optionResult } from "../../option-order.ts";
 
 export const HINGE_TYPE_ID = "hinge_reading";
 export const HINGE_TOOL = "hinge_reading";
@@ -421,7 +422,7 @@ export function hingeSubmissionProblems(payload: HingePayload, submission: Hinge
  * committed answer (or "I don't know"), and whether the learner looked that word up: by the declared-word rule, or
  * as the text writes it where `hingeSpans` places it, which the card sends for a tap on any part of it. The same letters
  * standing outside that place are another word. */
-export function processHinge(payload: HingePayload, submission: HingeSubmission, context: { store: Store; language: string; posed?: Posed }) {
+export function processHinge(payload: HingePayload, submission: HingeSubmission, context: { store: Store; language: string; posed?: Posed; problemId?: string }) {
   const n = submission.question;
   const entry = payload.target[n - 1] ?? {};
   const matcher = wordMatcher(context.store, context.language, entry, context.posed);
@@ -431,9 +432,11 @@ export function processHinge(payload: HingePayload, submission: HingeSubmission,
   // span is written so, as the card counts a tap only inside the span.
   const elsewhere = (w: string) => payload.text.some((line, s) => Array.isArray(line) && line.some((token, t) => token?.w === w && !(span && s === span.sentence - 1 && span.tokens.includes(t))));
   const lookedUp = (submission.tapped ?? []).some(w => (written !== "" && formKey(w, context.language) === written) || (matcher.matches(w) && !elsewhere(w)));
+  const question = questionOf(payload, n);
+  const display = optionResult(question?.options ?? [], context.problemId === undefined ? undefined : hingeOptionSeed(context.problemId, n), option => option.label.trim(), "choice" in submission ? submission.choice.trim() : undefined);
   const base = { question: n, word: entryWord(context.store, entry) };
-  if ("dontKnow" in submission) return { ...base, dontKnow: true, lookedUp };
-  return { ...base, correct: submission.choice.trim() === questionOf(payload, n)?.correctAnswer.trim(), lookedUp };
+  if ("dontKnow" in submission) return { ...base, dontKnow: true, lookedUp, ...display };
+  return { ...base, correct: submission.choice.trim() === question?.correctAnswer.trim(), lookedUp, ...display };
 }
 
 /** The registration without the hooks that need the plugin's state (see the repository backend). */
@@ -441,7 +444,7 @@ export const hingeDefinition = {
   id: HINGE_TYPE_ID,
   label: HINGE_LABEL,
   contractVersion: 1,
-  tool: { toolName: HINGE_TOOL, description: DESCRIPTION },
+  tool: { toolName: HINGE_TOOL, description: `${DESCRIPTION} ${optionLetterDescription("processing.result", "payload.questions[processing.result.question - 1].options")}` },
   problemSchema: hingeProblemSchema,
   submissionSchema: hingeSubmissionSchema,
 };

@@ -10,7 +10,7 @@ export interface ReadAloudDeps {
   call(method: string, input?: unknown): Promise<unknown>;
   onNotification(listener: (event: { topic: string; data?: unknown }) => void): () => void;
   openSettings(): void;
-  refreshActions(): void;
+  placeAction(placement: PluginActionPlacement): () => void;
   /** The activation's one-player slot, shared with question audio. */
   slot: PlaybackSlot;
   audio(): PlayerMedia;
@@ -31,7 +31,7 @@ function readStatus(value: unknown): ReadAloudStatus {
  * Read aloud: a selection action that speaks the selected tutor text with the listening voice
  * and model, at 1×, with no language (the provider detects it). It plays through the
  * activation's one-player slot, so a new read, or question audio, stops the one before.
- * "Stop reading" in the session top bar is enabled while read-aloud audio loads or plays;
+ * "Stop reading" appears in the session top bar only while read-aloud audio loads or plays;
  * pressed while loading, it cancels the read before it plays.
  */
 export function createReadAloud(deps: ReadAloudDeps) {
@@ -40,14 +40,20 @@ export function createReadAloud(deps: ReadAloudDeps) {
   // Settles once the saved settings are known; a status that can't be read counts as not set up.
   const loaded = deps.call("get-status").then(value => { status ??= readStatus(value); }, () => {});
   let player: SpeechPlayer | undefined;
-  let active = false, shown = false, scheduled = false, disposed = false;
-  // A start passes through "ready" between loading and playing; refreshing once per turn of
-  // the event loop means only a real change of Stop reading's state refreshes the actions.
+  let active = false, scheduled = false, disposed = false;
+  let unplaceStop: (() => void) | undefined;
+  const stopPlacement: PluginActionPlacement = { id: "stop-reading-top-bar", actionId: "stop-reading", location: "top-bar", sessions: ["teaching", "practice"] };
   const setActive = (next: boolean) => {
     active = next;
     if (scheduled) return;
     scheduled = true;
-    queueMicrotask(() => { scheduled = false; if (disposed || active === shown) return; shown = active; deps.refreshActions(); });
+    // Loading briefly passes through ready before playback starts. Keep the same placement through that transition.
+    queueMicrotask(() => {
+      scheduled = false;
+      if (disposed || active === !!unplaceStop) return;
+      if (active) unplaceStop = deps.placeAction(stopPlacement);
+      else { unplaceStop?.(); unplaceStop = undefined; }
+    });
   };
 
   const selectionAction: PluginSelectionAction = {
@@ -89,17 +95,15 @@ export function createReadAloud(deps: ReadAloudDeps) {
     run: () => { player?.stop(); },
   };
 
-  const stopPlacement: PluginActionPlacement = { id: "stop-reading-top-bar", actionId: "stop-reading", location: "top-bar", sessions: ["teaching", "practice"] };
-
   return {
-    selectionAction, stopAction, stopPlacement,
+    selectionAction, stopAction,
     dispose() {
       unsubscribe();
       const last = player;
       player = undefined;
       active = false;
       disposed = true;
-      last?.dispose();
+      try { unplaceStop?.(); } finally { unplaceStop = undefined; last?.dispose(); }
     },
   };
 }
