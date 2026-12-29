@@ -19,7 +19,7 @@ The custom app bar remains on all platforms. macOS has left traffic lights/syste
 
 ## Build pipeline
 
-Build **on each target OS**. Next traces native binaries for its build machine; a macOS standalone tree is not a Windows/Linux payload.
+Build **on the target OS and architecture**. Next traces native binaries for its build machine, so a Linux x64 standalone build cannot be packaged for Linux arm64.
 
 1. `npm ci`
 2. Run native renderer/browser-service tests in Electron's Node:
@@ -43,7 +43,7 @@ The release workflow also checks providers from the **packaged** payload under h
 
 `npm run desktop:dist` is the local **signed macOS** path using the `LH_NOTARY` keychain profile and Xcode `DEVELOPER_DIR`. It clears `dist` and `.next/standalone`, builds, checks the fresh provider trace, curates, runs the server smoke under **host Node**, and packages. It does not itself run the Electron-Node/post-package gates or the tag-upload workflow.
 
-For Windows/Linux, perform steps 1–6 on that OS, then:
+For Windows/Linux, perform steps 1–6 on the target OS and architecture, then:
 
 ```sh
 npx electron-builder --win --x64 --publish never     # Windows
