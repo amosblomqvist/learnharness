@@ -16,7 +16,9 @@
  */
 
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
 import { mathFromMarkdown } from "mdast-util-math";
+import { gfm } from "micromark-extension-gfm";
 import { math } from "micromark-extension-math";
 import { citationsToReadableText } from "./citations.ts";
 import type { LhMessage } from "./native-messages.ts";
@@ -101,6 +103,11 @@ function questionBody(question: unknown, learnerRecord: boolean): BodyLine[] {
 		// A leading fence needs its own line. Backtick fence info cannot contain backticks.
 		// Quoting confines even an unclosed fence without changing ordinary prompt layout.
 		if (/^ {0,3}(?:`{3,}[^`]*$|~{3,})/.test(firstLine)) return ["**Q:**", { quotedText: text, preserveTabStops: true }];
+		// A table delimiter starts with a pipe, colon or hyphen. Let GFM distinguish
+		// tables from headings, indented code, and footnote definitions.
+		if (/[\r\n][ \t]*[|:-]/.test(text) && fromMarkdown(text, questionMarkdown).children[0]?.type === "table") {
+			return ["**Q:**", { quotedText: text, preserveTabStops: true }];
+		}
 	}
 	return [`**Q:** ${text}`];
 }
@@ -143,6 +150,7 @@ function savedOptions(answer: SavedAnswer | undefined): NonNullable<QuestionAnsw
 }
 
 const optionMarkdown = { extensions: [math()], mdastExtensions: [mathFromMarkdown()] };
+const questionMarkdown = { extensions: [gfm(), math()], mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()] };
 
 /** CommonMark sees a GFM table header as prose. Check its delimiter row
  * separately: a header and delimiter must offer the same number of cells. */

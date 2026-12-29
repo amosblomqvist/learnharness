@@ -512,6 +512,39 @@ describe("learner record exports", () => {
 		assert.equal(fromMarkdown(md).children.filter(node => node.type === "heading").length, 1);
 	});
 
+	for (const [tool, shape, questionText] of [
+		["quiz", "outer pipes", "| Step | Result |\n| --- | --- |\n| Add | 4 |"],
+		["ask_user_question", "no outer pipes", "Step | Result\n--- | ---\nAdd | 4"],
+		["quiz", "leading blank lines and CRLF", "\r\n\r\n   | Step | Result |\r\n   | :--- | ---: |\r\n   | Add | 4 |"],
+		["ask_user_question", "escaped pipe in a single header", "| Step\\|part |\n| --- |\n| Add |"],
+		["quiz", "a link-definition-shaped header", "[guide]: /guide\n| --- |\nSee also"],
+	] as const) {
+		it(`${tool}: exports a question that starts with a table (${shape})`, () => {
+			const question = result("r1", "q1", tool, { questionText });
+			const md = exportSession([question, user("u1", "Next turn")]);
+			const doc = renderMarkdown(md);
+			const table = doc.querySelector("blockquote table");
+			assert.ok(table, "the table stays inside the question");
+			const cells = (root: NonNullable<typeof table>) => [...root.querySelectorAll("th, td")].map(cell => cell.textContent);
+			const original = renderMarkdown(questionText).querySelector("table");
+			assert.ok(original);
+			assert.deepEqual(cells(table), cells(original), "the question marker does not enter the header");
+			assert.equal(doc.querySelectorAll("h3").length, 2);
+			assert.equal(doc.querySelectorAll("blockquote h3").length, 0, "the next turn stays outside the question");
+			assert.ok(sessionMarkdown([question], { anchors: false }).includes(`**Q:** ${questionText}`), "model-facing text stays unchanged");
+		});
+	}
+
+	it("does not mistake other Markdown blocks for a leading table", () => {
+		for (const questionText of [
+			"Why | not?", "| A | B |\n| --- |\nData",
+			"## A | B\n| --- | --- |\n| x | y |", "\t| A | B |\n\t| --- | --- |\n\t| x | y |",
+			"   [^1]: an actual note\n:---:\nbody\n\nSee [^1].",
+		]) {
+			assert.ok(exportSession([result("r1", "q1", "quiz", { questionText })]).includes(`**Q:** ${questionText}`));
+		}
+	});
+
 	for (const tool of ["quiz", "ask_user_question"]) {
 		it(`${tool}: contains a leading code fence in the exported question`, () => {
 			const md = exportSession([
