@@ -1067,11 +1067,11 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
    inside a drag band, every NATIVE interactive element is automatically
    a no-drag island — "draggable anywhere that is not a clickable
    element" becomes structural, not per-child discipline. TopBar
-   contents can differ arbitrarily; buttons/inputs/links always stay
+   contents can differ arbitrarily; buttons/inputs/labels/links stay
    clickable with zero opt-out bookkeeping. Manual .lh-no-drag remains
    only for clickable NON-native elements (spans/divs with onClick —
    e.g. the graph chrome's control column). */
-.lh-electron .lh-drag :is(button, input, textarea, select, a, summary, [contenteditable]) {
+.lh-electron .lh-drag :is(button, input, textarea, select, label, a, summary, [contenteditable]) {
 	-webkit-app-region: no-drag;
 }
 /* 92px = measured lights' right edge (~75pt) + the lights' own 16px
@@ -1207,6 +1207,13 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	overscroll-behavior-x: contain;
 	scrollbar-width: thin;
 }
+/* Home's record switcher sits 4px left of the bar's content edge, where the
+   rail would cut it off. Start the rail at the bar's own edge instead; the
+   padding keeps its contents where they are. */
+header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow]:has(> [data-testid="home-record-top-bar"]) {
+	margin-left: -0.75rem;
+	padding-left: 0.75rem;
+}
 /* Scrollbar and nonbutton portions of the genuinely overflowing rail are
    interactive in Electron too; the ordinary blank drag strip is unchanged. */
 .lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
@@ -1264,6 +1271,23 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 }
 [data-page-frame]:has(.lh-wco-reveal:is(:not([hidden]), [data-right-panel-motion])) :is([data-page-surface-corner-close], [data-page-surface-corner-pin]) {
 	--lh-panel-reveal-offset: 3rem;
+}
+
+/* A record view's mount keeps the height left above the composer, so a view
+   that fills it or scrolls by itself stays clear. Longer content overflows the
+   mount and would run over the padding. The tail, a sibling of the mount,
+   follows it: home.tsx moves it down by the overflow. It takes no space of its
+   own (its margin cancels its height). */
+.lh-home-record-scroll {
+	--lh-home-record-clearance: calc(var(--lh-home-dock-height, 0px) + 3rem);
+	padding-bottom: var(--lh-home-record-clearance);
+}
+.lh-home-record-tail {
+	position: relative;
+	flex: none;
+	height: var(--lh-home-record-clearance);
+	margin-bottom: calc(-1 * var(--lh-home-record-clearance));
+	pointer-events: none;
 }
 
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */

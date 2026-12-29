@@ -3253,6 +3253,7 @@ the container; the host owns the frame (header, record switcher, composer).
 export interface PluginRecordView {
     recordKind: string;
     mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promise<void | PluginCleanup>;
+    mountTopBar?(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promise<void | PluginCleanup>;
 }
 ```
 
@@ -3262,6 +3263,7 @@ export interface PluginRecordView {
 
 - [recordKind](#pluginrecordview-recordkind)
 - [mount](#pluginrecordview-mount)
+- [mountTopBar](#pluginrecordview-mounttopbar)
 
 ### PluginRecordView recordKind
 
@@ -3277,6 +3279,26 @@ Mount the record body; the signal aborts on leaving the record, home or disable.
 
 ```ts
 mount(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promise<void | PluginCleanup>;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `signal` | `AbortSignal` |
+
+**Returns:** `void \| PluginCleanup \| Promise<void \| PluginCleanup>`.
+
+### PluginRecordView mountTopBar
+
+Put controls in a top bar above the record, after the record switcher. With
+this, home shows the app's own bar and the body starts below it. The container
+is a flex row as wide as the space left, and shrinks with the window. It has
+its own mount and signal: redrawing the body leaves it alone, and one of the
+two failing leaves the other. They mount in no guaranteed order. Both signals
+of a pair have aborted before either mount runs again. Older hosts ignore it.
+
+```ts
+mountTopBar?(container: HTMLElement, signal: AbortSignal): void | PluginCleanup | Promise<void | PluginCleanup>;
 ```
 
 | Parameter | Type |
