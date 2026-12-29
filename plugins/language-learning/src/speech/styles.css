@@ -40,7 +40,7 @@
 .lh-player__main {
   --lh-wave-height: 26px;
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   align-items: center;
   column-gap: 0.5rem;
   row-gap: 0.125rem;
@@ -155,6 +155,15 @@
   /* Keep the same two-line footprint for the action and the short busy messages in a narrow side panel. */
   .lh-player__row:has(.lh-player__speed) { min-block-size: 2.8em; }
   .lh-player__speed button { padding-inline: 5px; }
+}
+/* Beside the time, "Regenerate" no longer fits next to the speed switch: they move below it, each on its own line.
+   The text and buttons (fixed size) need 220px, the gaps between them 0.875rem. */
+@container (max-width: calc(220px + 0.875rem)) {
+  .lh-player__row { grid-column: 1 / -1; grid-row: 3; grid-template-columns: minmax(0, 1fr); }
+  .lh-player__row:has(.lh-player__speed) { grid-template-rows: minmax(2.8em, auto) auto; }
+  .lh-player__listen-count, .lh-player__speed { grid-area: 2 / 1; justify-self: start; }
+  .lh-player__listen-count { white-space: normal; }
+  .lh-player__speed button { padding-inline: 4px; }
 }
 .lh-player .lh-listening-lines { margin-block-start: 0.25rem; }
 .lh-player--compact { gap: 0.25rem; margin: 0; padding: 0; }
