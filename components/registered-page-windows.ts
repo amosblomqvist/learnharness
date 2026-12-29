@@ -1,5 +1,6 @@
 import type { PluginSurfaceTarget } from "@/src/core";
 import { floatingViewport } from "./floating-window";
+import { dockPreference } from "./page-widget-dock-preference";
 import { defaultPluginFloatingFrame } from "./plugin-floating-window";
 import type { PluginFrontendManager, RegisteredPageWindowSource } from "./plugin-manager";
 import { findCurrentSurfaceBoundary, requireSurfaceBoundary, type SurfaceBoundary } from "./plugin-surface-targets";
@@ -12,20 +13,21 @@ interface Opening {
 	dispose(): void;
 }
 const pages = new WeakMap<SurfaceBoundary, Map<string, Opening>>();
+const windowId = (source: RegisteredPageWindowSource) => ["plugin-window", source.pluginId, source.id] as const;
 const matches = (entry: PanelIntent, key: string) => panelIdentityKey(entry.id) === key;
 
 function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: RegisteredPageWindowSource, explicit: boolean): Opening | undefined {
 	const { panelView, readPanelContext, rightPanel: panel, signal, body } = boundary;
 	if (signal.aborted || source.signal.aborted || !panelView || !readPanelContext) return;
 	const layouts = rightPanelLayouts(body.ownerDocument);
-	const id = ["plugin-window", source.pluginId, source.id] as const;
-	const key = panelIdentityKey(id);
+	const id = windowId(source), key = panelIdentityKey(id);
 	let openings = pages.get(boundary);
 	if (!openings) { openings = new Map(); pages.set(boundary, openings); }
 	const live = openings;
 	const existing = live.get(key);
+	const panelEntry = () => panel?.getSnapshot().entries.find(entry => entry.identity && panelIdentityKey(entry.identity) === key);
 	const select = () => {
-		const entry = panel?.getSnapshot().entries.find(entry => entry.identity && panelIdentityKey(entry.identity) === key);
+		const entry = panelEntry();
 		if (entry) panel?.select(entry.id);
 	};
 	if (existing?.source === source && (!explicit || !existing.failed)) {
@@ -73,6 +75,8 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 		if (!explicit && !pinned && !(floating && source.presentation === "floating")) { stop(); return; }
 		const intent = (frame?: PanelIntent["frame"]): PanelIntent => ({ id, ...(frame && { frame }) });
 		const win = body.ownerDocument.defaultView;
+		const preference = source.dockable ? dockPreference(body.ownerDocument, id) : undefined;
+		const preferDocked = explicit && !pinned && !(floating && source.presentation === "floating") && preference?.prefersDocked();
 		let frame = source.presentation === "floating" ? (pinned ?? floating)?.frame : undefined;
 		if (!frame && source.presentation === "floating" && win) {
 			const next = defaultPluginFloatingFrame(boundary, floatingViewport(win, true));
@@ -80,7 +84,7 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 		}
 		try {
 			handle = ui.mountRegisteredWindow(source, { boundary, passive: !explicit, pinned: source.dockable ? pinned : undefined, frame, intent,
-				close: opening.dispose, failed,
+				preferDocked, rememberDock: preference?.remember, close: opening.dispose, failed,
 				commitFrame(next) {
 					if (!current() || opening.failed) return;
 					if (panel) panel.updateFloating(intent(next));
@@ -89,7 +93,7 @@ function openWindow(ui: PluginUiStore, boundary: SurfaceBoundary, source: Regist
 			});
 			if (!current() || opening.failed) { handle.dispose(); handle = undefined; return; }
 			if (explicit && pinned && source.dockable) select();
-			else if (explicit && source.presentation === "floating" && !floating) {
+			else if (explicit && source.presentation === "floating" && !floating && !panelEntry()) {
 				if (panel) panel.rememberFloating(intent(frame));
 				else layouts.update(panelView, previous => ({ ...previous, floating: [...previous.floating ?? [], intent(frame)] }));
 			}
@@ -107,6 +111,13 @@ export function openRegisteredPageWindow(ui: PluginUiStore, source: RegisteredPa
 	const opening = openWindow(ui, boundary, source, true);
 	if (!opening) throw new Error("Page window target is no longer active");
 	return Object.freeze({ dispose: opening.dispose });
+}
+
+export function closeRegisteredPageWindow(source: RegisteredPageWindowSource, target?: PluginSurfaceTarget): void {
+	const boundary = target === undefined ? findCurrentSurfaceBoundary(document) : requireSurfaceBoundary(target);
+	if (!boundary?.stack?.isConnected) return;
+	const opening = pages.get(boundary)?.get(panelIdentityKey(windowId(source)));
+	if (opening?.source === source) opening.dispose();
 }
 
 export function restoreRegisteredPageWindows(boundary: SurfaceBoundary, manager: PluginFrontendManager, ui: PluginUiStore): () => void {

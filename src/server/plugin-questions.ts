@@ -4,19 +4,22 @@ import { newMessageId, nativeAnswerContent, pendingPluginQuestionOf, pluginQuest
 import { validatePluginSubmissionImages, type PluginSubmissionImages } from "../core/plugin-submissions.ts";
 import {
 	samePluginQuestionOccurrence, validatePluginQuestionAnswer, clonePluginQuestionJson, freezePluginQuestionValue, pluginQuestionCancellationText,
+	matchesPluginQuestionAvailability, pluginQuestionNeedsReveal,
 	type PluginQuestionAnswer, type PluginQuestionCancellation, type PluginQuestionOccurrence,
-	type PluginQuestionSnapshot, type PluginQuestionGradingOutcome,
+	type PluginSavedQuestionSnapshot, type PluginQuestionGradingOutcome,
 } from "../core/plugin-questions.ts";
 import type { NativePluginQuestionDefinition } from "../agent/plugin-question-tools.ts";
 import type { ChatStore } from "../core/ports.ts";
 import { emit } from "../core/events.ts";
 import { isTurnRunning } from "./turn-liveness.ts";
 import { getPluginHost } from "./plugins.ts";
+import { classifyChatSessionKind } from "./session-kinds.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 
 export type QuestionTypeResolution =
 	| { status: "available"; definition: NativePluginQuestionDefinition; signal: AbortSignal; requireActive(): void }
-	| { status: "incompatible" | "unavailable" };
+	| { status: "incompatible"; availability?: "selected" }
+	| { status: "unavailable" };
 export type QuestionTypeResolver = (pluginId: string, typeId: string, contractVersion: number) => QuestionTypeResolution;
 export interface PluginQuestionAnswerInput {
 	type: "plugin-question-answer";
@@ -40,18 +43,19 @@ function nativeResult(occurrence: PluginQuestionOccurrence, details: PluginQuest
 		content: nativeAnswerContent(text, details.kind === "plugin-question" ? details.images : undefined), isError: false, timestamp: Date.now(),
 	} as LhMessage;
 }
-function requireCurrent(messages: readonly LhMessage[], input: { questionId?: string; occurrence: PluginQuestionOccurrence }): PluginQuestionSnapshot {
+function requireCurrent(messages: readonly LhMessage[], input: { questionId?: string; occurrence: PluginQuestionOccurrence }): PluginSavedQuestionSnapshot {
 	const pending = pendingPluginQuestionOf(messages);
 	if (!pending || input.questionId !== pending.questionId || !samePluginQuestionOccurrence(input.occurrence, pending.occurrence))
 		throw new ChatInputError("This question is no longer pending. Sync the saved session before trying again.");
 	return pending;
 }
 
-function requiresGrading(snapshot: PluginQuestionSnapshot): boolean {
-	return snapshot.protocolVersion === 2 && snapshot.requiresGrading === true;
+function requiresGrading(snapshot: PluginSavedQuestionSnapshot): boolean {
+	return snapshot.requiresGrading === true;
 }
-function hasRequiredGrader(snapshot: PluginQuestionSnapshot, definition: NativePluginQuestionDefinition): boolean {
-	return !requiresGrading(snapshot) || (definition.id === snapshot.typeId && definition.contractVersion === snapshot.contractVersion && typeof definition.gradeAnswer === "function");
+function supportsQuestion(snapshot: PluginSavedQuestionSnapshot, definition: NativePluginQuestionDefinition): boolean {
+	return definition.id === snapshot.typeId && definition.contractVersion === snapshot.contractVersion
+		&& matchesPluginQuestionAvailability(snapshot, definition) && (!requiresGrading(snapshot) || typeof definition.gradeAnswer === "function");
 }
 function gradingOutcome(value: unknown): PluginQuestionGradingOutcome {
 	let copy;
@@ -69,7 +73,7 @@ function gradingError(error: unknown): string {
 }
 
 export interface PreparedPluginQuestionSubmission {
-	snapshot: PluginQuestionSnapshot;
+	snapshot: PluginSavedQuestionSnapshot;
 	signal: AbortSignal;
 	grade?: (signal: AbortSignal) => Promise<PluginQuestionGradingOutcome>;
 	finish(record: { id: string; messages: LhMessage[] }, grading?: PluginQuestionGradingOutcome): LhMessage[];
@@ -80,7 +84,7 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 	const snapshot = requireCurrent(record.messages, input);
 	const savedContract = JSON.stringify(snapshot), chatId = record.id;
 	const resolution = resolve(snapshot.pluginId, snapshot.typeId, snapshot.contractVersion);
-	if (resolution.status !== "available" || !hasRequiredGrader(snapshot, resolution.definition)) throw new ChatInputError("Question unavailable");
+	if (resolution.status !== "available" || !supportsQuestion(snapshot, resolution.definition)) throw new ChatInputError("Question unavailable");
 	const { signal: activationSignal, requireActive } = resolution;
 	const gradeAnswer = resolution.definition.gradeAnswer;
 	const requireAuthority = (signal?: AbortSignal) => {
@@ -90,7 +94,7 @@ export function preparePluginQuestionSubmission(record: { id: string; messages: 
 		if (activationSignal.aborted || signal?.aborted) throw new ChatInputError("Question unavailable");
 	};
 	requireAuthority();
-	const readingApplicable = snapshot.variant === "teach" && snapshot.input.type === "check";
+	const readingApplicable = pluginQuestionNeedsReveal(snapshot);
 	let images: PluginSubmissionImages | undefined;
 	try { images = input.images === undefined ? undefined : validatePluginSubmissionImages(input.images); }
 	catch (error) { throw new ChatInputError(error instanceof Error ? error.message : "Invalid submitted images"); }
@@ -204,7 +208,7 @@ export function pluginQuestionAvailabilityOf(record: { messages: LhMessage[] }, 
 	let available = false;
 	try {
 		const current = resolve?.(pending.pluginId, pending.typeId, pending.contractVersion);
-		if (current?.status === "available" && !current.signal.aborted && (!pending.requiresAnswerRefinement || typeof current.definition.validateAnswer === "function") && hasRequiredGrader(pending, current.definition)) {
+		if (current?.status === "available" && !current.signal.aborted && (!pending.requiresAnswerRefinement || typeof current.definition.validateAnswer === "function") && supportsQuestion(pending, current.definition)) {
 			current.requireActive();
 			available = true;
 		}
@@ -216,14 +220,15 @@ export function pluginQuestionCompatibilityAppends(record: { messages: LhMessage
 	const pending = pendingPluginQuestionOf(record.messages);
 	if (pending) {
 		const resolution = resolve(pending.pluginId, pending.typeId, pending.contractVersion);
-		return resolution.status === "incompatible" ? [cancellation(pending.occurrence, pending.questionId, "incompatible")] : [];
+		return resolution.status === "incompatible" && matchesPluginQuestionAvailability(pending, resolution)
+			? [cancellation(pending.occurrence, pending.questionId, "incompatible")] : [];
 	}
 	const unreadable = unreadablePending(record.messages);
 	return unreadable?.quietEligible ? [cancellation(unreadable.occurrence, unreadable.questionId, "unreadable-protocol")] : [];
 }
 
 /** Re-read after startup awaits; never write over an active native turn. No migration or wake. */
-export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore, chatId: string): Promise<void> {
+export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore, chatId: string, isCurrent?: (record: NonNullable<ReturnType<ChatStore["getChat"]>>) => boolean): Promise<void> {
 	if (isTurnRunning(chatId)) return;
 	const initial = chatStore.getChat(chatId);
 	if (!initial) return;
@@ -233,7 +238,9 @@ export async function reconcilePluginQuestionCompatibility(chatStore: ChatStore,
 	try { host = await getPluginHost(); } catch { return; } // unavailable keeps the saved question pending
 	if (isTurnRunning(chatId)) return;
 	const record = chatStore.getChat(chatId);
-	if (!record) return;
+	// Read-only plugin history must stay byte-for-byte unchanged, even if a
+	// pending question's live registration asks for compatibility cancellation.
+	if (!record || (isCurrent ? !isCurrent(record) : classifyChatSessionKind(record, host).status === "unavailable")) return;
 	const appends = pluginQuestionCompatibilityAppends({ messages: projectNativePoseMessages(record) }, (pluginId, typeId, version) => host.resolveQuestionType(pluginId, typeId, version));
 	if (!appends.length) return;
 	chatStore.saveMessages(chatId, [...record.messages, ...appends]);
