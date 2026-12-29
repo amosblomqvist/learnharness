@@ -73,6 +73,7 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 	/** Shorter, to sit in a row of 28px controls. */
 	compact?: boolean;
 }) {
+	const frameRef = useRef<HTMLDivElement>(null);
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useState({ left: false, right: false });
 	// Set by a click, whose own scroll is animated.
@@ -117,9 +118,10 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 	// Chromium sometimes sent the row a sideways wheel and didn't scroll it. The
 	// cause isn't known (crbug.com/598261008 looks similar, no more), so the row
 	// scrolls itself. Cancelled at the ends too, where a swipe could go back a page.
+	// On the frame, so that a wheel over an arrow counts as well.
 	useEffect(() => {
-		const row = rowRef.current;
-		if (!row) return;
+		const frame = frameRef.current, row = rowRef.current;
+		if (!frame || !row) return;
 		const onWheel = (event: WheelEvent) => {
 			// A wheel that can't be cancelled is one the browser is scrolling with.
 			if (!event.cancelable || event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
@@ -128,8 +130,8 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 			event.preventDefault();
 			row.scrollTo({ left: clamp(view, view.left + event.deltaX), behavior: "instant" });
 		};
-		row.addEventListener("wheel", onWheel, { passive: false }); // React's onWheel can't cancel
-		return () => row.removeEventListener("wheel", onWheel);
+		frame.addEventListener("wheel", onWheel, { passive: false }); // React's onWheel can't cancel
+		return () => frame.removeEventListener("wheel", onWheel);
 	}, []);
 
 	const page = (direction: "left" | "right") => {
@@ -139,7 +141,7 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 		scrollRow(row, pageSegments(view, spans, direction), true);
 	};
 	return (
-		<div className="relative w-fit max-w-full overflow-hidden rounded-md border border-border/60 bg-background">
+		<div ref={frameRef} className="relative w-fit max-w-full overflow-hidden rounded-md border border-border/60 bg-background">
 			<div ref={rowRef} data-testid={testId} onScroll={measure} className="lh-overlay-scroll flex items-center gap-0.5 overflow-x-auto overscroll-x-contain p-0.5">
 				{segments.map(({ id, label, icon }, i) => (
 					<button
