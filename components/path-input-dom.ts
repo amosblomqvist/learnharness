@@ -59,6 +59,20 @@ export function readPathInput(root: HTMLElement): string {
 	return segments(root).map((part) => part.text).join("");
 }
 
+/** Deleting a line's last character makes Chromium hold the empty line open with
+ *  a BR directly after the caret. The model never leaves an unmarked BR behind,
+ *  so right after a deletion that one BR is not a line break. After a drop it is.
+ *  Reads only: the repaint replaces the nodes. */
+export function readPathInputAfterDelete(root: HTMLElement): string {
+	const value = readPathInput(root);
+	const native = root.ownerDocument.getSelection?.();
+	const caret = readPathSelection(root);
+	if (native?.anchorNode !== root || !caret || caret.anchor !== caret.focus) return value;
+	const next = root.childNodes[native.anchorOffset] as Element | undefined;
+	if (next?.nodeType !== 1 || next.tagName !== "BR" || next.hasAttribute(PATH_CARET_ATTRIBUTE)) return value;
+	return value.slice(0, caret.focus) + value.slice(caret.focus + 1);
+}
+
 /** Map a logical UTF-16 offset to a DOM boundary, snapping a chip interior atomically. */
 export function pathInputPoint(root: HTMLElement, offset: number): DOMPoint {
 	const parts = segments(root);

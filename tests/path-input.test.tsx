@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PathInput, INSERT_CITATION_EVENT, INSERT_FILE_PATHS_EVENT, UPDATE_CITATION_EVENT } from "../components/path-input.tsx";
 import {
 	PATH_CARET_ATTRIBUTE, PATH_SOURCE_ATTRIBUTE, PathInputHistory, adjacentPathRange, atomicPathRange,
-	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput,
+	insertCitation, insertFilePaths, normalizePathEdit, normalizePathInputValue, pathInputOffset, pathInputPoint, pathInputStaticRange, readPathInput, readPathInputAfterDelete,
 	readNativePathInputChips, readPathSelection, renderPathInput, replacePathSelection, restorePathSelection,
 } from "../components/path-input-dom.ts";
 import { quoteFilePath } from "../src/core/file-paths.ts";
@@ -63,6 +63,32 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "");
 	root.innerHTML = "a<br>b";
 	assert.equal(readPathInput(root), "a\nb");
+});
+
+test("dropped line breaks stay in the draft", async () => {
+	for (const [html, value] of [
+		["A<br>", "A\n"],
+		["<b>A</b><br>", "A\n"],
+		["<b>A</b><br><br>", "A\n\n"],
+		["<b>A<br></b>", "A\n"],
+		["A\n<br>", "A\n\n"],
+		["<br>", "\n"],
+		["<b>A<br></b><i>B</i>", "A\nB"],
+		['<span style="color:red">A<br></span><span>B</span>', "A\nB"],
+	] as const) {
+		const f = await fixture("");
+		await f.event("beforeinput", { inputType: "insertFromDrop", isComposing: false });
+		// Chromium keeps the field's empty text node after the dropped markup.
+		f.root.innerHTML = html;
+		f.root.append(f.doc.createTextNode(""));
+		// The caret position a deletion would leave: only the kind of edit tells them apart.
+		const at = [...f.root.childNodes].findLastIndex((node) => node.nodeName === "BR");
+		if (at >= 0) Object.assign(f.selection, { anchorNode: f.root, anchorOffset: at, focusNode: f.root, focusOffset: at });
+		await f.event("input", { inputType: "insertFromDrop" });
+		assert.equal(f.value, value, html);
+		assert.equal(readPathInput(f.root), value, html);
+		await cleanup?.(); cleanup = undefined;
+	}
 });
 
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {
@@ -342,6 +368,50 @@ test("Enter after typing into an empty composer keeps the browser-created text n
 	assert.ok(f.root.firstChild === typed, "Enter edits the typed node instead of replacing it");
 	assert.equal(f.root.childNodes.length, 2, "the empty boundary node is dropped; only the caret placeholder follows");
 	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
+});
+
+test("deleting a line's last character leaves no extra newline anywhere, and undo brings it back", async () => {
+	const chip = "`/notes.pdf`", cite = serializeCitation({ version: 1, chatId: "one", messageId: "m", text: "Saved", start: 0, end: 5, prefix: "", suffix: "." });
+	// [text left, caret, the nodes and caret position Chromium leaves]: recorded in a real browser on every kind of line.
+	for (const [value, caret, shape, at] of [
+		["", 0, ["br"], 0], ["", 0, ["br", ""], 0], ["a\n", 2, ["a\n", "br"], 1], ["a\n\n", 3, ["a\n\n", "br"], 1],
+		[chip, 0, ["br", 0, ""], 0], [chip, chip.length, ["", 0, "br"], 2], [chip + cite, chip.length, ["", 0, "br", 1, ""], 2], [`${cite}\n`, cite.length + 1, ["", 0, "\n", "br"], 3],
+	] as const) for (const inputType of ["deleteContentBackward", "deleteContentForward"]) {
+		const full = `${value.slice(0, caret)}x${value.slice(caret)}`;
+		const f = await fixture(full);
+		f.select(inputType === "deleteContentBackward" ? caret + 1 : caret);
+		await f.event("beforeinput", { inputType, isComposing: false });
+		const chips = [...f.root.querySelectorAll(`[${PATH_SOURCE_ATTRIBUTE}]`)];
+		f.root.replaceChildren(...shape.map((part) => part === "br" ? f.doc.createElement("br") : typeof part === "number" ? chips[part]! : f.doc.createTextNode(part)));
+		Object.assign(f.selection, { anchorNode: f.root, anchorOffset: at, focusNode: f.root, focusOffset: at });
+		await f.event("input", { inputType });
+		const label = JSON.stringify([value, shape, inputType]);
+		assert.equal(f.value, value, label);
+		assert.deepEqual(readPathSelection(f.root), { anchor: caret, focus: caret }, label);
+		assert.equal(f.root.dataset.empty, String(!value), label);
+		assert.equal(f.root.querySelectorAll("br").length, value.endsWith("\n") ? 1 : 0, `${label}: only our caret line box is left`);
+		await f.event("keydown", { key: "z", metaKey: true });
+		assert.equal(f.value, full, label);
+		await cleanup?.(); cleanup = undefined;
+	}
+});
+
+test("only an unmarked BR directly after a collapsed caret is skipped after a deletion", () => {
+	const root = editor(), doc = root.ownerDocument;
+	const read = (html: string, anchorOffset: number, focusOffset = anchorOffset, inText = false) => {
+		root.innerHTML = html;
+		const node = inText ? root.firstChild! : root;
+		Object.assign(doc, { getSelection: () => ({ anchorNode: node, anchorOffset, focusNode: node, focusOffset }) });
+		return readPathInputAfterDelete(root);
+	};
+	assert.equal(read("a<br>b", 1), "ab");
+	assert.equal(read("a<br><br>b", 1), "a\nb", "one line break at most");
+	assert.equal(read("a<br>b", 0), "a\nb", "not at the caret");
+	assert.equal(read("a<br>b", 2), "a\nb", "before the caret");
+	assert.equal(read("a<br>b", 1, 2), "a\nb", "a selection");
+	assert.equal(read("ab<br>c", 1, 1, true), "ab\nc", "a caret inside text");
+	assert.equal(read(`a<br ${PATH_CARET_ATTRIBUTE}>\nb`, 1), "a\nb", "our own caret line box");
+	assert.equal(read(`a<span ${PATH_SOURCE_ATTRIBUTE}="chip">c</span>`, 1), "achip", "a chip after the caret");
 });
 
 test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
