@@ -152,9 +152,15 @@ function openPopover(anchor: HTMLElement, props: PluginPopoverProps, { signal }:
   node.setAttribute("role", "dialog");
   node.setAttribute("aria-label", props.title);
   document.body.append(node);
-  const lifetime = new AbortController();
   assert.equal(typeof props.content, "function");
-  const cleanup = (props.content as Exclude<PluginPopoverProps["content"], HTMLElement>)(node, lifetime.signal);
+  const content = props.content as Exclude<PluginPopoverProps["content"], HTMLElement>;
+  // As the app does in development: it mounts the content twice, and the first mount's cleanup runs last.
+  const first = new AbortController(), firstCleanup = content(node, first.signal);
+  first.abort();
+  node.replaceChildren();
+  const lifetime = new AbortController();
+  const cleanup = content(node, lifetime.signal);
+  if (typeof firstCleanup === "function") firstCleanup();
   const dispose = () => {
     lifetime.abort();
     if (typeof cleanup === "function") cleanup();
