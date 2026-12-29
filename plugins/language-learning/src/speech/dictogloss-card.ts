@@ -3,8 +3,8 @@
  * listen spent in the backend when it starts so a reload gives no extra listen, with Play and Pause
  * only (no Stop, no 0.75×, no Regenerate) and Retry and Continue another way when the audio fails; the rebuild
  * box, which opens after the second listen, with "I don't know" beside it; and "Show text", which ends the passage. The
- * passage is never on the page before "Show text". The submitted card shows the passage beside the rebuild and, once the
- * background check has saved it, each judged word's result, with no replay. */
+ * passage is never on the page before "Show text". The submitted card starts with the rebuild, then the check's status,
+ * the passage and, once saved, each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
 import { mountTypedDontKnow, DONT_KNOW_LABEL } from "./dont-know.ts";
@@ -465,8 +465,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
 /** A text with each span marked by its result (or neutral while there is none). Where spans overlap, a right word's
  * span wins, so a word the learner got right never shows another word's miss; otherwise the earlier span wins and the
  * rest are left out. */
-function markedText(document: Document, text: string, marks: { span: TextSpan; result: WordOutcome }[]): HTMLElement {
-  const node = element(document, "p", "lh-dictogloss__text");
+function markText(node: HTMLElement, text: string, marks: { span: TextSpan; result: WordOutcome }[]): void {
+  const document = node.ownerDocument;
   const valid = marks.filter(m => Number.isInteger(m.span.start) && Number.isInteger(m.span.end) && m.span.start >= 0 && m.span.end <= text.length && m.span.start < m.span.end);
   const byPlace = (a: { span: TextSpan }, b: { span: TextSpan }) => a.span.start - b.span.start || b.span.end - a.span.end;
   const rank = (m: { result: WordOutcome }) => (m.result === "right" ? 0 : 1);
@@ -474,36 +474,62 @@ function markedText(document: Document, text: string, marks: { span: TextSpan; r
   for (const m of [...valid].sort((a, b) => rank(a) - rank(b) || byPlace(a, b))) {
     if (!kept.some(k => m.span.start < k.span.end && k.span.start < m.span.end)) kept.push(m);
   }
+  const parts: (HTMLElement | string)[] = [];
   let at = 0;
   for (const { span, result } of kept.sort(byPlace)) {
-    if (span.start > at) node.append(text.slice(at, span.start));
+    if (span.start > at) parts.push(text.slice(at, span.start));
     const mark = element(document, "span", "lh-dictogloss__mark", text.slice(span.start, span.end));
     mark.setAttribute("data-result", result);
-    node.append(mark);
+    parts.push(mark);
     at = span.end;
   }
-  if (at < text.length) node.append(text.slice(at));
-  return node;
+  if (at < text.length) parts.push(text.slice(at));
+  node.replaceChildren(...parts);
 }
 
-/** The submitted card's body for one look at the result: "Checking…" (or the counts and the legend once checked), the
- * passage beside the rebuild with the judged words marked in both, and a row per judged word. */
-function resultParts(document: Document, answer: AnswerResult | null, card: { submission: Extract<DictoglossSubmission, { status: "answered" }>; passage: string; learned<T extends HTMLElement>(node: T): T }): HTMLElement[] {
+/** Mount the rebuild, feedback and passage once. Updating the check only changes the marks and the result below the
+ * rebuild, not the rebuild's position. */
+function mountResultParts(body: HTMLElement, card: { submission: Extract<DictoglossSubmission, { status: "answered" }>; passage: string; learned<T extends HTMLElement>(node: T): T }) {
+  const document = body.ownerDocument;
   const { submission, passage, learned } = card;
   const dontKnow = "dontKnow" in submission;
-  const checked = answer?.state === "checked";
-  /** The state line, and the neutral mark of every judged word, before the answer is checked. */
-  const waiting: WordOutcome = dontKnow ? "didntKnow" : answer?.state === "not_checked" ? "not_checked" : "checking";
-  const words = answer?.words ?? [];
-  const parts: HTMLElement[] = [];
-  if (!checked) {
-    const line = element(document, "p", "lh-dictogloss__state");
-    mountResult(line, waiting);
-    parts.push(line);
-  } else {
+  const side = (kind: string, heading: string, text: HTMLElement) => {
+    const node = element(document, "section", `lh-dictogloss__side lh-dictogloss__side--${kind}`);
+    node.append(element(document, "h3", "lh-dictogloss__heading", heading), text);
+    return node;
+  };
+  const rebuildText = "rebuild" in submission ? learned(element(document, "p", "lh-dictogloss__text", submission.rebuild))
+    : element(document, "p", "lh-dictogloss__text lh-typed-dont-know", DONT_KNOW_LABEL);
+  const feedback = element(document, "div", "lh-dictogloss__feedback");
+  const passageText = learned(element(document, "p", "lh-dictogloss__text", passage));
+  body.append(side("rebuild", DICTOGLOSS_CARD_TEXT.rebuildHeading, rebuildText), feedback, side("passage", DICTOGLOSS_CARD_TEXT.passageHeading, passageText));
+  const list = element(document, "section", "lh-dictogloss__words");
+  const rows = element(document, "ul", "lh-dictogloss__rows");
+  list.append(element(document, "h3", "lh-dictogloss__heading", DICTOGLOSS_CARD_TEXT.wordsHeading), rows);
+  let rebuildMarked = false;
+  return (answer: AnswerResult | null) => {
+    const checked = answer?.state === "checked";
+    const waiting: WordOutcome = dontKnow ? "didntKnow" : answer?.state === "not_checked" ? "not_checked" : "checking";
+    const words = answer?.words ?? [];
+    const marks = (spans: AnswerResult["passageSpans"], neutral: WordOutcome | undefined) => (spans ?? []).flatMap((parts, i) => {
+      const word = words[i];
+      return word && parts ? parts.map(span => ({ span, result: neutral ?? word.result })) : [];
+    });
+    markText(passageText, passage, marks(answer?.passageSpans, checked ? undefined : waiting));
+    if ("rebuild" in submission && (checked || rebuildMarked)) {
+      const rebuildMarks = checked ? marks(answer?.rebuildSpans, undefined) : [];
+      rebuildMarked = rebuildMarks.length > 0;
+      markText(rebuildText, submission.rebuild, rebuildMarks);
+    }
+    if (!checked) {
+      const line = element(document, "p", "lh-dictogloss__state");
+      mountResult(line, waiting);
+      feedback.replaceChildren(line);
+      list.remove();
+      return;
+    }
     const counts = Object.fromEntries(RESULTS.map(result => [result, 0])) as Record<Result, number>;
     for (const w of words) if ((RESULTS as readonly string[]).includes(w.result)) counts[w.result as Result]++;
-    parts.push(element(document, "p", "lh-dictogloss__counts", DICTOGLOSS_CARD_TEXT.counts(counts)));
     const legend = element(document, "div", "lh-dictogloss__legend");
     for (const result of RESULTS) {
       const key = element(document, "span", "lh-dictogloss__key");
@@ -513,39 +539,20 @@ function resultParts(document: Document, answer: AnswerResult | null, card: { su
       key.append(swatch, RESULT_TEXT[result]);
       legend.append(key);
     }
-    parts.push(legend);
-  }
-  // Before the check the judged words are marked neutral; once checked each takes its result's colour.
-  const markOf = (i: number): WordOutcome => (checked ? words[i]!.result : waiting);
-  const passageMarks = (answer?.passageSpans ?? []).flatMap((spans, i) => (i < words.length ? (spans ?? []).map(span => ({ span, result: markOf(i) })) : []));
-  const rebuildMarks = checked ? (answer?.rebuildSpans ?? []).flatMap((spans, i) => (i < words.length ? (spans ?? []).map(span => ({ span, result: words[i]!.result })) : [])) : [];
-  const pair = element(document, "div", "lh-dictogloss__pair");
-  const side = (kind: string, heading: string, text: HTMLElement) => {
-    const node = element(document, "section", `lh-dictogloss__side lh-dictogloss__side--${kind}`);
-    node.append(element(document, "h3", "lh-dictogloss__heading", heading), text);
-    return node;
-  };
-  const rebuildText = "rebuild" in submission ? learned(markedText(document, submission.rebuild, rebuildMarks)) : element(document, "p", "lh-dictogloss__text lh-typed-dont-know", DONT_KNOW_LABEL);
-  pair.append(side("passage", DICTOGLOSS_CARD_TEXT.passageHeading, learned(markedText(document, passage, passageMarks))), side("rebuild", DICTOGLOSS_CARD_TEXT.rebuildHeading, rebuildText));
-  parts.push(pair);
-  if (checked && words.length) {
-    const list = element(document, "section", "lh-dictogloss__words");
-    list.append(element(document, "h3", "lh-dictogloss__heading", DICTOGLOSS_CARD_TEXT.wordsHeading));
-    const rows = element(document, "ul", "lh-dictogloss__rows");
-    for (const w of words) {
+    feedback.replaceChildren(element(document, "p", "lh-dictogloss__counts", DICTOGLOSS_CARD_TEXT.counts(counts)), legend);
+    if (!words.length) { list.remove(); return; }
+    rows.replaceChildren(...words.map(w => {
       const row = element(document, "li", "lh-dictogloss__word");
       row.append(learned(element(document, "span", "lh-dictogloss__wordline", RESULT_LINES.wordLine(w.form, w.pronunciation, w.meaning))));
       mountResult(row, w.result);
       if (w.owes) comesBackLater(row, w.form);
-      rows.append(row);
-    }
-    list.append(rows);
-    parts.push(list);
-  }
-  return parts;
+      return row;
+    }));
+    if (!list.parentNode) body.append(list);
+  };
 }
 
-/** The passage beside the rebuild (or "I don't know"), and "Checking…" until the
+/** The rebuild (or "I don't know") first, then "Checking…" and the passage until the
  * background check has saved the result; then the counts, the legend, the judged words coloured in both, and a row per
  * judged word with its pronunciation, meaning, result and "comes back later". "Not checked." with no colours for a
  * skipped batch. "I don't know" is Didn't know at once. The text shown and audio
@@ -579,7 +586,7 @@ export function mountDictoglossSubmitted(container: HTMLElement, props: Paramete
     let gone = false;
     cleanups.push(() => { gone = true; });
 
-    const render = (answer: AnswerResult | null) => body.replaceChildren(...resultParts(document, answer, { submission, passage, learned }));
+    const render = mountResultParts(body, { submission, passage, learned });
     render(null);
 
     // A reply older than one already shown is ignored; a look that fails changes nothing.

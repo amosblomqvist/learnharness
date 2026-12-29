@@ -15,7 +15,7 @@ import { mountDialogueEditor } from "../../src/speech/dialogue-editor.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import { textDirection } from "../../src/repository/page/words-nodes.ts";
 import type { HingePayload } from "../../src/repository/questions/hinge-reading.ts";
-import { flush, newDocument } from "./words-dom.ts";
+import { flush, mountDisclosure, newDocument } from "./words-dom.ts";
 import { answerWidgets, optionWidgets } from "../option-widgets.ts";
 
 // Text in the language being learned carries its language and its own direction; the
@@ -57,8 +57,10 @@ it("the hinge card: the text runs in the text's direction with its language, the
 
   const done = newDocument().createElement("div");
   mountHingeSubmitted(done, { ...base, input: { statement: "?", payload: { ...HINGE, modelSolution: "x" } }, submission: { status: "answered", question: 1, choice: "A book", tapped: [] },
-    processing: { result: { question: 1, word: "كتاب", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call });
+    processing: { result: { question: 1, word: "كتاب", correct: true, lookedUp: false } } } as never, { ui: { ...optionWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call });
   await flush();
+  done.querySelector<HTMLButtonElement>(".host-disclosure")!.click();
+  assert.deepEqual(unmarked(done.querySelector(".lh-hinge__text")), ["ar", "rtl"], "the reopened text follows the composer");
   const shown = done.querySelector(".lh-hinge__shown")!;
   assert.deepEqual([shown.getAttribute("lang"), shown.getAttribute("dir")], ["ar", "rtl"]);
   const wordLine = done.querySelector(".lh-hinge__wordline")!;
@@ -79,7 +81,7 @@ it("the story card: the story runs in its own direction, and so does every line 
   assert.deepEqual(unmarked(container.querySelector(".lh-story__task")), [null, null]);
   assert.deepEqual(unmarked(container.querySelector(".lh-story__who")), [null, null]);
   const done = newDocument().createElement("div");
-  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: answerWidgets as never });
+  mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never, { ui: { ...answerWidgets, mountDisclosure } as never });
   assert.equal(done.querySelector("[data-test-learner-answer]")!.getAttribute("dir"), "auto");
 });
 
@@ -110,9 +112,10 @@ it("the story card learns the chat's language from the backend: the lines and an
   const done = newDocument().createElement("div");
   const reply = { answers: [{ submission: { status: "answered", text: "عندي كتاب.", startShown: false }, state: "checked", words: [{ form: "كتاب", pronunciation: "kitāb", meaning: "book", result: "right", owes: false }] }] };
   mountStorySubmitted(done, { ...base, input: { statement: "?", payload: { ...arabic, modelSolution: "x" } }, submission: { status: "answered", text: "عندي كتاب.", startShown: false } } as never,
-    { ui: { ...answerWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
+    { ui: { ...answerWidgets, mountDisclosure, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never, call: async (op: string) => (op === "practice-results" ? reply : op === "chat-language" ? { language: "ar" } : {}) });
   await flush();
-  await flush();
+  done.querySelector<HTMLButtonElement>(".host-disclosure")!.click();
+  assert.deepEqual([...done.querySelectorAll(".lh-story__said")].map(unmarked), [["ar", "rtl"], ["ar", "rtl"], ["ar", "rtl"]]);
   const wordLine = done.querySelector(".lh-story-result__word")!;
   assert.deepEqual([wordLine.getAttribute("lang"), wordLine.getAttribute("dir")], ["ar", "auto"]);
   assert.deepEqual(unmarked(done.querySelector("[data-test-learner-answer]")), [null, "auto"], "the learner's sentence: its own direction only, as before");

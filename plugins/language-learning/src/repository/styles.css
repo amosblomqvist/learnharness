@@ -367,9 +367,8 @@
 .lh-story__helped { margin: 0.375rem 0 0; color: var(--foreground, #e6e6e6); font-size: 12px; font-weight: 500; }
 .lh-story__helped[hidden] { display: none; }
 .lh-story__start { display: flex; margin-top: 0.5rem; }
-/* The hinge reading card. The text stays on screen in one card; its words are buttons, pronunciation
- * above each word, hidden until the toggle. A looked-up word is underlined with dots, not told by colour alone. The
- * questions follow the drill's card (lh-listening-*). */
+/* Hinge reading: pronunciation above each word, hidden until the toggle. In the editor, words are tappable and a
+ * looked-up word is underlined with dots. In the transcript, the expanded text has no word buttons. */
 .lh-hinge__card { margin: 0 0 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border, #434343); border-radius: 0.75rem; background: var(--card, transparent); min-width: 0; }
 .lh-hinge__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem 0.75rem; margin-bottom: 0.375rem; }
 .lh-hinge__head > * { min-width: 0; }
@@ -393,10 +392,10 @@
   background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
-.lh-hinge__word:hover { background: var(--accent, #262626); border-color: var(--border, #434343); }
-.lh-hinge__word:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 1px; }
+button.lh-hinge__word { cursor: pointer; }
+button.lh-hinge__word:hover { background: var(--accent, #262626); border-color: var(--border, #434343); }
+button.lh-hinge__word:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 1px; }
 .lh-hinge__word[data-looked="true"] .lh-hinge__w { text-decoration: underline dotted; text-underline-offset: 4px; }
 .lh-hinge__pron { visibility: hidden; color: var(--muted-foreground, #8d8d8d); font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
 .lh-hinge__text[data-pronunciation="shown"] .lh-hinge__pron { visibility: visible; }
