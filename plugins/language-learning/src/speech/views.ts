@@ -47,7 +47,7 @@ export function audioUnavailableNote(document: Document): HTMLElement {
 /** What the listening cards play with. `environment` is the page's audio by default; tests give fakes. */
 export type CardDeps = { ui: ChoiceCardUi; load: Load; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; store: PlaybackStore; environment?: PlayerEnvironment; whenOpen?: WhenOpen };
 
-/** Pending question: gated audio above the authored question. The player asks for the clip once the card is open,
+/** Pending question: gated audio below the authored question. The player asks for the clip once the card is open,
  * once per question (a remount reuses it). */
 export function mountQuestion(container: HTMLElement, props: MountContext<ListeningPayload>, deps: CardDeps): () => void {
   if (props.signal.aborted) return () => {};
@@ -56,11 +56,11 @@ export function mountQuestion(container: HTMLElement, props: MountContext<Listen
   const cleanups: (() => void)[] = [];
   const dispose = combine(cleanups);
   try {
+    cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
     cleanups.push(mountGatedAudio(container, {
       load: options => deps.load(text, language, options), subject: "listening", id: questionId, chatId: props.chatId, store: deps.store,
       ...(deps.environment ? { environment: deps.environment } : {}), ...(deps.whenOpen ? { whenOpen: deps.whenOpen } : {}),
     }, "pending", signal));
-    cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }
@@ -96,7 +96,7 @@ export function mountListeningOptions(container: HTMLElement, ui: AnsweredOption
   return mountOptionRecord(slot, ui, label, rows, signal);
 }
 
-/** Answered card: verdict, options or answers, then the transcript with replay. */
+/** Answered card: the question and player keep their places; the transcript follows the answer. */
 export function mountAnswered(container: HTMLElement, props: AnsweredContext<ListeningPayload, ListeningAnswer>, deps: CardDeps & { ui: DisclosureUi & LearnerAnswerUi }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
@@ -113,33 +113,31 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     else if (grading.correct !== undefined) cleanups.push(mountBadge(header, deps.ui, grading.correct ? "correct" : "incorrect", grading.correct ? "var(--lh-success)" : "var(--lh-error)", signal));
 
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
+    cleanups.push(mountGatedAudio(container, {
+      load: options => deps.load(payload.audio.text, payload.audio.language, options), subject: "listening", id: props.questionId, chatId: props.chatId, store: deps.store,
+      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(payload.audio.text, payload.audio.language) } : {}),
+      ...(deps.environment ? { environment: deps.environment } : {}),
+    }, "replay", signal));
     const body = element(document, "div", "lh-listening-answered");
     container.append(body);
     cleanups.push(() => body.remove());
 
-    if (answer.status === "audio_unavailable") {
-      body.append(audioUnavailableNote(document));
-    } else if (payload.format === "choice" && "choice" in answer) {
-      cleanups.push(mountListeningOptions(body, deps.ui, "Answer options", payload.options ?? [], payload.correctAnswer, answer.choice, props.questionId, payload.audio.language, signal, grading));
-      cleanups.push(mountConfidenceRecord(body, deps.ui, answer.confidence, "Confidence", signal));
-      cleanups.push(mountWhySection(footer, deps.ui, payload.explanation, signal));
-    } else if ("text" in answer || "dontKnow" in answer) {
-      cleanups.push("dontKnow" in answer ? mountSkippedAnswer(body) : mountLearnerText(body, deps.ui, answer.text, signal, payload.audio.language));
-      cleanups.push(mountAnswerSection(footer, deps.ui, "Answer", [{ markdown: payload.correctAnswer, dir: "auto" }], signal));
-    }
+    const choice = payload.format === "choice" && "choice" in answer;
+    const typed = "text" in answer || "dontKnow" in answer;
+    if (answer.status === "audio_unavailable") body.append(audioUnavailableNote(document));
+    else if (choice) cleanups.push(mountListeningOptions(body, deps.ui, "Answer options", payload.options ?? [], payload.correctAnswer, answer.choice, props.questionId, payload.audio.language, signal, grading));
+    else if (typed) cleanups.push("dontKnow" in answer ? mountSkippedAnswer(body) : mountLearnerText(body, deps.ui, answer.text, signal, payload.audio.language));
 
     const transcript = element(document, "div", "lh-listening-transcript");
     transcript.append(element(document, "div", "lh-listening-transcript__label", "Transcript"));
     const transcriptText = element(document, "p", "lh-listening-transcript__text lh-prose", payload.audio.text);
     inLanguage(transcriptText, payload.audio.language);
     transcript.append(transcriptText);
-    footer.append(transcript);
-    cleanups.push(() => transcript.remove());
-    cleanups.push(mountGatedAudio(transcript, {
-      load: options => deps.load(payload.audio.text, payload.audio.language, options), subject: "listening", id: props.questionId, chatId: props.chatId, store: deps.store,
-      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(payload.audio.text, payload.audio.language) } : {}),
-      ...(deps.environment ? { environment: deps.environment } : {}),
-    }, "replay", signal));
+    body.append(transcript);
+    if (choice) {
+      cleanups.push(mountConfidenceRecord(body, deps.ui, answer.confidence, "Confidence", signal));
+      cleanups.push(mountWhySection(footer, deps.ui, payload.explanation, signal));
+    } else if (typed) cleanups.push(mountAnswerSection(footer, deps.ui, "Answer", [{ markdown: payload.correctAnswer, dir: "auto" }], signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }

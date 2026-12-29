@@ -513,13 +513,15 @@ const checking = { answers: [{ submission: REBUILD, state: "checking", passageSp
 const checked = { answers: [{ submission: REBUILD, state: "checked", passageSpans: SPANS, rebuildSpans: [[{ start: 4, end: 7 }], [], [{ start: 10, end: 12 }]],
   words: [word("博物馆", "bówùguǎn", "museum", "right", false), word("参观", "cānguān", "to visit", "saidAnotherWay", true), word("香菜", "xiāngcài", "cilantro", "miss", true)] }] };
 
-test("at Submit the submitted card shows the passage beside the rebuild, the judged words marked neutral, and Checking…, with no colours and no list yet", async () => {
+test("at Submit the card shows the rebuild, then Checking…, then the passage with neutral marks, and no list yet", async () => {
   const c = submitted(REBUILD, [checking]);
   assert.equal(c.$(".lh-dictogloss__state")!.textContent, "Checking…", "at once, before the backend answers");
   await flush();
   assert.equal(c.looks(), 1, "one look when the card mounts");
   assert.deepEqual(c.calls[0]!.input, { chatId: "c1", problemId: "p1" });
-  assert.deepEqual([...c.container.querySelectorAll(".lh-dictogloss__side h3")].map(h => h.textContent), ["The passage", "Your rebuild"]);
+  const parts = [...c.container.querySelectorAll(".lh-dictogloss__side h3, .lh-dictogloss__state")];
+  assert.deepEqual(parts.map(node => node.textContent), ["Your rebuild", "Checking…", "The passage"]);
+  assert.equal(c.container.querySelector("audio, button"), null, "no replay after answering");
   assert.equal(c.$(".lh-dictogloss__side--passage .lh-dictogloss__text")!.textContent, PASSAGE);
   assert.equal(c.$(".lh-dictogloss__side--rebuild .lh-dictogloss__text")!.textContent, REBUILD.rebuild);
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage"), [["参观", "checking"], ["博物馆", "checking"], ["香菜", "checking"]], "neutral marks, in text order");
@@ -534,12 +536,19 @@ test("at Submit the submitted card shows the passage beside the rebuild, the jud
 test("on the plugin's changed notice the card looks again and, once checked, shows the counts, the legend, the passage and the rebuild coloured, and each judged word with its pronunciation, meaning, result and comes back later", async () => {
   const c = submitted(REBUILD, [checking]);
   await flush();
+  const rebuild = c.$(".lh-dictogloss__side--rebuild")!;
+  const rebuildText = rebuild.querySelector(".lh-dictogloss__text");
+  const passage = c.$(".lh-dictogloss__side--passage")!;
   c.setReply(checked);
   for (const listener of c.listeners.notification) listener({ topic: "changed" });
   await flush();
   assert.equal(c.looks(), 2);
   assert.equal(c.$(".lh-dictogloss__state"), null, "Checking… goes");
-  assert.equal(c.$(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way");
+  assert.ok(c.$(".lh-dictogloss__side--rebuild") === rebuild && rebuild.querySelector(".lh-dictogloss__text") === rebuildText, "checking keeps the rebuild in place");
+  assert.ok(c.$(".lh-dictogloss__side--passage") === passage, "checking keeps the passage in place");
+  const parts = [...c.container.querySelectorAll(".lh-dictogloss__side h3, .lh-dictogloss__counts, .lh-dictogloss__legend, .lh-dictogloss__words h3")];
+  assert.deepEqual(parts.map(node => node.classList.contains("lh-dictogloss__legend") ? "legend" : node.textContent),
+    ["Your rebuild", "1 right · 1 miss · 1 said another way", "legend", "The passage", "The judged words"]);
   assert.deepEqual([...c.container.querySelectorAll(".lh-dictogloss__legend .lh-dictogloss__key")].map(node => [node.textContent, node.querySelector("[data-result]")!.getAttribute("data-result")]),
     [["Right", "right"], ["Right, with help", "helped"], ["Miss", "miss"], ["Said another way", "saidAnotherWay"], ["Didn't know", "didntKnow"]]);
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage"), [["参观", "saidAnotherWay"], ["博物馆", "right"], ["香菜", "miss"]]);

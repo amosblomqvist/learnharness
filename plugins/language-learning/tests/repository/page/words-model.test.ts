@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  ALL, anyFilter, cleared, filterCounts, initialState, matchesSearch, openingLanguage, searchKey, shownInOrder, sortWords, visibleWords, wordGroups,
+  ALL, anyFilter, filterCounts, initialState, matchesSearch, openingLanguage, searchKey, shownInOrder, sortWords, visibleWords, wordGroups,
   type WordsState,
 } from "../../../src/repository/page/words-model.ts";
 import { FILTER_LABELS, LEVEL_NAMES, NOT_ASSESSED } from "../../../src/repository/page/words-text.ts";
@@ -135,14 +135,10 @@ test("filters combine with AND, and each count follows the other active filters,
   assert.equal(filterCounts(all, state({ level: "produces", filters: { due: true } as never })).filters.due, 0, "the level narrows the other counts");
 });
 
-test("one Clear clears filters, the level and the search, and keeps the language and the sort", () => {
-  const busy = state({ language: "zh", query: "mai", level: "produces", sort: "az", filters: { due: true } as never });
-  assert.ok(anyFilter(busy));
-  const after = cleared(busy);
-  assert.ok(!anyFilter(after));
-  assert.equal(after.language, "zh");
-  assert.equal(after.sort, "az");
-  assert.ok(!anyFilter(state()));
+test("Clear has something to clear with a filter, a level or a search, but not with a language or sort alone", () => {
+  assert.ok(!anyFilter(state({ language: "zh", sort: "az" })));
+  assert.ok(anyFilter(state({ filters: { due: true } as never })));
+  assert.ok(anyFilter(state({ level: "produces" })));
   assert.ok(anyFilter(state({ query: "x" })));
 });
 

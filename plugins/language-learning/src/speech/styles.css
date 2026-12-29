@@ -37,10 +37,13 @@
 /* Full-width transport, with time beneath the outline Play and room for metadata beside it. */
 .lh-player { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; margin-block-end: 0.75rem; }
 .lh-player--small { margin-block: 0.375rem 0; }
+/* Replay follows the same spacing as the composer when it's in the card body. */
+.lh-listening-prompt + .lh-player--small,
+:is(.lh-listening-dialogue, .lh-listening-answered) > .lh-player--small { margin-block: 0 0.75rem; }
 .lh-player__main {
-  --lh-wave-height: 26px;
+  --lh-wave-height: 36px;
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-columns: var(--lh-wave-height) minmax(0, 1fr);
   align-items: center;
   column-gap: 0.5rem;
   row-gap: 0.125rem;
@@ -59,8 +62,9 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
+  inline-size: var(--lh-wave-height);
   block-size: var(--lh-wave-height);
-  padding: 0 0.5rem;
+  padding: 0;
   border: 1px solid var(--border, #434343);
   border-radius: 0.375rem;
   background: var(--background, #262626);
@@ -71,7 +75,7 @@
 .dark .lh-player__play { border-color: var(--input, #434343); background: color-mix(in srgb, var(--input, #434343) 30%, transparent); }
 .lh-player__play:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent, #262626); color: var(--accent-foreground, #e6e6e6); }
 .dark .lh-player__play:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--input, #434343) 50%, transparent); }
-.lh-player__play svg { inline-size: 14px; block-size: 14px; }
+.lh-player__play svg { inline-size: 18px; block-size: 18px; }
 .lh-player__play:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
 .lh-player__play:disabled, .lh-player__play[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 .lh-player__play[data-state="error"] { border: 1px solid var(--lh-error, #ef4444); background: transparent; color: var(--lh-error, #ef4444); }
@@ -94,10 +98,10 @@
 .lh-player__track { position: relative; flex: 1; block-size: 3px; border-radius: 999px; background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 30%, transparent); overflow: hidden; }
 .lh-player__fill { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0; border-radius: inherit; background: var(--foreground, #e6e6e6); }
 .lh-player__row {
-  grid-column: 2;
+  grid-column: 1 / -1;
   grid-row: 2;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-columns: minmax(11ch, max-content) minmax(0, 1fr) max-content;
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
@@ -106,17 +110,12 @@
   font-size: var(--text-xs, 0.75rem);
 }
 .lh-player__time, .lh-player__listen-count { color: var(--muted-foreground, #8d8d8d); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.lh-player__time {
-  grid-area: 2 / 1;
-  direction: ltr;
-  min-inline-size: 11ch;
-  text-align: center;
-  font: var(--text-xs, 0.75rem)/1.4 var(--font-ui);
-}
-.lh-player__listen-count, .lh-player__speed { grid-area: 1 / 2; }
+/* Its line is kept while no clip has loaded, so nothing moves when the time appears. */
+.lh-player__time { grid-area: 1 / 1; min-block-size: 1.4em; direction: ltr; text-align: start; line-height: 1.4; }
+.lh-player__listen-count, .lh-player__speed { grid-area: 1 / 3; }
 .lh-player__speed { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border, #434343); border-radius: 0.5rem; }
-.lh-player__row .lh-player__status { grid-area: 1 / 1; }
-.lh-player__row .lh-listening-regenerate { color: var(--muted-foreground, #8d8d8d); text-align: start; }
+.lh-player__row .lh-player__status { grid-area: 1 / 2; }
+.lh-player__row .lh-listening-regenerate { color: var(--muted-foreground, #8d8d8d); text-align: start; overflow-wrap: normal; }
 .lh-player__row .lh-listening-regenerate:hover:not([aria-disabled="true"]) { color: var(--foreground, #e6e6e6); }
 .lh-player__speed button {
   block-size: 22px;
@@ -151,19 +150,21 @@
 /* Keep the action (and focus ring) in place; only its label is replaced. */
 .lh-player__status[data-replacing] .lh-listening-regenerate { color: transparent; text-decoration: none; cursor: default; }
 .lh-player__status [aria-disabled="true"] { cursor: default; }
-@container (max-width: 20rem) {
-  /* Keep the same two-line footprint for the action and the short busy messages in a narrow side panel. */
-  .lh-player__row:has(.lh-player__speed) { min-block-size: 2.8em; }
+/* In the app's 11px font, time (11ch), the longest busy label (18ch) and speed labels (8ch)
+   take about 245px; the full-size switch adds 44px and the gaps add 0.75rem. */
+@container (max-width: calc(289px + 0.75rem)) {
+  /* Reserve two lines for the action and short busy messages whenever they may wrap. */
+  .lh-player__row:has(.lh-player__speed) .lh-player__status { min-block-size: 2.8em; align-content: center; }
   .lh-player__speed button { padding-inline: 5px; }
 }
-/* Beside the time, "Regenerate" no longer fits next to the speed switch: they move below it, each on its own line.
-   The text and buttons (fixed size) need 220px, the gaps between them 0.875rem. */
-@container (max-width: calc(220px + 0.875rem)) {
-  .lh-player__row { grid-column: 1 / -1; grid-row: 3; grid-template-columns: minmax(0, 1fr); }
-  .lh-player__row:has(.lh-player__speed) { grid-template-rows: minmax(2.8em, auto) auto; }
-  .lh-player__listen-count, .lh-player__speed { grid-area: 2 / 1; justify-self: start; }
-  .lh-player__listen-count { white-space: normal; }
-  .lh-player__speed button { padding-inline: 4px; }
+/* In the app's 11px font, time (11ch), "Regenerate" (10ch) and speed labels (8ch)
+   take about 192px; the switch adds 28px and the two column gaps add 0.75rem. */
+@container (max-width: calc(220px + 0.75rem)) {
+  .lh-player__row { grid-template-columns: minmax(0, 1fr); }
+  .lh-player__row .lh-player__status { grid-area: 2 / 1; }
+  .lh-player__listen-count, .lh-player__speed { grid-area: 3 / 1; justify-self: start; }
+  .lh-player__time, .lh-player__listen-count { white-space: normal; overflow-wrap: anywhere; }
+  .lh-player__speed button { padding-inline: 3px; }
 }
 .lh-player .lh-listening-lines { margin-block-start: 0.25rem; }
 .lh-player--compact { gap: 0.25rem; margin: 0; padding: 0; }
@@ -402,20 +403,18 @@
 .lh-dictogloss__heading { margin: 0 0 0.375rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.04em; }
 .lh-dictogloss__passage { margin: 0; font-size: var(--lh-prose-size, 16px); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* The dictogloss submitted card. The passage and the rebuild side
-   by side, stacked when the card is narrow; each judged word marked neutral until checked, then in its result's colour
-   from the host's tokens, so light and dark follow the app. */
+/* Dictogloss after submission: rebuild, status, passage, judged words. Neutral marks take the result's colour after
+   checking, without affecting the rebuild's width. */
 .lh-dictogloss-result { min-width: 0; }
 .lh-dictogloss__state, .lh-dictogloss__counts { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
 .lh-dictogloss__counts { font-weight: 500; }
 .lh-dictogloss__legend { display: flex; flex-wrap: wrap; gap: 0.25rem 0.875rem; margin: 0 0 0.5rem; color: var(--muted-foreground, #8d8d8d); font-size: 12px; }
 .lh-dictogloss__key { display: inline-flex; align-items: center; gap: 0.3rem; }
 .lh-dictogloss__swatch { display: inline-block; width: 0.875rem; height: 0.875rem; border-radius: 0.2rem; }
-.lh-dictogloss__pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.5rem; margin: 0 0 0.5rem; }
-.lh-dictogloss__side { padding: 0.5rem 0.75rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
+.lh-dictogloss__side { margin: 0 0 0.5rem; padding: 0.5rem 0.75rem; border: 1px solid var(--border, #434343); border-radius: 0.5rem; min-width: 0; }
 .lh-dictogloss__side--rebuild { background: var(--card, transparent); }
 .lh-dictogloss__text { margin: 0; font-size: var(--lh-prose-size, 16px); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.lh-dictogloss__mark { border-radius: 0.2rem; padding: 0 1px; }
+.lh-dictogloss__mark { border-radius: 0.2rem; }
 .lh-dictogloss__mark[data-result="checking"], .lh-dictogloss__mark[data-result="not_checked"] { text-decoration: underline dotted var(--muted-foreground, #8d8d8d); text-underline-offset: 4px; }
 .lh-dictogloss__mark[data-result="right"], .lh-dictogloss__swatch[data-result="right"] { background: color-mix(in srgb, var(--lh-success, #22c55e) 20%, transparent); box-shadow: inset 0 -2px 0 var(--lh-success, #22c55e); }
 .lh-dictogloss__mark[data-result="helped"], .lh-dictogloss__swatch[data-result="helped"] { background: color-mix(in srgb, var(--lh-warning, #f59e0b) 18%, transparent); box-shadow: inset 0 -2px 0 var(--lh-warning, #f59e0b); }

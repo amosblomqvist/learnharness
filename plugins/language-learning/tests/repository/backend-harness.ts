@@ -1,6 +1,6 @@
 import path from "node:path";
 import { type TestContext } from "node:test";
-import type { ChatRecord, PluginBackendContext, PluginTaskOutcome } from "learnharness-plugin-api";
+import type { ChatRecord, PluginBackendContext, PluginInference, PluginStorage, PluginTaskOutcome } from "learnharness-plugin-api";
 import { activate } from "../../src/repository/backend.ts";
 import { Store } from "../../src/repository/store/store.ts";
 import { storageIn, tempDir } from "./helpers.ts";
@@ -12,7 +12,10 @@ export const flush = async () => { for (let i = 0; i < 20; i++) await new Promis
 
 /** A hand-built backend context with fake workers that record extract calls. */
 export async function harness(t: TestContext, chats: { id: string; updatedAt: string; messages: unknown[]; kind?: string; createdAt?: string }[], opts: { languages?: string[]; extractNow?: (chatId: string) => unknown;
-  catalog?: () => Promise<unknown>; complete?: (request: any) => Promise<unknown>; seed?: (store: Store) => void | Promise<void>; worker?: (definitionId: string) => PluginTaskOutcome["status"] } = {}) {
+  catalog?: () => Promise<unknown>; complete?: (request: any) => Promise<unknown>; seed?: (store: Store) => void | Promise<void>; worker?: (definitionId: string) => PluginTaskOutcome["status"];
+  inference?(info: { signal: AbortSignal; dataDirectory: string }): Pick<PluginInference, "catalog" | "complete">;
+  storage?(original: PluginStorage): PluginStorage;
+} = {}) {
   const temp = tempDir();
   t.after(temp.dispose);
   const pre = await Store.open(storageIn(temp.dir));
@@ -34,14 +37,15 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
   const outcomes = new Map<string, PluginTaskOutcome>();
   const controller = new AbortController();
   const announced: string[] = [];
+  const storage = storageIn(temp.dir, controller.signal);
   const ctx = {
     manifest: { id: "language-learning" },
     dataDirectory: temp.dir,
-    storage: storageIn(temp.dir, controller.signal),
+    storage: opts.storage?.(storage) ?? storage,
     signal: controller.signal,
     cleanup() {},
     learning: { getSession: (id: string) => records.get(id) ?? null, listSessions: () => [...records.values()] },
-    inference: {
+    inference: opts.inference?.({ signal: controller.signal, dataDirectory: temp.dir }) ?? {
       catalog: opts.catalog ?? (async () => ({ rolePins: { extractor: { model: { provider: "fake", id: "m" } }, auditor: { model: { provider: "fake", id: "m" } } } })),
       complete: opts.complete ?? (async () => { throw new Error("no model calls in this test"); }),
     },
@@ -105,6 +109,8 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
     },
     /** The running plugin's repository, for arranging and reading data. */
     db: () => running,
+    signal: controller.signal,
+    disable: () => { controller.abort(); dispose(); },
     emit: (type: string, chatId: string) => { for (const l of listeners) l({ type, chatId }); },
     /** The app restarts the plugin: its backend's memory starts empty, its files stay. */
     async restart() { dispose(); dispose = await start(); },

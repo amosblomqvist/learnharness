@@ -175,23 +175,24 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   };
 }
 
-/** A submitted answer: the options with the pick marked, the typed text or "I don't know", and for hear drills a replay. No verdict
- * and no transcript: the practice agent concludes the drill. */
+/** A submitted answer: for hear drills replay precedes the marked options or typed answer, as in the editor.
+ * No verdict and no transcript: the practice agent concludes the drill. */
 export function mountDrillSubmitted(container: HTMLElement, props: Parameters<NonNullable<PluginSelectedProblemRenderer<DrillPayload, DrillSubmission>["mountSubmitted"]>>[1], deps: DrillDeps): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
-  const { submission, signal } = props;
+  const { submission, signal, input: { payload } } = props;
   const cleanups: (() => void)[] = [];
   const dispose = combine(cleanups);
   try {
     const body = element(document, "div", "lh-listening-answered");
     container.append(body);
     cleanups.push(() => body.remove());
+    const source = drillAudioSource(payload);
+    if (source) cleanups.push(mountDrillAudio(body, source, props.problemId, props.chatId, "replay", signal, deps));
     if (submission.status === "audio_unavailable") {
       cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, "audio unavailable", undefined, signal));
       body.append(audioUnavailableNote(document));
     } else {
-      const payload = props.input.payload;
       if (FORM_TESTS[payload.form].answer === "pick") {
         const slot = document.createElement("div");
         body.append(slot);
@@ -202,14 +203,6 @@ export function mountDrillSubmitted(container: HTMLElement, props: Parameters<No
       }
       if ("dontKnow" in submission) cleanups.push(mountSkippedAnswer(body));
       else if ("text" in submission) cleanups.push(mountLearnerText(body, deps.ui, submission.text, signal));
-    }
-    const source = drillAudioSource(props.input.payload);
-    if (source) {
-      const footer = props.footerContainer ?? container;
-      const replay = element(document, "div", "lh-listening-transcript");
-      footer.append(replay);
-      cleanups.push(() => replay.remove());
-      cleanups.push(mountDrillAudio(replay, source, props.problemId, props.chatId, "replay", signal, deps));
     }
   } catch (error) { dispose(); throw error; }
   return dispose;

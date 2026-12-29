@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { giveStart, mountStoryEditor, mountStorySubmitted, readStoryDraft, storyRenderer, storyState } from "../../../src/repository/cards/story-card.ts";
 import type { StoryPayload } from "../../../src/repository/questions/story-relay.ts";
-import { newDocument, press, trackFocus } from "../words-dom.ts";
+import { mountDisclosure, newDocument, press, trackFocus } from "../words-dom.ts";
 
 const story: StoryPayload = {
   target: [{ id: 1 }], form: "own_sentence", cue: "逛",
@@ -30,7 +30,7 @@ it("the editor's state: empty, a sentence, a start put in the box, and \"I don't
 
 const ui = () => {
   const badges: string[] = [];
-  return { badges, ui: { ...answerWidgets, mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; }, mountMarkdown: () => ({ update() {}, dispose() {} }) } };
+  return { badges, ui: { ...answerWidgets, mountDisclosure, mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; }, mountMarkdown: () => ({ update() {}, dispose() {} }) } };
 };
 
 function mount(payload: StoryPayload, active = true) {
@@ -241,11 +241,12 @@ it("the submitted card shows the unquoted sentence, the start badge when helped,
     const { ui: host, badges } = ui();
     mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
       input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never, { ui: host as never });
-    return { text: container.textContent, badges };
+    return { text: container.querySelector("[data-test-learner-answer], .lh-skipped-answer")?.textContent,
+      result: container.querySelector(".lh-story-result")?.textContent, badges };
   };
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。Checking…", badges: [] }, "Checking… below the sentence");
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。Checking…", badges: ["start given"] });
-  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.Didn't know", badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。", result: "Checking…", badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。", result: "Checking…", badges: ["start given"] });
+  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.", result: "Didn't know", badges: [] });
   const renderer = storyRenderer({ ui: ui().ui as never });
   assert.equal(renderer.id, "story_relay");
   assert.deepEqual(renderer.supportedContractVersions, [1]);
@@ -255,6 +256,7 @@ it("the submitted card shows the unquoted sentence, the start badge when helped,
 function submittedCard(submission: object, replies: unknown[]) {
   const document = newDocument();
   const container = document.createElement("div"), header = document.createElement("div");
+  document.body.append(container);
   const { ui: host, badges } = ui();
   let notify: (event: { topic: string }) => void = () => {};
   let looks = 0;
@@ -262,7 +264,12 @@ function submittedCard(submission: object, replies: unknown[]) {
   let last: unknown = { answers: [] };
   const dispose = mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never,
-  { ui: host as never, call: async operation => { if (operation === "practice-results") { looks++; if (queue.length) last = queue.shift(); return last; } return {}; },
+  { ui: host as never, call: async operation => {
+      if (operation === "practice-results") { looks++; if (queue.length) last = queue.shift(); return last; }
+      if (operation === "story-lines") return { lines: [{ by: "tutor", bold: [] }, { by: "tutor", struck: "他先吃早餐。", bold: [{ start: 2, end: 3 }] }] };
+      if (operation === "chat-language") return { language: "zh" };
+      return {};
+    },
     onNotification: listener => { notify = listener; return () => { notify = () => {}; }; }, onAppEvent: () => () => {}, onResync: () => () => {} });
   const result = () => container.querySelector(".lh-story-result .lh-result");
   return { container, header, badges, dispose, notify: () => notify({ topic: "changed" }), looks: () => looks, result: () => [result()?.textContent, result()?.getAttribute("data-result")],
@@ -279,9 +286,26 @@ it("the turn's submitted card says Checking… below the sentence, then on the c
   await flush();
   assert.equal(c.looks(), 1);
   assert.equal(c.wordLine(), null, "no word before the check");
-  assert.equal(c.container.querySelector("[data-test-learner-answer]")!.parentElement?.nextElementSibling, c.container.querySelector(".lh-story-result"), "the result below the sentence");
+  const context = c.container.querySelector<HTMLButtonElement>(".host-disclosure")!;
+  assert.equal(context.textContent, "The story so far");
+  assert.equal(context.getAttribute("aria-expanded"), "false");
+  assert.equal(c.container.querySelector(".lh-story__text"), null);
+  assert.equal(c.container.querySelector("[data-test-disclosure]"), null, "not a Why/Answer shortcut target");
+  assert.deepEqual([...context.parentElement!.parentElement!.children].map(node => node === context.parentElement ? "story" : node.className || "sentence"),
+    ["story", "lh-story__task", "lh-story__cue", "sentence", "lh-story-result"]);
+  const focused = trackFocus(c.container.ownerDocument);
+  context.focus();
+  context.click();
+  const list = c.container.querySelector(".lh-story__text")!;
+  assert.equal(list.getAttribute("aria-label"), "The story so far");
+  assert.deepEqual([...list.querySelectorAll("li")].map(li => li.getAttribute("data-by")), ["tutor", "tutor", "tutor"]);
+  assert.equal(list.querySelector("s strong")!.textContent, "吃");
+  assert.equal(list.querySelector(".lh-story__said")!.getAttribute("lang"), "zh");
   c.notify();
   await flush();
+  assert.equal(context.getAttribute("aria-expanded"), "true");
+  assert.equal(c.container.querySelector(".lh-story__text"), list, "checking only replaces the result below the story");
+  assert.equal(focused(), context, "the result leaves focus on the disclosure");
   assert.deepEqual(c.result(), ["Right", "right"]);
   assert.equal(c.wordLine(), "逛 · guàng · to stroll");
   c.notify();
@@ -334,7 +358,7 @@ it("a look that fails changes nothing on the turn's card, so the checked result 
   let notify!: (event: { topic: string }) => void;
   mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
-  { ui: ui().ui as never, call: () => new Promise((done, fail) => pending.push({ done, fail })), onNotification: listener => { notify = listener; return () => {}; } });
+  { ui: ui().ui as never, call: op => op === "practice-results" ? new Promise((done, fail) => pending.push({ done, fail })) : Promise.resolve({}), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[0]!.done(turn("checked", "right"));
   pending[1]!.fail(new Error("backend restarting"));
@@ -351,7 +375,7 @@ it("with two looks in flight, the older reply settling last does not undo the ne
   let notify!: (event: { topic: string }) => void;
   mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: document.createElement("div"),
     input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission: SENTENCE } as never,
-  { ui: ui().ui as never, call: () => new Promise(done => pending.push(done)), onNotification: listener => { notify = listener; return () => {}; } });
+  { ui: ui().ui as never, call: op => op === "practice-results" ? new Promise(done => pending.push(done)) : Promise.resolve({}), onNotification: listener => { notify = listener; return () => {}; } });
   notify({ topic: "changed" });
   pending[1]!(turn("checked", "right"));
   await flush();

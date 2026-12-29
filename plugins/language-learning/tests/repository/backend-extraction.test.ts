@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { LESSON, PRACTICE, closedChat, flush, harness, teacher, user } from "./backend-harness.ts";
 import { concluded, dismissed, posed } from "./practice-messages.ts";
+import { addWord } from "./helpers.ts";
 import { LIMITS } from "../../src/repository/store/files.ts";
 
 it("asks the host to extract language chats at startup that have been quiet longer than the quiet period", async t => {
@@ -179,7 +180,9 @@ it("asks the host to extract a lesson right after the turn that showed the summa
 it("Process now runs each chat until nothing is left and says when extraction is off or a chat is busy", async t => {
   const chats = ["l1", "l2"].map(id => ({ id, updatedAt: "2026-11-18T12:00:00Z", messages: closedChat, kind: LESSON }));
   let script: Record<string, unknown[]> = {};
-  const h = await harness(t, chats, { languages: ["es"], extractNow: chatId => script[chatId]?.shift() ?? { status: "nothing" } });
+  let paidCalls = 0;
+  const h = await harness(t, chats, { languages: ["es"], extractNow: chatId => script[chatId]?.shift() ?? { status: "nothing" },
+    complete: async () => { paidCalls++; throw new Error("unexpected paid call"); } });
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
   await new Promise(resolve => setTimeout(resolve, 0)); // let the startup pass run first
   h.extractNow.length = 0;
@@ -193,9 +196,12 @@ it("Process now runs each chat until nothing is left and says when extraction is
   assert.equal((await call("process-now")).notice, "A chat is busy. Try again in a moment.");
   assert.deepEqual(h.extractNow, ["l1", "l2"], "a busy chat does not stop the others");
   h.extractNow.length = 0;
+  await addWord(h.db(), "es", "casa", "house");
+  await call("save-repository-settings", { autoPronunciations: true });
   script = { l1: [{ status: "refused", reason: "extraction-off" }] };
   assert.equal((await call("process-now")).notice, "Extraction is switched off.");
   assert.deepEqual(h.extractNow, ["l1"], "nothing else is tried while extraction is off");
+  assert.equal(paidCalls, 0, "even with missing pronunciations and automatic generation on");
 });
 
 it("the repository record declares purge, and purging one chat leaves the others' traces", async t => {

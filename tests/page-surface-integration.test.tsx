@@ -226,6 +226,12 @@ it("standard TopBar bounds overlay padding and gives the visible reveal a non-sc
 	assert.match(css, /\.lh-electron \.lh-drag:has\(> \[data-right-panel-reveal\]:not\(\[hidden\]\)\) > \[data-top-bar-flow\]\[data-top-bar-overflow\]\s*\{\s*-webkit-app-region: no-drag;/);
 });
 
+it("clickable native elements in a top bar, labels among them, don't drag the window", () => {
+	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+	const elements = /\.lh-electron \.lh-drag :is\(([^)]*)\)\s*\{\s*-webkit-app-region: no-drag;/.exec(css)?.[1]?.split(", ");
+	for (const name of ["button", "input", "select", "label", "a"]) assert.ok(elements?.includes(name), name);
+});
+
 it("floating reveal and graph chrome reserve additive native overlay clearance", () => {
 	const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
 	assert.match(css, /\.lh-wco-reveal\s*\{\s*margin-right: var\(--lh-wco-right, 0px\);/);

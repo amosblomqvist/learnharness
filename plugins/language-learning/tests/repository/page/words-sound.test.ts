@@ -11,7 +11,7 @@ import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
 import { HEARING_NEEDS_SPEECH, PRONUNCIATION, SET_UP_SPEECH } from "../../../src/repository/page/words-text.ts";
 import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
-import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../words-dom.ts";
+import { change, choose, fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
 
 const text = (node: Element | null) => node?.textContent ?? "";
@@ -74,6 +74,7 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
     mount.abort();
     mount = new AbortController();
     record.mount(container, mount.signal);
+    record.mountTopBar!(container, mount.signal);
     await flush();
   };
   await remount();
@@ -119,6 +120,57 @@ test("the word panel uses the transcript's player and opening a word only looks 
   assert.equal(other.querySelector(".lh-player__wave")!.getAttribute("data-mode"), "empty", "a cache miss keeps the empty waveform");
   assert.ok(page.fake.lookups.some(([t, l]) => t === "刷卡" && l === "zh"));
   assert.equal(page.fake.loads.length, 0, "opening an uncached word never buys a clip");
+});
+
+test("a changed notification restores focus to the replacement tile's Play button without scrolling", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  let focusOptions: FocusOptions | undefined;
+  const active = trackFocus(page.document, options => { focusOptions = options; });
+  const play = () => page.tile("服务员").querySelector<HTMLButtonElement>(".lr-words-play")!;
+  const old = play();
+  old.focus();
+  page.deps.notify("changed");
+  await flush();
+  assert.ok(play() !== old, "the tile's Play was replaced");
+  assert.ok(active() === play(), "the new Play for the same word has focus, not its open button");
+  assert.equal(focusOptions?.preventScroll, true);
+});
+
+test("the full word player keeps its arrows and focus; Escape from the player closes the panel", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const active = trackFocus(page.document);
+  const panel = await page.open("服务员");
+  const player = panel.querySelector('[data-testid="listening-audio"]')!;
+  const controls = [...player.querySelectorAll<HTMLButtonElement>("button")].filter(button => !button.hidden && !button.closest("[hidden]"));
+  for (const testId of ["listening-play", "listening-slow", "listening-regenerate"]) {
+    assert.ok(controls.some(button => button.dataset.testid === testId));
+  }
+  for (const button of controls) {
+    button.focus();
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      assert.equal(press(button, key).defaultPrevented, false, `leave ${key} on ${button.dataset.testid ?? button.textContent} alone`);
+      assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+      assert.ok(active() === button, "focus stays in the original player");
+    }
+  }
+  assert.equal(press(active()!, "Escape").defaultPrevented, true);
+  assert.equal(page.container.querySelector(".lr-words-panel"), null);
+  assert.ok(active() === page.tile("服务员").querySelector(".lr-words-tile__open"));
+});
+
+test("the small Play buttons on tiles and quotes still step through words", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const panel = await page.open("买单");
+  const quotePlay = panel.querySelector("[data-section='met'] .lr-words-play")!;
+  assert.equal(press(quotePlay, "ArrowRight").defaultPrevented, true);
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+  assert.equal(press(page.tile("服务员").querySelector(".lr-words-play")!, "ArrowLeft").defaultPrevented, true);
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单");
 });
 
 test("the word's Play: a busy state while loading, then Pause while playing and Resume once paused; Slower plays at 0.75×", async () => {
@@ -236,7 +288,7 @@ test("reopening a word joins its slow known-saved load without a Preparing annou
   assert.equal(first.querySelector(".lh-player__wave")!.getAttribute("data-mode"), "bars");
   page.fake.hold();
   first.querySelector<HTMLButtonElement>(".lh-player__play")!.click();
-  first.querySelector<HTMLButtonElement>(".lr-words-panel__close")!.click();
+  first.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
   const second = await page.open("买单");
   const play = second.querySelector<HTMLButtonElement>(".lh-player__play")!;
   play.click();
@@ -358,7 +410,7 @@ test("the word's Play stops when the panel steps to another word or closes", asy
     panel.querySelector<HTMLButtonElement>('[data-testid="listening-play"]')!.click();
     await flush();
     const before = page.fake.pauses();
-    (page.container.querySelector(leave === "next" ? '.lr-words-panel button[aria-label="Next word"]' : ".lr-words-panel__close") as HTMLButtonElement).click();
+    (page.container.querySelector(leave === "next" ? '.lr-words-panel button[aria-label="Next word"]' : ".lr-words-panel__close button") as HTMLButtonElement).click();
     await flush();
     assert.ok(page.fake.pauses() > before, `${leave} stops it`);
   }
@@ -381,6 +433,30 @@ test("quotes from right answers get the same small icon Play, and only those", a
   assert.equal(quote.getAttribute("aria-label"), "Play 我来买单。");
   assert.equal(panel.querySelector(".lr-words-setup"), null);
   assert.equal(panel.querySelector('[data-section="ladders"]')!.textContent!.includes(HEARING_NEEDS_SPEECH), false);
+});
+
+test("a quote hidden by a disclosure or Show newest five stops playing", async () => {
+  const page = await mounted(true);
+  const panel = await page.open("买单");
+  const met = panel.querySelector('[data-section="met"]')!;
+  const toggle = met.querySelector<HTMLButtonElement>(".host-disclosure")!;
+  const play = async (button: HTMLButtonElement) => {
+    button.click();
+    await flush();
+    assert.equal(button.dataset.state, "playing");
+    return page.fake.pauses();
+  };
+  let before = await play(met.querySelector<HTMLButtonElement>(".lr-words-play")!);
+  toggle.click();
+  assert.ok(page.fake.pauses() > before, "closing the section stops its audio");
+  toggle.click();
+  const more = met.querySelector<HTMLButtonElement>(".lr-words-more")!;
+  more.click();
+  const extra = [...met.querySelectorAll(".lr-words-entry")].slice(5)
+    .map(entry => entry.querySelector<HTMLButtonElement>(".lr-words-play")).find(Boolean)!;
+  before = await play(extra);
+  more.click();
+  assert.ok(page.fake.pauses() > before, "hiding the extra quotes stops their audio");
 });
 
 test("without speech: no Play on tiles or quotes, a Set up speech link in the panel, and the heard next test with its note", async () => {
@@ -424,7 +500,7 @@ test("audio the panel started stops when the panel closes, steps to another word
   };
   await page.open("买单");
   let before = await playQuote();
-  (page.container.querySelector(".lr-words-panel__close") as HTMLButtonElement).click();
+  page.container.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
   await flush();
   assert.ok(page.fake.pauses() > before, "closing the panel stops it");
   await page.open("买单");
@@ -444,7 +520,7 @@ test("the note on what Play says for a word with several pronunciations shows on
       const word = overview().items.find(w => w.form === form)!;
       return plainDetail(id, form, { pronunciations: word.pronunciations, pronunciationsFetchedAt: word.pronunciationsFetchedAt, pronunciationsStale: word.pronunciationsStale });
     });
-    change(page.container.querySelector('select[data-control="language"]') as HTMLSelectElement, "ru");
+    choose(select(page.container, "language"), "ru");
     await flush();
     const panel = await page.open("замок");
     assert.equal(text(panel.querySelector('[data-section="pronunciation"]')).includes(PRONUNCIATION.multiple), speaks, `speech ${speaks ? "set up" : "not set up"}`);
@@ -477,5 +553,5 @@ test("a tile's audio stops when its tile leaves the grid: no match, or a reload 
   page.deps.notify("changed");
   await flush();
   assert.ok(page.fake.pauses() > playing, "a failed reload removes the tiles and stops them");
-  assert.equal(page.container.querySelector(".lr-words-many"), null, "and offers nothing for words no longer shown");
+  assert.equal(page.container.querySelectorAll(".lr-words-tile").length, 0);
 });

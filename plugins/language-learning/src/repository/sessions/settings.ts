@@ -1,4 +1,4 @@
-/** The weights and limits, which have no controls, and the languages list. Stored in repository/settings.json. */
+/** The repository's weights, limits and learner settings. Stored in repository/settings.json. */
 import { languageError } from "./languages.ts";
 import { profileOf } from "./language-profiles.ts";
 
@@ -28,6 +28,8 @@ export interface Settings {
   /** The region a language is studied in, by base code ({ pt: "BR" }), from its profile's list. Optional:
    * a language with no entry has no region. */
   regions?: Record<string, string>;
+  /** Fill in missing pronunciations after processing a lesson. Off when absent. */
+  autoPronunciations?: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -127,6 +129,7 @@ export function regionOf(settings: Settings, code: string): string | undefined {
 export function settingError(key: string, value: unknown): string | undefined {
   if (key === "languages") return languagesError(value);
   if (key === "regions") return regionsError(value);
+  if (key === "autoPronunciations") return typeof value === "boolean" ? undefined : "Use true or false.";
   const spec = SETTING_SPECS.find(s => s.key === key);
   if (!spec) return `Unknown setting ${key}.`;
   if (typeof value !== "number" || !Number.isFinite(value)) return "Enter a number.";
@@ -155,6 +158,8 @@ export function parseSettings(raw: unknown): Settings {
   const regions = (raw as { regions?: unknown }).regions;
   if (regions && typeof regions === "object" && !Array.isArray(regions))
     out.regions = Object.fromEntries(Object.entries(regions).filter(([code, region]) => regionError(code, region) === undefined));
+  const autoPronunciations = (raw as { autoPronunciations?: unknown }).autoPronunciations;
+  if (typeof autoPronunciations === "boolean") out.autoPronunciations = autoPronunciations;
   return out;
 }
 
@@ -166,6 +171,7 @@ export function applyChange(settings: Settings, change: unknown): Settings {
     if (error) throw new Error(`${key}: ${error}`);
     if (key === "languages") next.languages = [...value as string[]];
     else if (key === "regions") next.regions = { ...value as Record<string, string> };
+    else if (key === "autoPronunciations") next.autoPronunciations = value as boolean;
     else writeFlat(next, key, value as number);
   }
   return next;

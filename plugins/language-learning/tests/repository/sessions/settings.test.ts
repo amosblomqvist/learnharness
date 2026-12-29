@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { DEFAULT_SETTINGS, applyChange, parseSettings, regionOf, regionsError } from "../../../src/repository/sessions/settings.ts";
 
+it("automatic pronunciations are off in old and invalid settings, and save only booleans", () => {
+  assert.equal(parseSettings({ languages: ["es"] }).autoPronunciations, undefined);
+  for (const invalid of [null, "true", 1, []]) {
+    assert.deepEqual(parseSettings({ languages: ["es"], autoPronunciations: invalid }), parseSettings({ languages: ["es"] }));
+    assert.throws(() => applyChange(DEFAULT_SETTINGS, { autoPronunciations: invalid }), /Use true or false/);
+  }
+  const on = applyChange(DEFAULT_SETTINGS, { autoPronunciations: true });
+  assert.equal(parseSettings(on).autoPronunciations, true);
+  assert.equal(parseSettings(applyChange(on, { autoPronunciations: false })).autoPronunciations, false);
+});
+
 // An optional region per language, from its profile's list.
 const s = DEFAULT_SETTINGS;
 

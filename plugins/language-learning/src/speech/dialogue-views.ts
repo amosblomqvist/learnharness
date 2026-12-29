@@ -93,7 +93,28 @@ function speakersRow(container: HTMLElement, payload: DialoguePayload) {
         else { delete item.dataset.speaking; item.removeAttribute("aria-current"); }
       }
     },
-    remove: () => row.remove(),
+  };
+}
+
+/** Both views keep the same speaker row and marks just before the player. */
+function dialogueTransport(container: HTMLElement, payload: DialoguePayload, display?: DisplaySettings) {
+  const card = element(container.ownerDocument, "div", "lh-listening-dialogue");
+  container.append(card);
+  const speakers = speakersRow(card, payload);
+  const lineSpeaker = lineSpeakers(payload);
+  let line: number | undefined, paused = false, shown: boolean | undefined;
+  const apply = () => {
+    const marked = display?.showSpeaker() ?? false;
+    if (marked !== shown) { shown = marked; card.dataset.showSpeaker = String(marked); speakers.render(marked); }
+    card.dataset.paused = String(paused);
+    speakers.mark(line === undefined ? undefined : lineSpeaker[line - 1]);
+  };
+  apply();
+  const unsubscribe = display?.subscribe(apply);
+  return {
+    card,
+    speaking: { speakers: lineSpeaker, changed(next: number | undefined, isPaused: boolean) { line = next; paused = isPaused; apply(); } },
+    dispose() { unsubscribe?.(); card.remove(); },
   };
 }
 
@@ -109,23 +130,8 @@ export function mountDialogueQuestion(container: HTMLElement, props: MountContex
   const dispose = combine(cleanups);
   try {
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
-    // Holds the speakers row and the audio, so one attribute turns all speaker marks on or off.
-    const card = element(container.ownerDocument, "div", "lh-listening-dialogue");
-    container.append(card);
-    cleanups.push(() => card.remove());
-    const speakers = speakersRow(card, payload);
-    cleanups.push(speakers.remove);
-    const lineSpeaker = lineSpeakers(payload);
-    let speaking: { line: number | undefined; paused: boolean } = { line: undefined, paused: false };
-    let shown: boolean | undefined;
-    const apply = () => {
-      const marked = deps.display.showSpeaker();
-      if (marked !== shown) { shown = marked; card.dataset.showSpeaker = String(marked); speakers.render(marked); }
-      card.dataset.paused = String(speaking.paused);
-      speakers.mark(speaking.line === undefined ? undefined : lineSpeaker[speaking.line - 1]);
-    };
-    apply();
-    cleanups.push(deps.display.subscribe(apply));
+    const { card, speaking, dispose: disposeTransport } = dialogueTransport(container, payload, deps.display);
+    cleanups.push(disposeTransport);
     cleanups.push(mountGatedAudio(card, {
       load: audio.load, subject: "dialogue", id: questionId, chatId: props.chatId, store: deps.store, kind: DIALOGUE_CLIPS,
       ...(deps.environment ? { environment: deps.environment } : {}), ...(deps.whenOpen ? { whenOpen: deps.whenOpen } : {}),
@@ -136,7 +142,7 @@ export function mountDialogueQuestion(container: HTMLElement, props: MountContex
         available: () => lineReplayOffered(deps.store.get(questionId)),
         range: audio.range,
         onLineStarted: (line, rate) => deps.store.update(questionId, record => lineStarted(record, line, rate)),
-        speaking: { speakers: lineSpeaker, changed: (line, paused) => { speaking = { line, paused }; apply(); } },
+        speaking,
       },
     }, "pending", signal));
   } catch (error) { dispose(); throw error; }
@@ -158,14 +164,13 @@ function transcriptLine(document: Document, role: string, text: string, language
   return row;
 }
 
-/** Answered dialogue: a result per question, then the transcript with whole and line replay. */
-export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: ChoiceCardUi & DisclosureUi & LearnerAnswerUi; load: LoadDialogue; loadCached?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
+/** Answered dialogue: the shared speaker row and replay, results per question, then the transcript. */
+export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: ChoiceCardUi & DisclosureUi & LearnerAnswerUi; load: LoadDialogue; loadCached?: LoadCachedDialogue; store: PlaybackStore; display?: DisplaySettings; environment?: PlayerEnvironment }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const { answer, signal } = props;
-  const footer = props.footerContainer ?? container;
   const header = props.headerContainer ?? container;
   const grading = props.grading && "result" in props.grading ? readDialogueGrading(props.grading.result) : { questions: [] };
   const cleanups: (() => void)[] = [];
@@ -180,6 +185,14 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
       }
     }
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
+    const { card, speaking, dispose: disposeTransport } = dialogueTransport(container, payload, deps.display);
+    cleanups.push(disposeTransport);
+    const audio = dialogueLoader(payload, deps.load);
+    cleanups.push(mountGatedAudio(card, {
+      load: audio.load, subject: "dialogue", id: props.questionId, chatId: props.chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}),
+      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(voicedLines(payload), payload.language) } : {}),
+      lines: { labels: lineLabels(payload), speakers: lineSpeakerNames(payload), available: () => true, range: audio.range, speaking },
+    }, "replay", signal));
     const body = element(document, "div", "lh-listening-answered");
     container.append(body);
     cleanups.push(() => body.remove());
@@ -211,14 +224,7 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
     transcript.append(element(document, "div", "lh-listening-transcript__label", "Transcript"));
     const rtl = textDirection(payload.lines.map(line => line.text).join(" ")) === "rtl";
     for (const line of payload.lines) transcript.append(transcriptLine(document, speakerRole(payload, line), line.text, payload.language, rtl));
-    footer.append(transcript);
-    cleanups.push(() => transcript.remove());
-    const audio = dialogueLoader(payload, deps.load);
-    cleanups.push(mountGatedAudio(transcript, {
-      load: audio.load, subject: "dialogue", id: props.questionId, chatId: props.chatId, store: deps.store, ...(deps.environment ? { environment: deps.environment } : {}),
-      ...(deps.loadCached ? { loadCached: () => deps.loadCached!(voicedLines(payload), payload.language) } : {}),
-      lines: { labels: lineLabels(payload), speakers: lineSpeakerNames(payload), available: () => true, range: audio.range },
-    }, "replay", signal));
+    body.append(transcript);
   } catch (error) { dispose(); throw error; }
   return dispose;
 }

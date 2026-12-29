@@ -104,8 +104,9 @@ plugin keeps the key; use **Delete** to remove it.
 
 ## Learner experience
 
-- A listening question shows a player above the question. An outlined **Play** button
-  sits beside the waveform at the same height, with the time directly below the button.
+- A listening question shows a player below the question, both when open and after answering.
+  A square, outlined **Play** button sits beside the waveform at the same height,
+  with the time directly below its left edge.
   Play becomes **Pause** while playing, then **Resume**. The waveform fills the available
   width with thin bars, even in a narrow panel. An empty waveform keeps its space before
   audio arrives. The **1× | Slower** switch sits at the end of the time row; in a
@@ -188,8 +189,9 @@ plugin keeps the key; use **Delete** to remove it.
 - After answering, multiple choice shows correct/incorrect, ✓/✗ marks, Confidence, and a **Why** section
   if the tutor gave an explanation. Free recall shows the app's **Your answer** block or muted skip line
   and an **Answer** section with the tutor's committed answer. Both sections follow the app's Why setting
-  and shortcut and sit in the footer, below **Your thinking** and above the transcript and replay.
-  If audio was unavailable, no answer is shown.
+  and shortcut and sit in the footer, below **Your thinking**. The transcript follows
+  the learner's answer and precedes Confidence, when there is one. If audio was unavailable,
+  the player stays in place but no answer is shown.
 
 ### Dialogue questions
 
@@ -207,15 +209,15 @@ plugin keeps the key; use **Delete** to remove it.
   on the last speaker during the pause between lines. On **Pause** it dims and stops
   moving; at the end it clears. No speaker is marked while a line plays
   that has no usable timing from ElevenLabs. With reduced motion turned on in your
-  system, the bars stand still. The answered card shows no marks.
+  system, the bars stand still. The same row and marks appear during replay on the answered card.
 - The 1–4 questions are shown from the start, or after the first full playback when
   **Show questions** says so. Each is multiple choice or free recall; they are submitted
   together. Each free recall question keeps its own **I don't know** button under its box; multiple choice has none.
 - After answering, each **Why** or **Answer** section stays with its own question. Free recall shows **Your answer**
   or the muted skip line just above its **Answer**. The header shows how many multiple
-  choice questions were right, such as **2 of 3 correct**. The transcript lists each line
-  with its speaker, with audio tags such as `[sarcastic]` styled apart from the words.
-  The whole dialogue and single lines can still be replayed.
+  choice questions were right, such as **2 of 3 correct**. The transcript follows the questions
+  and lists each line with its speaker, with audio tags such as `[sarcastic]` styled apart from the words.
+  Whole-dialogue and single-line replay stay just below the speaker row.
 
 ### Read aloud
 

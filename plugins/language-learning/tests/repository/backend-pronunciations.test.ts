@@ -38,7 +38,7 @@ it("get-pronunciations makes one user call with the extractor's model, a timeout
   s = await pronunciationSetup(t, { complete: async () => reply(`\`\`\`json\n${answer([{ id: s.ids["行"]!, rows: [["xíng", "to walk"], ["háng", "a row"]] }, { id: s.ids["好"]!, rows: [["hǎo", "good"]] }])}\n\`\`\``) });
   await s.db.replacePronunciations(s.ids["吃"]!, [{ pronunciation: "chī", notation: "pinyin", meaning: "eat" }], "2026-11-01T00:00:00.000Z");
   await s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "old", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
-  const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]] });
+  const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]], regenerate: true });
   assert.equal(s.requests.length, 1, "one call for the batch");
   const request = s.requests[0];
   assert.equal(request.purpose, "user");
@@ -82,7 +82,7 @@ it("get-pronunciations never throws: no pinned model, a failed call, an error st
   for (const [name, opts, error, calls] of cases) {
     const s = await pronunciationSetup(t, opts);
     await s.db.replacePronunciations(s.ids["行"]!, [{ pronunciation: "xíng", notation: "pinyin", meaning: "old" }], "2026-11-01T00:00:00.000Z");
-    const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]] });
+    const result = await s.call({ itemIds: [s.ids["行"], s.ids["好"]], regenerate: true });
     assert.equal(result.error, error, name);
     assert.ok(result.message, name);
     assert.equal(s.requests.length, calls, name);
@@ -108,7 +108,8 @@ it("get-pronunciations refuses no words, more than 50 and words of two languages
     many.map((form, i) => ({ ...ev(`m${i}`), item_ref: form })));
   const fifty = s.db.itemSummaries("zh").filter(i => i.form.startsWith("w")).map(i => i.id);
   for (const [name, input] of [["none", { itemIds: [] }], ["51 words", { itemIds: fifty }], ["no list", {}], ["not numbers", { itemIds: ["行"] }], [ "null", null],
-    ["two languages", { itemIds: [s.ids["行"], s.ids.haus] }], ["two languages and a removed word", { itemIds: [99_999, s.ids["行"], s.ids.haus] }]] as const) {
+    ["two languages", { itemIds: [s.ids["行"], s.ids.haus] }], ["two languages and a removed word", { itemIds: [99_999, s.ids["行"], s.ids.haus] }],
+    ["not a boolean", { itemIds: [s.ids["行"]], regenerate: "true" }]] as const) {
     const result = await s.call(input);
     assert.equal(result.error, "invalid_request", name);
     assert.ok(result.message, name);

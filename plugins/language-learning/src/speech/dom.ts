@@ -8,3 +8,7 @@ export function element<K extends keyof HTMLElementTagNameMap>(document: Documen
 
 /** A page id from the problem id, safe in a selector. */
 export const idOf = (prefix: string, problemId: string) => `${prefix}-${problemId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+
+let nextDomId = 0;
+/** Unique for each mounted control, including on plain HTTP where randomUUID is unavailable. */
+export const newDomId = (prefix: string) => `${prefix}-${++nextDomId}`;

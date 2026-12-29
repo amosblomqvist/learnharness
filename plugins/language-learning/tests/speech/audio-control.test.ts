@@ -45,8 +45,11 @@ test("open cards share the transport and only a slow load shows Preparing in the
   const status = container.querySelector(".lh-player__status")!;
   const time = container.querySelector(".lh-player__time")!;
   assert.equal(before.play.parentElement, before.wave.parentElement, "Play sits beside the waveform");
-  assert.ok(time.parentElement === before.play.parentElement, "time sits directly below Play, outside the status/speed group");
+  assert.equal(container.firstElementChild?.className, "lh-listening-prompt");
+  assert.ok(container.firstElementChild?.nextElementSibling?.contains(before.play), "the open question precedes its player");
+  assert.ok(!container.textContent!.includes(payload.audio.text), "the open question never renders the spoken text");
   assert.equal(status.parentElement?.className, "lh-player__row");
+  assert.ok(time.parentElement === status.parentElement && time === status.parentElement?.firstElementChild, "the metadata row starts with the time");
   assert.deepEqual([...before.play.parentElement!.querySelectorAll<HTMLButtonElement>("button")].filter(button => !button.hidden).map(button => button.dataset.testid),
     ["listening-play", "listening-rate-normal", "listening-slow", "listening-regenerate"], "Tab still reaches the player buttons in order");
   assert.equal(before.hint, LOCKED_TEXT, "the reminder is separate from the inline status");
@@ -576,9 +579,10 @@ test("without a visibility observer, an answered card immediately draws the save
   await flush();
   assert.deepEqual(looked, [[payload.audio.text, payload.audio.language]]);
   assert.equal(load.calls(), 0);
-  assert.ok(footer.querySelector(".lh-player--small"));
-  assert.equal(parts(footer).status, "");
-  assert.equal(parts(footer).wave.dataset.mode, "bars");
+  assert.ok(container.querySelector(".lh-player--small"));
+  assert.equal(footer.querySelector(".lh-player"), null);
+  assert.equal(parts(container).status, "");
+  assert.equal(parts(container).wave.dataset.mode, "bars");
   assert.deepEqual([medias.length, urls.length], [0, 0]);
   assert.deepEqual(answeredRows(container).filter(row => row.getAttribute("data-selected") === "true").map(row => row.textContent), ["Where is the station?"]);
   assert.ok(!container.textContent!.includes("your answer"));
@@ -705,12 +709,20 @@ test("the hear drill gets the new player, preloaded on the open drill and small 
   assert.ok(container.querySelector(".lh-player:not(.lh-player--small)"));
   assert.equal(parts(container).hint, LOCKED_TEXT);
   assert.equal(container.querySelector(".lh-listening-editor__hint"), null, "the status line holds the gate");
-  const submitted = document.createElement("div");
-  mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal,
-    input: { statement: "?", payload: { ...hear, modelSolution: "碗" } }, submission: { status: "answered", choice: "bowl", playbackRates: [1] } } as never, deps);
+  const submitted = document.createElement("div"), footer = document.createElement("div");
+  const props = { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, footerContainer: footer,
+    input: { statement: "?", payload: { ...hear, modelSolution: "碗" } } };
+  mountDrillSubmitted(submitted, { ...props, submission: { status: "answered", choice: "bowl", playbackRates: [1] } } as never, deps);
   await flush();
   assert.equal(load.calls(), 1, "the submitted card loads on Play");
-  assert.ok(submitted.querySelector(".lh-player--small"));
+  const replay = submitted.querySelector(".lh-player--small")!;
+  assert.ok(replay?.nextElementSibling?.contains(answeredRows(submitted)[0]!));
+  assert.equal(footer.childElementCount, 0);
+  assert.ok(!submitted.textContent!.includes("碗"), "the drill never shows a transcript");
+  const unavailable = document.createElement("div");
+  mountDrillSubmitted(unavailable, { ...props, submission: { status: "audio_unavailable" } } as never, deps);
+  assert.ok(unavailable.querySelector(".lh-player--small")?.nextElementSibling?.classList.contains("lh-listening-note"));
+  assert.equal(footer.childElementCount, 0);
 });
 
 test("the lesson summary's rows get the dialogue rows' small Play and Slower inline: no waveform, no time, no preload", async () => {
@@ -839,12 +851,39 @@ test("a new \"Pause between lines\" applies the next time an open dialogue's aud
   display.dispose();
 });
 
+test("display settings published during the first read win over it, whether it succeeds or fails", async () => {
+  const { createDisplaySettings } = await import("../../src/speech/main.ts");
+  for (const scenario of ["older snapshot", "read failed", "partial notification"]) {
+    const partial = scenario === "partial notification";
+    let notify!: (event: { topic: string; data: unknown }) => void;
+    let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
+    const read = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
+    const display = createDisplaySettings({ call: () => read, onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } } as never);
+    const seen: unknown[] = [];
+    display.subscribe(() => seen.push([display.showSpeaker(), display.showQuestions()]));
+    let pause: number | undefined;
+    void display.pauseSeconds().then(value => { pause = value; });
+    notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2, showSpeaker: false, ...(partial ? {} : { showQuestions: "after_playback" }) } } });
+    await flush();
+    assert.equal(pause, undefined, "loads still wait for the first read");
+    if (scenario === "read failed") reject(new Error("offline"));
+    else resolve({ dialogue: { showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true } });
+    await flush();
+    assert.equal(pause, 1.2);
+    assert.deepEqual(seen, partial ? [[false, undefined], [false, "start"]] : [[false, "after_playback"]],
+      "the first read only fills in settings absent from the newer notification");
+    notify({ topic: "status-changed", data: { dialogue: { showQuestions: "start", pauseSeconds: 1.2, showSpeaker: true } } });
+    assert.deepEqual(seen.at(-1), [true, "start"], "later changes still apply");
+    display.dispose();
+  }
+});
+
 test("first Play of an answered dialogue applies the current pause, and line replay uses the played clip's ranges", async () => {
   const { createDisplaySettings } = await import("../../src/speech/main.ts");
   const dialogue: DialoguePayload = { target: [], language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }],
     lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Adiós" }], questions: [{ format: "recall", prompt: "Two?", correctAnswer: "z" }] };
   let notify!: (event: { topic: string; data: unknown }) => void;
-  const display = createDisplaySettings({ call: async () => ({ dialogue: { pauseSeconds: 0.4 } }),
+  const display = createDisplaySettings({ call: async () => ({ dialogue: { pauseSeconds: 0.4, showSpeaker: true } }),
     onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } } as never);
   const spaced = async () => {
     const pause = await display.pauseSeconds();
@@ -856,16 +895,21 @@ test("first Play of an answered dialogue applies the current pause, and line rep
   const dispose = mountDialogueAnswered(container, {
     ...mountProps("d1"), input: { question: "Listen.", payload: dialogue },
     answer: { status: "answered", answers: [{ text: "z" }], playback: { playbackRates: [1], lineReplays: [] } },
-  }, { ui, load: spaced, loadCached: spaced, store: createPlaybackStore(), environment: { ...env, createURL: blob => { urls.push(blob); return "blob:test"; } } });
+  }, { ui, load: spaced, loadCached: spaced, store: createPlaybackStore(), display, environment: { ...env, createURL: blob => { urls.push(blob); return "blob:test"; } } });
   await flush();
   assert.equal(parts(container).wave.dataset.mode, "bars");
-  notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2 } } });
+  assert.equal(container.querySelector(".lh-listening-dialogue-speakers")?.getAttribute("data-marked"), "true");
+  notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2, showSpeaker: true } } });
   click(parts(container).play);
   await flush();
   assert.equal(await urls.at(-1)?.text(), "pause 1.2");
   click(container.querySelectorAll("[data-testid=listening-line-play]")[1]!);
   await flush();
   assert.equal(medias.at(-1)!.currentTime, 1.7, "line two starts after the current pause, not the preview's pause");
+  assert.equal(container.querySelector(".lh-listening-speaker[aria-current=true]")?.textContent, "B");
+  notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2, showSpeaker: false } } });
+  assert.equal(container.querySelector(".lh-listening-dialogue-speakers")?.getAttribute("data-marked"), "false");
+  assert.equal(container.querySelector(".lh-listening-speaker[aria-current=true]"), null);
   dispose();
   display.dispose();
 });

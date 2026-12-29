@@ -30,19 +30,12 @@ export const LEVEL_NAMES = {
 export const SORT_LABEL = "Sort";
 export const SORT_LABELS = { seen: "Last seen", due: "Due date", level: "Level", az: "A to Z" } as const;
 
-/** The toolbar, the legend, the tiles and the grid's states. */
+/** The toolbar, tiles and grid states. */
 export const LANGUAGE_LABEL = "Language";
 export const ALL_LANGUAGES = "All languages";
 export const SEARCH_LABEL = "Find a word";
-/** What search ignores, with tone marks only under the Chinese filter. */
-export const searchHint = (language: string) => `Search looks at the word, its meanings, other spellings, and any pronunciation that has been fetched. ${language === "zh" ? "It ignores capital letters and tone marks." : "It ignores capital letters and marks on letters, such as accents."}`;
 /** Off by default. */
 export const SHOW_PRONUNCIATION = "Show pronunciation";
-/** A bar step is one ability. */
-export const LEGEND_BARS = "full: reliable · half: passed · empty: no pass yet · red: an open miss";
-/** The rule for reliable, under the legend. */
-export const LEGEND_RULE = "Reliable: passed again, on more than one day and in more than one kind of question, since the last miss. An ability already reliable when kinds of question started to count keeps it until its next miss.";
-export const LEGEND_STALE = "pronunciation out of date";
 export const STALE_MARK = "Pronunciation out of date";
 export const TRACK_NAMES = { written: "Written", heard: "Heard" } as const;
 /** The four state names on screen, by the ladder code's state. */
@@ -66,8 +59,6 @@ export const PANEL_LABEL = (form: string) => `Word page: ${form}`;
 export const PREVIOUS_WORD = "Previous word";
 export const NEXT_WORD = "Next word";
 export const CLOSE_PANEL = "Close word page";
-export const panelPosition = (index: number, total: number) => (index >= 0 ? `Word ${index + 1} of ${total}` : "Not in the current filter");
-export const PANEL_KEYS = "arrow keys step · Esc closes";
 export const PANEL_LOADING = "Loading…";
 export const ALSO_WRITTEN = "also written";
 /** The pronunciation table's columns. */
@@ -76,15 +67,9 @@ export const SECTIONS = {
   pronunciation: "Pronunciation", level: "Level", ladders: "Ladders", mistakes: "Mistakes and fixes", met: "Where you met it",
   schedule: "Review schedule", decided: "How the level was decided",
 } as const;
-export const LEVEL_NOTE = "the tutor's assessment";
-/** A level the app moved into its range (an assessment by the code) is not the tutor's. */
-export const MOVED_LEVEL_NOTE = "moved by the app into the range its ladders allow";
-export const movedNote = (date: string) => `moved ${date} · a fresh assessment follows`;
-export const LADDERS_NOTE = "counted from unaided answers";
-export const NOT_ASSESSED_NOTE = "The tutor has not judged this word yet. The ladders below still count its answers.";
-/** The ladders bound the level. */
-export const assessedNote = (date: string) => `assessed ${date} · kept inside the range its ladders allow`;
-export const ONE_DAY = "All of this is from one day. A word sticks after right answers on separate days.";
+export const movedNote = (date: string) => `Adjusted by the app · ${date}`;
+export const assessedNote = (date: string) => `Tutor assessment · ${date}`;
+export const ONE_DAY = "All answers are from one day.";
 /** The ability names, by drill form. */
 export const STEP_NAMES = {
   read_pick: "Recognise it", write_cued: "Recall it with a cue", write_free: "Recall it without a cue", own_sentence: "Use it in your own sentence",
@@ -95,19 +80,12 @@ export const STEP_NAMES = {
 export const MARKS = { missed: "missed", helped: "helped", next: "next" } as const;
 /** The date cell of a pass with no date of its own: the harder pass that implies it. */
 export const byStep = (step: number) => `by step ${step}`;
-/** An open miss on a passed ability, on one that was reliable, and on one with no pass. */
-export const missedKept = (date: string) => `Missed on ${date}. Its passes stay.`;
-export const reliableUntil = (date: string) => `Reliable until the miss on ${date}. Its passes stay. It must be earned again.`;
-export const missedOn = (date: string) => `Missed on ${date}.`;
-/** Under "still needs", when the ability has a miss. */
-export const countingAgain = (date: string) => `Counting starts again from the miss on ${date}.`;
-/** A helped answer under a step. */
-export const helpedNote = (date: string) => `Helped answer ${date}, not counted.`;
+/** Past reliability that no longer shows in the current state chip. */
+export const reliableUntil = (date: string) => `Reliable until the miss on ${date}.`;
+export const helpedNote = (date: string) => `Helped answer ${date}.`;
 export const NEXT_TEST = "Next test: ";
 /** The code's own-sentence note, after every written form. */
 export const OWN_SENTENCE_NOTE = ", in a new context or against a near-twin";
-/** After the next test, when it is at an ability with an open miss. */
-export const STAYS_HERE = ". It stays here until it is passed again.";
 /** The heard ladder's top is reliable. */
 export const HEARD_DONE_LINE = "Heard forms reliable.";
 const NUMBER_WORDS = ["", "one", "two", "three"] as const;
@@ -123,7 +101,7 @@ export function stillNeeds(counted: { answers: number; days: number; types: numb
   return `Still needs ${[answers, days, types].filter(Boolean).join(", ")}.`;
 }
 export const HEARING_NEEDS_SPEECH = "Hearing tests need speech set up.";
-export const unpromptedLine = (n: number) => `Used on your own ${n} ${n === 1 ? "time" : "times"}. Not a test, so it does not count as a pass.`;
+export const unpromptedLine = (n: number) => `Used on your own ${n} ${n === 1 ? "time" : "times"}.`;
 export const NO_MISTAKES = "No mistakes on this word.";
 export const MISTAKE_LABELS = { wrote: "You wrote", correct: "Correct", yours: "Your wording", natural: "Natural", fix: "Fix: " } as const;
 export const OUTCOMES = { wrong: "wrong", partial: "partly right", right: "right", unnatural: "unnatural", rightUnnatural: "right, unnatural", fixed: "fixed since" } as const;
@@ -139,23 +117,18 @@ export const SCHEDULE = {
   saidUnknown: "Not scheduled. You said you don't know it, so it waits for a lesson.",
   notYet: "Not scheduled yet.",
   dueNow: "Due now.",
-  laterToday: "Later today. It is not due yet, so it is not under Due.",
+  laterToday: "Later today.",
 } as const;
 export const overdueSince = (date: string) => `Overdue since ${date}.`;
 export const dueOn = (date: string, days: number) => `${date} (in ${days} ${days === 1 ? "day" : "days"}).`;
 export const DECIDED = {
-  reason: "Reason:", weak: "Weak points:", noWeak: "none noted.", noAssessment: "No assessment yet.", scheduler: "Scheduler numbers",
+  reason: "Reason:", weak: "Weak points:", noWeak: "none noted.", noAssessment: "No assessment yet.",
 } as const;
-export const rawTitle = (n: number) => `Raw observations (${n})`;
-export const SCHEDULER_FIELDS = { state: "state", stability: "stability", difficulty: "difficulty", reps: "reps", lapses: "lapses", due: "due" } as const;
-export const SCHEDULER_STATES = ["new", "learning", "review", "relearning"] as const;
-export const stabilityDays = (n: number) => `${n.toFixed(1)} days`;
 
-/** The pronunciation button in the panel and the many-words button above the grid. */
+/** The pronunciation button in the panel. */
 export const PRONUNCIATION = {
-  get: "Get pronunciation", getNote: "One small model call. It is paid.",
-  update: "Update pronunciation", updateNote: "Replaces the rows above. One paid call.",
-  again: "Wrong? Get it again", loading: "Getting pronunciation…", retry: "Try again",
+  get: "Get pronunciation", update: "Update pronunciation",
+  again: "Regenerate pronunciation", loading: "Getting pronunciation…", retry: "Try again",
   noModel: "Getting a pronunciation needs a model. Pin one as the extractor model (the Cheap model) in Settings → Agent.",
   multiple: "Play says the written form, and the speech engine picks which pronunciation it uses. Hear each one in context under “Where you met it”.",
   callFailed: "Could not get a pronunciation: the model did not answer.",
@@ -163,24 +136,7 @@ export const PRONUNCIATION = {
   wordFailed: "Could not get a pronunciation for this word.",
   nothingSaved: "Nothing was saved.", nothingSavedKept: "Nothing was saved; the pronunciations above stay.",
 } as const;
-export const fetchedOn = (date: string) => `Fetched ${date}.`;
-export const staleNote = (date: string) => `Out of date: the word's meaning grew after these were fetched on ${date}.`;
 export const couldNot = (message: string) => `Could not get a pronunciation: ${message}`;
-export const MANY = {
-  go: "Get them", cancel: "Cancel", stop: "Stop", ok: "OK",
-  stopping: "Stopping after this batch. A running call cannot be cancelled; this batch is saved.",
-  skipped: "The batches not started were skipped; those words still need a pronunciation.",
-} as const;
-export const manyNeed = (n: number) => `${wordCount(n)} on screen ${n === 1 ? "has" : "have"} no pronunciation or an out-of-date one.`;
-export const manyButton = (n: number) => `Get pronunciation for these ${wordCount(n)}`;
-export const manyConfirm = (n: number, calls: number, languages: readonly string[], batch: number) =>
-  `Get pronunciation for ${wordCount(n)}? They go in batches of up to ${batch}, one language per batch, one model call each (${calls} ${calls === 1 ? "call" : "calls"}${languages.length > 1 ? `: ${languages.join(", ")}` : ""}). Each call is paid. A call cannot be cancelled once it has started.`;
-export const manyProgress = (done: number, total: number) => `Getting pronunciations: ${done} of ${total} done.`;
-export const manyWhere = (language: string, index: number, of: number) => `${language}: batch ${index} of ${of}.`;
-export const manyFailed = (n: number) => `${wordCount(n)} failed and ${n === 1 ? "has" : "have"} no new pronunciation.`;
-export const manyRetry = (n: number) => `Try again for ${wordCount(n)}`;
-export const manyStopped = (saved: number, total: number) => `Stopped. ${saved} of ${total} saved.`;
-export const manyDone = (saved: number, total: number) => `Done. ${saved} of ${total} saved.`;
 
 /** Sound on the page. */
 export const playLabel = (text: string) => `Play ${text}`;
@@ -189,9 +145,6 @@ export const SET_UP_SPEECH = "Set up speech";
 
 /** The status line and the "Process now" button. */
 export const STATUS = {
-  running: "Processing…", waiting: "Set the extractor and auditor models (the Cheap model) in Settings → Agent.", notRun: "Not run yet.",
+  running: "Processing…", waiting: "Set the extractor and auditor models (the Cheap model) in Settings → Agent.",
   process: "Process now", processing: "Processing…",
 } as const;
-export const lastRun = (when: string) => `Last run finished ${when}.`;
-export const PROCESSING_DETAILS = "Processing details";
-export const LANGUAGE_COLUMNS = ["Language", "Chats", "Words", "Due now", "Skipped batches"] as const;

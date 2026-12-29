@@ -1,17 +1,16 @@
-/** The word page as a side panel on the right, with the grid still visible. Its eight sections come in the
- * order: the word, its pronunciations, the level, the two ladders, Mistakes and fixes, Where you met it, Review
- * schedule, and How the level was decided (folded). Each list shows its newest five, with "Show all". It closes
- * with its button and Esc; up and down arrows step through the tiles on screen. */
+/** The word page's side panel, with collapsible sections whose state follows the page while stepping between words.
+ * Each list shows its newest five, with "Show all". Esc closes; left and right arrows step through the tiles. */
+import type { PluginFrontendContext } from "learnharness-plugin-api";
 import type { AbilityState } from "../ladder/abilities.ts";
 import type { DrillForm } from "../questions/drill.ts";
 import type { LadderStep, LadderTrack, LadderView } from "../tools.ts";
 import type { PronunciationShown, WordSummary } from "./words-model.ts";
-import { el, inLanguage, levelName, plainButton, shortDate } from "./words-nodes.ts";
+import { el, inLanguage, levelName, plainButton, pronunciationLine, shortDate } from "./words-nodes.ts";
 import {
-  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, LADDERS_NOTE, LEVEL_NOTE, MARKS, MOVED_LEVEL_NOTE, MISTAKE_LABELS, NEXT_TEST, NEXT_WORD,
-  NOT_ASSESSED_NOTE, NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_KEYS, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE, SCHEDULER_FIELDS,
-  SCHEDULER_STATES, SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STAYS_HERE, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS, assessedNote,
-  byStep, countingAgain, dueOn, helpedNote, missedKept, missedOn, movedNote, overdueSince, panelPosition, rawTitle, reliableUntil, showAll, stabilityDays, stillNeeds, unpromptedLine,
+  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, MARKS, MISTAKE_LABELS, NEXT_TEST, NEXT_WORD,
+  NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE,
+  SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS, assessedNote,
+  byStep, dueOn, helpedNote, movedNote, overdueSince, reliableUntil, showAll, stillNeeds, unpromptedLine,
 } from "./words-text.ts";
 
 /** One observation of the item-detail handler, newest first. `step` is the ladder step it was given to; `fixed`
@@ -44,8 +43,8 @@ export const FILL: Record<AbilityState, "full" | "half" | "empty"> = { reliable:
 const MARK_INNER = { full: '<circle cx="6" cy="6" r="4.6" fill="currentColor"/>', half: '<path d="M6 1.4 A4.6 4.6 0 0 0 6 10.6 Z" fill="currentColor"/>', empty: "" };
 
 const ICONS = {
-  up: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
-  down: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  left: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7M5 12h14"/></svg>',
+  right: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-7-7 7 7-7 7"/></svg>',
   close: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -71,10 +70,14 @@ const placeText = (o: WordObservation) => (o.step ? `${TRACK_NAMES[o.step.track]
 interface PanelHost {
   call<T>(method: string, input?: unknown): Promise<T>;
   app: { openSession(id: string): void };
+  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountDisclosure" | "mountScrollArea">;
+  signal: AbortSignal;
   /** The words on screen in order, for the arrows. */
   shown(): WordSummary[];
-  /** The grid's tile buttons, to give focus back. */
+  /** The grid's tile buttons, to scroll to the word when stepping. */
   tileButton(id: number): HTMLButtonElement | null;
+  /** Return focus to the word's tile or the grid's fallback. */
+  focusTile(id: number): void;
   /** The panel opened, closed or changed word: the grid marks its tile. */
   changed(): void;
   /** Whether hearing tests can be posed: speech set up for the language. Assumed while unknown. */
@@ -83,46 +86,76 @@ interface PanelHost {
   wordPlay?(slot: HTMLElement, word: WordSummary): void;
   /** The language's name, for the line under the meaning. */
   languageName?(code: string): string;
-  /** Fills the Play slot of a quote from a right answer. */
-  quotePlay?(slot: HTMLElement, text: string, language: string): void;
+  /** Fills a visible quote's Play slot and returns a disposer for when it is hidden. */
+  quotePlay?(slot: HTMLElement, text: string, language: string): (() => void) | undefined;
   /** Fills the pronunciation section; without it the rows are shown as they are. */
   pronunciation?(section: HTMLElement, word: WordSummary, detail: WordDetail, reload: () => void): void;
 }
 
-interface Open { word: WordSummary; detail: WordDetail | null; error: string | null; expanded: Set<string> }
+type SectionKey = keyof typeof SECTIONS;
+interface Open { word: WordSummary; detail: WordDetail | null; error: string | null; fullLists: Set<string> }
+interface QuotePlayer { shown: boolean; start(): (() => void) | undefined; stop?: () => void }
 
 export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   const document = slot.ownerDocument;
   let current: Open | null = null;
   let ticket = 0;
 
-  const section = (key: keyof typeof SECTIONS, note?: string, labelled = true) => {
+  let pronunciationShown = false;
+  const expanded = new Map<SectionKey, boolean>();
+  const sectionOpen = (key: SectionKey) => expanded.get(key) ?? key !== "decided";
+  const quotePlayers = new Map<HTMLElement, QuotePlayer>();
+  const drawQuote = (player: QuotePlayer) => {
+    if (player.shown && sectionOpen("met")) player.stop ??= player.start();
+    else { player.stop?.(); player.stop = undefined; }
+  };
+  const showQuote = (entry: HTMLElement, shown: boolean) => {
+    const player = quotePlayers.get(entry);
+    if (player) { player.shown = shown; drawQuote(player); }
+  };
+  const sections = new Map<SectionKey, { node: HTMLElement; handle: ReturnType<PanelHost["ui"]["mountDisclosure"]> }>();
+  const section = (key: SectionKey, content: HTMLElement, count?: number) => {
+    content.classList.add("lr-words-section__body");
+    const label = count ? `${SECTIONS[key]} · ${count}` : SECTIONS[key];
+    const existing = sections.get(key);
+    if (existing) { existing.handle.update({ label, content }); return existing.node; }
     const node = el(document, "section", "lr-words-section");
     node.dataset.section = key;
-    if (!labelled) return node;
-    const label = el(document, "h3", "lr-words-section__label", SECTIONS[key]);
-    if (note) label.append(" ", el(document, "span", "lr-words-section__note", note));
-    node.append(label);
+    const handle = host.ui.mountDisclosure(node, { label, content, expanded: sectionOpen(key), onChange: open => {
+      expanded.set(key, open);
+      if (key === "met") quotePlayers.forEach(drawQuote);
+      handle.update({ expanded: open });
+    } }, { signal: host.signal });
+    sections.set(key, { node, handle });
     return node;
   };
-  /** After "Show all" or "Show newest five": the list it was pressed in, and the node that takes focus once drawn. */
-  let focusAfter: { key: string; node: HTMLElement | null } | null = null;
-  /** The newest five, then "Show all N" / "Show newest five". Focus follows the press: to the first entry it
-   * added, or back to "Show all". */
-  const limited = (parent: HTMLElement, key: string, items: HTMLElement[]) => {
-    const expanded = current!.expanded.has(key);
-    parent.append(...(expanded ? items : items.slice(0, SHOWN_PER_SECTION)));
-    if (items.length <= SHOWN_PER_SECTION) return;
-    const more = plainButton(document, "lr-words-more", expanded ? SHOW_NEWEST : showAll(items.length), () => {
-      if (expanded) current!.expanded.delete(key); else current!.expanded.add(key);
-      focusAfter = { key, node: null };
-      render();
+  /** The newest five, then "Show all N" / "Show newest five". Focus follows the press inside that list only. */
+  const limited = (parent: HTMLElement, key: string, items: HTMLElement[], visibility?: (item: HTMLElement, shown: boolean) => void) => {
+    const fullLists = current!.fullLists;
+    const first = items.slice(0, SHOWN_PER_SECTION);
+    const rest = items.slice(SHOWN_PER_SECTION);
+    parent.append(...first);
+    first.forEach(item => visibility?.(item, true));
+    if (!rest.length) return;
+    if (fullLists.has(key)) {
+      parent.append(...rest);
+      rest.forEach(item => visibility?.(item, true));
+    }
+    const more = plainButton(document, "lr-words-more", fullLists.has(key) ? SHOW_NEWEST : showAll(items.length), () => {
+      if (fullLists.delete(key)) {
+        rest.forEach(item => { visibility?.(item, false); item.remove(); });
+        more.textContent = showAll(items.length);
+        more.focus();
+      } else {
+        fullLists.add(key);
+        more.before(...rest);
+        rest.forEach(item => visibility?.(item, true));
+        more.textContent = SHOW_NEWEST;
+        rest[0]!.tabIndex = -1;
+        rest[0]!.focus();
+      }
     });
     parent.append(more);
-    if (focusAfter?.key === key) {
-      focusAfter.node = expanded ? items[SHOWN_PER_SECTION]! : more;
-      if (expanded) focusAfter.node.tabIndex = -1;
-    }
   };
   const mark = (kind: string, text: string) => {
     const node = el(document, "span", "lr-words-mark", text);
@@ -145,7 +178,10 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   function headText(word: WordSummary, detail: WordDetail | null): HTMLElement[] {
     const line = el(document, "div", "lr-words-panel__word");
     line.append(inLanguage(el(document, "span", "lr-words-panel__form", word.form), word.language));
-    const nodes = [line, el(document, "p", "lr-words-panel__meaning", detail?.item.meaning ?? word.meaning)];
+    const nodes: HTMLElement[] = [line];
+    const rows = detail?.pronunciations ?? word.pronunciations;
+    if (pronunciationShown && rows.length) nodes.push(pronunciationLine(document, "lr-words-panel__pron", word.language, rows));
+    nodes.push(el(document, "p", "lr-words-panel__meaning", detail?.item.meaning ?? word.meaning));
     const sub = el(document, "div", "lr-words-panel__sub");
     if (word.kind === "expression") { const tag = el(document, "span", "lr-words-tag", TAGS.expression); tag.dataset.tag = "expression"; sub.append(tag); }
     if (host.languageName) sub.append(el(document, "span", "lr-words-panel__language", host.languageName(word.language)));
@@ -160,24 +196,25 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   }
 
   function pronunciationSection(word: WordSummary, detail: WordDetail): HTMLElement {
-    const node = section("pronunciation");
+    const node = el(document, "div", "lr-words-pronunciation");
     // A fetch can outlast the panel: it reads the word again only while that word is still the open one.
     if (host.pronunciation) host.pronunciation(node, word, detail, () => { if (current?.word.id === word.id) void load(current.word, true); });
     else if (detail.pronunciations.length) node.append(pronunciationTable(document, word.language, detail.pronunciations, false));
-    return node;
+    // No empty section: the request, in-flight status or error can sit on its own under the word.
+    return detail.pronunciations.length ? section("pronunciation", node) : node;
   }
 
   function levelSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const latest = detail.assessments[0];
     const moved = latest?.model === "code";
-    const node = section("level", moved ? MOVED_LEVEL_NOTE : LEVEL_NOTE);
+    const node = el(document, "div");
     const box = el(document, "div", "lr-words-level");
     const level = latest?.level ?? word.level;
     box.append(el(document, "span", "lr-words-level__name", levelName(level ?? null)));
-    box.append(el(document, "span", "lr-words-small", level ? (latest ? (moved ? movedNote : assessedNote)(shortDate(latest.created_at)) : "") : NOT_ASSESSED_NOTE));
+    if (latest) box.append(el(document, "span", "lr-words-small", (moved ? movedNote : assessedNote)(shortDate(latest.created_at))));
     node.append(box);
-    if (allOneDay(detail.observations)) node.append(el(document, "p", "lr-words-oneday", ONE_DAY));
-    return node;
+    if (allOneDay(detail.observations)) node.append(el(document, "p", "lr-words-small", ONE_DAY));
+    return section("level", node);
   }
 
   function ladder(track: "written" | "heard", value: LadderTrack, next: { form: string; note?: string } | null, language: string): HTMLElement {
@@ -201,16 +238,11 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
         status.append(mark("missed", MARKS.missed));
         const missed = shortDate(step.openMiss.at);
         date.textContent = missed;
-        notes.push(["miss", step.wasReliable ? reliableUntil(missed) : passed ? missedKept(missed) : missedOn(missed)]);
+        if (step.wasReliable) notes.push(["miss", reliableUntil(missed)]);
       } else if (passed) {
         date.textContent = step.passedAt ? shortDate(step.passedAt) : hardest > index + 1 ? byStep(hardest) : "";
       }
-      // A passed ability says what it still needs to become reliable, and from when it counts.
-      if (step.state === "passed") {
-        notes.push(["need", stillNeeds({ ...step.counted, types: step.counted.types.length })]);
-        // A miss from before the reliable_since time is not where counting starts; that time is.
-        if (step.missedAt && step.countsFromMiss) notes.push(["since", countingAgain(shortDate(step.missedAt))]);
-      }
+      if (step.state === "passed") notes.push(["need", stillNeeds({ ...step.counted, types: step.counted.types.length })]);
       // A helped answer fills nothing; it is a small dated note.
       if (step.helpedAt) notes.push(["helped", helpedNote(shortDate(step.helpedAt))]);
       const name = el(document, "span", "lr-words-step__name");
@@ -229,7 +261,6 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const nextLine = el(document, "p", "lr-words-ladder__next");
     if (next) {
       nextLine.append(NEXT_TEST, el(document, "b", undefined, stepName(next.form) + (next.note ? OWN_SENTENCE_NOTE : "")));
-      if (value.steps.find(s => s.form === next.form)?.openMiss) nextLine.append(STAYS_HERE);
     } else nextLine.textContent = HEARD_DONE_LINE;
     box.append(nextLine);
     // The heard next test still shows without speech, with a note.
@@ -238,12 +269,12 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   }
 
   function laddersSection(word: WordSummary, detail: WordDetail): HTMLElement {
-    const node = section("ladders", LADDERS_NOTE);
+    const node = el(document, "div");
     const both = el(document, "div", "lr-words-ladders");
     both.append(ladder("written", detail.ladder.written, detail.ladder.next_test, word.language), ladder("heard", detail.ladder.heard, detail.ladder.next_heard, word.language));
     node.append(both);
     if (detail.unprompted > 0) node.append(el(document, "p", "lr-words-unprompted", unpromptedLine(detail.unprompted)));
-    return node;
+    return section("ladders", node);
   }
 
   const pair = (rows: [string, string, string?][], language: string) => {
@@ -267,8 +298,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   function mistakesSection(word: WordSummary, detail: WordDetail): HTMLElement {
     // Every wrong or partial answer, helped or not, and each unnatural one, newest first.
     const list = newestFirst(detail.observations.filter(o => isMistake(o) || (isAnswer(o) && o.outcome === "right" && unnaturalWording(o.usage))));
-    const node = section("mistakes", list.length ? String(list.length) : undefined);
-    if (!list.length) { node.append(el(document, "p", "lr-words-small", NO_MISTAKES)); return node; }
+    const node = el(document, "div");
+    if (!list.length) { node.append(el(document, "p", "lr-words-small", NO_MISTAKES)); return section("mistakes", node); }
     limited(node, "mistakes", list.map(o => {
       const item = el(document, "div", "lr-words-entry");
       const unnatural = o.outcome === "right" ? unnaturalWording(o.usage) : null;
@@ -283,12 +314,12 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       item.append(meta(o, ...marks));
       return item;
     }));
-    return node;
+    return section("mistakes", node, list.length);
   }
 
   function metSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const list = newestFirst(detail.observations);
-    const node = section("met", list.length ? String(list.length) : undefined);
+    const node = el(document, "div");
     limited(node, "met", list.map(o => {
       const item = el(document, "div", "lr-words-entry");
       if (o.claim !== null) {
@@ -314,7 +345,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       if (o.outcome === "right" && host.quotePlay) {
         const play = el(document, "span", "lr-words-entry__play");
         quoteLine.append(play);
-        host.quotePlay(play, o.quote, word.language);
+        quotePlayers.set(item, { shown: false, start: () => host.quotePlay?.(play, o.quote, word.language) });
       }
       item.append(quoteLine);
       if (o.outcome !== "right" && o.fix) {
@@ -326,12 +357,11 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       if (o.help !== "none") marks.push(mark("helped", MARKS.helped));
       item.append(meta(o, ...marks));
       return item;
-    }));
-    return node;
+    }), showQuote);
+    return section("met", node, list.length);
   }
 
   function scheduleSection(word: WordSummary, detail: WordDetail): HTMLElement {
-    const node = section("schedule");
     const s = detail.schedule;
     let next: string;
     if (detail.said_unknown) next = SCHEDULE.saidUnknown;
@@ -347,14 +377,11 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     for (const [key, value] of rows) {
       grid.append(el(document, "span", "lr-words-schedule__key", key!), el(document, "span", "lr-words-schedule__value", value!));
     }
-    node.append(grid);
-    return node;
+    return section("schedule", grid);
   }
 
-  function decidedSection(_word: WordSummary, detail: WordDetail): HTMLElement {
-    const node = section("decided", undefined, false);
-    const details = el(document, "details", "lr-words-decided");
-    details.append(el(document, "summary", undefined, SECTIONS.decided));
+  function decidedSection(detail: WordDetail): HTMLElement {
+    const details = el(document, "div");
     const card = () => el(document, "div", "lr-words-card");
     if (!detail.assessments.length) { const c = card(); c.textContent = DECIDED.noAssessment; details.append(c); }
     const assessments = detail.assessments.map(a => {
@@ -364,99 +391,92 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       return c;
     });
     if (assessments.length) limited(details, "assessments", assessments);
-    const observations = newestFirst(detail.observations);
-    if (observations.length) {
-      const raw = card();
-      raw.append(el(document, "b", undefined, rawTitle(observations.length)));
-      const rows = observations.map(o => el(document, "div", "lr-words-raw", o.claim !== null
-        ? `· ${shortDate(o.occurred_at)} · claim ${o.claim}`
-        : `· ${shortDate(o.occurred_at)} · modality ${o.modality} · task ${o.task}${o.question_form ? ` · form ${o.question_form}` : ""} · outcome ${o.outcome} · help ${o.help}${o.used_form ? ` · used ${o.used_form}` : ""}${o.usage ? ` · usage ${o.usage}` : ""}`));
-      limited(raw, "raw", rows);
-      details.append(raw);
-    }
-    if (detail.schedule) {
-      const s = detail.schedule;
-      const numbers = card();
-      numbers.append(el(document, "b", undefined, DECIDED.scheduler));
-      const kv = el(document, "div", "lr-words-kv");
-      for (const [key, value] of [[SCHEDULER_FIELDS.state, SCHEDULER_STATES[s.state] ?? String(s.state)], [SCHEDULER_FIELDS.stability, stabilityDays(s.stability)],
-        [SCHEDULER_FIELDS.difficulty, s.difficulty.toFixed(2)], [SCHEDULER_FIELDS.reps, String(s.reps)], [SCHEDULER_FIELDS.lapses, String(s.lapses)], [SCHEDULER_FIELDS.due, s.due.slice(0, 10)]]) {
-        kv.append(el(document, "span", undefined, key!), el(document, "span", undefined, value!));
-      }
-      numbers.append(kv);
-      details.append(numbers);
-    }
-    node.append(details);
-    return node;
+    return section("decided", details);
   }
 
-  /** Keep the top bar and audio attached while changing the word's details, so playback and focus survive. */
-  let frame: { panel: HTMLElement; body: HTMLElement; head: HTMLElement; audio: HTMLElement } | null = null;
+  const iconButton = (parent: HTMLElement, className: string, label: string, icon: string, onClick: () => void) => {
+    const node = el(document, "div", className);
+    parent.append(node);
+    const handle = host.ui.mountButton(node, { label, title: label, icon, iconOnly: true, variant: "ghost", size: "icon-sm", onClick }, { signal: host.signal });
+    let disabled = false;
+    return { node, dispose: handle.dispose, disable(next: boolean) { if (disabled !== next) { disabled = next; handle.update({ disabled }); } } };
+  };
+  /** Keep the navigation and audio mounted while stepping and reloading. */
+  function makeFrame() {
+    const panel = el(document, "aside", "lr-words-panel");
+    // A click on its text keeps focus in the panel, so its keys keep working.
+    panel.tabIndex = -1;
+    const top = el(document, "div", "lr-words-panel__top");
+    const nav = el(document, "div", "lr-words-panel__nav");
+    const body = el(document, "div", "lr-words-panel__body");
+    const head = el(document, "div", "lr-words-panel__head");
+    const audio = el(document, "div", "lr-words-panel__audio");
+    head.append(audio);
+    body.append(head);
+    top.append(nav);
+    panel.append(top);
+    slot.replaceChildren(panel);
+    const area = host.ui.mountScrollArea(panel, { content: body }, { signal: host.signal });
+    const previous = iconButton(nav, "lr-words-panel__previous", PREVIOUS_WORD, ICONS.left, () => step(-1));
+    const next = iconButton(nav, "lr-words-panel__next", NEXT_WORD, ICONS.right, () => step(1));
+    const closeButton = iconButton(top, "lr-words-panel__close", CLOSE_PANEL, ICONS.close, close);
+    return { panel, top, area, body, head, audio, previous, next, closeButton };
+  }
+  let frame: ReturnType<typeof makeFrame> | null = null;
+  let closeFocus: MutationObserver | undefined;
+  function renderHead(): void {
+    if (!frame || !current) return;
+    const { head, audio } = frame;
+    for (const child of [...head.children]) if (child !== audio) child.remove();
+    audio.before(...headText(current.word, current.detail));
+  }
   function render(): void {
-    if (!current) { frame = null; slot.replaceChildren(); return; }
-    const { word, detail, error } = current;
-    if (!frame) {
-      const panel = el(document, "aside", "lr-words-panel");
-      // A click on its text keeps focus in the panel, so its keys keep working.
-      panel.tabIndex = -1;
-      const top = el(document, "div", "lr-words-panel__top");
-      const nav = el(document, "div", "lr-words-panel__nav");
-      nav.append(iconButton("lr-words-panel__previous", PREVIOUS_WORD, ICONS.up, () => step(-1)), iconButton("lr-words-panel__next", NEXT_WORD, ICONS.down, () => step(1)),
-        el(document, "span", "lr-words-panel__position"));
-      top.append(nav, iconButton("lr-words-panel__close", CLOSE_PANEL, ICONS.close, close));
-      const body = el(document, "div", "lr-words-panel__body");
-      const head = el(document, "div", "lr-words-panel__head");
-      const audio = el(document, "div", "lr-words-panel__audio");
-      head.append(audio);
-      body.append(head);
-      panel.append(top, body);
-      slot.replaceChildren(panel);
-      frame = { panel, body, head, audio };
+    for (const player of quotePlayers.values()) player.stop?.();
+    quotePlayers.clear();
+    if (!current) {
+      closeFocus?.disconnect();
+      closeFocus = undefined;
+      frame?.previous.dispose();
+      frame?.next.dispose();
+      frame?.closeButton.dispose();
+      for (const { handle } of sections.values()) handle.dispose();
+      sections.clear();
+      frame?.area.dispose();
+      frame = null;
+      slot.replaceChildren();
+      return;
     }
-    const { panel, body, head, audio } = frame;
-    const same = panel.dataset.id === String(word.id);
-    const scroll = same ? panel.scrollTop : 0;
-    const openFolds = same ? [...body.querySelectorAll("details")].map(d => d.hasAttribute("open")) : [];
+    const { word, detail, error } = current;
+    const { panel, area, body, head, audio } = frame ??= makeFrame();
+    const scroll = panel.dataset.id === String(word.id) ? area.scrollTop : 0;
     panel.dataset.id = String(word.id);
     panel.setAttribute("aria-label", PANEL_LABEL(word.form));
-    for (const child of [...head.children]) if (child !== audio) child.remove();
-    audio.before(...headText(word, detail));
+    renderHead();
     host.wordPlay?.(audio, word);
-    const nodes: HTMLElement[] = [];
+    const nodes: HTMLElement[] = [head];
     if (error !== null) nodes.push(el(document, "p", "lr-error", error));
     else if (!detail) nodes.push(el(document, "p", "lr-words-small", PANEL_LOADING));
     else nodes.push(pronunciationSection(word, detail), levelSection(word, detail), laddersSection(word, detail), mistakesSection(word, detail),
-      metSection(word, detail), scheduleSection(word, detail), decidedSection(word, detail));
-    for (const child of [...body.children]) if (child !== head) child.remove();
-    body.append(...nodes);
+      metSection(word, detail), scheduleSection(word, detail), decidedSection(detail));
+    for (const [key, { node, handle }] of sections) if (!nodes.includes(node)) { handle.dispose(); sections.delete(key); }
+    for (const child of [...body.children]) if (!nodes.includes(child as HTMLElement)) child.remove();
+    nodes.forEach((node, i) => { if (body.children[i] !== node) body.insertBefore(node, body.children[i] ?? null); });
     position();
-    panel.scrollTop = scroll;
-    body.querySelectorAll("details").forEach((d, i) => { if (openFolds[i]) d.setAttribute("open", ""); });
-    const focus = focusAfter?.node;
-    focusAfter = null;
-    focus?.focus();
+    area.scrollTop = scroll;
   }
 
-  const iconButton = (className: string, label: string, icon: string, onClick: () => void) => {
-    const button = plainButton(document, `lr-words-icon ${className}`, "", onClick);
-    button.innerHTML = icon;
-    button.setAttribute("aria-label", label);
-    return button;
-  };
-  /** Where the open word sits among the words on screen: the line and the two step buttons. */
+  /** Update the arrows as the visible result set changes. */
   function position(): void {
-    const panel = slot.querySelector(".lr-words-panel");
-    if (!panel || !current) return;
+    if (!frame || !current) return;
     const shown = host.shown();
     const index = shown.findIndex(w => w.id === current!.word.id);
-    (panel.querySelector(".lr-words-panel__previous") as HTMLButtonElement).disabled = index <= 0;
-    (panel.querySelector(".lr-words-panel__next") as HTMLButtonElement).disabled = index < 0 || index >= shown.length - 1;
-    panel.querySelector(".lr-words-panel__position")!.textContent = `${panelPosition(index, shown.length)} · ${PANEL_KEYS}`;
+    frame.previous.disable(index <= 0);
+    frame.next.disable(index < 0 || index >= shown.length - 1);
   }
 
   async function load(word: WordSummary, keep = false): Promise<void> {
     const mine = ++ticket;
-    if (!keep || !current || current.word.id !== word.id) current = { word, detail: null, error: null, expanded: new Set() };
+    if (!keep || !current || current.word.id !== word.id) current = { word, detail: null, error: null, fullLists: new Set() };
     else current = { ...current, word };
     render();
     try {
@@ -470,7 +490,26 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     render();
   }
 
-  function focusClose(): void { (slot.querySelector(".lr-words-panel__close") as HTMLElement | null)?.focus(); }
+  function focusClose(): void {
+    if (!frame) return;
+    const { panel, closeButton } = frame;
+    const closeSlot = closeButton.node;
+    const button = closeSlot.querySelector("button");
+    if (button) { button.focus(); return; }
+    // The host may render the button after the plugin's synchronous redraw.
+    panel.focus();
+    if (closeFocus) return;
+    const Observer = document.defaultView?.MutationObserver;
+    if (!Observer) return;
+    closeFocus = new Observer(() => {
+      const button = closeSlot.querySelector("button");
+      if (!button) return;
+      closeFocus?.disconnect();
+      closeFocus = undefined;
+      if (document.activeElement === panel) button.focus();
+    });
+    closeFocus.observe(closeSlot, { childList: true, subtree: true });
+  }
 
   async function open(word: WordSummary): Promise<void> {
     const loading = load(word, current?.word.id === word.id);
@@ -490,32 +529,53 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     host.tileButton(next.id)?.scrollIntoView?.({ block: "nearest" });
   }
 
-  function close(): void {
+  /** The fixed navigation row is outside the scroller, so its scroll keys need to be forwarded. */
+  function scrollFromHeader(key: string, origin: Element): boolean {
+    if (!frame || (origin !== frame.panel && !frame.top.contains(origin))) return false;
+    const { panel, top, area, body } = frame;
+    const line = 40;
+    const page = () => Math.max(line, panel.clientHeight - top.offsetHeight - line);
+    switch (key) {
+      case "ArrowUp": area.scrollTop -= line; break;
+      case "ArrowDown": area.scrollTop += line; break;
+      case "PageUp": area.scrollTop -= page(); break;
+      case "PageDown": area.scrollTop += page(); break;
+      case "Home": area.scrollTop = 0; break;
+      case "End": area.scrollTop = body.scrollHeight; break; // The app scroller clamps to its last visible page.
+      default: return false;
+    }
+    return true;
+  }
+
+  function close(restoreFocus = true): void {
     if (!current) return;
     const id = current.word.id;
     current = null;
     ticket++;
     render();
     host.changed();
-    host.tileButton(id)?.focus();
+    if (restoreFocus) host.focusTile(id);
   }
 
   return {
     open,
     close,
     step,
+    scrollFromHeader,
     /** The page is gone: nothing still on its way draws into it. */
-    dispose(): void { current = null; ticket++; },
+    dispose(): void { current = null; ticket++; render(); },
     openId: () => current?.word.id ?? null,
     openLanguage: () => current?.word.language,
     /** The overview reloaded: take the word's new summary and reload its detail, keeping the panel as it is. */
     refresh(words: readonly WordSummary[]): void {
       if (!current) return;
       const word = words.find(w => w.id === current!.word.id);
-      if (word) void load(word, true); else close();
+      if (word) void load(word, true);
+      else close(frame?.panel.contains(document.activeElement) ?? false);
     },
-    /** The words on screen changed: the position line follows. */
+    /** The words on screen changed: the arrows follow. */
     position,
+    showPronunciation(show: boolean): void { pronunciationShown = show; renderHead(); },
     /** Draws the open word again (speech readiness changed). */
     redraw: () => { if (current) render(); },
   };

@@ -1,5 +1,6 @@
 /** The languages setting as a search box over every language the runtime can name, with the picked ones as removable chips. */
 import type { PluginFrontendContext } from "learnharness-plugin-api";
+import { newDomId } from "../speech/dom.ts";
 import { languageName, searchLanguages } from "./sessions/languages.ts";
 import { profileOf, supported } from "./sessions/language-profiles.ts";
 
@@ -46,7 +47,7 @@ export function mountLanguagePicker(container: HTMLElement, ctx: Ctx, options: {
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const id = `lr-languages-${crypto.randomUUID()}`;
+  const id = newDomId("lr-languages");
   const root = el("div", "lr-languages");
   const label = el("label", "lr-languages__label", "Languages");
   label.htmlFor = `${id}-input`;
@@ -227,9 +228,14 @@ export function mountLanguagePicker(container: HTMLElement, ctx: Ctx, options: {
     speech = value && typeof value === "object" ? value as SpeechReadiness : undefined;
     renderChips();
   };
-  const unsubscribe = ctx.onNotification(event => { if (event.topic === "status-changed") adopt(event.data); });
+  let notified = false;
+  const unsubscribe = ctx.onNotification(event => {
+    if (event.topic === "status-changed") { notified = true; adopt(event.data); }
+  });
   signal.addEventListener("abort", () => { unsubscribe(); root.remove(); }, { once: true });
-  void ctx.call<SpeechReadiness>("get-status").then(adopt, () => adopt(undefined));
+  // A notification wins over the initial snapshot, even if the request eventually fails.
+  const initial = (value: unknown) => { if (!notified) adopt(value); };
+  void ctx.call<SpeechReadiness>("get-status").then(initial, () => initial(undefined));
   renderChips();
 
   return {

@@ -131,7 +131,6 @@ test("answered views show the saved confidence under each picked answer only", (
   const container = document.createElement("div");
   mountAnswered(container, answeredProps<ListeningPayload, ListeningAnswer>(choice, { status: "answered", choice: "Sí", confidence: 0, playbackRates: [1] }), { ui: readouts(listening), load, store: createPlaybackStore() });
   assert.deepEqual(listening, [0]);
-  assert.equal(container.querySelector(".lh-listening-confidence-readout")?.previousElementSibling?.firstElementChild?.getAttribute("role"), "list");
   assert.equal(container.querySelector(".lh-listening-confidence-readout")?.textContent, "confidence 0");
   const none: number[] = [];
   mountAnswered(document.createElement("div"), answeredProps<ListeningPayload, ListeningAnswer>(recall, { status: "answered", text: "sí", playbackRates: [1] }), { ui: readouts(none), load, store: createPlaybackStore() });

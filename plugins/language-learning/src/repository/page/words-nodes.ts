@@ -22,6 +22,15 @@ export function inLanguage<T extends HTMLElement>(node: T, language: string): T 
   node.setAttribute("dir", "auto");
   return node;
 }
+/** The compact pronunciation line shared by the tile and the panel heading. */
+export function pronunciationLine(document: Document, className: string, language: string, rows: readonly { pronunciation: string }[]): HTMLSpanElement {
+  const line = el(document, "span", className);
+  rows.forEach((row, i) => {
+    if (i) line.append(" / ");
+    line.append(inLanguage(el(document, "bdi", undefined, row.pronunciation), language));
+  });
+  return line;
+}
 /** Text that may be in the language being learned or in another, such as a typed answer or an
  * answer box: its own direction only, with no language. */
 export function ownDirection<T extends HTMLElement>(node: T): T {

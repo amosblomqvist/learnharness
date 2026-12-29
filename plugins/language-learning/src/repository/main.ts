@@ -6,6 +6,7 @@ import { SETTING_SPECS, type Settings } from "./sessions/settings.ts";
 import { RECORD_KIND } from "./sessions/kinds.ts";
 import type { WordSound } from "./page/word-sound.ts";
 import { mountWordsView } from "./page/words-view.ts";
+import { mountWordsToolbar, wordsControlsForVisit } from "./page/words-toolbar.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -18,34 +19,65 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export async function activate(ctx: PluginFrontendContext, sound?: WordSound): Promise<void> {
   const speech = sound && createWordSpeech(sound, ctx);
   if (speech) ctx.cleanup(speech.dispose);
-  // The repository, as the record's body on Home: the word page.
-  ctx.cleanup(ctx.registerRecordView({ recordKind: RECORD_KIND, mount: (container, signal) => mountWordsView(container, signal, {
-    call: (method, input) => ctx.call(method, input), ui: ctx.ui, app: ctx.app,
-    onNotification: listener => ctx.onNotification(listener), onResync: listener => ctx.onResync(listener),
-    ...(sound && speech ? { sound: { ...sound, speech } } : {}),
-  }) }));
+  // Home mounts the bar and record body separately, in either order.
+  const controlsFor = wordsControlsForVisit();
+  ctx.cleanup(ctx.registerRecordView({
+    recordKind: RECORD_KIND,
+    mount: (container, signal) => mountWordsView(container, signal, {
+      call: (method, input) => ctx.call(method, input), ui: ctx.ui, app: ctx.app,
+      onNotification: listener => ctx.onNotification(listener), onResync: listener => ctx.onResync(listener),
+      ...(sound && speech ? { sound: { ...sound, speech } } : {}),
+    }, controlsFor(signal)),
+    mountTopBar: (container, signal) => mountWordsToolbar(container, ctx.ui, signal, controlsFor(signal)),
+  }));
 }
 
-/** The languages list on the plugin's settings page. Apart from the review share below, the weights and limits have no
- * controls; settings.json keeps them. */
+/** The languages list and automatic pronunciations on the plugin's settings page. */
 export function mountSettings(ctx: PluginFrontendContext, container: HTMLElement, signal: AbortSignal): void {
   const root = el("div", "lr-settings");
   container.append(root);
   let picker: LanguagePickerHandle | undefined;
-  const apply = (value: { settings: Settings }) => {
+  let rows: PluginWidgetHandle<PluginSettingsSchema> | undefined;
+  let shown: boolean | undefined;
+  let reads = 0;
+  const applyLanguages = (value: { settings: Settings }) => {
     if (signal.aborted) return;
     if (picker) picker.update(value.settings.languages, value.settings.regions ?? {});
     else picker = mountLanguagePicker(root, ctx, {
       picked: value.settings.languages, signal, regions: value.settings.regions ?? {},
-      save: async languages => { apply(await ctx.call<{ settings: Settings }>("save-repository-settings", { languages })); },
+      save: async languages => { applyLanguages(await ctx.call<{ settings: Settings }>("save-repository-settings", { languages })); },
       // A chip's region select saves the whole regions map.
-      saveRegions: async regions => { apply(await ctx.call<{ settings: Settings }>("save-repository-settings", { regions })); },
+      saveRegions: async regions => { applyLanguages(await ctx.call<{ settings: Settings }>("save-repository-settings", { regions })); },
     });
   };
-  const load = () => ctx.call<{ settings: Settings }>("get-settings").then(apply);
-  // Another window, or the setup dialog, can change the list.
-  const unsubscribe = ctx.onNotification(event => { if (event.topic === "changed") void load().catch(() => {}); });
-  signal.addEventListener("abort", unsubscribe, { once: true });
+  const load = async () => {
+    const read = ++reads;
+    const value = await ctx.call<{ settings: Settings }>("get-settings");
+    if (signal.aborted || read !== reads) return;
+    applyLanguages(value);
+    const enabled = value.settings.autoPronunciations === true;
+    if (shown === enabled) return;
+    shown = enabled;
+    const schema: PluginSettingsSchema = { rows: [{
+      key: "autoPronunciations", type: "toggle", label: "Generate pronunciations automatically", value: enabled,
+      description: "Uses your Cheap model after each lesson is processed.",
+      onChange: async autoPronunciations => {
+        await ctx.call("save-repository-settings", { autoPronunciations });
+        if (!signal.aborted) await load();
+      },
+    }] };
+    if (rows) rows.update(schema);
+    else {
+      const slot = el("div");
+      root.append(slot);
+      rows = ctx.ui.mountSettingsRows(slot, schema, { signal });
+    }
+  };
+  const refresh = () => { void load().catch(() => {}); };
+  // Another window, or the setup dialog, can change the saved settings.
+  const unsubscribe = ctx.onNotification(event => { if (event.topic === "changed") refresh(); });
+  const offSync = ctx.onResync(refresh);
+  signal.addEventListener("abort", () => { unsubscribe(); offSync(); }, { once: true });
   void load().catch(error => { if (!signal.aborted) root.append(el("p", "lr-error", errorText(error))); });
 }
 

@@ -112,6 +112,26 @@ it("the voice mark says what it checks: The speech model supports German, or doe
   assert.deepEqual([...container.querySelectorAll(".lr-languages__voice")].map(node => node.textContent), ["The speech model supports German", "The speech model doesn't support Cantonese"]);
 });
 
+it("a voice notification wins over a late or failing initial status read", async t => {
+  for (const fails of [false, true]) await t.test(fails ? "failed read" : "late snapshot", async () => {
+    const container = newDocument().createElement("div");
+    const scope = new AbortController();
+    let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
+    const read = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+    let notify!: (event: { topic: string; data: unknown }) => void;
+    const ctx = { call: () => read, onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } };
+    mountLanguagePicker(container, ctx as never, { picked: ["es"], signal: scope.signal, save: async () => {} });
+    const voice = () => container.querySelector(".lr-languages__voice")?.textContent;
+    notify({ topic: "status-changed", data: { ready: true, model: { languages: ["es"] } } });
+    assert.equal(voice(), "The speech model supports Spanish");
+    if (fails) reject(new Error("unavailable"));
+    else resolve({ ready: true, model: { languages: [] } });
+    await flush();
+    assert.equal(voice(), "The speech model supports Spanish");
+    scope.abort();
+  });
+});
+
 // The picker's layout.
 const css = readFileSync(new URL("../../src/repository/styles.css", import.meta.url), "utf8");
 /** The one top-level rule of styles.css whose selector is exactly this, or "". */

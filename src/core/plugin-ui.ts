@@ -264,6 +264,25 @@ export interface PluginCodeHighlightRange {
 export type PluginHighlightCodeResult =
 	| { readonly status: "highlighted"; readonly ranges: readonly PluginCodeHighlightRange[] }
 	| { readonly status: "plain"; readonly reason: "unsupported-language" | "too-large" | "unavailable" };
+/** A vertical scroller with the app's own bar, shown over the content only while
+ * scrolling, hovering or focused from the keyboard. It never takes width from the
+ * content. */
+export interface PluginScrollAreaProps {
+	/** Replacing this remounts the content and starts it at the top. To keep the
+	 * position, keep one element here and change what is inside it. */
+	content: PluginUiContent;
+	/** Accessible name. Makes the area a named region; omit it when the element
+	 * around it already has a name. */
+	label?: string;
+}
+export interface PluginScrollAreaHandle extends PluginWidgetHandle<PluginScrollAreaProps> {
+	/** Scroll position in pixels from the top. Reads and writes the live position,
+	 * limited to the content's current height. A value set right after mounting or
+	 * replacing the content is applied once, when that content mounts. If an async
+	 * mount adds its content later, set the position after adding it. After
+	 * disposal it reads 0 and ignores writes. */
+	scrollTop: number;
+}
 export interface PluginWorkerResultProps {
 	label: string;
 	status: "succeeded" | "failed" | "cancelled" | "interrupted";
@@ -431,6 +450,11 @@ export interface PluginUi {
 	mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
 	/** Host light/dark syntax colors, not DOM or HTML. Rejects on caller or activation abort. */
 	highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Promise<PluginHighlightCodeResult>;
+	/** Mount content in the app's scroller. The container must be a column flex box
+	 * with a height or max-height: the area fills what its other children leave, or
+	 * is as short as its content under a max-height. Scrolling past an end doesn't
+	 * scroll the page behind it. Feature-detect on older hosts. */
+	mountScrollArea(container: HTMLElement, props: PluginScrollAreaProps, options: PluginWidgetOptions): PluginScrollAreaHandle;
 	/** Mount a controlled accessible hierarchy, not a file/deck controller. Returns
 	 * a handle; invalid trees throw on mount/update. Collapse/removal/replacement
 	 * cleans affected content mounts, so retain drafts in plugin state. */

@@ -2,9 +2,9 @@
  * counts, the grouping under All, the loading placeholder and the empty states. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitToSelected, mountWordsView, type WordsOverview } from "../../../src/repository/page/words-view.ts";
-import { LEGEND_BARS, LEGEND_RULE, NO_MATCH, NO_WORDS } from "../../../src/repository/page/words-text.ts";
-import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../words-dom.ts";
+import type { WordsOverview } from "../../../src/repository/page/words-view.ts";
+import { NO_MATCH, NO_WORDS, STALE_MARK } from "../../../src/repository/page/words-text.ts";
+import { change, choose, fakeDeps, flush, mountWordPage, newDocument, overview, select, selectOptions, trackFocus } from "../words-dom.ts";
 import { words } from "./words-fixtures.ts";
 
 async function mounted(data: WordsOverview = overview(), extra: Parameters<typeof fakeDeps>[1] = {}) {
@@ -13,9 +13,9 @@ async function mounted(data: WordsOverview = overview(), extra: Parameters<typeo
   document.body.append(container);
   const controller = new AbortController();
   const deps = fakeDeps(document, { overview: () => data, ...extra });
-  mountWordsView(container, controller.signal, deps);
+  mountWordPage(container, controller.signal, deps);
   await flush();
-  return { document, container, controller, deps };
+  return { document, container, deps };
 }
 const tiles = (root: HTMLElement) => [...root.querySelectorAll(".lr-words-tile")] as HTMLElement[];
 const tile = (root: HTMLElement, form: string) => tiles(root).find(t => t.querySelector(".lr-words-tile__form")!.textContent === form)!;
@@ -24,14 +24,13 @@ const chip = (root: HTMLElement, key: string) => root.querySelector(`.lr-words-c
 const looks = (t: HTMLElement, track: string) => [...t.querySelectorAll(`.lr-words-bar[data-track="${track}"] .lr-words-bar__step`)].map(s => s.getAttribute("data-fill"));
 const steps = (t: HTMLElement, track: string) => t.querySelectorAll(`.lr-words-bar[data-track="${track}"] .lr-words-bar__step`).length;
 const tags = (t: HTMLElement) => [...t.querySelectorAll(".lr-words-tag")].map(n => n.textContent);
-const select = (root: HTMLElement, name: string) => root.querySelector(`select[data-control="${name}"]`) as HTMLSelectElement;
 
 test("shows a placeholder while the words load, then the tiles", async () => {
   const document = newDocument();
   const container = document.createElement("div");
   let release!: (value: WordsOverview) => void;
   const deps = fakeDeps(document, { overview: () => new Promise<WordsOverview>(resolve => { release = resolve; }) });
-  mountWordsView(container, new AbortController().signal, deps);
+  mountWordPage(container, new AbortController().signal, deps);
   await flush();
   assert.ok(container.querySelector(".lr-words-skeleton"), "the placeholder");
   assert.equal(container.querySelector(".lr-words-results")!.getAttribute("aria-busy"), "true");
@@ -82,23 +81,11 @@ test("a word the learner only said they don't know shows empty bars and its tag"
   assert.deepEqual([...looks(chopsticks, "written"), ...looks(chopsticks, "heard")], ["empty", "empty", "empty", "empty", "empty", "empty"]);
 });
 
-test("the legend shows a sample bar of the three looks with the red mark and reads the expected text, with the rule for reliable under it", async () => {
-  const { container } = await mounted();
-  const legend = container.querySelector(".lr-words-legend")!;
-  const sample = legend.querySelector(".lr-words-bar")!;
-  assert.equal(sample.getAttribute("aria-hidden"), "true", "the words say it");
-  assert.deepEqual([...sample.querySelectorAll(".lr-words-bar__step")].map(s => s.getAttribute("data-fill")), ["full", "half", "empty", "empty"]);
-  assert.ok(sample.querySelector(".lr-words-bar__miss"));
-  assert.ok(legend.textContent!.includes(LEGEND_BARS));
-  assert.equal(LEGEND_BARS, "full: reliable · half: passed · empty: no pass yet · red: an open miss");
-  // The legend line with the two-types rule on.
-  assert.equal(container.querySelector(".lr-words-rule")!.textContent, "Reliable: passed again, on more than one day and in more than one kind of question, since the last miss. An ability already reliable when kinds of question started to count keeps it until its next miss.");
-  assert.equal(LEGEND_RULE, container.querySelector(".lr-words-rule")!.textContent);
-});
-
 test("only an out-of-date pronunciation marks its tile; a missing one does not", async () => {
   const { container } = await mounted();
-  assert.ok(tile(container, "还").querySelector(".lr-words-stale"));
+  const old = tile(container, "还");
+  assert.equal(old.querySelector(".lr-words-stale")?.getAttribute("title"), STALE_MARK);
+  assert.ok(old.querySelector(".lr-words-tile__open")?.getAttribute("aria-label")?.includes(STALE_MARK));
   assert.equal(tile(container, "刷卡").querySelector(".lr-words-stale"), null, "never fetched");
   assert.equal(tile(container, "买单").querySelector(".lr-words-stale"), null, "up to date");
 });
@@ -151,16 +138,19 @@ test("a filter chip and Clear keep keyboard focus through the redraw, so a chip 
   (active() as HTMLButtonElement).click();
   assert.equal(container.querySelector(".lr-words-clear"), null, "nothing left to clear");
   assert.ok(active() === chip(container, "due"), "Clear is gone, so focus goes to the first filter");
-  select(container, "level").focus();
-  change(select(container, "level"), "none");
-  assert.ok(active() === select(container, "level"), "the level menu keeps focus");
+  for (const [control, value] of [["level", "none"], ["sort", "az"], ["language", "de"]] as const) {
+    const trigger = select(container, control);
+    trigger.focus();
+    choose(trigger, value);
+    assert.ok(active() === trigger && trigger === select(container, control), `${control} keeps its focus and anchor`);
+  }
 });
 
 test("the Level filter lists seven levels with counts, Not assessed yet among them", async () => {
   const { container } = await mounted();
   const level = select(container, "level");
-  assert.deepEqual([...level.options].map(o => o.textContent), ["Level: any", "Not assessed yet (1)", "Not known (1)", "Says they know it (0)", "Recognises (1)", "Understands (0)", "Produces with help (2)", "Produces (2)"]);
-  change(level, "none");
+  assert.deepEqual(selectOptions(level), ["Level: any", "Not assessed yet (1)", "Not known (1)", "Says they know it (0)", "Recognises (1)", "Understands (0)", "Produces with help (2)", "Produces (2)"]);
+  choose(level, "none");
   assert.deepEqual(shownForms(container), ["刷卡"]);
   assert.equal(select(container, "level").value, "none");
 });
@@ -170,20 +160,20 @@ test("search and sort run in the page", async () => {
   change(container.querySelector('input[data-control="search"]') as HTMLInputElement, "maidan");
   assert.deepEqual(shownForms(container), ["买单"]);
   change(container.querySelector('input[data-control="search"]') as HTMLInputElement, "");
-  change(select(container, "sort"), "level");
+  choose(select(container, "sort"), "level");
   assert.equal(shownForms(container)[0], "刷卡", "never assessed comes first");
-  assert.deepEqual([...select(container, "sort").options].map(o => o.textContent), ["Last seen", "Due date", "Level", "A to Z"]);
+  assert.deepEqual(selectOptions(select(container, "sort")), ["Last seen", "Due date", "Level", "A to Z"]);
 });
 
 test("All languages groups the tiles under a heading per language; right-to-left text gets its direction", async () => {
   const { container } = await mounted();
-  change(select(container, "language"), "all");
+  choose(select(container, "language"), "all");
   assert.deepEqual([...container.querySelectorAll(".lr-words-group__title")].map(n => n.firstChild!.textContent), ["Arabic", "Chinese", "German", "Russian"]);
   const arabic = tile(container, "كتب").querySelector(".lr-words-tile__form")!;
   assert.equal(arabic.getAttribute("lang"), "ar");
   assert.equal(arabic.getAttribute("dir"), "auto");
   assert.equal(container.querySelector(".lr-words-count")!.textContent, "10 words");
-  assert.deepEqual([...select(container, "language").options].map(o => o.textContent), ["Arabic", "Chinese", "German", "Russian", "All languages"]);
+  assert.deepEqual(selectOptions(select(container, "language")), ["Arabic", "Chinese", "German", "Russian", "All languages"]);
 });
 
 test("the empty states: no words yet, and no words match with a Clear", async () => {
@@ -209,79 +199,4 @@ test("a change notification reloads the words and keeps the filters", async () =
   deps.notify("changed");
   await flush();
   assert.deepEqual(shownForms(container), ["买单", "服务员", "不要辣"]);
-});
-
-test("the menus are as wide as the option chosen, also where the browser cannot size them to their content", async () => {
-  // No CSS.supports here, as in a browser without field-sizing: the page measures the chosen label. linkedom has no
-  // layout, so a label measures 10px per character.
-  const probe = Object.getPrototypeOf(newDocument().createElement("span")) as { getBoundingClientRect(): { width: number } };
-  const before = Object.getOwnPropertyDescriptor(probe, "getBoundingClientRect");
-  Object.defineProperty(probe, "getBoundingClientRect", { configurable: true, value(this: Element) { return { width: (this.textContent ?? "").length * 10 }; } });
-  try {
-    const { container } = await mounted();
-    assert.equal(select(container, "level").style.width, `${"Level: any".length * 10}px`);
-    assert.equal(select(container, "language").style.width, `${"Chinese".length * 10}px`);
-    assert.equal(select(container, "sort").style.width, `${"Last seen".length * 10}px`);
-    change(select(container, "sort"), "az");
-    assert.equal(select(container, "sort").style.width, `${"A to Z".length * 10}px`, "follows a change");
-    const level = select(container, "level");
-    const chosen = [...level.options].find(o => o.value === "produces")!.textContent!;
-    change(level, "produces");
-    assert.equal(select(container, "level").style.width, `${chosen.length * 10}px`);
-  } finally {
-    if (before) Object.defineProperty(probe, "getBoundingClientRect", before); else delete (probe as Partial<typeof probe>).getBoundingClientRect;
-  }
-});
-
-test("where the browser sizes a menu to its content, the page leaves its width alone", () => {
-  const document = newDocument();
-  const menu = document.createElement("select");
-  menu.append(Object.assign(document.createElement("option"), { textContent: "Level: any" }));
-  document.body.append(menu);
-  fitToSelected(menu, { supports: () => true, textWidth: () => 99 });
-  assert.equal(menu.style.width, "");
-  fitToSelected(menu, { supports: () => false, textWidth: () => 99 });
-  assert.equal(menu.style.width, "99px");
-});
-
-test("a menu opened with the mouse shows no focus ring; a key press on it brings the ring back", async () => {
-  const { container, document } = await mounted();
-  for (const name of ["language", "sort", "level"]) {
-    const menu = select(container, name);
-    menu.dispatchEvent(new document.defaultView!.Event("pointerdown"));
-    assert.equal(menu.dataset.pointer, "true", `${name}: pressed with the mouse`);
-    const key = new document.defaultView!.Event("keydown");
-    Object.defineProperty(key, "key", { value: "ArrowDown" });
-    menu.dispatchEvent(key);
-    assert.equal(menu.dataset.pointer, undefined, `${name}: a key brings the ring back`);
-    menu.dispatchEvent(new document.defaultView!.Event("pointerdown"));
-    menu.dispatchEvent(new document.defaultView!.Event("blur"));
-    assert.equal(menu.dataset.pointer, undefined, `${name}: leaving it resets it`);
-  }
-});
-
-test("a Level menu chosen with the mouse keeps no ring after the filters are drawn again", async () => {
-  const { container, document } = await mounted();
-  trackFocus(document);
-  const level = select(container, "level");
-  level.dispatchEvent(new document.defaultView!.Event("pointerdown"));
-  level.focus();
-  change(level, "produces");
-  const again = select(container, "level");
-  assert.ok(document.activeElement === again, "focus stays on the menu");
-  assert.equal(again.dataset.pointer, "true");
-});
-
-test("the search hint names what search ignores, with tone marks only under the Chinese filter", async () => {
-  const { container } = await mounted(overview({ recentLanguage: "zh", languages: [...overview().languages, { code: "ja", name: "Japanese", dueToday: 0, chats: 1, items: 0, skipped: 0 }] }));
-  const hint = () => container.querySelector(".lr-words-hint")!.textContent;
-  assert.equal(select(container, "language").value, "zh");
-  assert.equal(hint(), "Search looks at the word, its meanings, other spellings, and any pronunciation that has been fetched. It ignores capital letters and tone marks.");
-  change(select(container, "language"), "de");
-  await flush();
-  assert.equal(hint(), "Search looks at the word, its meanings, other spellings, and any pronunciation that has been fetched. It ignores capital letters and marks on letters, such as accents.");
-  assert.doesNotMatch(hint()!, /tone/);
-  change(select(container, "language"), "ja");
-  await flush();
-  assert.doesNotMatch(hint()!, /tone/, "Japanese");
 });
