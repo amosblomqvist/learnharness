@@ -591,6 +591,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 		let appStopped = false;
 		let lateWork = false;
 		let lateToolCalls = 0;
+		let additionalLateActivity = false;
 		let promptReplaced = false;
 		let questionAck: ToolResultMessage | undefined;
 		let stopResponseDelivered = false;
@@ -1171,7 +1172,12 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const decide = () => {
 					if (!live || !hasAuthority()) return undefined;
 					const writer = live, owner = authority, prompt = latestWrite;
-					if (dispatched && params.sessionId === writer.sessionId) actionDiagnostics?.observe(params.toolCall);
+					if (dispatched && params.sessionId === writer.sessionId) {
+						actionDiagnostics?.observe(params.toolCall);
+						// Preserve normal denial, but the cold exception only permits
+						// an announcement, not a further request to run a tool.
+						if (terminal || appStopped) additionalLateActivity = true;
+					}
 					const canAllow = () => dispatched && !terminal && !uncertain && !appStopped && !signal.aborted && params.sessionId === writer.sessionId;
 					const eligible = canAllow();
 					const allowed = eligible && isLearnHarnessPermissionRequest(params, tools);
@@ -1312,6 +1318,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					if (opts.confirmSelectedPracticeAck && assistant && !isError) ordinaryPracticeAck = { assistant, call: toolCall, message };
 					return false;
 				}),
+				onInactiveToolActivity: opts.onColdQuestion ? () => { additionalLateActivity = true; } : undefined,
 				onTransportFailure: error => {
 					uncertain = true;
 					updateError = error;
@@ -1408,7 +1415,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 			retired = await live.cleanup();
 			if (!retired) { uncertain = true; throw new Error(RETIREMENT_FAILED); }
 			const coldPoseAllowed = () => !!opts.onColdQuestion && !!opts.invalidateResume && !!handoff &&
-				lateToolCalls === 1 && appStopped && stopResponseDelivered && !!pendingQuestion && !!questionAck && state.messages.at(-1) === questionAck &&
+				lateToolCalls === 1 && !additionalLateActivity && appStopped && stopResponseDelivered && !!pendingQuestion && !!questionAck && state.messages.at(-1) === questionAck &&
 				!current && !promptReplaced && promptAdmitted && !pendingJoin && !failedLearnerWrite && !unapprovedToolRequest &&
 				!steering.length && !followUps.length;
 			const requireSettledEnd = () => {
