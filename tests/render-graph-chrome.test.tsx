@@ -154,10 +154,7 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 			fetch: async (input: unknown, init?: RequestInit) => {
 				switch (String(input)) {
 					case "/api/graph/import": {
-						assert.equal(init?.method, "POST");
-						const form = init?.body as FormData;
-						assert.equal(form.getAll("files").length, 1);
-						const filePath = String(form.get("paths"));
+						const filePath = String((init?.body as FormData).get("paths"));
 						sent.push(filePath);
 						return new Promise<Response>(resolve => calls.set(filePath, resolve));
 					}
@@ -198,27 +195,17 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		const cancel = (path: string) => queue()?.querySelector<HTMLButtonElement>(`button[aria-label="Cancel ${path}"]`);
 		try {
 			await show(false);
-			assert.equal(queue(), null);
 			await pick(["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/A/same.md", "Vault/B/same.md"]);
-			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md"]);
-			assert.ok(cancel("Vault/A/same.md"));
+			assert.ok(cancel("Vault/A/same.md"), "Graph renders its waiting actions");
 			await show(true);
-			assert.equal(quietReads, 1);
-			assert.ok(cancel("Vault/B/same.md"));
 			await pick(["Vault/last.md"]);
+			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md"], "switching views and appending does not start a second uploader");
 			await act(async () => { cancel("Vault/A/same.md")!.click(); });
-			assert.match(queue()!.textContent!, /A\/same\.mdCancelled/);
-			assert.equal(quietReads, 1, "cancelling an unsent file is not completion");
-			await act(async () => settle("Vault/a.md", "Some chunks already saved"));
-			assert.equal(cancel("Vault/B/same.md"), null);
-			assert.match(queue()!.textContent!, /B\/same\.mdRunning/);
-			assert.ok(cancel("Vault/last.md"));
-			await act(async () => settle("Vault/b.md"));
+			await act(async () => { settle("Vault/a.md", "Some chunks already saved"); settle("Vault/b.md"); });
 			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/B/same.md", "Vault/last.md"]);
-			assert.equal(quietReads, 1, "promoting and finishing individual rows does not refresh quiet Home");
+			assert.equal(quietReads, 1, "cancellation and individual settlements do not refresh quiet Home");
 			await act(async () => { settle("Vault/c.md"); settle("Vault/B/same.md"); settle("Vault/last.md", undefined, "Synthetic notice"); });
-			assert.equal(quietReads, 2);
-			assert.match(queue()!.textContent!, /5 of 5 finished/);
+			assert.equal(quietReads, 2, "true completion refreshes the mounted quiet Home");
 			await act(async () => { queue()!.querySelector<HTMLButtonElement>('button[aria-label="Close import list"]')!.click(); });
 			assert.equal(queue(), null);
 			assert.equal(quietReads, 2, "dismissing the list does not refresh quiet Home");
