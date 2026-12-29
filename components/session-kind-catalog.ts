@@ -10,6 +10,7 @@
  */
 
 import type { ChatKind, PluginRecordKindSummary, PluginSessionKindSummary, PluginSessionShape } from "@/src/core";
+import { parsePluginKindId } from "@/src/core";
 import type { PluginMount, PluginSnapshot } from "./plugin-manager.ts";
 
 export const GRAPH_RECORD_ID = "graph";
@@ -105,12 +106,29 @@ export function recordOfKind(catalog: KindCatalog, kind: ChatKind | undefined, h
 	return record ? { status: "plugin", record } : { status: "unavailable", label: null };
 }
 
-/** Sidebar filter segments (C3/J2): Teaching / Practice / each active plugin
- *  kind / All. Sessions of inactive kinds show under All only. */
-export type SessionFilter = "teach" | "practice" | "all" | `${string}:${string}`;
-export function sessionFilters(catalog: KindCatalog): SessionFilter[] {
-	return ["teach", "practice", ...catalog.sessionKinds.map((kind) => kind.id as SessionFilter), "all"];
+/** Sidebar filter segments: Teaching / Practice / one per plugin with active
+ *  session kinds / All. A plugin's segment covers every session saved under its
+ *  id, including kinds it no longer registers. Sessions of a plugin without a
+ *  segment show under All only. `<pluginId>:*` can't be a kind id. */
+export type SessionFilter = "teach" | "practice" | "all" | `${string}:*`;
+export function sessionFilters(catalog: KindCatalog): { id: SessionFilter; label: string }[] {
+	const plugins = new Map(catalog.sessionKinds.map((kind) => [kind.pluginId, kind.pluginName]));
+	return [
+		{ id: "teach", label: "Teaching" },
+		{ id: "practice", label: "Practice" },
+		...[...plugins].map(([id, label]) => ({ id: `${id}:*` as const, label })),
+		{ id: "all", label: "All" },
+	];
 }
 export function matchesSessionFilter(kind: ChatKind | undefined, filter: SessionFilter): boolean {
-	return filter === "all" || (kind ?? "teach") === filter;
+	if (filter === "all") return true;
+	if (filter === "teach" || filter === "practice") return (kind ?? "teach") === filter;
+	const owner = parsePluginKindId(kind);
+	return owner !== null && `${owner.pluginId}:*` === filter;
+}
+/** Reads a saved filter. One saved for a single plugin kind becomes its plugin's. */
+export function savedSessionFilter(saved: string | null): SessionFilter {
+	if (saved === "teach" || saved === "practice") return saved;
+	const plugin = parsePluginKindId(saved?.replace(/:\*$/, ":any"));
+	return plugin ? `${plugin.pluginId}:*` : "all";
 }
