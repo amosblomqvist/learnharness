@@ -25,7 +25,9 @@ import { visibleQueuedSteers } from "@/components/session-core";
 import { SetupDialog } from "@/components/setup-dialog";
 import { Hint } from "@/components/ui/hint";
 import { cn } from "@/lib/utils";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { ModelNotice, useModelProblem } from "@/components/model-notice";
+import { failedResponseAtEnd, isModelRejection, MODEL_UNAVAILABLE_CODE } from "@/src/core";
 import { useStickToBottomContext, type StickToBottomContext } from "use-stick-to-bottom";
 import {
 	Conversation,
@@ -240,6 +242,14 @@ export function parseProviderKeyRefusal(message: string | undefined): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/** The admission gate's refusal of the session's selected model: same
+ *  transport seam as the two above. Exported pure for tests. */
+export function parseModelUnavailable(message: string | undefined): boolean {
+	if (!message) return false;
+	try { return (JSON.parse(message) as { code?: unknown } | null)?.code === MODEL_UNAVAILABLE_CODE; }
+	catch { return false; }
 }
 
 /** Retry sends no composer text. Its refusal must not resurrect the draft
@@ -834,6 +844,22 @@ export function Chat({
 	catalogRef.current = catalog;
 	const recordSelectedModel = useCallback((model: string | undefined) => { submissionModel.observe(model); setSelectedModel(model); }, [submissionModel]);
 	const [setupOpen, setSetupOpen] = useState(false);
+	// The server or the provider can turn down a model the catalog still
+	// lists. Either refusal holds until a turn runs or another model is picked.
+	const [refusedModel, setRefusedModel] = useState<string>();
+	const failedReply = failedResponseAtEnd(nativeMessages);
+	const modelRejected = !busy && !!selectedModel && (refusedModel === selectedModel
+		|| (!!failedReply && `${failedReply.provider}:${failedReply.model}` === selectedModel && isModelRejection(failedReply.errorMessage)));
+	const { problem: modelProblem, blockedByModel, refresh: refreshModels } = useModelProblem(selectedModel, modelRejected);
+	const selectedModelRef = useRef(selectedModel);
+	selectedModelRef.current = selectedModel;
+	useEffect(() => { if (busy) setRefusedModel(undefined); }, [busy]);
+	/** Every learner action that starts a turn asks first, before anything is
+	 * captured or cleared: true means it must wait for a working model. */
+	const modelBlocked = useCallback(() => {
+		if (zeroKeys) { setSetupOpen(true); return true; }
+		return blockedByModel();
+	}, [zeroKeys, blockedByModel]);
 	/** The last explicitly-sent draft (composer send): the
 	 *  refusal flow restores it into the composer, where it waits for the
 	 *  learner to re-send (Save never auto-sends, owner 2026-10-09).
@@ -861,7 +887,7 @@ export function Chat({
 	};
 	const prepareBuiltin: PrepareBuiltinSubmission = ({ question, capture, isCurrent, captureImages }: BuiltinSubmissionCapture) => {
 		const target = builtinTarget(question), original = pending;
-		if (!target || !original || busyRef.current || compacting) return;
+		if (!target || !original || busyRef.current || compacting || modelBlocked()) return;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		void runSubmission(target, signal => {
 			const raw = capture();
@@ -892,7 +918,7 @@ export function Chat({
 	};
 	const prepareThinking: PrepareThinkingSubmission = (capture, clear, captureImages) => {
 		const target = thinkingTarget();
-		if (!target || busyRef.current || compacting) return;
+		if (!target || busyRef.current || compacting || modelBlocked()) return;
 		let captured = "";
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		void runSubmission(target, async signal => {
@@ -928,7 +954,7 @@ export function Chat({
 	};
 	const preparePluginProblem: PreparePluginProblemSubmission = (capture, isCurrent, onAccepted) => {
 		const original = activeProblem?.pluginProblem, occurrence = activeProblemOccurrence, target = pluginProblemTarget();
-		if (!target || !original || !occurrence || busyRef.current || compacting) return Promise.resolve(false);
+		if (!target || !original || !occurrence || busyRef.current || compacting || modelBlocked()) return Promise.resolve(false);
 		return runSubmission(target, () => {
 			const raw = capture();
 			return { type: "plugin-problem-submission", submission: raw.submission, submissionImages: [], thinking: { text: raw.thinking ?? "", images: [] } };
@@ -951,7 +977,7 @@ export function Chat({
 	};
 	const preparePluginQuestion: PreparePluginQuestionSubmission = (capture, isCurrent) => {
 		const target = pluginQuestionTarget();
-		if (!target || !pendingPlugin || busyRef.current || compacting) return Promise.resolve(false);
+		if (!target || !pendingPlugin || busyRef.current || compacting || modelBlocked()) return Promise.resolve(false);
 		const original = pendingPlugin;
 		return runSubmission(target, () => {
 			const raw = capture();
@@ -968,8 +994,7 @@ export function Chat({
 	const prepareText = (supplied?: string, openingAccepted?: () => void, beforePost?: (captured: string) => boolean, captureImages?: CaptureClipboardSubmission) => {
 		const target = textTarget();
 		if (!target || pendingRef.current || pluginOwnsDock || activeProblemRef.current || compacting) return Promise.resolve(false);
-		if (!busyRef.current && zeroKeys) { setSetupOpen(true); return Promise.resolve(false); }
-		if (!busyRef.current && selectedModelUnavailable(catalog, selectedModel)) { openModelPicker(); return Promise.resolve(false); }
+		if (!busyRef.current && modelBlocked()) return Promise.resolve(false);
 		let captured = "", capturedRevision = 0;
 		let clipboard: ReturnType<CaptureClipboardSubmission> | undefined;
 		return runSubmission(target, async signal => {
@@ -1117,7 +1142,10 @@ export function Chat({
 		// connected, repair belongs to the ordinary current-session picker;
 		// otherwise setup derives its exclusive provider/loading stage.
 		const keyRefused = parseProviderKeyRefusal(error.message);
-		if (!missing && !keyRefused) return; // a real error keeps the honest banner
+		// The selected model itself was refused: the notice says why, and the
+		// picker offers the replacement.
+		const modelRefused = parseModelUnavailable(error.message);
+		if (!missing && !keyRefused && !modelRefused) return; // a real error keeps the honest banner
 		// ORDER MATTERS: clearError() flips this effect's own dep (`error`)
 		// and would cancel the in-flight work below — so the banner dismiss,
 		// the draft restore, and the dialog open all land TOGETHER after the
@@ -1136,7 +1164,9 @@ export function Chat({
 					draftRef.current = null;
 				}
 				clearError();
-				if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) openModelPicker();
+				if (!missing) refreshModels();
+				if (modelRefused) { setRefusedModel(selectedModelRef.current); openModelPicker(); }
+				else if (keyRefused && catalogRef.current?.providers.some((p) => p.keyPresent)) openModelPicker();
 				else setSetupOpen(true);
 			});
 		})();
@@ -1374,7 +1404,7 @@ export function Chat({
 	// "error" too: a dropped stream leaves the model there, and send()
 	// recovers from it. Later compaction requires new input instead.
 	const retryable = !pluginReadOnly && !pluginOwnsDock && (status === "ready" || status === "error") && !busy && !compacting && endsInFailedTurn(nativeMessages);
-	const retryFailedTurn = () => { if (canStartModelWork()) retryFailedResponse(send, draftRef); };
+	const retryFailedTurn = () => { if (canStartModelWork() && !modelBlocked()) retryFailedResponse(send, draftRef); };
 	const readOnlyNotice = kindUnavailable === null ? null : (
 		<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
 			This session is read-only. {kindUnavailable}
@@ -1393,11 +1423,11 @@ export function Chat({
 		messages: nativeMessages,
 	});
 	const sendNext = useCallback(() => {
-		if (!nextReady || submissionRunner.occupied) return;
+		if (!nextReady || submissionRunner.occupied || modelBlocked()) return;
 		if (openingDraftRef.current === null && composerClipboard.images.length) { void prepareText(undefined, undefined, undefined, composerClipboard.capture); return; }
 		if (pendingTextInput) { void prepareText(); return; }
 		void send({ type: "next" });
-	}, [nextReady, send, submissionRunner, pendingTextInput, composerClipboard]);
+	}, [nextReady, send, submissionRunner, pendingTextInput, composerClipboard, modelBlocked]);
 
 
 	const syncFromServer = useCallback(async () => {
@@ -2042,7 +2072,7 @@ export function Chat({
 				if (malformed) return entry(<MalformedQuestion disabled={pluginReadOnly || !!pending || compacting}
 					reason={pluginReadOnly ? kindUnavailable : pending ? "Answer or discard the remaining question first." : undefined}
 					onRetry={() => {
-						if (!canStartModelWork()) return;
+						if (!canStartModelWork() || modelBlocked()) return;
 						draftRef.current = null;
 						void send({ type: "retry-question", messageId: malformed.messageId, contentIndex: malformed.contentIndex, toolCallId: malformed.toolCallId });
 					}} />, "block", "question");
@@ -2462,7 +2492,7 @@ export function Chat({
 						prepareSubmission: preparePluginProblem, send, preparing: submissionRunner.occupied, compactionRunning: compacting, onEscape: dictation.cancel,
 					} : undefined}
 					compactionRunning={compacting}
-					onSubmitThinking={submitThinking}
+					onSubmitThinking={(text) => { if (!modelBlocked()) submitThinking(text); }}
 					chatId={chatId}
 					onModelChange={recordSelectedModel}
 					plan={hasPlan ? <PlanMarginalia messages={messages} /> : undefined}
@@ -2496,7 +2526,7 @@ export function Chat({
 										Set up your models
 									</button>
 								</div>
-							)
+							) || (kindUnavailable === null && <ModelNotice problem={modelProblem} />)
 						)
 					}
 					composer={readOnlyNotice ?? (
@@ -2526,7 +2556,7 @@ export function Chat({
 						/>
 					)}
 					onSubmitAnswer={(output) => {
-						if (!pending || !canStartModelWork()) return;
+						if (!pending || !canStartModelWork() || modelBlocked()) return;
 						// THE ANSWER IS THE QUESTION CALL'S TOOL RESULT (fork 1, owner
 						// 2026-09-26): one input event, one turn — the hook appends
 						// the optimistic graded result (the AnsweredCard shows at

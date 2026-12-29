@@ -13,7 +13,8 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, ZeroKeysPill } from "@/components/setup-cta";
+import { ModelNotice, useModelProblem } from "@/components/model-notice";
 import { DraftModelContext, useDraftModel } from "@/components/draft-model";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
@@ -96,6 +97,7 @@ export function DraftShell({
 	onSend,
 	startError = false,
 	setupCta,
+	modelNotice,
 	inputRef,
 	mode = "teach",
 	picks = [],
@@ -123,6 +125,8 @@ export function DraftShell({
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	/** Why the selected model can't run, with its replacement action. */
+	modelNotice?: ReactNode;
 	inputRef?: RefObject<HTMLDivElement | null>;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
@@ -231,6 +235,7 @@ export function DraftShell({
 									)}
 									setup={setupCta}
 								/>
+								{modelNotice}
 								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
@@ -354,6 +359,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const { draft: draftModel, selected } = useDraftModel(catalog);
+	const { problem, blockedByModel } = useModelProblem(selected);
 	const [setupOpen, setSetupOpen] = useState(false);
 	const composerInputRef = useRef<HTMLDivElement>(null);
 
@@ -377,7 +383,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 			setSetupOpen(true);
 			return;
 		}
-		if (selectedModelUnavailable(catalog, selected)) { openModelPicker(); return; } // The learner replaces it explicitly, then sends again.
+		if (blockedByModel()) return; // The learner replaces it explicitly, then sends again.
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
@@ -394,7 +400,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				setBusy(false);
 				if (!start.signal.aborted) setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks, selected, draftModel.pick]);
+	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks, blockedByModel, draftModel.pick]);
 
 	return (
 		<DraftModelContext.Provider value={draftModel}>
@@ -436,6 +442,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					/>
 				}
 				inputRef={composerInputRef}
+				modelNotice={configured && !zeroKeys && <ModelNotice problem={problem} />}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />

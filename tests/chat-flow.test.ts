@@ -1083,7 +1083,9 @@ describe("the BYOK turn gate (no factory floor — owner, 2026-09-22)", () => {
 		const input = () => post(chat.id, { type: "text", text: "Teach me something" });
 		const refused = await handleChatRequest(input(), () => { throw new Error("must not build a fallback agent"); });
 		assert.equal(refused.status, 503);
-		assert.deepEqual(await refused.json(), { error: "The selected model is unavailable." });
+		assert.deepEqual(await refused.json(), {
+			error: "flint-v1.0:free isn't available from OpenRouter. Choose another model to continue.", code: "model_unavailable",
+		});
 		assert.equal(isTurnRunning(chat.id), false);
 		assert.deepEqual(chatStore.getChat(chat.id), before);
 

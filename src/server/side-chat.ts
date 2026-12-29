@@ -25,6 +25,7 @@ import { effectiveSettings, stores } from "./stores.ts";
 import { projectNativePoseMessages } from "./antigravity-pose.ts";
 import { providerKeyPresent } from "./keys.ts";
 import { refreshConnectionCatalog } from "./model-catalog.ts";
+import { MODEL_UNAVAILABLE_CODE, isModelRejection, modelUnavailableText } from "../core/model-availability.ts";
 import { awaitCompaction } from "./compaction.ts";
 import { chatDeletionReserved, deletionPendingResponse } from "./chat-deletion-reservation.ts";
 import { resolveChatSessionKind, sessionKindStillCurrent, sessionKindUnavailableResponse } from "./session-kinds.ts";
@@ -320,7 +321,7 @@ export function createSideChatService(deps: SideChatDeps): SideChatService {
 				const answer: SideChatMessage = {
 					id: run.answerId, role: "assistant", text: result.text, at, model: run.model, requestId: input.requestId,
 					...(result.outcome === "aborted" ? { stopped: true } : {}),
-					...(result.outcome === "error" ? { error: result.errorMessage ?? "The model call failed." } : {}),
+					...(result.outcome === "error" ? { error: isModelRejection(result.errorMessage) ? modelUnavailableText(engine.model.provider, engine.model.id) : result.errorMessage ?? "The model call failed." } : {}),
 				};
 				deps.chatStore.updateSideChats(chatId, (current) => current.map((entry) => {
 					if (entry.id !== thread.id || native && (entry.createdAt !== thread.createdAt || JSON.stringify(entry.anchor) !== JSON.stringify(thread.anchor) || JSON.stringify(entry.messages) !== JSON.stringify(thread.messages))) return entry;
@@ -442,7 +443,7 @@ async function productionEngineFor(record: ChatRecord): Promise<SideEngine | Res
 		return { ...engine, sideUsageAdmitted: () => !denied,
 			...(pluginKind ? { refuseSession: (current: ChatRecord) => available(current) ? undefined : sessionKindUnavailableResponse(pluginKind) } : {}),
 		};
-	} catch { return Response.json({ error: "The selected model is unavailable." }, { status: 503 }); }
+	} catch { return Response.json({ error: modelUnavailableText(spec.provider, spec.id), code: MODEL_UNAVAILABLE_CODE }, { status: 503 }); }
 }
 interface SideChatGlobal { __lhSideChatService?: SideChatService }
 export const sideChats: SideChatService = ((globalThis as typeof globalThis & SideChatGlobal).__lhSideChatService ??= createSideChatService({

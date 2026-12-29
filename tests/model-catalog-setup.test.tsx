@@ -6,7 +6,9 @@ import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { modelProblem } from "../components/model-notice.tsx";
 import { DraftModelContext, useDraftModel } from "../components/draft-model.tsx";
+import { isModelRejection } from "../src/core/index.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
@@ -231,6 +233,22 @@ test("a new-session pick stays with the draft until Use for new sessions saves i
 	await click("model-use-for-new");
 	assert.deepEqual(writes, [{ ...models, strong: { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" } }]);
 	assert.ok(element("model-use-for-new").hasAttribute("disabled"));
+});
+
+test("the model notice tells unavailable, disconnected and unloaded models apart", () => {
+	const body = catalog();
+	const selected = "chatgpt:gpt-5";
+	assert.equal(modelProblem(body, `${a.provider}:${a.id}`), undefined);
+	assert.equal(modelProblem(body, `${a.provider}:${a.id}`, true)?.kind, "unavailable", "the provider's own refusal counts");
+	assert.equal(modelProblem(body, selected)?.text, "gpt-5 needs ChatGPT, which isn't connected. Reconnect it or choose another model.");
+	body.providers.push({ id: "chatgpt", envVar: "", keyPresent: true });
+	assert.equal(modelProblem(body, selected)?.text, "gpt-5 isn't available on your ChatGPT account. Choose another model to continue.");
+	body.providers.at(-1)!.catalogError = "offline";
+	assert.deepEqual(modelProblem(body, selected), { kind: "list-failed", text: "Couldn't load your ChatGPT models." });
+	for (const [message, rejected] of [
+		["404 model_not_found", true], ["The model `gpt-5` does not exist or you do not have access to it.", true],
+		["429 rate limit reached for gpt-5", false], ["fetch failed", false], [undefined, false],
+	] as const) assert.equal(isModelRejection(message), rejected, message);
 });
 
 test("Claude Code aliases do not enable Next before the version check passes", async () => {

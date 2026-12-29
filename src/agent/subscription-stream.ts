@@ -4,6 +4,7 @@ import { transformMessages } from "@earendil-works/pi-ai/api/transform-messages"
 import { NATIVE_SUBSCRIPTIONS, type NativeSubscriptionScope } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionBackgroundAllowed, subscriptionScope, subscriptionScopeCurrent, subscriptionAdmissionScope, subscriptionLease, subscriptionAbortController, subscriptionDenial } from "./subscription-bridge.ts";
 import { markUnadmittedUsage, type SubscriptionDispatchLifecycle } from "./subscription-request-cycle.ts";
+import { isModelRejection } from "../core/model-availability.ts";
 import { capturePreparedBackgroundPayload } from "./background-capture.ts";
 
 export function nativeSubscriptionError(provider: string, message: string): string {
@@ -13,7 +14,8 @@ export function nativeSubscriptionError(provider: string, message: string): stri
 	if (/quota|429|limit/i.test(message)) return `${label} usage limit reached. Check your provider account and try again later.${suffix}`;
 	if (/expired|invalid_grant|401|refresh/i.test(message)) return `${label} authorization could not be refreshed. Retry or reconnect in Providers.${suffix}`;
 	if (/cancel|abort|closed|disconnect/i.test(message)) return `${label} request cancelled or connection closed.${suffix}`;
-	if (/catalog|model|stale|changed/i.test(message)) return `The selected ${label} model or connection is unavailable. Refresh Providers and explicitly choose an available model.${suffix}`;
+	if (isModelRejection(message)) return `The selected ${label} model is unavailable on your account. Choose another model to continue.${suffix}`;
+	if (/catalog|model|stale|changed/i.test(message)) return `The selected ${label} model or connection is unavailable. Check the connection in Providers or choose another model.${suffix}`;
 	return `${label} request failed. Check the connection, account access and provider limits, then retry.${suffix}`;
 }
 export function subscriptionHistory(context: TranscriptContext, logical: Model<Api>, nativeId: string): TranscriptContext {
