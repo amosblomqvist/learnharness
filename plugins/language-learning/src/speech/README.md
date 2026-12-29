@@ -162,12 +162,12 @@ plugin keeps the key; use **Delete** to remove it.
   Regenerate is also
   offered in the answered card's replay. Each new take uses ElevenLabs credits, and there is
   no confirmation or limit. The agent is not told.
-- Free recall has an **I don't know** button beside **Submit** (under the box on older app versions).
-  Tab skips it. Use Down with the caret at the end of the box and nothing selected to reach it, and Up
-  to return while the box is unlocked. Space toggles the press. Pressing it locks the box; pressing it
-  again brings the typed text back. The press also waits for one full playback. The agent receives
-  `dontKnow`, a genuine gap and never a wrong answer, and the repository records it as "does not know"
-  for the items in `payload.target`.
+- Free recall has an **I don't know** button beside **Submit**. Tab skips it on the way out of the box;
+  once it is pressed, Tab goes from it to the player. Use Down with the caret at the end of the box and
+  nothing selected to reach it, and Up to return while the box is unlocked. Space toggles the press.
+  Pressing it locks the box; pressing it again brings the typed text back. The press also waits for one
+  full playback. The agent receives `dontKnow`, a genuine gap and never a wrong answer, and the
+  repository records it as "does not know" for the items in `payload.target`.
 - Multiple choice uses the app's option rows and **Confidence** slider. Up/Down moves between options;
   Left/Right changes Confidence for the focused question. Tab leaves the option list without stopping on
   the slider; it still reaches other questions and audio controls. Free recall has no Confidence slider.

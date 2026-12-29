@@ -161,8 +161,9 @@ saved map stay unlettered, and the extractor does not read display letters. In a
 Left/Right adjusts Confidence, and Tab leaves the options without stopping on the slider. The answered quiz uses the
 app's **Why** section; a skipped quiz or pick drill shows the options with no selection and the app's muted skip line.
 
-Typed tasks, correction scenes, typed drills, story turns and dictogloss put **I don't know** beside **Submit** (or
-inside the card on an older app). Tab skips it. Press Down with the caret at the end of the answer and nothing
+Typed tasks, correction scenes, typed drills, story turns and dictogloss put **I don't know** beside **Submit**.
+Tab skips it on the way out of the box; once it is pressed, Tab goes from it to any control in the card that still
+works, such as the player or **Show text**. Press Down with the caret at the end of the answer and nothing
 selected to reach it, and Up to return while the box is unlocked. Space toggles it. **Give me a start** and
 **Show text** stay in their cards. Answered typed tasks, typed drills and story turns show the learner's reply in
 the app's **Your answer** block, or the muted skip line. A scene keeps its reply bubble and a dictogloss its rebuild.

@@ -15,7 +15,7 @@ export function dontKnowButton(document: Document, onToggle: () => void): { butt
   };
 }
 
-/** A single typed answer's toggle goes beside Submit, or under its box on older hosts. It is not a Tab stop.
+/** A single typed answer's toggle goes beside Submit, or under its box when the host gives no such place. It is not a Tab stop.
  * Plain Down at the end of the box visits it; Up returns when the box is unlocked. */
 export function mountTypedDontKnow(root: HTMLElement, box: HTMLTextAreaElement, submitRow: HTMLElement | undefined, onToggle: () => void) {
   const { button, set } = dontKnowButton(root.ownerDocument, onToggle);

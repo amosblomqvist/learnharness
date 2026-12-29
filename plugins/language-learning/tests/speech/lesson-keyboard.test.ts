@@ -124,10 +124,10 @@ async function open(typeId: string, payload: object, answer: object = { status: 
   return { editor, handle, close: () => { handle.dispose(); editor.remove(); deactivate(); } };
 }
 
-test("a pressed skip is the single recall entry; dialogue keeps its per-question stops",  async () => {
+test("with \"I don't know\" pressed before the audio played, Tab still reaches the player", async () => {
   const recallFirst = { ...dialogue, questions: [dialogue.questions[1], dialogue.questions[0]] };
   const cases = [
-    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: ["I don't know"], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
+    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: ["I don't know", ...player], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
     { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option: What is offered?"],
       restored: { status: "unready", value: { status: "answered", answers: [{ dontKnow: true }, {}], playback: { playbackRates: [], lineReplays: [] } } } },
   ];
@@ -150,7 +150,7 @@ test("after Continue another way locks every answer, the keyboard still comes ba
   close();
 });
 
-test("a hear drill with the dashed row selected still reaches the player from the list",  async () => {
+test("a hear drill with the dashed row selected still reaches the player from the list", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" }, onChange() {},
@@ -163,4 +163,20 @@ test("a hear drill with the dashed row selected still reaches the player from th
   assert.deepEqual(cameBack(handle), ["option: Answer options", ...player]);
   handle.dispose();
   container.remove();
+});
+
+test("a typed hear drill with \"I don't know\" beside Submit still reaches the player, pressed or restored", async () => {
+  for (const submission of [{ status: "empty" }, { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } }]) {
+    const container = document.createElement("div"), row = document.createElement("div");
+    document.body.append(container, row);
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p2", contractVersion: 1, signal: new AbortController().signal, active: true, submission, onChange() {}, submitRowContainer: row,
+      input: { statement: "Type.", payload: { form: "hear_type", target: [{ id: 1 }], audio: { text: "vecino", language: "es" }, correctAnswer: "vecino" } } } as never,
+      { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
+        load: () => new Promise(() => {}), loadDialogue: () => new Promise(() => {}) });
+    if (submission.status === "empty") click(row, "I don't know");
+    assert.equal(row.querySelector("button")?.getAttribute("aria-pressed"), "true", submission.status);
+    assert.deepEqual(cameBack(handle as never), ["I don't know", ...player], submission.status);
+    handle.dispose();
+    container.remove(); row.remove();
+  }
 });

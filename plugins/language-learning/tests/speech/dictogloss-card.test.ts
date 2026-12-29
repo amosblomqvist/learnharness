@@ -4,7 +4,7 @@ import { DICTOGLOSS_CARD_TEXT, dictoglossState, mountDictoglossEditor, mountDict
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import type { LoadedAudio, PlayerMedia } from "../../src/speech/player.ts";
 import { createListenCounter, dictoglossSubmissionProblems, type DictoglossPayload } from "../../src/repository/questions/dictogloss.ts";
-import { flush, newDocument } from "../repository/words-dom.ts";
+import { flush, newDocument, trackFocus } from "../repository/words-dom.ts";
 
 const PASSAGE = "上周我和朋友去了上海。我们参观了博物馆。我要了一碗羊肉面，不要香菜。";
 const payload: DictoglossPayload = { target: [{ id: 1 }, { id: 2 }, { id: 3 }], passage: { text: PASSAGE, language: "zh" } };
@@ -175,6 +175,21 @@ test("the card plays the passage twice, each listen spent in the backend when it
   c.abort.abort();
   assert.equal(c.container.children.length, 0);
   assert.equal(c.submitRowContainer.children.length, 0);
+});
+
+test("with \"I don't know\" pressed, Tab goes from it to Show text, which still works, then on to the host's next field", async () => {
+  const c = card({ used: 2 });
+  await flush();
+  const focus = trackFocus(c.document);
+  const skip = c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!, show = c.button(DICTOGLOSS_CARD_TEXT.showText)!;
+  skip.click();
+  c.handle.focus?.();
+  assert.equal(focus(), skip);
+  assert.equal(c.handle.handleKeyDown?.("Tab"), "handled");
+  assert.equal(focus(), show);
+  assert.equal(show.disabled, false);
+  assert.equal(c.handle.handleKeyDown?.("Tab"), "pass");
+  c.handle.dispose();
 });
 
 test("a reload gives no extra listen: the card reads the listens used from the backend, and a listen the backend refuses never plays and locks the audio", async () => {
