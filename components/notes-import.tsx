@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type RefObject } from "react";
 import { WaypointsIcon, XIcon } from "lucide-react";
 import { Hint } from "@/components/ui/hint";
 import { IMPORT_ACCEPT } from "@/lib/notes-import-limits.ts";
-import { useInteractionLayer, useInteractionLayers } from "@/components/interaction-layers";
+import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { currentPanel } from "@/components/panel-focus";
+import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImportFileRow } from "./notes-import-queue";
 
@@ -72,6 +74,7 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 	const latest = useRef(callbacks);
 	latest.current = callbacks;
 	const seenCompletion = useRef(snapshot.completion);
+	const triggerRef = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		if (seenCompletion.current !== snapshot.completion) {
 			seenCompletion.current = snapshot.completion;
@@ -80,7 +83,7 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 	}, [snapshot.completion]);
 	return {
 		errors: snapshot.errors, notices: snapshot.notices, importing: snapshot.importing,
-		files: snapshot.files,
+		files: snapshot.files, triggerRef,
 		onCancelFile: pageImportQueue.cancel,
 		onDismissFiles: pageImportQueue.dismiss,
 		onImportFiles: (files: FileList | null) => {
@@ -93,7 +96,11 @@ export function useNotesImport(callbacks: { onStart?: () => void; onFinish?: () 
 
 /** PR198's shared Files / Folder native picker. Unlike the donor, it remains
  * available while work is running; later selections join the SAME queue. */
-export function NotesImportControl({ importing, onImportFiles }: { importing: boolean; onImportFiles: (files: FileList | null) => void }) {
+export function NotesImportControl({ importing, onImportFiles, triggerRef }: {
+	importing: boolean;
+	onImportFiles: (files: FileList | null) => void;
+	triggerRef?: RefObject<HTMLButtonElement | null>;
+}) {
 	const filesRef = useRef<HTMLInputElement>(null);
 	const folderRef = useRef<HTMLInputElement>(null);
 	const [open, setOpen] = useState(false);
@@ -114,7 +121,7 @@ export function NotesImportControl({ importing, onImportFiles }: { importing: bo
 			<input ref={filesRef} type="file" multiple accept={IMPORT_ACCEPT} className="hidden" onChange={onChange} />
 			<input ref={folderRef} type="file" {...{ webkitdirectory: "" }} className="hidden" onChange={onChange} />
 			<Hint label="Extract files into the graph" side="bottom">
-				<button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
+				<button ref={triggerRef} type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" data-testid="import-notes"
 					className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent">
 					<WaypointsIcon className="size-3" />{importing ? "Extracting…" : "Extract files…"}
 				</button>
@@ -138,22 +145,96 @@ const fileStateLabels = {
 	cancelled: "Cancelled",
 } satisfies Record<ImportFileRow["state"], string>;
 
-export function NotesImportFiles({ files, importing, onCancel, onDismiss }: {
+const importActions = (root: HTMLElement | null) => Array.from(root?.querySelectorAll<HTMLButtonElement>("button") ?? []);
+
+export function NotesImportFiles({ files, importing, onCancel, onDismiss, triggerRef }: {
 	files: readonly ImportFileRow[];
 	importing: boolean;
 	onCancel: (id: number) => void;
 	onDismiss: () => void;
+	triggerRef?: RefObject<HTMLButtonElement | null>;
 }) {
-	if (files.length === 0) return null;
+	const interactions = useOptionalInteractionLayers();
+	const rootRef = useRef<HTMLDivElement>(null);
+	const focusLost = useRef<{ button: HTMLButtonElement; index: number } | null>(null);
+	// The browser drops focus when a waiting file starts or is cancelled, or
+	// when Close removes the list. Record the retiring control before removal.
+	const actionRef = useCallback((button: HTMLButtonElement | null) => {
+		if (!button) return;
+		return () => {
+			if (button.ownerDocument.activeElement === button) {
+				focusLost.current = { button, index: importActions(rootRef.current).indexOf(button) };
+			}
+		};
+	}, []);
+	useLayoutEffect(() => {
+		const lost = focusLost.current;
+		focusLost.current = null;
+		if (!lost || lost.button.isConnected) return;
+		const doc = lost.button.ownerDocument;
+		if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== lost.button) return;
+		const actions = importActions(rootRef.current);
+		const next = actions[Math.min(Math.max(lost.index, 0), actions.length - 1)] ?? triggerRef?.current ?? null;
+		if (isInteractionScopeEligible(next, interactions)) next?.focus();
+	}, [files, importing, interactions, triggerRef]);
+
+	const shown = files.length > 0;
+	useEffect(() => {
+		const root = rootRef.current;
+		if (!shown || !root) return;
+		const doc = root.ownerDocument;
+		const main = root.closest<HTMLElement>('[data-lh-panel="main"]');
+		function enterQueue(event: KeyboardEvent) {
+			if (event.key !== "ArrowDown" || event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+			const trigger = triggerRef?.current;
+			const target = event.target as Element | null;
+			// An explicit local entry from the import trigger or neutral Home
+			// focus, not a document-wide navigation key or a native Tab stop.
+			if (!(trigger && target === trigger) && !(main && (target === main || (target === doc.body && currentPanel(doc, target) === main)))) return;
+			const first = importActions(rootRef.current)[0] ?? null;
+			if (!first || !isInteractionScopeEligible(first, interactions)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			first.focus();
+		}
+		doc.addEventListener("keydown", enterQueue);
+		return () => doc.removeEventListener("keydown", enterQueue);
+	}, [shown, interactions, triggerRef]);
+
+	if (!shown) return null;
 	const finished = files.filter(({ state }) => state === "done" || state === "failed").length;
 	const total = files.filter(({ state }) => state !== "cancelled").length;
 	const buttonClass = "grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent";
 	return (
-		<div className="w-72 max-w-full rounded-xl border bg-card/85 p-2 text-xs shadow-lg backdrop-blur">
+		<div ref={rootRef} role="group" aria-label="Notes import queue" className="w-72 max-w-full rounded-xl border bg-card/85 p-2 text-xs shadow-lg backdrop-blur"
+			onKeyDown={(event) => {
+				if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+				const actions = importActions(event.currentTarget);
+				const index = actions.indexOf(event.target as HTMLButtonElement);
+				if (index < 0 || !isInteractionScopeEligible(actions[index]!, interactions)) return;
+				if (event.key === "Enter") {
+					// Let the button activate natively instead of submitting Home
+					// after a programmatic focus return from a disappearing row.
+					event.stopPropagation();
+					if (event.repeat) event.preventDefault();
+					return;
+				}
+				if (event.key === "Escape" && interactions?.getEventOwner(event)) return;
+				const next = event.key === "Escape" ? triggerRef?.current ?? null
+					: event.key === "Home" ? actions[0]!
+					: event.key === "End" ? actions.at(-1)!
+					: event.key === "ArrowDown" ? actions[Math.min(index + 1, actions.length - 1)]!
+					: event.key === "ArrowUp" ? actions[Math.max(index - 1, 0)]! : null;
+				if (!next || !isInteractionScopeEligible(next, interactions)) return;
+				if (event.key === "Escape") interactions?.claimEscape(event);
+				event.preventDefault();
+				event.stopPropagation();
+				next.focus();
+			}}>
 			<div className="flex items-center justify-between gap-2">
-				<span className="tabular-nums">{finished} of {total} finished</span>
+				<span role="status" className="tabular-nums">{finished} of {total} finished</span>
 				{!importing && (
-					<button type="button" aria-label="Close import list" className={buttonClass} onClick={onDismiss}>
+					<button ref={actionRef} type="button" aria-label="Close import list" className={buttonClass} onClick={onDismiss}>
 						<XIcon className="size-3" />
 					</button>
 				)}
@@ -170,7 +251,7 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss }: {
 							<span className={state === "failed" ? "text-error" : "text-muted-foreground"}>{fileStateLabels[state]}</span>
 							<span className="w-6 shrink-0">
 								{state === "waiting" && (
-									<button type="button" aria-label={`Cancel ${path}`} className={buttonClass} onClick={() => onCancel(id)}>
+									<button ref={actionRef} type="button" aria-label={`Cancel ${path}`} className={buttonClass} onClick={() => onCancel(id)}>
 										<XIcon className="size-3" />
 									</button>
 								)}

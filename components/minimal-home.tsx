@@ -169,9 +169,9 @@ export function MinimalHome({
 							</button>
 						</Hint>
 					</div>
-					<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+					<NotesImportControl importing={importing} onImportFiles={onImportFiles} triggerRef={notesImport.triggerRef} />
 				</div>
-				<NotesImportFiles files={notesImport.files} importing={importing} onCancel={notesImport.onCancelFile} onDismiss={notesImport.onDismissFiles} />
+				<NotesImportFiles files={notesImport.files} importing={importing} onCancel={notesImport.onCancelFile} onDismiss={notesImport.onDismissFiles} triggerRef={notesImport.triggerRef} />
 				<NotesImportErrors errors={notesImport.errors} />
 				<NotesImportNotices notices={notesImport.notices} />
 				{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}

@@ -74,7 +74,7 @@ for (const outcome of ["completed", "failed", "partial", "aborted", "busy"] as c
 	globalThis.fetch = async () => Response.json({ results: [result] });
 	await mount(); await submit([file]);
 	assert.equal(current.importing, false); assert.equal(starts, 1); assert.equal(finishes, 1);
-	assert.deepEqual(Object.keys(current).sort(), ["errors", "files", "importing", "notices", "onCancelFile", "onDismissFiles", "onImportFiles"]);
+	assert.deepEqual(Object.keys(current).sort(), ["errors", "files", "importing", "notices", "onCancelFile", "onDismissFiles", "onImportFiles", "triggerRef"]);
 	const html = host!.innerHTML;
 	assert.doesNotMatch(html, /<button|<section|<ul|border|bg-card|rounded|shadow|Retry|Dismiss|Import complete/);
 	if (outcome === "completed") { assert.equal(html, ""); assert.deepEqual(current.errors, []); }
@@ -221,4 +221,57 @@ it("file rows show ordered states, cancel waiting files, and close when idle", a
 	assert.equal(close.getAttribute("aria-label"), "Close import list");
 	await act(async () => { close.click(); });
 	assert.equal(dismissed, 1);
+});
+
+it("queue keys stay local and restore only eligible focus as actions disappear", async () => {
+	const triggerRef = React.createRef<HTMLButtonElement>();
+	const waiting = [
+		{ id: 1, path: "A/same.md", state: "waiting" },
+		{ id: 2, path: "B/same.md", state: "waiting" },
+	] as const;
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	const render = (files: Parameters<typeof NotesImportFiles>[0]["files"], importing: boolean, covered = false) => act(async () => {
+		root!.render(<InteractionLayersProvider>
+			<main data-lh-panel="main" tabIndex={-1} inert={covered || undefined}>
+				<button type="button" ref={triggerRef}>Extract files</button>
+				<textarea aria-label="Composer" />
+				<NotesImportFiles files={files} importing={importing} triggerRef={triggerRef} onCancel={() => {}} onDismiss={() => {}} />
+			</main>
+		</InteractionLayersProvider>);
+	});
+	const press = (node: Element, key: string) => {
+		const event = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key });
+		node.dispatchEvent(event);
+		return event;
+	};
+	const action = (label: string) => host!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+	await render(waiting, true);
+	const main = host.querySelector("main")!;
+	const composer = host.querySelector("textarea")!;
+	composer.focus();
+	assert.equal(press(composer, "ArrowDown").defaultPrevented, false);
+	assert.equal(document.activeElement, composer);
+	main.focus();
+	assert.equal(press(main, "ArrowDown").defaultPrevented, true);
+	assert.equal(document.activeElement, action("Cancel A/same.md"));
+	press(document.activeElement!, "End");
+	assert.equal(document.activeElement, action("Cancel B/same.md"));
+	assert.equal(press(document.activeElement!, "Escape").defaultPrevented, true);
+	assert.equal(document.activeElement, triggerRef.current);
+	press(triggerRef.current!, "ArrowDown");
+	assert.equal(document.activeElement, action("Cancel A/same.md"));
+
+	await render([{ ...waiting[0], state: "running" }, waiting[1]], true);
+	assert.equal(document.activeElement, action("Cancel B/same.md"), "promotion moves focus to the remaining action");
+	await render([{ ...waiting[0], state: "done" }, { ...waiting[1], state: "cancelled" }], false);
+	assert.equal(document.activeElement, action("Close import list"));
+	await render([], false);
+	assert.equal(document.activeElement, triggerRef.current, "dismissing returns focus to Extract files");
+
+	await render(waiting, true);
+	press(triggerRef.current!, "ArrowDown");
+	const coveredAction = document.activeElement;
+	await render([], false, true);
+	assert.equal(coveredAction?.isConnected, false);
+	assert.notEqual(document.activeElement, triggerRef.current, "do not force focus behind a cover");
 });
