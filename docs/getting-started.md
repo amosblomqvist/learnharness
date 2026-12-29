@@ -31,6 +31,8 @@ Choose **Practice** for problems rather than a lesson. Start from selected graph
 
 Sessions are saved locally, including earlier messages when context is compacted. The [keyboard guide](keyboard.md) covers submission, focus, question controls, and cancellation.
 
+To file a session without dragging, right-click it in the sidebar and choose **Move to folder…**. This option appears when you have at least one folder. Search for a folder by name or choose one from the list. Choose **Top level** to move the session out of all folders. This changes where the session is listed, not its contents.
+
 To save a readable transcript, right-click a teaching or practice session in the sidebar and choose **Export as Markdown**. The export includes recorded learner answers, thinking (including reading notes and practice working), offered and selected question options (and any written Other answer), self-reported confidence when available, and the correct options, explanations, or reference answers revealed after submission. Session and message times use the server's local time zone (your machine in the desktop app), with a numeric UTC offset and seconds precision. It does not include model reasoning, image attachments, or separate side-question conversations. Option letters and chosen or correct markers stay inline with ordinary text. They appear above labels that begin with a blank line, a pipe (`|`), or a Markdown block such as a code block, a table, or a footnote definition. They also appear above a label if adding the markers inline would turn its text into a table. Older sessions may not have all these fields. Review the transcript for private information before sharing it.
 
 ## Dictation
@@ -61,7 +63,7 @@ File tools are read-only but have broad filesystem access under the server's use
 
 For lessons, attach material to a session instead. Use the graph's **Extract files… → Files** or **Folder** picker for Markdown, plain text, or PDFs. This is a separate import flow, not the session's path attachments. Extract files accepts `.txt`, `.md`, `.markdown`, `.rst`, `.org`, `.adoc`, `.tex` and `.pdf` (any letter case); other extensions are turned away with a short message. Each supported file is uploaded for processing; folders organize imported sources.
 
-In **Chains**, use a folder row's **New subfolder** button to name a child folder. Press Enter to create it or Escape to cancel. Drag sources or folders into the hierarchy to reorganize them. These folders are shared with the session sidebar; they do not move your original files or duplicate graph nodes. In the sidebar, you can also right-click a session and choose **Move to folder…**.
+In **Chains**, use a folder row's **New subfolder** button to name a child folder. Press Enter to create it or Escape to cancel. Drag sources or folders into the hierarchy to reorganize them. These folders are shared with the session sidebar; they do not move your original files or duplicate graph nodes.
 
 - Files are limited to **25 MiB each**. Imports queue independently, with up to three files in flight.
 - Within the accepted extensions, PDFs are recognized by their `%PDF-` header and converted locally, without OCR. Image-only pages are skipped and counted; scanner text can be inaccurate. Check the import's notices.

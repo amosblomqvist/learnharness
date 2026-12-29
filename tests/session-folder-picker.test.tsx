@@ -175,17 +175,24 @@ const chat: ChatListItem = {
 	busy: false, compacting: false, pendingProblem: false, pendingQuestion: false,
 };
 
-async function openSidebarPicker() {
+async function openSidebarSessionMenu() {
 	await act(async () => {
 		sessionRow()!.dispatchEvent(new window.Event("contextmenu", { bubbles: true, cancelable: true }));
 	});
+	const menu = byTest("session-context-menu");
+	assert(menu);
+	return menu;
+}
+
+async function openSidebarPicker() {
+	await openSidebarSessionMenu();
 	await click(byTest("ctx-move")!);
 	assert.equal(document.activeElement, byTest("move-folder-search"));
 }
 
 async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: () => Promise<void> }) => Promise<void>,
-	{ open = [] }: { open?: string[] } = {}) {
-	let saved: SourceOrganization = { ...organization, placements: {} };
+	{ open = [], hasFolders = true }: { open?: string[]; hasFolders?: boolean } = {}) {
+	let saved: SourceOrganization = { ...organization, folders: hasFolders ? organization.folders : [], placements: {} };
 	const requests: unknown[] = [];
 	let releasePost!: () => void;
 	const post = new Promise<void>(resolve => { releasePost = resolve; });
@@ -222,6 +229,25 @@ async function withSidebar(run: (fixture: { requests: unknown[]; acknowledge: ()
 }
 
 const moveToLab = { action: "move", kind: "source", id: chat.id, parentId: "chem-lab" };
+const managementActions = (menu: HTMLElement) => Array.from(menu.children)
+	.filter(element => element.matches("button")).map(button => button.textContent?.trim());
+
+test("the right-click menu puts Move to folder after Rename and keeps Delete last", async () => withSidebar(async ({ requests }) => {
+	const menu = await openSidebarSessionMenu();
+	assert.deepEqual(managementActions(menu), ["Rename", "Move to folder…", "Export as Markdown…", "Delete…"]);
+	await click(byTest("ctx-move")!);
+	assert.equal(byTest("session-context-menu"), null);
+	assert(byTest("move-folder-menu"));
+	await click(option("top")); // already at Top level
+	assert.equal(byTest("move-folder-menu"), null);
+	assert.equal(document.activeElement, sessionRow());
+	assert.deepEqual(requests, ["read"]);
+}));
+
+test("the right-click menu does not offer a move if there are no folders", async () => withSidebar(async () => {
+	const menu = await openSidebarSessionMenu();
+	assert.deepEqual(managementActions(menu), ["Rename", "Export as Markdown…", "Delete…"]);
+}, { hasFolders: false }));
 
 test("the sidebar saves a folder choice, re-reads it, and focuses the remounted row", async () => withSidebar(async ({ requests, acknowledge }) => {
 	const before = sessionRow();
