@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
@@ -357,9 +358,13 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, controlRef } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
+	const showSetupNotice = !active && Boolean(error && row);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
+	const buttonRef = useRef<HTMLButtonElement | null>(null);
+	const noticeRef = useRef<HTMLDivElement | null>(null);
+	const [noticePos, setNoticePos] = useState<{ left: number; bottom: number } | null>(null);
 	useEffect(() => {
 		if (!active) return;
 		setLevels(new Array(METER_CELLS).fill(0));
@@ -375,20 +380,94 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		const ro = new ResizeObserver(fit); ro.observe(el);
 		return () => ro.disconnect();
 	}, [active]);
+	useLayoutEffect(() => {
+		if (!showSetupNotice) { setNoticePos(null); return; }
+		const position = () => {
+			const el = buttonRef.current;
+			if (!el) return;
+			const rect = el.getBoundingClientRect();
+			const vw = window.visualViewport?.width ?? window.innerWidth;
+			const vh = window.visualViewport?.height ?? window.innerHeight;
+			const centerX = rect.left + rect.width / 2;
+			const left = Math.max(12, Math.min(vw - 12, centerX));
+			const bottom = Math.max(12, vh - rect.top + 8);
+			setNoticePos({ left, bottom });
+		};
+		position();
+		const vv = window.visualViewport;
+		window.addEventListener("resize", position);
+		window.addEventListener("scroll", position, true);
+		vv?.addEventListener("resize", position);
+		vv?.addEventListener("scroll", position);
+		return () => {
+			window.removeEventListener("resize", position);
+			window.removeEventListener("scroll", position, true);
+			vv?.removeEventListener("resize", position);
+			vv?.removeEventListener("scroll", position);
+		};
+	}, [showSetupNotice]);
+	useEffect(() => {
+		if (!showSetupNotice) return;
+		const onPointerDown = (event: Event) => {
+			const target = event.target as Node | null;
+			if (!target) return;
+			if (buttonRef.current?.contains(target) || noticeRef.current?.contains(target)) return;
+			clearError();
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			event.stopPropagation();
+			clearError();
+			buttonRef.current?.focus();
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown, true);
+		};
+	}, [showSetupNotice, clearError]);
 	if (!active) {
-		return <Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
-			<button type="button" onClick={() => {
-				if (row) { clearError(); openSettings("keys", row); } else toggle();
-			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Dictate"}
-				data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
-				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
-				<MicIcon aria-hidden className="size-3.5 shrink-0" />
-				<span className="lh-dictate-label max-w-full truncate">
-					<span className={error ? "lh-dictate-error" : undefined}>{error ?? "Dictate"}</span>
-					{error && <span className="lh-dictate-retry hidden">Dictate</span>}
-				</span>
-			</button>
-		</Hint>;
+		const openSetup = () => {
+			if (!row) return;
+			clearError();
+			openSettings("keys", row);
+		};
+		return <>
+			<Hint label={error ?? "Dictate"} action={error ? undefined : "toggle-dictation"} side="top">
+				<button ref={buttonRef} type="button" onClick={() => {
+					if (row) openSetup(); else toggle();
+				}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Dictate"}
+					data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
+					className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
+					<MicIcon aria-hidden className="size-3.5 shrink-0" />
+					<span className="lh-dictate-label max-w-full truncate">
+						<span className={error ? "lh-dictate-error" : undefined}>{error ?? "Dictate"}</span>
+						{error && <span className="lh-dictate-retry hidden">Dictate</span>}
+					</span>
+				</button>
+			</Hint>
+			{showSetupNotice && typeof document !== "undefined" && createPortal(
+				<div
+					ref={noticeRef}
+					role="alert"
+					data-testid="dictation-setup-notice"
+					style={noticePos ? { left: `${noticePos.left}px`, bottom: `${noticePos.bottom}px`, transform: "translateX(-50%)" } : undefined}
+					className="fixed z-50 flex max-w-[min(20rem,calc(100vw-1.5rem))] items-center gap-2 rounded-md border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+				>
+					<span>{error}</span>
+					<button
+						type="button"
+						data-testid="dictation-setup-open"
+						onClick={openSetup}
+						className="shrink-0 font-medium text-primary underline underline-offset-2 hover:text-primary/80"
+					>
+						Open Settings
+					</button>
+				</div>,
+				document.body,
+			)}
+		</>;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
 		<Hint label="Stop dictation (Esc)" side="top">
