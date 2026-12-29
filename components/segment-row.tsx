@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { rootRem } from "./question-layout";
@@ -113,6 +113,24 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 		for (const child of row.children) observer.observe(child);
 		return () => observer.disconnect();
 	}, [selected, index, signature, measure, reveal]);
+
+	// Chromium sometimes sent the row a sideways wheel and didn't scroll it. The
+	// cause isn't known (crbug.com/598261008 looks similar, no more), so the row
+	// scrolls itself. Cancelled at the ends too, where a swipe could go back a page.
+	useEffect(() => {
+		const row = rowRef.current;
+		if (!row) return;
+		const onWheel = (event: WheelEvent) => {
+			// A wheel that can't be cancelled is one the browser is scrolling with.
+			if (!event.cancelable || event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+			const { view } = readRow(row);
+			if (!(view.content - view.width > EDGE)) return;
+			event.preventDefault();
+			row.scrollTo({ left: clamp(view, view.left + event.deltaX), behavior: "instant" });
+		};
+		row.addEventListener("wheel", onWheel, { passive: false }); // React's onWheel can't cancel
+		return () => row.removeEventListener("wheel", onWheel);
+	}, []);
 
 	const page = (direction: "left" | "right") => {
 		const row = rowRef.current;
