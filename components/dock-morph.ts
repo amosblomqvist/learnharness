@@ -33,21 +33,24 @@ export function createDockMorph() {
 	return {
 		/** Offer natural block geometry before starting a transition. Initial
 		 * appearance is instant; same-key typing never animates. */
-		layout(shell: HTMLElement, key: string, opening: boolean, onNaturalLayout: () => void) {
+		layout(shell: HTMLElement, key: string, opening: boolean, onNaturalLayout: () => void, duration = DURATION) {
 			if (previous?.shell === shell && previous.key === key) {
 				if (owned && live(owned.animation)) return;
 				previous.height = shell.getBoundingClientRect().height;
 				onNaturalLayout();
 				return;
 			}
+			// A reversal while closing must start from the painted shell,
+			// not from the unvisited endpoint of the cancelled animation.
+			const from = owned?.shell === shell && live(owned.animation) ? shell.getBoundingClientRect().height : previous?.height;
 			cancel();
 			const height = shell.getBoundingClientRect().height;
 			onNaturalLayout();
-			if (previous?.shell === shell && Math.abs(previous.height - height) > EPSILON) {
+			if (duration > 0 && previous?.shell === shell && from !== undefined && Math.abs(from - height) > EPSILON) {
 				const animation = shell.animate([
-					{ height: `${previous.height}px` }, { height: `${height}px` },
-				], { duration: DURATION, easing: EASING });
-				owned = { shell, key, animation, opening, target: height, duration: DURATION };
+					{ height: `${from}px` }, { height: `${height}px` },
+				], { duration, easing: duration === DURATION ? EASING : "ease-in-out" });
+				owned = { shell, key, animation, opening, target: height, duration };
 			}
 			previous = { shell, key, height };
 		},
@@ -99,7 +102,7 @@ export function createDockWidthMorph() {
 	let running: Animation | null = null;
 	const live = () => !!running && running.playState !== "finished" && running.playState !== "idle";
 	return {
-		layout(el: HTMLElement, width: number, onFinish: () => void) {
+		layout(el: HTMLElement, width: number, onFinish: () => void, duration = DURATION) {
 			const from = live() ? Number.parseFloat(getComputedStyle(el).maxWidth) : painted?.el === el ? painted.width : NaN;
 			const changed = pending?.el !== el || Math.abs(pending.width - width) > EPSILON;
 			pending = { el, width };
@@ -109,8 +112,8 @@ export function createDockWidthMorph() {
 			if (!changed) return;
 			running?.cancel();
 			running = null;
-			if (!Number.isFinite(from) || Math.abs(from - width) <= EPSILON) return;
-			const animation = el.animate([{ maxWidth: `${from}px` }, { maxWidth: `${width}px` }], { duration: DURATION, easing: EASING });
+			if (duration <= 0 || !Number.isFinite(from) || Math.abs(from - width) <= EPSILON) return;
+			const animation = el.animate([{ maxWidth: `${from}px` }, { maxWidth: `${width}px` }], { duration, easing: duration === DURATION ? EASING : "ease-in-out" });
 			running = animation;
 			animation.finished.then(() => { if (running === animation) { running = null; onFinish(); } }, () => {});
 		},

@@ -46,7 +46,7 @@ import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, dockWheelPixels, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
-import { createDockResistance, DOCK_COLLAPSE_DIST } from "@/components/dock-resistance";
+import { createDockResistance, DOCK_COLLAPSE_DIST, DOCK_FOLD_DURATION, dockScrollStep } from "@/components/dock-resistance";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -1571,10 +1571,18 @@ export function Chat({
 	const [dockReserve, setDockReserve] = useState(112 + DOCK_FADE_PX);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const transcriptColumnRef = useRef<HTMLDivElement>(null);
+	const dockSpacerRef = useRef<HTMLDivElement>(null);
+	// A committed gesture couples this spacer to the actual painted dock.
+	// Avoid rerendering the entire chat (and racing a browser scroll clamp)
+	// for every animation frame. The settled height is still React state.
+	const reportDockFrame = useCallback((height: number) => {
+		if (dockSpacerRef.current) dockSpacerRef.current.style.height = `${height}px`;
+	}, []);
 	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
+		reportDockFrame(height);
 		setDockReserve(height);
 		if (exitFloor !== undefined) setDockExitFloor(floor => Math.max(floor, exitFloor));
-	}, []);
+	}, [reportDockFrame]);
 	const reclaimDockExit = (!localStream && !turnInFlight) || status === "error";
 	// Release without moving the viewport as soon as growth, scrolling, or
 	// a resize makes it safe. At settle, only a learner actually at the
@@ -2403,7 +2411,7 @@ export function Chat({
 						    the overlay — the flow-space replacement for the old
 						    sticky dock. Zero only pre-measurement (the first layout
 						    effect reports before paint). */}
-						<div aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
+						<div ref={dockSpacerRef} aria-hidden data-testid="dock-spacer" style={{ height: dockReserve }} />
 				</ConversationContent>
 				{/* The dock: an overlay sibling of the scroller (the
 				    use-stick-to-bottom pattern). The scroll-down button lives
@@ -2471,6 +2479,7 @@ export function Chat({
 					cliContextWindow={cliContextWindowOf(nativeMessages)}
 					pricing={pricing}
 					onReserve={reportDockReserve}
+					onReserveFrame={reportDockFrame}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
 					dictationNotice={<DictationNotice {...dictation} />}
 					dictationCancel={dictation.cancel}
@@ -2800,6 +2809,7 @@ export function DockOverlay({
 	chatId,
 	onModelChange,
 	onReserve,
+	onReserveFrame,
 	plan,
 	onOpenPlan,
 	dictationSlot,
@@ -2872,6 +2882,7 @@ export function DockOverlay({
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
 	onReserve: (height: number, exitFloor?: number) => void;
+	onReserveFrame: (height: number) => void;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -3164,9 +3175,10 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => () => heightMorphRef.current?.dispose(), []);
 	// Mid-width-morph block heights are not settled; the morph's finish
 	// offers the natural height instead (measureBlock below).
+	const foldingGeometryRef = useRef<string | null>(null);
 	const offerSettled = useCallback((blockH: number) => {
-		if (!widthMorphRef.current?.animating()) offer(blockH);
-	}, [offer]);
+		if (foldingGeometryRef.current !== mode && !widthMorphRef.current?.animating()) offer(blockH);
+	}, [offer, mode]);
 	useDockHeight({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
@@ -3250,43 +3262,80 @@ export function DockOverlay({
 		const distance = () => el.scrollHeight - el.clientHeight - el.scrollTop;
 		const atEdge = () => distance() < EXPAND_DIST;
 		const canPull = () => pendingRef.current && expandedRef.current && (distance() <= DOCK_COLLAPSE_DIST || atBottomRef.current);
-		const resistance = createDockResistance(offset => {
+		let pullOffset = 0;
+		const paintPull = (offset: number) => {
+			pullOffset = offset;
 			overlay.toggleAttribute("data-dock-pulling", offset > 0);
 			overlay.style.translate = offset > 0 ? `0 ${offset}px` : "";
-		});
-		// Transfer only movement beyond the resistance, after the folded reserve
-		// has settled. Otherwise the old tall spacer would eat that scroll.
-		let transfer: number | null = null;
+		};
+		const resistance = createDockResistance(paintPull);
+		// During the fold the spacer follows the actual geometry, so native
+		// scroll clamping occurs gradually. Scroll intent beyond resistance
+		// is paid progressively, never stored for a single jump at the end.
+		let transfer: {
+			target: number; applied: number; baseTop: number; startHeight: number;
+			offset: number; lastTime: number | null; committed: boolean; cancelled: boolean;
+		} | null = null;
 		let transferFrame = 0;
 		const clearTransfer = () => {
 			cancelAnimationFrame(transferFrame);
 			transferFrame = 0;
 			transfer = null;
+			if (foldingGeometryRef.current === mode) foldingGeometryRef.current = null;
+			paintPull(0);
 		};
 		const cancelTransferForNavigation = () => {
-			if (transfer === null) return;
-			// Keep the latch until React commits the pending fold; thereafter
-			// explicit navigation owns the viewport, not a queued old wheel.
-			if (expandedRef.current) transfer = 0;
-			else clearTransfer();
+			// Geometry must finish even when a reversal or explicit navigation
+			// cancels the old scroll intent.
+			if (transfer) transfer.cancelled = true;
 		};
-		const finishTransfer = () => {
+		const finishTransfer = (now: number) => {
 			transferFrame = 0;
-			if (transfer === null) return;
-			if (expandedRef.current || widthMorphRef.current?.animating() || shellRef.current?.getAnimations().some(animation => animation.playState === "running" || animation.pending)) {
+			const current = transfer;
+			if (!current) return;
+			if (expandedRef.current && !current.committed) {
 				transferFrame = requestAnimationFrame(finishTransfer);
 				return;
 			}
-			const excess = transfer;
-			clearTransfer();
-			if (excess > 0) {
-				stopScroll();
-				el.scrollTop -= excess;
+			if (expandedRef.current) current.cancelled = true;
+			else current.committed = true;
+			const animating = widthMorphRef.current?.animating() || shellRef.current?.getAnimations().some(animation => animation.playState === "running" || animation.pending);
+			const actualHeight = overlay.getBoundingClientRect().height;
+			if (foldingGeometryRef.current === mode) {
+				onReserveFrame(actualHeight);
+				// Blend the held offset into the closing motion, instead of
+				// first snapping the overlay back and then folding the shell.
+				if (animating && !expandedRef.current) {
+					const extent = Math.max(0, current.startHeight - actualHeight) * 0.25;
+					paintPull(Math.max(0, current.offset - extent));
+				} else {
+					paintPull(0);
+					if (!animating) {
+						foldingGeometryRef.current = null;
+						offer(root.getBoundingClientRect().height);
+					}
+				}
 			}
+			if (!current.cancelled) {
+				const remaining = current.target - current.applied;
+				const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+				current.applied += dockScrollStep(remaining, current.lastTime === null ? 16 : now - current.lastTime, reduced);
+				current.baseTop = Math.min(current.baseTop, Math.max(0, el.scrollHeight - el.clientHeight));
+				stopScroll();
+				el.scrollTop = current.baseTop - current.applied;
+			}
+			current.lastTime = now;
+			if (!animating && (current.cancelled || current.applied >= current.target)) {
+				clearTransfer();
+				return;
+			}
+			transferFrame = requestAnimationFrame(finishTransfer);
 		};
 		const fold = (excess: number) => {
 			resistance.reset();
-			transfer = excess;
+			foldingGeometryRef.current = mode;
+			transfer = { target: excess, applied: 0, baseTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
+				offset: pullOffset, lastTime: null, committed: false, cancelled: false };
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = false;
 			stopScroll();
@@ -3294,8 +3343,8 @@ export function DockOverlay({
 			if (!transferFrame) transferFrame = requestAnimationFrame(finishTransfer);
 		};
 		const pullUp = (pixels: number, source: "wheel" | "touch") => {
-			if (transfer !== null) transfer += pixels;
-			else {
+			if (transfer && !transfer.cancelled) transfer.target += pixels;
+			else if (!transfer) {
 				const excess = resistance.pull(pixels, source);
 				if (excess !== null) fold(excess);
 			}
@@ -3307,10 +3356,10 @@ export function DockOverlay({
 			touchHeld = false;
 			resistance.reset();
 		};
-		const resetGesture = () => { endTouch(); clearTransfer(); };
+		const resetGesture = () => { endTouch(); cancelTransferForNavigation(); };
 		resetDockGestureRef.current = resetGesture;
 		const reopenAtEdge = () => {
-			if (transfer === null && !expandedRef.current && pendingRef.current && atEdge()
+			if ((!transfer || transfer.cancelled) && !expandedRef.current && pendingRef.current && atEdge()
 				&& (!requiresRevealRef.current || revealedRef.current)) expandAndRevealRef.current();
 		};
 		let lastTop = el.scrollTop;
@@ -3318,7 +3367,7 @@ export function DockOverlay({
 			const returning = el.scrollTop > lastTop;
 			const leaving = el.scrollTop < lastTop;
 			lastTop = el.scrollTop;
-			if (!pendingRef.current || transfer !== null) return;
+			if (!pendingRef.current || (transfer && !transfer.cancelled)) return;
 			// Actual scrollbar and keyboard navigation retain the established
 			// position fallback. Resizing/streaming alone is not a departure.
 			if (Date.now() - geometryAtRef.current < 400 || Date.now() - growthAtRef.current < 400) return;
@@ -3339,7 +3388,7 @@ export function DockOverlay({
 				cancelTransferForNavigation();
 				return false;
 			}
-			if (!event.cancelable || (transfer === null && !canPull())) { resistance.reset(); return false; }
+			if (!event.cancelable || ((!transfer || transfer.cancelled) && !canPull())) { resistance.reset(); return false; }
 			event.preventDefault();
 			// The stick-to-bottom listener ignores defaultPrevented and escapes
 			// on any upward wheel. Don't let a consumed pull unlock following.
@@ -3397,8 +3446,8 @@ export function DockOverlay({
 			event.preventDefault();
 			touchHeld = true;
 			if (delta > 0) cancelTransferForNavigation();
-			if (delta < 0 && (transfer !== null || expandedRef.current)) pullUp(-delta, "touch");
-			else if (expandedRef.current || transfer !== null) resistance.reset();
+			if (delta < 0 && ((transfer && !transfer.cancelled) || expandedRef.current)) pullUp(-delta, "touch");
+			else if (expandedRef.current) resistance.reset();
 			else {
 				// Cancelled touch pans cannot resume native scrolling in the same
 				// contact. Continue with the remaining finger movement ourselves.
@@ -3427,15 +3476,15 @@ export function DockOverlay({
 		overlay.addEventListener("wheel", onDockWheel, active);
 		window.addEventListener("blur", resetGesture, passive);
 		document.addEventListener("visibilitychange", resetGesture, passive);
-		return () => { listeners.abort(); resetGesture(); resetDockGestureRef.current = () => {}; };
-	}, [scrollRef, stopScroll, chatId, mode]);
+		return () => { listeners.abort(); resetGesture(); clearTransfer(); resetDockGestureRef.current = () => {}; };
+	}, [scrollRef, stopScroll, chatId, mode, onReserveFrame, offer]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
 	// value (the iso effect's getAnimations guard wraps every call).
 	const measureBlock = () => {
 		const b = blockRef.current;
-		if (b) offer(b.getBoundingClientRect().height);
+		if (b && foldingGeometryRef.current !== mode) offer(b.getBoundingClientRect().height);
 	};
 
 	// The opening variant of a session appears instantly — the fade/rise is
@@ -3452,11 +3501,12 @@ export function DockOverlay({
 	useIsoLayoutEffect(() => {
 		if (prevExpandedForFadeRef.current === expanded) return;
 		prevExpandedForFadeRef.current = expanded;
+		if (foldingGeometryRef.current === mode && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		contentRef.current?.animate(
 			[{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "translateY(0)" }],
-			{ duration: 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+			{ duration: foldingGeometryRef.current === mode ? 260 : 160, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
 		);
-	}, [expanded]);
+	}, [expanded, mode]);
 	// The height-morph key (components/dock-state-key.ts): the expanded
 	// term (the fold) belongs to EVERY docked variant — question AND
 	// practice (owner fix, 2026-10-06). Typing growth keeps the key and
@@ -3467,13 +3517,16 @@ export function DockOverlay({
 		// The private controller owns only this shell's height animation. Late
 		// child layout can retarget an opening over its remaining original time;
 		// closing and ordinary typing retain their existing behavior.
-		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock);
+		const gestureFold = foldingGeometryRef.current === mode;
+		heightMorphRef.current?.layout(el, stateKey, ownsDock && expanded, measureBlock,
+			gestureFold ? (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DOCK_FOLD_DURATION) : undefined);
 	});
 	// The width morph (adaptive question layout): AFTER the height morph has
 	// measured its natural target at the final width; same duration/easing.
 	useIsoLayoutEffect(() => {
 		const el = dockRef.current;
-		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock);
+		if (el) widthMorphRef.current?.layout(el, adaptedW ?? DOCK_W, measureBlock,
+			foldingGeometryRef.current === mode ? (window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : DOCK_FOLD_DURATION) : undefined);
 	});
 
 	return (
