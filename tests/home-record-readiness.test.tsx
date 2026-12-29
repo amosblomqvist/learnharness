@@ -199,9 +199,14 @@ test("a record view's tail follows its content, and the composer dock's height i
 			assert.equal(tail.style.top, "400px", "scrolling catches growth no size reported");
 			const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
 			const nested = document.createElement("p"), child = document.createElement("div");
-			mount.append(child);
+			const root = mount.firstElementChild!;
+			assert.equal(root.textContent, "Notebook body", "the plugin draws one level inside the mount");
+			root.append(child);
 			await settled();
-			assert.ok(watching.has(child), "a new direct child's size is watched");
+			assert.ok(watching.has(child), "the size of the plugin's own new element is watched");
+			content = 620;
+			watching.get(child)!();
+			assert.equal(tail.style.top, "20px", "growth that only its size reports is followed");
 			content = 640;
 			child.append(nested);
 			await settled();

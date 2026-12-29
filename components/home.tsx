@@ -132,9 +132,11 @@ function followRecordEnd(scroller: HTMLDivElement | null) {
 	};
 	const soon = () => { frame ||= requestAnimationFrame(update); };
 	const sizes = new ResizeObserver(update);
-	const watch = () => { sizes.disconnect(); for (const element of [mount, ...mount.children]) sizes.observe(element); };
+	// The mount holds the element the plugin draws in, which keeps the mount's
+	// size whatever it contains. So its children are watched too.
+	const watch = () => { sizes.disconnect(); for (const element of [mount, ...mount.querySelectorAll(":scope > *, :scope > * > *")]) sizes.observe(element); };
 	const changes = new MutationObserver((records) => {
-		if (records.some((record) => record.type === "childList" && record.target === mount)) watch();
+		if (records.some((record) => record.type === "childList" && (record.target === mount || record.target.parentNode === mount))) watch();
 		soon();
 	});
 	changes.observe(mount, { subtree: true, childList: true, characterData: true, attributes: true });
