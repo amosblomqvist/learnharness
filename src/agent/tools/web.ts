@@ -151,7 +151,7 @@ export function createWebTools(search: () => SearchProvider | null, assertCurren
 				if (!provider) {
 					return (
 						"web_search is not available: no search engine is configured. " +
-						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search in settings. Report in your brief that web search is unavailable."
+						"Set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, DeepSeek Search, or Z.AI Search in settings. Report in your brief that web search is unavailable."
 					);
 				}
 				try {

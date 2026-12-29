@@ -94,6 +94,7 @@ test("Providers has five ordered sections including External CLI; unknown variab
   assert.equal(url, "/api/keys");
   return Response.json({ providers: [{ id: "openai", envVar: "OPENAI_API_KEY", label: "OpenAI" }], keys: [
    { id: "DEEPSEEK_SEARCH_API_KEY", info: AUTH_KEYS.find(k => k.id === "DEEPSEEK_SEARCH_API_KEY"), present: false, masked: null, source: "none", shadowedByEnv: false },
+   { id: "ZAI_SEARCH_API_KEY", info: AUTH_KEYS.find(k => k.id === "ZAI_SEARCH_API_KEY"), present: false, masked: null, source: "none", shadowedByEnv: false },
    { id: "FUTURE_VAR", info: null, present: true, masked: "…abcd", source: "file", shadowedByEnv: false }] });
  };
  fixture(); await mount(<KeysSection />);
@@ -115,6 +116,11 @@ test("Providers has five ordered sections including External CLI; unknown variab
  assert(!searchRow.textContent?.includes("billed"));
  await click(byTest("key-deepseek_search_api_key-row"));
  assert.match(byTest("key-deepseek_search_api_key").textContent!, /sent to DeepSeek and billed to your DeepSeek account/);
+ const zaiRow = byTest("key-zai_search_api_key");
+ assert(zaiRow.closest('[data-testid="group-search"]'));
+ assert(!zaiRow.textContent?.includes("billed"));
+ await click(byTest("key-zai_search_api_key-row"));
+ assert.match(byTest("key-zai_search_api_key").textContent!, /sent to Z\.AI and billed to your Z\.AI account/);
  assert(!document.querySelector('[data-testid="key-ollama_base_url"]'));
  assert(byTest("unknown-FUTURE_VAR").closest('[data-testid="group-provider-keys"]'));
  assert(byTest("group-unknown-keys").parentElement?.lastElementChild === byTest("group-unknown-keys"));

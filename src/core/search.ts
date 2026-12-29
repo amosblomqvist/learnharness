@@ -36,6 +36,7 @@ export const SEARCH_ENGINES = [
 	{ id: "firecrawl", label: "Firecrawl", envVar: "FIRECRAWL_API_KEY" },
 	{ id: "ollama", label: "Ollama", envVar: "OLLAMA_API_KEY" },
 	{ id: "deepseek-search", label: "DeepSeek Search", envVar: "DEEPSEEK_SEARCH_API_KEY" },
+	{ id: "zai-search", label: "Z.AI Search", envVar: "ZAI_SEARCH_API_KEY" },
 ] as const;
 
 export type SearchEngineId = (typeof SEARCH_ENGINES)[number]["id"];

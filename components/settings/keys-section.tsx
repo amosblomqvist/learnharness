@@ -668,7 +668,7 @@ export function KeysSection({
 				{toolRows.filter(status => status.id !== "DEEPGRAM_API_KEY").map((status) => (
 					<KeyTableRow
 						key={status.id}
-						hint={status.id === "DEEPSEEK_SEARCH_API_KEY" ? status.info?.description : undefined}
+						hint={status.id === "DEEPSEEK_SEARCH_API_KEY" || status.id === "ZAI_SEARCH_API_KEY" ? status.info?.description : undefined}
 						label={status.info?.label ?? status.id}
 						docsUrl={status.info?.docsUrl}
 						status={status}
