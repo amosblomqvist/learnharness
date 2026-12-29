@@ -81,13 +81,14 @@ function createConversation({ ctx, signal, card, editCard, rephraseCard }) {
     // Nothing changes until the learner saves, so a dismissed suggestion stays available.
     const compare = () => openDialog(() => rephraseCard(card, rephrased.card, windowSignal, saved => { rephrased = null; onRephrased(saved); changed(); }));
     const list = [];
-    if (offered('rephrase-side-question-card', rephrased)) list.push({ key: 'rephrase', label: generating === 'rephrase-side-question-card' ? 'Rephrasing flashcard…' : 'Rephrase flashcard',
+    const offersRephrase = offered('rephrase-side-question-card', rephrased), offersCreate = offered('create-side-question-card', created);
+    if (offersRephrase) list.push({ key: 'rephrase', label: generating === 'rephrase-side-question-card' ? 'Rephrasing flashcard…' : 'Rephrase flashcard',
       title: 'Suggest a clearer wording of this card from this side question',
       onSelect: () => generate('rephrase-side-question-card', result => { rephrased = result; if (!windowSignal.aborted) void compare(); }) });
-    if (rephrased) list.push({ key: 'compare', label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: compare });
-    if (offered('create-side-question-card', created)) list.push({ key: 'create', label: generating === 'create-side-question-card' ? 'Creating flashcard…' : 'Create flashcard',
+    if (rephrased) list.push({ key: offersRephrase ? 'compare' : 'rephrase', label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: compare });
+    if (offersCreate) list.push({ key: 'create', label: generating === 'create-side-question-card' ? 'Creating flashcard…' : 'Create flashcard',
       title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', result => { created = result; }) });
-    if (created) list.push({ key: 'edit', label: 'Edit new flashcard', title: 'Added to the same target as this card',
+    if (created) list.push({ key: offersCreate ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card',
       onSelect: () => openDialog(() => editCard({ propositionId: created.propositionId, cueId: created.cueId }, windowSignal)) });
     return list.map(action => ({ ...action, disabled: !!generating || opening }));
   }

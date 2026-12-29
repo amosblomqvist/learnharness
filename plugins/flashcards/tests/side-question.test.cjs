@@ -339,7 +339,7 @@ test('a lost creation is not mistaken for the card of a later question', async t
 test('two clicks open one editor, and its failure is shown until it opens', async t => {
   const h = await clarified(t); await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   let open; h.edit = () => new Promise((resolve, reject) => { open = { resolve, reject }; });
-  const edit = () => h.panel.props.actions.find(a => a.key === 'edit'), { onSelect } = edit(); void onSelect(); void onSelect(); await flush();
+  const edit = () => h.panel.props.actions.find(a => a.label === 'Edit new flashcard'), { onSelect } = edit(); void onSelect(); void onSelect(); await flush();
   assert.equal(h.edited.length, 1); assert.equal(edit().disabled, true);
   open.reject(new Error('Connection lost')); await flush(); assert.equal(h.error, 'Connection lost');
   await h.act(); open.resolve(); await flush(); assert.equal(h.error, '');

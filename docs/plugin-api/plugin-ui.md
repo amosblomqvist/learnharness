@@ -1935,7 +1935,8 @@ onStop: () => void | Promise<void>;
 
 ### PluginSideQuestionProps actions
 
-Quiet buttons above the input, in order. A key stays with one action.
+Quiet buttons above the input, in order. Reusing a key keeps the button's
+focus when its action changes; a disabled button keeps it too.
 
 ```ts
 actions?: readonly {

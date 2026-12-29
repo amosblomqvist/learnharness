@@ -34,5 +34,7 @@ export function PluginSideQuestion({ messages, answering = false, partial = "", 
 		}}
 		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
-		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" variant="outline" size="xs" className="font-ui" title={action.title} disabled={action.disabled} onClick={() => run(action.onSelect, report)}>{action.label}</Button>)}</div>} />;
+		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" variant="outline" size="xs" className="font-ui aria-disabled:opacity-50"
+			// Not natively disabled: losing focus would send the next Escape to the page below.
+			title={action.title} aria-disabled={action.disabled || undefined} onClick={() => { if (!action.disabled) run(action.onSelect, report); }}>{action.label}</Button>)}</div>} />;
 }
