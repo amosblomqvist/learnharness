@@ -51,6 +51,8 @@ interface PipelineDeps {
   signal: AbortSignal;
   /** Called after anything the view shows has changed. */
   changed(): void;
+  /** Optional work after a lesson batch is saved, still inside its host extraction lease. */
+  afterLesson?(signal: AbortSignal): Promise<void>;
   now?: () => Date;
   newId?: () => string;
   /** Whether the chat is older than the repository: a development build's chat, never read. */
@@ -183,6 +185,10 @@ export class Pipeline {
       await this.processBatch(chatId, kind.language, selected, drill, models, batchId, batch.signal);
       this.deps.changed();
       await this.assessDue(models);
+      if (kind.shape === "lesson") {
+        try { await this.deps.afterLesson?.(batch.signal); }
+        catch { /* Optional work must not fail the saved batch. */ }
+      }
     } catch (error) {
       if (batch.signal.aborted || this.deps.signal.aborted) throw error;
       // A language taken off the list is paused, not failing: nothing is counted or shown.

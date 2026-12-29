@@ -227,9 +227,14 @@ export function mountLanguagePicker(container: HTMLElement, ctx: Ctx, options: {
     speech = value && typeof value === "object" ? value as SpeechReadiness : undefined;
     renderChips();
   };
-  const unsubscribe = ctx.onNotification(event => { if (event.topic === "status-changed") adopt(event.data); });
+  let notified = false;
+  const unsubscribe = ctx.onNotification(event => {
+    if (event.topic === "status-changed") { notified = true; adopt(event.data); }
+  });
   signal.addEventListener("abort", () => { unsubscribe(); root.remove(); }, { once: true });
-  void ctx.call<SpeechReadiness>("get-status").then(adopt, () => adopt(undefined));
+  // A notification wins over the initial snapshot, even if the request eventually fails.
+  const initial = (value: unknown) => { if (!notified) adopt(value); };
+  void ctx.call<SpeechReadiness>("get-status").then(initial, () => initial(undefined));
   renderChips();
 
   return {

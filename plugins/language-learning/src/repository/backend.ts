@@ -63,17 +63,20 @@ const shown = (rows: readonly PronunciationRow[] | undefined) => (rows ?? []).ma
 const dueNow = (s: { due: string | null; due_day: string | null; state: number | null }, waitsForAnswer: boolean, now: number) =>
   !waitsForAnswer && s.due !== null && isDue({ state: (s.state ?? 0) as never, due: Date.parse(s.due), ...(s.due_day ? { dueDay: s.due_day } : {}) }, now, DAY_START);
 
-/** The most words one get-pronunciations call takes. */
+/** The most words one pronunciation model call takes. */
 export const PRONUNCIATION_BATCH = 50;
-/** The pronunciation call's wall-clock limit and answer cap: a handler gets no cancel signal, so the call ends itself. */
 const PRONUNCIATION_TIMEOUT_MS = 120_000;
 const PRONUNCIATION_MAX_TOKENS = 8_192;
+const PRONUNCIATION_MAX_STRIKES = 3;
 /** Why a get-pronunciations call saved nothing. */
 type PronunciationError = "invalid_request" | "no_model" | "call_failed" | "malformed";
 type PronunciationResult =
   | { itemId: number; ok: true; pronunciations: { pronunciation: string; notation: string; meaning: string }[]; fetchedAt: string; stale: boolean }
   | { itemId: number; ok: false; reason: string; /** The word is no longer in the repository. */ gone?: true };
 export interface GetPronunciationsOutput { error: PronunciationError | null; message?: string; results: PronunciationResult[]; saved: number; failed: number }
+/** Only unusable model answers are strikes. The panel sees the same result without that accounting. */
+interface PronunciationWork { output: GetPronunciationsOutput; rejected?: ReadonlySet<number> }
+interface PronunciationSweepCall { signal: AbortSignal; permits(): boolean }
 
 export interface RepositoryConnection {
   /** The problems with a declared `target` in one chat, from validateDeclared. None outside a listed language's kinds. */
@@ -94,7 +97,7 @@ interface Repository extends QuestionsContext {
   /** Whether the chat is older than the repository: nothing is read or saved from a development build's chats. */
   madeBefore(chatId: string): boolean;
   /** The pronunciation calls under way, by the words each one is fetching. */
-  readonly fetching: Map<number, Promise<GetPronunciationsOutput>>;
+  readonly fetching: Map<number, Promise<PronunciationWork>>;
 }
 
 export async function activate(ctx: PluginBackendContext, options: RepositoryBackendOptions = {}): Promise<() => void> {
@@ -159,10 +162,11 @@ function connectionOf({ store, languageChat }: Repository): RepositoryConnection
   };
 }
 
-function pipelineOf({ ctx, store, changed, madeBefore }: Repository): Pipeline {
+function pipelineOf(repo: Repository): Pipeline {
+  const { ctx, store, changed, madeBefore } = repo;
   return new Pipeline({
     store, pluginId: ctx.manifest.id, workers: ctx.workers, signal: ctx.signal, changed, madeBefore,
-    catalog: () => ctx.inference.catalog(),
+    catalog: () => ctx.inference.catalog(), afterLesson: pronunciationSweep(repo),
   });
 }
 
@@ -328,7 +332,7 @@ function registerPageHandlers(repo: Repository, pipeline: Pipeline): (() => void
   return [
     ctx.handle("overview", input => overview(repo, pipeline, input)),
     ctx.handle("item-detail", input => itemDetail(repo, input)),
-    ctx.handle("get-pronunciations", input => getPronunciations(repo, input)),
+    ctx.handle("get-pronunciations", async input => (await getPronunciations(repo, input)).output),
     ctx.handle("process-now", () => processNow(repo, pipeline)),
   ];
 }
@@ -411,13 +415,48 @@ async function itemDetail({ ctx, store }: Repository, input: unknown) {
   };
 }
 
-/** The page's pronunciation button, on the learner's click, for 1 to 50 words of one language. Each call is paid, so a
- * word already being fetched (its own button, then the button for many words) is waited for rather than sent again. It
- * never throws: the page gets an error kind or each word's result; good words are saved, failed ones stay as they were. */
-async function getPronunciations(repo: Repository, input: unknown): Promise<GetPronunciationsOutput> {
+/** While the host's lesson extraction lease still holds, fill existing gaps, a language and at most 50 words at a
+ * time. A failed batch ends this sweep. The next lesson retries it, except for words rejected three times this activation. */
+function pronunciationSweep(repo: Repository): (lease: AbortSignal) => Promise<void> {
+  const { ctx, store, fetching } = repo;
+  const strikes = new Map<number, number>();
+  return async lease => {
+    const signal = AbortSignal.any([ctx.signal, lease]);
+    if (signal.aborted || !repo.live()) return;
+    const initial = store.settings();
+    if (initial.autoPronunciations !== true) return;
+    for (const language of initial.languages) {
+      const permits = () => {
+        if (signal.aborted || !repo.live()) return false;
+        const settings = store.settings();
+        return settings.autoPronunciations === true && settings.languages.includes(language);
+      };
+      if (!permits()) continue;
+      const words = store.itemsIn(language);
+      let cursor = 0;
+      while (cursor < words.length && permits()) {
+        const itemIds: number[] = [];
+        while (cursor < words.length && itemIds.length < PRONUNCIATION_BATCH) {
+          const { id } = words[cursor++]!;
+          // A panel call that started first already owns this word. Don't pay again or hold the hook waiting for it.
+          if ((strikes.get(id) ?? 0) < PRONUNCIATION_MAX_STRIKES && !fetching.has(id) && store.item(id) && !store.pronunciations(id).length) itemIds.push(id);
+        }
+        if (!itemIds.length) break;
+        const { output, rejected } = await getPronunciations(repo, { itemIds }, { signal, permits });
+        if (signal.aborted || !repo.live()) return;
+        for (const id of rejected ?? []) strikes.set(id, (strikes.get(id) ?? 0) + 1);
+        if (output.error !== null || output.failed) return;
+      }
+    }
+  };
+}
+
+/** Each call is paid: a panel click joins an in-flight call for that word instead of paying again. Both entry points
+ * use the same validation, transport and save path. Good words are saved; failed ones stay as they were. */
+async function getPronunciations(repo: Repository, input: unknown, sweep?: PronunciationSweepCall): Promise<PronunciationWork> {
   const { store, fetching } = repo;
   const raw = (input as { itemIds?: unknown } | null)?.itemIds;
-  const refuse = (message: string): GetPronunciationsOutput => ({ error: "invalid_request", message, results: [], saved: 0, failed: 0 });
+  const refuse = (message: string): PronunciationWork => ({ output: { error: "invalid_request", message, results: [], saved: 0, failed: 0 } });
   if (!Array.isArray(raw) || !raw.every(id => Number.isSafeInteger(id))) return refuse("Expected a list of word ids.");
   const ids = [...new Set(raw as number[])];
   if (ids.length === 0) return refuse("No words were given.");
@@ -426,31 +465,40 @@ async function getPronunciations(repo: Repository, input: unknown): Promise<GetP
   const calls = new Map(ids.flatMap(id => { const call = fetching.get(id); return call ? [[id, call] as const] : []; }));
   const rest = ids.filter(id => !calls.has(id));
   if (rest.length) {
-    const call = fetchPronunciations(repo, rest);
+    const call = fetchPronunciations(repo, rest, sweep);
     for (const id of rest) { calls.set(id, call); fetching.set(id, call); }
-    void call.finally(() => { for (const id of rest) fetching.delete(id); });
+    const clear = () => { for (const id of rest) fetching.delete(id); };
+    void call.then(clear, clear);
   }
-  const outputs = await Promise.all(ids.map(async id => ({ id, output: await calls.get(id)! })));
-  const results = outputs.map(({ id, output }) => output.results.find(r => r.itemId === id)!);
+  const works = await Promise.all(ids.map(async id => ({ id, ...await calls.get(id)! })));
+  const results = works.map(({ id, output }) => output.results.find(r => r.itemId === id)!);
   const saved = results.filter(r => r.ok).length;
   // A call's error is this one's only when none of the words asked for was saved.
-  const error = saved ? undefined : outputs.find(({ output }) => output.error !== null)?.output;
-  return { error: error?.error ?? null, ...(error?.message ? { message: error.message } : {}), results, saved, failed: ids.length - saved };
+  const error = saved ? undefined : works.find(({ output }) => output.error !== null)?.output;
+  return {
+    output: { error: error?.error ?? null, ...(error?.message ? { message: error.message } : {}), results, saved, failed: ids.length - saved },
+    ...(sweep ? { rejected: new Set(works.filter(({ id, rejected }) => rejected?.has(id)).map(({ id }) => id)) } : {}),
+  };
 }
 
 /** One model call for these words, with the model pinned as extractor. */
-async function fetchPronunciations({ ctx, store, changed }: Repository, ids: number[]): Promise<GetPronunciationsOutput> {
+async function fetchPronunciations({ ctx, store, changed }: Repository, ids: number[], sweep?: PronunciationSweepCall): Promise<PronunciationWork> {
   // A word removed meanwhile fails on its own; the rest of the batch goes on.
   const items = ids.flatMap(id => { const item = store.item(id); return item ? [item] : []; });
   const present = new Set(items.map(item => item.id));
   const goneResult = (itemId: number): PronunciationResult => ({ itemId, ok: false, reason: "The word is no longer in the repository.", gone: true });
   const language = items[0]?.language;
-  const fail = (error: PronunciationError, message: string): GetPronunciationsOutput =>
-    ({ error, message, results: ids.map(itemId => (present.has(itemId) ? { itemId, ok: false, reason: message } : goneResult(itemId))), saved: 0, failed: ids.length });
-  if (language === undefined) return { error: null, results: ids.map(goneResult), saved: 0, failed: ids.length };
+  const fail = (error: PronunciationError, message: string): PronunciationWork => ({
+    output: { error, message, results: ids.map(itemId => (present.has(itemId) ? { itemId, ok: false, reason: message } : goneResult(itemId))), saved: 0, failed: ids.length },
+    ...(sweep && error === "malformed" ? { rejected: present } : {}),
+  });
+  if (language === undefined) return { output: { error: null, results: ids.map(goneResult), saved: 0, failed: ids.length } };
   const removals = store.removals();
+  const signal = sweep?.signal ?? ctx.signal;
   try {
     const model = pinnedModel((await ctx.inference.catalog()).rolePins?.extractor);
+    signal.throwIfAborted();
+    if (sweep && !sweep.permits()) return fail("call_failed", "Automatic pronunciation generation stopped. Try again.");
     if (!model) return fail("no_model", "Set the extractor model (the Cheap model) in Settings → Agent first.");
     // The words were read before the catalog answered.
     if (store.removals() !== removals) return fail("call_failed", "Records were removed while this was being fetched. Fetch it again.");
@@ -459,11 +507,13 @@ async function fetchPronunciations({ ctx, store, changed }: Repository, ids: num
     let message: Awaited<ReturnType<typeof ctx.inference.complete>>;
     try {
       message = await ctx.inference.complete({
-        model, purpose: "user", signal: ctx.signal,
+        model, purpose: sweep ? "background" : "user", signal,
         context: { systemPrompt: PRONUNCIATION_INSTRUCTIONS, messages: [{ role: "user", content: JSON.stringify(sent), timestamp: Date.now() }] },
         options: { timeoutMs: PRONUNCIATION_TIMEOUT_MS, maxTokens: PRONUNCIATION_MAX_TOKENS },
       });
     } catch (error) { return fail("call_failed", errorText(error)); }
+    signal.throwIfAborted();
+    if (sweep && store.removals() !== removals) return fail("call_failed", "Records were removed while this was being fetched. Fetch it again.");
     if (message.stopReason === "error" || message.stopReason === "aborted") return fail("call_failed", message.errorMessage || `The call ended: ${message.stopReason}.`);
     const parsed = parseAnswer(message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join(""));
     if (!parsed.ok) return fail("malformed", parsed.reason);
@@ -474,6 +524,7 @@ async function fetchPronunciations({ ctx, store, changed }: Repository, ids: num
     const reasons = new Map(checked.failed.map(f => [f.id, f.reason]));
     for (const [id, rows] of checked.words) {
       // Saved for the meaning that was sent; a meaning that grew meanwhile leaves the word out of date.
+      signal.throwIfAborted();
       try { await store.replacePronunciations(id, rows, fetchedAt, meanings.get(id), removals); }
       catch (error) { reasons.set(id, errorText(error)); }
     }
@@ -486,7 +537,7 @@ async function fetchPronunciations({ ctx, store, changed }: Repository, ids: num
     });
     const saved = results.filter(r => r.ok).length;
     if (saved) changed();
-    return { error: null, results, saved, failed: ids.length - saved };
+    return { output: { error: null, results, saved, failed: ids.length - saved }, ...(sweep ? { rejected: new Set(checked.failed.map(f => f.id)) } : {}) };
   } catch (error) { return fail("call_failed", errorText(error)); }
 }
 

@@ -105,6 +105,8 @@ export async function harness(t: TestContext, chats: { id: string; updatedAt: st
     },
     /** The running plugin's repository, for arranging and reading data. */
     db: () => running,
+    signal: controller.signal,
+    disable: () => { controller.abort(); dispose(); },
     emit: (type: string, chatId: string) => { for (const l of listeners) l({ type, chatId }); },
     /** The app restarts the plugin: its backend's memory starts empty, its files stay. */
     async restart() { dispose(); dispose = await start(); },
