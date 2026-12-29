@@ -386,7 +386,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 				disabled={active ? phase === "stopping" : disabled || blocked} aria-label={active ? "Stop dictation" : "Dictate"} data-testid="dictation-toggle"
 				className={active
 					? "lh-dictation-stop flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
-					: "flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"}>
+					: "lh-dictation-idle flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"}>
 				{active ? <>
 					{phase === "stopping" ? <Loader2Icon aria-hidden className="size-3.5 animate-spin" /> : <>
 						<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />

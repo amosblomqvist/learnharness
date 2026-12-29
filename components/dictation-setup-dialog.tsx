@@ -19,7 +19,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	onClose: () => void;
 }) {
 	const preference = useDictationLanguage();
-	const { selectedEngine: engine, loadConfig, saving, error } = preference;
+	const { selectedEngine: engine, load, saving, error } = preference;
 	const engineFocus = useRef<HTMLButtonElement>(null);
 	const active = useDictationActive();
 	const [openRow, setOpenRow] = useState<string | null>(null);
@@ -35,8 +35,8 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	useEffect(() => {
 		// Selecting Deepgram in this dialog is a settings write; the write
 		// envelope is not a fresh observation of the effective credential.
-		if (engine === "deepgram" && !saving && !error) void loadConfig(true).catch(() => {});
-	}, [engine, loadConfig, saving, error]);
+		if (engine === "deepgram" && !saving && !error) void load(true).catch(() => {});
+	}, [engine, load, saving, error]);
 	useEffect(() => {
 		if (!keyEngine || !engine) return;
 		const requestedEngine = engine;
