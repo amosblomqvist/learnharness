@@ -218,6 +218,28 @@ test("switching off blocks future requests but does not interrupt an already adm
 	await waitForExit(child);
 });
 
+test("fresh learner turns send the previous replay blocks unchanged to the CLI", async (t) => {
+	const scenario = readFileSync(TEXT_FIXTURE, "utf8").trim().split("\n");
+	const fakeRun = createFakeRun(t, [scenario, scenario, scenario]);
+	const agentFactory = createAgentFactory(fakeRun);
+	const chatId = createClaudeCodeChat(t);
+	for (const text of ["Teach me sockets.", "What is TCP?", "What is UDP?"]) {
+		await runChatTurn(chatId, { type: "text", text }, agentFactory);
+		assert.equal(getLastAssistantText(chatId), "hello there");
+	}
+	assert.equal(fakeRun.children.length, 3);
+	const content = fakeRun.stdinFiles.map((path) => {
+		const lines = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+		const prompts = lines.filter((line) => line.type === "user");
+		assert.equal(prompts.length, 1);
+		return prompts[0].message.content;
+	});
+	const first = { type: "text", text: "Teach me sockets." };
+	const second = { type: "text", text: "[assistant]\nhello there\n\n[user]\nWhat is TCP?" };
+	const third = { type: "text", text: "[assistant]\nhello there\n\n[user]\nWhat is UDP?" };
+	assert.deepEqual(content, [[first], [first, second], [first, second, third]]);
+});
+
 test("a question answered before the idle timeout continues the waiting CLI process with the answer", async (t) => {
 	const fakeRun = createFakeRun(t, [toAskScenario()]);
 	const run = fakeRun.runClaude;
