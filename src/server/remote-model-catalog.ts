@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { requiresToolCallId, usesGoogleThinkingLevel } from "@earendil-works/pi-ai/api/google-shared";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 import { hasApi, type Api, type Model } from "@earendil-works/pi-ai";
 import { z } from "zod";
@@ -95,7 +96,9 @@ const anthropicCompat = z.strictObject({
 	supportsMidConvoSystemMessages: flag, supportsMidConvoToolChanges: flag, supportsMessageThreads: flag,
 });
 const mistralCompat = z.strictObject({ supportsMidConvoSystemMessages: flag, supportsStrictMode: flag });
-const googleCompat = z.strictObject({ supportsStrictMode: flag });
+const googleCompat = z.strictObject({
+	supportsStrictMode: flag, requiresToolCallId: flag, thinkingConfig: z.enum(["budget", "level"]).optional(),
+});
 const bedrockCompat = z.strictObject({ supportsStrictMode: flag, supportsReasoningReplay: flag });
 const noCompat = z.strictObject({});
 
@@ -142,6 +145,15 @@ function checkedCompat(api: Api, baselines: readonly Model<Api>[], raw: unknown)
 	}
 }
 
+// The installed Pi infers these behaviors from the model ID and ignores the
+// feed's flags. A disagreement means it would send that model invalid requests.
+function drivesGoogleModel(model: Model<Api>): boolean {
+	if (!hasApi(model, "google-generative-ai") && !hasApi(model, "google-vertex")) return true;
+	const claims = googleCompat.parse(model.compat ?? {});
+	return (claims.thinkingConfig === undefined || (claims.thinkingConfig === "level") === usesGoogleThinkingLevel(model))
+		&& (claims.requiresToolCallId === undefined || claims.requiresToolCallId === requiresToolCallId(model.id));
+}
+
 function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[] {
 	const baseline = builtins.get(provider);
 	if (!baseline) return [];
@@ -149,8 +161,8 @@ function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[]
 	const models = new Map<string, Model<Api>>();
 	for (const row of rows) {
 		if (!record(row) || typeof row.id !== "string") throw new Error("Invalid pi.dev model");
-		// Deliberate skips: non-chat kinds, bundled IDs and routes the shipped
-		// provider cannot use. An eligible but invalid row fails the refresh.
+		// Deliberate skips: non-chat kinds, bundled IDs, and routes or Google
+		// behaviors the shipped provider cannot use. An eligible but invalid row fails the refresh.
 		if (row.type === "image" || row.type === "classifier" || known.has(row.id)) continue;
 		if (typeof row.api !== "string" || !row.api || typeof row.baseUrl !== "string" || !row.baseUrl) throw new Error("Invalid pi.dev model route");
 		const routes = baseline.filter((model) => model.api === row.api && model.baseUrl === row.baseUrl);
@@ -166,11 +178,12 @@ function checkedModels(provider: string, rows: readonly unknown[]): Model<Api>[]
 			if (raw !== undefined && (!record(raw) || Object.keys(raw).length)) throw new Error("Unsupported pi.dev sampling parameters");
 		}
 		const compat = checkedCompat(route.api, routes, row.compat);
-		models.set(id, {
+		const model: Model<Api> = {
 			...metadata, id, provider, api: route.api, baseUrl: route.baseUrl,
 			...(route.headers ? { headers: route.headers } : {}),
 			...(compat ? { compat } : {}),
-		});
+		};
+		if (drivesGoogleModel(model)) models.set(id, model);
 	}
 	return [...models.values()];
 }
