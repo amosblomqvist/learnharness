@@ -45,7 +45,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { forwardDockWheel, useDockHeight } from "@/components/dock-height";
+import { canScrollInside, DOCK_FADE_PX, forwardDockWheel, useDockHeight } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -181,11 +181,9 @@ const DOCK = "lh-chat-dock mx-auto w-full max-w-[46rem] px-4";
 // mounted while the question owns the band so widening fades it back.
 const MARGIN_GAP = 16;
 const MARGIN_MIN_W = 220;
-// The dock overlay's gradient band (h-24) — part of the reserved tail.
-const GRADIENT_H = 96;
 // Fold thresholds (owner, scroll round 1, tuned round 3): pixel distance
 // from the bottom — position, not velocity. Leave the bottom → the box
-// folds (visual only); reach it again → it re-opens. 96 (was 64, owner
+// folds; return to it → it re-opens. 96 (was 64, owner
 // round 3) tolerates a small peek upward without folding; the dead band
 // vs EXPAND_DIST absorbs trackpad drift.
 const COLLAPSE_DIST = 96;
@@ -1571,10 +1569,9 @@ export function Chat({
 	// The dock's reserved tail height (DockOverlay reports it; the spacer at
 	// the end of the transcript renders it). Lives here because the spacer is
 	// inside the scroller while the dock overlays OUTSIDE it — two parents.
-	// 208 ≈ gradient(96) + composer block(~112): the SSR/pre-hydration
-	// guess so the static paint has a sane tail. The first layout effect
-	// replaces it with the measured truth before paint.
-	const [dockReserve, setDockReserve] = useState(208);
+	// Approximate the short composer before hydration; the first measure
+	// replaces it with the visible block and its fade.
+	const [dockReserve, setDockReserve] = useState(112 + DOCK_FADE_PX);
 	const [dockExitFloor, setDockExitFloor] = useState(0);
 	const transcriptColumnRef = useRef<HTMLDivElement>(null);
 	const reportDockReserve = useCallback((height: number, exitFloor?: number) => {
@@ -2663,13 +2660,9 @@ export function Chat({
  * reports) holds the dock's flow-space, so at-rest content scrolls fully
  * clear of the overlay.
  *
- * Why an overlay (owner, scroll round 1): an in-flow dock IS scroll geometry
- * — folding it shrinks the scroll content, so the fold had to wait until the
- * learner was a full dock-height past the bottom (any closer and the browser
- * clamp pinned them back, re-expanding the box: the oscillation). Decoupled
- * from the flow, the fold is VISUAL ONLY: it fires as soon as the learner
- * leaves the bottom, and the reserved tail only ever GROWS while a question
- * is open (a shrinking tail would reintroduce the clamp).
+ * The spacer tracks the currently visible dock. Folding can cause the
+ * browser to clamp scrollTop to a new, smaller maximum; this moves upward,
+ * not toward the end. Only a return toward the end reopens the form.
  *
  * Collapse: scroll up past COLLAPSE_DIST and the dock folds into a slim bar;
  * click it (or scroll back to the bottom) to re-expand. The question form
@@ -2969,12 +2962,11 @@ export function DockOverlay({
 	}, [pendingId]);
 
 	// ── Fold machine (position, not velocity — owner, scroll round 1) ──
-	// The dock is an overlay: folding is visual-only and scroll geometry never
-	// moves, so the thresholds can hug the bottom. Leave it → fold; reach it
-	// again → re-open. The dead band keeps trackpad drift from chattering.
+	// Separate thresholds keep trackpad drift from chattering. A resize or the
+	// folded spacer shrinking is not a request to return to the dock.
 	const expandedRef = useRef(expanded);
 	expandedRef.current = expanded;
-	// Dock ownership (the fold machine, the reserve immunity, the arrival
+	// Dock ownership (the fold machine and the arrival
 	// states): a pending question OR an active practice problem — either
 	// replaces the composer and owns the band.
 	const pendingRef = useRef(ownsDock);
@@ -3119,9 +3111,8 @@ export function DockOverlay({
 	if (!widthMorphRef.current) widthMorphRef.current = createDockWidthMorph();
 	useIsoLayoutEffect(() => () => widthMorphRef.current?.dispose(), []);
 
-	// While a question or problem owns the dock, its reserve only grows.
-	// On exit the composer can give back the extra space, but not below
-	// the viewport's current lower edge: that would clamp scrollTop up.
+	// Reserve the visible overlay, not the tallest form seen so far. The
+	// submit handoff may still temporarily protect an existing reading position.
 	const reserveRef = useRef(0);
 	const previousOwner = useRef(ownsDock);
 	const measuringExit = useRef(false);
@@ -3130,9 +3121,9 @@ export function DockOverlay({
 		previousOwner.current = ownsDock;
 	}, [ownsDock]);
 	const offer = useCallback((blockH: number) => {
-		const next = blockH + GRADIENT_H;
+		const next = blockH + (blockRef.current?.previousElementSibling?.getBoundingClientRect().height ?? 0);
 		const prev = reserveRef.current;
-		if (next <= prev + 0.5 && pendingRef.current) return;
+		if (Math.abs(next - prev) < 0.5 && !measuringExit.current) return;
 		const scroll = measuringExit.current && next < prev ? scrollRef.current : null;
 		const exitFloor = scroll && scroll.scrollTop > 0 ? Math.ceil(scroll.scrollTop + scroll.clientHeight) : undefined;
 		measuringExit.current = false;
@@ -3152,9 +3143,14 @@ export function DockOverlay({
 	// effect below. Short windows scroll the reading/question/answer body;
 	// the stats/model toolbar remains outside that overflow viewport.
 	const [sbInset, setSbInset] = useState(0);
+	const previousColumnHeight = useRef(0);
 	const reportScrollbarInset = useCallback((inset: number) => {
 		setSbInset(inset);
 		const scroller = scrollRef.current;
+		if (scroller && previousColumnHeight.current !== scroller.clientHeight) {
+			previousColumnHeight.current = scroller.clientHeight;
+			geometryAtRef.current = Date.now();
+		}
 		const column = scroller?.querySelector<HTMLElement>(".lh-transcript-column");
 		if (!scroller || !column) return;
 		// If a cap leaves space outside the column, center in its padding
@@ -3177,7 +3173,7 @@ export function DockOverlay({
 		scrollRef, blockRef, viewportRef, bodyRef, shellRef, contentRef,
 		// The two-column row replaces the question scroll area as the
 		// height-variable region: reconnect the observers when it swaps.
-		expanded, enabled: ownsDock, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
+		expanded: ownsDock && expanded, mode: `${mode}:${questionLayout?.kind ?? "default"}`, onScrollbarInset: reportScrollbarInset, onHeight: offerSettled,
 		onLayout: retargetOpening,
 	});
 
@@ -3198,26 +3194,10 @@ export function DockOverlay({
 		const ro = new ResizeObserver(() => {
 			const h = content.getBoundingClientRect().height;
 			if (h > prevH + 0.5) growthAtRef.current = Date.now();
-			prevH = Math.max(prevH, h);
+			prevH = h;
 		});
 		ro.observe(content);
 		return () => ro.disconnect();
-	}, [scrollRef]);
-
-	// Wheel over the dock must still scroll the transcript (owner, scroll
-	// round 2): the overlay is a SIBLING of the scroller, so the browser's
-	// native scroll chaining stops at the overlay (the old in-flow dock
-	// chained for free). Internal scrollers — the question area, textarea
-	// overflow, the model menus — keep native scrolling, including their
-	// own edge chaining; only when nothing under the cursor can take the
-	// delta do we forward it to the transcript.
-	useEffect(() => {
-		const root = blockRef.current;
-		const el = scrollRef.current;
-		if (!root || !el) return;
-		const onWheel = (e: WheelEvent) => forwardDockWheel(e, root, el);
-		root.addEventListener("wheel", onWheel, { passive: false });
-		return () => root.removeEventListener("wheel", onWheel);
 	}, [scrollRef]);
 
 	// Explicit expand (bar click): the smooth scroll to the bottom takes
@@ -3264,7 +3244,17 @@ export function DockOverlay({
 	useEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		const root = blockRef.current;
+		if (!root) return;
+		const atEdge = () => el.scrollHeight - el.clientHeight - el.scrollTop < EXPAND_DIST;
+		const reopenAtEdge = () => {
+			if (!expandedRef.current && pendingRef.current && atEdge()
+				&& (!requiresRevealRef.current || revealedRef.current)) expandAndRevealRef.current();
+		};
+		let lastTop = el.scrollTop;
 		const onScroll = () => {
+			const returning = el.scrollTop > lastTop;
+			lastTop = el.scrollTop;
 			if (!pendingRef.current) return;
 			// Resize mute (owner, resize round): a geometry change re-clamps
 			// scrollTop and the browser emits the clamp as a scroll event —
@@ -3281,17 +3271,38 @@ export function DockOverlay({
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (d < EXPAND_DIST) {
-				// Teach checks stay collapsed until the learner opens them (W5): the
-				// at-bottom auto-expand would pop the form over the teaching.
-				if (requiresRevealRef.current && !revealedRef.current) return;
-				setExpanded(true);
-				void scrollToBottom();
-			}
+			} else if (returning) reopenAtEdge();
 		};
-		el.addEventListener("scroll", onScroll, { passive: true });
-		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+		// If folding already clamped the transcript to its new bottom, the
+		// next downward gesture produces no scroll event. Honor it without
+		// stealing a wheel event from a nested editor or scrollable card.
+		const onWheel = (event: WheelEvent) => {
+			if (!expandedRef.current && !event.ctrlKey && event.deltaY > 0 && !canScrollInside(event.target, el, event.deltaY)) reopenAtEdge();
+		};
+		const onDockWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey && forwardDockWheel(event, root, el) && event.deltaY > 0) reopenAtEdge();
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+			if (!(event.target instanceof Element) || event.target.closest("button, a, input, textarea, select, [contenteditable=true], [role=button]")) return;
+			if (["ArrowDown", "PageDown", "End", " "].includes(event.key) && !canScrollInside(event.target, el, 1)) reopenAtEdge();
+		};
+		let touchY = 0;
+		const onTouchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? 0; };
+		const onTouchMove = (event: TouchEvent) => {
+			const touch = event.touches.item(0);
+			if (touch && event.touches.length === 1 && touchY - touch.clientY > 8 && !canScrollInside(event.target, el, 1)) reopenAtEdge();
+		};
+		const listeners = new AbortController();
+		const passive = { passive: true, signal: listeners.signal };
+		el.addEventListener("scroll", onScroll, passive);
+		el.addEventListener("wheel", onWheel, passive);
+		el.addEventListener("keydown", onKey, passive);
+		el.addEventListener("touchstart", onTouchStart, passive);
+		el.addEventListener("touchmove", onTouchMove, passive);
+		root.addEventListener("wheel", onDockWheel, { passive: false, signal: listeners.signal });
+		return () => listeners.abort();
+	}, [scrollRef]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
@@ -3341,7 +3352,7 @@ export function DockOverlay({
 
 	return (
 		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
-			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
+			<div data-dock-fade="" style={{ height: DOCK_FADE_PX }} className="bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div data-dictation-scope="" ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
@@ -3378,7 +3389,6 @@ export function DockOverlay({
 						/>
 					)}
 					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
-						{preparationStatus}
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
@@ -3386,6 +3396,7 @@ export function DockOverlay({
 							key={mode}
 							className={mode === initialModeRef.current ? "flow-root" : "flow-root dock-variant"}
 						>
+							{preparationStatus}
 							{pluginQuestion && pluginDraft ? (
 								<PluginQuestionDockContent viewReader={customViewReader} widthPreference={widthPreference} registration={questionRegistration} snapshot={pluginQuestion} chatId={chatId} draft={pluginDraft} expanded={expanded} reveal={revealPending} onExpand={expandAndReveal} ready={pluginReady} available={pluginAvailable} dismissOnly={pluginDismissOnly} readOnly={pluginReadOnly} reconciliation={reconciliation} readingRef={readingInputRef} onMicAvailable={onPluginMicAvailable} send={onPluginSend} dismiss={onPluginDismiss} prepareSubmission={onPreparePluginQuestion} />
 							) : unreadablePlugin ? (

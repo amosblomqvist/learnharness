@@ -225,6 +225,61 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+		if (process.env.LH_SCROLL_SMOKE_CASE !== "narrow-composer") {
+			for (const kind of ["practice", "teach"]) await t.test(`${kind} dock shares the viewport and gives back folded space`, async child => {
+				const id = `chat_scroll_dock_${kind}`;
+				const at = new Date().toISOString();
+				const problem = assistant("problem", [{ type: "toolCall", id: "p1", name: "problem", arguments: { statement: prose(24), modelSolution: "Synthetic answer." } }], "toolUse");
+				const result = { id: "result", role: "toolResult", toolCallId: "p1", toolName: "problem", content: [{ type: "text", text: "ok" }], isError: false, timestamp: 3 };
+				const tallQuiz = assistant("quiz", [{ ...quiz.content[0], arguments: { ...quiz.content[0].arguments, question: prose(24) } }], "toolUse");
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic dock", kind, createdAt: at, updatedAt: at,
+					messages: [user("u1", "Synthetic lesson"), reply("a1", 36), ...(kind === "practice" ? [problem, result] : [tallQuiz])] }));
+				const page = await browser.newPage();
+				const card = kind === "practice" ? "practice-dock" : "question-dock";
+				const bar = `[data-testid="${card}-bar"]`;
+				const geometry = () => page.$eval(columnSelector, column => {
+					const scroll = column.parentElement.parentElement;
+					const overlay = document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect();
+					const spacer = document.querySelector('[data-testid="dock-spacer"]').getBoundingClientRect();
+					return { column: scroll.clientHeight, dock: overlay.height, spacer: spacer.height,
+						toEnd: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop };
+				});
+				try {
+					await page.setViewport({ width: 1180, height: 880 });
+					await page.setRequestInterception(true);
+					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					assert.equal((await page.goto(`${base}/chat/${id}`, { timeout: 60_000, waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await bottom(page);
+					await delay(450); // Let mount/resize and keyboard-focus scroll settle.
+					const open = await geometry();
+					assert.ok(open.dock <= Math.floor(open.column * 2 / 3) + 2, JSON.stringify(open));
+					assert.ok(open.dock > open.column / 2, "long content should use its available space");
+					const form = `[data-testid="${card}"]`;
+					const controls = await page.$eval(form, node => {
+						const box = node.closest("[data-dock-viewport]").getBoundingClientRect();
+						const submit = [...node.querySelectorAll("button")].find(button => button.textContent.includes("Submit"));
+						return submit && submit.getBoundingClientRect().top >= box.top && submit.getBoundingClientRect().bottom <= box.bottom + 1;
+					});
+					assert.ok(controls, "submit control remains visible below the scrolling content");
+					await wheelTranscriptPadding(page, -75, "peek");
+					await delay(100);
+					await wheelTranscriptPadding(page, -75, "fold");
+					await page.waitForSelector(bar, { visible: true });
+					await delay(450); // The actual browser clamp must not reopen it.
+					assert.ok(await page.$(bar), "still folded after the geometry settled");
+					const folded = await geometry();
+					assert.ok(open.spacer - folded.spacer > 100 && Math.abs(folded.spacer - folded.dock) <= 2, JSON.stringify({ open, folded }));
+					assert.ok(folded.toEnd <= 2, "this case reaches the real bottom from reserve shrink alone");
+					await wheelTranscriptPadding(page, 180, "return to dock");
+					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
+					assert.equal(await page.$(bar), null);
+					child.diagnostic(JSON.stringify({ open, folded }));
+				} finally { await page.close(); }
+			});
+		}
+		if (process.env.LH_SCROLL_SMOKE_CASE === "dock-budget") return;
 		await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
