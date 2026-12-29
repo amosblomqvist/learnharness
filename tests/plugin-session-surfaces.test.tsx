@@ -218,14 +218,15 @@ it("a floating window's content replacement and plugin/page expiry clean up with
 
 it("a side question opened from a surface stays in front of it, keeps it active and leaves with its content", async () => withFixture(async f => {
 	let anchor!: HTMLElement;
-	const review = await f.open("Review", container => { anchor = document.createElement("button"); container.append(anchor); });
+	let icon!: HTMLButtonElement;
+	const review = await f.open("Review", container => { anchor = document.createElement("div"); icon = document.createElement("button"); anchor.append(icon); container.append(anchor); });
 	const asked: string[] = [], drafts: string[] = [];
 	let closed = 0;
 	const props = { messages: [] as { role: "user" | "assistant"; text: string }[], draft: "Why?", onDraftChange: (text: string) => { drafts.push(text); }, onAsk: (question: string) => { asked.push(question); return true; },
 		onStop() {}, onClose: () => { closed++; } };
 	const caller = new AbortController();
 	let handle!: ReturnType<PluginUi["openSideQuestion"]>;
-	const open = () => act(async () => { handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
+	const open = () => act(async () => { icon.focus(); handle = f.ui.openSideQuestion(anchor, props, { signal: caller.signal }); });
 	const box = () => document.querySelector<HTMLElement>("[data-testid='plugin-floating-window']");
 	await open();
 	assert.ok(box()!.closest("[data-session-surface-mounts]"), "it shares the surface's stack, not the covered body");
@@ -245,8 +246,10 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	assert.ok(box()!.closest("[inert]"), "a later cover still wins");
 	await act(async () => newer.dispose());
 	assert.equal(box()!.closest("[inert]"), null);
+	box()!.querySelector<HTMLElement>("[data-testid='side-thread-input']")!.focus();
 	await act(async () => { box()!.querySelector<HTMLElement>("[aria-label='Close side conversation']")!.click(); });
 	assert.equal(box(), null); assert.equal(closed, 1); assert.ok(surface("Review"));
+	assert.equal(document.activeElement, icon, "focus returns to the control inside the anchor");
 	await open();
 	await act(async () => review.dispose());
 	assert.equal(box(), null); assert.equal(closed, 1, "losing its owner is not a user close");
