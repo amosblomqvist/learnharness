@@ -25,7 +25,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import os from "node:os";
+import * as os from "node:os";
 import * as path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
@@ -80,6 +80,7 @@ import { projectView as projectNative } from "../src/core/view.ts";
 import { subscribe } from "../src/core/events.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 import type { SteerInput, TurnInput } from "../src/core/input-events.ts";
+import { useScratchHome } from "./helpers/scratch-home.ts";
 
 const JOBS_DIR = path.join(PATHS.data, "jobs");
 
@@ -516,9 +517,7 @@ function researchCallingTeacher(): PiEngine {
 
 describe("dispatch (async protocol §2)", () => {
 	it("dispatches #1359's blank visual slots without changing the tool call in history", { skip: process.platform === "win32" }, async (t) => {
-		const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-visual-placeholder-"));
-		t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-		t.mock.method(os, "homedir", () => home);
+		useScratchHome(t);
 		const chat = chatStore.createChat("Test: blank visual annotation slots");
 		trackChat(chat.id);
 		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });

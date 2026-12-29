@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import os from "node:os";
+import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -42,6 +42,7 @@ import type { PiEngine } from "../src/agent/models.ts";
 import { chatStore } from "../src/store/chats.ts";
 import { jobStore } from "../src/store/jobs.ts";
 import { tinyPdf } from "./helpers/tiny-pdf.ts";
+import { useScratchHome } from "./helpers/scratch-home.ts";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-figures-"));
 const JOBS_DIR = path.join(PATHS.data, "jobs");
@@ -404,10 +405,10 @@ describe("visual with a PDF page: dispatch", () => {
 
 	it("keeps usable dot and space filenames, even when the path matches the reported marker", { skip: process.platform === "win32" }, async (t) => {
 		const { tools, created, spawned } = fakeJobs();
-		t.mock.method(os, "homedir", () => scratch);
+		const home = useScratchHome(t);
 		const paths = [["...", "..."], [" ", " /"]] as const;
 		for (const [filename, sourcePath] of paths) {
-			deck(filename);
+			fs.writeFileSync(path.join(home, filename), tinyPdf([{}]));
 			const pdf = { path: sourcePath, page: 1 };
 			await tools.visual!.execute(`keep-${filename}`, { brief: "b", image: "", pdf });
 		}
@@ -418,8 +419,7 @@ describe("visual with a PDF page: dispatch", () => {
 
 	it("rejects an invalid PDF at the reported placeholder path", { skip: process.platform === "win32" }, async (t) => {
 		const { tools, created, spawned } = fakeJobs();
-		const home = fs.mkdtempSync(path.join(scratch, "lh-invalid-"));
-		t.mock.method(os, "homedir", () => home);
+		const home = useScratchHome(t);
 		fs.writeFileSync(path.join(home, " "), "");
 		await assert.rejects(tools.visual!.execute("invalid-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /the file is empty/);
 		assert.deepEqual(created, []);
@@ -428,7 +428,7 @@ describe("visual with a PDF page: dispatch", () => {
 
 	it("does not ignore file access when the PDF path looks like the placeholder", { skip: process.platform === "win32" }, async (t) => {
 		const { tools, created, spawned } = fakeJobs();
-		t.mock.method(os, "homedir", () => scratch);
+		useScratchHome(t);
 		setFileAccessPolicy(() => ({ restricted: true, folders: [] }));
 		t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
 		await assert.rejects(tools.visual!.execute("denied-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /Access denied:/);
