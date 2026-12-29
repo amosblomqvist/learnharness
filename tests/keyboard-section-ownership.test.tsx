@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { keepShortcutsAcrossLaunches } from "../components/saved-shortcuts.ts";
 import { KeyboardSection } from "../components/settings/keyboard-section.tsx";
 import { loadOverrides } from "../src/core/keyboard.ts";
 import { installModalDom } from "./modal-dom.ts";
@@ -15,7 +16,7 @@ function fixture() {
 	const storage = new Map<string, string>();
 	const globals = {
 		React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
-		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
+		Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true, lh: undefined,
 	};
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	Object.assign(globalThis, globals);
@@ -76,7 +77,7 @@ afterEach(async () => {
 	cleanup?.(); cleanup = undefined;
 });
 
-it("a covered Settings recorder ignores child keys/Escape, and resumes recording Tab when its owner is active", async () => {
+it("a covered Settings recorder ignores child keys/Escape, and resumes receiving Tab when its owner is active", async () => {
 	const f = fixture(); let childCloses = 0, parentCloses = 0;
 	let openChild!: () => void;
 	function Harness() {
@@ -105,17 +106,65 @@ it("a covered Settings recorder ignores child keys/Escape, and resumes recording
 	await f.key("Escape"); assert.equal(childCloses, 2); assert.equal(parentCloses, 0);
 	assert.equal(isArmed(), true);
 	const tab = await f.key("Tab");
-	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "tab" });
-	assert.equal(isArmed(), false); assert.equal(parentCloses, 0);
+	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), {}, "Tab is reserved");
+	assert.match(document.querySelector("[role='alert']")!.textContent!, /reserved/);
+	assert.equal(isArmed(), true); assert.equal(parentCloses, 0);
+	await f.key("k"); assert.deepEqual(loadOverrides(), { find: "k" });
+	assert.equal(isArmed(), false);
 });
 
-it("an active Settings recorder consumes Escape without dismissing Settings and still records Shift+Tab", async () => {
+it("an active Settings recorder consumes Escape without dismissing Settings and refuses Shift+Tab as reserved", async () => {
 	const f = fixture(); let closes = 0;
 	await f.render(<HostDialog open onClose={() => { closes++; return "blocked"; }}><h2>Settings</h2><KeyboardSection /></HostDialog>);
 	await arm(); const escape = await f.key("Escape");
 	assert.equal(escape.defaultPrevented, true); assert.equal(isArmed(), false); assert.equal(closes, 0);
 	assert.deepEqual(loadOverrides(), {});
 	await arm(); const tab = await f.key("Tab", true);
-	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), { find: "shift+tab" });
-	assert.equal(isArmed(), false); assert.equal(closes, 0);
+	assert.equal(tab.defaultPrevented, true); assert.deepEqual(loadOverrides(), {});
+	assert.match(document.querySelector("[role='alert']")!.textContent!, /reserved/);
+	assert.equal(isArmed(), true); assert.equal(closes, 0);
+});
+
+/** The desktop bridge, as preload exposes it, and the sentences under the list. */
+async function desktopSettings(uiPreferences: { read(): string | null; write(): Promise<void> }) {
+	const f = fixture();
+	Object.assign(window, { lh: { uiPreferences } });
+	keepShortcutsAcrossLaunches(window);
+	await f.render(<KeyboardSection />);
+	return f;
+}
+const notice = () => document.querySelector("[data-testid='kbd-unsaved']")?.textContent;
+const saysSaved = () => document.body.textContent!.includes("Saved on this device.");
+const click = (id: string) => act(async () => byTest(id).click());
+const warning = "Your shortcuts can't be saved right now. Changes will be lost when you restart the app.";
+
+it("says shortcuts aren't saved when the desktop file couldn't be read", async () => {
+	let writes = 0;
+	const f = await desktopSettings({
+		read: () => { throw new Error("UI preference profile unavailable."); },
+		write: async () => { writes++; },
+	});
+	assert.equal(notice(), warning);
+	assert.equal(saysSaved(), false);
+	await arm(); await f.key("k");
+	assert.deepEqual(loadOverrides(), { find: "k" }, "the change still applies");
+	assert.equal(notice(), warning);
+	assert.equal(writes, 0);
+});
+
+it("says shortcuts aren't saved after a failed write, until a later one succeeds", async () => {
+	let fail = true;
+	const f = await desktopSettings({
+		read: () => null,
+		write: async () => { if (fail) throw new Error("disk full"); },
+	});
+	assert.equal(notice(), undefined);
+	assert.equal(saysSaved(), true);
+	await arm(); await f.key("k");
+	assert.equal(notice(), warning);
+	assert.equal(saysSaved(), false);
+	fail = false;
+	await click("kbd-reset-find");
+	assert.equal(notice(), undefined);
+	assert.equal(saysSaved(), true);
 });

@@ -100,6 +100,7 @@ export function createDemoBuilderTools(
 	state: BuilderState,
 	headless: HeadlessApi,
 	onActivity?: (line: string) => void,
+	assertCurrent?: () => void,
 ): Record<string, AgentTool<any>> {
 	return healToolRecord({
 		write_demo: {
@@ -110,6 +111,7 @@ export function createDemoBuilderTools(
 				"Always follow with run_demo to test it headlessly.",
 			parameters: writeDemoInput,
 			execute: serverExecute("write_demo", writeDemoInput, async ({ html }) => {
+				assertCurrent?.();
 				if (!html || html.trim().length === 0) return "ERROR: empty document — write the full HTML.";
 				state.html = html;
 				onActivity?.(`write_demo: ${(html.length / 1024).toFixed(1)} KB`);
@@ -129,12 +131,15 @@ export function createDemoBuilderTools(
 				if (reason) return `HEADLESS UNAVAILABLE: ${reason}`;
 				let result: DemoRunResult;
 				try {
+					assertCurrent?.();
 					result = await headless.runDemo(state.html, probe ? { probe } : undefined);
 				} catch (err) {
+					assertCurrent?.();
 					const msg = err instanceof Error ? err.message : String(err);
 					onActivity?.("run_demo: browser error");
 					return `HEADLESS ERROR (retrying may help): ${msg}`;
 				}
+				assertCurrent?.();
 				state.testedHtml = state.html;
 				state.lastResult = result;
 				onActivity?.(
@@ -203,8 +208,9 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 	].join("\n");
 
 	let finalText = "";
+	const assertCurrent = opts.engine?.assertDispatch;
 	try {
-		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity)), {
+		const result = await runSubagent(Object.values(createDemoBuilderTools(state, headless, opts.onActivity, assertCurrent)), {
 			role: "demoBuilder",
 			engine: opts.engine,
 			systemPrompt: INSTRUCTIONS,
@@ -215,8 +221,10 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 			onToolStart: (toolName) => opts.onActivity?.(toolName),
 			chatId: opts.chatId,
 		});
+		assertCurrent?.();
 		finalText = result.text;
 	} catch (err) {
+		assertCurrent?.();
 		const msg = err instanceof Error ? err.message : String(err);
 		return { title, html: "", tested: true, notes: `FAILED: the builder crashed — ${msg}` };
 	}
@@ -237,11 +245,14 @@ export async function runDemoBuilder(input: DemoBuilderInput, opts: DemoBuilderO
 		opts.onActivity?.("final verification");
 		let verify: DemoRunResult;
 		try {
+			assertCurrent?.();
 			verify = await headless.runDemo(state.html);
 		} catch (err) {
+			assertCurrent?.();
 			const msg = err instanceof Error ? err.message : String(err);
 			return { title, html: "", tested: true, notes: `FAILED: final verification crashed — ${msg}` };
 		}
+		assertCurrent?.();
 		state.lastResult = verify;
 		if (!verify.ok) {
 			return {

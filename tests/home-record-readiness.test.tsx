@@ -1,0 +1,165 @@
+import React, { act, Profiler } from "react";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Home } from "../components/home.tsx";
+import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
+import { findCurrentSurfaceBoundary } from "../components/plugin-surface-targets.ts";
+import type { PluginFrontendModule, PluginInfo } from "../src/core/plugins.ts";
+import { mountPluginChrome, pluginInfo } from "./helpers/plugin-chrome.tsx";
+
+(globalThis as Record<string, unknown>).React = React;
+
+const KEY = "lh:home-record";
+const notebook = "fixture:notebook";
+const record = { id: notebook, label: "Notebook", chunkTokens: 500, purge: false };
+const fixtureInfo: PluginInfo = { ...pluginInfo(), recordKinds: [record], sessionKinds: [
+	{ id: "fixture:lesson", label: "Lesson", record: notebook },
+	{ id: "fixture:review", label: "Review", record: notebook, shape: "practice" },
+] };
+const otherInfo: PluginInfo = { ...pluginInfo("other"), recordKinds: [{ ...record, id: "other:notebook" }] };
+const listing = (plugins: PluginInfo[]) => Response.json({ plugins, directory: "/in-memory" });
+const shellSelectors = ["[data-page-frame]", "[data-page-main-body]", "header", '[aria-label="Open sidebar"]', "[data-right-panel]"];
+const shellNodes = () => shellSelectors.map(selector => document.querySelector(selector));
+function homeContent() {
+	return {
+		main: !!document.querySelector("[data-page-main-body] main"),
+		composer: !!document.querySelector("[data-page-main-body] [data-attachment-composer]"),
+		modes: document.querySelector('[data-testid="home-mode-switch"]')?.textContent ?? null,
+	};
+}
+const pendingContent = { main: false, composer: false, modes: null };
+const graphContent = { main: true, composer: true, modes: "TeachPractice" };
+const deferred = <T,>() => {
+	let resolve!: (value: T) => void;
+	const promise = new Promise<T>(done => { resolve = done; });
+	return { promise, resolve };
+};
+
+async function fixture({ hydrate, stored, frontend = { activate() {} } }: {
+	hydrate: boolean; stored: string | null | "blocked"; frontend?: PluginFrontendModule;
+}) {
+	const catalog = deferred<Response>();
+	const requests: string[] = [], writes: string[] = [];
+	const commits: ReturnType<typeof homeContent>[] = [];
+	let serverShell: ReturnType<typeof shellNodes> = [], serverContent: ReturnType<typeof homeContent> | undefined;
+	const home = <SettingsDialogProvider><Profiler id="Home" onRender={() => commits.push(homeContent())}>
+		<Home initialConfigured rendering />
+	</Profiler></SettingsDialogProvider>;
+	const f = await mountPluginChrome(frontend, hydrate ? home : null, {
+		pathname: "/", hydrate, catalogFetch: async () => catalog.promise,
+		prepareDom(dom) {
+			if (hydrate) { serverShell = shellNodes(); serverContent = homeContent(); }
+			const storage = new Map<string, string>(stored !== null && stored !== "blocked" ? [[KEY, stored]] : []);
+			Object.defineProperty(dom.window, "localStorage", { configurable: true, value: {
+				getItem(key: string) {
+					if (key === KEY && stored === "blocked") throw new Error("Unavailable preference storage");
+					return storage.get(key) ?? null;
+				},
+				setItem(key: string, value: string) {
+					if (key === KEY) writes.push(value);
+					storage.set(key, value);
+				},
+			} });
+		},
+		fetch: async input => {
+			const url = String(input); requests.push(url);
+			if (url === "/api/graph") return Response.json({ nodes: [], sessions: [], impLinks: [] });
+			if (url === "/api/graph/status") return Response.json({ runs: [] });
+			if (url === "/api/graph/costs") return Response.json(null);
+			return Response.json({}, { status: 404 });
+		},
+	});
+	// Model a client navigation by mounting Home in an already running shell.
+	if (!hydrate) await f.render(home);
+	return { ...f, commits, writes, serverShell, serverContent, catalog, graphCalls: () => requests.filter(url => url.startsWith("/api/graph")) };
+}
+
+test("SSR defers only the Home body; native preferences start Graph at hydration without the plugin listing", async () => {
+	for (const stored of [null, "graph", "blocked"]) {
+		const f = await fixture({ hydrate: true, stored });
+		try {
+			assert.deepEqual(f.serverContent, pendingContent);
+			assert.ok(f.serverShell.every(Boolean), "SSR still has the frame, sized body, header/sidebar toggle and panel");
+			assert.match(f.serverShell[1]!.className, /\babsolute inset-0 flex\b/);
+			assert.ok(shellNodes().every((node, i) => node === f.serverShell[i]), "hydrate the same shell nodes");
+			assert.deepEqual(f.hydrationErrors, []);
+			assert.deepEqual(f.commits[0], pendingContent, "first hydration matches SSR");
+			assert.deepEqual(homeContent(), graphContent);
+			assert.ok(f.graphCalls().includes("/api/graph"));
+			assert.equal(f.owner.manager.getSnapshot().loading, true, "Graph did not wait for the pending catalog request");
+			assert.deepEqual(f.writes, []);
+		} finally { await f.close(); }
+	}
+});
+
+test("soft mounting native Home uses the preference on the first commit", async () => {
+	for (const stored of [null, "graph", "blocked"]) {
+		const f = await fixture({ hydrate: false, stored });
+		try {
+			assert.deepEqual(f.commits[0], graphContent);
+			assert.ok(f.graphCalls().includes("/api/graph"));
+			assert.equal(f.owner.manager.getSnapshot().loading, true);
+		} finally { await f.close(); }
+	}
+});
+
+for (const hydrate of [true, false]) test(`${hydrate ? "hydrated" : "soft-mounted"} Home waits for listing and the exact owner's view without loading Graph`, async () => {
+	const register = deferred<void>(), finish = deferred<void>();
+	const f = await fixture({ hydrate, stored: notebook, frontend: { async activate(ctx) {
+		if (ctx.manifest.id === "fixture") {
+			await register.promise;
+			ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Notebook body"; } });
+		} else ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Other owner's body"; } });
+		await finish.promise;
+	} } });
+	try {
+		if (hydrate) {
+			assert.deepEqual(f.serverContent, pendingContent);
+			assert.deepEqual(f.hydrationErrors, []);
+		}
+		assert.deepEqual(f.commits[0], pendingContent);
+		assert.deepEqual(homeContent(), pendingContent);
+		assert.deepEqual(f.graphCalls(), []);
+		const boundary = findCurrentSurfaceBoundary(document);
+		assert.ok(boundary);
+		await act(async () => f.catalog.resolve(listing([fixtureInfo, otherInfo])));
+		assert.equal(f.owner.manager.getSnapshot().loading, false);
+		assert.equal(f.owner.manager.getSnapshot().plugins[0]?.phase, "loading");
+		assert.deepEqual(homeContent(), pendingContent, "listing and another owner's registration are not enough");
+		assert.deepEqual(f.graphCalls(), []);
+		await act(async () => register.resolve());
+		assert.equal(f.owner.manager.getSnapshot().plugins[0]?.phase, "loading", "the view can resolve before activate returns");
+		assert.equal(document.querySelector('[data-testid="home-record-view"]')?.textContent, "Notebook body");
+		assert.deepEqual(homeContent(), { main: true, composer: true, modes: "LessonReview" });
+		assert.equal(findCurrentSurfaceBoundary(document), boundary);
+		assert.equal(document.querySelector('[data-testid="home-record-view"]')?.closest("[data-page-main-body]"), boundary.body);
+		assert.deepEqual(f.graphCalls(), []);
+		assert.deepEqual(f.writes, []);
+	} finally { await f.close(); register.resolve(); finish.resolve(); }
+});
+
+for (const outcome of ["absent", "disabled", "listing failed", "activation failed", "no registration"] as const) test(`stored plugin fallback: ${outcome}, without waiting on other plugins or rewriting the preference`, async () => {
+	const settle = deferred<void>(), other = deferred<void>();
+	const f = await fixture({ hydrate: false, stored: notebook, frontend: { async activate(ctx) {
+		if (ctx.manifest.id === "other") { await other.promise; return; }
+		await settle.promise;
+		if (outcome === "activation failed") throw new Error("Synthetic frontend failure");
+	} } });
+	try {
+		assert.deepEqual(homeContent(), pendingContent);
+		assert.deepEqual(f.graphCalls(), []);
+		await act(async () => f.catalog.resolve(outcome === "listing failed" ? new Response(null, { status: 503 }) : listing([
+			otherInfo, ...(outcome === "absent" ? [] : [outcome === "disabled" ? { ...fixtureInfo, enabled: false } : fixtureInfo]),
+		])));
+		if (outcome === "activation failed" || outcome === "no registration") {
+			assert.deepEqual(homeContent(), pendingContent);
+			assert.deepEqual(f.graphCalls(), []);
+			await act(async () => settle.resolve());
+		}
+		assert.equal(f.owner.manager.getSnapshot().plugins[0]?.phase, outcome === "listing failed" ? undefined : "loading");
+		assert.deepEqual(homeContent(), graphContent);
+		assert.ok(f.graphCalls().includes("/api/graph"));
+		assert.deepEqual(f.writes, []);
+		assert.equal(window.localStorage.getItem(KEY), notebook);
+	} finally { await f.close(); settle.resolve(); other.resolve(); }
+});
