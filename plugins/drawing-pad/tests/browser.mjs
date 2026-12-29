@@ -150,7 +150,7 @@ try {
       options: [{ value: "b", label: "$9$" }, { value: "a", label: "$6$" }], occurrence: { messageId: "mq", contentIndex: 0, toolCallId: "q", toolName: "quiz" } },
     draft: { text: "NEVER CAPTURE LEARNER DRAFT", values: ["a"], thinking: "private thinking" } };
   assert.deepEqual((await call("actions")).map(action => [action.id, action.shortcut?.defaultBinding]),
-    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["hand", "mod+shift+h"],
+    [["draw", "mod+shift+d"], ["undo", "mod+z"], ["toggle-pen-eraser", "mod+shift+e"], ["pen", undefined], ["eraser", undefined], ["hand", "mod+shift+h"],
     ["zoom-out", "-"], ["zoom-in", "="], ["zoom-reset", "0"]]);
   assert.deepEqual(await run(() => window.fixture.placement.sessions), ["teaching", "practice"]); assert.equal(await label(), "Draw");
   assert.equal(await run(() => window.fixture.saved().imageScale), 50);
@@ -860,10 +860,11 @@ try {
   group("Cmd/Ctrl+Shift+H selects Hand without toggling off or changing ink; Pen/Eraser binding remains unchanged");
 
   await call("showKeyboard");
-  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["hand", "Hand"],
+  for (const [id, name] of [["draw", "Draw"], ["undo", "Undo drawing"], ["toggle-pen-eraser", "Toggle pen/eraser"], ["pen", "Pen"], ["eraser", "Eraser"], ["hand", "Hand"],
     ["zoom-out", "Zoom drawing out"], ["zoom-in", "Zoom drawing in"], ["zoom-reset", "Reset drawing zoom"]]) {
     const selector = `[data-testid="kbd-row-plugin:drawing-pad:${id}"]`;
     await page.waitForSelector(selector); assert.ok((await page.$eval(selector, row => row.textContent)).includes(name));
+    if (id === "pen" || id === "eraser") assert.equal(await page.$eval(`${selector} kbd`, key => key.textContent), "Unbound");
   }
   await page.click('[data-testid="kbd-rebind-plugin:drawing-pad:toggle-pen-eraser"]'); await chord("p", true);
   await page.waitForSelector('[data-testid="kbd-reset-plugin:drawing-pad:toggle-pen-eraser"]');
@@ -872,7 +873,7 @@ try {
   await call("showKeyboard"); await page.waitForSelector('[data-testid="kbd-reset-plugin:drawing-pad:toggle-pen-eraser"]');
   await page.click('[data-testid="kbd-reset-plugin:drawing-pad:toggle-pen-eraser"]'); await call("hideKeyboard");
   await page.focus(".drawing-pad-viewport"); await chord("e", true); assert.equal(await selectedTool(), "Pen");
-  group("all four Drawing Pad actions appear in real host Keyboard Settings and its Rebind/Reset controls work");
+  group("all Drawing Pad actions appear in real host Keyboard Settings and its Rebind/Reset controls work");
   await call("showKeyboard"); await page.waitForSelector('[data-testid="kbd-rebind-plugin:drawing-pad:hand"]');
   await page.click('[data-testid="kbd-rebind-plugin:drawing-pad:hand"]'); await chord("j", true);
   await page.waitForSelector('[data-testid="kbd-reset-plugin:drawing-pad:hand"]'); await call("hideKeyboard");
@@ -1438,6 +1439,21 @@ try {
   await page.keyboard.up("k"); await page.keyboard.up("Shift"); await page.keyboard.up("Meta");
   await call("resetBindings");
   group("holding a zoom step key, rebound or not, keeps stepping until it is released or interrupted");
+
+  await page.focus(".drawing-pad-viewport");
+  await page.keyboard.press("e"); assert.equal(await selectedTool(), "Pen", "Eraser has no default shortcut");
+  await call("rebind", "pen", "p"); await call("rebind", "eraser", "e");
+  const beforeSelecting = await ink();
+  await page.keyboard.press("e"); assert.equal(await selectedTool(), "Eraser");
+  await page.keyboard.press("e"); assert.equal(await selectedTool(), "Eraser");
+  await run(() => document.activeElement?.blur());
+  await page.keyboard.press("p"); assert.equal(await selectedTool(), "Eraser", "Pen does not run from the lesson");
+  await page.focus(".drawing-pad-viewport");
+  await page.keyboard.press("p"); assert.equal(await selectedTool(), "Pen");
+  await page.keyboard.press("p"); assert.equal(await selectedTool(), "Pen");
+  assert.equal(await ink(), beforeSelecting, "selecting a tool does not edit the ink");
+  await call("resetBindings");
+  group("bound Pen and Eraser keys select only in the focused pad, without toggling or changing ink");
 
   await run(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" }); await page.waitForFunction(() => window.fixtureReady);
