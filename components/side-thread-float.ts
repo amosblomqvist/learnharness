@@ -17,21 +17,17 @@ function clearTrafficLights(placement: FloatingPlacement, contentHeight: number,
 	return { style: { left: at.x, top: at.y, width: style.width }, maxHeight: Math.min(maxHeight, viewport.height - at.y - EDGE) };
 }
 
-/** Beside a control when the page has room, so the content around it stays
- * readable; otherwise above it at the window's right edge, covering as little of
- * that content as possible and none of the actions that usually follow. */
-export function placeBesideControl({ rect, viewport, contentHeight }: { rect: Rect; viewport: FloatingViewport; contentHeight: number }): FloatingPlacement {
-	const width = Math.min(WIDTH, viewport.width - 2 * EDGE);
-	const rightmost = viewport.width - width - EDGE;
-	const besideLeft = Math.max(EDGE, rect.right + 2 * GAP);
-	const beside = besideLeft <= rightmost;
-	// A control near or beyond an edge must not squeeze the window or push it out.
-	const lowest = viewport.height - EDGE;
-	const bottom = Math.min(lowest, Math.max(EDGE + MIN_HEIGHT, beside ? rect.bottom : rect.top - GAP));
-	return clearTrafficLights({
-		style: { left: beside ? besideLeft : rightmost, width, bottom: viewport.height - bottom },
-		maxHeight: Math.min(CAP_VH * viewport.height, bottom - EDGE),
-	}, contentHeight, viewport);
+/** At the top right of the page, below its controls and clear of a right panel. */
+export function placeBelowControls(viewport: FloatingViewport, area: { top: number; right: number }): FloatingPlacement {
+	const { trafficLights, windowControls } = viewport;
+	const right = Math.min(viewport.width, area.right || viewport.width);
+	// Beside a wide right panel the window may extend over the sidebar, as when dragged.
+	const width = Math.max(0, Math.min(WIDTH, right - 2 * EDGE));
+	const left = Math.max(EDGE, right - width - EDGE);
+	const nativeBottom = trafficLights && left < trafficLights.width ? trafficLights.height
+		: windowControls && left + width > viewport.width - windowControls.width ? windowControls.height : 0;
+	const top = Math.max(EDGE, nativeBottom, area.top + EDGE);
+	return { style: { left, width, top }, maxHeight: Math.max(0, Math.min(CAP_VH * viewport.height, viewport.height - top - EDGE)) };
 }
 
 export function placeSideThread({ kind, rect, viewport, contentHeight }: {
