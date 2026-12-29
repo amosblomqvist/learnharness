@@ -51,6 +51,7 @@ import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
 import { QueuedSteersBody, type QueuedSteerLine } from "@/components/queued-steers";
 import { DictationBar, finishDictation, joinDictation, useDictation, type Dictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { TopBarRecordingSign } from "@/components/recording-sign";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
@@ -1174,6 +1175,7 @@ export function Chat({
 		phase: recording.destinationId === "main" ? recording.phase : "idle",
 		active: recording.destinationId === "main" && recording.active,
 		error: recording.destinationId === "main" ? recording.error : null,
+		setupRequest: recording.destinationId === "main" ? recording.setupRequest : null,
 		blocked: recording.destinationId !== "main" && recording.active,
 	};
 	/* When a dictation run ends, the bare composer takes focus (owner
@@ -1286,7 +1288,8 @@ export function Chat({
 		const destinationId = `side:${id}`;
 		const owns = recording.destinationId === destinationId;
 		return { phase: owns ? recording.phase : "idle" as const, active: owns && recording.active,
-			blocked: !owns && recording.active, error: owns ? recording.error : null, levelRef: recording.levelRef,
+			blocked: !owns && recording.active, error: owns ? recording.error : null,
+			setupRequest: owns ? recording.setupRequest : null, clearError: recording.clearError, levelRef: recording.levelRef,
 			toggle: () => recording.toggleFor({ id: destinationId, append: (text) => sideThread.saveDraft(id, joinDictation(sideThread.draftFor(id), text), true) }),
 			finish: () => recording.finishFor(destinationId), controlRef: owns ? recording.controlRef : undefined };
 	};
@@ -1341,10 +1344,10 @@ export function Chat({
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			// Do not steal focus from a helper or a newer interaction owner.
-			if (!document.activeElement?.closest('[data-testid="side-thread"]') && !rightPanelOrigin(document.activeElement) && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			// Return after a normal stop, not an asynchronous failure or a move to a helper.
+			if (!dictation.error && !document.activeElement?.closest('[data-testid="side-thread"]') && !rightPanelOrigin(document.activeElement) && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller]);
 
 	// Jobs never gate the composer (contracts.ts "THE ASYNC PROTOCOL" §4): job
 	// tools resolve with an ack mid-turn, so the learner can interject while
@@ -2476,6 +2479,7 @@ export function Chat({
 					pricing={pricing}
 					onReserve={reportDockReserve}
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && (pluginDismissOnly || !pluginMicAvailable)} />}
+					dictationNotice={<DictationNotice {...dictation} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
 					setupCta={
@@ -2809,6 +2813,7 @@ export function DockOverlay({
 	plan,
 	onOpenPlan,
 	dictationSlot,
+	dictationNotice,
 	dictationCancel,
 	setupCta,
 	queuedSteers,
@@ -2886,6 +2891,7 @@ export function DockOverlay({
 	/** The dictation strip (STT wave): rendered in the stats bar's middle
 	 *  slot — the mic button + live meter (components/dictation.tsx). */
 	dictationSlot?: React.ReactNode;
+	dictationNotice?: React.ReactNode;
 	/** Esc in a pending question's field stops dictation (the strip is the
 	 *  stats bar's; the stop belongs to the page-owned hook, threaded down). */
 	dictationCancel?: () => void;
@@ -3339,9 +3345,10 @@ export function DockOverlay({
 		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
 			<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 			<div ref={blockRef} className="relative bg-background pb-5">
-				<div ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
+				<div data-dictation-scope="" ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
 					<div ref={bodyRef}>
+					{dictationNotice}
 					{setupCta}
 					{reconciliation === "failed" && <div role="alert" className="mb-2 rounded-2xl border bg-card px-4 py-3 text-sm">Could not sync the saved session. <Button type="button" variant="ghost" onClick={onRetrySync}>Retry syncing</Button></div>}
 					{/* The queued-steer indicator (owner spec 2026-10-03): quiet

@@ -37,7 +37,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { HostDialog } from "@/components/host-dialog";
+import { SetupDialogFrame } from "@/components/setup-dialog-frame";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
 import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
@@ -434,25 +434,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		onSave={() => void saveKey()}
 	/>;
 
-	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label="Set up your models"
-		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": "setup-backdrop" }}
-		frame={<div data-testid="setup-dialog"
-			className="settings-dialog-pop flex max-h-[85vh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"
-			onClick={(e) => e.stopPropagation()} />}>
-				<header className="flex h-15 shrink-0 items-center gap-3 border-b border-border px-5">
-					<h2 className="font-title text-2xl tracking-tight">Set up your models</h2>
-					<Hint label="Close" binding="escape" side="left">
-<button
-						type="button"
-						aria-label="Close setup"
-						data-testid="setup-close"
-						onClick={onClose}
-						className="ml-auto text-muted-foreground transition-colors hover:text-foreground"
-					>
-						✕
-					</button>
-</Hint>
-				</header>
+	return <SetupDialogFrame title="Set up your models" testid="setup-dialog" onClose={onClose}>
 
 				{catalogFailure && (
 					<p role="alert" data-testid="setup-catalog-error" className="px-6 py-3 text-sm text-foreground">
@@ -609,5 +591,5 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 						</div>
 					</div>
 				)}
-		</HostDialog>;
+		</SetupDialogFrame>;
 }

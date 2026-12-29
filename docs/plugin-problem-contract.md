@@ -85,12 +85,13 @@ formatter can still receive it. Trusted plugin code reading `ctx.view.input` and
 `ctx.view.transcript` does not expose that private data. Do not show the learner a
 private payload before the problem is concluded.
 
-When the problem owner's record extracts a batch containing an accepted selected
-conclusion result, `batch.context.practiceConclusions` identifies the exact problem,
-conclusion and admitted attempts in that capture. The relation includes the private
-pose and conclusion inputs for extraction. Referenced messages can be context-only;
-read their indexed entries without treating them as new batch members. Dismissals,
-failed closes and merely proposed closes produce no relation.
+When the problem owner's record extracts a session, `batch.context.practiceProblems`
+gives it every accepted selected problem in the capture, with its admitted attempts and
+its conclusion or dismissal. It includes the private pose and conclusion inputs for
+extraction. Referenced messages can be context-only; read their indexed entries without
+treating them as new batch members. A problem that is still open has no `end`; a failed or
+merely proposed close does not end it. A selected pose, attempt, close or dismissal that
+is not listed does not count in this capture.
 
 ## Backend registration
 
