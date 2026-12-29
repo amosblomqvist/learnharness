@@ -674,6 +674,17 @@ function SessionsSidebar() {
 		setMovingSessionId(null);
 	};
 
+	useEffect(() => {
+		// Clicking a blank area can blur to body without a later focusin.
+		// A delayed save must not treat that as focus lost in a remount.
+		const abandonMoveFocus = (event: PointerEvent) => {
+			const move = pendingMove.current;
+			if (move?.focus && event.target instanceof Node && !move.focus.origin.contains(event.target)) move.focus = undefined;
+		};
+		document.addEventListener("pointerdown", abandonMoveFocus, true);
+		return () => document.removeEventListener("pointerdown", abandonMoveFocus, true);
+	}, []);
+
 	const moveSession = (id: string, parentId: string | null) => {
 		const move = { id, parentId };
 		pendingMove.current = move;

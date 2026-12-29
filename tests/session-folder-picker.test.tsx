@@ -59,32 +59,38 @@ async function withDom(run: (root: Root) => Promise<void>, globals: Record<strin
 	}
 }
 
-async function withPicker(run: (picks: (string | null)[], key: (value: string) => Promise<Event>) => Promise<void>, sessionId = "session") {
+type PickerKey = (value: string, composition?: Pick<Partial<KeyboardEvent>, "isComposing" | "keyCode">) => Promise<Event>;
+async function withPicker(run: (picks: (string | null)[], key: PickerKey, refresh: (value: SourceOrganization) => Promise<void>) => Promise<void>, sessionId = "session") {
 	return withDom(async root => {
 		const picks: (string | null)[] = [];
 		let controller!: InteractionLayersController;
-		function Fixture() {
+		function Fixture({ directory }: { directory: SourceOrganization }) {
 			controller = useInteractionLayers();
 			const [open, setOpen] = useState(false);
 			const anchorRef = useRef<HTMLButtonElement>(null);
-			return <div onKeyDown={(event) => { assert.notEqual(event.key, "Enter"); }}>
+			return <div onKeyDown={(event) => {
+				if (!event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) assert.notEqual(event.key, "Enter");
+			}}>
 				<button ref={anchorRef} data-testid="session-row" onClick={() => setOpen(true)}>Session</button>
-				{open && <SessionFolderPicker organization={organization} sessionId={sessionId} anchorRef={anchorRef}
+				{open && <SessionFolderPicker organization={directory} sessionId={sessionId} anchorRef={anchorRef}
 					onClose={() => setOpen(false)} onPick={(id) => { picks.push(id); setOpen(false); }} />}
 			</div>;
 		}
-		await act(async () => { root.render(<InteractionLayersProvider><Fixture /></InteractionLayersProvider>); });
+		const refresh = async (value: SourceOrganization) => {
+			await act(async () => { root.render(<InteractionLayersProvider><Fixture directory={value} /></InteractionLayersProvider>); });
+		};
+		await refresh(organization);
 		await click(byTest("session-row")!);
-		await run(picks, async value => {
+		await run(picks, async (value, composition) => {
 			const target = byTest("move-folder-search")!;
 			const event = new window.Event("keydown", { bubbles: true, cancelable: true });
-			Object.assign(event, { key: value });
+			Object.assign(event, { key: value }, composition);
 			await act(async () => {
 				controller.captureKeyDown(event as KeyboardEvent);
 				target.dispatchEvent(event);
 			});
 			return event;
-		});
+		}, refresh);
 	});
 }
 
@@ -102,12 +108,16 @@ test("lists Top level and alphabetical folder branches with depth and the curren
 	assert.equal(byTest("move-folder-list")!.querySelector('[aria-label="Current location"]')?.closest("button"), option("organic"));
 }));
 
-test("search matches names and shows parent paths for matching nested folders", async () => withPicker(async () => {
+async function searchFolders(value: string) {
 	const input = byTest("move-folder-search") as HTMLInputElement;
 	await act(async () => {
-		Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "Lab");
+		Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
 		input.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
+}
+
+test("search matches names and shows parent paths for matching nested folders", async () => withPicker(async () => {
+	await searchFolders("Lab");
 	assert.deepEqual(names(), ["Lab", "Lab"]);
 	assert.equal(option("chem-lab").textContent, "LabChemistry / Organic");
 	assert.equal(option("physics-lab").textContent, "LabPhysics");
@@ -122,6 +132,41 @@ test("blank Enter is consumed and Down then Enter picks Top level", async () => 
 	await key("Enter");
 	assert.deepEqual(picks, [null]);
 	assert.equal(byTest("move-folder-menu"), null);
+}));
+
+test("a live reorder preserves the walked folder by identity", async () => withPicker(async (picks, key, refresh) => {
+	await key("ArrowDown"); // Top level
+	await key("ArrowDown"); // Chemistry
+	await refresh({ ...organization, folders: [folder("astronomy", "Astronomy"), ...organization.folders] });
+	assert.deepEqual(names().slice(0, 3), ["Top level", "Astronomy", "Chemistry"]);
+	assert.equal(byTest("move-folder-search")!.getAttribute("aria-activedescendant"), option("chemistry").id);
+	await key("Enter");
+	assert.deepEqual(picks, ["chemistry"]);
+}));
+
+test("Enter does not substitute another match when the walked folder disappears", async () => withPicker(async (picks, key, refresh) => {
+	await searchFolders("Lab");
+	await key("ArrowDown"); // Lab in Chemistry
+	await refresh({ ...organization, folders: organization.folders.filter(item => item.id !== "chem-lab") });
+	assert.deepEqual(names(), ["Lab"]);
+	assert.equal(byTest("move-folder-search")!.hasAttribute("aria-activedescendant"), false);
+	await key("Enter");
+	assert.deepEqual(picks, []);
+	await key("ArrowDown");
+	await key("Enter");
+	assert.deepEqual(picks, ["physics-lab"]);
+}));
+
+test("IME arrows and Enter do not select a matching folder or cancel composition", async () => withPicker(async (picks, key) => {
+	await searchFolders("Lab");
+	for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
+		assert.equal((await key("ArrowDown", composition)).defaultPrevented, false);
+		assert.equal((await key("Enter", composition)).defaultPrevented, false);
+	}
+	assert.equal(byTest("move-folder-search")!.hasAttribute("aria-activedescendant"), false);
+	assert.deepEqual(picks, []);
+	await key("Enter");
+	assert.deepEqual(picks, ["chem-lab"]);
 }));
 
 test("picks a nested folder immediately", async () => withPicker(async picks => {
@@ -278,6 +323,25 @@ test("a slow move does not take focus from another control", async () => withSid
 	byTest("outside")!.focus();
 	await acknowledge();
 	assert.equal(document.activeElement, byTest("outside"));
+}));
+
+test("a slow move does not reclaim focus after a click that blurs to the page", async () => withSidebar(async ({ acknowledge }) => {
+	await openSidebarPicker();
+	await click(option("chem-lab"));
+	assert.equal(document.activeElement, sessionRow());
+	await act(async () => {
+		document.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+		// Simulate native blur to body without sending a focusin event.
+		const activeElement = Object.getOwnPropertyDescriptor(document, "activeElement")!;
+		let blurred = true;
+		document.addEventListener("focusin", () => { blurred = false; }, { once: true });
+		Object.defineProperty(document, "activeElement", {
+			...activeElement, get: () => blurred ? document.body : activeElement.get!.call(document),
+		});
+	});
+	await acknowledge();
+	assert.equal(sessionRow(), null);
+	assert.equal(document.activeElement, document.body);
 }));
 
 test("Escape returns to the session row; losing that row dismisses the picker", async () => withSidebar(async ({ requests }) => {

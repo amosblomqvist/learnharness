@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fuzzyScore } from "@/src/core";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
 
 /** The model picker's search, arrow-walk, row styling and scrolling machine.
  * Models and dictation languages supply only their catalog and row content.
@@ -41,17 +42,13 @@ export function SearchMenuList<T>({
 	const listId = useId();
 	const optionId = (item: T) => `${listId}-${itemKey(item)}`;
 	const [query, setQuery] = useState("");
-	const [menuIdx, setMenuIdx] = useState<number | null>(null);
+	const [activeKey, setActiveKey] = useState<string | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
 	const emptyActionRef = useRef<HTMLButtonElement>(null);
 	const listRef = useRef<HTMLUListElement>(null);
 	const focusSearch = () => searchRef.current?.focus();
 
 	useEffect(() => { searchRef.current?.focus(); }, []);
-	useEffect(() => {
-		if (menuIdx === null) return;
-		listRef.current?.querySelector(`[data-idx="${menuIdx}"]`)?.scrollIntoView({ block: "nearest" });
-	}, [menuIdx]);
 
 	const searching = query.trim() !== "";
 	const results = (items ?? [])
@@ -64,7 +61,14 @@ export function SearchMenuList<T>({
 				(compare?.(a.item, b.item) ?? 0),
 		)
 		.map(({ item }) => item);
-	const highlighted = menuIdx === null ? undefined : results[menuIdx];
+	// Live catalog changes may reorder or remove options while search keeps
+	// focus. Keep the walked item, never let its old index pick a new item.
+	const menuIdx = activeKey === null ? -1 : results.findIndex((item) => itemKey(item) === activeKey);
+	const highlighted = results[menuIdx];
+	useEffect(() => {
+		if (menuIdx < 0) return;
+		listRef.current?.querySelector(`[data-idx="${menuIdx}"]`)?.scrollIntoView({ block: "nearest" });
+	}, [activeKey, menuIdx]);
 
 	return <>
 		<input
@@ -79,23 +83,28 @@ export function SearchMenuList<T>({
 			aria-activedescendant={listbox && highlighted !== undefined ? optionId(highlighted) : undefined}
 			value={query}
 			disabled={disabled}
-			onChange={(event) => { setQuery(event.target.value); setMenuIdx(null); }}
+			onChange={(event) => { setQuery(event.target.value); setActiveKey(null); }}
 			onKeyDown={(event) => {
-				if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+				if (composingQuestionKey(event)) return;
+				const { key } = event;
+				if (key === "ArrowDown" || key === "ArrowUp") {
 					event.preventDefault();
 					event.stopPropagation();
 					if (disabled) return;
 					if (results.length === 0) {
 						const action = emptyActionRef.current;
-						if (event.key === "ArrowDown" && action && !action.disabled) action.focus();
+						if (key === "ArrowDown" && action && !action.disabled) action.focus();
 						return;
 					}
-					setMenuIdx((i) => event.key === "ArrowDown"
-						? Math.min((i ?? -1) + 1, results.length - 1)
-						: Math.max((i ?? results.length) - 1, 0));
-				} else if (event.key === "Enter") {
-					const chosen = results[menuIdx ?? 0];
-					if (!disabled && chosen !== undefined && (!requireQueryOrHighlight || searching || menuIdx !== null)) {
+					setActiveKey((previous) => {
+						const i = previous === null ? -1 : results.findIndex((item) => itemKey(item) === previous);
+						const next = key === "ArrowDown" ? Math.min(i + 1, results.length - 1)
+							: i < 0 ? results.length - 1 : Math.max(i - 1, 0);
+						return itemKey(results[next]!);
+					});
+				} else if (key === "Enter") {
+					const chosen = activeKey === null ? results[0] : highlighted;
+					if (!disabled && chosen !== undefined && (!requireQueryOrHighlight || searching || menuIdx >= 0)) {
 						event.preventDefault();
 						event.stopPropagation();
 						onPick(chosen);

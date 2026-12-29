@@ -5,6 +5,7 @@ import { CheckIcon, FolderIcon } from "lucide-react";
 import { buildSessionTree, flattenSessionTree, placementOf, type SourceOrganization } from "@/src/core";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { MenuShell } from "@/components/menu-shell";
+import { composingQuestionKey } from "@/components/plugin-question-keys";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { SIDEBAR_TREE_INDENT } from "@/components/sidebar-folders";
 
@@ -51,7 +52,7 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 		menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 	>
 		<div onKeyDown={(event) => {
-			if (event.key !== "Enter") return;
+			if (event.key !== "Enter" || composingQuestionKey(event)) return;
 			if (event.target instanceof HTMLInputElement) event.preventDefault();
 			event.stopPropagation();
 		}}>
