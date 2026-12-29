@@ -6,6 +6,7 @@ import { SETTING_SPECS, type Settings } from "./sessions/settings.ts";
 import { RECORD_KIND } from "./sessions/kinds.ts";
 import type { WordSound } from "./page/word-sound.ts";
 import { mountWordsView } from "./page/words-view.ts";
+import { mountWordsToolbar, wordsControlsForVisit } from "./page/words-toolbar.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -18,12 +19,17 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 export async function activate(ctx: PluginFrontendContext, sound?: WordSound): Promise<void> {
   const speech = sound && createWordSpeech(sound, ctx);
   if (speech) ctx.cleanup(speech.dispose);
-  // The repository, as the record's body on Home: the word page.
-  ctx.cleanup(ctx.registerRecordView({ recordKind: RECORD_KIND, mount: (container, signal) => mountWordsView(container, signal, {
-    call: (method, input) => ctx.call(method, input), ui: ctx.ui, app: ctx.app,
-    onNotification: listener => ctx.onNotification(listener), onResync: listener => ctx.onResync(listener),
-    ...(sound && speech ? { sound: { ...sound, speech } } : {}),
-  }) }));
+  // Home mounts the bar and record body separately, in either order.
+  const controlsFor = wordsControlsForVisit();
+  ctx.cleanup(ctx.registerRecordView({
+    recordKind: RECORD_KIND,
+    mount: (container, signal) => mountWordsView(container, signal, {
+      call: (method, input) => ctx.call(method, input), ui: ctx.ui, app: ctx.app,
+      onNotification: listener => ctx.onNotification(listener), onResync: listener => ctx.onResync(listener),
+      ...(sound && speech ? { sound: { ...sound, speech } } : {}),
+    }, controlsFor(signal)),
+    mountTopBar: (container, signal) => mountWordsToolbar(container, ctx.ui, signal, controlsFor(signal)),
+  }));
 }
 
 /** The languages list and automatic pronunciations on the plugin's settings page. */

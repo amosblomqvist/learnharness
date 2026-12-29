@@ -1,8 +1,9 @@
 /** A linkedom page and a fake host for the word page's DOM tests. */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import type { PluginButtonProps, PluginDisclosureProps, PluginSelectProps, PluginWidgetOptions } from "learnharness-plugin-api";
-import type { WordsDeps, WordsOverview } from "../../src/repository/page/words-view.ts";
+import type { PluginButtonProps, PluginDisclosureProps, PluginPopoverProps, PluginScrollAreaProps, PluginSelectProps, PluginWidgetOptions } from "learnharness-plugin-api";
+import { mountWordsView, type WordsDeps, type WordsOverview } from "../../src/repository/page/words-view.ts";
+import { createWordsControls, mountWordsToolbar } from "../../src/repository/page/words-toolbar.ts";
 import { words } from "./page/words-fixtures.ts";
 
 // linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
@@ -126,6 +127,59 @@ function mountDisclosure(root: HTMLElement, props: PluginDisclosureProps, { sign
   return { update, dispose, focus: () => button.focus() };
 }
 
+function mountScrollArea(root: HTMLElement, props: PluginScrollAreaProps, { signal }: PluginWidgetOptions) {
+  const node = root.ownerDocument.createElement("div");
+  node.className = "host-scroll-area";
+  node.scrollTop = 0;
+  const update = (patch: Partial<PluginScrollAreaProps>) => {
+    if (patch.content && patch.content !== props.content) node.scrollTop = 0;
+    props = { ...props, ...patch };
+    assert.notEqual(typeof props.content, "function", "the panel supplies one DOM body");
+    if (node.firstChild !== props.content) node.replaceChildren(props.content as HTMLElement);
+    if (props.label) node.setAttribute("aria-label", props.label);
+  };
+  update({});
+  root.append(node);
+  const dispose = () => { node.remove(); signal.removeEventListener("abort", dispose); };
+  signal.addEventListener("abort", dispose, { once: true });
+  return { update, dispose, get scrollTop() { return node.scrollTop; }, set scrollTop(top: number) { node.scrollTop = top; } };
+}
+
+/** A host-owned, portalled popover with a separate signal for its content. */
+function openPopover(anchor: HTMLElement, props: PluginPopoverProps, { signal }: PluginWidgetOptions) {
+  const document = anchor.ownerDocument;
+  const node = document.createElement("div");
+  node.setAttribute("role", "dialog");
+  node.setAttribute("aria-label", props.title);
+  document.body.append(node);
+  const lifetime = new AbortController();
+  assert.equal(typeof props.content, "function");
+  const cleanup = (props.content as Exclude<PluginPopoverProps["content"], HTMLElement>)(node, lifetime.signal);
+  const dispose = () => {
+    lifetime.abort();
+    if (typeof cleanup === "function") cleanup();
+    node.remove();
+    signal.removeEventListener("abort", dispose);
+  };
+  signal.addEventListener("abort", dispose, { once: true });
+  node.addEventListener("keydown", event => {
+    if (event.defaultPrevented || (event as KeyboardEvent).key !== "Escape") return;
+    event.preventDefault();
+    void props.onClose?.();
+    dispose();
+    anchor.focus({ preventScroll: true });
+  });
+  node.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  return { update() {}, dispose };
+}
+
+/** For tests that don't need to exercise Home's separate mount lifetimes. */
+export function mountWordPage(container: HTMLElement, signal: AbortSignal, deps: ReturnType<typeof fakeDeps>) {
+  const controls = createWordsControls();
+  mountWordsToolbar(container, deps.ui, signal, controls);
+  mountWordsView(container, signal, deps, controls);
+}
+
 export type Handler = (input: unknown) => unknown;
 export function fakeDeps(_document: Document, handlers: Record<string, Handler>, extra: Partial<WordsDeps> = {}) {
   const listeners = new Set<(event: { topic: string; data?: unknown }) => void>();
@@ -140,13 +194,14 @@ export function fakeDeps(_document: Document, handlers: Record<string, Handler>,
       if (!handler) throw new Error(`No handler ${method}`);
       return await handler(input) as T;
     },
-    ui: { mountButton, mountSelect, mountDisclosure },
+    ui: { mountButton, mountSelect, mountDisclosure, mountScrollArea },
     app: { openSession: id => { sessions.push(id); }, openSettings: () => { settings++; } },
     onNotification: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     onResync: listener => { resyncs.add(listener); return () => { resyncs.delete(listener); }; },
     ...extra,
   };
   return Object.assign(deps, {
+    ui: { openPopover, ...deps.ui },
     calls, sessions, settingsOpened: () => settings,
     notify(topic: string, data?: unknown) { for (const l of [...listeners]) l({ topic, data }); },
     resync() { for (const l of [...resyncs]) l(); },

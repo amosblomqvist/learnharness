@@ -74,6 +74,7 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
     mount.abort();
     mount = new AbortController();
     record.mount(container, mount.signal);
+    record.mountTopBar!(container, mount.signal);
     await flush();
   };
   await remount();

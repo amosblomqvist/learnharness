@@ -70,7 +70,7 @@ const placeText = (o: WordObservation) => (o.step ? `${TRACK_NAMES[o.step.track]
 interface PanelHost {
   call<T>(method: string, input?: unknown): Promise<T>;
   app: { openSession(id: string): void };
-  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountDisclosure">;
+  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountDisclosure" | "mountScrollArea">;
   signal: AbortSignal;
   /** The words on screen in order, for the arrows. */
   shown(): WordSummary[];
@@ -414,12 +414,13 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     head.append(audio);
     body.append(head);
     top.append(nav);
-    panel.append(top, body);
+    panel.append(top);
     slot.replaceChildren(panel);
+    const area = host.ui.mountScrollArea(panel, { content: body }, { signal: host.signal });
     const previous = iconButton(nav, "lr-words-panel__previous", PREVIOUS_WORD, ICONS.left, () => step(-1));
     const next = iconButton(nav, "lr-words-panel__next", NEXT_WORD, ICONS.right, () => step(1));
     const closeButton = iconButton(top, "lr-words-panel__close", CLOSE_PANEL, ICONS.close, close);
-    return { panel, body, head, audio, previous, next, closeButton };
+    return { panel, area, body, head, audio, previous, next, closeButton };
   }
   let frame: ReturnType<typeof makeFrame> | null = null;
   let closeFocus: MutationObserver | undefined;
@@ -440,13 +441,14 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       frame?.closeButton.dispose();
       for (const { handle } of sections.values()) handle.dispose();
       sections.clear();
+      frame?.area.dispose();
       frame = null;
       slot.replaceChildren();
       return;
     }
     const { word, detail, error } = current;
-    const { panel, body, head, audio } = frame ??= makeFrame();
-    const scroll = panel.dataset.id === String(word.id) ? panel.scrollTop : 0;
+    const { panel, area, body, head, audio } = frame ??= makeFrame();
+    const scroll = panel.dataset.id === String(word.id) ? area.scrollTop : 0;
     panel.dataset.id = String(word.id);
     panel.setAttribute("aria-label", PANEL_LABEL(word.form));
     renderHead();
@@ -460,7 +462,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     for (const child of [...body.children]) if (!nodes.includes(child as HTMLElement)) child.remove();
     nodes.forEach((node, i) => { if (body.children[i] !== node) body.insertBefore(node, body.children[i] ?? null); });
     position();
-    panel.scrollTop = scroll;
+    area.scrollTop = scroll;
   }
 
   /** Update the arrows as the visible result set changes. */

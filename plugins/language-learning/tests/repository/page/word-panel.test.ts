@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { mountWordsView } from "../../../src/repository/page/words-view.ts";
 import { shortDate } from "../../../src/repository/page/words-nodes.ts";
 import { fixedSince, ladderView } from "../../../src/repository/tools.ts";
 import { HEARD_DONE_LINE, ONE_DAY, SCHEDULE, byStep, stillNeeds } from "../../../src/repository/page/words-text.ts";
-import { change, fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
+import { change, fakeDeps, flush, mountWordPage, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
 import { billDetail, obs, plainDetail } from "./word-panel-fixtures.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 
@@ -23,7 +22,7 @@ async function mounted(pick: Record<string, (id: number) => WordDetail>) {
   });
   let focusOptions: FocusOptions | undefined;
   const focused = trackFocus(document, options => { focusOptions = options; });
-  mountWordsView(container, new AbortController().signal, deps);
+  mountWordPage(container, new AbortController().signal, deps);
   await flush();
   const tileOf = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => t.querySelector(".lr-words-tile__form")!.textContent === form)!;
   const open = async (form: string) => { (tileOf(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
@@ -521,17 +520,23 @@ test("a changed notification with the panel open leaves focus on its Close butto
   assert.ok(page.focused() === panel.querySelector(".lr-words-panel__close button"));
 });
 
-test("same-word redraws keep panel scroll; stepping to a different word starts at the top", async () => {
+test("the panel has a fixed navigation row above one app scroller, preserving scroll on redraw but resetting when stepping", async () => {
   const page = await mounted({ "买单": billDetail });
   const panel = await page.open("买单");
-  panel.scrollTop = 90;
+  const scroller = panel.querySelector<HTMLElement>(".host-scroll-area")!;
+  const body = scroller.querySelector(".lr-words-panel__body");
+  assert.ok(body && scroller.previousElementSibling === panel.querySelector(".lr-words-panel__top"));
+  scroller.scrollTop = 90;
   page.deps.notify("changed");
   await flush();
-  assert.equal(panel.scrollTop, 90);
+  assert.equal(scroller.scrollTop, 90);
   press(panel, "ArrowRight");
   await flush();
   assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
-  assert.equal(panel.scrollTop, 0);
+  assert.equal(scroller.scrollTop, 0);
+  assert.ok(scroller.isConnected && body === panel.querySelector(".lr-words-panel__body"), "the scroller and body were not remounted");
+  press(panel, "Escape");
+  assert.equal(scroller.isConnected, false);
 });
 
 test("a click on the panel's text or the grid's empty space keeps focus in the view, so the keys still work; a key on the host's page is ignored", async () => {
@@ -573,10 +578,10 @@ test("keys pressed in the host's own UI, in another widget or already handled ar
   }
   await flush();
   assert.equal(label(), "Word page: 买单", "the panel kept its word and stayed open");
-  // A widget inside the view, like the sort menu, keeps its keys too.
-  const sort = select(page.container, "sort");
-  assert.equal(press(sort, "Escape").defaultPrevented, false);
-  assert.equal(press(sort, "ArrowRight").defaultPrevented, false);
+  // A widget inside the body, like the Level menu, keeps its keys too.
+  const level = select(page.container, "level");
+  assert.equal(press(level, "Escape").defaultPrevented, false);
+  assert.equal(press(level, "ArrowRight").defaultPrevented, false);
   const editable = page.document.createElement("div");
   editable.setAttribute("contenteditable", "true");
   page.container.querySelector(".lr-words-panel__body")!.append(editable);

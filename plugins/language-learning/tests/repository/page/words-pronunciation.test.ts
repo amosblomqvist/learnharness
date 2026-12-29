@@ -1,11 +1,10 @@
 /** Manual pronunciation controls for one word, with no bulk request on the page. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mountWordsView } from "../../../src/repository/page/words-view.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import type { WordSummary } from "../../../src/repository/page/words-model.ts";
 import { PANEL_LABEL, PRONUNCIATION, STALE_MARK } from "../../../src/repository/page/words-text.ts";
-import { choose, fakeDeps, flush, newDocument, overview, select, type Handler } from "../words-dom.ts";
+import { choose, fakeDeps, flush, mountWordPage, newDocument, overview, select, type Handler } from "../words-dom.ts";
 import { plainDetail } from "./word-panel-fixtures.ts";
 import { words } from "./words-fixtures.ts";
 
@@ -24,7 +23,7 @@ async function mounted(handlers: Record<string, Handler> = {}, details: (word: W
     ...handlers,
   });
   const mount = new AbortController();
-  mountWordsView(container, mount.signal, deps);
+  mountWordPage(container, mount.signal, deps);
   await flush();
   const pronunciation = () => container.querySelector(".lr-words-pronunciation")!;
   const open = async (form: string) => {

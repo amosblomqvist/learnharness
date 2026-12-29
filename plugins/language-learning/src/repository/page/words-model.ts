@@ -121,7 +121,6 @@ export function filterCounts(words: readonly WordSummary[], state: WordsState): 
 
 /** Whether Clear has something to clear: a filter, a level or a search. */
 export const anyFilter = (state: WordsState) => FILTER_KEYS.some(k => state.filters[k]) || !!state.level || !!state.query.trim();
-export const cleared = (state: WordsState): WordsState => ({ ...initialState(state.language), sort: state.sort });
 
 const time = (iso: string | null) => (iso === null ? null : Date.parse(iso));
 /** A word the learner only said they don't know, or that waits for an answer, is not scheduled for them:

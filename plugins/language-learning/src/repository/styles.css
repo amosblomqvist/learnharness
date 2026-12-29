@@ -121,19 +121,25 @@
    Colours come from the app's theme variables, so light and dark follow. Words, meanings and quotes are in the
    app's reading font (--font-prose); labels, tags and buttons use the app's mono UI font. Nested grid and flex children
    get min-width: 0 so nothing scrolls sideways at 360px. */
-.lr-words { --lr-words-composer-space: 11rem; --lr-words-header-space: 3.25rem; container: lr-words / inline-size; max-width: 1440px; margin: 0 auto; color: var(--foreground); font-family: var(--font-ui); font-size: 12.5px; }
+.lr-words { --lr-words-composer-space: 11rem; --lr-words-header-space: 3.75rem; container: lr-words / inline-size; max-width: 1440px; margin: 0 auto; color: var(--foreground); font-family: var(--font-ui); font-size: 12.5px; }
 .lr-words__layout { --lr-words-end-padding: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; padding: 16px 24px var(--lr-words-end-padding); }
 @container lr-words (max-width: 640px) { .lr-words__layout { --lr-words-end-padding: 24px; padding: 12px 16px var(--lr-words-end-padding); } }
 .lr-words__main { container: lr-word-results / inline-size; grid-area: 1 / 1; min-width: 0; }
 .lr-words-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.lr-words-toolbar { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 6px; font-family: var(--font-ui); }
-.lr-words-toolbar > * { min-width: 0; max-width: 100%; }
+.lr-words-toolbar { container: lr-word-controls / inline-size; min-width: 0; }
+.lr-words-toolbar__overflow[hidden] { display: none; }
+.lr-words-toolbar__fields { display: flex; gap: 10px; align-items: center; min-width: 0; font-family: var(--font-ui); font-size: 12.5px; }
+.lr-words-toolbar__fields--popover { display: grid; justify-items: start; width: min(16rem, calc(100vw - 3rem)); }
+.lr-words-toolbar__fields > * { min-width: 0; max-width: 100%; }
 .lr-words-toolbar__language { display: flex; align-items: center; gap: 6px; }
 .lr-words-toolbar__language-icon { flex: none; color: var(--muted-foreground); }
 .lr-words-toolbar__language-icon svg { width: 16px; height: 16px; }
 .lr-words-menu { min-width: 0; max-width: 100%; }
 .lr-words-menu button { max-width: 100%; }
-.lr-words-search { display: flex; align-items: center; flex: 1 1 220px; min-width: 0; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.lr-words-search { display: flex; align-items: center; flex: 1 100 220px; min-width: 46px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.lr-words-toolbar__fields--popover .lr-words-search { width: 100%; }
+.lr-words-search__icon { display: none; flex: none; color: var(--muted-foreground); }
+.lr-words-search__icon svg { width: 12px; height: 12px; }
 .lr-words-search:focus-within { border-color: var(--ring); }
 .lr-words-search__input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--foreground); font: inherit; }
 .lr-words-search__input:focus { outline: none; }
@@ -144,6 +150,20 @@
 .lr-words-switch input:checked::after { left: 14px; background: var(--primary-foreground); }
 .lr-words-switch input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-switch:has(input:checked) { color: var(--foreground); }
+/* At the compact end the four controls need 168px, including gaps. Below that the toolbar uses the app popover. */
+@container lr-word-controls (max-width: 360px) {
+  .lr-words-toolbar__fields { gap: 6px; }
+  .lr-words-toolbar__language { min-width: 48px; gap: 4px; }
+  .lr-words-toolbar__language .lr-words-menu { min-width: 28px; }
+  .lr-words-toolbar__fields > .lr-words-menu { min-width: 32px; }
+  .lr-words-search { gap: 4px; padding-inline: 5px; }
+  .lr-words-search__icon { display: block; }
+  .lr-words-switch { min-width: 24px; min-height: 28px; }
+  .lr-words-switch__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lr-words-switch input { width: 24px; }
+  .lr-words-switch input::after { top: 3px; width: 8px; height: 8px; }
+  .lr-words-switch input:checked::after { left: 12px; }
+}
 .lr-words-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
 .lr-words-chips[hidden] { display: none; }
 .lr-words-chip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
@@ -202,7 +222,7 @@
    without stretching to fill it, so it only covers the part it occupies. It never reaches outside the record view. */
 .lr-words__side:empty { display: none; }
 .lr-words__side { position: sticky; inset-block-start: 0; z-index: 1; grid-area: 1 / 1; align-self: start; justify-self: end; min-width: 0; width: min(480px, calc(100% - 1rem)); }
-.lr-words-panel { container: lr-word-panel / inline-size; max-height: calc(100dvh - var(--lr-words-header-space) - var(--lr-words-composer-space) - var(--lr-words-end-padding)); overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; border: 1px solid var(--border); border-radius: 12px; background: var(--background); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); animation: lr-words-slide 200ms ease-out; }
+.lr-words-panel { container: lr-word-panel / inline-size; display: flex; flex-direction: column; max-height: calc(100dvh - var(--lr-words-header-space) - var(--lr-words-composer-space) - var(--lr-words-end-padding)); border: 1px solid var(--border); border-radius: 12px; background: var(--background); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); animation: lr-words-slide 200ms ease-out; }
 @keyframes lr-words-slide { from { opacity: 0; } }
 /* At 784px the page can fit its 48px padding, a 360px panel, a 20px gutter and two 168px tiles plus their gap. */
 @container lr-words (min-width: 784px) {
@@ -210,7 +230,7 @@
   .lr-words__side { grid-column: 2; justify-self: stretch; width: auto; }
   .lr-words-panel { box-shadow: none; }
 }
-.lr-words-panel__top { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--background); }
+.lr-words-panel__top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--background); }
 .lr-words-panel__nav { display: flex; align-items: center; gap: 6px; }
 .lr-words-more:focus-visible, .lr-words-session:focus-visible, .lr-words-regenerate:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-panel:focus, .lr-words-results:focus { outline: none; }

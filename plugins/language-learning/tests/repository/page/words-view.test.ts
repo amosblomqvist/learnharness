@@ -2,9 +2,9 @@
  * counts, the grouping under All, the loading placeholder and the empty states. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mountWordsView, type WordsOverview } from "../../../src/repository/page/words-view.ts";
+import type { WordsOverview } from "../../../src/repository/page/words-view.ts";
 import { NO_MATCH, NO_WORDS, STALE_MARK } from "../../../src/repository/page/words-text.ts";
-import { change, choose, fakeDeps, flush, newDocument, overview, select, selectOptions, trackFocus } from "../words-dom.ts";
+import { change, choose, fakeDeps, flush, mountWordPage, newDocument, overview, select, selectOptions, trackFocus } from "../words-dom.ts";
 import { words } from "./words-fixtures.ts";
 
 async function mounted(data: WordsOverview = overview(), extra: Parameters<typeof fakeDeps>[1] = {}) {
@@ -13,7 +13,7 @@ async function mounted(data: WordsOverview = overview(), extra: Parameters<typeo
   document.body.append(container);
   const controller = new AbortController();
   const deps = fakeDeps(document, { overview: () => data, ...extra });
-  mountWordsView(container, controller.signal, deps);
+  mountWordPage(container, controller.signal, deps);
   await flush();
   return { document, container, controller, deps };
 }
@@ -30,7 +30,7 @@ test("shows a placeholder while the words load, then the tiles", async () => {
   const container = document.createElement("div");
   let release!: (value: WordsOverview) => void;
   const deps = fakeDeps(document, { overview: () => new Promise<WordsOverview>(resolve => { release = resolve; }) });
-  mountWordsView(container, new AbortController().signal, deps);
+  mountWordPage(container, new AbortController().signal, deps);
   await flush();
   assert.ok(container.querySelector(".lr-words-skeleton"), "the placeholder");
   assert.equal(container.querySelector(".lr-words-results")!.getAttribute("aria-busy"), "true");
@@ -212,6 +212,7 @@ test("the three dropdowns use native app widgets; the toolbar is one block and f
   const toolbar = container.querySelector(".lr-words-toolbar")!;
   assert.equal(container.querySelectorAll("select").length, 0);
   assert.ok(toolbar.contains(select(container, "language")) && toolbar.contains(select(container, "sort")));
+  assert.ok(!container.querySelector(".lr-words")!.contains(toolbar), "the Home top bar and body are separate");
   assert.ok(toolbar.querySelector('.lr-words-toolbar__language-icon svg[aria-hidden="true"]'));
   assert.ok(toolbar.querySelector('[data-control="search"]') && toolbar.querySelector('[data-control="pronunciation"]'));
   assert.ok(container.querySelector(".lr-words-chips")!.contains(select(container, "level")));

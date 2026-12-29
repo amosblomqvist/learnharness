@@ -5,7 +5,7 @@ import type { PluginFrontendContext } from "learnharness-plugin-api";
 import type { WordSpeech } from "./word-speech.ts";
 import type { LadderBar } from "../backend.ts";
 import {
-  ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, anyFilter, cleared, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
+  ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, anyFilter, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
   type FilterKey, type WordGroup, type WordSummary, type WordsState,
 } from "./words-model.ts";
 import {
@@ -13,7 +13,7 @@ import {
   OPEN_MISS_MARK, STATUS, STALE_MARK, TAGS, TRACK_NAMES, barLabel, outOfDateCount, shownCount, wordCount,
 } from "./words-text.ts";
 import { el, inLanguage, levelName, plainButton, pronunciationLine } from "./words-nodes.ts";
-import { mountWordsToolbar } from "./words-toolbar.ts";
+import type { WordsControls } from "./words-toolbar.ts";
 import { FILL, createWordPanel } from "./word-panel.ts";
 import { createPronunciations } from "./words-pronunciation.ts";
 import { mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
@@ -29,7 +29,7 @@ export interface WordsOverview {
 /** What the page needs from the host. */
 export interface WordsDeps {
   call<T>(method: string, input?: unknown): Promise<T>;
-  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountSelect" | "mountDisclosure">;
+  ui: Pick<PluginFrontendContext["ui"], "mountButton" | "mountSelect" | "mountDisclosure" | "mountScrollArea">;
   app: Pick<PluginFrontendContext["app"], "openSession" | "openSettings">;
   onNotification(listener: (event: { topic: string; data?: unknown }) => void): () => void;
   onResync(listener: () => void): () => void;
@@ -150,29 +150,22 @@ interface WordsHooks {
   loaded?(data: WordsOverview): void;
 }
 
-/** Mounts the grid part of the page in `slots`: the toolbar, filters and results. Returns the page. */
-function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count: HTMLElement; results: HTMLElement }, deps: WordsDeps, signal: AbortSignal, hooks: WordsHooks = {}) {
-  const document = slots.toolbar.ownerDocument;
+/** Mounts the filters and grid without needing the top bar to be present. */
+function mountWordsGrid(slots: { chips: HTMLElement; count: HTMLElement; results: HTMLElement }, deps: WordsDeps, signal: AbortSignal, controls: WordsControls, hooks: WordsHooks = {}) {
+  const document = slots.results.ownerDocument;
   let data: WordsOverview | null = null;
-  let state: WordsState | null = null;
-  let showPronunciation = false;
+  let local: Pick<WordsState, "filters" | "level"> = initialState(ALL);
   let groups: WordGroup[] = [];
   let error: string | null = null;
 
-  const update = (change: (s: WordsState) => WordsState) => { if (state) { state = change(state); draw(); } };
-  const toolbar = mountWordsToolbar(slots.toolbar, deps.ui, signal, {
-    language: language => update(s => ({ ...s, language })),
-    search: query => update(s => ({ ...s, query })),
-    sort: sort => update(s => ({ ...s, sort })),
-    pronunciation: show => { showPronunciation = show; hooks.pronunciationChanged?.(show); draw(); },
-  });
-
+  const currentState = (): WordsState => ({ ...local, ...controls.get() });
+  const update = (change: (state: typeof local) => typeof local) => { local = change(local); draw(); };
   const names = () => new Map((data?.languages ?? []).map(l => [l.code, l.name]));
   const nameOf = (code: string) => names().get(code) ?? code;
 
   function clear(): void {
-    toolbar.clearSearch();
-    update(cleared);
+    local = initialState(ALL);
+    if (!controls.update({ query: "" })) draw();
   }
 
   // Mutate counts and pressed states in place. In particular never move the menu's anchor while it owns focus.
@@ -205,11 +198,8 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
   }
 
   function drawControls(): void {
-    if (!data || !state) return;
-    const codes = new Set([...data.languages.map(l => l.code), ...data.items.map(i => i.language)]);
-    if (state.language !== ALL) codes.add(state.language);
-    toolbar.setLanguage(state.language, [...codes].map(value => ({ value, label: nameOf(value) })).sort((a, b) => a.label.localeCompare(b.label)));
-    toolbar.setSort(state.sort);
+    if (!data) return;
+    const state = currentState();
     const counts = filterCounts(data.items, state);
     for (const { key, node, count } of chips) {
       node.setAttribute("aria-pressed", String(state.filters[key]));
@@ -231,7 +221,7 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
     groups = [];
     slots.count.textContent = "";
     if (error !== null) { results.removeAttribute("aria-busy"); results.replaceChildren(el(document, "p", "lr-error", error)); return; }
-    if (!data || !state) {
+    if (!data) {
       results.setAttribute("aria-busy", "true");
       const grid = el(document, "div", "lr-words-grid");
       for (let i = 0; i < SKELETON_TILES; i++) grid.append(el(document, "div", "lr-words-skeleton"));
@@ -239,7 +229,8 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
       return;
     }
     results.removeAttribute("aria-busy");
-    const current = state;
+    const current = currentState();
+    const showPronunciation = controls.get().pronunciation;
     groups = wordGroups(data.items, current, names());
     const total = data.items.filter(w => current.language === ALL || w.language === current.language).length;
     slots.count.textContent = shownCount(shownInOrder(groups).length, total);
@@ -294,28 +285,37 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
       data = next;
       error = null;
       // The first load opens on the most recent session's language; later loads keep the learner's choice.
-      state ??= initialState(openingLanguage(next.recentLanguage));
+      const selected = controls.get();
+      const language = selected.languages === null ? openingLanguage(next.recentLanguage) : selected.language;
+      const codes = new Set([...next.languages.map(l => l.code), ...next.items.map(i => i.language)]);
+      if (language !== ALL) codes.add(language);
+      const options = [...codes].map(value => ({ value, label: nameOf(value) })).sort((a, b) => a.label.localeCompare(b.label));
       hooks.loaded?.(next);
-      draw();
+      if (!controls.setLanguages(language, options)) draw();
     } catch (failure) {
       if (signal.aborted || mine !== ticket) return;
       error = failure instanceof Error ? failure.message : String(failure);
       draw();
     }
   }
+  hooks.pronunciationChanged?.(controls.get().pronunciation);
+  controls.subscribe((state, before) => {
+    if (state.pronunciation !== before.pronunciation) hooks.pronunciationChanged?.(state.pronunciation);
+    draw();
+  }, signal);
   draw();
   void load();
   return { ...page, load, tileButton, focusTile };
 }
 
-/** Mounts the word page in `container`: the toolbar, the filters, the grid and the side panel. */
-export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps: WordsDeps): void {
+/** Mounts the filters, grid and side panel in the record body. */
+export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps: WordsDeps, controls: WordsControls): void {
   const document = container.ownerDocument;
   const root = el(document, "div", "lr-words");
   const layout = el(document, "div", "lr-words__layout");
   const main = el(document, "div", "lr-words__main");
   const side = el(document, "div", "lr-words__side");
-  const toolbar = el(document, "div"), chips = el(document, "div", "lr-words-chips"), results = el(document, "div", "lr-words-results");
+  const chips = el(document, "div", "lr-words-chips"), results = el(document, "div", "lr-words-results");
   // A click on the grid's empty space keeps focus in the view, so the panel's keys keep working.
   results.tabIndex = -1;
   const status = el(document, "p", "lr-words-status"), problem = el(document, "p", "lr-error");
@@ -324,7 +324,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   const countLine = el(document, "div", "lr-words-count-line");
   const count = el(document, "p", "lr-words-count"), processSlot = el(document, "div", "lr-words-count-line__process");
   countLine.append(count, processSlot);
-  main.append(toolbar, chips, status, problem, countLine, results);
+  main.append(chips, status, problem, countLine, results);
   layout.append(main, side);
   root.append(layout);
   container.append(root);
@@ -375,7 +375,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
       grid.refresh();
     },
   });
-  const grid = mountWordsGrid({ toolbar, chips, count, results }, deps, signal, {
+  const grid = mountWordsGrid({ chips, count, results }, deps, signal, controls, {
     open: word => { void panel.open(word); },
     openId: () => panel.openId(),
     drawing: () => { tileAudio.abort(); tileSlots.clear(); tileAudio = new AbortController(); },
