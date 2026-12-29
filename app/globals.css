@@ -245,8 +245,8 @@ body {
 	transition: translate 260ms cubic-bezier(0.25, 0.75, 0.25, 1);
 }
 .lh-chat-dock-overlay[data-dock-pulling] [data-dock-pull-region] { transition: none; }
-/* A folded dock is only a slim bar. Its upward preview does not move the
-   stats/dictation row below it. The editor appears only after reveal. */
+/* A folded dock is only a slim bar. Animate its wrapper, not the measured
+   shell or the stats/dictation row. The editor appears only after reveal. */
 .lh-chat-dock-overlay [data-dock-folded] {
 	translate: var(--lh-dock-open-pull-translate, none);
 	transition: translate 260ms cubic-bezier(0.25, 0.75, 0.25, 1);

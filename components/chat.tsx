@@ -3406,7 +3406,14 @@ export function DockOverlay({
 			openResistance.reset();
 			returnIntent.endTouch(performance.now());
 		};
-		const resetGesture = () => { endTouch(); innerWheel.reset(); returnIntent.reset(); cancelTransferForNavigation(); };
+		const resetInputGesture = () => { endTouch(); innerWheel.reset(); returnIntent.reset(); };
+		const resetGesture = () => { resetInputGesture(); cancelTransferForNavigation(); };
+		const onDockPointerDown = () => {
+			resetInputGesture();
+			// Focusing the newly revealed input or an option does not navigate
+			// the transcript. A real external scroll still cancels bottom-follow.
+			if (!transfer?.opening) cancelTransferForNavigation();
+		};
 		resetDockGestureRef.current = () => {
 			resetGesture();
 			// A genuine reveal can supersede an uncommitted fold. Unlike
@@ -3599,7 +3606,7 @@ export function DockOverlay({
 			region.addEventListener("touchmove", region === el ? onTouchMove : onDockTouchMove, active);
 			region.addEventListener("touchend", endTouch, passive);
 			region.addEventListener("touchcancel", endTouch, passive);
-			region.addEventListener("pointerdown", resetGesture, passive);
+			region.addEventListener("pointerdown", region === overlay ? onDockPointerDown : resetGesture, passive);
 		}
 		overlay.addEventListener("wheel", onDockWheel, active);
 		window.addEventListener("blur", resetGesture, passive);
@@ -3702,7 +3709,10 @@ export function DockOverlay({
 							claim={revealPending}
 						/>
 					)}
-					<div ref={shellRef} data-attachment-composer="" data-dock-folded={ownsDock && !expanded ? "" : undefined} className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
+					{/* A separate, layout-neutral wrapper keeps the folded preview
+					    out of the measured shell's height-animation ownership. */}
+					<div data-dock-folded={ownsDock && !expanded ? "" : undefined}>
+					<div ref={shellRef} data-attachment-composer="" className="pointer-events-auto overflow-hidden rounded-2xl border bg-card shadow-lg">
 						{/* Include descendant margins (notably practice thinking's
 						    bottom margin) in the natural content measurement. */}
 						<div
@@ -3765,6 +3775,7 @@ export function DockOverlay({
 								composer
 							)}
 						</div>
+					</div>
 					</div>
 					</div>
 					</div>

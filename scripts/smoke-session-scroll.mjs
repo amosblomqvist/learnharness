@@ -440,12 +440,50 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.waitForFunction(selector => !document.querySelector(selector).hasAttribute("data-dock-opening-pull") && getComputedStyle(document.querySelector("[data-dock-folded]")).translate === "none", {}, overlay);
 					assert.ok(await page.$(bar), "short opening pull returns folded");
 					assert.deepEqual(await geometry(), foldedPullAtRest);
+					// Resizing the stats row during the folded spring still needs a
+					// real height offer; a translate transition is not a height morph.
+					await wheelTranscriptPadding(page, 120, "resize during folded spring");
+					await page.waitForSelector(overlay + "[data-dock-opening-pull]");
+					await page.waitForFunction(overlay => {
+						const dock = document.querySelector(overlay);
+						const folded = dock.querySelector("[data-dock-folded]");
+						if (dock.hasAttribute("data-dock-opening-pull") || !folded.getAnimations().some(animation => animation.playState === "running")) return false;
+						const stats = document.querySelector('[data-testid="stats-bar"]');
+						stats.style.minHeight = (stats.getBoundingClientRect().height + 32) + "px";
+						return true;
+					}, {}, overlay);
+					await delay(400);
+					const resizedFold = await geometry();
+					assert.ok(resizedFold.dock >= foldedPullAtRest.dock + 30 && Math.abs(resizedFold.spacer - resizedFold.dock) <= 2, JSON.stringify(resizedFold));
+					await page.$eval('[data-testid="stats-bar"]', stats => { stats.style.minHeight = ""; });
+					await delay(350);
+					await atRest();
+					const restoredFold = await geometry();
+					assert.ok(Math.abs(restoredFold.dock - foldedPullAtRest.dock) <= 2 && Math.abs(restoredFold.spacer - restoredFold.dock) <= 2, JSON.stringify(restoredFold));
+					// Deliver a pointerdown to the new input while its height morph is
+					// still running. This local interaction is not a transcript jump.
+					await page.evaluate(({ overlay, bar }) => {
+						window.scrollSmokeOpeningPointer = false;
+						const dock = document.querySelector(overlay);
+						const watch = () => {
+							const shell = dock.querySelector("[data-attachment-composer]");
+							const target = dock.querySelector('[data-testid="practice-thinking-field"],[data-question-options]');
+							if (!dock.querySelector(bar) && target && shell.getAnimations().some(animation => animation.playState === "running")) {
+								target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+								window.scrollSmokeOpeningPointer = true;
+								observer.disconnect();
+							}
+						};
+						const observer = new MutationObserver(watch);
+						observer.observe(dock, { childList: true, attributes: true, subtree: true });
+					}, { overlay, bar });
 					await wheelTranscriptPadding(page, 440, "deliberately open dock");
 					await page.mouse.wheel({ deltaY: 40 }); // continuation must never be replayed
 					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
 					assert.equal(await page.$(bar), null);
 					await delay(450);
-					await bottom(page);
+					assert.ok(await page.evaluate(() => window.scrollSmokeOpeningPointer), "a local pointerdown arrived during the opening morph");
+					assert.ok((await geometry()).toEnd <= 2, "focusing the newly opened input must preserve its bottom anchor");
 					const beforeExcess = await startTrace(page, bar);
 					await wheelTranscriptPadding(page, -440, "fold with oversized gesture");
 					await page.waitForSelector(bar, { visible: true });
