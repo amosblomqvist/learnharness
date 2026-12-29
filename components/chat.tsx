@@ -3406,6 +3406,9 @@ export function DockOverlay({
 			// ownership; a modifier, a plugin claim or leaving this dock is
 			// instead a distinct interaction.
 			if (boundary !== overlay || event.ctrlKey || event.shiftKey || event.defaultPrevented) innerWheel.reset();
+			else if (!vertical && event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) {
+				innerWheel.keepAlive(performance.now());
+			}
 			if (!vertical || inside) {
 				resistance.reset();
 				return false;

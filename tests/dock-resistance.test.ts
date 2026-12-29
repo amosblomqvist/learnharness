@@ -60,3 +60,14 @@ test("inner scroll owns a continuing wheel burst through its edge", () => {
 	gesture.reset();
 	assert.equal(gesture.owns(30, false, 431), false);
 });
+
+test("small intervening samples renew a live inner burst, not an expired one", () => {
+	const gesture = createDockInnerWheel();
+	assert.equal(gesture.owns(-120, true, 0), true);
+	gesture.keepAlive(150); // minor diagonal sample
+	gesture.keepAlive(190); // stationary sample
+	assert.equal(gesture.owns(-120, false, 210), true);
+	assert.equal(gesture.owns(-120, false, 240), true);
+	gesture.keepAlive(440); // real 200ms idle, cannot revive the old gesture
+	assert.equal(gesture.owns(-120, false, 450), false);
+});

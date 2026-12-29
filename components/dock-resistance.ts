@@ -66,6 +66,10 @@ export function createDockInnerWheel() {
 			else reset();
 			return owned;
 		},
+		keepAlive(now: number) {
+			if (direction && now - last < DOCK_WHEEL_IDLE_MS) last = now;
+			else reset();
+		},
 		reset,
 	};
 }
