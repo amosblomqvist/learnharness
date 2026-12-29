@@ -425,6 +425,8 @@ export const MessageResponse = memo(
         rehypePlugins={streamdownRehypePlugins}
         remend={streamdownRemend}
         mode={renderMode}
+        /* Marks an open fence as unfinished; without it a half-written diagram is parsed and shows an error. */
+        isAnimating={renderMode === "streaming"}
         parseIncompleteMarkdown={repair}
         {...props}
       >
