@@ -7,7 +7,7 @@ import { StickToBottom, type StickToBottomInstance } from "use-stick-to-bottom";
 import { DockOverlay } from "../components/chat.tsx";
 import { latestPracticeAttempt, hasPracticeFeedback } from "../components/practice-dock.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
-import { DEFAULT_THEME, newThinkingMessage, newUserMessage, newNextMessage, type LhMessage } from "../src/core/index.ts";
+import { DEFAULT_THEME, newThinkingMessage, newUserMessage, newNextMessage, newMessageId, type LhMessage } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
 const occurrence = { messageId: "pose", contentIndex: 0, toolCallId: "p1", toolName: "problem" };
@@ -16,7 +16,7 @@ const first = newThinkingMessage("p1", "Wrong answer");
 const second = newThinkingMessage("p1", "Another attempt");
 const automatic: LhMessage = { id: "job", role: "custom", customType: "subagent-steer", display: false, details: null, content: "Background result", timestamp: 5 };
 const neutral: LhMessage = { ...automatic, id: "side", customType: "side-question", content: "Side conversation reference" };
-const assistant = (text: string, reason: "stop" | "error" | "aborted" | "length" = "stop"): LhMessage => ({ ...fauxAssistantMessage(text), stopReason: reason });
+const assistant = (text: string, reason: "stop" | "error" | "aborted" | "length" = "stop"): LhMessage => ({ ...fauxAssistantMessage(text), id: newMessageId(), stopReason: reason });
 
 test("follow-up is tied to the latest saved attempt and successful visible feedback", () => {
 	const earlier = [pose, first, assistant("Hint one")];
@@ -48,7 +48,11 @@ const formSelector = '[data-testid="practice-thinking-field"]';
 // bottom arrival that deliberately does not fire the ordinary scroll reopen.
 async function overlayFixture() {
 	const state = { atBottom: true, attempt: "restored" as string | undefined, ready: false, key: "p1" as string | null, reveals: 0 };
-	const makeRef = () => { const ref = (element: HTMLElement | null) => { ref.current = element; }; return Object.assign(ref, { current: null as HTMLElement | null }); };
+	const makeRef = () => {
+		const ref: ((element: HTMLElement | null) => void) & { current: HTMLElement | null } = Object.assign(
+			(element: HTMLElement | null) => { ref.current = element; }, { current: null });
+		return ref;
+	};
 	const scrollRef = makeRef(), contentRef = makeRef();
 	const scrollToBottom = () => { state.reveals++; return true; };
 	const dimensions: StickToBottomInstance["state"] = { scrollTop: 0, targetScrollTop: 800, calculatedTargetScrollTop: 800, scrollDifference: 0, resizeDifference: 0, velocity: 0, accumulated: 0, escapedFromLock: false, isAtBottom: true, isNearBottom: true };
@@ -102,7 +106,7 @@ test("a settled same-problem attempt opens once; reload, streaming, older histor
 		for (const attempt of ["first", "second", "third"]) {
 			f.state.ready = false; f.state.attempt = attempt; await f.render(); folded();
 			f.state.ready = true; await f.render(); open();
-			const reveals = f.state.reveals;
+			const reveals: number = f.state.reveals;
 			await f.fold(); await f.reachEdge(); await f.render(); folded();
 			assert.equal(f.state.reveals, reveals, "same feedback does not keep reopening after a learner folds it");
 			f.state.attempt = undefined; f.state.ready = false; await f.render();
