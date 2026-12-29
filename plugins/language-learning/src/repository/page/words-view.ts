@@ -431,12 +431,12 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   const panel = createWordPanel(side, {
     pronunciation: pronunciations.section,
     hearingReady: language => readiness.ready(language) !== false,
-    wordPlay: (slots, word) => {
+    wordPlay: (slot, word) => {
       panelAudio.abort();
       panelAudio = new AbortController();
       const ready = readiness.ready(word.language);
-      if (ready === true && deps.sound) mountWordAudio(slots, deps.sound, word.form, word.language, panelAudio.signal);
-      else if (ready === false) setUpSpeechLink(slots.play, () => deps.app.openSettings());
+      if (ready === true && deps.sound) mountWordAudio(slot, deps.sound, word.form, word.language, panelAudio.signal);
+      else if (ready === false) setUpSpeechLink(slot, () => deps.app.openSettings());
     },
     languageName: code => grid.data()?.languages.find(l => l.code === code)?.name ?? code,
     quotePlay: (slot, text, language) => { if (readiness.ready(language) === true && deps.sound) mountPlayIcon(slot, deps.sound, text, language, panelAudio.signal); },

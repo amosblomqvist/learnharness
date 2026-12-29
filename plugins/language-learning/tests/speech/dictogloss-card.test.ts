@@ -420,12 +420,15 @@ test("audio that fails offers Retry, then Continue another way after two failure
   c.handle.dispose();
 });
 
-test("the audio is prepared when the card opens; Play and Show text wait until it is ready, then the card says it is ready", async () => {
+test("the audio is prepared when the card opens; Play and Show text wait until it is ready, then the card says it is ready", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let resolve!: (audio: LoadedAudio) => void;
   const c = card({ load: () => new Promise<LoadedAudio>(done => { resolve = done; }) });
   await flush();
   assert.equal(c.loads.length, 1, "one load at mount, before any Play");
-  assert.equal(c.$(".lh-dictogloss__status").textContent, "Preparing audio…");
+  assert.equal(c.$(".lh-dictogloss__status").textContent, "");
+  t.mock.timers.tick(300);
+  assert.equal(c.$(".lh-player__row .lh-dictogloss__status").textContent, "Preparing audio…", "the shared metadata row shows a slow load");
   assert.equal(c.container.querySelector<HTMLButtonElement>(".lh-dictogloss__play")!.disabled, true, "Play waits for the audio");
   assert.equal(c.button("Show text")!.disabled, true, "Show text waits for the audio");
   assert.equal(c.$(".lh-dictogloss__player").getAttribute("data-locked"), null);

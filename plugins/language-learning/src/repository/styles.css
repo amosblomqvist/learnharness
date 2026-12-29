@@ -237,21 +237,8 @@
 @media (max-width: 480px) { .lr-words-panel__body { padding: 12px 16px 32px; } }
 .lr-words-panel__word { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .lr-words-panel__form { min-width: 0; font-family: var(--font-prose); font-size: 36px; line-height: 1.15; overflow-wrap: anywhere; }
-.lr-words-panel__play { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; }
-.lr-words-panel__play:empty { display: none; }
-/* The word's Play and Slower: fixed sizes, never growing with any text. */
-.lr-words-panel__play .lr-words-play { width: 28px; height: 28px; background: transparent; }
-.lr-words-panel__play .lr-words-play svg { width: 10px; height: 10px; }
-.lr-words-panel__play .lr-words-play[data-state="loading"] svg { display: none; }
-.lr-words-panel__play .lr-words-play[data-state="loading"]::after { content: ""; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: lr-words-spin 0.8s linear infinite; }
-.lr-words-speed { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex-shrink: 0; height: 28px; padding: 0 7px; border: 1px solid var(--border); border-radius: 6px; background: transparent; color: var(--muted-foreground); font: inherit; font-size: 11px; white-space: nowrap; cursor: pointer; }
-.lr-words-speed:hover { background: var(--accent); color: var(--foreground); }
-.lr-words-speed:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.lr-words-speed[data-state="playing"], .lr-words-speed[data-state="loading"] { border-color: var(--primary); background: var(--accent); color: var(--foreground); }
-.lr-words-panel__play button:disabled { cursor: default; }
-.lr-words-panel__more:empty, .lr-words-panel__audio[hidden], .lr-words-regenerate[hidden] { display: none; }
-.lr-words-panel__audio { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 6px 0 0; }
-.lr-words-panel__audio .lr-words-small:empty { display: none; }
+.lr-words-panel__audio { min-width: 0; margin-block-start: 0.5rem; }
+.lr-words-panel__audio:empty { display: none; }
 .lr-words-panel__meaning { margin: 4px 0; font-family: var(--font-prose); font-size: 16px; overflow-wrap: anywhere; }
 .lr-words-panel__sub { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11px; color: var(--muted-foreground); }
 .lr-words-panel__sub > *, .lr-words-entry__meta > * { min-width: 0; overflow-wrap: anywhere; }

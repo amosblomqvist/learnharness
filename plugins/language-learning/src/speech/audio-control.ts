@@ -5,7 +5,7 @@ import { decodeInBrowser, type PcmAudio } from "./dialogue-audio.ts";
 import { createSpeechPlayer, type LineRange, type LoadedAudio, type LoadOptions, type PlaybackSlot, type PlayerMedia } from "./player.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 import type { SpeedMemory } from "./playback-state.ts";
-import { changesSpeedNow, INITIAL_CONTROL, isNewFailure, playerChanged, playerStatus, playPressed, rateChosen, regenerateStarted, shownRate, takeAfter, type ControlMode, type ControlSubject } from "./audio-control-state.ts";
+import { changesSpeedNow, INITIAL_CONTROL, isNewFailure, LOCKED_TEXT, playerChanged, playerStatus, playPressed, preparingAudio, rateChosen, regenerateStarted, shownRate, takeAfter, type ControlMode, type ControlSubject } from "./audio-control-state.ts";
 import { compactButtons, fullPlayer, lineRows, statusLine } from "./audio-control-parts.ts";
 import { mountWaveform } from "./waveform-view.ts";
 
@@ -37,6 +37,8 @@ export interface AudioControlOptions {
   subject?: ControlSubject;
   lines?: LineControls;
   mode: ControlMode;
+  /** The name of already visible audio, for the Play/Pause/Resume labels (the word page). */
+  audioName?: string;
   completed?(): boolean;
   /** Where the speed switch is kept; without it the card starts at 1× each time. */
   speed?: SpeedMemory;
@@ -47,7 +49,7 @@ export interface AudioControlOptions {
   /** Ask for the clip before Play, quietly: at once (true), or when the given function calls back (an open card, once
    * the learner has it open). */
   preload?: boolean | ((run: () => void) => void);
-  /** Near the screen, look only for an already saved clip. Absence is quiet and only pressing Play can generate it. */
+  /** Near the screen, look only for an already saved clip. A miss is quiet and never generates audio. */
   loadCached?(): Promise<LoadedAudio | undefined>;
   /** In place of the large Play, the waveform, the time and the speed switch: the small Play and Slower buttons of a
    * dialogue's line rows, which play the whole clip (the lesson summary's rows). */
@@ -77,11 +79,19 @@ export interface PlayerEnvironment {
   watch(tick: () => void): () => void;
   /** Reports when the player nears the visible area. Omit if visibility can't be observed. */
   observeNear?(element: HTMLElement, near: () => void): () => void;
+  /** Reports the waveform's width as its container changes. */
+  observeWidth?(element: HTMLElement, resized: (width: number) => void): () => void;
 }
 
 export function browserEnvironment(view: (Window & typeof globalThis) | null): PlayerEnvironment {
   const Observer = view?.IntersectionObserver;
+  const Resize = view?.ResizeObserver;
   return {
+    ...(Resize ? { observeWidth(element: HTMLElement, resized: (width: number) => void) {
+      const observer = new Resize(entries => { for (const entry of entries) resized(entry.contentRect.width); });
+      observer.observe(element);
+      return () => observer.disconnect();
+    } } : {}),
     audio: () => new Audio(),
     createURL: blob => URL.createObjectURL(blob),
     revokeURL: url => URL.revokeObjectURL(url),
@@ -118,6 +128,8 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   let control = rateChosen(INITIAL_CONTROL, options.speed?.current() ?? INITIAL_CONTROL.chosen);
   let disposed = false;
   let previewDone = false;
+  let savedPreviewFound = false;
+  const preparing = preparingAudio(() => render());
   let unobserve: (() => void) | undefined;
   const skipPreview = () => {
     previewDone = true;
@@ -149,8 +161,9 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   };
   // A new take of the same text. It never plays on its own: the learner presses Play.
   const regenerate = () => {
-    const started = disposed ? undefined : regenerateStarted(control);
+    const started = disposed || options.unavailable?.() ? undefined : regenerateStarted(control);
     if (!started) return;
+    skipPreview();
     control = started;
     render();
     void player.regenerate().then(result => {
@@ -164,10 +177,13 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const root = document.createElement("div");
   root.className = `lh-player${options.compact ? " lh-player--compact" : options.mode === "pending" ? "" : " lh-player--small"}`;
   root.dataset.testid = "listening-audio";
-  const full = options.compact ? undefined : fullPlayer(document, { play: pressPlay, choose, regenerate });
-  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, ...(options.compact ? { compactRegenerate: regenerate } : {}) });
+  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, regenerate }, !!options.compact);
+  const full = options.compact ? undefined : fullPlayer(document, status.element, { play: pressPlay, choose }, options.audioName);
   const compact = options.compact ? compactButtons(document, startPlayback) : undefined;
-  root.append(full?.element ?? compact!.element, status.element);
+  if (full) root.append(full.element);
+  else root.append(compact!.element, status.element);
+  const hint = options.mode === "pending" ? document.createElement("p") : undefined;
+  if (hint) { hint.className = "lh-player__hint"; hint.setAttribute("role", "status"); root.append(hint); }
   const rows = options.lines ? lineRows(document, options.lines, startPlayback) : undefined;
   if (rows) root.append(rows.element);
   container.append(root);
@@ -175,6 +191,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const wave = full && mountWaveform(document, full.wave, full.time, {
     decode: blob => env.decode(blob),
     watch: tick => env.watch(tick),
+    observeWidth: env.observeWidth,
     position: () => player.position(),
     rate: () => shownRate(control),
     seek: {
@@ -185,15 +202,22 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const markSpeaking = () => rows?.markSpeaking(speakingLine, control.player.phase === "paused");
 
   const render = () => {
+    if (disposed) return;
     const display = playerStatus({
       take: control.take, mode: options.mode, subject: options.subject, state: control.player,
       completed: options.completed?.() ?? false,
       unavailable: options.unavailable?.() ?? false,
       continueAvailable: options.continueAnotherWay?.available() ?? false,
-      loadedOnce: control.loadedOnce, lockedText: options.lockedText,
+      preparing: preparing.update(control.player.phase === "loading" && !savedPreviewFound && !player.position() && control.take.phase !== "loading"),
+      compact: options.compact, loadedOnce: control.loadedOnce, lockedText: options.lockedText,
     });
-    full?.render(control, display);
+    full?.render(control);
     status.render(display);
+    if (hint) {
+      hint.toggleAttribute("data-reserved", !display.hint);
+      const text = display.hint || options.lockedText || LOCKED_TEXT;
+      if (hint.textContent !== text) hint.textContent = text;
+    }
     rows?.render(control, options.lines!.available());
     compact?.render(control);
     wave?.draw();
@@ -239,6 +263,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     disposed = true;
     options.signal.removeEventListener("abort", dispose);
     skipPreview();
+    preparing.dispose();
     view?.removeEventListener("pagehide", onPageHide);
     unsubscribeSpeed?.();
     unsubscribeTake?.();
@@ -254,7 +279,10 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
       const near = () => {
         if (previewDone || disposed || options.signal.aborted) return;
         skipPreview();
-        void player.preview(loadCached, wave.clipLoaded);
+        void player.preview(loadCached, blob => {
+          savedPreviewFound = true;
+          wave.clipLoaded(blob);
+        });
       };
       const stop = env.observeNear?.(root, near);
       if (!stop) near();

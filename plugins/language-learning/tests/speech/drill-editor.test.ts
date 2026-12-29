@@ -72,7 +72,7 @@ test("the drill player's status line holds the gate: listen once to unlock Submi
   const store = createPlaybackStore();
   const status = (id: string) => {
     const record = store.get(id);
-    return playerStatus({ take: { phase: "none" }, mode: "pending", state: { phase: "idle" }, completed: record.completed, unavailable: record.audioUnavailable, continueAvailable: false, loadedOnce: false }).text;
+    return playerStatus({ take: { phase: "none" }, mode: "pending", state: { phase: "idle" }, completed: record.completed, unavailable: record.audioUnavailable, continueAvailable: false, loadedOnce: false }).hint;
   };
   assert.equal(status("h1"), "Submit unlocks after you listen all the way through once.");
   store.update("h2", r => startedAt(r, 1));

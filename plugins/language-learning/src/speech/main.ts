@@ -83,6 +83,7 @@ export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | 
  * the "can speak this language" check the lesson summary card uses. */
 export interface SharedSound {
   load(text: string, language: string, options?: LoadOptions): Promise<LoadedAudio>;
+  loadCached(text: string, language: string): Promise<LoadedAudio | undefined>;
   store: ReturnType<typeof createPlaybackStore>;
   speaks(language: string): Promise<boolean>;
 }
@@ -179,7 +180,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     const languages = Array.isArray(status?.model?.languages) ? status.model.languages : [];
     return status?.ready === true && languages.includes(baseLanguage(language));
   };
-  share?.({ load, store, speaks });
+  share?.({ load, loadCached, store, speaks });
   const unregisterSummary = ctx.registerToolRenderer({ toolName: SUMMARY_TOOL, mount: (container, tool) => mountSummary(container, tool, { load, store, speaks }) });
   // Every practice problem's editor and submitted card: the drill, story relay, hinge reading (which asks the backend
   // for its answered questions and the repository's meanings) and dictogloss (which spends each listen in the

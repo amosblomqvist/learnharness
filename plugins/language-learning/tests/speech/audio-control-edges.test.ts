@@ -11,7 +11,7 @@ import type { PcmAudio } from "../../src/speech/dialogue-audio.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "../../src/speech/player.ts";
 import { mountQuestion } from "../../src/speech/views.ts";
-import { flush } from "../repository/words-dom.ts";
+import { flush, trackFocus } from "../repository/words-dom.ts";
 import { click, clip, document, environment, parts } from "./audio-fakes.ts";
 
 /** A loader whose requests the test settles one by one, in order. */
@@ -71,6 +71,40 @@ test("Slower pressed while an open card preloads, then Play: one request, played
   assert.equal(loads.requests.length, 1);
   assert.equal(player.medias[0]!.playbackRate, 0.75);
   assert.deepEqual(calls, ["started 0.75"]);
+});
+
+test("Regenerate works before Play and keeps the focused action in the live status slot until it comes back", async t => {
+  const loads = pendingLoads();
+  const { calls, options } = recorded();
+  const player = mount({ ...options, load: loads.load, mode: "pending" });
+  const focused = trackFocus(document);
+  document.body.append(player.container);
+  t.after(() => { player.dispose(); player.container.remove(); });
+  const button = player.container.querySelector<HTMLButtonElement>("[data-testid=listening-regenerate]")!;
+  const slot = player.container.querySelector(".lh-player__row .lh-player__status")!;
+  const status = slot?.querySelector("[role=status]");
+  assert.equal(button.hidden, false);
+  assert.ok(status, "the status is already live in the row");
+  button.focus();
+  click(button);
+  assert.equal(slot.hasAttribute("data-replacing"), true);
+  assert.equal(status.textContent, "Making a new take…");
+  assert.equal(button.getAttribute("aria-disabled"), "true");
+  assert.equal(button.hidden, false, "not hidden or replaced while focused");
+  assert.ok(focused() === button);
+  const request = loads.next();
+  assert.deepEqual(request.options, { regenerate: true });
+  request.resolve(clip());
+  await flush();
+  assert.equal(status.hasAttribute("data-announce-only"), true, "completion is announced without taking away the action");
+  assert.equal(slot.hasAttribute("data-replacing"), false);
+  assert.equal(button.getAttribute("aria-disabled"), null);
+  assert.ok(focused() === button);
+  assert.equal(player.medias.length, 0, "making a take does not play it");
+  click(parts(player.container).play);
+  await flush();
+  assert.equal(loads.requests.length, 1, "Play uses the new take");
+  assert.deepEqual(calls, ["regenerated", "started 1"]);
 });
 
 test("Regenerate pressed twice asks for one new take; Play does nothing until it is ready", async () => {

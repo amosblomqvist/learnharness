@@ -60,9 +60,9 @@ export function playPressed(control: ControlState): PlayPress {
   return "play";
 }
 
-/** Regenerate audio pressed; undefined while a take is already being made. */
+/** Regenerate audio pressed; do not start a second request while loading or making a take. */
 export function regenerateStarted(control: ControlState): ControlState | undefined {
-  if (control.take.phase === "loading") return undefined;
+  if (control.take.phase === "loading" || control.player.phase === "loading") return undefined;
   return { ...control, take: { phase: "loading" } };
 }
 
@@ -112,8 +112,33 @@ export function takeStatus(take: TakeState, mode: ControlMode, subject: ControlS
 export const UNAVAILABLE_TEXT = "Audio is unavailable. Submit to continue another way; listening will not be assessed.";
 export const LOCKED_TEXT = "Submit unlocks after you listen all the way through once.";
 
-/** The status line's text and fallback, and whether the transport offers Regenerate. */
-export interface StatusView { text: string; error: boolean; offerContinue: boolean; offerRegenerate: boolean }
+/** Delay loading text without delaying the load. Repeated draws while loading don't restart the timer. */
+export function preparingAudio(changed: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let show = false;
+  return {
+    update(loading: boolean) {
+      if (!loading) { clearTimeout(timer); timer = undefined; show = false; }
+      else if (!timer && !show) {
+        timer = setTimeout(() => { timer = undefined; show = true; changed(); }, 300);
+        (timer as { unref?: () => void }).unref?.();
+      }
+      return show;
+    },
+    dispose() { clearTimeout(timer); },
+  };
+}
+
+/** The live status and actions that share the transport's metadata row. */
+export interface StatusView {
+  text: string;
+  error: boolean;
+  offerContinue: boolean;
+  offerRegenerate: boolean;
+  blockRegenerate?: boolean;
+  replaceRegenerate?: boolean;
+  announceOnly?: boolean;
+}
 
 export function playerStatus(input: {
   take: TakeState;
@@ -126,21 +151,28 @@ export function playerStatus(input: {
   unavailable: boolean;
   /** Continue another way may be offered now (after two failed tries). */
   continueAvailable: boolean;
-  /** A clip has loaded in this card, so there is something to regenerate. */
-  loadedOnce: boolean;
+  /** True once an unknown load has been waiting long enough to show a status. */
+  preparing?: boolean;
+  /** Keep summary rows compact: only a previously loaded clip offers Regenerate there. */
+  compact?: boolean;
+  loadedOnce?: boolean;
   lockedText?: string;
-}): StatusView {
+}): StatusView & { hint: string } {
   const { take, mode, state } = input;
   const pending = mode === "pending";
+  const unavailable = pending && input.unavailable;
   const taken = takeStatus(take, mode, input.subject);
-  const error = state.phase === "error" && !(pending && input.unavailable);
-  const text = taken ?? (error ? state.message ?? ""
-    : pending && input.unavailable ? UNAVAILABLE_TEXT
-      : state.message ?? (state.phase === "loading" ? "Preparing audio…"
-        : pending && !input.completed ? input.lockedText ?? LOCKED_TEXT : ""));
-  const offerRegenerate = input.loadedOnce && take.phase !== "loading" && take.phase !== "ready" && !error && state.phase !== "loading"
-    && !(pending && (input.unavailable || !input.completed));
-  return { text, error: taken === undefined && error, offerContinue: taken === undefined && error && pending && input.continueAvailable, offerRegenerate };
+  const error = state.phase === "error" && !unavailable;
+  const text = unavailable ? "" : taken ?? state.message ?? (input.preparing ? "Preparing audio…" : "");
+  const busy = take.phase === "loading" || state.phase === "loading";
+  const offerRegenerate = !unavailable && (!input.compact || input.loadedOnce === true);
+  return {
+    text, error: !unavailable && (take.phase === "failed" || (taken === undefined && error)),
+    offerContinue: taken === undefined && error && pending && input.continueAvailable,
+    offerRegenerate, blockRegenerate: busy, replaceRegenerate: offerRegenerate && busy && !!text,
+    announceOnly: take.phase === "ready",
+    hint: unavailable ? UNAVAILABLE_TEXT : pending && !input.completed ? input.lockedText ?? LOCKED_TEXT : "",
+  };
 }
 
 /** m:ss, from whole seconds. */

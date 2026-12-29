@@ -34,19 +34,19 @@
 .lh-listening-button:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
 .lh-listening-button[hidden] { display: none; }
 
-/* The cards share a left-aligned transport. Play and the waveform share a grid row, separate from the metadata.
-   Both empty and decoded waves occupy the same space. */
-.lh-player { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; margin-block-end: 0.75rem; padding-block: 0.25rem 0.125rem; }
-.lh-player--small { gap: 0.375rem; margin-block: 0.5rem 0; padding-block: 0; }
+/* Full-width transport, with time beneath the outline Play and room for metadata beside it. */
+.lh-player { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; margin-block-end: 0.75rem; }
+.lh-player--small { margin-block: 0.375rem 0; }
 .lh-player__main {
+  --lh-wave-height: 26px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
-  column-gap: 0.75rem;
+  column-gap: 0.5rem;
   row-gap: 0.125rem;
   inline-size: 100%;
-  max-inline-size: 28.75rem;
-  min-width: 0;
+  min-inline-size: 0;
+  container-type: inline-size;
 }
 .lh-player[data-locked="true"] { opacity: 0.55; }
 .lh-player__wave { grid-column: 2; grid-row: 1; }
@@ -58,18 +58,20 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  inline-size: 46px;
-  block-size: 46px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--primary, #e6e6e6);
-  color: var(--primary-foreground, #141414);
+  box-sizing: border-box;
+  block-size: var(--lh-wave-height);
+  padding: 0 0.5rem;
+  border: 1px solid var(--border, #434343);
+  border-radius: 0.375rem;
+  background: var(--background, #262626);
+  color: var(--foreground, #e6e6e6);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
   cursor: pointer;
 }
-.lh-player__play svg { inline-size: 16px; block-size: 16px; }
-.lh-player--small .lh-player__play { inline-size: 36px; block-size: 36px; }
-.lh-player--small .lh-player__play svg { inline-size: 13px; block-size: 13px; }
+.dark .lh-player__play { border-color: var(--input, #434343); background: color-mix(in srgb, var(--input, #434343) 30%, transparent); }
+.lh-player__play:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent, #262626); color: var(--accent-foreground, #e6e6e6); }
+.dark .lh-player__play:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--input, #434343) 50%, transparent); }
+.lh-player__play svg { inline-size: 14px; block-size: 14px; }
 .lh-player__play:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 2px; }
 .lh-player__play:disabled, .lh-player__play[aria-disabled="true"] { cursor: default; opacity: 0.6; }
 .lh-player__play[data-state="error"] { border: 1px solid var(--lh-error, #ef4444); background: transparent; color: var(--lh-error, #ef4444); }
@@ -84,9 +86,8 @@
   animation: lh-player-spin 0.8s linear infinite;
 }
 @keyframes lh-player-spin { to { transform: rotate(360deg); } }
-.lh-player__wave { display: flex; direction: ltr; align-items: center; gap: 2px; block-size: 26px; min-width: 0; overflow: hidden; }
+.lh-player__wave { display: flex; direction: ltr; align-items: center; gap: 2px; block-size: var(--lh-wave-height); min-width: 0; overflow: hidden; }
 .lh-player__wave[data-seekable="true"] { cursor: pointer; }
-.lh-player--small .lh-player__wave { block-size: 20px; }
 .lh-player__wave i { flex: 1; min-width: 1px; border-radius: 1px; background: color-mix(in srgb, var(--muted-foreground, #8d8d8d) 40%, transparent); }
 .lh-player__wave i[data-on="true"] { background: var(--foreground, #e6e6e6); }
 .lh-player__wave[data-mode="empty"] i { opacity: 0.45; }
@@ -96,22 +97,27 @@
   grid-column: 2;
   grid-row: 2;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.375rem;
   min-width: 0;
   min-block-size: 1.75rem;
   font-family: var(--font-ui);
   font-size: var(--text-xs, 0.75rem);
-  white-space: nowrap;
 }
-.lh-player__time, .lh-player__listen-count { color: var(--muted-foreground, #8d8d8d); font-variant-numeric: tabular-nums; }
-.lh-player__time { direction: ltr; min-inline-size: 11ch; }
-.lh-player__listen-count, .lh-player__speed { grid-column: 3; grid-row: 1; }
+.lh-player__time, .lh-player__listen-count { color: var(--muted-foreground, #8d8d8d); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lh-player__time {
+  grid-area: 2 / 1;
+  direction: ltr;
+  min-inline-size: 11ch;
+  text-align: center;
+  font: var(--text-xs, 0.75rem)/1.4 var(--font-ui);
+}
+.lh-player__listen-count, .lh-player__speed { grid-area: 1 / 2; }
 .lh-player__speed { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border, #434343); border-radius: 0.5rem; }
-.lh-player__row .lh-listening-regenerate { grid-column: 2; grid-row: 1; justify-self: center; color: var(--muted-foreground, #8d8d8d); }
-.lh-player__row .lh-listening-regenerate[hidden] { display: inline-block; visibility: hidden; }
-.lh-player__row .lh-listening-regenerate:hover { color: var(--foreground, #e6e6e6); }
+.lh-player__row .lh-player__status { grid-area: 1 / 1; }
+.lh-player__row .lh-listening-regenerate { color: var(--muted-foreground, #8d8d8d); text-align: start; }
+.lh-player__row .lh-listening-regenerate:hover:not([aria-disabled="true"]) { color: var(--foreground, #e6e6e6); }
 .lh-player__speed button {
   block-size: 22px;
   padding: 0 9px;
@@ -125,8 +131,7 @@
 .lh-player__speed button:hover { color: var(--foreground, #e6e6e6); }
 .lh-player__speed button[aria-pressed="true"] { background: var(--accent, #262626); color: var(--foreground, #e6e6e6); }
 .lh-player__speed button:focus-visible { outline: 2px solid var(--ring, #8d8d8d); outline-offset: 1px; }
-.lh-player__status {
-  min-block-size: 1.4em;
+.lh-player__status, .lh-player__hint {
   margin: 0;
   color: var(--muted-foreground, #8d8d8d);
   font-family: var(--font-ui);
@@ -135,9 +140,22 @@
   text-align: start;
   overflow-wrap: anywhere;
 }
+.lh-player__hint[data-reserved] { visibility: hidden; }
+.lh-player__status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.125rem 0.375rem; min-width: 0; }
 .lh-player__status[hidden], .lh-player__continue[hidden] { display: none; }
 .lh-player__status [data-tone="error"] { color: var(--lh-error, #ef4444); }
-.lh-player__continue { margin-inline-start: 0.25rem; }
+.lh-player__status [role="status"]:empty { position: absolute; }
+.lh-player__status [data-announce-only] { position: absolute; inline-size: 1px; block-size: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
+.lh-player__status[data-replacing] { display: grid; grid-template-columns: minmax(0, 1fr); }
+.lh-player__status[data-replacing] :is(.lh-listening-regenerate, [role="status"]) { grid-area: 1 / 1; }
+/* Keep the action (and focus ring) in place; only its label is replaced. */
+.lh-player__status[data-replacing] .lh-listening-regenerate { color: transparent; text-decoration: none; cursor: default; }
+.lh-player__status [aria-disabled="true"] { cursor: default; }
+@container (max-width: 20rem) {
+  /* Keep the same two-line footprint for the action and the short busy messages in a narrow side panel. */
+  .lh-player__row:has(.lh-player__speed) { min-block-size: 2.8em; }
+  .lh-player__speed button { padding-inline: 5px; }
+}
 .lh-player .lh-listening-lines { margin-block-start: 0.25rem; }
 .lh-player--compact { gap: 0.25rem; margin: 0; padding: 0; }
 .lh-player__compact { display: inline-flex; flex-shrink: 0; align-items: center; gap: 0.375rem; }

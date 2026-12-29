@@ -24,7 +24,8 @@ const ui = { ...optionWidgets, ...answerWidgets, mountMarkdown: (root: HTMLEleme
 const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
 const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as MountContext<ListeningPayload>;
 
-test("the open card's player: a round Play, the speed switch at 1×, no panel label; empty waveform bars and \"Preparing audio…\" while the clip loads", async () => {
+test("open cards share the transport and only a slow load shows Preparing in the Regenerate slot", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   let finish!: (value: LoadedAudio) => void;
   const load = counted(() => new Promise(resolve => { finish = resolve; }));
   const { env } = environment();
@@ -41,8 +42,20 @@ test("the open card's player: a round Play, the speed switch at 1×, no panel la
   assert.equal(before.wave.dataset.mode, "empty");
   assert.equal(before.bars, 44, "the empty waveform has the same number of bars as decoded audio");
   assert.equal(before.wave.hasAttribute("tabindex"), false, "the waveform is not a Tab stop");
-  assert.equal(before.play.parentElement, before.wave.parentElement, "Play can align with the wave, not with the metadata below it");
-  assert.equal(before.status, "Preparing audio…");
+  const status = container.querySelector(".lh-player__status")!;
+  const time = container.querySelector(".lh-player__time")!;
+  assert.equal(before.play.parentElement, before.wave.parentElement, "Play sits beside the waveform");
+  assert.ok(time.parentElement === before.play.parentElement, "time sits directly below Play, outside the status/speed group");
+  assert.equal(status.parentElement?.className, "lh-player__row");
+  assert.deepEqual([...before.play.parentElement!.querySelectorAll<HTMLButtonElement>("button")].filter(button => !button.hidden).map(button => button.dataset.testid),
+    ["listening-play", "listening-rate-normal", "listening-slow", "listening-regenerate"], "Tab still reaches the player buttons in order");
+  assert.equal(before.hint, LOCKED_TEXT, "the reminder is separate from the inline status");
+  assert.equal(before.status, "");
+  t.mock.timers.tick(299);
+  assert.equal(parts(container).status, "");
+  t.mock.timers.tick(1);
+  assert.equal(parts(container).status, "Preparing audio…");
+  assert.equal(status.hasAttribute("data-replacing"), true);
   assert.equal(container.querySelector(".lh-listening-audio__label"), null, "no Listen label");
   assert.equal(container.querySelector("[data-testid=listening-pause]"), null, "Play itself pauses");
   assert.equal(container.querySelector("[data-testid=listening-stop]"), null);
@@ -51,9 +64,11 @@ test("the open card's player: a round Play, the speed switch at 1×, no panel la
   const ready = parts(container);
   assert.equal(ready.wave.dataset.mode, "bars");
   assert.equal(ready.bars, 44);
-  assert.equal(ready.status, LOCKED_TEXT);
+  assert.equal(ready.status, "");
+  assert.equal(ready.hint, LOCKED_TEXT);
+  assert.equal(status.hasAttribute("data-replacing"), false);
   assert.equal(ready.time, "0:00 / 0:02");
-  assert.equal(ready.regenerateShown, false, "Regenerate waits for one full playback");
+  assert.equal(ready.regenerateShown, true, "Regenerate does not wait for a full listen");
   assert.equal(ready.wave, before.wave, "only the bars change; the transport slot stays mounted");
   dispose();
 });
@@ -69,7 +84,7 @@ test("the waveform's bars come from the decoded clip and fill as currentTime mov
   assert.equal(heights.at(-1), "10%", "quiet end, still drawn");
   const reservedRegenerate = container.querySelector(".lh-listening-regenerate");
   const reservedStatus = container.querySelector(".lh-player__status") as HTMLElement;
-  assert.ok(reservedRegenerate?.hasAttribute("hidden"));
+  assert.ok(reservedRegenerate && !reservedRegenerate.hasAttribute("hidden"));
   click(parts(container).play);
   await flush();
   assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
@@ -88,13 +103,41 @@ test("the waveform's bars come from the decoded clip and fill as currentTime mov
   assert.equal(parts(container).lit, 44);
   assert.equal(store.get("q1").completed, true);
   assert.equal(parts(container).status, "");
-  assert.equal(parts(container).regenerateShown, true, "Regenerate audio, once listened");
+  assert.equal(parts(container).regenerateShown, true, "Regenerate is still available after listening");
+  assert.equal(parts(container).hint, "", "the reserved gate reminder no longer shows");
   const regenerate = container.querySelector(".lh-listening-regenerate")!;
   assert.equal(regenerate.textContent, "Regenerate audio");
   assert.equal(regenerate, reservedRegenerate, "the button's slot is already present before Play");
-  assert.equal(regenerate.parentElement?.className, "lh-player__row", "the button shares the timestamp and speed row");
+  assert.ok(regenerate.parentElement === reservedStatus, "the action and status occupy the same inline slot");
   assert.equal(container.querySelector(".lh-player__status"), reservedStatus);
-  assert.equal(reservedStatus.hidden, false, "empty status still reserves space");
+});
+
+test("the waveform grows and shrinks with its container, including before decode and while following playback", async () => {
+  const { env, medias } = environment();
+  let resize!: (width: number) => void;
+  let disconnected = false;
+  let decodes = 0;
+  const container = document.createElement("div");
+  const dispose = mountAudioControl(container, { mode: "replay", load: async () => clip(), slot: createPlaybackStore(),
+    signal: new AbortController().signal, environment: { ...env,
+      decode: blob => { decodes++; return env.decode(blob); },
+      observeWidth: (_wave, resized) => { resize = resized; return () => { disconnected = true; }; },
+    } });
+  assert.equal(typeof resize, "function", "the waveform observes its available width");
+  resize(80);
+  assert.equal(parts(container).bars, 20);
+  click(parts(container).play);
+  await flush();
+  assert.equal(parts(container).bars, 20, "empty and decoded bars use the same width");
+  medias[0]!.currentTime = 1;
+  resize(400);
+  assert.equal(parts(container).bars, 100);
+  assert.equal(parts(container).lit, 50, "resizing preserves playback progress");
+  resize(48);
+  assert.equal(parts(container).bars, 12);
+  assert.equal(decodes, 1, "resizing uses the peaks, not the audio decoder");
+  dispose();
+  assert.equal(disconnected, true);
 });
 
 test("waveform clicks stay inside the heard prefix until a whole listen, then can seek anywhere", async () => {
@@ -368,7 +411,8 @@ test("a failed preload is quiet and isn't a learner's try; two failed tries of t
   mountQuestion(container, mountProps(), { ui, load: load.load, store, environment: env });
   await flush();
   assert.equal(load.calls(), 1);
-  assert.equal(parts(container).status, LOCKED_TEXT, "no error after a failed preload");
+  assert.equal(parts(container).status, "", "no error after a failed preload");
+  assert.equal(parts(container).hint, LOCKED_TEXT);
   assert.equal(parts(container).play.getAttribute("aria-label"), "Play");
   assert.equal(store.get("q1").failures, 0);
   click(parts(container).play);
@@ -385,8 +429,10 @@ test("a failed preload is quiet and isn't a learner's try; two failed tries of t
   assert.equal(parts(container).continueShown, true);
   click(container.querySelector("[data-testid=listening-continue]"));
   assert.equal(store.get("q1").audioUnavailable, true);
-  assert.equal(parts(container).status, UNAVAILABLE_TEXT);
+  assert.equal(parts(container).hint, UNAVAILABLE_TEXT);
+  assert.equal(parts(container).status, "");
   assert.equal(parts(container).continueShown, false);
+  assert.equal(parts(container).regenerateShown, false);
 });
 
 test("Slower while it plays slows the same clip at once, and both speeds are saved; the next question starts at 1×", async () => {
@@ -423,16 +469,23 @@ test("Slower while it plays slows the same clip at once, and both speeds are sav
 
 test("the player's status: the gate, Preparing audio, errors, the unavailable note, a new take, and when the quiet links show", () => {
   const base = { take: { phase: "none" } as const, mode: "pending" as const, completed: false, unavailable: false, continueAvailable: false, loadedOnce: false };
-  assert.deepEqual(playerStatus({ ...base, state: { phase: "idle" } }), { text: LOCKED_TEXT, error: false, offerContinue: false, offerRegenerate: false });
-  assert.equal(playerStatus({ ...base, state: { phase: "loading", preload: true } }).text, "Preparing audio…");
-  assert.deepEqual(playerStatus({ ...base, state: { phase: "error", message: "No key." }, continueAvailable: true }), { text: "No key.", error: true, offerContinue: true, offerRegenerate: false });
-  assert.equal(playerStatus({ ...base, state: { phase: "error", message: "No key." }, unavailable: true }).text, UNAVAILABLE_TEXT);
-  assert.deepEqual(playerStatus({ ...base, state: { phase: "ready" }, completed: true, loadedOnce: true }), { text: "", error: false, offerContinue: false, offerRegenerate: true });
-  assert.equal(playerStatus({ ...base, state: { phase: "playing", rate: 1 }, loadedOnce: true, lockedText: "Submit unlocks after you listen to the whole dialogue once." }).text, "Submit unlocks after you listen to the whole dialogue once.");
-  assert.equal(playerStatus({ ...base, take: { phase: "ready" }, state: { phase: "ready" }, loadedOnce: true }).text, "New take ready. Listen all the way through once before submitting.");
-  assert.equal(playerStatus({ ...base, take: { phase: "loading" }, state: { phase: "ready" }, loadedOnce: true }).text, "Making a new take…");
-  assert.deepEqual(playerStatus({ ...base, mode: "replay", state: { phase: "idle" } }), { text: "", error: false, offerContinue: false, offerRegenerate: false });
-  assert.equal(playerStatus({ ...base, mode: "replay", state: { phase: "ready" }, loadedOnce: true }).offerRegenerate, true);
+  const idle = playerStatus({ ...base, state: { phase: "idle" } });
+  assert.deepEqual([idle.hint, idle.text, idle.offerRegenerate], [LOCKED_TEXT, "", true]);
+  const loading = playerStatus({ ...base, state: { phase: "loading", preload: true }, preparing: true });
+  assert.deepEqual([loading.text, loading.replaceRegenerate, loading.blockRegenerate], ["Preparing audio…", true, true]);
+  const failed = playerStatus({ ...base, state: { phase: "error", message: "No key." }, continueAvailable: true });
+  assert.deepEqual([failed.text, failed.error, failed.offerContinue, failed.offerRegenerate], ["No key.", true, true, true]);
+  const unavailable = playerStatus({ ...base, state: { phase: "error", message: "No key." }, unavailable: true });
+  assert.deepEqual([unavailable.hint, unavailable.text, unavailable.offerRegenerate], [UNAVAILABLE_TEXT, "", false]);
+  assert.equal(playerStatus({ ...base, state: { phase: "ready" }, completed: true }).hint, "");
+  assert.equal(playerStatus({ ...base, state: { phase: "playing", rate: 1 }, lockedText: "Submit unlocks after you listen to the whole dialogue once." }).hint, "Submit unlocks after you listen to the whole dialogue once.");
+  const take = playerStatus({ ...base, take: { phase: "ready" }, state: { phase: "ready" } });
+  assert.equal(take.announceOnly, true);
+  assert.equal(take.offerRegenerate, true);
+  assert.equal(playerStatus({ ...base, take: { phase: "loading" }, state: { phase: "ready" } }).text, "Making a new take…");
+  const replay = playerStatus({ ...base, mode: "replay", state: { phase: "idle" } });
+  assert.deepEqual([replay.hint, replay.text, replay.offerRegenerate], ["", "", true]);
+  assert.equal(playerStatus({ ...base, mode: "replay", compact: true, state: { phase: "idle" } }).offerRegenerate, false);
   assert.equal(clock(65.9), "1:05");
 });
 
@@ -454,6 +507,30 @@ test("Regenerate audio locks Submit and bounds seeking again until the new take 
   click(parts(container).play);
   await flush();
   assert.equal(medias.at(-1)!.currentTime, 0, "regenerating does not carry the old take's heard prefix");
+});
+
+test("a slow normal load of a known saved clip never shows Preparing; the Play button still waits", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { env } = environment();
+  const container = document.createElement("div");
+  let finish!: (value: LoadedAudio) => void;
+  const dispose = mountAudioControl(container, {
+    load: () => new Promise(resolve => { finish = resolve; }), loadCached: async () => clip(), environment: env,
+    mode: "replay", slot: createPlaybackStore(), signal: new AbortController().signal,
+  });
+  t.after(dispose);
+  await flush();
+  assert.equal(parts(container).wave.dataset.mode, "bars");
+  assert.equal(container.querySelector(".lh-player__hint"), null);
+  click(parts(container).play);
+  assert.equal(parts(container).play.getAttribute("aria-disabled"), "true");
+  assert.equal(parts(container).status, "");
+  t.mock.timers.tick(1000);
+  assert.equal(parts(container).status, "");
+  assert.equal(container.querySelector(".lh-player__status")!.hasAttribute("data-replacing"), false);
+  finish(clip());
+  await flush();
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
 });
 
 test("without a visibility observer, an answered card immediately draws the saved waveform without creating media or an object URL", async () => {
@@ -596,7 +673,7 @@ test("the hear drill gets the new player, preloaded on the open drill and small 
   await flush();
   assert.equal(load.calls(), 1);
   assert.ok(container.querySelector(".lh-player:not(.lh-player--small)"));
-  assert.equal(parts(container).status, LOCKED_TEXT);
+  assert.equal(parts(container).hint, LOCKED_TEXT);
   assert.equal(container.querySelector(".lh-listening-editor__hint"), null, "the status line holds the gate");
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal,
@@ -651,7 +728,7 @@ test("the dialogue keeps its per-line Play and Slower rows; a line plays at its 
     { ui, load: loadDialogue, store, display: { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} }, environment: env });
   await flush();
   assert.equal(calls, 1, "the open dialogue preloads too");
-  assert.equal(parts(container).status, "Submit unlocks after you listen to the whole dialogue once.");
+  assert.equal(parts(container).hint, "Submit unlocks after you listen to the whole dialogue once.");
   click(parts(container).play);
   await flush();
   end();
@@ -899,7 +976,7 @@ test("a card holding the old take when a new one arrives drops it: the old recor
   finishTake(clip());
   await flush();
   assert.equal(store.get("q1").completed, false, "the new take needs its own playback");
-  assert.equal(parts(again.container).regenerateShown, false, "no second paid take is offered before this one is heard");
+  assert.equal(parts(again.container).regenerateShown, true, "the new take can be replaced without having to hear it first");
   // The old recording, playing as the new one arrived, reaches no end that counts.
   old.onended?.call(old as unknown as HTMLAudioElement, new Event("ended"));
   assert.equal(store.get("q1").completed, false);

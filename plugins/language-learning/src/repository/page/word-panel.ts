@@ -79,8 +79,8 @@ interface PanelHost {
   changed(): void;
   /** Whether hearing tests can be posed: speech set up for the language. Assumed while unknown. */
   hearingReady?(language: string): boolean;
-  /** Fills the Play slot next to the word, and the slot under the heading for what Play adds there. */
-  wordPlay?(slots: { play: HTMLElement; more: HTMLElement }, word: WordSummary): void;
+  /** Fills the full-width audio slot under the heading. */
+  wordPlay?(slot: HTMLElement, word: WordSummary): void;
   /** The language's name, for the line under the meaning. */
   languageName?(code: string): string;
   /** Fills the Play slot of a quote from a right answer. */
@@ -146,10 +146,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const node = el(document, "div", "lr-words-panel__head");
     const line = el(document, "div", "lr-words-panel__word");
     line.append(inLanguage(el(document, "span", "lr-words-panel__form", word.form), word.language));
-    const play = el(document, "span", "lr-words-panel__play");
-    line.append(play);
-    const more = el(document, "div", "lr-words-panel__more");
-    host.wordPlay?.({ play, more }, word);
+    const audio = el(document, "div", "lr-words-panel__audio");
+    host.wordPlay?.(audio, word);
     node.append(line, el(document, "p", "lr-words-panel__meaning", detail?.item.meaning ?? word.meaning));
     const sub = el(document, "div", "lr-words-panel__sub");
     if (word.kind === "expression") { const tag = el(document, "span", "lr-words-tag", TAGS.expression); tag.dataset.tag = "expression"; sub.append(tag); }
@@ -161,7 +159,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       sub.append(also);
     }
     if (sub.childNodes.length) node.append(sub);
-    node.append(more);
+    node.append(audio);
     return node;
   }
 

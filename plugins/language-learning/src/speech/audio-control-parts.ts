@@ -58,8 +58,7 @@ export function waveformTransport(document: Document) {
   row.className = "lh-player__row";
   const time = document.createElement("span");
   time.className = "lh-player__time";
-  row.append(time);
-  element.append(play, wave, row);
+  element.append(play, wave, time, row);
   return { element, play, wave, row, time };
 }
 
@@ -73,7 +72,7 @@ export function drawPlayButton(play: HTMLButtonElement, state: ControlState["pla
 }
 
 /** The large Play, the waveform, the time and the "1× | Slower" switch. */
-export function fullPlayer(document: Document, on: { play(): void; choose(rate: PlaybackRate): void; regenerate(): void }) {
+export function fullPlayer(document: Document, status: HTMLElement, on: { play(): void; choose(rate: PlaybackRate): void }, name?: string) {
   const { element, play, wave, row, time } = waveformTransport(document);
   play.dataset.testid = "listening-play";
   const speed = document.createElement("div");
@@ -90,18 +89,16 @@ export function fullPlayer(document: Document, on: { play(): void; choose(rate: 
   slow.title = SLOWER_TITLE;
   slow.dataset.testid = "listening-slow";
   speed.append(normal, slow);
-  const regenerate = regenerateButton(document, on.regenerate);
-  // Keep the existing tab order (Play, 1×, Slower, Regenerate). CSS places Regenerate visually between the time and speed.
-  row.append(speed, regenerate.button);
-  element.append(regenerate.note);
+  // Keep the tab order (Play, 1×, Slower, Regenerate). CSS places the status slot visually before speed.
+  row.append(speed, status);
   play.addEventListener("click", () => on.play());
   normal.addEventListener("click", () => on.choose(1));
   slow.addEventListener("click", () => on.choose(0.75));
   return {
     element, wave, time,
-    render(control: ControlState, status: StatusView) {
-      drawPlayButton(play, control.player.phase, playButtonView(control));
-      regenerate.button.hidden = !status.offerRegenerate;
+    render(control: ControlState) {
+      const view = playButtonView(control);
+      drawPlayButton(play, control.player.phase, view, name ? `${view.label} ${name}` : view.label);
       normal.setAttribute("aria-pressed", String(control.chosen === 1));
       slow.setAttribute("aria-pressed", String(control.chosen === 0.75));
     },
@@ -124,7 +121,7 @@ function regenerateButton(document: Document, run: () => void) {
   button.textContent = "Regenerate audio";
   button.dataset.testid = "listening-regenerate";
   button.title = REGENERATE_NOTE;
-  button.addEventListener("click", run);
+  button.addEventListener("click", () => { if (!button.hidden && button.getAttribute("aria-disabled") !== "true") run(); });
   const note = document.createElement("p");
   note.className = "lh-listening-regenerate__note";
   note.id = `lh-listening-regenerate-${Math.random().toString(36).slice(2)}`;
@@ -134,8 +131,8 @@ function regenerateButton(document: Document, run: () => void) {
   return { button, note };
 }
 
-/** Live status and the retry fallback. A compact player has no time row, so its regenerate button stays here. */
-export function statusLine(document: Document, on: { continueAnotherWay(): void; compactRegenerate?: () => void }) {
+/** A live status and retry fallback. In the full player a busy message takes the action's slot without moving focus. */
+export function statusLine(document: Document, on: { continueAnotherWay(): void; regenerate?: () => void }, compact = false) {
   const line = document.createElement("div");
   line.className = "lh-player__status";
   const status = document.createElement("span");
@@ -146,19 +143,23 @@ export function statusLine(document: Document, on: { continueAnotherWay(): void;
   continueButton.textContent = "Continue another way";
   continueButton.dataset.testid = "listening-continue";
   continueButton.addEventListener("click", () => on.continueAnotherWay());
-  line.append(status, continueButton);
-  const regenerate = on.compactRegenerate && regenerateButton(document, on.compactRegenerate);
+  const regenerate = on.regenerate && regenerateButton(document, on.regenerate);
   if (regenerate) line.append(regenerate.button, regenerate.note);
+  line.append(status, continueButton);
   return {
     element: line,
     render(view: StatusView) {
       if (status.textContent !== view.text) status.textContent = view.text;
+      status.toggleAttribute("data-announce-only", !!view.announceOnly);
       if (view.error) status.dataset.tone = "error"; else delete status.dataset.tone;
       continueButton.hidden = !view.offerContinue;
       if (regenerate) {
         regenerate.button.hidden = !view.offerRegenerate;
-        line.hidden = !view.text && !view.offerContinue && !view.offerRegenerate;
+        if (view.blockRegenerate) regenerate.button.setAttribute("aria-disabled", "true");
+        else regenerate.button.removeAttribute("aria-disabled");
+        line.toggleAttribute("data-replacing", !!view.replaceRegenerate);
       }
+      if (compact) line.hidden = !view.text && !view.offerContinue && !view.offerRegenerate;
     },
   };
 }

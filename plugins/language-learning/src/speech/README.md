@@ -104,14 +104,15 @@ plugin keeps the key; use **Delete** to remove it.
 
 ## Learner experience
 
-- A listening question shows a player above the question: a large round **Play** (it
-  becomes **Pause** while playing, then **Resume**), a waveform that fills as the clip
-  plays, the time, and a **1× | Slower** switch. Slower is 0.75×. Both speeds use the same
-  recording with pitch preservation, and switching takes effect at once, also mid-play.
-  Every question starts at 1× until the learner has chosen a speed. The player starts at
-  the left edge, with Play centred on the waveform. An empty waveform keeps its space
-  before audio arrives. The waveform is drawn from the decoded clip; where the browser
-  can't decode it a plain progress line stands in. Before the first full listen, click
+- A listening question shows a player above the question. An outlined **Play** button
+  sits beside the waveform at the same height, with the time directly below the button.
+  Play becomes **Pause** while playing, then **Resume**. The waveform fills the available
+  width with thin bars, even in a narrow panel. An empty waveform keeps its space before
+  audio arrives. The **1× | Slower** switch sits at the end of the time row. Slower is
+  0.75×. Both speeds use the same recording with pitch preservation, and switching takes
+  effect at once, also mid-play. Every question starts at 1× until the learner has chosen
+  a speed. The waveform is drawn from the decoded clip; where the browser can't decode it
+  a plain progress line stands in. Before the first full listen, click
   the waveform while playing or paused to jump within the part already heard. After a
   full listen (or when replaying an answered card), click anywhere in the clip.
   Single-line replay remains separate.
@@ -130,10 +131,14 @@ plugin keeps the key; use **Delete** to remove it.
   stays visible while the playable clip's waveform is drawn. If you click the preview
   before **Play**, playback starts there only if the playable audio matches the
   preview; otherwise it starts at the beginning.
-- The status area under the player reserves one line and grows if needed for a longer
-  message or **Continue another way**. The drill uses the same player (small on the answered card and the
-  submitted drill). The lesson summary's rows get the dialogue line rows' small **Play**
-  and **Slower** buttons instead, with no waveform or time.
+- The status shares the **Regenerate audio** slot, between the time and speed switch.
+  A slow load may show **Preparing audio…** there; if the preview found saved audio,
+  Play shows its waiting state without that message. Errors can wrap and **Continue
+  another way** is offered beside the error when available. Open cards keep a separate
+  reserved line for the Submit reminder. Answered cards, submitted drills and the word
+  page use the same transport without the reminder. Dictogloss uses it without speed,
+  seeking or Regenerate. Lesson summary rows and individual dialogue lines keep the small
+  **Play** and **Slower** buttons, with no waveform or time.
 - The answer is single-answer multiple choice or free recall, chosen by the agent.
   Options are shuffled per question.
 - **Submit** unlocks only after one **full playback**: one play from start to end at
@@ -149,9 +154,9 @@ plugin keeps the key; use **Delete** to remove it.
   leaves listening **unassessed**; it is never a wrong answer. A later successful
   playback undoes this choice.
 - **Regenerate audio**: speech models are non-deterministic, so each take of the same text
-  sounds a little different, and now and then one comes out wrong. Once a clip has loaded
-  (on an open question: once it has been heard all the way through), **Regenerate audio**
-  appears quietly between the time and the speed switch, where space is already reserved.
+  sounds a little different, and now and then one comes out wrong. **Regenerate audio**
+  is available before the first Play, unless you chose **Continue another way**. The
+  button's slot shows progress while a take is made, then the action returns.
   It asks ElevenLabs for a new
   take of the same spoken text and replaces the saved clip, so later replays use the new
   one. It doesn't play by itself; press **Play**. On a pending question, Submit locks again
@@ -256,7 +261,7 @@ it shows the cache warning and generates the audio again.
 ## Privacy and cost
 
 An open listening question, an open dialogue question, an open drill that plays audio and an open dictogloss ask for
-their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). Answered listening and dialogue cards and submitted drills near the visible area look for already saved audio to draw their waveform. That lookup does not call ElevenLabs, change the cache, or show an error on a miss.
+their audio once the card is open, not while it is collapsed or waiting for its reveal (a dictogloss only while a listen is left and its text is not shown). Answered listening and dialogue cards, submitted drills and the word page near the visible area look for already saved audio to draw their waveform. That lookup does not call ElevenLabs, change the cache, or show an error on a miss.
 Otherwise audio is asked for when the learner presses a button: **Play** on an answered card, a dialogue line,
 a lesson summary row or the word page, **Play all** in a correction scene, **Regenerate audio**, or **Read aloud**.
 The spoken text, voice, model and, where it applies, language are sent to ElevenLabs when that exact audio is not

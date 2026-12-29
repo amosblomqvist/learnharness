@@ -21,7 +21,7 @@ import { editorEntry, editorKeys } from "./editor-keys.ts";
 
 import { browserEnvironment, type PlayerEnvironment } from "./audio-control.ts";
 import { drawPlayButton, statusLine, waveformTransport } from "./audio-control-parts.ts";
-import { INITIAL_CONTROL, playButtonView } from "./audio-control-state.ts";
+import { INITIAL_CONTROL, playButtonView, preparingAudio } from "./audio-control-state.ts";
 import { mountWaveform } from "./waveform-view.ts";
 
 /** The card's text. */
@@ -152,7 +152,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   const { element: transport, play, wave, row, time } = waveformTransport(document);
   play.classList.add("lh-dictogloss__play");
   const count = element(document, "span", "lh-player__listen-count lh-dictogloss__count");
-  row.append(count);
   wave.classList.add("lh-dictogloss__progress");
   wave.removeAttribute("aria-hidden");
   wave.setAttribute("role", "progressbar");
@@ -163,11 +162,12 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     publish();
   } });
   status.element.querySelector('[role="status"]')?.classList.add("lh-dictogloss__status");
-  player.append(transport, status.element);
+  row.append(count, status.element);
+  player.append(transport);
   root.append(player);
   const env = { ...browserEnvironment(document.defaultView), ...deps.media };
   const waveform = mountWaveform(document, wave, time, {
-    decode: env.decode, watch: env.watch, position: () => speech.position(), rate: () => 1,
+    decode: env.decode, watch: env.watch, observeWidth: env.observeWidth, position: () => speech.position(), rate: () => 1,
     progress: fraction => wave.setAttribute("aria-valuenow", String(reachedEnd ? 100 : Math.round(fraction * 100))),
   });
   const button = (text: string, className: string) => { const b = element(document, "button", `lh-listening-button ${className}`, text); b.type = "button"; return b; };
@@ -293,7 +293,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     ended: () => { reachedEnd = true; apply(); publish(); },
   });
-  cleanups.push(() => { waveform.dispose(); speech.dispose(); });
+  const preparing = preparingAudio(() => apply());
+  cleanups.push(() => { preparing.dispose(); waveform.dispose(); speech.dispose(); });
 
   play.addEventListener("click", () => {
     if (state.phase === "playing") { speech.pause(); return; }
@@ -315,11 +316,11 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       .then(() => { showing = false; if (!disposed) { apply(); publish(); } });
   });
 
-  const statusText = (): string => {
+  const statusText = (showPreparing: boolean): string => {
     // After "Continue another way" the card's own line for that state speaks; no speech error stays beside it.
     if (record().audioUnavailable) return "";
     if (state.phase === "error") return state.message ?? "";
-    if (state.phase === "loading") return DICTOGLOSS_CARD_TEXT.loading;
+    if (state.phase === "loading" || prepared.status === "loading") return showPreparing ? DICTOGLOSS_CARD_TEXT.loading : "";
     if (errored()) return prepared.message ?? "";
     if (state.phase === "playing") return DICTOGLOSS_CARD_TEXT.playing(Math.max(1, listens ?? 1));
     if (state.phase === "paused") return DICTOGLOSS_CARD_TEXT.paused;
@@ -330,7 +331,6 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     if (draft.textShown) return DICTOGLOSS_CARD_TEXT.locked;
     if (listens === null) return "";
     if (listens >= DICTOGLOSS_LISTENS) return DICTOGLOSS_CARD_TEXT.locked;
-    if (prepared.status === "loading") return DICTOGLOSS_CARD_TEXT.loading;
     return listens === 1 ? DICTOGLOSS_CARD_TEXT.between : DICTOGLOSS_CARD_TEXT.ready;
   };
 
@@ -345,7 +345,8 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     drawPlayButton(play, playerState.phase, view, label);
     play.disabled = !busy(state.phase) && (!playable() || unavailable);
     count.textContent = DICTOGLOSS_CARD_TEXT.count(Math.min(DICTOGLOSS_LISTENS, Math.max(1, listens ?? 1)));
-    status.render({ text: statusText(), error: error && !unavailable, offerContinue: error && record().failures >= 2 && !unavailable, offerRegenerate: false });
+    const showPreparing = preparing.update(!unavailable && (prepared.status === "loading" || (state.phase === "loading" && prepared.status !== "ready")));
+    status.render({ text: statusText(showPreparing), error: error && !unavailable, offerContinue: error && record().failures >= 2 && !unavailable, offerRegenerate: false });
     waveform.draw();
     if (!draft.dontKnow && !draft.textShown && box.value !== draft.rebuild) box.value = draft.rebuild;
     box.disabled = !active || !open || !!draft.dontKnow;
