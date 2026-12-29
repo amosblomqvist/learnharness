@@ -186,7 +186,7 @@ function mountWordsGrid(slots: { chips: HTMLElement; count: HTMLElement; results
   const clearButton = plainButton(document, "lr-words-clear", CLEAR, clear);
   const anyLevel = { value: "", label: LEVEL_ANY };
   slots.chips.hidden = true;
-  slots.chips.append(...chips.slice(0, -1).map(chip => chip.node), levelSlot, chips.at(-1)!.node, clearButton);
+  slots.chips.append(...chips.map(chip => chip.node), levelSlot, clearButton);
   const level = deps.ui.mountSelect(levelSlot, { label: LEVEL_FILTER, value: "", options: [anyLevel], disabled: true,
     onChange: level => update(s => ({ ...s, level })) }, { signal });
 
@@ -206,6 +206,7 @@ function mountWordsGrid(slots: { chips: HTMLElement; count: HTMLElement; results
       count.textContent = String(counts.filters[key]);
     }
     staleCount.textContent = counts.outOfDate ? outOfDateCount(counts.outOfDate) : "";
+    levelSlot.toggleAttribute("data-active", !!state.level);
     level.update({ value: state.level, disabled: false, options: [anyLevel, ...LEVEL_KEYS.map(value => ({ value,
       label: `${value === NOT_ASSESSED_KEY ? NOT_ASSESSED : levelName(value)} (${counts.levels[value] ?? 0})`,
     }))] });
@@ -390,7 +391,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   });
   /** What the last "Process now" said when it could not run everything, until the next press. */
   let notice: string | null = null, busy = false, last: WordsOverview | null = null;
-  const processProps = (running: boolean) => ({ label: running ? STATUS.processing : STATUS.process, disabled: running, size: "sm" as const, variant: "outline" as const,
+  const processProps = (running: boolean) => ({ label: running ? STATUS.processing : STATUS.process, disabled: running, size: "xs" as const, variant: "ghost" as const,
     onClick: async () => {
       busy = true; notice = null;
       if (last) drawStatus(last);

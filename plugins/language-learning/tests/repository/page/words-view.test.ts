@@ -109,7 +109,7 @@ test("filters show their counts, combine, and one Clear clears them", async () =
   assert.equal(count("readsNotHeard"), "3");
   assert.equal(count("missed"), "2");
   assert.equal(count("pronunciation"), "4");
-  assert.equal(chip(container, "pronunciation").querySelector(".lr-words-chip__sub")!.textContent, "· 1 out of date");
+  assert.equal(chip(container, "pronunciation").querySelector(".lr-words-chip__sub")!.textContent, "(1 out of date)");
   assert.equal(container.querySelector(".lr-words-clear"), null, "nothing to clear");
   chip(container, "due").click();
   assert.equal(chip(container, "due").getAttribute("aria-pressed"), "true");

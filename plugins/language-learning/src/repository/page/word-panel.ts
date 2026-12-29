@@ -7,10 +7,10 @@ import type { LadderStep, LadderTrack, LadderView } from "../tools.ts";
 import type { PronunciationShown, WordSummary } from "./words-model.ts";
 import { el, inLanguage, levelName, plainButton, pronunciationLine, shortDate } from "./words-nodes.ts";
 import {
-  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, MARKS, MISTAKE_LABELS, NEXT_TEST, NEXT_WORD,
-  NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE,
-  SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS, assessedNote,
-  byStep, dueOn, helpedNote, movedNote, overdueSince, reliableUntil, showAll, stillNeeds, unpromptedLine,
+  CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, MARKS, MISTAKE_LABELS, MOVED_NOTE, NEXT_TEST, NEXT_WORD,
+  NOT_ASSESSED, NO_EXAMPLES, NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE,
+  SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS,
+  byStep, dueOn, helpedNote, overdueSince, reliableUntil, showAll, stillNeeds, unpromptedLine,
 } from "./words-text.ts";
 
 /** One observation of the item-detail handler, newest first. `step` is the ladder step it was given to; `fixed`
@@ -64,7 +64,7 @@ function allOneDay(observations: readonly WordObservation[]): boolean {
   return days.length > 1 && days.every(d => d === days[0]);
 }
 const stepName = (form: string) => (STEP_NAMES as Record<string, string>)[form] ?? form;
-const placeText = (o: WordObservation) => (o.step ? `${TRACK_NAMES[o.step.track]} · ${stepName(o.step.form)}` : o.task === "unprompted" ? UNPROMPTED_PLACE : "");
+const placeText = (o: WordObservation) => (o.step ? `${TRACK_NAMES[o.step.track]}: ${stepName(o.step.form)}` : o.task === "unprompted" ? UNPROMPTED_PLACE : "");
 
 /** What the panel needs from the page around it. */
 interface PanelHost {
@@ -113,20 +113,32 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const player = quotePlayers.get(entry);
     if (player) { player.shown = shown; drawQuote(player); }
   };
-  const sections = new Map<SectionKey, { node: HTMLElement; handle: ReturnType<PanelHost["ui"]["mountDisclosure"]> }>();
-  const section = (key: SectionKey, content: HTMLElement, count?: number) => {
+  const sections = new Map<SectionKey, { node: HTMLElement; stat: HTMLElement; handle: ReturnType<PanelHost["ui"]["mountDisclosure"]> }>();
+  /** One full-width row that folds its content, with its count at the right end. */
+  const section = (key: SectionKey, content: HTMLElement, count = 0) => {
     content.classList.add("lr-words-section__body");
-    const label = count ? `${SECTIONS[key]} · ${count}` : SECTIONS[key];
+    const statText = count ? String(count) : "";
     const existing = sections.get(key);
-    if (existing) { existing.handle.update({ label, content }); return existing.node; }
+    if (existing) { existing.stat.textContent = statText; existing.handle.update({ content }); return existing.node; }
     const node = el(document, "section", "lr-words-section");
     node.dataset.section = key;
-    const handle = host.ui.mountDisclosure(node, { label, content, expanded: sectionOpen(key), onChange: open => {
+    const stat = el(document, "span", "lr-words-section__stat", statText), fold = el(document, "div", "lr-words-section__fold");
+    node.append(stat, fold);
+    const handle = host.ui.mountDisclosure(fold, { label: SECTIONS[key], content, expanded: sectionOpen(key), onChange: open => {
       expanded.set(key, open);
       if (key === "met") quotePlayers.forEach(drawQuote);
       handle.update({ expanded: open });
     } }, { signal: host.signal });
-    sections.set(key, { node, handle });
+    sections.set(key, { node, stat, handle });
+    return node;
+  };
+  /** The one look for an empty section and for notes under its content. */
+  const small = (text: string) => el(document, "p", "lr-words-small", text);
+  /** A date, always at the right end of its line. */
+  const dateAt = (iso: string) => el(document, "span", "lr-words-date", shortDate(iso));
+  const levelBadge = (level: string) => {
+    const node = el(document, "span", "lr-words-level__name", levelName(level));
+    node.dataset.level = level;
     return node;
   };
   /** The newest five, then "Show all N" / "Show newest five". Focus follows the press inside that list only. */
@@ -169,10 +181,9 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     node.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/>${MARK_INNER[FILL[state]]}</svg>`;
     return node;
   };
-  const sessionLink = (o: { chat_id: string; chatTitle: string | null; chatCreatedAt: string | null }) => {
+  const sessionLink = (o: { chat_id: string; chatTitle: string | null }) => {
     if (o.chatTitle === null) return el(document, "span", "lr-words-session lr-words-session--gone", DELETED_CHAT);
-    const title = o.chatTitle || UNTITLED_CHAT;
-    return plainButton(document, "lr-words-session", o.chatCreatedAt ? `${title} · ${shortDate(o.chatCreatedAt)}` : title, () => host.app.openSession(o.chat_id));
+    return plainButton(document, "lr-words-session", o.chatTitle || UNTITLED_CHAT, () => host.app.openSession(o.chat_id));
   };
 
   function headText(word: WordSummary, detail: WordDetail | null): HTMLElement[] {
@@ -208,12 +219,15 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const latest = detail.assessments[0];
     const moved = latest?.model === "code";
     const node = el(document, "div");
-    const box = el(document, "div", "lr-words-level");
     const level = latest?.level ?? word.level;
-    box.append(el(document, "span", "lr-words-level__name", levelName(level ?? null)));
-    if (latest) box.append(el(document, "span", "lr-words-small", (moved ? movedNote : assessedNote)(shortDate(latest.created_at))));
-    node.append(box);
-    if (allOneDay(detail.observations)) node.append(el(document, "p", "lr-words-small", ONE_DAY));
+    if (level) {
+      const line = el(document, "div", "lr-words-level");
+      line.append(levelBadge(level));
+      if (latest) line.append(dateAt(latest.created_at));
+      node.append(line);
+    } else node.append(small(`${NOT_ASSESSED}.`));
+    if (moved) node.append(small(MOVED_NOTE));
+    if (allOneDay(detail.observations)) node.append(small(ONE_DAY));
     return section("level", node);
   }
 
@@ -264,7 +278,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     } else nextLine.textContent = HEARD_DONE_LINE;
     box.append(nextLine);
     // The heard next test still shows without speech, with a note.
-    if (track === "heard" && next && host.hearingReady && !host.hearingReady(language)) box.append(el(document, "p", "lr-words-small", HEARING_NEEDS_SPEECH));
+    if (track === "heard" && next && host.hearingReady && !host.hearingReady(language)) box.append(small(HEARING_NEEDS_SPEECH));
     return box;
   }
 
@@ -273,7 +287,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const both = el(document, "div", "lr-words-ladders");
     both.append(ladder("written", detail.ladder.written, detail.ladder.next_test, word.language), ladder("heard", detail.ladder.heard, detail.ladder.next_heard, word.language));
     node.append(both);
-    if (detail.unprompted > 0) node.append(el(document, "p", "lr-words-unprompted", unpromptedLine(detail.unprompted)));
+    if (detail.unprompted > 0) node.append(el(document, "p", "lr-words-small lr-words-unprompted", unpromptedLine(detail.unprompted)));
     return section("ladders", node);
   }
 
@@ -291,7 +305,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     line.append(...marks);
     const place = placeText(o);
     if (place) line.append(el(document, "span", undefined, place));
-    line.append(sessionLink(o));
+    line.append(sessionLink(o), dateAt(o.occurred_at));
     return line;
   };
 
@@ -299,7 +313,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     // Every wrong or partial answer, helped or not, and each unnatural one, newest first.
     const list = newestFirst(detail.observations.filter(o => isMistake(o) || (isAnswer(o) && o.outcome === "right" && unnaturalWording(o.usage))));
     const node = el(document, "div");
-    if (!list.length) { node.append(el(document, "p", "lr-words-small", NO_MISTAKES)); return section("mistakes", node); }
+    if (!list.length) { node.append(small(NO_MISTAKES)); return section("mistakes", node); }
     limited(node, "mistakes", list.map(o => {
       const item = el(document, "div", "lr-words-entry");
       const unnatural = o.outcome === "right" ? unnaturalWording(o.usage) : null;
@@ -320,13 +334,14 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   function metSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const list = newestFirst(detail.observations);
     const node = el(document, "div");
+    if (!list.length) { node.append(small(NO_EXAMPLES)); return section("met", node); }
     limited(node, "met", list.map(o => {
       const item = el(document, "div", "lr-words-entry");
       if (o.claim !== null) {
         // Claims as plain dated lines.
         item.append(el(document, "p", "lr-words-claim", (CLAIMS as Record<string, string>)[o.claim] ?? o.claim));
         const line = el(document, "div", "lr-words-entry__meta");
-        line.append(el(document, "span", undefined, shortDate(o.occurred_at)), sessionLink(o));
+        line.append(sessionLink(o), dateAt(o.occurred_at));
         item.append(line);
         return item;
       }
@@ -363,17 +378,19 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
 
   function scheduleSection(word: WordSummary, detail: WordDetail): HTMLElement {
     const s = detail.schedule;
-    let next: string;
-    if (detail.said_unknown) next = SCHEDULE.saidUnknown;
     // A word whose only claims are a tap for its meaning waits for an answer. A word with other claims only gets a
-    // schedule from the store like any other, and is due when it says so.
-    else if (!s || detail.waits_for_answer) next = SCHEDULE.notYet;
-    else if (detail.dueNow) next = word.dueState === "overdue" ? overdueSince(shortDate(s.due)) : SCHEDULE.dueNow;
+    // schedule from the store like any other, and is due when it says so. Unscheduled, there is nothing to list.
+    if (detail.said_unknown || !s || detail.waits_for_answer) {
+      const node = el(document, "div");
+      node.append(small(detail.said_unknown ? SCHEDULE.saidUnknown : SCHEDULE.notYet));
+      return section("schedule", node);
+    }
+    let next: string;
+    if (detail.dueNow) next = word.dueState === "overdue" ? overdueSince(shortDate(s.due)) : SCHEDULE.dueNow;
     else if (word.dueState === "today") next = SCHEDULE.laterToday;
     else next = dueOn(shortDate(s.due), Math.max(1, Math.ceil((Date.parse(s.due) - Date.now()) / 86_400_000)));
     const grid = el(document, "div", "lr-words-schedule");
-    // A word that is not scheduled has no last review to show.
-    const rows = [[SCHEDULE.next, next], ...(detail.said_unknown || detail.waits_for_answer ? [] : [[SCHEDULE.last, s?.last_review ? `${shortDate(s.last_review)}.` : SCHEDULE.none]]), [SCHEDULE.lapses, String(s?.lapses ?? 0)]];
+    const rows = [[SCHEDULE.next, next], [SCHEDULE.last, s.last_review ? shortDate(s.last_review) : SCHEDULE.none], [SCHEDULE.lapses, String(s.lapses)]];
     for (const [key, value] of rows) {
       grid.append(el(document, "span", "lr-words-schedule__key", key!), el(document, "span", "lr-words-schedule__value", value!));
     }
@@ -382,15 +399,15 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
 
   function decidedSection(detail: WordDetail): HTMLElement {
     const details = el(document, "div");
-    const card = () => el(document, "div", "lr-words-card");
-    if (!detail.assessments.length) { const c = card(); c.textContent = DECIDED.noAssessment; details.append(c); }
     const assessments = detail.assessments.map(a => {
-      const c = card();
-      c.append(el(document, "b", undefined, `${levelName(a.level)} · ${shortDate(a.created_at)}`), el(document, "br"));
-      c.append(el(document, "b", undefined, DECIDED.reason), ` ${a.reason}`, el(document, "br"), el(document, "b", undefined, DECIDED.weak), ` ${a.weak_points || DECIDED.noWeak}`);
-      return c;
+      const item = el(document, "div", "lr-words-entry"), line = el(document, "div", "lr-words-level");
+      line.append(levelBadge(a.level), dateAt(a.created_at));
+      item.append(line, small(a.reason));
+      if (a.weak_points) item.append(small(`${DECIDED.weak} ${a.weak_points}`));
+      return item;
     });
-    if (assessments.length) limited(details, "assessments", assessments);
+    if (!assessments.length) details.append(small(DECIDED.noAssessment));
+    else limited(details, "assessments", assessments);
     return section("decided", details);
   }
 
@@ -455,7 +472,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     host.wordPlay?.(audio, word);
     const nodes: HTMLElement[] = [head];
     if (error !== null) nodes.push(el(document, "p", "lr-error", error));
-    else if (!detail) nodes.push(el(document, "p", "lr-words-small", PANEL_LOADING));
+    else if (!detail) nodes.push(small(PANEL_LOADING));
     else nodes.push(pronunciationSection(word, detail), levelSection(word, detail), laddersSection(word, detail), mistakesSection(word, detail),
       metSection(word, detail), scheduleSection(word, detail), decidedSection(detail));
     for (const [key, { node, handle }] of sections) if (!nodes.includes(node)) { handle.dispose(); sections.delete(key); }
