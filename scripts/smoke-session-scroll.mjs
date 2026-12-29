@@ -449,6 +449,17 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await delay(450);
 					const nearEnd = await geometry();
 					assert.ok(nearEnd.toEnd > 0 && nearEnd.toEnd <= 2, JSON.stringify(nearEnd));
+					const loneStart = await startTrace(page, bar);
+					await page.mouse.wheel({ deltaX: 2, deltaY: 1 });
+					await delay(350);
+					const loneTrace = await page.evaluate(() => window.stopScrollSmokeTrace());
+					assert.ok(loneTrace.some(sample => sample.top > loneStart.top), "lone native diagonal reaches the rounded bottom");
+					assert.ok(loneTrace.every(sample => sample.folded), "a lone pixel of mixed-axis return cannot reveal");
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
+					});
+					await delay(450);
 					const jitterStart = await startTrace(page, bar);
 					await wheelTranscriptPadding(page, 80, "short opening pull at the rounded bottom");
 					await page.mouse.wheel({ deltaX: 2, deltaY: 0 }); // pure horizontal sample

@@ -3473,7 +3473,14 @@ export function DockOverlay({
 				resistance.reset();
 				if (inside) openResistance.reset();
 				if (event.ctrlKey || event.shiftKey || event.defaultPrevented) { openResistance.reset(); returnIntent.reset(); }
-				else if (!vertical && event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) returnIntent.keepAlive(performance.now());
+				else if (!vertical && event.deltaMode === 0 && Math.max(Math.abs(event.deltaX), Math.abs(event.deltaY)) <= 4) {
+					// A lone downward diagonal may natively move one pixel at
+					// the bottom. Own that return without stealing a held pull,
+					// so position fallback cannot reveal on trackpad jitter.
+					if (event.deltaY > 0 && !expandedRef.current && pendingRef.current && !openResistance.active()) {
+						returnIntent.wheel(true, performance.now());
+					} else returnIntent.keepAlive(performance.now());
+				}
 				return false;
 			}
 			if (event.deltaY >= 0) {
