@@ -4,14 +4,14 @@ import type { PlayerEnvironment } from "./audio-control.ts";
 import { AUDIO_TAG, readDialogueGrading, roleKey, speakerRole, voicedLines, type DialogueAnswer, type DialoguePayload } from "./dialogue-contract.ts";
 import type { DisplaySettings } from "./dialogue-editor.ts";
 import { element } from "./dom.ts";
-import { DONT_KNOW_LABEL } from "./dont-know.ts";
+import { mountAnswerSection, mountLearnerText, mountSkippedAnswer, mountWhySection, type DisclosureUi, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { DIALOGUE_CLIPS, lineStarted, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
 import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import type { LineRange, LoadedAudio, LoadOptions } from "./player.ts";
 import type { LineTimings } from "./engine/provider.ts";
-import { audioUnavailableNote, combine, markdown, mountBadge, mountCommittedRow, mountConfidenceRecord, mountListeningOptions, mountWhy, type AnsweredContext, type ChoiceCardUi, type Ui } from "./views.ts";
+import { audioUnavailableNote, combine, markdown, mountBadge, mountConfidenceRecord, mountListeningOptions, type AnsweredContext, type ChoiceCardUi, type Ui } from "./views.ts";
 import { dialogueOptionSeed } from "../option-order.ts";
-import { answerText, inLanguage, inOwnScript, textDirection } from "../repository/page/words-nodes.ts";
+import { inLanguage, inOwnScript, textDirection } from "../repository/page/words-nodes.ts";
 
 export type DialogueAudioResult = LoadedAudio & { segments: LineTimings };
 export type LoadDialogue = (lines: { text: string; voiceId: string }[], language: string, options?: LoadOptions) => Promise<DialogueAudioResult>;
@@ -159,7 +159,7 @@ function transcriptLine(document: Document, role: string, text: string, language
 }
 
 /** Answered dialogue: a result per question, then the transcript with whole and line replay. */
-export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: ChoiceCardUi; load: LoadDialogue; loadCached?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
+export function mountDialogueAnswered(container: HTMLElement, props: AnsweredContext<DialoguePayload, DialogueAnswer>, deps: { ui: ChoiceCardUi & DisclosureUi & LearnerAnswerUi; load: LoadDialogue; loadCached?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
@@ -197,11 +197,11 @@ export function mountDialogueAnswered(container: HTMLElement, props: AnsweredCon
           const result = grading.questions.find(result => result.index === index + 1);
           cleanups.push(mountListeningOptions(item, deps.ui, question.prompt, question.options, question.correctAnswer, given && "choice" in given ? given.choice : undefined, dialogueOptionSeed(props.questionId, index), payload.language, signal, result));
           if (given && "choice" in given) cleanups.push(mountConfidenceRecord(item, deps.ui, given.confidence, `Confidence for question ${index + 1}`, signal));
-          if (question.explanation?.trim()) cleanups.push(mountWhy(item, deps.ui, question.explanation, signal));
+          cleanups.push(mountWhySection(item, deps.ui, question.explanation, signal));
         } else {
-          if (given && "text" in given) item.append(answerText(element(document, "p", "lh-listening-recall-answer lh-prose", `“${given.text}”`), given.text, payload.language));
-          else if (given && "dontKnow" in given) item.append(element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL));
-          cleanups.push(mountCommittedRow(item, deps.ui, question.correctAnswer, signal));
+          if (given && "text" in given) cleanups.push(mountLearnerText(item, deps.ui, given.text, signal, payload.language));
+          else if (given && "dontKnow" in given) cleanups.push(mountSkippedAnswer(item));
+          cleanups.push(mountAnswerSection(item, deps.ui, "Answer", [{ markdown: question.correctAnswer, dir: "auto" }], signal));
         }
         list.append(item);
       });

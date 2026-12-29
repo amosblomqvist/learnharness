@@ -1,6 +1,7 @@
 /** The correction scene's audio, with a fake load and a fake Audio element carrying synthetic line timings. */
 import type { MountContext } from "../../../src/speech/question-props.ts";
 import assert from "node:assert/strict";
+import { answerWidgets } from "../../option-widgets.ts";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 
@@ -30,7 +31,7 @@ function mountButton(root: HTMLElement, first: ButtonProps) {
   root.append(node);
   return { update(next: Partial<ButtonProps>) { props = { ...props, ...next }; draw(); }, dispose() { node.remove(); } };
 }
-const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountButton } as never;
+const ui = { ...answerWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountButton } as never;
 
 const payload: ScenePayload = {
   moment: "unnatural", target: [{ form: "Verzögerung" }], language: "de", setting: "You work at a garage.",

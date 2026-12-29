@@ -135,9 +135,8 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
         apply();
         publish();
       });
-      const actions = element(document, "div", "lh-typed-actions");
-      actions.append(dontKnow.button);
-      item.append(textarea, actions);
+      dontKnow.button.classList.add("lh-dont-know-fallback");
+      item.append(textarea, dontKnow.button);
       textareas[index] = textarea;
       dontKnows[index] = dontKnow;
     }

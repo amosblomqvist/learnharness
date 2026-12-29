@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { answerWidgets } from "../../option-widgets.ts";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { giveStart, mountStoryEditor, mountStorySubmitted, readStoryDraft, storyRenderer, storyState } from "../../../src/repository/cards/story-card.ts";
 import type { StoryPayload } from "../../../src/repository/questions/story-relay.ts";
-import { newDocument, trackFocus } from "../words-dom.ts";
+import { newDocument, press, trackFocus } from "../words-dom.ts";
 
 const story: StoryPayload = {
   target: [{ id: 1 }], form: "own_sentence", cue: "逛",
@@ -29,20 +30,20 @@ it("the editor's state: empty, a sentence, a start put in the box, and \"I don't
 
 const ui = () => {
   const badges: string[] = [];
-  return { badges, ui: { mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; }, mountMarkdown: () => ({ update() {}, dispose() {} }) } };
+  return { badges, ui: { ...answerWidgets, mountBadge: (slot: HTMLElement, props: { text: string }) => { badges.push(props.text); slot.textContent = props.text; return { update() {}, dispose() {} }; }, mountMarkdown: () => ({ update() {}, dispose() {} }) } };
 };
 
 function mount(payload: StoryPayload, active = true) {
   const document = newDocument();
-  const container = document.createElement("div");
-  document.body.append(container);
+  const container = document.createElement("div"), submitRowContainer = document.createElement("div");
+  document.body.append(container, submitRowContainer);
   const states: unknown[] = [];
-  const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active, submission: { status: "empty" },
+  const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active, submitRowContainer, submission: { status: "empty" },
     input: { statement: "Continue the story.", payload: { ...payload, modelSolution: "下午他去逛了公园。" } }, onChange: (state: unknown) => states.push(state) } as never);
   const buttons = [...container.querySelectorAll("button")] as HTMLButtonElement[];
   const click = (node: HTMLElement) => node.dispatchEvent(new document.defaultView!.Event("click"));
   return { document, container, states, handle, click, box: container.querySelector("textarea")!,
-    start: buttons.find(b => b.textContent === "Give me a start")!, dontKnow: buttons.find(b => b.textContent === "I don't know")! };
+    start: buttons.find(b => b.textContent === "Give me a start")!, dontKnow: submitRowContainer.querySelector("button")!, submitRowContainer };
 }
 
 it("\"Give me a start\" is remembered in the backend, so a card mounted again after a reload keeps the start and the turn helped", async () => {
@@ -202,29 +203,28 @@ it("\"Give me a start\" puts the start in the box once and makes the turn helped
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", text: "下午他去 逛了公园。", startShown: true } }, "the sentence comes back");
 });
 
-it("Tab moves through the card in reading order, the box, \"I don't know\" and \"Give me a start\", then goes to the host; Enter presses a focused button and never sends the answer", () => {
-  const { box, start, dontKnow, handle, document, states } = mount(story);
+it("Tab walks to Give me a start; Down from the end of the sentence reaches I don't know beside Submit", () => {
+  const { box, start, dontKnow, handle, document, states, submitRowContainer } = mount(story);
   trackFocus(document);
-  // trackFocus stubs focus on buttons; the box takes the same stub.
-  Object.defineProperty(Object.getPrototypeOf(box), "focus", { configurable: true, writable: true, value: Object.getPrototypeOf(start).focus });
   assert.equal(handle.handleKeyDown?.("Tab"), "pass", "nothing of the card is focused: the host's Tab");
   box.focus();
   assert.equal(handle.handleKeyDown!("Tab"), "handled");
-  assert.ok(document.activeElement === dontKnow, "the box, then \"I don't know\"");
-  assert.equal(handle.handleKeyDown!("Tab"), "handled");
-  assert.ok(document.activeElement === start, "then \"Give me a start\"");
+  assert.equal(document.activeElement, start, "Tab skips the Submit-row toggle");
   assert.equal(handle.handleKeyDown!("Tab"), "pass", "past the last button the host's Tab goes on to Your thinking");
-  assert.equal(handle.handleKeyDown!("Enter"), "handled", "Enter on a button is the button's");
-  assert.equal(box.value, story.start, "it pressed \"Give me a start\"");
-  assert.ok(document.activeElement === box);
+  assert.equal(handle.handleKeyDown!("Enter"), "handled", "Enter on a walked button is the button's");
+  assert.equal(box.value, story.start, "it pressed Give me a start");
+  assert.equal(document.activeElement, box);
   assert.equal(handle.handleKeyDown!("Enter"), "pass", "Enter in the box goes to the host, which sends a ready sentence");
-  assert.equal(handle.handleKeyDown!("Tab"), "handled");
-  assert.ok(document.activeElement === dontKnow, "a used \"Give me a start\" is skipped");
-  assert.equal(handle.handleKeyDown!("Tab"), "pass");
-  handle.handleKeyDown!("Enter");
+  assert.equal(handle.handleKeyDown!("Tab"), "pass", "a used Give me a start is skipped");
+  Object.assign(box, { selectionStart: box.value.length, selectionEnd: box.value.length });
+  assert.equal(press(box, "ArrowDown").defaultPrevented, true);
+  assert.equal(document.activeElement, dontKnow);
+  assert.equal(dontKnow.parentElement, submitRowContainer);
+  assert.equal(handle.handleKeyDown!("Enter"), "handled");
   assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, startShown: true } });
-  dontKnow.focus();
-  assert.equal(handle.handleKeyDown!("Tab"), "pass", "with the box locked, \"I don't know\" is the only stop");
+  assert.equal(handle.handleKeyDown!("Tab"), "pass");
+  handle.dispose();
+  assert.equal(submitRowContainer.childElementCount, 0);
 });
 
 it("an inactive card locks the box and both buttons", () => {
@@ -234,7 +234,7 @@ it("an inactive card locks the box and both buttons", () => {
   assert.ok(!box.disabled && !start.disabled && !dontKnow.disabled);
 });
 
-it("the submitted card shows the sentence in quotes, with the badge \"start given\" when the start was shown, or \"I don't know\"", () => {
+it("the submitted card shows the unquoted sentence, the start badge when helped, or the muted skip line", () => {
   const document = newDocument();
   const submitted = (submission: object) => {
     const container = document.createElement("div"), header = document.createElement("div");
@@ -243,9 +243,9 @@ it("the submitted card shows the sentence in quotes, with the badge \"start give
       input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never, { ui: host as never });
     return { text: container.textContent, badges };
   };
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "“下午他去逛了公园。”Checking…", badges: [] }, "Checking… below the sentence");
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "“下午他去逛了公园。”Checking…", badges: ["start given"] });
-  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "I don't knowDidn't know", badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。Checking…", badges: [] }, "Checking… below the sentence");
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。Checking…", badges: ["start given"] });
+  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.Didn't know", badges: [] });
   const renderer = storyRenderer({ ui: ui().ui as never });
   assert.equal(renderer.id, "story_relay");
   assert.deepEqual(renderer.supportedContractVersions, [1]);
@@ -274,12 +274,12 @@ const turn = (state: string, result: string, owes = false) => ({ answers: [{ sub
 it("the turn's submitted card says Checking… below the sentence, then on the changed notice fills in the result, the word with its pronunciation and meaning, and stops looking", async () => {
   const flush = () => new Promise(resolve => setTimeout(resolve, 0));
   const c = submittedCard(SENTENCE, [turn("checking", "checking"), turn("checked", "right")]);
-  assert.equal(c.container.querySelector(".lh-listening-recall-answer")!.textContent, "“下午他去逛了公园。”", "the sentence in quotes, unchanged");
+  assert.equal(c.container.querySelector("[data-test-learner-answer]")!.textContent, "下午他去逛了公园。", "the sentence, unquoted");
   assert.deepEqual(c.result(), ["Checking…", "checking"]);
   await flush();
   assert.equal(c.looks(), 1);
   assert.equal(c.wordLine(), null, "no word before the check");
-  assert.ok(c.container.querySelector(".lh-listening-recall-answer")!.compareDocumentPosition(c.container.querySelector(".lh-story-result")!) & 4, "the result below the sentence");
+  assert.equal(c.container.querySelector("[data-test-learner-answer]")!.parentElement?.nextElementSibling, c.container.querySelector(".lh-story-result"), "the result below the sentence");
   c.notify();
   await flush();
   assert.deepEqual(c.result(), ["Right", "right"]);
@@ -305,7 +305,7 @@ it("a partial row shows Miss with comes back later; \"I don't know\" shows Didn'
   assert.equal(miss.later(), "逛 comes back later.");
   const dontKnow = { status: "answered", dontKnow: true, startShown: false };
   const dk = submittedCard(dontKnow, [{ answers: [{ submission: dontKnow, state: "checked", words: [{ form: "逛", meaning: "to stroll", result: "didntKnow", owes: true }] }] }]);
-  assert.equal(dk.container.querySelector(".lh-listening-recall-answer")!.textContent, "I don't know");
+  assert.equal(dk.container.querySelector(".lh-skipped-answer")!.textContent, "Answered “I don't know”.");
   assert.deepEqual(dk.result(), ["Didn't know", "didntKnow"], "at once, with no Checking…");
   await flush();
   assert.equal(dk.wordLine(), "逛 · to stroll");

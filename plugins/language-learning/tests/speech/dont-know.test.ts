@@ -4,7 +4,9 @@ import { Compile } from "typebox/compile";
 import { answerProblems, answerSchema, definition, gradeListening, listeningInstructions, type ListeningPayload } from "../../src/speech/contract.ts";
 import { dialogueAnswerProblems, dialogueAnswerSchema, dialogueDefinition, dialogueInstructions, gradeDialogue, type DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { dialogueAnswerState, readDrafts } from "../../src/speech/dialogue-editor.ts";
-import { adoptDraft, answerState } from "../../src/speech/editor.ts";
+import { adoptDraft, answerState, mountAnswerEditor } from "../../src/speech/editor.ts";
+import { optionWidgets } from "../option-widgets.ts";
+import { newDocument } from "../repository/words-dom.ts";
 import { createPlaybackStore, finished, startedAt } from "../../src/speech/playback-state.ts";
 import { renderAll, type LhMessage } from "../../src/repository/extraction/transcript.ts";
 
@@ -26,6 +28,23 @@ test("a recall listening answer can be the I don't know press, after one full pl
   assert.deepEqual(answerState("recall", { dontKnow: true }, listened()), { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } });
   assert.equal(answerState("recall", { dontKnow: true }, createPlaybackStore().get("q")).status, "unready", "waits for one full playback");
   assert.deepEqual(adoptDraft({ text: "x" }, { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } }), { dontKnow: true });
+});
+
+test("the listening recall toggle sits beside Submit and still publishes the same gated answer", () => {
+  const doc = newDocument(), editor = doc.createElement("div"), row = doc.createElement("div"), abort = new AbortController();
+  const store = createPlaybackStore(), states: unknown[] = [];
+  const handle = mountAnswerEditor(editor, { chatId: "c", questionId: "q", contractVersion: 1, signal: abort.signal, variant: "teach",
+    submitRowContainer: row, input: { question: "Listen.", payload: recall }, active: true, answer: { status: "empty" }, onChange: state => states.push(state) }, store,
+  { ...optionWidgets, mountConfidencePicker() { throw new Error("recall has no Confidence picker"); } });
+  const skip = row.querySelector("button")!;
+  assert.equal(editor.querySelector("button"), null);
+  skip.click();
+  assert.deepEqual(states.at(-1), { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } });
+  store.update("q", record => finished(startedAt(record, 1)));
+  assert.deepEqual(states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } });
+  abort.abort();
+  assert.equal(row.childElementCount, 0);
+  handle.dispose();
 });
 
 test("each recall question of a dialogue takes its own I don't know", () => {

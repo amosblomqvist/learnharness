@@ -3,12 +3,12 @@ import type { MountContext } from "./question-props.ts";
 import type { PlayerEnvironment } from "./audio-control.ts";
 import { mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
 import { element } from "./dom.ts";
-import { DONT_KNOW_LABEL } from "./dont-know.ts";
+import { mountAnswerSection, mountLearnerText, mountSkippedAnswer, mountWhySection, type DisclosureUi, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { choiceEntries } from "./editor.ts";
 import { optionKey, readGrading, type ListeningAnswer, type ListeningOption, type ListeningPayload } from "./contract.ts";
 import type { PlaybackStore } from "./playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
-import { answerText, inLanguage, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
+import { inLanguage, rightToLeftRow } from "../repository/page/words-nodes.ts";
 
 export type Ui = Pick<PluginFrontendContext["ui"], "mountMarkdown" | "mountBadge" | "mountConfidenceReadout">;
 export type AnsweredOptionUi = Pick<PluginUi, "mountAnsweredOptions">;
@@ -37,25 +37,6 @@ export function markdown(container: HTMLElement, ui: Pick<Ui, "mountMarkdown">, 
   container.append(root);
   const handle = ui.mountMarkdown(root, { text }, { signal });
   return () => { try { handle.dispose(); } finally { root.remove(); } };
-}
-
-/** A committed answer after its English label ("The answer: ", "Also
- * accepted: "), as markdown: its own direction and no language, since it may be a meaning in another language, so a
- * right-to-left answer reads right to left while the label stays as it is. */
-function committedAnswer(row: HTMLElement, ui: Ui, text: string, signal: AbortSignal): () => void {
-  const cleanup = markdown(row, ui, "lh-listening-committed__text", text, signal);
-  const node = row.lastElementChild;
-  if (node) ownDirection(node as HTMLElement);
-  return cleanup;
-}
-
-/** A committed answer under its label ("The answer: " unless given), appended to `container`. */
-export function mountCommittedRow(container: HTMLElement, ui: Ui, text: string, signal: AbortSignal, label = "The answer: "): () => void {
-  const document = container.ownerDocument;
-  const committed = element(document, "div", "lh-listening-committed");
-  committed.append(element(document, "span", "lh-listening-committed__label", label));
-  container.append(committed);
-  return committedAnswer(committed, ui, text, signal);
 }
 
 /** The answered card's note when the learner continued without the audio. */
@@ -91,25 +72,6 @@ export function mountBadge(header: HTMLElement, ui: Ui, text: string, color: str
   return () => { try { handle.dispose(); } finally { slot.remove(); } };
 }
 
-export function mountWhy(container: HTMLElement, ui: Ui, explanation: string, signal: AbortSignal): () => void {
-  const document = container.ownerDocument;
-  const root = element(document, "div", "lh-listening-why");
-  const toggle = element(document, "button", "lh-listening-why__toggle", "Why");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", "false");
-  root.append(toggle);
-  container.append(root);
-  let body: (() => void) | undefined;
-  const onClick = () => {
-    if (body) { body(); body = undefined; toggle.textContent = "Why"; toggle.setAttribute("aria-expanded", "false"); return; }
-    toggle.textContent = "Hide why";
-    toggle.setAttribute("aria-expanded", "true");
-    body = markdown(root, ui, "lh-listening-why__body", `**Why:** ${explanation}`, signal);
-  };
-  toggle.addEventListener("click", onClick);
-  return () => { toggle.removeEventListener("click", onClick); try { body?.(); } finally { root.remove(); } };
-}
-
 /** The app's answered Confidence record under a picked answer. */
 export function mountConfidenceRecord(container: HTMLElement, ui: Pick<Ui, "mountConfidenceReadout">, value: PluginConfidenceValue, label: string, signal: AbortSignal): () => void {
   const slot = element(container.ownerDocument, "div", "lh-listening-confidence-readout");
@@ -135,7 +97,7 @@ export function mountListeningOptions(container: HTMLElement, ui: AnsweredOption
 }
 
 /** Answered card: verdict, options or answers, then the transcript with replay. */
-export function mountAnswered(container: HTMLElement, props: AnsweredContext<ListeningPayload, ListeningAnswer>, deps: CardDeps): () => void {
+export function mountAnswered(container: HTMLElement, props: AnsweredContext<ListeningPayload, ListeningAnswer>, deps: CardDeps & { ui: DisclosureUi & LearnerAnswerUi }): () => void {
   if (props.signal.aborted) return () => {};
   deps.store.forgetClip(props.questionId);
   const document = container.ownerDocument;
@@ -151,7 +113,7 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     else if (grading.correct !== undefined) cleanups.push(mountBadge(header, deps.ui, grading.correct ? "correct" : "incorrect", grading.correct ? "var(--lh-success)" : "var(--lh-error)", signal));
 
     cleanups.push(markdown(container, deps.ui, "lh-listening-prompt", props.input.question, signal));
-    const body = element(document, "div", "lh-listening-answered lh-listening-plain");
+    const body = element(document, "div", "lh-listening-answered");
     container.append(body);
     cleanups.push(() => body.remove());
 
@@ -160,10 +122,10 @@ export function mountAnswered(container: HTMLElement, props: AnsweredContext<Lis
     } else if (payload.format === "choice" && "choice" in answer) {
       cleanups.push(mountListeningOptions(body, deps.ui, "Answer options", payload.options ?? [], payload.correctAnswer, answer.choice, props.questionId, payload.audio.language, signal, grading));
       cleanups.push(mountConfidenceRecord(body, deps.ui, answer.confidence, "Confidence", signal));
-      if (payload.explanation?.trim()) cleanups.push(mountWhy(footer, deps.ui, payload.explanation, signal));
+      cleanups.push(mountWhySection(footer, deps.ui, payload.explanation, signal));
     } else if ("text" in answer || "dontKnow" in answer) {
-      body.append("dontKnow" in answer ? element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL) : answerText(element(document, "p", "lh-listening-recall-answer lh-prose", `“${answer.text}”`), answer.text, payload.audio.language));
-      cleanups.push(mountCommittedRow(body, deps.ui, payload.correctAnswer, signal));
+      cleanups.push("dontKnow" in answer ? mountSkippedAnswer(body) : mountLearnerText(body, deps.ui, answer.text, signal, payload.audio.language));
+      cleanups.push(mountAnswerSection(footer, deps.ui, "Answer", [{ markdown: payload.correctAnswer, dir: "auto" }], signal));
     }
 
     const transcript = element(document, "div", "lh-listening-transcript");

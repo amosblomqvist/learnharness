@@ -42,8 +42,8 @@ const buses = new WeakMap<object, Set<(event: { topic: string; data?: unknown })
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
 function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; playing?: Promise<void>; starting?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter> } = {}) {
   const document = newDocument();
-  const container = document.createElement("div");
-  document.body.append(container);
+  const container = document.createElement("div"), submitRowContainer = document.createElement("div"), abort = new AbortController();
+  document.body.append(container, submitRowContainer);
   const counter = options.counter ?? createListenCounter();
   for (let i = 0; !options.counter && i < (options.used ?? 0); i++) playOne(counter);
   const bus = buses.get(counter) ?? new Set<(event: { topic: string; data?: unknown }) => void>();
@@ -83,14 +83,14 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     },
   };
   const states: unknown[] = [];
-  const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+  const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: abort.signal, submitRowContainer, active: true, submission: { status: "empty" },
     input: { statement: "Listen twice, then write it down.", payload: { ...payload, modelSolution: PASSAGE } }, onChange: (state: unknown) => states.push(state) } as never, deps);
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
-  const button = (text: string) => [...container.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
+  const button = (text: string) => [...container.querySelectorAll("button"), ...submitRowContainer.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
   const end = () => { media!.currentTime = media!.duration; media!.onended!.call(media as never, new Event("ended")); };
   /** The text shown from another window, after this card was mounted. */
   const showElsewhere = () => { shown = true; };
-  return { document, container, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
+  return { document, container, submitRowContainer, abort, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -166,11 +166,15 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(c.calls.filter(call => call.operation === "dictogloss-listen").length, 2);
   box.value = "我们参观了博物馆。"; box.dispatchEvent(new c.document.defaultView!.Event("input"));
   assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "answered", rebuild: "我们参观了博物馆。", listens: 2 } });
-  c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!.click();
+  const skip = c.button(DICTOGLOSS_CARD_TEXT.dontKnow)!;
+  assert.equal(skip.parentElement, c.submitRowContainer);
+  assert.ok(c.container.contains(c.button(DICTOGLOSS_CARD_TEXT.showText)!), "Show text stays in the card");
+  skip.click();
   assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true, listens: 2 } });
   assert.equal(box.disabled, true, "the box is locked while \"I don't know\" is pressed");
-  c.handle.dispose();
+  c.abort.abort();
   assert.equal(c.container.children.length, 0);
+  assert.equal(c.submitRowContainer.children.length, 0);
 });
 
 test("a reload gives no extra listen: the card reads the listens used from the backend, and a listen the backend refuses never plays and locks the audio", async () => {

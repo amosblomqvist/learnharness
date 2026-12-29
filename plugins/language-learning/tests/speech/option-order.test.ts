@@ -14,12 +14,12 @@ import { mountAnswered } from "../../src/speech/views.ts";
 import { mountDialogueAnswered } from "../../src/speech/dialogue-views.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import { harness } from "../harness.ts";
-import { answeredRows, optionButtons, optionWidgets } from "../option-widgets.ts";
+import { answeredRows, answerWidgets, optionButtons, optionWidgets } from "../option-widgets.ts";
 import { hingePayload } from "../repository/questions/hinge-fixtures.ts";
 import { newDocument } from "../repository/words-dom.ts";
 
 const document = newDocument();
-const ui = { ...optionWidgets, mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }), mountConfidencePicker: () => ({ update() {}, focus() {}, dispose() {} }) };
+const ui = { ...optionWidgets, ...answerWidgets, mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }), mountConfidencePicker: () => ({ update() {}, focus() {}, dispose() {} }) };
 const display: DisplaySettings = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} };
 const load = async () => { throw new Error("no audio in tests"); };
 const options = ["eins", "zwei", "drei", "vier", "fünf"].map((label, index) => ({ label, value: `key-${index + 1}` }));
@@ -42,8 +42,9 @@ const letters = (nodes: HTMLElement[]) => nodes.map(node => node.getAttribute("d
 type Result = { optionOrder?: OptionOrder; questions?: Result[] };
 function assertPickedLetter(result: Result, original: readonly { label: string }[], open: HTMLElement[], saved: HTMLElement[], pickedLabel: string, context: string) {
   assert.ok(!Object.hasOwn(result, "letter"), `${context}: no saved picked letter`);
-  assert.deepEqual(labels(saved), labels(open), context);
-  assert.deepEqual(letters(saved), letters(open), context);
+  const choices = open.filter(row => !row.hasAttribute("data-test-dont-know"));
+  assert.deepEqual(labels(saved), labels(choices), context);
+  assert.deepEqual(letters(saved), letters(choices), context);
   const selected = saved.filter(row => row.getAttribute("data-selected") === "true");
   assert.deepEqual(labels(selected), [pickedLabel], context);
   const letter = selected[0]!.getAttribute("data-letter");

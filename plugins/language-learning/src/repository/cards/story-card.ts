@@ -4,7 +4,8 @@
  * once the background check has saved it, the turn's result. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
+import { mountTypedDontKnow } from "../../speech/dont-know.ts";
+import { mountLearnerText, mountSkippedAnswer, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
 import { combine, mountBadge, type Ui } from "../../speech/views.ts";
 import { STORY_TYPE_ID, type StoryLine, type StoryPayload, type StorySubmission } from "../questions/story-relay.ts";
 import { type TextSpan } from "../words/word-match.ts";
@@ -90,7 +91,7 @@ async function chatLanguage(call: StoryDeps["call"], chatId: string): Promise<st
 }
 
 /** `call` reaches the plugin's backend, which keeps the press of "Give me a start". */
-type StoryDeps = { ui: Ui; call?(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
+type StoryDeps = { ui: Ui & LearnerAnswerUi; call?(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
 
 /** The editor's draft: the box's text, whether the start was shown (never undone once shown), and the press of "I don't know". */
 type StoryDraft = { text: string; startShown: boolean; dontKnow?: true };
@@ -124,7 +125,8 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   const payload = props.input.payload;
   const root = element(document, "div", "lh-listening-editor lh-story");
   container.append(root);
-  const release = combine([() => root.remove()]);
+  const cleanups = [() => root.remove()];
+  const release = combine(cleanups);
   let disposed = false;
   let active = props.active;
   let draft = readStoryDraft(props.submission, { text: "", startShown: false });
@@ -195,12 +197,13 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
   root.append(started);
 
   // "I don't know", a toggle that locks the box while pressed; "Give me a start", once.
-  const dontKnow = dontKnowButton(document, () => {
+  const dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
     if (!active) return;
     draft = draft.dontKnow ? { text: draft.text, startShown: draft.startShown } : { ...draft, dontKnow: true };
     apply();
     publish();
   });
+  cleanups.push(dontKnow.dispose);
   const start = element(document, "button", "lh-listening-button lh-story__start", STORY_CARD_TEXT.start);
   start.type = "button";
   const hint = element(document, "p", "lh-listening-editor__hint lh-story__hint", STORY_CARD_TEXT.startHint);
@@ -226,9 +229,7 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
     starting = true;
     kept.then(give, () => { failed.hidden = false; }).then(() => { starting = false; });
   });
-  const actions = element(document, "div", "lh-typed-actions lh-story__actions");
-  actions.append(dontKnow.button, start);
-  root.append(actions, hint, failed);
+  root.append(start, hint, failed);
 
   const publish = () => {
     if (disposed || props.signal.aborted) return;
@@ -270,12 +271,12 @@ export function mountStoryEditor(container: HTMLElement, props: PluginSelectedPr
       if (disposed || !active) return;
       (draft.dontKnow ? dontKnow.button : textarea).focus();
     },
-    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea),
+    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea, [], dontKnow.button),
     dispose,
   };
 }
 
-/** The submitted sentence in quotes, or "I don't know", with the badge "start given" when the start was shown.
+/** The submitted sentence or skip line, with the badge "start given" when the start was shown.
  * Below it the turn's result, "Checking…" until the background check has saved it, then the
  * result in the five words, the word with its pronunciation and meaning, and "comes back later" while a retest is owed;
  * "Didn't know" at once after "I don't know"; "Not checked." for a skipped batch or a checked
@@ -292,8 +293,7 @@ export function mountStorySubmitted(container: HTMLElement, props: Parameters<No
     container.append(body);
     cleanups.push(() => body.remove());
     const dontKnow = "dontKnow" in submission;
-    if (dontKnow) body.append(element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL));
-    else body.append(ownDirection(element(document, "p", "lh-listening-recall-answer", `“${submission.text}”`)));
+    cleanups.push(dontKnow ? mountSkippedAnswer(body) : mountLearnerText(body, deps.ui, submission.text, signal));
     if (submission.startShown) cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, STORY_CARD_TEXT.startBadge, undefined, signal));
     const result = element(document, "div", "lh-story-result");
     body.append(result);

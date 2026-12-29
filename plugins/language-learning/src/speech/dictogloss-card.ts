@@ -7,7 +7,7 @@
  * background check has saved it, each judged word's result, with no replay. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState, PluginQuestionEditorKey } from "learnharness-plugin-api";
 import { element, idOf } from "./dom.ts";
-import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
+import { mountTypedDontKnow, DONT_KNOW_LABEL } from "./dont-know.ts";
 import { failed, type PlaybackStore } from "./playback-state.ts";
 import { createSpeechPlayer, readableError, type LoadedAudio, type LoadOptions, type PlayerState } from "./player.ts";
 import { combine, mountBadge, type Ui } from "./views.ts";
@@ -190,19 +190,20 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
   rebuild.append(boxLabel, box, closed);
   root.append(rebuild);
 
-  // "I don't know" beside the box, then "Show text" with its hint.
-  const dontKnow = dontKnowButton(document, () => {
+  // "I don't know" beside Submit; "Show text" and its hint stay with the box.
+  const dontKnow = mountTypedDontKnow(root, box, props.submitRowContainer, () => {
     if (!active || !locked() || draft.textShown || record().audioUnavailable) return;
     draft = draft.dontKnow ? { rebuild: draft.rebuild } : { rebuild: draft.rebuild, dontKnow: true };
     apply();
     publish();
   });
+  cleanups.push(dontKnow.dispose);
   const show = button(DICTOGLOSS_CARD_TEXT.showText, "lh-dictogloss__show");
   const showHint = element(document, "span", "lh-listening-editor__hint lh-dictogloss__show-hint", DICTOGLOSS_CARD_TEXT.showTextHint);
   showHint.id = idOf("lh-dictogloss-show", props.problemId);
   show.setAttribute("aria-describedby", showHint.id);
-  const actions = element(document, "div", "lh-typed-actions lh-dictogloss__actions");
-  actions.append(dontKnow.button, show, showHint);
+  const actions = element(document, "div", "lh-dictogloss__actions");
+  actions.append(show, showHint);
   root.append(actions);
 
   // The passage, only after "Show text"; the hint for audio that is unavailable.
@@ -449,9 +450,9 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, box)?.focus();
+      editorEntry(root, draft.dontKnow ? dontKnow.button : box, [], dontKnow.button)?.focus();
     },
-    handleKeyDown: editorKeys(root, () => box),
+    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : box, [], dontKnow.button),
     dispose,
   };
 }

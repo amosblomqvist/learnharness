@@ -8,10 +8,11 @@ import type { PluginQuestionAnswerState } from "learnharness-plugin-api";
 import type { SceneAnswer, ScenePayload } from "../../../src/repository/questions/correction-scene.ts";
 import { mountSceneAnswered, mountSceneEditor, mountSceneQuestion } from "../../../src/repository/cards/scene-views.ts";
 import type { AnsweredContext } from "../../../src/speech/views.ts";
+import { answerParts, answerWidgets } from "../../option-widgets.ts";
 
 // linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
 const { document } = (createRequire(import.meta.url)("linkedom") as { parseHTML(html: string): { document: Document } }).parseHTML("<html><body></body></html>");
-const ui = { mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }) } as never;
+const ui = { ...answerWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }) } as never;
 
 const unnatural: ScenePayload = {
   moment: "unnatural", target: [{ form: "Verzögerung" }], language: "de", setting: "You work at a garage.",
@@ -75,7 +76,8 @@ test("a line written for the learner is tagged Written for you and has no awkwar
 test("the reply box sits in the scene under Your turn and the tutor's turn, with I don't know", () => {
   const root = document.createElement("div");
   const states: PluginQuestionAnswerState[] = [];
-  const props = { ...base(unnatural), active: true, answer: { status: "empty" }, onChange: (state: PluginQuestionAnswerState) => states.push(state), mountConfidence() { throw new Error("no confidence on a typed reply"); } };
+  const submitRowContainer = document.createElement("div");
+  const props = { ...base(unnatural), submitRowContainer, active: true, answer: { status: "empty" }, onChange: (state: PluginQuestionAnswerState) => states.push(state), mountConfidence() { throw new Error("no confidence on a typed reply"); } };
   const handle = mountSceneEditor(root, props as unknown as EditorProps<ScenePayload>);
   assert.equal(root.querySelector(".lh-scene-turn__label")!.textContent, "Your turn");
   assert.equal(root.querySelector(".lh-scene-turn__text")!.textContent, unnatural.turn);
@@ -84,13 +86,14 @@ test("the reply box sits in the scene under Your turn and the tutor's turn, with
   textarea.value = "Auch beim Kombi.";
   textarea.dispatchEvent(new document.defaultView!.Event("input"));
   assert.deepEqual(states.at(-1), { status: "ready", value: { text: "Auch beim Kombi." } });
-  const dontKnow = root.querySelector(".lh-dont-know") as HTMLButtonElement;
-  assert.ok(dontKnow.closest(".lh-scene-editor .lh-typed-actions"), "at the bottom right of the scene, right above the host's Submit answer");
-  assert.equal(root.lastElementChild, dontKnow.closest(".lh-scene-editor"), "nothing comes between it and the host's footer row");
+  const dontKnow = submitRowContainer.querySelector("button")!;
+  assert.equal(dontKnow.textContent, "I don't know");
+  assert.equal(root.querySelector("button"), null, "the host's submit row owns the toggle");
   dontKnow.click();
   assert.deepEqual(states.at(-1), { status: "ready", value: { dontKnow: true } });
   handle.dispose();
   assert.equal(root.children.length, 0);
+  assert.equal(submitRowContainer.childElementCount, 0);
 });
 
 function answered(payload: ScenePayload, answer: SceneAnswer) {
@@ -101,20 +104,22 @@ function answered(payload: ScenePayload, answer: SceneAnswer) {
 }
 
 test("the answered scene keeps every bubble and adds the reply as a bubble tagged Your reply, then the answer, the other answers and why", () => {
-  const { root } = answered(unnatural, { text: "Auch beim Kombi kommt es zu einer Verzögerung." });
+  const { root, footer } = answered(unnatural, { text: "Auch beim Kombi kommt es zu einer Verzögerung." });
   const all = bubbles(root);
   assert.deepEqual(all.map(tagOf), ["Chefin", "You wrote", "Mechaniker", "Chefin", "Your reply"]);
   assert.equal(textOf(all[4]!), "Auch beim Kombi kommt es zu einer Verzögerung.");
   assert.ok(all[4]!.classList.contains("lh-scene-bubble--me"));
   assert.ok(all[2]!.querySelector(".lh-scene-bubble__why"), "the why line stays");
-  const committed = [...root.querySelectorAll(".lh-listening-committed")].map(row => row.textContent);
-  assert.deepEqual(committed, [`The answer: ${unnatural.correctAnswer}`, `Also accepted: ${unnatural.alsoAccepted![0]}`, `Why: ${unnatural.explanation}`]);
+  assert.equal(root.querySelector(".lh-scene__audio")?.nextElementSibling, root.querySelector(".lh-scene__bubbles"));
+  assert.equal(root.querySelector("[data-test-disclosure]"), null);
+  assert.equal(footer.querySelector("[data-test-disclosure]")?.getAttribute("data-test-disclosure"), "Answer");
+  assert.deepEqual(answerParts(footer), [["", unnatural.correctAnswer], ["Also accepted", unnatural.alsoAccepted![0]], ["Why", unnatural.explanation]]);
 });
 
 test("an I don't know reply shows as that press, and Also accepted only when given", () => {
-  const { root } = answered(unknownWord, { dontKnow: true });
+  const { root, footer } = answered(unknownWord, { dontKnow: true });
   const reply = bubbles(root).at(-1)!;
   assert.equal(tagOf(reply), "Your reply");
   assert.equal(textOf(reply), "I don't know");
-  assert.deepEqual([...root.querySelectorAll(".lh-listening-committed__label")].map(label => label.textContent), ["The answer: ", "Why: "]);
+  assert.deepEqual(answerParts(footer), [["", unknownWord.correctAnswer], ["Why", unknownWord.explanation]]);
 });

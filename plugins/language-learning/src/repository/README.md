@@ -154,11 +154,18 @@ The speech part hands the page its player and its "can speak this language" chec
 
 The Languages table (sessions, words, words due now and skipped batches per language) is in a folded **Processing details** section at the bottom.
 
-Single-select quiz, drill and hinge reading options use the app's rows. Lists with at most 26 options
-show letters in their shuffled order; the tutor receives the map to its original options.
-"I don't know" has no letter. Older answers without a saved map stay unlettered,
-and the extractor does not read the display letters. In a quiz, Up/Down moves between options, Left/Right
-adjusts Confidence, and Tab leaves the options for the host's next field without stopping on the slider.
+Quiz, pick drill and hinge reading cards use the app's option rows. In single-select lists with at most 26 options,
+letters follow the shuffled order and the tutor receives the map to its original options. The dashed **I don't know**
+row is last and has no letter. Choosing it clears any pick; choosing an option clears it. Older answers without a
+saved map stay unlettered, and the extractor does not read display letters. In a quiz, Up/Down moves between options,
+Left/Right adjusts Confidence, and Tab leaves the options without stopping on the slider. The answered quiz uses the
+app's **Why** section; a skipped quiz or pick drill shows the options with no selection and the app's muted skip line.
+
+Typed tasks, correction scenes, typed drills, story turns and dictogloss put **I don't know** beside **Submit** (or
+inside the card on an older app). Tab skips it. Press Down with the caret at the end of the answer and nothing
+selected to reach it, and Up to return while the box is unlocked. Space toggles it. **Give me a start** and
+**Show text** stay in their cards. Answered typed tasks, typed drills and story turns show the learner's reply in
+the app's **Your answer** block, or the muted skip line. A scene keeps its reply bubble and a dictogloss its rebuild.
 
 ## Agent tools
 
@@ -184,7 +191,7 @@ The three cards show results in the same words: Right, Right with help, Miss, Sa
 
 In language sessions, the app's own question tools (`quiz` and `explain` for the teacher, `probe` and `recall` for the prober) are off: every graded lesson question is one of the plugin's, and names what it tests in `payload.target`. The agent lists those items, each by id or by dictionary form, or `[]`. The plugin checks the list when the question is posed. An id that is not a saved item of the session's language, or a form with a placeholder such as "把 + O + V", sends the call back to the agent to fix. The field is saved in the chat with the question.
 
-In a lesson, the prober and the teacher also get the typed task: `typed_probe` for the prober and `typed_question` for the teacher. The learner answers it by typing. Its `payload.kind` is `recall` (bring up a word or a part from a cue: type what a sentence means, fill a gap) or `construction` (build a new sentence). The agent commits `correctAnswer`, an optional `alsoAccepted` list and an `explanation` before posing, and lists the tested items in `payload.target`, one to three. The card shows the kind's label ("Recall" or "Sentence construction"), the task and a text box with an **I don't know** button. After answering it shows the learner's text, then **The answer**, **Also accepted** (only when given) and **Why**. It marks nothing right or wrong: the tutor grades the answer in its next message. Practice has no typed task.
+In a lesson, the prober and the teacher also get the typed task: `typed_probe` for the prober and `typed_question` for the teacher. The learner answers it by typing. Its `payload.kind` is `recall` (bring up a word or a part from a cue: type what a sentence means, fill a gap) or `construction` (build a new sentence). The agent commits `correctAnswer`, an optional `alsoAccepted` list and an `explanation` before posing, and lists the tested items in `payload.target`, one to three. The card shows the task and a text box. After answering it shows the learner's reply and one collapsible **Answer** section in the footer, with **Also accepted** (only when given) and **Why** inside. The section follows the app's Why setting and shortcut. The correction scene displays its committed reply the same way, keeping the player above the scene's bubbles. It marks nothing right or wrong: the tutor grades the answer in its next message. Practice has no typed task.
 
 The teacher of a lesson also gets `lesson_summary`. It shows the lesson summary card once, at the end of the lesson. The card is titled **Lesson summary** and has three sections: **New words** (form, reading and meaning; the first 8, then a **Show all N** line), **Patterns** (each with one example) and **You can now**. While speech can speak the session's language, each word's row and each example's line has a small **Play** and **Slower** button. The tool is refused while a step of the plan was never reached, unless `endedEarly` is true, and a lesson has only one card.
 

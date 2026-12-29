@@ -9,7 +9,7 @@ import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/sp
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountDialogueAnswered, mountDialogueQuestion } from "../../src/speech/dialogue-views.ts";
 import { mountDrillEditor, mountDrillSubmitted } from "../../src/speech/drill-editor.ts";
-import { answeredRows, optionWidgets } from "../option-widgets.ts";
+import { answeredRows, answerWidgets, optionWidgets } from "../option-widgets.ts";
 import { answerState } from "../../src/speech/editor.ts";
 import type { ListeningAnswer, ListeningPayload } from "../../src/speech/contract.ts";
 import { cardLoader, createPlaybackStore, DIALOGUE_CLIPS, KEPT_CLIPS } from "../../src/speech/playback-state.ts";
@@ -20,7 +20,7 @@ import { flush } from "../repository/words-dom.ts";
 import { click, clip, counted, document, environment, Event, parts, seekAt } from "./audio-fakes.ts";
 import type { DrillPayload } from "../../src/repository/questions/drill.ts";
 
-const ui = { ...optionWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
+const ui = { ...optionWidgets, ...answerWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const payload: ListeningPayload = { target: [], audio: { text: "¿Dónde está la estación?", language: "es" }, format: "choice", options: [{ label: "Where is the station?" }, { label: "Where is the beach?" }], correctAnswer: "Where is the station?" };
 const mountProps = (questionId = "q1") => ({ input: { question: "Listen. What is the person asking?", payload }, chatId: "c", questionId, contractVersion: 1, variant: "teach", signal: new AbortController().signal }) as unknown as MountContext<ListeningPayload>;
 

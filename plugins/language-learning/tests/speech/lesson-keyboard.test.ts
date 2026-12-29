@@ -8,8 +8,6 @@ import { optionButtons, optionWidgets } from "../option-widgets.ts";
 
 const document = newDocument();
 trackFocus(document);
-// trackFocus stubs some element kinds; the answer box takes the same stub.
-Object.defineProperty(Object.getPrototypeOf(document.createElement("textarea")), "focus", { configurable: true, writable: true, value: document.createElement("button").focus });
 
 /** The frontend as it registers itself, on a fake host whose audio never arrives, or fails at once. */
 async function frontend(showQuestions: "start" | "after_playback", audio: "waits" | "fails" = "waits") {
@@ -75,7 +73,7 @@ test("Tab reaches the player of an open listening or dialogue card from its answ
   const choice = await card("listening", { ...listening, format: "choice", options: [{ label: "A big house" }, { label: "A small dog" }] });
   assert.deepEqual(choice.stops, ["option: Answer options", ...player]);
   const recall = await card("listening", { ...listening, format: "recall" });
-  assert.deepEqual(recall.stops, ["Your answer", "I don't know", ...player]);
+  assert.deepEqual(recall.stops, ["Your answer", ...player]);
   const talk = await card("listening-dialogue", dialogue);
   assert.deepEqual(talk.stops, ["option: What is offered?", "Answer in your own words", "I don't know", ...player]);
   for (const shown of [choice, recall, talk]) {
@@ -126,10 +124,10 @@ async function open(typeId: string, payload: object, answer: object = { status: 
   return { editor, handle, close: () => { handle.dispose(); editor.remove(); deactivate(); } };
 }
 
-test("with the answer locked before the audio played, the keyboard still comes back in at the player", async () => {
+test("a pressed skip is the single recall entry; dialogue keeps its per-question stops",  async () => {
   const recallFirst = { ...dialogue, questions: [dialogue.questions[1], dialogue.questions[0]] };
   const cases = [
-    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: [...player, "I don't know"], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
+    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: ["I don't know"], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
     { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option: What is offered?"],
       restored: { status: "unready", value: { status: "answered", answers: [{ dontKnow: true }, {}], playback: { playbackRates: [], lineReplays: [] } } } },
   ];
@@ -152,7 +150,7 @@ test("after Continue another way locks every answer, the keyboard still comes ba
   close();
 });
 
-test("a hear drill with \"I don't know\" pressed before the audio played is walked back to its player", async () => {
+test("a hear drill with the dashed row selected still reaches the player from the list",  async () => {
   const container = document.createElement("div");
   document.body.append(container);
   const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" }, onChange() {},
@@ -160,7 +158,9 @@ test("a hear drill with \"I don't know\" pressed before the audio played is walk
     { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
       load: () => new Promise(() => {}), loadDialogue: () => new Promise(() => {}) });
   click(container, "I don't know");
-  assert.deepEqual(cameBack(handle), [...player, "I don't know"]);
+  handle.focus?.();
+  assert.equal(document.activeElement?.textContent, "I don't know");
+  assert.deepEqual(cameBack(handle), ["option: Answer options", ...player]);
   handle.dispose();
   container.remove();
 });

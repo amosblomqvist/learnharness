@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { ListeningPayload } from "../../src/speech/contract.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
 import { mountAnswerEditor } from "../../src/speech/editor.ts";
-import { optionWidgets } from "../option-widgets.ts";
+import { answerWidgets, optionWidgets } from "../option-widgets.ts";
 import { mountDialogueEditor, type DisplaySettings } from "../../src/speech/dialogue-editor.ts";
 import { mountAnswered } from "../../src/speech/views.ts";
 import { mountDialogueAnswered } from "../../src/speech/dialogue-views.ts";
@@ -21,14 +21,14 @@ import type { ScenePayload } from "../../src/repository/questions/correction-sce
 
 // linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
 const { document } = (createRequire(import.meta.url)("linkedom") as { parseHTML(html: string): { document: Document } }).parseHTML("<html><body></body></html>");
-const ui = { ...optionWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
+const ui = { ...optionWidgets, ...answerWidgets, mountMarkdown: (root: HTMLElement, props: { text: string }) => { root.textContent = props.text; return { update() {}, dispose() {} }; }, mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }) } as never;
 const pickers = { ...optionWidgets, mountConfidencePicker: () => ({ update() {}, focus() {}, dispose() {} }) };
 const display: DisplaySettings = { showQuestions: () => "start", showSpeaker: () => true, subscribe: () => () => {} };
 const load = async () => { throw new Error("no audio in tests"); };
 const base = (payload: unknown) => ({ input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "teach", signal: new AbortController().signal });
 const editor = (payload: unknown) => ({ ...base(payload), active: true, answer: { status: "empty" }, onChange() {} }) as unknown as EditorProps<never>;
 const prose = (root: HTMLElement, selector: string) => [...root.querySelectorAll(selector)].map(node => node.classList.contains("lh-prose"));
-const PLAIN = "button, .lh-scene-bubble__who, .lh-scene-turn__label, .lh-listening-transcript__label, .lh-listening-committed__label, .lh-listening-dialogue-line__role";
+const PLAIN = "button, .lh-scene-bubble__who, .lh-scene-turn__label, .lh-listening-transcript__label, .lh-skipped-answer, .lh-listening-dialogue-line__role";
 
 function noReadingFontOnLabels(root: HTMLElement) {
   for (const node of root.querySelectorAll(PLAIN)) assert.ok(!node.classList.contains("lh-prose") && !node.closest(".lh-prose"), `${node.className}: base font`);
@@ -59,7 +59,7 @@ test("listening and dialogue cards: option texts, prompts, answers and transcrip
   const dialogueAnswered = document.createElement("div");
   mountDialogueAnswered(dialogueAnswered, { ...base(dialogue), answer: { status: "answered", answers: [{ choice: "x", confidence: 50 }, { text: "zz" }], playback: { playbackRates: [1], lineReplays: [] } } } as never, { ui, load, store: createPlaybackStore() });
   assert.deepEqual(prose(dialogueAnswered, ".lh-listening-dialogue-question__prompt"), [true, true]);
-  assert.deepEqual(prose(dialogueAnswered, ".lh-listening-recall-answer"), [true]);
+  assert.equal(dialogueAnswered.querySelector("[data-test-learner-answer]")?.textContent, "zz", "the host gives learner text its font");
   assert.deepEqual(prose(dialogueAnswered, ".lh-listening-dialogue-line__text"), [true, true]);
   noReadingFontOnLabels(dialogueAnswered);
 });
@@ -76,7 +76,7 @@ test("typed and scene cards: lines, the turn, the reply and the answer box in th
   mountTypedEditor(typed, editor({ kind: "construction", target: [], correctAnswer: "x", explanation: "." }));
   assert.ok(typed.querySelector("textarea")!.classList.contains("lh-input"));
   mountTypedAnswered(typed, { ...base({ kind: "construction", target: [], correctAnswer: "x", explanation: "." }), answer: { text: "y" } } as never, ui);
-  assert.deepEqual(prose(typed, ".lh-listening-recall-answer"), [true]);
+  assert.equal(typed.querySelector("[data-test-learner-answer]")?.textContent, "y", "the host gives learner text its font");
   noReadingFontOnLabels(typed);
   const open = document.createElement("div");
   mountSceneQuestion(open, base(scene) as never, { ui } as never);

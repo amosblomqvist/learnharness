@@ -162,10 +162,12 @@ plugin keeps the key; use **Delete** to remove it.
   Regenerate is also
   offered in the answered card's replay. Each new take uses ElevenLabs credits, and there is
   no confirmation or limit. The agent is not told.
-- Free recall has an **I don't know** button under the text box. Pressing it locks
-  the box; pressing it again brings the typed text back. It also waits for one full
-  playback. The agent receives `dontKnow`, a genuine gap and never a wrong answer, and the
-  repository records it as "does not know" for the items in `payload.target`.
+- Free recall has an **I don't know** button beside **Submit** (under the box on older app versions).
+  Tab skips it. Use Down with the caret at the end of the box and nothing selected to reach it, and Up
+  to return while the box is unlocked. Space toggles the press. Pressing it locks the box; pressing it
+  again brings the typed text back. The press also waits for one full playback. The agent receives
+  `dontKnow`, a genuine gap and never a wrong answer, and the repository records it as "does not know"
+  for the items in `payload.target`.
 - Multiple choice uses the app's option rows and **Confidence** slider. Up/Down moves between options;
   Left/Right changes Confidence for the focused question. Tab leaves the option list without stopping on
   the slider; it still reaches other questions and audio controls. Free recall has no Confidence slider.
@@ -173,10 +175,11 @@ plugin keeps the key; use **Delete** to remove it.
 - Single-select lists with at most 26 options show letters in their shuffled order. The tutor sees the
   map to its original options, one map per choice question in a dialogue. Answered cards saved before
   the map was recorded keep their shuffled order but show no letters.
-- After answering, multiple choice shows correct/incorrect, ✓/✗ marks, the confidence and
-  an optional **Why**. Free recall shows the learner's answer, or "I don't know", and the
-  agent's committed answer.
-  Both show the transcript and replay controls.
+- After answering, multiple choice shows correct/incorrect, ✓/✗ marks, Confidence, and a **Why** section
+  if the tutor gave an explanation. Free recall shows the app's **Your answer** block or muted skip line
+  and an **Answer** section with the tutor's committed answer. Both sections follow the app's Why setting
+  and shortcut and sit in the footer, below **Your thinking** and above the transcript and replay.
+  If audio was unavailable, no answer is shown.
 
 ### Dialogue questions
 
@@ -197,8 +200,9 @@ plugin keeps the key; use **Delete** to remove it.
   system, the bars stand still. The answered card shows no marks.
 - The 1–4 questions are shown from the start, or after the first full playback when
   **Show questions** says so. Each is multiple choice or free recall; they are submitted
-  together. Each free recall question has its own **I don't know** button.
-- After answering, each question shows its result. The header shows how many multiple
+  together. Each free recall question keeps its own **I don't know** button under its box; multiple choice has none.
+- After answering, each **Why** or **Answer** section stays with its own question. Free recall shows **Your answer**
+  or the muted skip line just above its **Answer**. The header shows how many multiple
   choice questions were right, such as **2 of 3 correct**. The transcript lists each line
   with its speaker, with audio tags such as `[sarcastic]` styled apart from the words.
   The whole dialogue and single lines can still be replayed.

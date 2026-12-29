@@ -80,7 +80,7 @@ it("shows the text with every word a button and pronunciation hidden until the t
   assert.equal(container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5");
   assert.equal(container.querySelector(".lh-hinge__question")!.textContent, "What place did they visit in Shanghai before they went for noodles?");
   assert.equal(container.querySelector("[role=radiogroup]")!.getAttribute("aria-label"), "Question 1 of 5: Answer options");
-  assert.deepEqual(buttons().map(row => row.textContent).sort(), ["A bridge", "A museum", "A shop", "A tea house"]);
+  assert.deepEqual(buttons().map(row => row.textContent).sort(), ["A bridge", "A museum", "A shop", "A tea house", "I don't know"]);
   assert.ok([...container.querySelectorAll("button")].some(b => b.textContent === "I don't know"));
   assert.deepEqual(calls.map(([op]) => op).sort(), ["practice-progress", "word-meanings"]);
   assert.deepEqual(calls.find(([op]) => op === "practice-progress")![1], { chatId: "c1", problemId: "p1" });
@@ -118,7 +118,7 @@ it("the text has no space before punctuation, and none between the words of a sc
   assert.ok(css.includes(".lh-hinge__text[data-pronunciation=\"hidden\"] .lh-hinge__pron { width: 0; }"), "hidden pronunciation does not widen a word");
 });
 
-it("enters the native options at the pick, then Tabs to I don't know instead of the next row", async () => {
+it("enters the native options at the pick, then Tabs out of the list without stopping on I don't know",  async () => {
   const card = mount();
   trackFocus(card.document);
   await flush();
@@ -126,7 +126,7 @@ it("enters the native options at the pick, then Tabs to I don't know instead of 
   card.handle.focus!();
   assert.equal(card.document.activeElement?.textContent, "A museum");
   assert.equal(card.handle.handleKeyDown?.("Tab"), "handled");
-  assert.equal(card.document.activeElement?.textContent, "I don't know");
+  assert.equal(card.document.activeElement, card.container.querySelector(".lh-hinge__toggle"));
   card.handle.dispose();
 });
 
@@ -270,14 +270,20 @@ it("asks for the answers so far each time the card turns active again, and moves
   assert.equal(failed.container.querySelector(".lh-hinge__qhead")!.textContent, "Question 1 of 5");
 });
 
-it("\"I don't know\" locks the options and gives the press; an inactive card locks the options and the button", async () => {
+it("I don't know and a pick clear each other; an inactive card disables the whole list", async () => {
   const card = mount();
   await flush();
-  const dontKnow = [...card.container.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "I don't know")!;
+  card.pick("A museum");
+  const dontKnow = card.buttons().at(-1)!;
+  assert.ok(dontKnow.hasAttribute("data-test-dont-know"));
   card.click(dontKnow);
-  assert.equal(dontKnow.getAttribute("aria-pressed"), "true");
-  assert.ok(card.buttons().every(r => r.disabled));
+  assert.equal(dontKnow.getAttribute("aria-checked"), "true");
+  assert.ok(card.buttons().slice(0, -1).every(row => !row.disabled && row.getAttribute("aria-checked") === "false"));
   assert.deepEqual(card.states.at(-1), { status: "ready", value: { status: "answered", question: 1, dontKnow: true, tapped: [] } });
+  card.pick("A museum");
+  assert.equal(dontKnow.getAttribute("aria-checked"), "false");
+  assert.deepEqual(card.states.at(-1), { status: "ready", value: { status: "answered", question: 1, choice: "A museum", tapped: [] } });
+  card.click(dontKnow);
   card.click(dontKnow);
   assert.deepEqual(card.states.at(-1), { status: "empty" });
   const inactive = mount({ active: false });
@@ -590,13 +596,13 @@ it("the result card of a question on a word named by id shows that word's own me
   dispose();
 });
 
-it("with \"I don't know\" locking the options, the keyboard still comes back into the card", async () => {
+it("focus returns to the selected I don't know row", async () => {
   const { document, container, handle, click } = mount();
   trackFocus(document);
   await flush();
   click([...container.querySelectorAll("button")].find(b => b.textContent === "I don't know")!);
   document.body.focus();
   handle.focus!();
-  assert.equal(document.activeElement?.textContent, "Show pronunciation", "the first control that can take it");
+  assert.equal(document.activeElement?.textContent, "I don't know");
   handle.dispose();
 });

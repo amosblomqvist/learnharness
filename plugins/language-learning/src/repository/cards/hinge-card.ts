@@ -6,7 +6,6 @@
  * verdict: the practice agent replies. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
-import { dontKnowButton } from "../../speech/dont-know.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "../../speech/editor.ts";
 import { hingeOptionSeed } from "../../option-order.ts";
 import { combine, mountBadge, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
@@ -239,13 +238,6 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   // The questions: the answered ones, then the open one.
   const questions = element(document, "section", "lh-hinge__questions");
   root.append(questions);
-  const dontKnow = dontKnowButton(document, () => {
-    const open = answered && currentQuestion(payload, answered);
-    if (!active || !open) return;
-    draft = draft.dontKnow ? { question: open, tapped: draft.tapped } : { question: open, dontKnow: true, tapped: draft.tapped };
-    apply();
-    publish();
-  });
   let choices: ReturnType<typeof mountSingleChoice> | undefined;
   const optionStops: OptionStop[] = [];
   let shownQuestion: number | null | undefined;
@@ -340,16 +332,18 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     const qhead = element(document, "h3", "lh-hinge__qhead", title);
     const asked = element(document, "p", "lh-hinge__question", question.question);
     const group = document.createElement("div");
-    const actions = element(document, "div", "lh-typed-actions lh-hinge__actions");
-    actions.append(dontKnow.button);
-    questions.append(qhead, asked, group, actions);
+    questions.append(qhead, asked, group);
     const entries = choiceEntries(document, question.options, hingeOptionSeed(props.problemId, open), option => option.label, "assign", payload.language);
     choices = mountSingleChoice(group, deps.ui, `${title}: ${HINGE_CARD_TEXT.options}`, entries,
-      () => ({ choice: draft.question === open ? draft.choice : undefined, disabled: disposed || !active || !!draft.dontKnow }), choice => {
+      () => ({ ...(draft.question === open ? draft : {}), disabled: disposed || !active }), choice => {
         draft = { question: open, choice, tapped: draft.tapped };
         apply();
         publish();
-      }, props.signal);
+      }, props.signal, selected => {
+        draft = { question: open, ...(selected ? { dontKnow: true } : {}), tapped: draft.tapped };
+        apply();
+        publish();
+      });
     optionStops.push(choices);
   };
 
@@ -359,7 +353,6 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
     // A pick on a question now answered is dropped; the taps stay.
     if (answered && draft.question !== undefined && draft.question !== open) draft = { tapped: draft.tapped };
     choices?.update();
-    dontKnow.set(!!draft.dontKnow, !active || open === null);
   };
 
   /** Asks the backend which questions the chat has answered; a newer request wins. */

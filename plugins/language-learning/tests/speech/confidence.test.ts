@@ -12,7 +12,7 @@ import { mountDialogueEditor, type DisplaySettings } from "../../src/speech/dial
 import { mountAnswered, type AnsweredContext } from "../../src/speech/views.ts";
 import { mountDialogueAnswered } from "../../src/speech/dialogue-views.ts";
 import { createPlaybackStore } from "../../src/speech/playback-state.ts";
-import { optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
+import { answerWidgets, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 
 // linkedom (the app's DOM for tests) is loaded untyped: its declarations do not check under this plugin's settings.
 const { document } = (createRequire(import.meta.url)("linkedom") as { parseHTML(html: string): { document: Document } }).parseHTML("<html><body></body></html>");
@@ -117,7 +117,7 @@ const answeredProps = <Q, A>(payload: Q, answer: A): AnsweredContext<Q, A> =>
   ({ input: { question: "Listen.", payload }, chatId: "c", questionId: "q1", contractVersion: 1, variant: "probe", signal: new AbortController().signal, answer });
 const readouts = (values: number[]) => ({
   ...optionWidgets,
-  mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }),
+  ...answerWidgets, mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }),
   mountConfidenceReadout(container: HTMLElement, props: { value: number }) {
     values.push(props.value);
     container.textContent = `confidence ${props.value}`;

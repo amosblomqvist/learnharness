@@ -1,12 +1,11 @@
-/** The typed task's card: the task while open; a text box with "I don't know";
- * after answering, the learner's text, then "The answer", "Also accepted" (only when given) and "Why". No right or
- * wrong mark: the tutor grades in its next message. The look reuses the listening card's committed answer. */
+/** The typed task card: the task and a reply box while open, then the learner's reply and the host's Answer section. */
 import type { EditorProps, MountContext } from "../../speech/question-props.ts";
 import type { JsonValue, PluginQuestionAnswerState, PluginQuestionEditorHandle } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
-import { dontKnowButton, DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
-import { combine, markdown, mountCommittedRow, type Ui } from "../../speech/views.ts";
-import { isDontKnow, type TypedAnswer, type TypedPayload } from "../questions/typed-task.ts";
+import { mountTypedDontKnow } from "../../speech/dont-know.ts";
+import { combine, markdown, type AnsweredContext, type Ui } from "../../speech/views.ts";
+import { mountCommittedAnswer, mountLearnerText, mountSkippedAnswer, type DisclosureUi, type LearnerAnswerUi } from "../../speech/answered-presentation.ts";
+import type { TypedAnswer, TypedPayload } from "../questions/typed-task.ts";
 import { ownDirection } from "../page/words-nodes.ts";
 import { editorKeys } from "../../speech/editor-keys.ts";
 
@@ -29,26 +28,13 @@ export function typedAnswerState(draft: TypedDraft): PluginQuestionAnswerState {
   return { status: /\S/.test(text) ? "ready" : "unready", value: { text } };
 }
 
-/** What the answered card shows, in order. `alsoAccepted` is null when the tutor gave none. */
-export function answeredParts(payload: TypedPayload, answer: TypedAnswer): { given: string; dontKnow: boolean; answer: string; alsoAccepted: string | null; why: string } {
-  const dontKnow = isDontKnow(answer);
-  const others = (payload.alsoAccepted ?? []).map(text => text.trim()).filter(Boolean);
-  return {
-    given: dontKnow ? DONT_KNOW_LABEL : (answer as { text: string }).text,
-    dontKnow,
-    answer: payload.correctAnswer,
-    alsoAccepted: others.length ? others.join("; ") : null,
-    why: payload.explanation,
-  };
-}
-
 /** Open task: the host already supplies the card's heading. */
 export function mountTypedQuestion(container: HTMLElement, props: MountContext<TypedPayload>, ui: Ui): () => void {
   if (props.signal.aborted) return () => {};
   return markdown(container, ui, "lh-listening-prompt", props.input.question, props.signal);
 }
 
-export function mountTypedEditor(container: HTMLElement, props: EditorProps<TypedPayload>): PluginQuestionEditorHandle {
+export function mountTypedEditor(container: HTMLElement, props: Pick<EditorProps<TypedPayload>, "signal" | "active" | "answer" | "onChange" | "submitRowContainer">): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const root = element(document, "div", "lh-listening-editor lh-typed-editor");
   const textarea = element(document, "textarea", "lh-listening-recall lh-input");
@@ -57,20 +43,18 @@ export function mountTypedEditor(container: HTMLElement, props: EditorProps<Type
   textarea.setAttribute("aria-label", "Your answer");
   // An answer may be in the language being learned or a meaning in another: its own direction.
   ownDirection(textarea);
-  const actions = element(document, "div", "lh-typed-actions");
+  root.append(textarea);
+  container.append(root);
   let disposed = false;
   let active = props.active;
   let draft = readTypedDraft(props.answer);
   const publish = () => { if (!disposed && !props.signal.aborted) props.onChange(typedAnswerState(draft)); };
-  const dontKnow = dontKnowButton(document, () => {
+  const dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
     if (!active) return;
     draft = draft.dontKnow ? { text: textarea.value } : { dontKnow: true };
     apply();
     publish();
   });
-  actions.append(dontKnow.button);
-  root.append(textarea, actions);
-  container.append(root);
   textarea.addEventListener("input", () => { if (active && !draft.dontKnow) { draft = { text: textarea.value }; publish(); } });
   const apply = () => {
     if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
@@ -82,6 +66,7 @@ export function mountTypedEditor(container: HTMLElement, props: EditorProps<Type
     if (disposed) return;
     disposed = true;
     props.signal.removeEventListener("abort", dispose);
+    dontKnow.dispose();
     root.remove();
   };
   if (props.signal.aborted) dispose();
@@ -96,28 +81,16 @@ export function mountTypedEditor(container: HTMLElement, props: EditorProps<Type
       apply();
     },
     focus() { if (!disposed && active) (draft.dontKnow ? dontKnow.button : textarea).focus(); },
-    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea),
+    handleKeyDown: editorKeys(root, () => draft.dontKnow ? dontKnow.button : textarea, [], dontKnow.button),
     dispose,
   };
 }
 
-/** The committed answer, the other accepted answers (when given) and why, as rows under `body`; their cleanups go
- * to `cleanups`. The typed task and the correction scene show them the same way. */
-export function appendCommitted(body: HTMLElement, ui: Ui, signal: AbortSignal, parts: { answer: string; alsoAccepted: string | null; why: string }, cleanups: (() => void)[]): void {
-  cleanups.push(mountCommittedRow(body, ui, parts.answer, signal));
-  if (parts.alsoAccepted) cleanups.push(mountCommittedRow(body, ui, parts.alsoAccepted, signal, "Also accepted: "));
-  const why = element(body.ownerDocument, "div", "lh-listening-committed");
-  why.append(element(body.ownerDocument, "span", "lh-listening-committed__label", "Why: "));
-  body.append(why);
-  cleanups.push(markdown(why, ui, "lh-listening-committed__text", parts.why, signal));
-}
-
-/** Answered task: the task, the learner's words, then the committed answer, the other accepted answers and why. */
-export function mountTypedAnswered(container: HTMLElement, props: MountContext<TypedPayload> & { readonly answer: TypedAnswer; readonly footerContainer?: HTMLElement }, ui: Ui): () => void {
+/** Answered task: the task and the learner's words, with the Answer section below the host's thinking. */
+export function mountTypedAnswered(container: HTMLElement, props: AnsweredContext<TypedPayload, TypedAnswer>, ui: Ui & DisclosureUi & LearnerAnswerUi): () => void {
   if (props.signal.aborted) return () => {};
   const document = container.ownerDocument;
-  const { signal } = props;
-  const parts = answeredParts(props.input.payload, props.answer);
+  const { signal, answer } = props;
   const cleanups: (() => void)[] = [];
   const dispose = combine(cleanups);
   try {
@@ -125,9 +98,8 @@ export function mountTypedAnswered(container: HTMLElement, props: MountContext<T
     const body = element(document, "div", "lh-listening-answered");
     container.append(body);
     cleanups.push(() => body.remove());
-    const given = element(document, "p", parts.dontKnow ? "lh-listening-recall-answer lh-typed-dont-know" : "lh-listening-recall-answer lh-prose", parts.dontKnow ? parts.given : `“${parts.given}”`);
-    body.append(parts.dontKnow ? given : ownDirection(given));
-    appendCommitted(body, ui, signal, parts, cleanups);
+    cleanups.push("dontKnow" in answer ? mountSkippedAnswer(body) : mountLearnerText(body, ui, answer.text, signal));
+    cleanups.push(mountCommittedAnswer(props.footerContainer ?? container, ui, props.input.payload, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }

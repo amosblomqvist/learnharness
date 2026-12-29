@@ -2,7 +2,7 @@ import type { JsonValue, PluginChoiceOption, PluginConfidencePickerProps, Plugin
 import type { EditorProps } from "./question-props.ts";
 import { optionKey, type ListeningPayload } from "./contract.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
-import { dontKnowButton } from "./dont-know.ts";
+import { DONT_KNOW_OPTION, mountTypedDontKnow } from "./dont-know.ts";
 import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 import { bindConfidenceKeys, editorEntry, editorKeys, type OptionStop } from "./editor-keys.ts";
@@ -27,18 +27,21 @@ export function choiceEntries<T extends { label: string }>(document: Document, o
 }
 
 /** A controlled single pick, keeping the host's mount and focus handles together. */
-export function mountSingleChoice(node: HTMLElement, ui: OptionUi, label: string, entries: readonly ChoiceEntry[], state: () => { choice?: string; disabled: boolean }, select: (value: string) => void, signal: AbortSignal): OptionStop & { update(): void; dispose(): void } {
+export function mountSingleChoice(node: HTMLElement, ui: OptionUi, label: string, entries: readonly ChoiceEntry[], state: () => { choice?: string; disabled: boolean; dontKnow?: boolean }, select: (value: string) => void, signal: AbortSignal, skip?: (selected: boolean) => void): OptionStop & { update(): void; dispose(): void } {
   const options = entries.map(({ row }) => row);
+  if (skip) options.push(DONT_KNOW_OPTION);
   let disposed = false;
   const enabled = () => !disposed && !signal.aborted && !state().disabled && options.length > 0;
   const props = (): PluginOptionListProps => {
-    const { choice, disabled } = state();
+    const { choice, disabled, dontKnow } = state();
     const selected = entries.find(entry => entry.value === choice);
     return {
-      label, mode: "single", options, selected: selected ? [selected.row.key] : [], disabled,
+      label, mode: "single", options, selected: skip && dontKnow ? [DONT_KNOW_OPTION.key] : selected ? [selected.row.key] : [], disabled,
       onChange: ([key]) => {
+        if (!enabled()) return;
+        if (skip && (key === DONT_KNOW_OPTION.key || key === undefined)) { skip(key === DONT_KNOW_OPTION.key); return; }
         const picked = entries.find(entry => entry.row.key === key);
-        if (picked && enabled()) select(picked.value);
+        if (picked) select(picked.value);
       },
     };
   };
@@ -106,7 +109,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   const document = container.ownerDocument;
   const payload = props.input.payload;
   const root = document.createElement("div");
-  root.className = "lh-listening-editor lh-listening-plain";
+  root.className = "lh-listening-editor";
   container.append(root);
   const latch = createOpenLatch(props.active);
   const removeQuestion = question?.(root, latch.whenOpen);
@@ -118,7 +121,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   let textarea: HTMLTextAreaElement | undefined;
   let picker: PluginWidgetHandle<PluginConfidencePickerProps> | undefined;
   let unbindConfidence: (() => void) | undefined;
-  let dontKnow: ReturnType<typeof dontKnowButton> | undefined;
+  let dontKnow: ReturnType<typeof mountTypedDontKnow> | undefined;
   const locked = () => disposed || !active || store.get(props.questionId).audioUnavailable;
 
   if (payload.format === "choice") {
@@ -152,16 +155,12 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
       publish();
     });
     root.append(textarea);
-    dontKnow = dontKnowButton(document, () => {
-      if (!active || !textarea || store.get(props.questionId).audioUnavailable) return;
+    dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
+      if (locked() || !textarea) return;
       draft = draft.dontKnow ? { text: textarea.value } : { dontKnow: true };
       apply();
       publish();
     });
-    const actions = document.createElement("div");
-    actions.className = "lh-typed-actions";
-    actions.append(dontKnow.button);
-    root.append(actions);
   }
 
   function pickerProps(): PluginConfidencePickerProps {
@@ -200,6 +199,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
     unbindConfidence?.();
+    dontKnow?.dispose();
     choices?.dispose();
     picker?.dispose();
     removeQuestion?.();
@@ -210,7 +210,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.addEventListener("abort", dispose, { once: true });
     publish();
   }
-  const preferred = () => textarea ?? choices?.node;
+  const preferred = () => draft.dontKnow ? dontKnow?.button : textarea ?? choices?.node;
   const optionStops = choices ? [choices] : [];
   return {
     update(next) {
@@ -223,9 +223,9 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, preferred(), optionStops)?.focus();
+      editorEntry(root, preferred(), optionStops, dontKnow?.button)?.focus();
     },
-    handleKeyDown: editorKeys(root, preferred, optionStops),
+    handleKeyDown: editorKeys(root, preferred, optionStops, dontKnow?.button),
     dispose,
   };
 }

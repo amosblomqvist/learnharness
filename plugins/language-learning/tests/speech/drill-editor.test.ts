@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drillAudioSource, drillState, mountDrillEditor, mountDrillSubmitted, readDrillDraft } from "../../src/speech/drill-editor.ts";
 import { newDocument } from "../repository/words-dom.ts";
-import { answeredRows, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
+import { answeredRows, answerWidgets, optionButtons, optionWidgets, pickOption } from "../option-widgets.ts";
 import { createPlaybackStore, failed, finished, startedAt } from "../../src/speech/playback-state.ts";
 import { audioGate } from "../../src/speech/practice-audio.ts";
 import { playerStatus } from "../../src/speech/audio-control-state.ts";
@@ -96,32 +96,37 @@ test("\"I don't know\" makes a drill ready with the press: at once on a read or 
   assert.deepEqual(readDrillDraft({ status: "ready", value: { status: "answered", dontKnow: true } }, { text: "x" }), { dontKnow: true }, "the host's saved press is adopted");
 });
 
-test("the drill's \"I don't know\" button toggles the press, locks the options or the box while pressed, and shows the press on the submitted card", () => {
+test("a pick drill uses the dashed skip row, a typed drill uses the Submit-row toggle, and both keep the skip on the submitted card", () => {
   const document = newDocument();
-  const deps = { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
+  const deps = { ui: { ...optionWidgets, ...answerWidgets, mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
   const mount = (payload: DrillPayload) => {
-    const container = document.createElement("div");
+    const container = document.createElement("div"), submitRowContainer = document.createElement("div");
     const states: unknown[] = [];
-    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, submitRowContainer, contractVersion: 1, signal: new AbortController().signal, active: true, submission: { status: "empty" },
       input: { statement: "?", payload: { ...payload, modelSolution: "碗" } }, onChange: (state: unknown) => states.push(state) } as never, deps);
-    return { container, states, handle, button: container.querySelector("button.lh-dont-know") as HTMLButtonElement };
+    return { container, submitRowContainer, states, handle, button: submitRowContainer.querySelector("button")! };
   };
   const picked = mount(read);
-  assert.equal(picked.button.textContent, "I don't know");
-  const options = optionButtons(picked.container);
+  assert.equal(picked.submitRowContainer.childElementCount, 0);
+  const rows = optionButtons(picked.container), options = rows.slice(0, -1), skip = rows.at(-1)!;
+  assert.equal(skip.textContent, "I don't know");
+  assert.ok(skip.hasAttribute("data-test-dont-know"));
   pickOption(picked.container, "cup");
   assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", choice: "cup" } });
-  picked.button.dispatchEvent(new document.defaultView!.Event("click"));
-  assert.equal(picked.button.getAttribute("aria-pressed"), "true");
-  assert.ok(options.every(option => option.disabled && option.getAttribute("aria-checked") === "false"), "the options are locked and cleared");
+  skip.click();
+  assert.equal(skip.getAttribute("aria-checked"), "true");
+  assert.ok(options.every(option => !option.disabled && option.getAttribute("aria-checked") === "false"), "the options are cleared, not locked");
   assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", dontKnow: true } });
-  picked.button.dispatchEvent(new document.defaultView!.Event("click"));
-  assert.equal(picked.button.getAttribute("aria-pressed"), "false");
-  assert.ok(options.every(option => !option.disabled));
+  pickOption(picked.container, "bowl");
+  assert.equal(skip.getAttribute("aria-checked"), "false");
+  assert.deepEqual(picked.states.at(-1), { status: "ready", value: { status: "answered", choice: "bowl" } });
+  skip.click();
+  skip.click();
   assert.deepEqual(picked.states.at(-1), { status: "empty" });
   picked.handle.dispose();
 
   const typed = mount(write);
+  assert.equal(typed.button.textContent, "I don't know");
   const box = typed.container.querySelector("textarea")!;
   box.value = "碗"; box.dispatchEvent(new document.defaultView!.Event("input"));
   typed.button.dispatchEvent(new document.defaultView!.Event("click"));
@@ -135,7 +140,12 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
   const submitted = document.createElement("div");
   mountDrillSubmitted(submitted, { chatId: "c1", problemId: "p9", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...write, modelSolution: "碗" } }, submission: { status: "answered", dontKnow: true } } as never, deps);
-  assert.equal(submitted.textContent, "I don't know");
+  assert.equal(submitted.textContent, "Answered “I don't know”.");
+  assert.equal(submitted.querySelector("[data-test-learner-answer]"), null);
+  const typedReply = document.createElement("div");
+  mountDrillSubmitted(typedReply, { chatId: "c1", problemId: "p-write_cued", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", payload: { ...write, modelSolution: "碗" } }, submission: { status: "answered", text: "碗" } } as never, deps);
+  assert.equal(typedReply.querySelector("[data-test-learner-answer]")?.textContent, "碗");
 
   const submittedPick = document.createElement("div");
   mountDrillSubmitted(submittedPick, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
@@ -145,6 +155,13 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
   assert.ok(answeredRows(submittedPick).every(row => !row.hasAttribute("data-correct")), "the tutor, not the card, gives the verdict");
   assert.ok(answeredRows(submittedPick).every(row => !row.hasAttribute("data-letter")), "old saved results carry no letters");
   assert.deepEqual(options.map(row => row.getAttribute("data-letter")), ["A", "B"]);
+  const skippedPick = document.createElement("div");
+  mountDrillSubmitted(skippedPick, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
+    input: { statement: "?", payload: { ...read, modelSolution: "碗" } }, submission: { status: "answered", dontKnow: true },
+    processing: { result: { optionOrder: { A: 2, B: 1 } } } } as never, deps);
+  assert.deepEqual(answeredRows(skippedPick).map(row => [row.textContent, row.getAttribute("data-letter"), row.getAttribute("data-selected")]), [["cup", "A", "false"], ["bowl", "B", "false"]]);
+  assert.equal(skippedPick.querySelector(".lh-skipped-answer")?.previousElementSibling?.firstElementChild?.getAttribute("role"), "list", "the skipped line follows the options");
+  assert.equal(skippedPick.querySelector(".lh-skipped-answer")?.textContent, "Answered “I don't know”.");
   const lettered = document.createElement("div");
   mountDrillSubmitted(lettered, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...read, modelSolution: "碗" } }, submission: { status: "answered", choice: "cup" },

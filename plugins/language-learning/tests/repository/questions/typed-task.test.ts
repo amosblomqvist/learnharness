@@ -3,8 +3,8 @@ import { it } from "node:test";
 import { Compile } from "typebox/compile";
 import { renderAll, type LhMessage } from "../../../src/repository/extraction/transcript.ts";
 import { typedAnswerSchema, typedDefinition, typedQuestionSchema } from "../../../src/repository/questions/typed-task.ts";
-import { answeredParts, mountTypedAnswered, mountTypedQuestion, readTypedDraft, typedAnswerState, TYPED_PLACEHOLDER } from "../../../src/repository/cards/typed-views.ts";
-import type { Ui } from "../../../src/speech/views.ts";
+import { mountTypedAnswered, mountTypedQuestion, readTypedDraft, typedAnswerState, TYPED_PLACEHOLDER } from "../../../src/repository/cards/typed-views.ts";
+import { answerParts, answerWidgets } from "../../option-widgets.ts";
 import { newDocument } from "../words-dom.ts";
 
 const question = Compile(typedQuestionSchema);
@@ -43,16 +43,18 @@ it("the editor is ready with typed words or the I don't know press", () => {
   assert.deepEqual(readTypedDraft({ status: "empty" }), {});
 });
 
+const ui: Parameters<typeof mountTypedAnswered>[2] = {
+  ...answerWidgets,
+  mountMarkdown(slot, props) {
+    slot.textContent = props.text;
+    return { update() {}, dispose() { slot.textContent = ""; } };
+  },
+  mountBadge() { throw new Error("typed tasks have no badge"); },
+  mountConfidenceReadout() { throw new Error("typed tasks have no confidence"); },
+};
+
 it("open and answered typed tasks keep only the host's heading, for either task kind", () => {
   const doc = newDocument();
-  const ui: Ui = {
-    mountMarkdown(slot, props) {
-      slot.textContent = props.text;
-      return { update() {}, dispose() { slot.textContent = ""; } };
-    },
-    mountBadge() { throw new Error("typed tasks have no badge"); },
-    mountConfidenceReadout() { throw new Error("typed tasks have no confidence"); },
-  };
   for (const kind of ["recall", "construction"] as const) {
     const props = { input: { question: "Translate this.", payload: { ...payload, kind } }, chatId: "c", questionId: "q", contractVersion: 1, variant: "teach" as const, signal: new AbortController().signal };
     const opened = doc.createElement("div"), answered = doc.createElement("div");
@@ -66,11 +68,21 @@ it("open and answered typed tasks keep only the host's heading, for either task 
   }
 });
 
-it("the answered card shows the learner's text, the answer, the other answers only when given, and why", () => {
-  assert.deepEqual(answeredParts(payload as never, { text: "I want rice" }),
-    { given: "I want rice", dontKnow: false, answer: "I want a bowl of rice.", alsoAccepted: "I'd like a bowl of rice.", why: "一碗 = one bowl." });
-  assert.deepEqual(answeredParts({ ...payload, alsoAccepted: [] } as never, { dontKnow: true }),
-    { given: "I don't know", dontKnow: true, answer: "I want a bowl of rice.", alsoAccepted: null, why: "一碗 = one bowl." });
+it("the typed task uses the host's learner-answer block and one Answer disclosure in the footer", () => {
+  const doc = newDocument();
+  const root = doc.createElement("div"), footer = doc.createElement("div");
+  const props = { chatId: "c", questionId: "q", contractVersion: 1, variant: "teach" as const, signal: new AbortController().signal, footerContainer: footer };
+  const dispose = mountTypedAnswered(root, { ...props, input: { question: "Translate", payload: { ...payload, kind: "recall" } }, answer: { text: "I want\nrice" } }, ui);
+  assert.equal(root.querySelector("[data-test-learner-answer]")?.textContent, "I want\nrice");
+  assert.equal(root.querySelector("[data-test-disclosure]"), null);
+  assert.equal(footer.querySelectorAll('[data-test-disclosure="Answer"]').length, 1);
+  assert.deepEqual(answerParts(footer), [["", payload.correctAnswer], ["Also accepted", payload.alsoAccepted[0]], ["Why", payload.explanation]]);
+  dispose();
+  assert.equal(footer.childElementCount, 0);
+  mountTypedAnswered(root, { ...props, input: { question: "Translate", payload: { ...payload, kind: "recall", alsoAccepted: [] } }, answer: { dontKnow: true } }, ui);
+  assert.equal(root.querySelector("[data-test-learner-answer]"), null);
+  assert.equal(root.querySelector(".lh-skipped-answer")?.textContent, "Answered “I don't know”.");
+  assert.deepEqual(answerParts(footer), [["", payload.correctAnswer], ["Why", payload.explanation]]);
 });
 
 it("renders a typed task for the extractor as a question with its target and the learner's answer; I don't know is the marker", () => {

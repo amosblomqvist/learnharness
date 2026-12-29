@@ -3,7 +3,7 @@
  * wrote" or "Written for you"; the awkward part of their line and the natural part of the native's line are marked as a
  * pair, with the why line under the native's line, all visible on open. The reply box sits under "Your turn" and the
  * tutor's turn. Answered, the whole scene stays, with the reply as a bubble tagged "Your reply", then the committed
- * answer as on a typed task. */
+ * Answer section in the footer as on a typed task. */
 import type { EditorProps, MountContext } from "../../speech/question-props.ts";
 import type { PluginQuestionEditorHandle } from "learnharness-plugin-api";
 import { element } from "../../speech/dom.ts";
@@ -11,7 +11,8 @@ import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
 import { combine, markdown, type AnsweredContext, type Ui } from "../../speech/views.ts";
 import { baseLanguage } from "../../speech/engine/provider.ts";
 import { isDontKnow } from "../questions/typed-task.ts";
-import { answeredParts, appendCommitted, mountTypedEditor } from "./typed-views.ts";
+import { mountTypedEditor } from "./typed-views.ts";
+import { mountCommittedAnswer, type DisclosureUi } from "../../speech/answered-presentation.ts";
 import { learnerPlace, type SceneAnswer, type ScenePayload } from "../questions/correction-scene.ts";
 import type { SpeedMemory } from "../../speech/playback-state.ts";
 import { mountSceneAudio, sceneVoicing, type SceneAudioOptions, type SceneBubble, type SceneSetup } from "./scene-audio.ts";
@@ -120,8 +121,7 @@ export function mountSceneQuestion(container: HTMLElement, props: MountContext<S
   return renderScene(container, props, deps.ui, undefined, deps.audio).dispose;
 }
 
-/** The reply box: "Your turn", the tutor's turn, then the typed task's text box, and "I don't know" at the bottom right,
- * right above the host's "Submit answer" (the host's footer row is not the plugin's to fill). */
+/** The reply box follows the tutor's turn, with the typed task's "I don't know" toggle beside Submit. */
 export function mountSceneEditor(container: HTMLElement, props: EditorProps<ScenePayload>): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const turn = element(document, "div", "lh-scene-turn");
@@ -130,27 +130,21 @@ export function mountSceneEditor(container: HTMLElement, props: EditorProps<Scen
   inLanguage(text, props.input.payload.language);
   turn.append(text);
   container.append(turn);
-  const editor = mountTypedEditor(container, props as never);
-  container.lastElementChild?.classList.add("lh-scene-editor");
+  const editor = mountTypedEditor(container, props);
   const dispose = () => { try { editor.dispose(); } finally { turn.remove(); } };
   props.signal.addEventListener("abort", () => turn.remove(), { once: true });
   return { ...editor, dispose };
 }
 
-/** Answered scene: every bubble and the reply, then "The answer", "Also accepted" (only when given) and "Why". */
-export function mountSceneAnswered(container: HTMLElement, props: AnsweredContext<ScenePayload, SceneAnswer>, deps: { ui: SceneUi; audio?: SceneAudioDeps }): () => void {
+/** Answered scene: the player and bubbles stay together; the committed answer goes in the footer. */
+export function mountSceneAnswered(container: HTMLElement, props: AnsweredContext<ScenePayload, SceneAnswer>, deps: { ui: SceneUi & DisclosureUi; audio?: SceneAudioDeps }): () => void {
   if (props.signal.aborted) return () => {};
-  const document = container.ownerDocument;
-  const { signal } = props;
+  const { signal, input: { payload } } = props;
   const scene = renderScene(container, props, deps.ui, props.answer, deps.audio);
   const cleanups: (() => void)[] = [scene.dispose];
   const dispose = combine(cleanups);
   try {
-    const parts = answeredParts(props.input.payload as never, props.answer);
-    const body = element(document, "div", "lh-listening-answered lh-scene__committed");
-    container.append(body);
-    cleanups.push(() => body.remove());
-    appendCommitted(body, deps.ui, signal, parts, cleanups);
+    cleanups.push(mountCommittedAnswer(props.footerContainer ?? container, deps.ui, payload, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }

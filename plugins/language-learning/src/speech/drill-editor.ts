@@ -5,7 +5,8 @@ import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorP
 import { voicedLines, type DialoguePayload } from "./dialogue-contract.ts";
 import type { LoadCachedDialogue, LoadDialogue } from "./dialogue-views.ts";
 import { element } from "./dom.ts";
-import { dontKnowButton, DONT_KNOW_LABEL } from "./dont-know.ts";
+import { mountTypedDontKnow } from "./dont-know.ts";
+import { mountLearnerText, mountSkippedAnswer, type LearnerAnswerUi } from "./answered-presentation.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "./editor.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import { audioGate, createOpenLatch, mountGatedAudio, type WhenOpen } from "./practice-audio.ts";
@@ -17,7 +18,7 @@ import { ownDirection } from "../repository/page/words-nodes.ts";
 import { editorEntry, editorKeys } from "./editor-keys.ts";
 
 type Load = (text: string, language: string, options?: LoadOptions) => Promise<LoadedAudio>;
-export type DrillDeps = { ui: ChoiceCardUi & OptionUi; load: Load; loadDialogue: LoadDialogue; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; loadCachedDialogue?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment };
+export type DrillDeps = { ui: ChoiceCardUi & OptionUi & LearnerAnswerUi; load: Load; loadDialogue: LoadDialogue; loadCached?(text: string, language: string): Promise<LoadedAudio | undefined>; loadCachedDialogue?: LoadCachedDialogue; store: PlaybackStore; environment?: PlayerEnvironment };
 
 /** What a hear drill plays: one voice or a two-voice dialogue. Null for read and write drills. */
 export type DrillAudioSource =
@@ -89,6 +90,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   let draft = readDrillDraft(props.submission, {});
   let choices: ReturnType<typeof mountSingleChoice> | undefined;
   let textarea: HTMLTextAreaElement | undefined;
+  let dontKnow: ReturnType<typeof mountTypedDontKnow> | undefined;
   /** The text typed before "I don't know" was pressed, given back when the press is undone. */
   let typed = draft.text ?? "";
   const record = () => deps.store.get(props.problemId);
@@ -105,11 +107,15 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     root.append(group);
     if (!props.signal.aborted) {
       const entries = choiceEntries(document, payload.options ?? [], props.problemId, option => option.label, "assign");
-      choices = mountSingleChoice(group, deps.ui, "Answer options", entries, () => ({ ...draft, disabled: disposed || !active || unavailable() || !!draft.dontKnow }), choice => {
+      choices = mountSingleChoice(group, deps.ui, "Answer options", entries, () => ({ ...draft, disabled: disposed || !active || unavailable() }), choice => {
         draft = { choice };
         apply();
         publish();
-      }, props.signal);
+      }, props.signal, selected => {
+        draft = selected ? { dontKnow: true } : {};
+        apply();
+        publish();
+      });
       cleanups.push(choices.dispose);
     }
   } else {
@@ -121,17 +127,14 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     ownDirection(textarea);
     textarea.addEventListener("input", () => { if (active && textarea && !draft.dontKnow) { draft = { text: textarea.value }; typed = textarea.value; publish(); } });
     root.append(textarea);
+    dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
+      if (!active || unavailable()) return;
+      draft = draft.dontKnow ? { text: typed } : { dontKnow: true };
+      apply();
+      publish();
+    });
+    cleanups.push(dontKnow.dispose);
   }
-  // "I don't know" beside the options or the box, a toggle that locks them while pressed.
-  const dontKnow = dontKnowButton(document, () => {
-    if (!active || unavailable()) return;
-    draft = draft.dontKnow ? (textarea ? { text: typed } : {}) : { dontKnow: true };
-    apply();
-    publish();
-  });
-  const actions = element(document, "div", "lh-typed-actions");
-  actions.append(dontKnow.button);
-  root.append(actions);
 
   const apply = () => {
     const disabled = !active || unavailable();
@@ -140,7 +143,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
       if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
       textarea.disabled = disabled || !!draft.dontKnow;
     }
-    dontKnow.set(!!draft.dontKnow, disabled);
+    dontKnow?.set(!!draft.dontKnow, disabled);
   };
   if (source) cleanups.push(deps.store.subscribe(props.problemId, () => { apply(); publish(); }));
   apply();
@@ -153,7 +156,7 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
   };
   if (props.signal.aborted) dispose();
   else { props.signal.addEventListener("abort", dispose, { once: true }); publish(); }
-  const preferred = () => textarea ?? choices?.node;
+  const preferred = () => textarea && draft.dontKnow ? dontKnow?.button : textarea ?? choices?.node;
   const optionStops = choices ? [choices] : [];
   return {
     update(next) {
@@ -165,9 +168,9 @@ export function mountDrillEditor(container: HTMLElement, props: PluginSelectedPr
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, preferred(), optionStops)?.focus();
+      editorEntry(root, preferred(), optionStops, dontKnow?.button)?.focus();
     },
-    handleKeyDown: editorKeys(root, preferred, optionStops),
+    handleKeyDown: editorKeys(root, preferred, optionStops, dontKnow?.button),
     dispose,
   };
 }
@@ -187,15 +190,19 @@ export function mountDrillSubmitted(container: HTMLElement, props: Parameters<No
     if (submission.status === "audio_unavailable") {
       cleanups.push(mountBadge(props.headerContainer ?? container, deps.ui, "audio unavailable", undefined, signal));
       body.append(audioUnavailableNote(document));
-    } else if ("dontKnow" in submission) body.append(element(document, "p", "lh-listening-recall-answer lh-typed-dont-know", DONT_KNOW_LABEL));
-    else if ("choice" in submission) {
-      const slot = document.createElement("div");
-      body.append(slot);
-      const result = props.processing && "result" in props.processing ? props.processing.result : undefined;
-      const entries = choiceEntries(document, props.input.payload.options ?? [], props.problemId, option => option.label, { result });
-      const rows = entries.map(({ row, value }) => ({ ...row, selected: value.trim() === submission.choice.trim() }));
-      cleanups.push(mountOptionRecord(slot, deps.ui, "Answer options", rows, signal));
-    } else body.append(ownDirection(element(document, "p", "lh-listening-recall-answer", `“${submission.text}”`)));
+    } else {
+      const payload = props.input.payload;
+      if (FORM_TESTS[payload.form].answer === "pick") {
+        const slot = document.createElement("div");
+        body.append(slot);
+        const result = props.processing && "result" in props.processing ? props.processing.result : undefined;
+        const entries = choiceEntries(document, payload.options ?? [], props.problemId, option => option.label, { result });
+        const rows = entries.map(({ row, value }) => ({ ...row, selected: "choice" in submission && value.trim() === submission.choice.trim() }));
+        cleanups.push(mountOptionRecord(slot, deps.ui, "Answer options", rows, signal));
+      }
+      if ("dontKnow" in submission) cleanups.push(mountSkippedAnswer(body));
+      else if ("text" in submission) cleanups.push(mountLearnerText(body, deps.ui, submission.text, signal));
+    }
     const source = drillAudioSource(props.input.payload);
     if (source) {
       const footer = props.footerContainer ?? container;

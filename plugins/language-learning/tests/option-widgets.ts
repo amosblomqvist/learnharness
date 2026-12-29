@@ -18,8 +18,9 @@ export const optionWidgets: Pick<PluginUi, "mountOptionList" | "mountAnsweredOpt
       button.setAttribute("data-test-option", option.key);
       button.addEventListener("click", () => {
         if (button.disabled) return;
-        const selected = props.selected;
-        void props.onChange(props.mode === "single" ? [option.key] : selected.includes(option.key) ? selected.filter(key => key !== option.key) : [...selected, option.key]);
+        const selected = props.selected.includes(option.key);
+        const others = props.selected.filter(key => key !== option.key && !props.options.some(row => row.key === key && row.dontKnow));
+        void props.onChange(option.dontKnow ? (selected ? [] : [option.key]) : props.mode === "single" ? [option.key] : selected ? others : [...others, option.key]);
       });
       group.append(button);
       renderLabel(button, option);
@@ -32,8 +33,9 @@ export const optionWidgets: Pick<PluginUi, "mountOptionList" | "mountAnsweredOpt
       rows.forEach((button, index) => {
         const option = props.options[index]!;
         button.disabled = !!props.disabled || !!option.disabled;
-        button.setAttribute("role", props.mode === "single" ? "radio" : "checkbox");
+        button.setAttribute("role", option.dontKnow || props.mode === "multiple" ? "checkbox" : "radio");
         button.setAttribute("aria-checked", String(props.selected.includes(option.key)));
+        if (option.dontKnow) button.setAttribute("data-test-dont-know", "");
         button.setAttribute("aria-label", option.label);
       });
     }
@@ -65,3 +67,32 @@ export const optionWidgets: Pick<PluginUi, "mountOptionList" | "mountAnsweredOpt
 export const optionButtons = (root: HTMLElement) => [...root.querySelectorAll<HTMLButtonElement>("[data-test-option]")];
 export const answeredRows = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>("[data-test-answered]")];
 export const pickOption = (root: HTMLElement, label: string) => optionButtons(root).find(row => row.getAttribute("data-label") === label)!.click();
+
+/** Test doubles that expose the authored widget props and placement, not the host's internal markup. */
+export const answerWidgets: Pick<PluginUi, "mountAnswerDisclosure" | "mountLearnerAnswer"> = {
+  mountAnswerDisclosure(slot, props) {
+    const section = slot.ownerDocument.createElement("div");
+    section.setAttribute("data-test-disclosure", props.label);
+    for (const { label, markdown, lang, dir } of props.parts) {
+      const part = slot.ownerDocument.createElement("div");
+      if (lang) part.setAttribute("lang", lang);
+      if (dir) part.setAttribute("dir", dir);
+      part.setAttribute("data-test-answer-part", label ?? "");
+      part.textContent = markdown;
+      section.append(part);
+    }
+    slot.append(section);
+    return { update() {}, dispose() { section.remove(); } };
+  },
+  mountLearnerAnswer(slot, props) {
+    const answer = slot.ownerDocument.createElement("div");
+    answer.setAttribute("data-test-learner-answer", "");
+    if (props.lang) answer.setAttribute("lang", props.lang);
+    if (props.dir) answer.setAttribute("dir", props.dir);
+    answer.textContent = props.text;
+    slot.append(answer);
+    return { update() {}, dispose() { answer.remove(); } };
+  },
+};
+
+export const answerParts = (root: HTMLElement) => [...root.querySelectorAll("[data-test-answer-part]")].map(part => [part.getAttribute("data-test-answer-part"), part.textContent]);

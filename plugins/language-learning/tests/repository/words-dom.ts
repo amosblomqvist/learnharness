@@ -24,7 +24,7 @@ export function change(node: HTMLInputElement | HTMLSelectElement, value: string
 export function trackFocus(document: Document) {
   let focused: Element | null = null;
   // On each element kind the page focuses, so an earlier stub on one of them does not hide this one.
-  for (const tag of ["div", "button", "select", "input", "h3", "section", "aside", "body"]) {
+  for (const tag of ["div", "button", "select", "input", "textarea", "h3", "section", "aside", "body"]) {
     Object.defineProperty(Object.getPrototypeOf(document.createElement(tag)), "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
   }
   Object.defineProperty(document, "activeElement", { configurable: true, get: () => (focused && document.contains(focused) ? focused : document.body) });

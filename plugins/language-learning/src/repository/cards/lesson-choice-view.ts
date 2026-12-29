@@ -1,13 +1,13 @@
 import type { PluginAnsweredOption, PluginBadgeProps, PluginChoiceOption, PluginConfidencePickerProps, PluginConfidenceValue, PluginOptionListProps, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionGradingOutcome, PluginUi } from "learnharness-plugin-api";
-import type { EditorProps, MountContext } from "../../speech/question-props.ts";
-import { DONT_KNOW_LABEL } from "../../speech/dont-know.ts";
+import type { EditorProps } from "../../speech/question-props.ts";
+import { DONT_KNOW_OPTION } from "../../speech/dont-know.ts";
+import { mountSkippedAnswer, mountWhySection, type DisclosureUi } from "../../speech/answered-presentation.ts";
 import { displayOptions, displayedLetter, type Lettering } from "../../option-order.ts";
-import { combine, markdown, mountConfidenceRecord } from "../../speech/views.ts";
+import { combine, markdown, mountConfidenceRecord, type AnsweredContext } from "../../speech/views.ts";
 import { bindConfidenceKeys } from "../../speech/editor-keys.ts";
 import { lessonChoiceCorrect, lessonChoiceKey, type LessonChoiceAnswer, type LessonChoicePayload } from "../questions/lesson-choice.ts";
 
 type ChoiceUi = Pick<PluginUi, "mountOptionList" | "mountAnsweredOptions" | "mountConfidencePicker" | "mountConfidenceReadout" | "mountMarkdown">;
-const DONT_KNOW_KEY = "dont-know";
 const DEFAULT_CONFIDENCE = 50;
 
 function orderedOptions(payload: LessonChoicePayload, questionId: string, lettering: Lettering): { row: PluginChoiceOption; choice: string }[] {
@@ -38,7 +38,7 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
   const { signal } = props;
   if (signal.aborted) return { update() {}, focus() {}, dispose() {} };
   const choices = orderedOptions(props.input.payload, props.questionId, "assign");
-  const options = [...choices.map(({ row }) => row), { key: DONT_KNOW_KEY, label: DONT_KNOW_LABEL }];
+  const options = [...choices.map(({ row }) => row), DONT_KNOW_OPTION];
   const selection = container.ownerDocument.createElement("div"), confidence = container.ownerDocument.createElement("div");
   confidence.className = "lh-listening-confidence-picker";
   container.append(selection, confidence);
@@ -55,11 +55,11 @@ export function mountLessonChoiceEditor(container: HTMLElement, props: EditorPro
   };
   const multiple = !!props.input.payload.multiSelect;
   /** The rows the draft selects, in the order shown. */
-  const selectedKeys = () => draft.dontKnow ? [DONT_KNOW_KEY] : choices.filter(entry => draft.choices?.includes(entry.choice)).map(entry => entry.row.key);
+  const selectedKeys = () => draft.dontKnow ? [DONT_KNOW_OPTION.key] : choices.filter(entry => draft.choices?.includes(entry.choice)).map(entry => entry.row.key);
   const select = (keys: readonly string[]) => {
     if (!live()) return;
     // I don't know stands alone: picking it clears the options, and picking an option clears it.
-    const skip = keys.includes(DONT_KNOW_KEY) && !(draft.dontKnow && keys.length > 1);
+    const skip = keys.includes(DONT_KNOW_OPTION.key);
     const picked = choices.filter(entry => keys.includes(entry.row.key)).map(entry => entry.choice);
     if (skip) draft = { dontKnow: true, confidence: draft.confidence };
     else draft = { ...(picked.length ? { choices: picked } : {}), confidence: draft.confidence };
@@ -113,7 +113,7 @@ export function lessonChoiceGradeBadge(grading: Readonly<PluginQuestionGradingOu
   return undefined;
 }
 
-export function mountLessonChoiceAnswered(container: HTMLElement, props: MountContext<LessonChoicePayload> & { readonly answer: LessonChoiceAnswer; readonly grading?: PluginQuestionGradingOutcome }, ui: ChoiceUi): () => void {
+export function mountLessonChoiceAnswered(container: HTMLElement, props: AnsweredContext<LessonChoicePayload, LessonChoiceAnswer>, ui: ChoiceUi & DisclosureUi): () => void {
   const { signal, input: { question, payload }, answer } = props;
   if (signal.aborted) return () => {};
   const body = container.ownerDocument.createElement("div");
@@ -126,7 +126,6 @@ export function mountLessonChoiceAnswered(container: HTMLElement, props: MountCo
   const options: PluginAnsweredOption[] = orderedOptions(payload, props.questionId, { result }).map(({ row, choice }) => ({
     ...row, correct: correct.includes(choice), selected: "choices" in answer && answer.choices.includes(choice),
   }));
-  if ("dontKnow" in answer) options.push({ key: DONT_KNOW_KEY, label: DONT_KNOW_LABEL, selected: true });
   try {
     cleanups.push(markdown(body, ui, "lh-listening-prompt", question, signal));
     const answered = body.ownerDocument.createElement("div");
@@ -134,7 +133,8 @@ export function mountLessonChoiceAnswered(container: HTMLElement, props: MountCo
     const list = ui.mountAnsweredOptions(answered, { label: "Answer options", options }, { signal });
     cleanups.push(() => list.dispose());
     if ("confidence" in answer) cleanups.push(mountConfidenceRecord(body, ui, answer.confidence, "Confidence", signal));
-    cleanups.push(markdown(body, ui, "lh-listening-committed", payload.explanation, signal));
+    if ("dontKnow" in answer) cleanups.push(mountSkippedAnswer(body));
+    cleanups.push(mountWhySection(props.footerContainer ?? container, ui, payload.explanation, signal));
   } catch (error) { dispose(); throw error; }
   return dispose;
 }
