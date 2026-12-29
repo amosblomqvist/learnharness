@@ -104,7 +104,7 @@ function mountSelect(root: HTMLElement, props: PluginSelectProps, { signal }: Pl
   return { update, dispose, focus: () => button.focus() };
 }
 
-function mountDisclosure(root: HTMLElement, props: PluginDisclosureProps, { signal }: PluginWidgetOptions) {
+export function mountDisclosure(root: HTMLElement, props: PluginDisclosureProps, { signal }: PluginWidgetOptions) {
   const button = root.ownerDocument.createElement("button");
   button.type = "button";
   button.className = "host-disclosure";
@@ -116,7 +116,7 @@ function mountDisclosure(root: HTMLElement, props: PluginDisclosureProps, { sign
     button.setAttribute("aria-expanded", String(props.expanded));
     button.disabled = !!props.disabled;
     if (!props.expanded) { body.replaceChildren(); body.remove(); return; }
-    assert.notEqual(typeof props.content, "function", "the word page supplies the disclosure's DOM");
+    assert.notEqual(typeof props.content, "function", "the plugin supplies the disclosure's DOM");
     if (body.firstChild !== props.content) body.replaceChildren(props.content as HTMLElement);
     if (!root.contains(body)) root.append(body);
   };

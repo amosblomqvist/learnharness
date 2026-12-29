@@ -2,13 +2,14 @@
  * toggle; each word is a button that shows its meaning (the repository's for a saved word, the tutor's for any other).
  * Below it, the first open question with its options and "I don't know". The card asks the backend which questions the
  * chat has answered when it mounts and each time it turns active again, so a reload or a new turn shows the next open
- * question (taps live in the open card and go out with each answer). The submitted card shows the pick and no
- * verdict: the practice agent replies. */
+ * question (taps live in the open card and go out with each answer). The submitted card keeps the text, folded and
+ * read-only, before the question and its options, and adds the result and the question's word below. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
 import { element, idOf } from "../../speech/dom.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "../../speech/editor.ts";
 import { hingeOptionSeed } from "../../option-order.ts";
 import { combine, mountBadge, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
+import { mountContextDisclosure, type ContextDisclosureUi } from "../../speech/answered-presentation.ts";
 import { spacedScript } from "../words/normalize.ts";
 import { RESULT_LINES, comesBackLater, type ResultEvents } from "./result-view.ts";
 import { HINGE_TYPE_ID, isWordToken, type HingePayload, type HingeSubmission, type HingeToken } from "../questions/hinge-reading.ts";
@@ -44,7 +45,7 @@ export const HINGE_CARD_TEXT = {
 } as const;
 
 /** What the card calls in the plugin's backend, and the host's live events (when to look at results again). */
-type HingeDeps = { ui: ChoiceCardUi & OptionUi; call(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
+type HingeDeps = { ui: ChoiceCardUi & OptionUi & ContextDisclosureUi; call(operation: string, input?: unknown): Promise<unknown> } & Partial<ResultEvents>;
 
 /** The editor's draft: the open question's pick or "I don't know", and every word tapped on the card so far. */
 type HingeDraft = { question?: number; choice?: string; dontKnow?: true; tapped: string[] };
@@ -101,25 +102,35 @@ export function spacesBefore(text: readonly (readonly HingeToken[])[], language:
 /** Each form's saved words and their meanings, joined when it fits several. */
 type Meanings = Record<string, { itemIds: number[]; meaning: string }>;
 
-/** The text card's parts: its heading and pronunciation toggle, and the text with one button per word. `words` lists the
+/** The text card's parts: its pronunciation toggle and the text. In the editor `words` lists the
  * tappable words in order (a lit word leaves it later); `tokenButtons` finds a word token's button by sentence (from 1)
  * and token index, so a lit word can take its place; `places` gives each button's sentence (from 1) and token index. */
-function hingeText(document: Document, payload: HingePayload, problemId: string) {
+function hingeText(document: Document, payload: HingePayload, textKey: string, readOnly = false) {
   const head = element(document, "div", "lh-hinge__head");
-  const heading = element(document, "h3", "lh-hinge__heading", HINGE_CARD_TEXT.heading);
-  heading.id = idOf("lh-hinge-heading", problemId);
+  const text = element(document, "div", "lh-hinge__text");
+  text.id = idOf("lh-hinge-text", textKey);
+  text.setAttribute("role", "group");
+  if (readOnly) text.setAttribute("aria-label", HINGE_CARD_TEXT.heading);
+  else {
+    const heading = element(document, "h3", "lh-hinge__heading", HINGE_CARD_TEXT.heading);
+    heading.id = idOf("lh-hinge-heading", textKey);
+    text.setAttribute("aria-labelledby", heading.id);
+    head.append(heading);
+  }
   const toggle = element(document, "button", "lh-listening-button lh-hinge__toggle", HINGE_CARD_TEXT.showPronunciation);
   toggle.type = "button";
-  head.append(heading, toggle);
-  const text = element(document, "div", "lh-hinge__text");
-  text.id = idOf("lh-hinge-text", problemId);
-  text.setAttribute("role", "group");
-  text.setAttribute("aria-labelledby", heading.id);
+  head.append(toggle);
   text.setAttribute("data-pronunciation", "hidden");
   text.setAttribute("data-spaced", String(spacedScript(payload.language)));
   // The text's language, and the direction of its words, so an Arabic text runs right to left.
   inLanguageRow(text, payload.language, payload.text.flat().map(token => token.w).join(" "));
   toggle.setAttribute("aria-controls", text.id);
+  // Purely presentation, in the editor and in the transcript. Only the editor's word buttons record taps.
+  toggle.addEventListener("click", () => {
+    const show = text.getAttribute("data-pronunciation") === "hidden";
+    toggle.textContent = show ? HINGE_CARD_TEXT.hidePronunciation : HINGE_CARD_TEXT.showPronunciation;
+    text.setAttribute("data-pronunciation", show ? "shown" : "hidden");
+  });
   const words: { button: HTMLButtonElement; token: HingeToken }[] = [];
   const tokenButtons = new Map<string, { button: HTMLButtonElement; token: HingeToken }>();
   const places = new Map<HTMLButtonElement, { sentence: number; token: number }>();
@@ -129,17 +140,20 @@ function hingeText(document: Document, payload: HingePayload, problemId: string)
     sentence.forEach((token, t) => {
       const spaced = <T extends HTMLElement>(node: T): T => { if (spaces[s]![t]) node.setAttribute("data-space", "before"); return node; };
       if (!isWordToken(token)) { line.append(spaced(element(document, "span", "lh-hinge__punct", token.w))); return; }
-      const button = spaced(element(document, "button", "lh-hinge__word"));
-      button.type = "button";
-      button.dataset.word = token.w;
-      button.setAttribute("aria-label", token.w);
-      button.setAttribute("tabindex", words.length === 0 ? "0" : "-1");
-      button.append(element(document, "span", "lh-hinge__pron", token.pronunciation ?? " "), element(document, "span", "lh-hinge__w", token.w));
-      const entry = { button, token };
-      words.push(entry);
-      tokenButtons.set(`${s + 1}:${t}`, entry);
-      places.set(button, { sentence: s + 1, token: t });
-      line.append(button);
+      const button = readOnly ? null : element(document, "button", "lh-hinge__word");
+      const word = spaced(button ?? element(document, "span", "lh-hinge__word"));
+      word.append(element(document, "span", "lh-hinge__pron", token.pronunciation ?? " "), element(document, "span", "lh-hinge__w", token.w));
+      if (button) {
+        button.type = "button";
+        button.dataset.word = token.w;
+        button.setAttribute("aria-label", token.w);
+        button.setAttribute("tabindex", words.length === 0 ? "0" : "-1");
+        const entry = { button, token };
+        words.push(entry);
+        tokenButtons.set(`${s + 1}:${t}`, entry);
+        places.set(button, { sentence: s + 1, token: t });
+      }
+      line.append(word);
     });
     text.append(line);
   }
@@ -172,7 +186,6 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   let answered: Set<number> | null = null;
   let loadFailed = false;
   let meanings: Meanings = {};
-  let shown = false;
   let request = 0;
   /** Where each question's word sits (from practice-progress), and the questions whose word is lit: answered in the
    * chat, or announced by their submitted card on this page. A lit word stays lit until the text closes. */
@@ -180,11 +193,6 @@ export function mountHingeEditor(container: HTMLElement, props: PluginSelectedPr
   const lit = new Set<number>();
 
   const { head, toggle, text, words, tokenButtons, places } = hingeText(document, payload, props.problemId);
-  toggle.addEventListener("click", () => {
-    shown = !shown;
-    toggle.textContent = shown ? HINGE_CARD_TEXT.hidePronunciation : HINGE_CARD_TEXT.showPronunciation;
-    text.setAttribute("data-pronunciation", shown ? "shown" : "hidden");
-  });
   for (const { button } of words) {
     button.addEventListener("click", () => tap(words.findIndex(w => w.button === button)));
     button.addEventListener("keydown", event => move(event, words.findIndex(w => w.button === button)));
@@ -441,8 +449,8 @@ function readHingeResult(processing: unknown, submission: HingeSubmission): Hing
   return { kind: !r.correct ? "miss" : r.lookedUp ? "helped" : "right", ...details };
 }
 
-/** The question and its options in the order the editor showed them, the pick green when
- * right and red when wrong, the right option green, and the result line, all at once from the saved processing; then
+/** The folded, read-only text, then the question and its options in the order the editor showed them, the pick green
+ * when right and red when wrong, the right option green, and the result line from the saved processing; then
  * the question's sentence with its word lit and the word's pronunciation and meaning, and "comes back later" while a
  * retest is owed. A failed processing shows the pick and "Not checked.". The
  * badge "looked up" stays. */
@@ -459,6 +467,10 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
     const body = element(document, "div", "lh-listening-answered lh-hinge-result");
     container.append(body);
     cleanups.push(() => body.remove());
+    const { head, text } = hingeText(document, payload, crypto.randomUUID(), true);
+    const passage = element(document, "div", "lh-hinge__card");
+    passage.append(head, text);
+    cleanups.push(mountContextDisclosure(body, deps.ui, HINGE_CARD_TEXT.heading, passage, signal));
     const result = question ? readHingeResult(props.processing, submission) : null;
     const choice = "choice" in submission ? submission.choice.trim() : null;
     const right = question ? question.options.find(option => option.label.trim() === question.correctAnswer.trim()) : undefined;

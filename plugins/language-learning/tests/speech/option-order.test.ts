@@ -16,7 +16,7 @@ import { createPlaybackStore } from "../../src/speech/playback-state.ts";
 import { harness } from "../harness.ts";
 import { answeredRows, answerWidgets, optionButtons, optionWidgets } from "../option-widgets.ts";
 import { hingePayload } from "../repository/questions/hinge-fixtures.ts";
-import { newDocument } from "../repository/words-dom.ts";
+import { mountDisclosure, newDocument } from "../repository/words-dom.ts";
 
 const document = newDocument();
 const ui = { ...optionWidgets, ...answerWidgets, mountMarkdown: () => ({ update() {}, dispose() {} }), mountBadge: () => ({ update() {}, dispose() {} }), mountConfidenceReadout: () => ({ update() {}, dispose() {} }), mountConfidencePicker: () => ({ update() {}, focus() {}, dispose() {} }) };
@@ -150,7 +150,7 @@ test("drill and hinge submissions identify the picked option with the card's let
     const index = i % hinge.questions.length, question = hinge.questions[index]!;
     const choice = question.options[i % question.options.length]!.label;
     const hingeProps = problem(hinge, id);
-    const hingeDeps = { ui, call: async (operation: string) => operation === "practice-progress" ? { answered: Array.from({ length: index }, (_, n) => String(n + 1)) } : {} };
+    const hingeDeps = { ui: { ...ui, mountDisclosure }, call: async (operation: string) => operation === "practice-progress" ? { answered: Array.from({ length: index }, (_, n) => String(n + 1)) } : {} };
     const hingeOpen = mountHingeEditor(pending, { ...hingeProps, ...openProblem }, hingeDeps);
     await new Promise(resolve => setImmediate(resolve));
     const hingeAnswer = { ...hingeProps, submission: { status: "answered", question: index + 1, choice, tapped: [] } };
