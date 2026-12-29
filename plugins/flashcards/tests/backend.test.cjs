@@ -33,6 +33,7 @@ function workerService() {
         assert.equal(Object.hasOwn(options, 'options'), false, 'Antigravity rejects raw inference options');
       } else {
         assert.deepEqual(options.options, { timeoutMs: 120000, maxRetries: 0 }, 'use native output handling without a plugin maxTokens override');
+        assert.equal(Object.hasOwn(options, 'timeoutMs'), false, 'keep the deadline transport-level for other providers');
       }
       assert.equal(Object.hasOwn(options, 'maxTurns'), false, 'official workers omit the optional turn cap');
       assert.ok(options.requestId);
@@ -1220,7 +1221,7 @@ test('settings validate atomically and model resolution fails explicitly without
   assert.deepEqual(h.state().propositions, []);
 });
 
-test('antigravity workers use top-level timeoutMs and omit raw inference options', async t => {
+test('Antigravity graph and file workers use top-level timeoutMs and omit raw inference options', async t => {
   const h = harness(t);
   h.catalog = {
     slots: { cheap: { model: { provider: 'antigravity', id: 'gemini-helium' }, thinkingLevel: 'high' } },
@@ -1233,4 +1234,17 @@ test('antigravity workers use top-level timeoutMs and omit raw inference options
   await h.complete(task, result(cards('p1', 'Antigravity cue')));
   assert.equal(h.state().batch.status, 'completed');
   assert.equal(h.state().propositions[0].cues.length, 1);
+
+  const { batch, tasks: [fileTask] } = await h.startFile(fileInput());
+  assert.equal(fileTask.workerId, 'generate-file-facts-v1');
+  const [, fileOptions] = h.workers.started;
+  assert.equal(fileOptions.timeoutMs, 120000);
+  assert.equal(Object.hasOwn(fileOptions, 'options'), false);
+  await h.complete(fileTask, fileResult(fileFact('File fact', 'A fact from the file', 'Antigravity file cue')));
+  const state = h.state();
+  assert.equal(state.batch.status, 'completed');
+  const fileDeck = state.decks.find(d => d.id === batch.deckId);
+  const fileProposition = state.propositions.find(p => p.sourceId === batch.sourceId);
+  assert.deepEqual(fileDeck.propositionIds, [fileProposition.id]);
+  assert.deepEqual(fileProposition.cues.map(c => c.question), ['Antigravity file cue']);
 });
