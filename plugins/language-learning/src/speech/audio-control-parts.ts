@@ -58,7 +58,8 @@ export function waveformTransport(document: Document) {
   row.className = "lh-player__row";
   const time = document.createElement("span");
   time.className = "lh-player__time";
-  element.append(play, wave, time, row);
+  row.append(time);
+  element.append(play, wave, row);
   return { element, play, wave, row, time };
 }
 

@@ -104,6 +104,9 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.ok(!c.text().includes("参观") && !c.text().includes("上海"), "the passage is never on the page");
   assert.equal(c.$(".lh-dictogloss__count").textContent, "Listen 1 of 2");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Ready. The passage plays twice.");
+  const row = c.$(".lh-player__row");
+  assert.ok(row.firstElementChild === c.$(".lh-player__time") && row.contains(c.$(".lh-dictogloss__count")));
+  assert.ok(c.$(".lh-dictogloss__play").nextElementSibling === c.$(".lh-dictogloss__progress"));
   const box = c.$("textarea") as HTMLTextAreaElement;
   assert.equal(box.disabled, true, "the box is closed");
   assert.equal(box.placeholder, "Write the whole passage from memory");

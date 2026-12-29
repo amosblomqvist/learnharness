@@ -143,7 +143,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     supportedContractVersions: [1],
     mountQuestion: () => {},
     mountAnswerEditor: (container, props) => mountDialogueEditor(container, props, store, display, ctx.ui, (root, whenOpen) => mountDialogueQuestion(root, props, { ui: ctx.ui, load: loadDialogue, store, display, whenOpen })),
-    mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, loadCached: loadCachedDialogue, store }),
+    mountAnswered: (container, props) => mountDialogueAnswered(container, props, { ui: ctx.ui, load: loadDialogue, loadCached: loadCachedDialogue, store, display }),
   });
   const unregisterTyped = registerBoth<TypedPayload, TypedAnswer>({
     id: TYPED_TYPE_ID,
