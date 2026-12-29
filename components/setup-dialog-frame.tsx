@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
@@ -27,14 +27,14 @@ export function SetupDialogFrame({ title, testid, onClose, initialFocusRef, retu
 		lastTitle.current = title;
 		if (layers.isElementEligible(heading.current)) heading.current!.focus({ preventScroll: true });
 	}, [layers, title]);
-	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-		if (!cycleControls || event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
-		const boundary = event.currentTarget;
+	const cycle = useCallback((event: KeyboardEvent | ReactKeyboardEvent, boundary: HTMLElement | null, fromBody = false) => {
+		const nativeEvent = "nativeEvent" in event ? event.nativeEvent : event;
+		if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey || nativeEvent.isComposing) return;
 		const target = event.target as HTMLElement;
-		// A replaced/disabled field can leave focus at the semantic boundary.
-		// Menu portals keep their own keys; only this active frame cycles.
-		if (!frame.current || (target !== boundary && !frame.current.contains(target)) ||
-			!layers.isElementEligible(target) || layers.getActiveModal()?.rootRef.current !== boundary ||
+		// A replaced/disabled field can leave focus on the semantic boundary
+		// or on body. Menu portals still own their own keys.
+		if (!frame.current || !boundary?.contains(frame.current) || layers.getActiveModal()?.rootRef.current !== boundary ||
+			(!fromBody && ((target !== boundary && !frame.current.contains(target)) || !layers.isElementEligible(target))) ||
 			layers.getTopLayerFor(target)?.kind === "popup") return;
 		const controls = [...frame.current.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]:not([tabindex="-1"])')]
 			.filter(node => node.tabIndex >= 0 && layers.isElementEligible(node));
@@ -45,10 +45,21 @@ export function SetupDialogFrame({ title, testid, onClose, initialFocusRef, retu
 		event.preventDefault();
 		event.stopPropagation();
 		next?.focus();
-	}
+	}, [layers]);
+	useEffect(() => {
+		if (!cycleControls) return;
+		const recoverBodyTab = (event: KeyboardEvent) => {
+			if (event.target === document.body && document.activeElement === document.body) {
+				cycle(event, frame.current?.closest<HTMLElement>('[role="dialog"]') ?? null, true);
+			}
+		};
+		document.addEventListener("keydown", recoverBodyTab);
+		return () => document.removeEventListener("keydown", recoverBodyTab);
+	}, [cycleControls, cycle]);
 	const prefix = testid === "setup-dialog" ? "setup" : testid;
 	return <HostDialog open onClose={() => { onClose(); return "closed"; }} aria-label={title} ownerId={ownerId}
-		initialFocusRef={initialFocusRef} returnFocusTarget={returnFocusTarget} returnFocusFallback={returnFocusFallback} onKeyDown={cycleControls ? onKeyDown : undefined}
+		initialFocusRef={initialFocusRef} returnFocusTarget={returnFocusTarget} returnFocusFallback={returnFocusFallback}
+		onKeyDown={cycleControls ? event => cycle(event, event.currentTarget) : undefined}
 		backdropProps={{ className: "fixed inset-0 z-50 flex items-center justify-center bg-background/80", "data-testid": `${prefix}-backdrop` }}
 		frame={<div ref={frame} data-testid={testid}
 			className="settings-dialog-pop flex max-h-[85dvh] w-[640px] max-w-[90vw] flex-col overflow-hidden rounded-md border border-border bg-card shadow-xl"

@@ -179,7 +179,7 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 					<ProviderMenuList
 						providers={addable}
 						onPick={(p) => {
-							setOpen(false);
+							close(true);
 							onPick(p);
 						}}
 					/>
