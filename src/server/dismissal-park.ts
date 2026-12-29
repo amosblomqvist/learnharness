@@ -29,34 +29,39 @@ import { ChatInputError, dismissAppends, emit } from "../core";
 import { assertPluginQuestionInputAllowed } from "../core/input-events.ts";
 import { preparePluginQuestionDismissal, type PluginQuestionDismissInput } from "./plugin-questions.ts";
 import type { ChatStore, ChatWriteOptions } from "../core/ports.ts";
+import type { SavedChatRecord } from "../core/contracts/chat.ts";
 
 /** The parked dismissal body — exactly the parsed input the dismiss route
  *  accepted ({type:"dismiss", toolCallId, answer} or
  *  {type:"dismiss-problem", problemCallId}). */
 export type ParkedDismissal = unknown;
 
+type SessionCheck = (record: SavedChatRecord) => boolean;
+interface ParkedIntent { input: ParkedDismissal; canUseSession?: SessionCheck }
 interface LhGlobal {
-	__lhParkedDismissals?: Map<string, ParkedDismissal>;
+	__lhParkedDismissals?: Map<string, ParkedIntent>;
 }
 
-function registry(): Map<string, ParkedDismissal> {
+function registry(): Map<string, ParkedIntent> {
 	const g = globalThis as typeof globalThis & LhGlobal;
-	return (g.__lhParkedDismissals ??= new Map<string, ParkedDismissal>());
+	return (g.__lhParkedDismissals ??= new Map<string, ParkedIntent>());
 }
 
 /** Park (or overwrite) the chat's dismissal intent. Called by the dismiss
  *  route when a turn owns the chat. */
-export function parkDismissal(chatId: string, input: ParkedDismissal): void {
-	registry().set(chatId, input);
+export function parkDismissal(chatId: string, input: ParkedDismissal, canUseSession?: SessionCheck): void {
+	registry().set(chatId, { input, canUseSession });
 }
 
-/** Take the chat's parked dismissal (removes it). Returns null when
- *  nothing is parked. */
-export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
+function takeIntent(chatId: string): ParkedIntent | undefined {
 	const parked = registry().get(chatId);
-	if (parked === undefined) return null;
 	registry().delete(chatId);
 	return parked;
+}
+
+/** Take the chat's parked dismissal (removes it). Returns null when nothing is parked. */
+export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
+	return takeIntent(chatId)?.input ?? null;
 }
 
 /** Apply the chat's parked dismissal, if any, against the current record.
@@ -66,11 +71,13 @@ export function takeParkedDismissal(chatId: string): ParkedDismissal | null {
  *  ChatInputError means the dismissed thing never materialized — the park
  *  is dropped, silence is the correct outcome. Emits "record-changed"
  *  exactly when something was written. */
-export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions): void {
-	const input = takeParkedDismissal(chatId);
-	if (input === null) return;
+export function applyParkedDismissal(chatStore: ChatStore, chatId: string, options?: ChatWriteOptions, canSettle?: SessionCheck): void {
+	// Consume even on refusal; a replacement registration cannot revive it.
+	const intent = takeIntent(chatId);
+	if (!intent || intent.input === null) return;
 	const record = chatStore.getChat(chatId);
-	if (!record) return;
+	if (!record || intent.canUseSession?.(record) === false || canSettle?.(record) === false) return;
+	const { input } = intent;
 	try {
 		assertPluginQuestionInputAllowed(record.messages, input as { type: string });
 		const appends = (input as { type?: string }).type === "dismiss-plugin-question"

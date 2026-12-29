@@ -323,8 +323,8 @@ export function activeCompactionOf(messages: readonly LhMessage[]): (LhMarkerMes
 		if ((m as { role?: string }).role !== "custom") continue;
 		const marker = m as LhMarkerMessage;
 		if (marker.customType === "compaction") {
-			const details = marker.details as Partial<CompactionDetails>;
-			if (typeof details.firstKeptMessageId === "string") {
+			const details = marker.details as Partial<CompactionDetails> | null | undefined;
+			if (typeof details?.firstKeptMessageId === "string") {
 				return marker as LhMarkerMessage & { details: CompactionDetails };
 			}
 		}
@@ -436,7 +436,7 @@ export function buildCompactionPrompt(input: {
 	/** The plan tree rendered (planTreeToText) or null. */
 	planTreeText: string | null;
 	/** The session kind (wording: tutor vs practice agent). */
-	kind: "teach" | "practice" | "probe";
+	kind: import("./session-kinds.ts").ConversationPhase;
 }): string {
 	const planSection =
 		input.planTreeText ?? "No plan tree exists in this session (nothing was persisted).";

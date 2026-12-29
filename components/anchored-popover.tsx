@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPlacement, type PopupAlign, type PopupSide } from "./anchored-popup-placement";
+import { containsThroughShadow } from "./focus-origin";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import {
 	InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, useInteractionLayers,
@@ -14,7 +15,7 @@ const EDITABLE = "input:not([type]), input:is([type='text'], [type='number'], [t
 const CONTROL = "a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]";
 
 function originRetired(anchor: HTMLElement | null, owner: InteractionLayer | null, controller: InteractionLayersController): boolean {
-	return !anchor?.isConnected || !!(owner && (controller.getLayer(owner.id) !== owner || !owner.rootRef.current?.contains(anchor)));
+	return !anchor?.isConnected || !!(owner && (controller.getLayer(owner.id) !== owner || !owner.rootRef.current || !containsThroughShadow(owner.rootRef.current, anchor)));
 }
 
 function coveredByHost(anchor: HTMLElement, owner: InteractionLayer | null, controller: InteractionLayersController): boolean {
@@ -28,7 +29,8 @@ function coveredByHost(anchor: HTMLElement, owner: InteractionLayer | null, cont
 	// different view, the companion or a parallel popup is not this cover.
 	const foreground = controller.getSnapshot().findLast(layer => layer.kind === "view" && stack.contains(layer.rootRef.current))?.rootRef.current;
 	if (!foreground) return false;
-	const covered = (node: HTMLElement | null | undefined) => !!node && page.body.contains(node) && node !== page.body && !foreground.contains(node);
+	const covered = (node: HTMLElement | null | undefined) => !!node && node !== page.body &&
+		containsThroughShadow(page.body, node) && !containsThroughShadow(foreground, node);
 	if (covered(anchor)) return true;
 	// Nested popups can portal out of the main body; follow their actual origin.
 	const seen = new Set<InteractionLayer>();
