@@ -3275,7 +3275,7 @@ export function DockOverlay({
 		// is paid progressively, never stored for a single jump at the end.
 		let transfer: {
 			target: number; applied: number; baseTop: number; expectedTop: number; startHeight: number;
-			offset: number; lastTime: number | null; committed: boolean; cancelled: boolean;
+			offset: number; lastTime: number | null; committed: boolean; cancelled: boolean; revealRequested: boolean;
 		} | null = null;
 		let transferFrame = 0;
 		const maxScrollTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
@@ -3300,7 +3300,10 @@ export function DockOverlay({
 			transferFrame = 0;
 			const current = transfer;
 			if (!current) return;
-			if (expandedRef.current && !current.committed && !current.cancelled) {
+			if (expandedRef.current && !current.committed && !current.revealRequested) {
+				// External navigation can discard the surplus before React
+				// commits the fold. It must not release the geometry latch:
+				// the still-pending close needs its first animated reserve.
 				transferFrame = requestAnimationFrame(finishTransfer);
 				return;
 			}
@@ -3343,7 +3346,7 @@ export function DockOverlay({
 			resistance.reset();
 			foldingGeometryRef.current = mode;
 			transfer = { target: excess, applied: 0, baseTop: el.scrollTop, expectedTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
-				offset: pullOffset, lastTime: null, committed: false, cancelled: false };
+				offset: pullOffset, lastTime: null, committed: false, cancelled: false, revealRequested: false };
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = false;
 			stopScroll();
@@ -3365,7 +3368,12 @@ export function DockOverlay({
 			resistance.reset();
 		};
 		const resetGesture = () => { endTouch(); innerWheel.reset(); cancelTransferForNavigation(); };
-		resetDockGestureRef.current = resetGesture;
+		resetDockGestureRef.current = () => {
+			resetGesture();
+			// A genuine reveal can supersede an uncommitted fold. Unlike
+			// mere surplus cancellation, that makes waiting unnecessary.
+			if (transfer) transfer.revealRequested = true;
+		};
 		const reopenAtEdge = () => {
 			if ((!transfer || transfer.cancelled) && !expandedRef.current && pendingRef.current && atEdge()
 				&& (!requiresRevealRef.current || revealedRef.current)) expandAndRevealRef.current();

@@ -454,6 +454,27 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await bottom(page);
 						await page.waitForSelector(region, { visible: true });
 						await delay(850);
+						// A navigation can cancel the surplus in the very same
+						// task as the fold, before React has committed the bar.
+						// Repeat to exercise both possible first-frame schedules.
+						for (let attempt = 0; attempt < 4; attempt++) {
+							await atRest();
+							await startTrace(page, bar);
+							await page.$eval(columnSelector, column => {
+								const scroll = column.parentElement.parentElement;
+								scroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -350, bubbles: true, cancelable: true }));
+								scroll.scrollTop -= 120;
+							});
+							await page.waitForSelector(bar, { visible: true });
+							await delay(850);
+							const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
+							const closing = trace.filter(sample => sample.folded);
+							assert.ok(new Set(closing.map(sample => sample.reserve)).size >= 5, "canceling surplus before commit cannot remove the animated reserve");
+							assert.ok(closing.every((sample, i) => (!i || Math.abs(sample.top - closing[i - 1].top) < 150) && Math.abs(sample.reserve - sample.dock) < 100), "same-task navigation must not cause a stale spacer jump");
+							await bottom(page);
+							await page.waitForSelector(region, { visible: true });
+							await delay(850);
+						}
 						// A captured finger reversing toward the latest input also
 						// cancels the queued excess instead of waiting for the morph.
 						const reversed = await page.touchscreen.touchStart(margin.x, margin.y);
