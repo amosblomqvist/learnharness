@@ -77,7 +77,8 @@ test("Mermaid recovery keeps the authored fence for Copy and selection", async (
 		const markdown = "```mermaid\nsequenceDiagram\n  K->>K: containerd: pull the image; CNI: assign an IP\n```";
 		await render(<MessageResponse>{markdown}</MessageResponse>);
 		const chart = host.querySelector('[data-testid="md-mermaid"]');
-		assert.ok(chart?.querySelector("svg.pele-sequence"));
+		assert.ok(chart);
+		assert.ok(chart.querySelector("svg.pele-sequence"));
 		assert.equal(chart.getAttribute("data-selection-markdown"), markdown);
 		assert.equal(await copy("Copy diagram source"), markdown);
 	});
