@@ -36,7 +36,7 @@ function parseSteps(text) {
 }
 
 export function activate(ctx) {
-  for (const capability of ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu']) {
+  for (const capability of ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu', 'openSideQuestion']) {
     if (typeof ctx.ui?.[capability] !== 'function') throw new Error(`Flashcards requires a newer LearnHarness host with ctx.ui.${capability}. Please update LearnHarness.`);
   }
   let snapshot = null, refreshing = null, refreshAgain = false;

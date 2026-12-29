@@ -24,7 +24,7 @@ export function PluginSideQuestion({ messages, answering = false, partial = "", 
 	const lastQuestion = messages.findLast(message => message.role === "user")?.text ?? "";
 	return <SideThreadBody
 		state={{ threadId: "plugin", segmentId: "plugin", mode: docked ? "panel" : "popover", anchor: { kind: "element", element: anchor },
-			messages: messages.map((message, index) => ({ id: String(index), at: "", ...message })), answering, streamText: partial, error }}
+			messages: messages.map(({ role, text, stopped }, index) => ({ id: String(index), at: "", role, text, stopped })), answering, streamText: partial, error }}
 		draft={draft} onDraftChange={text => run(() => onDraftChange(text), report)}
 		onAsk={async (question, retry) => {
 			try { return await onAsk(retry ? lastQuestion : question) !== false; }

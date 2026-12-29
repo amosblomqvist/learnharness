@@ -17,7 +17,7 @@ function agentService() {
   let onChange = () => {};
   const record = id => records.get(id) ?? assert.fail(`Unknown conversation ${id}`);
   return {
-    definitions, records, observe(fn) { onChange = fn; },
+    definitions, records, observe(fn) { onChange = fn; }, notify() { onChange(); },
     partial(id, text) { record(id).partial = { role: 'assistant', content: [{ type: 'text', text }] }; onChange(); },
     reply(id, text) { const r = record(id); delete r.partial; r.status = 'idle'; r.messages.push({ role: 'assistant', content: [{ type: 'text', text }] }); onChange(); },
     fail(id, error) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: [], stopReason: 'error' }); onChange(); },
@@ -155,6 +155,51 @@ test('Stop pressed before the question is accepted still stops the reply', async
   await h.panel.props.onStop(); accept(); await asking; await flush();
   assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
   assert.deepEqual(h.rows, ['Why?']);
+});
+
+test('closing and reopening the window while a question is sent keeps one conversation that can still be stopped', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  let accept; const accepted = new Promise(resolve => { accept = resolve; });
+  h.overrides['ask-side-question'] = async input => { delete h.overrides['ask-side-question']; await accepted; return h.call('ask-side-question', input); };
+  h.panel.props.onDraftChange('Why?'); void h.panel.props.onAsk('Why?'); await flush();
+  h.panel.close(); await h.click('Ask');
+  assert.equal(h.panel.props.answering, true); assert.equal(await h.panel.props.onAsk('Second?'), false);
+  accept(); await flush();
+  assert.deepEqual(h.rows, ['Why?']); assert.equal(h.panel.props.draft, ''); assert.equal(h.agents.records.size, 1);
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
+});
+
+test('a follow-up whose response was lost can still be stopped, and a failed Stop says so', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  h.overrides['ask-side-question'] = async input => { await h.call('ask-side-question-accepted', input); throw new Error('Connection lost'); };
+  h.overrides['ask-side-question-accepted'] = async input => { const lost = h.overrides['ask-side-question']; delete h.overrides['ask-side-question']; await h.call('ask-side-question', input); h.overrides['ask-side-question'] = lost; };
+  await h.ask('And then?'); assert.equal(h.panel.props.answering, true);
+  h.overrides['stop-side-question'] = async () => { throw new Error('Stop failed'); };
+  await h.panel.props.onStop(); await flush(); assert.equal(h.error, 'Stop failed');
+  delete h.overrides['stop-side-question'];
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.error, ''); assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
+});
+
+test('Send stays blocked until an update already in flight shows the accepted follow-up', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  let release; const old = await h.call('get-side-question', { conversationId: h.conversation.id });
+  h.overrides['get-side-question'] = () => { delete h.overrides['get-side-question']; return new Promise(resolve => { release = () => resolve(old); }); };
+  h.agents.notify(); void h.ask('And then?'); await flush();
+  assert.equal(h.panel.props.answering, true); release(); await flush();
+  assert.equal(h.panel.props.answering, true); assert.deepEqual(h.rows, ['Why?', 'Because it is.', 'And then?']);
+});
+
+test('a side question without a default session model asks for one', async t => {
+  const h = await setup(t); h.catalog.defaults = {};
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  assert.match(h.error, /Choose a default model/);
 });
 
 test('a failed update clears once the reply loads again', async t => {

@@ -571,6 +571,7 @@ function activate(ctx) {
   // New sessions' default model, not the cheap slot that generates cards.
   const sideQuestions = createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
     const catalog = await ctx.inference.catalog(); alive();
+    if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
     return modelFrom(catalog, catalog.defaults).spec;
   } });
   register('ask-side-question', ({ conversationId, propositionId, cueId, question, requestId }) => {
