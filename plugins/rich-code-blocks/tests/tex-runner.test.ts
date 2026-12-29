@@ -85,3 +85,47 @@ test("waiting queue is bounded at 16 and source/aborted inputs don't create work
   const accepted = Array.from({ length: TEX_QUEUE_LIMIT + 1 }, () => assert.rejects(host.render(), { name: "AbortError" }));
   await assert.rejects(host.render(), /queue is full/); host.runner.dispose(); await Promise.all(accepted);
 });
+
+test("RCB-1: idle worker onerror and onmessageerror terminate and discard the dead worker immediately", async () => {
+  const host = fixture(10_000);
+  const first = host.render("first");
+  const w0 = host.workers[0]!;
+  w0.reply({ svg: "svg-1" });
+  assert.equal(await first, "svg-1");
+  assert.equal(w0.terminated, 0);
+
+  // Worker crashes while idle (no active job): must terminate and detach immediately.
+  let prevented = false;
+  w0.onerror?.call(w0 as unknown as Worker, { preventDefault() { prevented = true; } } as ErrorEvent);
+  assert.equal(prevented, true);
+  assert.equal(w0.terminated, 1);
+  assert.equal(w0.onmessage, null);
+  assert.equal(w0.onerror, null);
+  assert.equal(w0.onmessageerror, null);
+
+  // Next render must spawn a fresh worker immediately without stalling on w0.
+  const second = host.render("second");
+  assert.equal(host.workers.length, 2);
+  const w1 = host.workers[1]!;
+  assert.equal(w0.messages.length, 1);
+  assert.equal(w1.messages.length, 1);
+  w1.reply({ svg: "svg-2" });
+  assert.equal(await second, "svg-2");
+  assert.equal(w1.terminated, 0);
+
+  // Worker hits onmessageerror while idle: must also terminate and discard immediately.
+  w1.onmessageerror?.call(w1 as unknown as Worker, new MessageEvent("messageerror"));
+  assert.equal(w1.terminated, 1);
+  assert.equal(w1.onmessage, null);
+  assert.equal(w1.onerror, null);
+  assert.equal(w1.onmessageerror, null);
+
+  const third = host.render("third");
+  assert.equal(host.workers.length, 3);
+  const w2 = host.workers[2]!;
+  assert.equal(w2.messages.length, 1);
+  w2.reply({ svg: "svg-3" });
+  assert.equal(await third, "svg-3");
+  host.runner.dispose();
+  assert.equal(w2.terminated, 1);
+});

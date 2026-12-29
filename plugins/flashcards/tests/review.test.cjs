@@ -862,3 +862,83 @@ test('practice preserves currently owned focus without stealing focus from Setti
     assert.deepEqual(h.calls, []);
   } finally { h.dispose(); }
 });
+
+test('FC-3: retryButton is disabled during in-flight reveal-review, re-enabled on failure, and disposed on reveal success', async () => {
+  const h = await setup();
+  const findButton = label => [...h.document.querySelectorAll('button')].find(node => node.textContent === label);
+  try {
+    h.controller.open({}); await flush();
+    // First reveal fails -> Retry next card mounts and is enabled.
+    h.overrides['reveal-review'] = async () => { throw new Error('Transient reveal failure'); };
+    h.click('Reveal answer'); await flush();
+    let retryBtn = findButton('Retry next card');
+    assert.ok(retryBtn, 'Retry next card mounts after reveal error');
+    assert.equal(retryBtn.disabled, false);
+
+    // Retry reveal (in flight) -> both Reveal answer and Retry next card are disabled.
+    const secondReveal = deferred();
+    h.overrides['reveal-review'] = () => secondReveal.promise;
+    h.click('Reveal answer');
+    assert.equal(findButton('Reveal answer').disabled, true);
+    assert.equal(retryBtn.disabled, true);
+    retryBtn.click(); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 1, 'disabled retryButton cannot race reveal-review');
+
+    // Second reveal fails -> Retry next card re-enables.
+    secondReveal.reject(new Error('Second reveal failure')); await flush();
+    assert.equal(findButton('Reveal answer').disabled, false);
+    assert.equal(retryBtn.disabled, false);
+
+    // Third reveal succeeds -> Retry next card is disposed and removed from DOM.
+    const thirdReveal = deferred();
+    h.overrides['reveal-review'] = () => thirdReveal.promise;
+    h.click('Reveal answer');
+    assert.equal(retryBtn.disabled, true);
+    thirdReveal.resolve({ answer: 'SECRET ANSWER', intervals: { 1: 60000, 2: 300000, 3: 600000, 4: 86400000 } });
+    await flush();
+    assert.equal(findButton('Retry next card'), undefined, 'retryButton is disposed once reveal succeeds');
+    assert.equal(retryBtn.isConnected, false);
+    assert.ok(findButton('Good · 10m'), 'rating controls mount cleanly');
+  } finally { h.dispose(); }
+});
+
+test('FC-3: retryButton is disabled during in-flight rate-review so next-review cannot race grading', async () => {
+  const h = await setup();
+  const findButton = label => [...h.document.querySelectorAll('button')].find(node => node.textContent === label);
+  try {
+    h.controller.open({}); await flush();
+    h.click('Reveal answer'); await flush();
+
+    // First rating attempt fails -> Retry next card mounts and is enabled alongside rating buttons.
+    h.overrides['rate-review'] = async () => { throw new Error('Transient grade failure'); };
+    h.click('Good · 10m'); await flush();
+    const retryBtn = findButton('Retry next card');
+    assert.ok(retryBtn);
+    assert.equal(retryBtn.disabled, false);
+    assert.equal(findButton('Good · 10m').disabled, false);
+
+    // Retry rating (in flight) -> Retry next card MUST be disabled alongside rating buttons.
+    const secondRate = deferred();
+    h.overrides['rate-review'] = () => secondRate.promise;
+    h.click('Good · 10m');
+    assert.equal(findButton('Good · 10m').disabled, true);
+    assert.equal(retryBtn.disabled, true);
+    retryBtn.click(); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 1, 'next-review cannot race an in-flight rate-review');
+
+    // Retried rating fails -> Retry next card and rating buttons re-enable.
+    secondRate.reject(new Error('Still offline')); await flush();
+    assert.equal(findButton('Good · 10m').disabled, false);
+    assert.equal(retryBtn.disabled, false);
+
+    // Third rating attempt succeeds -> Retry next card stays disabled during flight, then advances to next card.
+    const thirdRate = deferred();
+    h.overrides['rate-review'] = () => thirdRate.promise;
+    h.click('Good · 10m');
+    assert.equal(retryBtn.disabled, true);
+    thirdRate.resolve({ ok: true }); await flush();
+    assert.equal(h.calls.filter(([op]) => op === 'next-review').length, 2);
+    assert.equal(findButton('Retry next card'), undefined);
+    assert.equal(h.refreshed, 1);
+  } finally { h.dispose(); }
+});

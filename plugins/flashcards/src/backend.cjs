@@ -472,7 +472,14 @@ function activate(ctx) {
   });
   register('cancel-generation', ({ batchId }) => {
     const b = store.get().batches.find(b => b.id === batchId) ?? fail('Batch not found.');
-    change(s => { const current = s.batches.find(x => x.id === b.id); current.cancelRequested = true; current.status = 'cancelling'; for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled'; finishBatch(s, current); }, 'batch-changed');
+    if (!['running', 'cancelling'].includes(b.status)) return view();
+    change(s => {
+      const current = s.batches.find(x => x.id === b.id);
+      if (!current || !['running', 'cancelling'].includes(current.status)) return;
+      current.cancelRequested = true; current.status = 'cancelling';
+      for (const c of current.chunks) if (c.status === 'pending') c.status = 'cancelled';
+      finishBatch(s, current);
+    }, 'batch-changed');
     for (const c of b.chunks) { const t = ctx.workers.list().find(t => t.requestId === c.requestId); if (t && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(t.status)) ctx.workers.cancel(t.id); }
     reconcile(); return view();
   });

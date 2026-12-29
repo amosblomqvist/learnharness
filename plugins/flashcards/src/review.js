@@ -136,7 +136,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
-      const retry = (parent, cs) => button(parent, "Retry next card", nextReview, cs);
+      const retry = (parent, cs, action = nextReview) => button(parent, "Retry next card", action, cs);
       async function nextReview() {
         if (content.signal.aborted) return;
         const pending = reset();
@@ -159,17 +159,22 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
           }
           const ticket = result.ticket;
           const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
-          let revealButton, retryButton, revealBusy = false, ratingBusy = false;
+          let revealButton, retryButton = null, revealBusy = false, ratingBusy = false;
           const requests = new Map();
+          const syncRetryDisabled = () => { retryButton?.update({ disabled: revealBusy || ratingBusy }); };
           const failed = cause => {
             if (cs.aborted) return;
             error.textContent = message(cause);
-            if (!retryButton) retryButton = retry(footer, cs);
+            if (!retryButton) retryButton = retry(footer, cs, () => {
+              if (revealBusy || ratingBusy || cs.aborted) return;
+              void nextReview();
+            });
+            syncRetryDisabled();
           };
           revealAction = async () => {
             if (revealBusy || revealed || cs.aborted) return;
             focusOwned();
-            revealBusy = true; revealButton.update({ disabled: true });
+            revealBusy = true; revealButton.update({ disabled: true }); syncRetryDisabled();
             try {
               const result = await ctx.call("reveal-review", { ticketId: ticket.id });
               if (cs.aborted) return;
@@ -177,6 +182,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               title.textContent = ticket.propositionName; title.hidden = false;
               markdown(answer, result.answer, cs);
               focusOwned();
+              retryButton?.dispose(); retryButton = null;
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
               rateAction = async rating => {
@@ -184,6 +190,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                 focusOwned();
                 ratingBusy = true;
                 ratingButtons.forEach(handle => handle.update({ disabled: true }));
+                syncRetryDisabled();
                 if (!requests.has(rating)) requests.set(rating, uuid());
                 let accepted = false;
                 try {
@@ -196,7 +203,10 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
                   return;
                 } finally {
                   ratingBusy = false;
-                  if (!cs.aborted && !accepted) ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                  if (!cs.aborted && !accepted) {
+                    ratingButtons.forEach(handle => handle.update({ disabled: false }));
+                    syncRetryDisabled();
+                  }
                 }
                 // Refresh is independent of whether this surface still exists.
                 try { void Promise.resolve(onRated?.()).catch(() => {}); } catch { /* A refresh cannot undo an accepted grade. */ }
@@ -208,6 +218,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
               revealBusy = false;
               if (!cs.aborted && !revealed) {
                 revealButton.update({ disabled: false });
+                syncRetryDisabled();
               }
             }
           };
