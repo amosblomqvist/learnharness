@@ -77,11 +77,10 @@ function SideInputMeter({ levelRef }: { levelRef?: { current: number } }) {
 
 /** #451's companion body, rendering the durable raw messages supplied by
  * #487's service. There is no sharing toggle, generated note, or deletion. */
-export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart, pin, inputAction, docked = false }: {
+export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onDraftChange, readOnlyReason, onAsk, onStop, onExpand, onFloat, onClose, onCurrentStep, onDragStart, pin, docked = false }: {
 	state: SideThreadState; chatId?: string; onDragStart?: (event: React.PointerEvent<HTMLElement>) => void;
 	/** Replaces the native dock control, for a window with its own pinning. */
 	pin?: ReactNode;
-	inputAction?: ReactNode;
 	/** Another owner's panel already draws the caption. */
 	docked?: boolean;
 } & SideThreadHandlers) {
@@ -163,7 +162,6 @@ export function SideThreadBody({ state, chatId, draft, readDraft, dictation, onD
 				{state.pendingPassage && <Passage text={state.pendingPassage.text} chatId={chatId} sourceMessageId={state.pendingPassage.sourceMessageId} selector={state.pendingPassage.selector} />}
 				{dictation && <DictationNotice {...dictation} />}
 				{readOnlyReason != null && <p className="font-ui text-xs text-muted-foreground">This session is read-only. {readOnlyReason}</p>}
-				{inputAction}
 				<div className="flex items-end gap-1.5">
 					<div data-testid="side-composer-surface" className="relative min-w-0 flex-1 rounded-[10px] border bg-card focus-within:border-primary/50">
 					<Textarea ref={inputRef} aria-label="Side question" data-testid="side-thread-input" className="min-h-9 resize-none border-0 bg-transparent pr-14 font-prose text-sm shadow-none focus-visible:ring-0 dark:bg-transparent" rows={1}
