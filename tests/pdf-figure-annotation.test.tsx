@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
+import os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
 import type { PDFPageProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -30,6 +30,7 @@ import {
 import { PATHS } from "../config.ts";
 import { learnerImageFromBytes } from "../src/agent/tools/learner-image.ts";
 import { checkPdfPage, cropFraction, loadPdfFigureSource, type PdfFigureImage, type PdfFigureSource } from "../src/agent/tools/pdf-figure.ts";
+import { setFileAccessPolicy } from "../src/agent/tools/file-access.ts";
 import { jobTools } from "../src/agent/tools/jobs.ts";
 import { createVisualTools, LEARNER_IMAGE_HREF, runVisualMaker } from "../src/agent/subagents/visual-maker.ts";
 import { headlessOverride, realHeadless, renderOpenPdfPage, type HeadlessApi, type PdfCrop } from "../src/agent/subagents/headless.ts";
@@ -399,6 +400,40 @@ describe("visual with a PDF page: dispatch", () => {
 		assert.equal(created.length, 1);
 		assert.deepEqual((created[0] as JobRecord).input, expected);
 		assert.deepEqual(args, { ...expected, image: "" });
+	});
+
+	it("keeps usable dot and space filenames, even when the path matches the reported marker", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		t.mock.method(os, "homedir", () => scratch);
+		const paths = [["...", "..."], [" ", " /"]] as const;
+		for (const [filename, sourcePath] of paths) {
+			deck(filename);
+			const pdf = { path: sourcePath, page: 1 };
+			await tools.visual!.execute(`keep-${filename}`, { brief: "b", image: "", pdf });
+		}
+		const expected = paths.map(([, sourcePath]) => ({ brief: "b", pdf: { path: sourcePath, page: 1 } }));
+		assert.deepEqual(spawned, expected);
+		assert.deepEqual((created as JobRecord[]).map((job) => job.input), expected);
+	});
+
+	it("rejects an invalid PDF at the reported placeholder path", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		const home = fs.mkdtempSync(path.join(scratch, "lh-invalid-"));
+		t.mock.method(os, "homedir", () => home);
+		fs.writeFileSync(path.join(home, " "), "");
+		await assert.rejects(tools.visual!.execute("invalid-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /the file is empty/);
+		assert.deepEqual(created, []);
+		assert.deepEqual(spawned, []);
+	});
+
+	it("does not ignore file access when the PDF path looks like the placeholder", { skip: process.platform === "win32" }, async (t) => {
+		const { tools, created, spawned } = fakeJobs();
+		t.mock.method(os, "homedir", () => scratch);
+		setFileAccessPolicy(() => ({ restricted: true, folders: [] }));
+		t.after(() => setFileAccessPolicy(() => ({ restricted: false, folders: [] })));
+		await assert.rejects(tools.visual!.execute("denied-marker", { brief: "b", image: "", pdf: { path: " /", page: 1 } }), /Access denied:/);
+		assert.deepEqual(created, []);
+		assert.deepEqual(spawned, []);
 	});
 
 	it("resolves relative paths against the learner's home, like read", async () => {

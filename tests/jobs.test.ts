@@ -25,7 +25,7 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
-import * as os from "node:os";
+import os from "node:os";
 import * as path from "node:path";
 import { after, afterEach, before, describe, it } from "node:test";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage, type FauxResponseStep } from "@earendil-works/pi-ai";
@@ -515,11 +515,15 @@ function researchCallingTeacher(): PiEngine {
 }
 
 describe("dispatch (async protocol §2)", () => {
-	it("visual dispatch saves normalized job input without changing the tool call in history", async () => {
-		const chat = chatStore.createChat("Test: blank visual image dispatch");
+	it("dispatches #1359's blank visual slots without changing the tool call in history", { skip: process.platform === "win32" }, async (t) => {
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-visual-placeholder-"));
+		t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+		t.mock.method(os, "homedir", () => home);
+		const chat = chatStore.createChat("Test: blank visual annotation slots");
 		trackChat(chat.id);
 		chatStore.saveSettings(chat.id, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
-		const args = { brief: "Draw a triangle.", image: "" };
+		const brief = "  Draw two parabolas.\n";
+		const args = { brief, image: "", pdf: { path: " /", page: 1 } };
 		const engine = fauxEngine([
 			fauxAssistantMessage([fauxToolCall("visual", args, { id: "call-visual" })], { stopReason: "toolUse" }),
 			fauxAssistantMessage([fauxText("Here is the next step.")]),
@@ -527,7 +531,7 @@ describe("dispatch (async protocol §2)", () => {
 		const spawned: unknown[] = [];
 		const tools = createTeacherTools({ chatId: chat.id, chatStore, jobStore, spawn: (job, input) => {
 			trackJob(job.id);
-			assert.deepEqual(jobStore.getJob(job.id)?.input, { brief: args.brief });
+			assert.deepEqual(jobStore.getJob(job.id)?.input, { brief });
 			spawned.push(input);
 		} });
 		const agent: Parameters<typeof handleChatRequest>[1] = (opts) =>
@@ -535,12 +539,12 @@ describe("dispatch (async protocol §2)", () => {
 
 		await drainTurn(post(chat.id, { type: "text", text: "teach me geometry" }), agent);
 
-		assert.deepEqual(spawned, [{ brief: args.brief }]);
+		assert.deepEqual(spawned, [{ brief }]);
 		const call = chatStore.getChat(chat.id)!.messages.flatMap((message) =>
 			message.role === "assistant" ? message.content : [],
 		).find((part) => part.type === "toolCall" && part.id === "call-visual");
 		assert.ok(call?.type === "toolCall");
-		assert.deepEqual(call.arguments, { brief: "Draw a triangle.", image: "" });
+		assert.deepEqual(call.arguments, { brief, image: "", pdf: { path: " /", page: 1 } });
 	});
 
 	it("the research call resolves immediately with an ack; the turn continues and the runner steers", async () => {
