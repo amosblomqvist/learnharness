@@ -40,7 +40,7 @@
 .lh-player__main {
   --lh-wave-height: 26px;
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
   align-items: center;
   column-gap: 0.5rem;
   row-gap: 0.125rem;
