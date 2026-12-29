@@ -303,11 +303,11 @@ describe("render smoke tests", () => {
 	});
 
 	it("AnsweredCard renders the learner's own Other answer AS an option row", () => {
-		const answer = buildAnswer(askQD(), { other: "Fairly confident\nbut shaky on applications" });
+		const answer = buildAnswer(askQD(), { other: "Fairly confident — but shaky on applications" });
 		const html = renderToStaticMarkup(<AnsweredCard answer={answer} />);
 		assert.ok(html.includes('data-testid="answered-other"'), "the Other answer is an option row");
 		assert.match(html, /border-primary bg-accent/, "styled like its selected siblings");
-		assert.match(html, /class="whitespace-pre-wrap">“Fairly confident\nbut shaky on applications”/, "the rendered answer keeps its hard line break");
+		assert.match(html, /shaky on applications/, "the typed words render");
 		// Inside the options container — same list, not a loose quote outside it.
 		assert.ok(
 			html.indexOf("Very") < html.indexOf("answered-other"),

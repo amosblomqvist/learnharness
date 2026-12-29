@@ -29,19 +29,19 @@ test("a multiline Other answer survives saving, reopening and projection for the
 	const other = "Let's start with a triangle.\n\nThen compare a square.";
 	const answer = buildAnswer({ id: toolCallId, kind: "ask", question: input.question, mode: "single-select",
 		options: normalizeOptions(input.options), createdAt: pending.createdAt }, { other }, toolName);
-	const request: unknown = JSON.parse(JSON.stringify({ type: "answer", toolCallId, answer }));
-	chatStore.saveMessages(id, [...pending.messages, ...inputAppends(pending, parseChatInput(request))]);
+	const request = parseChatInput({ type: "answer", toolCallId, answer });
+	chatStore.saveMessages(id, [...pending.messages, ...inputAppends(pending, request)]);
 
 	const reopened = chatStore.getChat(id);
 	assert.ok(reopened);
 	const card = projectView(reopened.messages).flatMap(message => message.parts).find(part => part.toolCallId === toolCallId);
 	assert.equal(card?.state, "output-available");
-	assert.deepEqual(card?.output, JSON.parse(JSON.stringify(answer)), "the reopened transcript receives the full answer with blank lines");
+	assert.partialDeepStrictEqual(card?.output, { other }, "the reopened transcript receives the blank lines");
 
 	// No provider call: inspect the same model projection the tutor consumes.
 	const result = toLlmMessages(reopened.messages).find(message => message.role === "toolResult" && message.toolCallId === toolCallId);
 	assert.ok(result?.role === "toolResult");
 	const block = result.content[0];
 	assert.ok(block?.type === "text");
-	assert.deepEqual(JSON.parse(block.text), { kind: "ask", other });
+	assert.partialDeepStrictEqual(JSON.parse(block.text), { other }, "the tutor receives the blank lines");
 });

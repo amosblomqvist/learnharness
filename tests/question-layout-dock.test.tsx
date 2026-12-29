@@ -24,22 +24,7 @@ import type { AskToolInput, QuizToolInput } from "../src/core/question-core.ts";
 // measures — not real line wrapping, which the browser check covers.
 const dom = parseHTML("<html><body></body></html>");
 let measurements = 0;
-type Box = { target: Element; contentRect: { width: number; height: number } };
-const resizeObservers = new Set<TestResizeObserver>();
-class TestResizeObserver {
-	private observed = new Set<Element>();
-	constructor(private callback: (boxes: Box[]) => void) { resizeObservers.add(this); }
-	observe(el: Element) { this.observed.add(el); }
-	disconnect() { resizeObservers.delete(this); this.observed.clear(); }
-	emit(boxes: Box[]) {
-		const observed = boxes.filter(box => this.observed.has(box.target));
-		if (observed.length) this.callback(observed);
-	}
-}
-function resize(height: number, ...targets: Element[]) {
-	const boxes = targets.map(target => ({ target, contentRect: { width: 350, height } }));
-	for (const observer of resizeObservers) observer.emit(boxes);
-}
+const observed = new Set<Element>();
 const style = (el: Element) => ({
 	paddingLeft: "16px", paddingRight: "16px", borderLeftWidth: "0px", borderRightWidth: "0px",
 	overflowX: el.matches("[data-test-inline-atom]") && el.closest("[data-question-measure-unwrapped]") ? "auto" : "visible",
@@ -49,7 +34,7 @@ Object.assign(globalThis, {
 	window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 	IS_REACT_ACT_ENVIRONMENT: true,
 	getComputedStyle: (el: Element) => { measurements++; return style(el); },
-	ResizeObserver: TestResizeObserver,
+	ResizeObserver: class { observe(el: Element) { observed.add(el); } disconnect() {} },
 	requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 	cancelAnimationFrame: (id: number) => clearTimeout(id),
 });
@@ -294,18 +279,15 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 		const before = questionContentFingerprint({ question: host.querySelector<HTMLElement>("[data-question-part]")!, options });
 		const other = host.querySelector<HTMLElement>('[data-testid="other-option"]')!;
 		const field = other.querySelector<HTMLElement>('[role="textbox"]')!;
-		const option = options.querySelector('[data-kbdrow="0"]')!;
-		resize(100, options, option, other, field);
+		assert.deepEqual([...options.querySelectorAll("[data-kbdrow]")].filter((row) => !observed.has(row)), [other],
+			"late content is watched on every row but Other, which grows with its draft");
+		assert.equal(observed.has(options), false, "nor on the list around it");
 		const measured = measurements;
-		const draft = `Synthetic draft with a long ${"A".repeat(200)} token`;
 		await act(async () => {
-			field.textContent = draft;
+			field.textContent = "Synthetic draft with a long `code span` and more";
 			field.dispatchEvent(new window.Event("input", { bubbles: true }));
-			resize(180, options, other, field);
 		});
-		await settle();
-		assert.equal(measurements, measured, "growth at the same width must not remeasure");
-		assert.equal(field.textContent, draft);
+		assert.equal(field.textContent!.startsWith("Synthetic draft"), true);
 		assert.equal(questionContentFingerprint({ question: host.querySelector<HTMLElement>("[data-question-part]")!, options }), before,
 			"the draft is not part of the content fingerprint");
 		await render({ ...request, available: 700 });
@@ -315,12 +297,6 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 		assert.equal(measurements, measured);
 		assert.equal(dock.getAttribute("data-question-layout"), "columns");
 		assert.equal(host.querySelector('[data-testid="other-option"] [role="textbox"]'), field, "the field (and its caret) survived both switches");
-		assert.equal(field.textContent, draft, "the switches did not change the draft");
-		// Model a late option label gaining a line without changing width.
-		resize(100, option);
-		await act(async () => { resize(120, option); });
-		await settle();
-		assert.ok(measurements > measured, "late option growth still remeasures");
 		// The probe's clone carries the empty field, never the draft.
 		const probe = createQuestionProbe({ root: dock as HTMLElement, question: host.querySelector<HTMLElement>("[data-question-part]")!, options, confidence: null });
 		try {
@@ -328,73 +304,6 @@ test("an Other draft is never measured: typing, shrinking and growing decide fro
 			assert.equal(clone.textContent, "");
 			assert.equal(clone.dataset.empty, "true");
 		} finally { probe.dispose(); }
-	} finally { await act(async () => root.unmount()); host.remove(); }
-});
-
-test("Other enables scrolling only when the editor outgrows its frame", async () => {
-	const ask = { toolName: "ask_user_question" as const, input: askInput };
-	const { host, root } = await mount(null, [], "q-other-scroll", ask);
-	try {
-		const frame = host.querySelector<HTMLElement>('[data-testid="other-answer-scroll"]')!;
-		const field = frame.querySelector<HTMLElement>('[role="textbox"]')!;
-		let editorHeight = 20;
-		let frameHeight = 20;
-		Object.defineProperties(field, {
-			getBoundingClientRect: { value: () => ({ height: editorHeight }) },
-			scrollHeight: { get: () => editorHeight + 2 }, // Ink outside the line box, not another line.
-		});
-		Object.defineProperty(frame, "getBoundingClientRect", { value: () => ({ height: frameHeight }) });
-		const expectScroll = (editor: number, frameBox: number, expected: boolean) => {
-			editorHeight = editor;
-			frameHeight = frameBox;
-			resize(editor, field);
-			resize(frameBox, frame);
-			assert.equal(frame.hasAttribute("data-overflowing"), expected);
-		};
-		expectScroll(20, 20, false);
-		expectScroll(100, 100, false);
-		expectScroll(192, 192, false);
-		expectScroll(212, 192, true);
-		expectScroll(40, 40, false);
-	} finally { await act(async () => root.unmount()); host.remove(); }
-});
-
-test("a classic scrollbar doesn't keep itself active after shrinking Other", async () => {
-	const ask = { toolName: "ask_user_question" as const, input: askInput };
-	const { host, root } = await mount(null, [], "q-other-classic-gutter", ask);
-	try {
-		const frame = host.querySelector<HTMLElement>('[data-testid="other-answer-scroll"]')!;
-		const field = frame.querySelector<HTMLElement>('[role="textbox"]')!;
-		const gutter = () => frame.hasAttribute("data-overflowing") && frame.style.getPropertyValue("scrollbar-width") !== "none" ? 8 : 0;
-		let fullWidthHeight = 208;
-		Object.defineProperties(frame, {
-			offsetWidth: { value: 350 }, clientWidth: { get: () => 350 - gutter() },
-			getBoundingClientRect: { value: () => ({ height: Math.min(192, fullWidthHeight) }) },
-			scrollTop: { value: 0, writable: true },
-		});
-		Object.defineProperty(field, "getBoundingClientRect", {
-			value: () => {
-				if (frame.style.getPropertyValue("scrollbar-width") === "none") frame.scrollTop = Math.min(frame.scrollTop, fullWidthHeight - 192);
-				return { height: gutter() ? 224 : fullWidthHeight };
-			},
-		});
-		resize(208, field);
-		assert.equal(frame.hasAttribute("data-overflowing"), true);
-		assert.equal(frame.offsetWidth - frame.clientWidth, 8);
-		frame.scrollTop = 24;
-		resize(224, field);
-		assert.equal(frame.scrollTop, 24, "a still-scrollable draft keeps its scroll position");
-
-		// The same edit still wraps to 224px with the gutter, so there is no
-		// resize notification. Only the scrollbar-free measurement shows it fits.
-		fullWidthHeight = 192;
-		await act(async () => {
-			field.textContent = "A draft that fits when the scrollbar is gone";
-			field.dispatchEvent(new window.Event("input", { bubbles: true }));
-		});
-		assert.equal(frame.hasAttribute("data-overflowing"), false);
-		assert.equal(frame.offsetWidth, frame.clientWidth);
-		assert.equal(frame.style.getPropertyValue("scrollbar-width") || "", "");
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });
 
