@@ -173,7 +173,7 @@ export function PracticeDock({ viewReader, problemCallId, input, expanded, onExp
 			<div
 				data-testid="practice-thinking-field"
 				data-lh-flash-box=""
-				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50 has-[[data-plugin-submit-slot]:focus-within]:border-border/70!"
+				className="m-1.5 rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 			>
 				<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 					YOUR THINKING
