@@ -191,7 +191,6 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
       unavailable: options.unavailable?.() ?? false,
       continueAvailable: options.continueAnotherWay?.available() ?? false,
       loadedOnce: control.loadedOnce, lockedText: options.lockedText,
-      quietPreload: options.loadCached !== undefined,
     });
     full?.render(control, display);
     status.render(display);
@@ -212,7 +211,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     createURL: blob => env.createURL(blob),
     revokeURL: url => env.revokeURL(url),
     slot: options.slot,
-    loaded: clip => wave?.clipLoaded(clip),
+    loaded: clip => wave?.clipLoaded(clip.blob),
     ...(full ? { seekUnrestricted: () => options.mode === "replay" || options.completed?.() === true } : {}),
     changed: next => {
       if (isNewFailure(control.player, next)) options.onFailed?.();
@@ -250,11 +249,12 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   if (options.signal.aborted) dispose();
   else {
     options.signal.addEventListener("abort", dispose, { once: true });
-    if (options.loadCached) {
+    const loadCached = options.loadCached;
+    if (loadCached && wave) {
       const near = () => {
         if (previewDone || disposed || options.signal.aborted) return;
         skipPreview();
-        void player.preload(options.loadCached);
+        void player.preview(loadCached, wave.clipLoaded);
       };
       const stop = env.observeNear?.(root, near);
       if (!stop) near();

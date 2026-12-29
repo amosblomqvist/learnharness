@@ -2,7 +2,6 @@
  * the browser can't decode it, a plain progress line stands in. Before a clip loads, empty bars reserve its space. */
 import type { PcmAudio } from "./dialogue-audio.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
-import type { LoadedAudio } from "./player.ts";
 import { clock } from "./audio-control-state.ts";
 import { pcmDuration, WAVEFORM_BARS, waveformBars } from "./waveform.ts";
 
@@ -24,8 +23,10 @@ export interface WaveformDeps {
 const EMPTY_BARS = Array<number>(WAVEFORM_BARS).fill(0.35);
 
 export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLElement, deps: WaveformDeps) {
-  /** The clip being played: undefined until one loads; bars once decoded; failed where the browser can't decode it. */
-  let shape: { blob: Blob; bars?: number[]; duration?: number; failed?: boolean } | undefined;
+  /** The last requested blob, weakly held to deduplicate decodes without keeping saved audio alive. */
+  let latest: WeakRef<Blob> | undefined;
+  /** Keep the last drawn waveform visible while its replacement decodes. */
+  let shape: { bars?: number[]; duration?: number; failed?: boolean } | undefined;
   let drawn: "empty" | "bars" | "line" | undefined;
   let fills: HTMLElement[] = [];
   let unwatch: (() => void) | undefined;
@@ -78,21 +79,20 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
   if (deps.seek) wave.addEventListener("click", click);
 
   return {
-    /** A clip was loaded (by Play, a preload or a new take): decode it, unless it is the one already drawn. */
-    clipLoaded(clip: LoadedAudio) {
-      if (shape?.blob === clip.blob) return;
-      const entry: NonNullable<typeof shape> = { blob: clip.blob };
-      shape = entry;
-      drawWave();
+    /** A saved preview or playable clip arrived: decode it unless it is the one already requested. */
+    clipLoaded(blob: Blob) {
+      if (latest?.deref() === blob) return;
+      const request = latest = new WeakRef(blob);
       const settle = (pcm: PcmAudio | undefined) => {
-        if (disposed || shape !== entry) return;
-        if (pcm && pcm.channels.length && (pcm.channels[0]?.length ?? 0) > 0) { entry.bars = waveformBars(pcm); entry.duration = pcmDuration(pcm); }
-        else entry.failed = true;
+        if (disposed || latest !== request) return;
+        shape = pcm && pcm.channels.length && (pcm.channels[0]?.length ?? 0) > 0
+          ? { bars: waveformBars(pcm), duration: pcmDuration(pcm) } : { failed: true };
+        drawn = undefined; // The bars can change even when their display mode stays the same.
         drawWave();
         drawProgress();
       };
       let decoding: Promise<PcmAudio | undefined>;
-      try { decoding = deps.decode(clip.blob); } catch { decoding = Promise.resolve(undefined); }
+      try { decoding = deps.decode(blob); } catch { decoding = Promise.resolve(undefined); }
       decoding.then(settle, () => settle(undefined));
     },
     draw() { drawWave(); drawProgress(); },

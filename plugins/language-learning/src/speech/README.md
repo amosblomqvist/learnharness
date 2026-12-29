@@ -111,9 +111,10 @@ plugin keeps the key; use **Delete** to remove it.
   Every question starts at 1× until the learner has chosen a speed. The player starts at
   the left edge, with Play centred on the waveform. An empty waveform keeps its space
   before audio arrives. The waveform is drawn from the decoded clip; where the browser
-  can't decode it a plain progress line stands in. Click the waveform to jump within
-  the part already heard. After the first full listen (or when replaying an answered
-  card), click anywhere in the clip. Single-line replay remains separate.
+  can't decode it a plain progress line stands in. Before the first full listen, click
+  the waveform while playing or paused to jump within the part already heard. After a
+  full listen (or when replaying an answered card), click anywhere in the clip.
+  Single-line replay remains separate.
 - An open question asks for its clip once the learner has the card open (a card that is collapsed, or waiting for its
   reveal, asks for nothing), once per question
   (a remount plays the same clip). The four most recently shown open cards keep their
@@ -123,8 +124,12 @@ plugin keeps the key; use **Delete** to remove it.
   **Play** asks again, and only tries started by the learner count as failures. An
   answered card checks for a saved clip once when it nears the visible area (immediately
   if the browser cannot observe visibility). The empty waveform stays in place until the
-  clip can be decoded. A lookup never generates speech; press **Play** at any time to
-  play or request the clip.
+  clip can be decoded. The preview only draws the waveform and duration, without
+  generating speech or keeping the clip loaded. Press **Play** at any time to ask for
+  audio with the current settings, including the current dialogue pause. The preview
+  stays visible while the playable clip's waveform is drawn. If you click the preview
+  before **Play**, playback starts there only if the playable audio matches the
+  preview; otherwise it starts at the beginning.
 - The status area under the player reserves one line and grows if needed for a longer
   message or **Continue another way**. The drill uses the same player (small on the answered card and the
   submitted drill). The lesson summary's rows get the dialogue line rows' small **Play**
@@ -133,8 +138,10 @@ plugin keeps the key; use **Delete** to remove it.
   Options are shuffled per question.
 - **Submit** unlocks only after one **full playback**: one play from start to end at
   any speed. Pausing, resuming, replaying an already heard part and switching speed
-  mid-play still count; you cannot skip any unheard part. Replay is
-  unlimited, and an earlier full playback still counts. `playbackRates` lists every speed a
+  mid-play still count; you cannot skip any unheard part. If playback stops before
+  the first full listen (for example, because another card starts playing), the next
+  **Play** starts from the beginning. Replay is unlimited, and an earlier full playback
+  still counts. `playbackRates` lists every speed a
   whole playback ran at: the speed it started at, and a speed switched to while it played
   (or chosen while paused and then resumed).
 - If audio fails, use **Retry**. After two failures, **Continue another way** lets the

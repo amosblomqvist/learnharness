@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { mountAudioControl, type PlayerEnvironment } from "../../src/speech/audio-control.ts";
 import { clock, LOCKED_TEXT, playerStatus, UNAVAILABLE_TEXT } from "../../src/speech/audio-control-state.ts";
 import type { DialoguePayload } from "../../src/speech/dialogue-contract.ts";
-import { mountDialogueQuestion } from "../../src/speech/dialogue-views.ts";
+import { mountDialogueAnswered, mountDialogueQuestion } from "../../src/speech/dialogue-views.ts";
 import { mountDrillEditor, mountDrillSubmitted } from "../../src/speech/drill-editor.ts";
 import { answeredRows, optionWidgets } from "../option-widgets.ts";
 import { answerState } from "../../src/speech/editor.ts";
@@ -131,6 +131,39 @@ test("waveform clicks stay inside the heard prefix until a whole listen, then ca
   dispose();
 });
 
+test("a slot interruption discards a pending listen; ready cannot seek before another whole play", async () => {
+  const { env, medias, end } = environment();
+  const store = createPlaybackStore();
+  const container = document.createElement("div");
+  const dispose = mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  const { wave, play } = parts(container);
+  click(play);
+  await flush();
+  const audio = medias[0]!;
+  audio.currentTime = 1;
+  const interruptedEnd = audio.onended!;
+  store.claimPlayback(() => false);
+  const readySeekable = wave.dataset.seekable;
+  seekAt(wave, 0.5);
+  interruptedEnd.call(audio as unknown as HTMLAudioElement, new Event("ended"));
+  assert.equal(store.get("q1").completed, false);
+  click(play);
+  await flush();
+  assert.equal(audio.currentTime, 0, "a real stop forces the next Play to start at zero");
+  assert.equal(readySeekable, undefined, "the ready waveform doesn't advertise seeking");
+  assert.equal(store.get("q1").completed, false);
+  audio.currentTime = audio.duration;
+  end();
+  assert.equal(store.get("q1").completed, true);
+  seekAt(wave, 0.5);
+  store.stopPlayback(); // A second stop can clear a cursor even when already ready.
+  click(play);
+  await flush();
+  assert.equal(audio.currentTime, 0, "Stop forgets any earlier cursor, even when seeking is unrestricted");
+  dispose();
+});
+
 function offscreenReplay() {
   const { env, medias } = environment();
   const container = document.createElement("div");
@@ -166,7 +199,7 @@ test("an off-screen replay holds an empty waveform, then checks the cache exactl
   assert.equal(replay.lookups(), 1);
   assert.equal(replay.load.calls(), 0);
   assert.equal(parts(replay.container).wave.dataset.mode, "bars");
-  assert.equal(replay.medias[0]!.plays, 0);
+  assert.equal(replay.medias.length, 0, "a visibility-triggered preview does not create media");
   replay.dispose();
   assert.equal(replay.disconnects(), 1);
 });
@@ -223,6 +256,33 @@ test("a replay cache miss is silent, including when Play is pressed during the l
     assert.equal(wave.dataset.mode, "bars");
     dispose();
   }
+});
+
+test("Play during a saved hit starts immediately, and a late preview never replaces the played waveform", async () => {
+  const urls: Blob[] = [];
+  const { env, medias } = environment();
+  const decoded: Blob[] = [];
+  const playable = clip();
+  const saved = clip();
+  const load = counted(async () => playable);
+  const container = document.createElement("div");
+  let finish!: (value: LoadedAudio) => void;
+  const dispose = mountAudioControl(container, {
+    load: load.load, loadCached: () => new Promise(resolve => { finish = resolve; }), mode: "replay",
+    signal: new AbortController().signal, slot: createPlaybackStore(), environment: {
+      ...env, createURL: blob => { urls.push(blob); return "blob:active"; },
+      decode: blob => { decoded.push(blob); return env.decode(blob); },
+    },
+  });
+  click(parts(container).play);
+  assert.equal(load.calls(), 1, "Play doesn't wait for the lookup");
+  await flush();
+  finish(saved);
+  await flush();
+  assert.deepEqual(urls, [playable.blob]);
+  assert.deepEqual(decoded, [playable.blob]);
+  assert.equal(medias[0]!.plays, 1);
+  dispose();
 });
 
 test("where the browser can't decode the clip, a plain progress line stands in and playback still works", async () => {
@@ -362,29 +422,132 @@ test("Regenerate audio locks Submit and bounds seeking again until the new take 
   assert.equal(medias.at(-1)!.currentTime, 0, "regenerating does not carry the old take's heard prefix");
 });
 
-test("without a visibility observer, an answered card immediately draws the saved waveform without synthesizing or playing", async () => {
+test("without a visibility observer, an answered card immediately draws the saved waveform without creating media or an object URL", async () => {
   const load = counted();
   const { env, medias } = environment();
+  const urls: Blob[] = [];
   const container = document.createElement("div");
   const footer = document.createElement("div");
   const looked: string[][] = [];
-  mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer } as unknown as AnsweredContext<ListeningPayload, ListeningAnswer>,
-    { ui, load: load.load, loadCached: async (...source) => { looked.push(source); return clip(); }, store: createPlaybackStore(), environment: env });
+  const dispose = mountAnswered(container, { ...mountProps(), answer: { status: "answered", choice: "Where is the station?", playbackRates: [1] }, footerContainer: footer } as unknown as AnsweredContext<ListeningPayload, ListeningAnswer>,
+    { ui, load: load.load, loadCached: async (...source) => { looked.push(source); return clip(); }, store: createPlaybackStore(),
+      environment: { ...env, createURL: blob => { urls.push(blob); return "blob:test"; } } });
   await flush();
   assert.deepEqual(looked, [[payload.audio.text, payload.audio.language]]);
   assert.equal(load.calls(), 0);
   assert.ok(footer.querySelector(".lh-player--small"));
   assert.equal(parts(footer).status, "");
   assert.equal(parts(footer).wave.dataset.mode, "bars");
-  assert.equal(medias[0]!.plays, 0);
-  seekAt(parts(footer).wave, 0.75);
-  click(parts(footer).play);
-  await flush();
-  assert.equal(load.calls(), 0);
-  assert.equal(medias[0]!.plays, 1);
-  assert.equal(medias[0]!.currentTime, 1.5, "a replay can start from the point clicked on its saved waveform");
+  assert.deepEqual([medias.length, urls.length], [0, 0]);
   assert.deepEqual(answeredRows(container).filter(row => row.getAttribute("data-selected") === "true").map(row => row.textContent), ["Where is the station?"]);
   assert.ok(!container.textContent!.includes("your answer"));
+  dispose();
+});
+
+for (const same of [true, false]) {
+  test(`first Play ${same ? "keeps a preview cursor for the same bytes" : "drops a preview cursor for a different voice's clip"}`, { timeout: 2000 }, async () => {
+    const { env, medias } = environment();
+    const container = document.createElement("div");
+    // Distinct Blobs, with deliberately equal size, MIME type and decoded duration even when the voice changes.
+    let voice = "old";
+    const selected = () => ({ blob: new Blob([voice], { type: "audio/mpeg" }) });
+    const load = counted(async () => selected());
+    let requestedURL!: (blob: Blob) => void;
+    const url = new Promise<Blob>(resolve => { requestedURL = resolve; });
+    const dispose = mountAudioControl(container, {
+      load: load.load, loadCached: async () => selected(), mode: "replay", slot: createPlaybackStore(), signal: new AbortController().signal,
+      environment: { ...env, createURL: blob => { requestedURL(blob); return "blob:active"; } },
+    });
+    await flush();
+    assert.equal(parts(container).wave.dataset.seekable, "true");
+    seekAt(parts(container).wave, 0.75);
+    assert.equal(parts(container).lit, 33, "the click shows a cursor before the first Play");
+    if (!same) voice = "new";
+    click(parts(container).play);
+    assert.equal(load.calls(), 1, "Play asks using the current voice selection, not the saved preview");
+    assert.equal(await (await url).text(), voice);
+    await flush();
+    assert.equal(medias[0]!.plays, 1);
+    assert.equal(medias[0]!.currentTime, same ? 1.5 : 0);
+    dispose();
+  });
+}
+
+test("if the clip digest fails, the first Play still runs from the beginning", async t => {
+  const { env, medias } = environment();
+  const container = document.createElement("div");
+  let calls = 0;
+  t.mock.method(crypto.subtle, "digest", async () => {
+    if (++calls === 2) throw new Error("cannot read this clip");
+    return new ArrayBuffer(32);
+  });
+  const load = counted();
+  const dispose = mountAudioControl(container, { load: load.load, loadCached: async () => clip(), mode: "replay", slot: createPlaybackStore(),
+    signal: new AbortController().signal, environment: env });
+  await flush();
+  seekAt(parts(container).wave, 0.75);
+  click(parts(container).play);
+  await flush();
+  assert.equal(load.calls(), 1);
+  assert.equal(calls, 2);
+  assert.equal(medias[0]!.plays, 1);
+  assert.equal(medias[0]!.currentTime, 0);
+  dispose();
+});
+
+for (const cancel of ["stop", "dispose", "supersede"] as const) {
+  test(`${cancel} during digest comparison prevents the stale first Play`, { timeout: 2000 }, async t => {
+    const { env, medias } = environment();
+    const container = document.createElement("div");
+    const slot = createPlaybackStore();
+    let inComparison!: () => void;
+    const comparing = new Promise<void>(resolve => { inComparison = resolve; });
+    let finish!: (digest: ArrayBuffer) => void;
+    let calls = 0;
+    t.mock.method(crypto.subtle, "digest", () => {
+      if (++calls === 1) return Promise.resolve(new ArrayBuffer(32));
+      return new Promise<ArrayBuffer>(resolve => { finish = resolve; inComparison(); });
+    });
+    const load = counted();
+    const dispose = mountAudioControl(container, { load: load.load, loadCached: async () => clip(), mode: "replay", slot,
+      signal: new AbortController().signal, environment: env });
+    t.after(dispose);
+    await flush();
+    seekAt(parts(container).wave, 0.75);
+    click(parts(container).play);
+    assert.equal(load.calls(), 1);
+    await comparing;
+    if (cancel === "dispose") dispose();
+    else if (cancel === "stop") assert.equal(slot.stopPlayback(), true);
+    else slot.claimPlayback(() => false);
+    finish(new ArrayBuffer(32));
+    await flush();
+    assert.equal(medias.length, 0, "stale digest must not start playback or allocate media");
+  });
+}
+
+test("keep the preview's bars until the first Play's waveform finishes decoding", async t => {
+  const saved = clip();
+  const playable = clip();
+  const { env } = environment();
+  let finish!: (pcm: Awaited<ReturnType<PlayerEnvironment["decode"]>>) => void;
+  const container = document.createElement("div");
+  const dispose = mountAudioControl(container, {
+    load: async () => playable, loadCached: async () => saved, mode: "replay", slot: createPlaybackStore(), signal: new AbortController().signal,
+    environment: { ...env, decode: blob => blob === saved.blob ? env.decode(blob) : new Promise(resolve => { finish = resolve; }) },
+  });
+  t.after(dispose);
+  await flush();
+  const { wave, play } = parts(container);
+  const firstBar = wave.firstElementChild as HTMLElement;
+  click(play);
+  await flush();
+  assert.equal(typeof finish, "function", "the played clip starts its own decode");
+  assert.ok(wave.firstElementChild === firstBar, "the preview is still drawn while decoding");
+  finish({ sampleRate: 4, channels: [Float32Array.from([0.25, 0.25, 1, 1])] });
+  await flush();
+  assert.equal(wave.dataset.mode, "bars");
+  assert.equal((wave.firstElementChild as HTMLElement).style.height, "25%", "the new bars replaced the preview");
 });
 
 test("the hear drill gets the new player, preloaded on the open drill and small on the submitted one", async () => {
@@ -532,6 +695,37 @@ test("a new \"Pause between lines\" applies the next time an open dialogue's aud
   await flush();
   assert.equal(await second.urls.at(-1)!.text(), "pause 1.2", "the reopened card plays the dialogue with the new pause");
   second.dispose();
+  display.dispose();
+});
+
+test("first Play of an answered dialogue applies the current pause, and line replay uses the played clip's ranges", async () => {
+  const { createDisplaySettings } = await import("../../src/speech/main.ts");
+  const dialogue: DialoguePayload = { target: [], language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }],
+    lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Adiós" }], questions: [{ format: "recall", prompt: "Two?", correctAnswer: "z" }] };
+  let notify!: (event: { topic: string; data: unknown }) => void;
+  const display = createDisplaySettings({ call: async () => ({ dialogue: { pauseSeconds: 0.4 } }),
+    onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } } as never);
+  const spaced = async () => {
+    const pause = await display.pauseSeconds();
+    return { blob: new Blob([`pause ${pause}`], { type: "audio/wav" }), segments: [{ start: 0, end: 0.5 }, { start: 0.5 + pause, end: 2 }] };
+  };
+  const { env, medias } = environment();
+  const urls: Blob[] = [];
+  const container = document.createElement("div");
+  const dispose = mountDialogueAnswered(container, {
+    ...mountProps("d1"), input: { question: "Listen.", payload: dialogue },
+    answer: { status: "answered", answers: [{ text: "z" }], playback: { playbackRates: [1], lineReplays: [] } },
+  }, { ui, load: spaced, loadCached: spaced, store: createPlaybackStore(), environment: { ...env, createURL: blob => { urls.push(blob); return "blob:test"; } } });
+  await flush();
+  assert.equal(parts(container).wave.dataset.mode, "bars");
+  notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2 } } });
+  click(parts(container).play);
+  await flush();
+  assert.equal(await urls.at(-1)?.text(), "pause 1.2");
+  click(container.querySelectorAll("[data-testid=listening-line-play]")[1]!);
+  await flush();
+  assert.equal(medias.at(-1)!.currentTime, 1.7, "line two starts after the current pause, not the preview's pause");
+  dispose();
   display.dispose();
 });
 

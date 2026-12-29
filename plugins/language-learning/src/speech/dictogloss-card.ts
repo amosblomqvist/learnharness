@@ -235,7 +235,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       return ready ?? deps.load(passage.text, passage.language, options);
     },
     audio: env.audio, createURL: env.createURL, revokeURL: env.revokeURL,
-    loaded: clip => waveform.clipLoaded(clip),
+    loaded: clip => waveform.clipLoaded(clip.blob),
     slot: deps.store,
     changed: next => {
       if (next.phase === "error" && state.phase !== "error") deps.store.update(props.problemId, failed);
@@ -419,7 +419,7 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     preload = loading;
     loading.then(clip => {
       prepared = { status: "ready" };
-      if (!disposed) waveform.clipLoaded(clip);
+      if (!disposed) waveform.clipLoaded(clip.blob);
     }, error => {
       if (preload === loading) preload = undefined;
       prepared = { status: "failed", message: readableError(error) };

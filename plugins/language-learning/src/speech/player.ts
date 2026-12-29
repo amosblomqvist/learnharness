@@ -56,6 +56,17 @@ export type PlaybackAttempt = {
   unheard(): void;
 };
 
+/** The preview need only remember a digest, not a second copy of the playable audio. An unsupported or failed
+ * digest never prevents playback; it just means a preview seek can't be carried over. */
+async function fingerprint(blob: Blob): Promise<string | undefined> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return undefined;
+    const digest = new Uint8Array(await subtle.digest("SHA-256", await blob.arrayBuffer()));
+    return `${blob.type}:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`;
+  } catch { return undefined; }
+}
+
 /**
  * Plays one spoken text. Play starts from the beginning unless an explicit seek picked its
  * starting point. Pause keeps the position and attempt, so a resumed playback can end naturally.
@@ -116,8 +127,10 @@ export function createSpeechPlayer(deps: {
   let media: PlayerMedia | undefined, url: string | undefined;
   /** The contiguous prefix heard in whole-clip play. A seek never extends it, nor does playing a single line. */
   let heardThrough = 0;
-  /** A waveform click while ready sets the starting position of the next whole play. */
+  /** A waveform click before an unrestricted play sets the starting position of the next whole play. */
   let seekOnPlay: number | undefined;
+  /** The display-only preview's identity. It never becomes the playable clip. */
+  let previewDigest: Promise<string | undefined> | undefined;
   /** The audio behind media: line ranges come from it, never from a discarded load. */
   let clip: LoadedAudio | undefined;
   /** A new take that hasn't started playing yet. It survives a failed start, so Retry plays it. */
@@ -136,6 +149,7 @@ export function createSpeechPlayer(deps: {
   function release() {
     heardThrough = 0;
     seekOnPlay = undefined;
+    previewDigest = undefined;
     if (media) { media.pause(); media.onended = null; media.onerror = null; media.src = ""; media.load(); }
     media = undefined;
     clip = undefined;
@@ -144,6 +158,8 @@ export function createSpeechPlayer(deps: {
   }
   function stop(): boolean {
     const active = state.phase === "loading" || state.phase === "playing" || state.phase === "paused";
+    const hadCursor = seekOnPlay !== undefined;
+    seekOnPlay = undefined;
     if (attempt && !attempt.heard) unheard();
     attempt = undefined;
     observePlayback();
@@ -153,6 +169,7 @@ export function createSpeechPlayer(deps: {
     media?.pause();
     speak(undefined);
     if (active) update({ phase: media ? "ready" : "idle", ...(state.rate ? { rate: state.rate } : {}) });
+    else if (hadCursor) update(state);
     return active;
   }
   /** Loads a new take of the same audio and keeps it for the next play; it never plays by
@@ -293,18 +310,21 @@ export function createSpeechPlayer(deps: {
   }
   /** Loads the clip for `current`; plays it when someone is waiting for it, else leaves it ready. A failure nobody
    * waited for (a preload) is quiet: the player goes back to idle and the next Play asks again. */
-  async function fetchClip(current: number, preview?: () => Promise<LoadedAudio | undefined>) {
+  async function fetchClip(current: number) {
+    const reference = previewDigest;
     try {
       // A new take was reported when it became ready.
       const take = fresh;
-      let loaded = take;
-      if (preview) {
-        try { loaded = await preview(); } catch { /* A preview failure is as quiet as a miss. */ }
-        if (disposed || current !== token) return;
-        if (!loaded && !autoplay) { update({ phase: "idle" }); return; }
-      }
-      loaded ??= await deps.load();
+      const loaded = take ?? await deps.load();
       if (disposed || current !== token) return;
+      if (reference && seekOnPlay !== undefined && requestedLine === undefined) {
+        const expected = await reference;
+        if (disposed || current !== token) return;
+        const actual = expected && await fingerprint(loaded.blob);
+        if (disposed || current !== token) return;
+        if (!expected || actual !== expected) seekOnPlay = undefined;
+      }
+      previewDigest = undefined;
       clip = loaded;
       url = deps.createURL(loaded.blob);
       media = deps.audio();
@@ -316,18 +336,31 @@ export function createSpeechPlayer(deps: {
       await begin(current, requestedRate, true);
     } catch (error) {
       if (current !== token || disposed) return;
+      seekOnPlay = undefined;
       if (autoplay) { autoplay = false; update({ phase: "error", message: deps.loadFailedMessage ?? readableError(error) }); }
       else update({ phase: "idle" });
     }
   }
+  /** Draws a saved waveform without changing the player state or creating media. Play always loads afresh;
+   * if it starts while this lookup is in flight, the eventual lookup result is ignored. */
+  async function preview(load: () => Promise<LoadedAudio | undefined>, paint: (blob: Blob) => void) {
+    if (disposed || regenerating || state.phase !== "idle") return;
+    const current = token;
+    try {
+      const saved = await load();
+      if (!saved || disposed || current !== token) return;
+      if (globalThis.crypto?.subtle) previewDigest = fingerprint(saved.blob);
+      paint(saved.blob);
+    } catch { /* A preview is optional; a failure is as quiet as a miss. */ }
+  }
   /** Loads the clip ahead of the first Play, without playing it or claiming the slot. Only from an idle player
    * that has nothing loaded; while it runs, Play waits for it instead of asking again. */
-  async function preload(preview?: () => Promise<LoadedAudio | undefined>) {
+  async function preload() {
     if (disposed || regenerating || media || fresh || state.phase !== "idle") return;
     const current = ++token;
     autoplay = false;
     update({ phase: "loading", rate: requestedRate, preload: true });
-    await fetchClip(current, preview);
+    await fetchClip(current);
   }
   /** Puts a new take in place of whatever is loaded or loading, which must not count as heard; it never plays by
    * itself. */
@@ -363,15 +396,17 @@ export function createSpeechPlayer(deps: {
     return { time: seekOnPlay ?? media?.currentTime ?? 0, duration: typeof duration === "number" && Number.isFinite(duration) && duration > 0 ? duration : undefined };
   }
   function canSeek() {
-    return !disposed && !regenerating && !!deps.seekUnrestricted && !!(media || fresh) && !line
-      && (state.phase === "ready" || state.phase === "playing" || state.phase === "paused");
+    if (disposed || regenerating || !deps.seekUnrestricted || line) return false;
+    if (state.phase === "playing" || state.phase === "paused") return !!media;
+    return deps.seekUnrestricted() && ((state.phase === "ready" && !!(media || fresh))
+      || (state.phase === "idle" && previewDigest !== undefined));
   }
   function seek(seconds: number, duration: number) {
     if (!canSeek() || !Number.isFinite(seconds)) return;
     observePlayback();
     const limit = deps.seekUnrestricted?.() ? duration : heardThrough;
     const target = Math.max(0, Math.min(seconds, duration, limit));
-    if (state.phase === "ready") seekOnPlay = target;
+    if (state.phase === "ready" || state.phase === "idle") seekOnPlay = target;
     else if (media) {
       media.currentTime = target;
       if (clip && deps.speakingChanged) speak(lineAt(target, speakingRanges(clip)));
@@ -390,7 +425,7 @@ export function createSpeechPlayer(deps: {
     await begin(token, state.rate ?? 1, false);
   }
   return {
-    play, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
+    play, preview, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
     state: () => state,
     dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
   };

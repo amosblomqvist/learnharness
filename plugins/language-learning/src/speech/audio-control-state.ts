@@ -129,8 +129,6 @@ export function playerStatus(input: {
   /** A clip has loaded in this card, so there is something to regenerate. */
   loadedOnce: boolean;
   lockedText?: string;
-  /** Checking only for a saved replay should not announce loading. */
-  quietPreload?: boolean;
 }): StatusView {
   const { take, mode, state } = input;
   const pending = mode === "pending";
@@ -138,7 +136,7 @@ export function playerStatus(input: {
   const error = state.phase === "error" && !(pending && input.unavailable);
   const text = taken ?? (error ? state.message ?? ""
     : pending && input.unavailable ? UNAVAILABLE_TEXT
-      : state.message ?? (state.phase === "loading" && !(state.preload && input.quietPreload) ? "Preparing audio…"
+      : state.message ?? (state.phase === "loading" ? "Preparing audio…"
         : pending && !input.completed ? input.lockedText ?? LOCKED_TEXT : ""));
   const offerRegenerate = input.loadedOnce && take.phase !== "loading" && take.phase !== "ready" && !error && state.phase !== "loading"
     && !(pending && (input.unavailable || !input.completed));
