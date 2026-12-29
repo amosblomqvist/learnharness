@@ -42,7 +42,7 @@ export function DictationNotice({ error, setupRequest, clearError }: Pick<Dictat
 	</div>;
 
 	return <div ref={anchor} data-testid="dictation-error-notice"
-		className="mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 font-ui text-xs">
+		className="pointer-events-auto mx-auto mb-2 flex w-fit max-w-full items-center gap-2 rounded-lg border border-border bg-card px-2 py-1 font-ui text-xs">
 		<p role="alert" className="min-w-0 text-destructive [overflow-wrap:anywhere]">{error}</p>
 		<button type="button" aria-label="Dismiss dictation notice" data-testid="dictation-notice-dismiss"
 			onKeyDown={event => {
