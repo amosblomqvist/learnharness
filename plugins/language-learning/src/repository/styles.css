@@ -124,13 +124,15 @@
 .lr-words { --lr-words-composer-space: 6.875rem; --lr-words-header-space: 3.75rem; --lr-words-gap: 1rem; container: lr-words / inline-size; max-width: 1440px; margin: 0 auto; color: var(--foreground); font-family: var(--font-ui); font-size: 12.5px; }
 .lr-words__layout { --lr-words-end-padding: 32px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; padding: var(--lr-words-gap) 24px var(--lr-words-end-padding); }
 @container lr-words (max-width: 640px) { .lr-words__layout { --lr-words-end-padding: 24px; --lr-words-gap: 0.75rem; padding-inline: 16px; } }
-/* The height of the app's empty composer with the space under it. It wraps onto more lines as the page narrows. A
-   composer grown by typing covers the end of the word panel. */
-@container lr-words (width < 512px) { .lr-words__layout { --lr-words-composer-space: 9.25rem; } }
-@container lr-words (width < 400px) { .lr-words__layout { --lr-words-composer-space: 10.25rem; } }
-@container lr-words (width < 352px) { .lr-words__layout { --lr-words-composer-space: 11.75rem; } }
+/* Room for the app's empty composer and the space under it, from measured heights. It wraps onto more lines as the page
+   narrows, and sooner for a long model name, so each step allows for names of about 25 characters. A composer grown by
+   typing covers the end of the word panel. */
+@container lr-words (width < 640px) { .lr-words__layout { --lr-words-composer-space: 9.25rem; } }
+@container lr-words (width < 400px) { .lr-words__layout { --lr-words-composer-space: 11.75rem; } }
 @container lr-words (width < 272px) { .lr-words__layout { --lr-words-composer-space: 14.25rem; } }
-@container lr-words (width < 232px) { .lr-words__layout { --lr-words-composer-space: 20rem; } }
+@container lr-words (width < 232px) { .lr-words__layout { --lr-words-composer-space: 15.5rem; } }
+@container lr-words (width < 209px) { .lr-words__layout { --lr-words-composer-space: 18rem; } }
+@container lr-words (width < 191px) { .lr-words__layout { --lr-words-composer-space: 20rem; } }
 .lr-words__main { container: lr-word-results / inline-size; grid-area: 1 / 1; min-width: 0; }
 .lr-words-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 /* Its width comes from the app's top-bar row: with inline-size containment the controls can't give it one. */
@@ -246,7 +248,7 @@
    scrolled. It leaves the same gap below the top bar and above the composer. In a narrow page it covers the grid. */
 .lr-words__side:empty { display: none; }
 .lr-words__side { position: sticky; inset-block-start: var(--lr-words-gap); z-index: 1; height: 0; contain: layout; grid-area: 1 / 1; align-self: start; justify-self: end; min-width: 0; width: min(480px, calc(100% - 1rem)); }
-.lr-words-panel { container: lr-word-panel / inline-size; display: flex; flex-direction: column; height: calc(100dvh - var(--lr-words-header-space) - var(--lr-words-composer-space) - 2 * var(--lr-words-gap)); overflow: clip; border: 1px solid var(--border); border-radius: 12px; background: var(--background); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); animation: lr-words-slide 200ms ease-out; }
+.lr-words-panel { container: lr-word-panel / inline-size; display: flex; flex-direction: column; height: max(10rem, calc(100dvh - var(--lr-words-header-space) - var(--lr-words-composer-space) - 2 * var(--lr-words-gap))); overflow: clip; border: 1px solid var(--border); border-radius: 12px; background: var(--background); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); animation: lr-words-slide 200ms ease-out; }
 @keyframes lr-words-slide { from { opacity: 0; } }
 /* At 784px the page can fit its 48px padding, a 360px panel, a 20px gutter and two 168px tiles plus their gap. */
 @container lr-words (min-width: 784px) {
@@ -265,8 +267,9 @@
 .lr-words-more:focus-visible, .lr-words-session:focus-visible, .lr-words-regenerate:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-panel:focus, .lr-words-results:focus { outline: none; }
 /* Content is 12px, and dates, notes and empty sections are 11px and muted, in every section. */
-.lr-words-panel__body { min-width: 0; font-size: 12px; }
-.lr-words-panel__body > :not(.lr-words-section) { margin: 0; padding: 0 16px 16px; }
+.lr-words-panel__body { --lr-words-inset: 16px; min-width: 0; font-size: 12px; }
+@container lr-word-panel (width < 160px) { .lr-words-panel__body { --lr-words-inset: 8px; } }
+.lr-words-panel__body > :not(.lr-words-section) { margin: 0; padding: 0 var(--lr-words-inset) 16px; }
 .lr-words-panel__body > .lr-words-panel__head { padding-block-start: 12px; }
 .lr-words-panel__word { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .lr-words-panel__form { min-width: 0; font-family: var(--font-prose); font-size: 36px; line-height: 1.15; overflow-wrap: anywhere; }
@@ -280,11 +283,13 @@
 /* Each section is a full-width row between dividers, labelled as the groups in Settings are. */
 .lr-words-section { position: relative; min-width: 0; border-top: 1px solid var(--border); }
 .lr-words-section:last-child { border-bottom: 1px solid var(--border); }
-.lr-words-section button[aria-expanded] { display: flex; justify-content: flex-start; width: 100%; height: auto; min-height: 40px; padding: 8px 48px 8px 16px; border-radius: 0; color: var(--muted-foreground); font-size: 11px; font-weight: 400; letter-spacing: 0.1em; text-align: left; text-transform: uppercase; white-space: normal; }
-.lr-words-section button[aria-expanded]:hover, .lr-words-section:has(button[aria-expanded]:hover) > .lr-words-section__stat { color: var(--foreground); }
-.lr-words-section button[aria-expanded]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; box-shadow: none; }
-.lr-words-section__stat { position: absolute; z-index: 1; inset: 0 16px auto auto; line-height: 40px; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
-.lr-words-section__body { padding: 4px 16px 16px; }
+.lr-words-section [data-plugin-disclosure-trigger] { display: flex; justify-content: flex-start; width: 100%; height: auto; min-height: 40px; padding: 8px var(--lr-words-inset); border-radius: 0; color: var(--muted-foreground); font-size: 11px; font-weight: 400; letter-spacing: 0.1em; text-align: left; text-transform: uppercase; white-space: normal; overflow-wrap: anywhere; }
+.lr-words-section [data-plugin-disclosure-trigger]:hover, .lr-words-section:has([data-plugin-disclosure-trigger]:hover) > .lr-words-section__stat { color: var(--foreground); }
+.lr-words-section [data-plugin-disclosure-trigger]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; box-shadow: none; }
+.lr-words-section__stat { position: absolute; z-index: 1; inset: 0 var(--lr-words-inset) auto auto; line-height: 40px; color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
+/* Only a row with a count keeps room for it. */
+.lr-words-section[data-counted] [data-plugin-disclosure-trigger] { padding-inline-end: calc(var(--lr-words-inset) + 28px); }
+.lr-words-section__body { padding: 4px var(--lr-words-inset) 16px; }
 .lr-words-small { margin: 0; font-size: 11px; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .lr-words-date { margin-inline-start: auto; font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
 .lr-words-level { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
@@ -363,6 +368,11 @@
 .lr-words-schedule > * { min-width: 0; overflow-wrap: anywhere; }
 .lr-words-schedule__key { color: var(--muted-foreground); }
 .lr-words-schedule__value { text-align: end; }
+@container lr-word-panel (width < 300px) {
+  .lr-words-schedule { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .lr-words-schedule__key:not(:first-child) { margin-top: 6px; }
+  .lr-words-schedule__value { text-align: start; }
+}
 .lr-words-pron { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .lr-words-pron th { padding: 4px 6px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: 11px; font-weight: 500; text-align: left; }
 .lr-words-pron td { padding: 6px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); vertical-align: top; overflow-wrap: anywhere; }

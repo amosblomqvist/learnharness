@@ -10,7 +10,7 @@ import {
   CLAIMS, CLOSE_PANEL, DECIDED, DELETED_CHAT, HEARD_DONE_LINE, HEARING_NEEDS_SPEECH, MARKS, MISTAKE_LABELS, MOVED_NOTE, NEXT_TEST, NEXT_WORD,
   NOT_ASSESSED, NO_EXAMPLES, NO_MISTAKES, ONE_DAY, OUTCOMES, OWN_SENTENCE_NOTE, PANEL_LABEL, PANEL_LOADING, PREVIOUS_WORD, SCHEDULE,
   SECTIONS, SHOWN_PER_SECTION, SHOW_NEWEST, STATE_NAMES, STEP_NAMES, TAGS, TRACK_NAMES, UNPROMPTED_PLACE, UNTITLED_CHAT, ALSO_WRITTEN, PRONUNCIATION_COLUMNS,
-  byStep, dueOn, helpedNote, overdueSince, reliableUntil, showAll, stillNeeds, unpromptedLine,
+  byStep, dueOn, helpedNote, overdueSince, reliableUntil, sectionName, showAll, stillNeeds, unpromptedLine,
 } from "./words-text.ts";
 
 /** One observation of the item-detail handler, newest first. `step` is the ladder step it was given to; `fixed`
@@ -117,12 +117,20 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
   /** One full-width row that folds its content, with its count at the right end. */
   const section = (key: SectionKey, content: HTMLElement, count = 0) => {
     content.classList.add("lr-words-section__body");
-    const statText = count ? String(count) : "";
+    const describe = (node: HTMLElement, stat: HTMLElement) => {
+      node.setAttribute("aria-label", sectionName(SECTIONS[key], count));
+      node.toggleAttribute("data-counted", count > 0);
+      stat.textContent = count ? String(count) : "";
+    };
     const existing = sections.get(key);
-    if (existing) { existing.stat.textContent = statText; existing.handle.update({ content }); return existing.node; }
-    const node = el(document, "section", "lr-words-section");
+    if (existing) { describe(existing.node, existing.stat); existing.handle.update({ content }); return existing.node; }
+    const node = el(document, "div", "lr-words-section");
     node.dataset.section = key;
-    const stat = el(document, "span", "lr-words-section__stat", statText), fold = el(document, "div", "lr-words-section__fold");
+    // Entering the group says its count; the drawn number would be read before the label it belongs to.
+    node.setAttribute("role", "group");
+    const stat = el(document, "span", "lr-words-section__stat"), fold = el(document, "div", "lr-words-section__fold");
+    stat.setAttribute("aria-hidden", "true");
+    describe(node, stat);
     node.append(stat, fold);
     const handle = host.ui.mountDisclosure(fold, { label: SECTIONS[key], content, expanded: sectionOpen(key), onChange: open => {
       expanded.set(key, open);
