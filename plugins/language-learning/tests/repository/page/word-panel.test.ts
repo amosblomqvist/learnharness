@@ -6,7 +6,7 @@ import { mountWordsView } from "../../../src/repository/page/words-view.ts";
 import { shortDate } from "../../../src/repository/page/words-nodes.ts";
 import { fixedSince, ladderView } from "../../../src/repository/tools.ts";
 import { HEARD_DONE_LINE, ONE_DAY, SCHEDULE, byStep, stillNeeds } from "../../../src/repository/page/words-text.ts";
-import { fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
+import { change, fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
 import { billDetail, obs, plainDetail } from "./word-panel-fixtures.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 
@@ -21,13 +21,15 @@ async function mounted(pick: Record<string, (id: number) => WordDetail>) {
     overview: () => data,
     "item-detail": input => details((input as { itemId: number }).itemId),
   });
-  const focused = trackFocus(document);
+  let focusOptions: FocusOptions | undefined;
+  const focused = trackFocus(document, options => { focusOptions = options; });
   mountWordsView(container, new AbortController().signal, deps);
   await flush();
   const tileOf = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => t.querySelector(".lr-words-tile__form")!.textContent === form)!;
   const open = async (form: string) => { (tileOf(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
   const idOf = (form: string) => data.items.find(w => w.form === form)!.id;
-  return { document, container, deps, byId, open, tileOf, idOf, focused };
+  const remove = (form: string) => { data.items = data.items.filter(word => word.form !== form); };
+  return { document, container, deps, byId, open, tileOf, idOf, focused, remove, focusOptions: () => focusOptions };
 }
 const text = (node: Element | null) => node?.textContent ?? "";
 
@@ -443,6 +445,80 @@ test("Left/Right step through the tiles, Up/Down are free for scrolling, and clo
   assert.equal(page.container.querySelector(".lr-words-panel"), null);
   assert.ok(page.focused() === page.tileOf("服务员").querySelector(".lr-words-tile__open"));
   assert.equal(press(page.tileOf("服务员").querySelector(".lr-words-tile__open")!, "Escape").defaultPrevented, false, "Esc does nothing with the panel shut");
+});
+
+test("a changed notification restores focus to the replacement tile's open button without scrolling", async () => {
+  const page = await mounted({});
+  const openButton = () => page.tileOf("服务员").querySelector<HTMLButtonElement>(".lr-words-tile__open")!;
+  const old = openButton();
+  old.focus();
+  page.deps.notify("changed");
+  await flush();
+  assert.ok(openButton() !== old, "the tile was replaced");
+  assert.ok(page.focused() === openButton(), "the same word's new open button has focus");
+  assert.equal(page.focusOptions()?.preventScroll, true);
+});
+
+for (const remaining of [true, false]) {
+  test(`a redraw that removes a focused tile moves focus to ${remaining ? "the first shown tile" : "the first filter"}`, async () => {
+    const page = await mounted({});
+    const search = page.container.querySelector<HTMLInputElement>('[data-control="search"]')!;
+    if (!remaining) change(search, "to pay the bill");
+    page.tileOf("买单").querySelector<HTMLButtonElement>(".lr-words-tile__open")!.focus();
+    page.remove("买单");
+    page.deps.notify("changed");
+    await flush();
+    const first = page.container.querySelector(remaining ? ".lr-words-tile__open" : ".lr-words-chip");
+    assert.ok(first && page.focused() === first);
+    assert.equal(page.focusOptions()?.preventScroll, true);
+  });
+
+  test(`closing a word filtered out by search focuses ${remaining ? "the first shown tile" : "the first filter"}`, async () => {
+    const page = await mounted({});
+    const panel = await page.open("买单");
+    change(page.container.querySelector<HTMLInputElement>('[data-control="search"]')!, remaining ? "刷卡" : "no matching words");
+    assert.equal(page.tileOf("买单"), undefined);
+    panel.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
+    assert.equal(page.container.querySelector(".lr-words-panel"), null);
+    const first = page.container.querySelector(remaining ? ".lr-words-tile__open" : ".lr-words-chip");
+    assert.ok(first && page.focused() === first);
+  });
+}
+
+test("when the open word is removed, focus in the panel returns to the first shown tile", async () => {
+  const page = await mounted({});
+  await page.open("买单");
+  page.remove("买单");
+  page.deps.notify("changed");
+  await flush();
+  assert.equal(page.container.querySelector(".lr-words-panel"), null);
+  assert.ok(page.focused() === page.container.querySelector(".lr-words-tile__open"));
+});
+
+for (const where of ["search", "outside"] as const) {
+  test(`if the open word is removed, its panel closes without taking focus from ${where}`, async () => {
+    const page = await mounted({});
+    await page.open("买单");
+    const target = where === "search" ? page.container.querySelector<HTMLInputElement>('[data-control="search"]')! : page.document.createElement("button");
+    if (where === "outside") page.document.body.append(target);
+    target.focus();
+    page.deps.notify("changed");
+    await flush();
+    assert.ok(page.focused() === target, "a regular redraw leaves focus alone");
+    page.remove("买单");
+    page.deps.notify("changed");
+    await flush();
+    assert.equal(page.container.querySelector(".lr-words-panel"), null);
+    assert.ok(page.focused() === target, "closing a panel without focus leaves that focus alone");
+  });
+}
+
+test("a changed notification with the panel open leaves focus on its Close button", async () => {
+  const page = await mounted({});
+  const panel = await page.open("买单");
+  page.deps.notify("changed");
+  await flush();
+  assert.ok(page.focused() === panel.querySelector(".lr-words-panel__close button"));
 });
 
 test("same-word redraws keep panel scroll; stepping to a different word starts at the top", async () => {

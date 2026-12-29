@@ -34,11 +34,11 @@ export function choose(node: HTMLButtonElement, value: string) {
 }
 /** Keyboard focus for linkedom, which has none: `focus()` moves it and `document.activeElement` reads it, falling back
  * to the body once the focused node left the page, as a browser does. */
-export function trackFocus(document: Document) {
+export function trackFocus(document: Document, onFocus?: (options?: FocusOptions) => void) {
   let focused: Element | null = null;
   // On each element kind the page focuses, so an earlier stub on one of them does not hide this one.
   for (const tag of ["div", "button", "select", "input", "textarea", "h3", "section", "aside", "body"]) {
-    Object.defineProperty(Object.getPrototypeOf(document.createElement(tag)), "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
+    Object.defineProperty(Object.getPrototypeOf(document.createElement(tag)), "focus", { configurable: true, writable: true, value(this: Element, options?: FocusOptions) { focused = this; onFocus?.(options); } });
   }
   Object.defineProperty(document, "activeElement", { configurable: true, get: () => (focused && document.contains(focused) ? focused : document.body) });
   return () => document.activeElement;

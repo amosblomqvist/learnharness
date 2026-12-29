@@ -84,6 +84,8 @@ function staleMark(document: Document): HTMLElement {
 }
 
 interface TileOptions { showPronunciation: boolean; open: boolean; onOpen(): void }
+const TILE_CONTROLS = { open: ".lr-words-tile__open", play: ".lr-words-tile__play button" } as const;
+type TileControl = keyof typeof TILE_CONTROLS;
 
 /** The word, its meaning, the tags and two bars; never the level. The whole tile opens the word; the Play
  * slot sits beside the open button so a Play never opens the panel. */
@@ -195,6 +197,13 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
   const level = deps.ui.mountSelect(levelSlot, { label: LEVEL_FILTER, value: "", options: [anyLevel], disabled: true,
     onChange: level => update(s => ({ ...s, level })) }, { signal });
 
+  function tileButton(id: number, control: TileControl = "open"): HTMLButtonElement | null {
+    return slots.results.querySelector(`.lr-words-tile[data-id="${id}"] ${TILE_CONTROLS[control]}`);
+  }
+  function focusTile(id: number, control: TileControl = "open", options?: FocusOptions): void {
+    (tileButton(id, control) ?? tileButton(id) ?? slots.results.querySelector<HTMLButtonElement>(TILE_CONTROLS.open) ?? chips[0]!.node).focus(options);
+  }
+
   function drawControls(): void {
     if (!data || !state) return;
     const codes = new Set([...data.languages.map(l => l.code), ...data.items.map(i => i.language)]);
@@ -267,9 +276,12 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
   function draw(): void {
     const active = document.activeElement;
     const focusedClear = active?.classList.contains("lr-words-clear") && (slots.chips.contains(active) || slots.results.contains(active));
+    const control = active?.matches(TILE_CONTROLS.play) ? "play" : active?.matches(TILE_CONTROLS.open) ? "open" : null;
+    const tileId = control && slots.results.contains(active) ? active?.closest<HTMLElement>(".lr-words-tile")?.dataset.id : undefined;
     drawControls();
     drawResults();
     if (focusedClear && !document.contains(active)) chips[0]!.node.focus();
+    else if (tileId !== undefined && control && document.activeElement === document.body) focusTile(Number(tileId), control, { preventScroll: true });
     hooks.drawn?.();
   }
 
@@ -293,7 +305,7 @@ function mountWordsGrid(slots: { toolbar: HTMLElement; chips: HTMLElement; count
   }
   draw();
   void load();
-  return { ...page, load };
+  return { ...page, load, tileButton, focusTile };
 }
 
 /** Mounts the word page in `container`: the toolbar, the filters, the grid and the side panel. */
@@ -316,7 +328,6 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   layout.append(main, side);
   root.append(layout);
   container.append(root);
-  const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
   const sound = deps.sound;
   const voice = (language: string) => sound ? sound.speech.voice(language) : null;
   let tileAudio = new AbortController();
@@ -353,7 +364,8 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     },
     call: deps.call, app: deps.app,
     shown: () => grid.shown(),
-    tileButton,
+    tileButton: id => grid.tileButton(id),
+    focusTile: id => grid.focusTile(id),
     changed: () => {
       if (panel.openId() === null) {
         wordAudio?.stop?.();
@@ -401,10 +413,15 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     const { key, target, isComposing, altKey, ctrlKey, metaKey, shiftKey } = event as KeyboardEvent;
     if (isComposing || altKey || ctrlKey || metaKey || shiftKey) return;
     if (!(target instanceof Object && "closest" in target) || !root.contains(target as unknown as Node)) return;
-    const widget = (target as Element).closest(OTHER_WIDGETS);
+    const element = target as Element;
+    const widget = element.closest(OTHER_WIDGETS);
     if (widget && root.contains(widget)) return;
     if (key === "Escape") { event.preventDefault(); panel.close(); }
-    else if (key === "ArrowRight" || key === "ArrowLeft") { event.preventDefault(); panel.step(key === "ArrowRight" ? 1 : -1); }
+    else if (key === "ArrowRight" || key === "ArrowLeft") {
+      if (element.closest(".lr-words-panel__audio")) return;
+      event.preventDefault();
+      panel.step(key === "ArrowRight" ? 1 : -1);
+    }
   };
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {

@@ -74,8 +74,10 @@ interface PanelHost {
   signal: AbortSignal;
   /** The words on screen in order, for the arrows. */
   shown(): WordSummary[];
-  /** The grid's tile buttons, to give focus back. */
+  /** The grid's tile buttons, to scroll to the word when stepping. */
   tileButton(id: number): HTMLButtonElement | null;
+  /** Return focus to the word's tile or the grid's fallback. */
+  focusTile(id: number): void;
   /** The panel opened, closed or changed word: the grid marks its tile. */
   changed(): void;
   /** Whether hearing tests can be posed: speech set up for the language. Assumed while unknown. */
@@ -525,14 +527,14 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     host.tileButton(next.id)?.scrollIntoView?.({ block: "nearest" });
   }
 
-  function close(): void {
+  function close(restoreFocus = true): void {
     if (!current) return;
     const id = current.word.id;
     current = null;
     ticket++;
     render();
     host.changed();
-    host.tileButton(id)?.focus();
+    if (restoreFocus) host.focusTile(id);
   }
 
   return {
@@ -547,7 +549,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     refresh(words: readonly WordSummary[]): void {
       if (!current) return;
       const word = words.find(w => w.id === current!.word.id);
-      if (word) void load(word, true); else close();
+      if (word) void load(word, true);
+      else close(frame?.panel.contains(document.activeElement) ?? false);
     },
     /** The words on screen changed: the arrows follow. */
     position,
