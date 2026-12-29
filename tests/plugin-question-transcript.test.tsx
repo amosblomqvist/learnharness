@@ -90,21 +90,18 @@ test("saved reading thinking is above the actual answered card; answer thinking 
 	assert.doesNotMatch(document.body.textContent ?? "", /PRIVATE_REFERENCE/);
 });
 
-for (const value of [undefined, "", "  "]) test(`defined channel presence is authoritative for ${JSON.stringify(value)}`, async () => {
-	const answer = savedAnswer(value === undefined ? {} : { readingThinking: value, thinking: value });
+for (const value of [undefined, "", "  \n"]) test(`thinking saved as ${JSON.stringify(value)} shows no row, and its images still do`, async () => {
+	const channels = value === undefined ? {} : { readingThinking: value, thinking: value };
+	const answer = savedAnswer(channels);
 	const before = structuredClone(answer);
+	const rows = '[data-testid="reading-thinking-block"], [data-testid="your-thinking"]';
 	const document = await mount(answer);
-	const reading = document.querySelector('[data-testid="reading-thinking-block"]');
-	const thinking = document.querySelector('[data-testid="your-thinking"]');
-	if (value === undefined) { assert.equal(reading, null); assert.equal(thinking, null); }
-	else {
-		assert.ok(reading); assert.ok(thinking);
-		assert.equal(reading.querySelector("button")?.getAttribute("aria-expanded"), "true");
-		assertAnswerExpanded(document);
-		assert.equal(reading.querySelector(".whitespace-pre-wrap")?.textContent ?? "", value);
-		assert.equal(thinking.querySelector(".whitespace-pre-wrap")?.textContent ?? "", value);
-	}
-	assert.deepEqual(answer, before, "even blank and whitespace-only saved channels are retained verbatim");
+	assert.ok(document.querySelector('[data-testid="plugin-question-answered"]'));
+	assert.equal(document.querySelectorAll(rows).length, 0);
+	assert.deepEqual(answer, before, "blank saved channels are retained verbatim");
+	const withImages = ssr(savedAnswer({ ...channels, images: { readingThinking: [image("reading")], thinking: [image("thinking")] } }));
+	assert.equal(withImages.querySelectorAll(rows).length, 2);
+	assert.equal(withImages.querySelectorAll(`:is(${rows}) img`).length, 2);
 });
 
 test("nonblank thinking preserves leading/trailing whitespace and line breaks in both native rows", async () => {

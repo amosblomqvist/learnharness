@@ -316,7 +316,8 @@ Opening height retargets from current geometry over remaining original animation
 when late editor admission changes size; do not delay/restart opening, animate ordinary
 typing growth or remount the editor. In history, reading thinking is above the card with
 native label/default-open; answer thinking is inside with native inCard/default-closed.
-Defined empty/whitespace channels remain present; text/images combine per channel.
+A blank channel with no images shows no row, though its saved value is kept; text/images
+combine per channel.
 
 Fallback respects reveal pacing, shows safe saved Markdown/status, disables submission
 and exposes recovery dismissal. Copy: `Preparing question…`, `Question unavailable`,
