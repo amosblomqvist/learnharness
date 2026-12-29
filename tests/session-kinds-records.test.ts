@@ -44,7 +44,7 @@ const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { sideChats } = await import("../src/server/side-chat.ts");
 const { PluginFrontendManager } = await import("../components/plugin-manager.ts");
-const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, graphPicksFor, sessionKindOf } = await import("../components/session-kind-catalog.ts");
+const { kindCatalog, kindsForRecord, recordOfKind, sessionFilters, matchesSessionFilter, savedSessionFilter, graphPicksFor, sessionKindOf } = await import("../components/session-kind-catalog.ts");
 
 const host = await getPluginHost();
 await host.setCommunityEnabled(true);
@@ -221,16 +221,30 @@ describe("C2/C3 — the client catalog", () => {
 		assert.deepEqual(kindsForRecord(catalog, "lang:vocab").map((kind) => kind.id), ["lang:lesson"]);
 	});
 
-	it("resolves a chat's record client-side and lists filter segments for active kinds only", () => {
+	it("resolves a chat's record client-side", () => {
 		assert.deepEqual(recordOfKind(catalog, undefined), { status: "graph" });
 		assert.deepEqual(recordOfKind(catalog, "practice"), { status: "none" });
 		assert.deepEqual(recordOfKind(catalog, "lang:review"), { status: "graph" });
 		assert.equal(recordOfKind(catalog, "lang:lesson").status, "plugin");
 		assert.equal(recordOfKind(catalog, "off:x").status, "unavailable");
-		assert.deepEqual(sessionFilters(catalog), ["teach", "practice", "lang:lesson", "lang:review", "all"]);
+	});
+
+	it("the filter has one entry per active plugin, covering all of its kinds", () => {
+		assert.deepEqual(sessionFilters(catalog), [{ id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }, { id: "lang:*", label: "lang name" }, { id: "all", label: "All" }]);
+		assert.equal(matchesSessionFilter("lang:lesson", "lang:*"), true);
+		assert.equal(matchesSessionFilter("lang:review", "lang:*"), true);
+		assert.equal(matchesSessionFilter("language:lesson", "lang:*"), false);
+		assert.equal(matchesSessionFilter("practice", "lang:*"), false);
+		assert.equal(matchesSessionFilter("lang:lesson", "teach"), false);
 		assert.equal(matchesSessionFilter(undefined, "teach"), true);
 		assert.equal(matchesSessionFilter("off:x", "all"), true);
 		assert.equal(matchesSessionFilter("off:x", "teach"), false);
+	});
+
+	it("reads saved filters, including one saved for a single plugin kind", () => {
+		for (const saved of ["teach", "practice", "all", "lang:*"] as const) assert.equal(savedSessionFilter(saved), saved);
+		assert.equal(savedSessionFilter("lang:lesson"), "lang:*");
+		for (const saved of [null, "", "lang", "lang:", ":*", "Lang:*", "lang:*:*"]) assert.equal(savedSessionFilter(saved), "all");
 	});
 });
 

@@ -1478,8 +1478,9 @@ traces to purge. An optional `icon`
 shows its generic plugin icon.
 
 Every active session kind gets a door: a sidebar button after Teaching and Practice that
-opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session", and
-its own segment in the sidebar's session filter. Session rows show the kind's icon.
+opens a draft at `/chat/new?kind=<pluginId>:<localId>`, titled "New <label> session".
+The sidebar's session filter has one segment per plugin, labelled with the plugin's name,
+which shows the sessions of all its kinds. Session rows show the kind's icon.
 
 A practice-shaped kind's sessions get the practice surface: the problem dock and the Next
 pause between problems. Its draft offers graph node picks only when the kind records into

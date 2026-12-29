@@ -7,7 +7,7 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
 import { isPluginSessionKindId } from "@/src/core";
-import { matchesSessionFilter, recordOfKind, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
+import { matchesSessionFilter, recordOfKind, savedSessionFilter, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
 import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -445,9 +445,9 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 }
 
 /** The kind filter (practice sessions, owner 2026-10-04): Teaching /
- *  Practice / one segment per active plugin session kind (stage C, owner
- *  C3) / All — a client-side filter over the same snapshot, persisted in
- *  localStorage, defaulting to All. */
+ *  Practice / one segment per plugin with active session kinds / All — a
+ *  client-side filter over the same snapshot, persisted in localStorage,
+ *  defaulting to All. */
 export type SessionKindFilter = SessionFilter;
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
@@ -460,12 +460,11 @@ function SessionsSidebar() {
 	const [storedFilter, setKindFilter] = useState<SessionKindFilter>("all");
 	const catalog = useKindCatalog();
 	const filters = useMemo(() => sessionFilters(catalog), [catalog]);
-	// A stored plugin-kind filter whose plugin went inactive reads as All
+	// A stored plugin filter whose plugin went inactive reads as All
 	// (its segment is gone) without forgetting the choice for re-enable.
-	const kindFilter: SessionKindFilter = filters.includes(storedFilter) ? storedFilter : "all";
+	const kindFilter: SessionKindFilter = filters.some((f) => f.id === storedFilter) ? storedFilter : "all";
 	useEffect(() => {
-		const stored = window.localStorage.getItem(KIND_FILTER_KEY);
-		if (stored === "teach" || stored === "all" || stored === "practice" || isPluginSessionKindId(stored ?? undefined)) setKindFilter(stored as SessionKindFilter);
+		setKindFilter(savedSessionFilter(window.localStorage.getItem(KIND_FILTER_KEY)));
 	}, []);
 	const setFilter = useCallback((f: SessionKindFilter) => {
 		setKindFilter(f);
@@ -1031,29 +1030,31 @@ function SessionsSidebar() {
 					)}
 				</div>
 
-				{/* The three-way filter, HEADING THE LIST (owner round 8b,
+				{/* The session filter, HEADING THE LIST (owner round 8b,
 				    2026-10-05 — moved below the search): it scopes what the
 				    list shows, so it sits directly above it as a caption row;
 				    search stays the top muscle-memory target. Order: Teaching /
 				    Practice / All — the real modes first, "All" as the escape
 				    hatch on the right, mirroring the create-buttons above.
-				    Persisted client-side. */}
+				    Persisted client-side. Labels are never cut off: segments wrap,
+				    and each row's segments share its full width equally, unless a
+				    label needs more than its share. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
 				<div className="mx-3 flex flex-wrap items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
-					{filters.map((f) => (
+					{filters.map(({ id, label }) => (
 						<button
-							key={f}
+							key={id}
 							type="button"
-							data-testid={`kind-filter-${f}`}
-							onClick={() => setFilter(f)}
+							data-testid={`kind-filter-${id}`}
+							onClick={() => setFilter(id)}
 							className={cn(
-								"min-w-0 flex-1 truncate rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
-								kindFilter === f
+								"min-w-fit flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
+								kindFilter === id
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : f === "practice" ? "Practice" : sessionKindOf(catalog, f)?.label ?? f}
+							{label}
 						</button>
 					))}
 				</div>
