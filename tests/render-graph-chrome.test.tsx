@@ -19,7 +19,6 @@ import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
 import { MinimalHome } from "../components/minimal-home.tsx";
-import { installModalDom } from "./modal-dom.ts";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -174,7 +173,6 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		};
 		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 		Object.assign(globalThis, globals);
-		const restoreDom = installModalDom(dom);
 		const { createRoot } = await import("react-dom/client");
 		const host = document.getElementById("root")!;
 		const root = createRoot(host);
@@ -229,7 +227,6 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 			assert.deepEqual(unexpected, []);
 		} finally {
 			await act(async () => root.unmount());
-			restoreDom();
 			for (const [key, descriptor] of saved) {
 				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 			}

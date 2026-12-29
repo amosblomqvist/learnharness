@@ -6,6 +6,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { parseHTML } from "linkedom";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { useEnterSubmits } from "../components/enter-submits.ts";
+import { keyDom } from "./helpers/key-dom.ts";
 import { installModalDom } from "./modal-dom.ts";
 import { IMPORT_EXTENSIONS } from "../lib/notes-import-limits.ts";
 import { MAX_IMPORT_BYTES, NotesImportControl, NotesImportErrors, NotesImportFiles, NotesImportNotices, parseNotesImportResults, postNotesImport, useNotesImport, type NotesImportResult } from "../components/notes-import.tsx";
@@ -274,4 +276,58 @@ it("queue keys stay local and restore only eligible focus as actions disappear",
 	await render([], false, true);
 	assert.equal(coveredAction?.isConnected, false);
 	assert.notEqual(document.activeElement, triggerRef.current, "do not force focus behind a cover");
+});
+
+it("Enter respects focus origin and held queue presses cannot act on the return target", async () => {
+	const keys = keyDom(dom);
+	let submissions = 0, dismissals = 0;
+	function Harness() {
+		const triggerRef = React.useRef<HTMLButtonElement>(null);
+		const main = React.useRef<HTMLElement>(null);
+		const [dismissed, setDismissed] = React.useState(false);
+		useEnterSubmits(() => { submissions++; }, main);
+		return <main ref={main} data-lh-panel="main">
+			<button type="button" ref={triggerRef}>Extract files</button>
+			<NotesImportFiles files={dismissed ? [] : [{ id: 1, path: "done.md", state: "done" }]} importing={false}
+				triggerRef={triggerRef} onCancel={() => {}} onDismiss={() => { dismissals++; setDismissed(true); }} />
+		</main>;
+	}
+	host = document.createElement("div"); document.body.appendChild(host); root = createRoot(host);
+	try {
+		await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
+		const close = host.querySelector<HTMLButtonElement>('[aria-label="Close import list"]')!;
+		const trigger = host.querySelector<HTMLButtonElement>("button")!;
+		const reached: string[] = [];
+		trigger.addEventListener("keydown", event => reached.push((event as KeyboardEvent).key));
+		close.focus();
+		keys.fire(close, "pointerdown");
+		assert.equal(keys.press(close, "Enter").defaultPrevented, true);
+		assert.equal(submissions, 1, "pointer/platform focus keeps Home's Enter action");
+		assert.equal(dismissals, 0);
+
+		trigger.focus();
+		keys.press(trigger, "ArrowDown");
+		assert.equal(document.activeElement, close);
+		assert.equal(keys.fire(close, "keydown", { key: "Escape" }).defaultPrevented, true);
+		assert.equal(document.activeElement, trigger);
+		assert.equal(keys.fire(trigger, "keydown", { key: "Escape", repeat: true }).defaultPrevented, true);
+		assert.deepEqual(reached, ["ArrowDown"], "held Escape never reaches the opener or Home's fallback");
+		keys.fire(trigger, "keyup", { key: "Escape" });
+		assert.equal(keys.press(trigger, "Escape").defaultPrevented, false, "a separate Escape is not claimed by the list");
+		assert.equal(dismissals, 0);
+
+		keys.press(trigger, "ArrowDown");
+		const enter = keys.fire(close, "keydown", { key: "Enter" });
+		assert.equal(enter.defaultPrevented, false, "a keyboard-walked action retains native Enter");
+		await act(async () => { keys.fire(close, "click"); }); // native default activation in the browser
+		assert.equal(dismissals, 1);
+		assert.equal(submissions, 1);
+		assert.equal(document.activeElement, trigger);
+		assert.equal(keys.fire(trigger, "keydown", { key: "Enter", repeat: true }).defaultPrevented, true);
+		assert.deepEqual(reached, ["ArrowDown", "Escape", "ArrowDown"], "held Enter cannot activate the returned-to trigger");
+		keys.fire(trigger, "keyup", { key: "Enter" });
+	} finally {
+		await act(async () => { root?.unmount(); }); root = undefined;
+		keys.restore();
+	}
 });

@@ -8,6 +8,8 @@ import { useInteractionLayer, useInteractionLayers, useOptionalInteractionLayers
 import { currentPanel } from "@/components/panel-focus";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
+import { isKeyboardFocused, placeFocus } from "@/components/focus-origin";
+import { claimHeldKey } from "@/components/held-keys";
 import { createNotesImportQueue, EMPTY_IMPORT_QUEUE, notesPath, type ImportFileRow } from "./notes-import-queue";
 
 export { MAX_IMPORT_BYTES } from "@/lib/notes-import-limits.ts";
@@ -175,7 +177,7 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss, trigge
 		if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== lost.button) return;
 		const actions = importActions(rootRef.current);
 		const next = actions[Math.min(Math.max(lost.index, 0), actions.length - 1)] ?? triggerRef?.current ?? null;
-		if (isInteractionScopeEligible(next, interactions)) next?.focus();
+		if (next && isInteractionScopeEligible(next, interactions)) placeFocus(next);
 	}, [files, importing, interactions, triggerRef]);
 
 	const shown = files.length > 0;
@@ -213,10 +215,12 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss, trigge
 				const index = actions.indexOf(event.target as HTMLButtonElement);
 				if (index < 0 || !isInteractionScopeEligible(actions[index]!, interactions)) return;
 				if (event.key === "Enter") {
-					// Let the button activate natively instead of submitting Home
-					// after a programmatic focus return from a disappearing row.
-					event.stopPropagation();
+					// Match Home's Enter policy: only a keyboard-walked button
+					// activates. Keep that press through focus return on removal.
+					if (!isKeyboardFocused(actions[index]!)) return;
 					if (event.repeat) event.preventDefault();
+					else claimHeldKey(event.nativeEvent);
+					event.stopPropagation();
 					return;
 				}
 				if (event.key === "Escape" && interactions?.getEventOwner(event)) return;
@@ -226,7 +230,10 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss, trigge
 					: event.key === "ArrowDown" ? actions[Math.min(index + 1, actions.length - 1)]!
 					: event.key === "ArrowUp" ? actions[Math.max(index - 1, 0)]! : null;
 				if (!next || !isInteractionScopeEligible(next, interactions)) return;
-				if (event.key === "Escape") interactions?.claimEscape(event);
+				if (event.key === "Escape") {
+					interactions?.claimEscape(event);
+					claimHeldKey(event.nativeEvent);
+				}
 				event.preventDefault();
 				event.stopPropagation();
 				next.focus();

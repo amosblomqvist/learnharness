@@ -196,9 +196,10 @@ The separator uses Left/Right to resize.
 
 On Graph or quiet Home, **Down** from the **Extract files** button or neutral
 main-panel focus enters the import list when it has a Cancel or Close button.
-**Up/Down** and **Home/End** move between its buttons; **Enter/Space** activate
-one. **Esc** returns to Extract files without changing the queue. Tab still
-cycles fields as usual.
+**Up/Down** and **Home/End** move between its buttons. **Space** activates the
+focused button, and **Enter** does too once you've moved to it by keyboard.
+**Esc** returns to Extract files without changing the queue. Tab still cycles
+fields as usual.
 
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
