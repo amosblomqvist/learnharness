@@ -101,6 +101,8 @@ export function stillNeeds(counted: { answers: number; days: number; types: numb
 }
 export const HEARING_NEEDS_SPEECH = "Hearing tests need speech set up.";
 export const unpromptedLine = (n: number) => `Used on your own ${n} ${n === 1 ? "time" : "times"}.`;
+/** A section's spoken name, since its count is drawn apart from its label. */
+export const sectionName = (label: string, count: number) => (count ? `${label}, ${count}` : label);
 export const NO_MISTAKES = "No mistakes on this word.";
 export const NO_EXAMPLES = "No examples yet.";
 export const MISTAKE_LABELS = { wrote: "You wrote", correct: "Correct", yours: "Your wording", natural: "Natural", fix: "Fix: " } as const;

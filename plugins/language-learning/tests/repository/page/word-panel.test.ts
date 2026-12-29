@@ -126,6 +126,7 @@ test("the level is the tutor's assessment, named for what it is; a word never as
     const body = panel.querySelector(`[data-section="${key}"] .lr-words-section__body`)!;
     assert.deepEqual([...body.children].map(node => [node.className, text(node)]), [["lr-words-small", line]], key);
     assert.equal(text(panel.querySelector(`[data-section="${key}"] .lr-words-section__stat`)), "", `${key} has no count`);
+    assert.equal(panel.querySelector(`[data-section="${key}"]`)!.hasAttribute("data-counted"), false);
   }
 });
 
@@ -278,6 +279,9 @@ test("Mistakes and fixes: every wrong or partial answer newest first, helped or 
   assert.ok(text(items[0]!).includes("Written: Recall it with a cue"));
   assert.equal(text(panel.querySelector('[data-section="mistakes"] .host-disclosure')), "Mistakes and fixes");
   assert.equal(text(panel.querySelector('[data-section="mistakes"] .lr-words-section__stat')), "3", "the count is apart from the label");
+  const section = panel.querySelector('[data-section="mistakes"]')!;
+  assert.deepEqual([section.getAttribute("role"), section.getAttribute("aria-label")], ["group", "Mistakes and fixes, 3"], "and is said with it");
+  assert.equal(section.querySelector(".lr-words-section__stat")!.getAttribute("aria-hidden"), "true");
 });
 
 test("a miss cleared by a later pass at a harder step is no longer missed on its step; it is a past mistake marked fixed since", async () => {
