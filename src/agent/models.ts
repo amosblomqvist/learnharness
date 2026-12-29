@@ -230,9 +230,10 @@ function withAnthropicWorkspaceHeader(provider: Provider): Provider {
 					}
 					const updated = new Headers(headers);
 					updated.set(ANTHROPIC_WORKSPACE_HEADER, workspaceId);
-					// Still pass through the caller's fetch, which may check saved
-					// session authority immediately before every actual attempt.
-					return fetch(input, { ...init, headers: updated });
+					// Fetch follows redirects below this guard, so it must not
+					// carry the auto-added header to a different route. Still use
+					// the caller's fetch for the per-attempt admission check.
+					return fetch(input, { ...init, headers: updated, redirect: "error" });
 				},
 			});
 		},

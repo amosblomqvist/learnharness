@@ -97,6 +97,7 @@ describe("Anthropic workspace header (#789)", { concurrency: false }, () => {
 			assert.ok(!request.headers.has("authorization"));
 			assert.equal(request.headers.get("x-caller"), "kept");
 			assert.equal(request.headers.get(WORKSPACE_HEADER), CONFIG.ANTHROPIC_WORKSPACE_ID);
+			assert.equal(request.redirect, "error", "do not forward the workspace header on a redirect");
 		});
 	});
 
@@ -105,7 +106,9 @@ describe("Anthropic workspace header (#789)", { concurrency: false }, () => {
 			for (const value of [undefined, "", "   "]) {
 				if (value === undefined) delete process.env.ANTHROPIC_WORKSPACE_ID;
 				else process.env.ANTHROPIC_WORKSPACE_ID = value;
-				assert.equal((await capturedRequest()).headers.get(WORKSPACE_HEADER), null);
+				const request = await capturedRequest();
+				assert.equal(request.headers.get(WORKSPACE_HEADER), null);
+				assert.equal(request.redirect, "follow");
 			}
 		});
 	});
@@ -113,8 +116,9 @@ describe("Anthropic workspace header (#789)", { concurrency: false }, () => {
 	it("preserves explicit workspace values and suppression regardless of casing", async () => {
 		await isolated({ ...KEY, ...CONFIG }, async () => {
 			for (const value of ["caller-workspace", null]) {
-				const { headers } = await capturedRequest({ headers: { "Anthropic-Workspace-Id": value } });
-				assert.equal(headers.get(WORKSPACE_HEADER), value);
+				const request = await capturedRequest({ headers: { "Anthropic-Workspace-Id": value } });
+				assert.equal(request.headers.get(WORKSPACE_HEADER), value);
+				assert.equal(request.redirect, "follow", "leave caller-supplied headers on the original fetch path");
 			}
 		});
 	});
@@ -124,6 +128,7 @@ describe("Anthropic workspace header (#789)", { concurrency: false }, () => {
 			const gateway = await capturedRequest({}, { provider: "opencode-go", id: "claude-haiku-5-5" });
 			assertRequest(gateway, "https://opencode.ai", "/inference/go/anthropic/v1/messages");
 			assert.equal(gateway.headers.get(WORKSPACE_HEADER), null);
+			assert.equal(gateway.redirect, "follow");
 			for (const [origin, prefix] of [["https://api.anthropic.com.example.invalid", ""], [ANTHROPIC_ORIGIN, "/proxy"]] as const) {
 				const endpoint = await capturedRequest({}, ANTHROPIC, origin + prefix);
 				assertRequest(endpoint, origin, prefix + "/v1/messages");
