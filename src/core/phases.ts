@@ -15,7 +15,7 @@
 import { posedPluginQuestionOfPart } from "./tool-parts.ts";
 import { readPluginQuestionMessageAnnotation } from "./plugin-questions.ts";
 
-/** The three phases of a session, as the picker / header / dividers see them. */
+/** The three phases of a teaching session. */
 export type Phase3 = "probe" | "plan" | "teach";
 
 /**

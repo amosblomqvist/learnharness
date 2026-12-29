@@ -265,6 +265,14 @@ describe("plugin question saved occurrence authority", () => {
 		assert.equal(readPluginQuestionAnswer(answer({ thinking: "", readingThinking: "" }), check)?.thinking, "");
 		assert.equal(readPluginQuestionAnswer(answer({ answer: "not integer" }), snapshot({ answerSchema: Type.Integer() })), null);
 	});
+	it("reads a saved plugin answer without projecting donor confidence or rewriting the input", () => {
+		const plain = answer();
+		for (const confidence of [{ "1": 70 }, "old malformed field"]) {
+			const saved = { ...plain, confidence };
+			assert.deepEqual(readPluginQuestionAnswer(saved, snapshot()), readPluginQuestionAnswer(plain, snapshot()));
+			assert.equal(saved.confidence, confidence);
+		}
+	});
 	it("requires exact cancellation bindings and never presents host cancellation as an answer", () => {
 		const cancellation = { kind: "plugin-question-cancelled", questionId: "question-1", occurrence, reason: "dismissed" };
 		assert.deepEqual(readPluginQuestionCancellation(cancellation, snapshot()), cancellation);

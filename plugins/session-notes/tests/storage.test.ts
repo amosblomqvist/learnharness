@@ -13,7 +13,7 @@ async function backend(t: TestContext) {
   const signal = new AbortController().signal;
   const teaching = { id: "teach", title: "Teaching fixture", createdAt: "", updatedAt: "", messages: [] };
   const practice = { ...teaching, id: "practice", kind: "practice" as const };
-  const sessions = new Map([[teaching.id, teaching], [practice.id, practice]]);
+  const sessions = new Map<string, typeof teaching & { kind?: "practice" | `fixture:${string}` }>([[teaching.id, teaching], [practice.id, practice]]);
   const cleanup = activate({ dataDirectory, signal, learning: { getSession: id => sessions.get(id) ?? null }, handle(name, handler) {
     handlers.set(name, handler);
     return () => { handlers.delete(name); };
@@ -40,6 +40,18 @@ test("opens without a file, replaces UTF-8 atomically, and never mixes saved tea
   assert.equal((await store.read("teach")).text, "");
   assert.equal((await store.read("practice")).text, "# Separate");
   assert.deepEqual((await readdir(store.dataDirectory)).sort(), ["practice.md", "teach.md"]);
+});
+
+test("reads and saves in plugin session kinds of either shape, and still refuses a missing session", async t => {
+  const store = await backend(t);
+  for (const [id, kind] of [["lesson", "fixture:lesson"], ["drill", "fixture:drill"]] as const) {
+    store.sessions.set(id, { id, title: "Plugin fixture", createdAt: "", updatedAt: "", messages: [], kind });
+    assert.deepEqual(await store.read(id), { text: "", revision: null });
+    assert.equal((await store.save(id, `# ${id}`, null)).status, "saved");
+    assert.equal((await store.read(id)).text, `# ${id}`);
+  }
+  await assert.rejects(store.read("missing"), /only available for saved sessions/);
+  await assert.rejects(store.save("missing", "No", null), /only available for saved sessions/);
 });
 
 test("racing writers cannot silently overwrite a different note; queued reads see the outcome", async t => {

@@ -22,8 +22,9 @@ import { newMessageId } from "../core/native-messages.ts";
 import { QUESTION_TOOLS } from "../core/pending.ts";
 import { planBlocksFor } from "../core/plan-blocks.ts";
 import { coverageOf } from "../core/coverage.ts";
-import type { ChatStore, ChatWriteOptions, GraphStore } from "../core/ports.ts";
-import { setExtractionError, type ExtractionPipeline } from "../agent/subagents/extraction.ts";
+import type { ChatRecord } from "../core/contracts/chat.ts";
+import type { ChatStore, ChatWriteOptions, CoverageLedger } from "../core/ports.ts";
+import type { ExtractionPipeline } from "../agent/subagents/extraction.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError } from "../core/settings.ts";
 
 /** Distinguish a failed canonical save from later bookkeeping failures. */
@@ -32,6 +33,14 @@ export class TurnPersistenceError extends Error {
 		super("The reply could not be saved.", { cause });
 		this.name = "TurnPersistenceError";
 	}
+}
+
+/** Only a candidate-bearing practice append needs this pre-save boundary.
+ * Evaluate authored result serialization before the final source fence, so
+ * the existing single write receives plain data. Preserve save-error policy. */
+export function normalizePracticeAppend(messages: readonly AgentMessage[]): AgentMessage[] {
+	try { return JSON.parse(JSON.stringify(messages)) as AgentMessage[]; }
+	catch (error) { throw new TurnPersistenceError(error); }
 }
 
 /**
@@ -106,35 +115,35 @@ export function persistTurn(
  * Deliberately isolated in this one seam — the pipeline is
  * trigger-agnostic. Skipped under tests: scripted chats are fixtures, not
  * knowledge (the pipeline itself is tested directly with mock models).
+ *
+ * `coverage` is the ledger of the chat's RECORD KIND (session/record kinds,
+ * stage A — the caller resolves it via server/record-kinds.ts
+ * coverageLedgerFor; the trigger itself never knows which record).
  */
 export function triggerExtraction(
-	deps: { chatStore: ChatStore; graphStore: GraphStore },
+	deps: { chatStore: ChatStore; coverage: CoverageLedger },
 	extraction: ExtractionPipeline,
 	chatId: string,
 	chunkTokens: number,
+	canUseRecord?: (record: ChatRecord) => boolean,
+	sessionSignal?: AbortSignal,
 ): void {
 	if (process.env.NODE_ENV === "test") return;
 	try {
 		const record = deps.chatStore.getChat(chatId);
-		if (!record) return;
-		const covered = coverageOf(record.messages, deps.graphStore.readCoverage(), chatId);
+		if (!record || canUseRecord?.(record) === false) return;
+		const covered = coverageOf(record.messages, deps.coverage.read(), chatId);
 		if (covered.uncoveredTokens < chunkTokens) return;
-		void extraction.runExtraction(chatId).catch((err) => {
-			// BYOK (owner, 2026-09-22) + key presence (provider-key interlude,
-			// 2026-09-25): an unconfigured OR keyless write channel SKIPS (the
-			// coverage ledger keeps the messages uncovered — the next trigger
-			// retries once slots/keys are set); only real failures log.
-			// The skip's envelope text becomes the session's lastError so the
-			// coverage ring shows why nothing was extracted (#1167); the next
-			// run's start clears it, as for any other extraction error.
+		void extraction.runExtraction(chatId, canUseRecord, sessionSignal, { reportSetupRefusal: true }).catch((err) => {
+			// Unconfigured or keyless extraction still skips, leaving work
+			// uncovered. The pipeline has already recorded the setup hint;
+			// these refusals are informational, not pipeline failures.
 			if (err instanceof ModelsNotConfiguredError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (missing: ${err.envelope.missing.join(", ")})`);
-				if (deps.chatStore.getChat(chatId)) setExtractionError(chatId, err.envelope.error);
 				return;
 			}
 			if (err instanceof ProviderKeyMissingError) {
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
-				if (deps.chatStore.getChat(chatId)) setExtractionError(chatId, err.envelope.error);
 				return;
 			}
 			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);

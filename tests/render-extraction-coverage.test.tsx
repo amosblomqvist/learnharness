@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom";
 import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
@@ -15,6 +16,7 @@ import {
 	CoverageRingDetail,
 	CoverageRingGlyph,
 	fetchGraphRead,
+	ringBasis,
 	requestExtract,
 	ringFill,
 	type SessionCoverage,
@@ -41,6 +43,19 @@ function coverage(over: Partial<SessionCoverage> = {}): SessionCoverage {
 		...over,
 	};
 }
+
+describe("ringBasis — follow the session's record", () => {
+	const graph = { enabled: true, chunkTokens: 4096 };
+	const record = { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true };
+	it("uses the plugin budget even when graph extraction is off", () => {
+		assert.deepEqual(ringBasis(coverage({ record }), { ...graph, enabled: false }), { status: "ready", chunkTokens: 500 });
+		assert.deepEqual(ringBasis(coverage(), graph), { status: "ready", chunkTokens: 4096 });
+	});
+	it("hides switched-off extraction and distinguishes an unavailable record", () => {
+		assert.equal(ringBasis(coverage({ record: { ...record, extraction: false } }), graph), null);
+		assert.deepEqual(ringBasis(coverage({ record: { ...record, available: false, chunkTokens: null } }), graph), { status: "unavailable" });
+	});
+});
 
 describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)", () => {
 	// The meter's denominator MUST be the number the server's
@@ -172,53 +187,6 @@ describe("CoverageRingGlyph — the donut", () => {
 		const html = renderToStaticMarkup(<CoverageRingGlyph fill={0.3} running />);
 		assert.ok(html.includes("animate-pulse"), "the implementer's visual call: pulse, not a spinner");
 	});
-});
-
-describe("CoverageRing — a recorded extraction error shows on the ring (#1167)", () => {
-	const refusal = "No OpenAI key is set — add one in Settings → Providers";
-	const cases: [string, string | null, string][] = [
-		["lastError set: the arc takes the destructive color", refusal, "stroke-destructive"],
-		["no lastError: the ordinary arc", null, "stroke-foreground/70"],
-	];
-	for (const [name, lastError, arcClass] of cases) {
-		it(name, async () => {
-			const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-			const globals = {
-				window: dom.window,
-				document: dom.document,
-				HTMLElement: dom.window.HTMLElement,
-				Element: dom.window.Element,
-				Node: dom.window.Node,
-				SVGElement: dom.window.SVGElement,
-				IS_REACT_ACT_ENVIRONMENT: true,
-				fetch: async (input: unknown) => {
-					const url = String(input);
-					if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-					if (url === "/api/settings") return Response.json({ settings: null });
-					if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage({ uncoveredTokens: 5_000, lastError }) });
-					throw new Error(`Unexpected fetch: ${url}`);
-				},
-			};
-			const saved = new Map(Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-			for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: v });
-			const { createRoot } = await import("react-dom/client");
-			const root = createRoot(dom.document.getElementById("root")!);
-			const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
-			try {
-				await act(async () => root.render(<ServerEventsProvider connect={connect}><ActivityProvider><InteractionLayersProvider><CoverageRing chatId="chat_ring" /></InteractionLayersProvider></ActivityProvider></ServerEventsProvider>));
-				const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
-				assert.ok(ring, "the ring renders once settings and coverage are read");
-				const arcs = [...ring.querySelectorAll("circle")].map((c) => c.getAttribute("class"));
-				assert.deepEqual(arcs, ["stroke-border", arcClass], "the track stays; only the fill arc changes");
-			} finally {
-				await act(async () => root.unmount());
-				for (const [k, desc] of saved) {
-					if (desc) Object.defineProperty(globalThis, k, desc);
-					else delete (globalThis as Record<string, unknown>)[k];
-				}
-			}
-		});
-	}
 });
 
 describe("CoverageRingDetail — the popover's exact numbers", () => {
@@ -519,7 +487,17 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 });
 
 describe("CoverageRing — the top bar's icon-only button", () => {
-	it("has an accessible name", async () => {
+	const missingKey = "No OpenAI key is set — add one in Settings → Providers";
+	const cases: { name: string; state?: Partial<SessionCoverage>; plugin?: boolean; setup?: string; unavailable?: boolean }[] = [
+		{ name: "has an accessible name" },
+		{ name: "shows the plugin record threshold in the anchored popover with graph extraction off", plugin: true },
+		{ name: "names the missing model and shows a setup glyph without depending on color", state: { lastError: "No model configured — set up your models first" }, setup: "No model configured — set up your models first" },
+		{ name: "names the missing key and repeats the reason in the popover", state: { lastError: missingKey }, setup: missingKey },
+		{ name: "does not show a stale setup hint while running", state: { running: true, lastError: missingKey } },
+		{ name: "does not show a setup hint for an unrelated error", state: { lastError: "Extraction failed. Check the server logs for details." } },
+		{ name: "does not use a stale setup hint for an unavailable record", state: { record: { id: "fixture:graph", label: null, chunkTokens: null, available: false }, lastError: missingKey }, unavailable: true },
+	];
+	for (const { name, state, plugin, setup, unavailable } of cases) it(name, async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		const globals = {
 			window: dom.window,
@@ -531,9 +509,9 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 			IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown) => {
 				const url = String(input);
-				if (url === "/api/settings") return Response.json({ settings: null });
+				if (url === "/api/settings") return Response.json({ settings: plugin ? { graph: { enabled: false } } : null });
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage() });
+				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage(plugin ? { record: { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true } } : state) });
 				throw new Error(`Unexpected fetch: ${url}`);
 			},
 		};
@@ -542,13 +520,29 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 		const { createRoot } = await import("react-dom/client");
 		const root = createRoot(dom.document.getElementById("root")!);
 		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		const restoreDom = installModalDom(dom);
 		try {
 			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
-			const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
+			const ring = dom.document.querySelector<HTMLButtonElement>('[data-testid="coverage-ring"]');
+			assert.equal(!!dom.document.querySelector('[data-testid="coverage-ring-setup"]'), !!setup);
+			if (unavailable) {
+				assert.equal(ring, null);
+				assert.ok(dom.document.querySelector('[data-testid="coverage-ring-unavailable"]'));
+				return;
+			}
 			assert.ok(ring, "the ring renders once graph settings and coverage load");
-			assert.equal(ring.getAttribute("aria-label"), "How much of this session isn't mapped yet");
+			assert.equal(ring.getAttribute("aria-label"), setup ? `Extraction coverage: ${setup}` : "How much of this session isn't mapped yet");
+			if (plugin || setup) {
+				await act(async () => ring.click());
+				const popup = dom.document.querySelector('[data-testid="coverage-ring-popover"]');
+				assert.ok(popup?.hasAttribute("data-lh-popover"));
+				assert.notEqual(popup?.getAttribute("aria-hidden"), "true");
+				if (plugin) assert.match(popup?.textContent ?? "", /Chunk threshold500 tokens/);
+				if (setup) assert.equal(popup?.querySelector('[data-testid="coverage-ring-error"]')?.textContent, setup);
+			}
 		} finally {
 			await act(async () => root.unmount());
+			restoreDom();
 			for (const [k, desc] of saved) {
 				if (desc) Object.defineProperty(globalThis, k, desc);
 				else delete (globalThis as Record<string, unknown>)[k];

@@ -4,8 +4,8 @@
 }
 .drawing-pad-tools {
   position: absolute; top: 0; left: 0; z-index: 1;
-  display: flex; width: max-content; max-width: calc(100% - 52px); gap: 6px; align-items: center;
-  min-height: 48px; padding: 8px 12px; overflow-x: auto; pointer-events: none;
+  display: flex; flex-wrap: wrap; width: max-content; max-width: calc(100% - 52px); gap: 6px; align-items: center;
+  min-height: 48px; padding: 8px 12px; pointer-events: none;
 }
 .drawing-pad-tools > span { flex: 0 0 auto; pointer-events: auto; }
 /* Keep the opacity of each edit button that was enabled before the gesture. */
@@ -16,13 +16,21 @@
 .drawing-pad-background { position: absolute; max-width: none; max-height: none; pointer-events: none; user-select: none; }
 .drawing-pad-background[hidden] { display: none; }
 .drawing-pad-ink { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: default; }
-.drawing-pad-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; font-size: 13px; }
-.drawing-pad-status[hidden], .drawing-pad-paper[hidden] { display: none; }
-/* Native dock: 46rem column - 2rem outer padding - 2px shell borders
-   - 2rem question padding. Match its normal content width, never the window. */
-.drawing-pad-reference { position: absolute; left: -100000px; top: 0; width: calc(42rem - 2px); box-sizing: border-box; color: inherit; }
+/* Where the question goes, above the zoom controls, and never in the way of drawing. */
+.drawing-pad-status { position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 24px 56px; font-size: 13px; text-align: center; pointer-events: none; }
+.drawing-pad-status[hidden], .drawing-pad-paper[hidden], .drawing-pad-zoom[hidden] { display: none; }
+.drawing-pad-zoom { position: absolute; right: 12px; bottom: 12px; z-index: 1; display: flex; gap: 6px; align-items: center; pointer-events: none; }
+.drawing-pad-zoom > span { pointer-events: auto; }
+/* "50%" and "100%" take the same room, so the buttons do not move. */
+.drawing-pad-zoom > span:nth-child(2) button { min-width: 56px; font-variant-numeric: tabular-nums; }
+/* Its width is set from the pad's when the question is captured (questionWrap). */
+.drawing-pad-reference { position: absolute; left: -100000px; top: 0; box-sizing: border-box; color: inherit; overflow-wrap: break-word; }
 /* Offscreen, content-visibility:auto never renders and collapses to its intrinsic placeholder size. */
 .drawing-pad-reference * { content-visibility: visible !important; }
+/* The app lets wide math scroll. A picture cannot: a scroller would cut it off or paint a bar over it. */
+.drawing-pad-reference :is(.katex-display, .katex, .lh-nobreak) { overflow: visible !important; }
+/* The room those scrollers take around their math cancels out, except that shrunk math would fill it and overhang. */
+.drawing-pad-reference :is(.katex, .lh-nobreak) { padding: 0 !important; margin: 0 !important; max-width: 100% !important; }
 .drawing-pad-reference-label { margin-bottom: 4px; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: .025em; color: var(--muted-foreground); }
 .drawing-pad-reference-question { margin-bottom: 12px; font-weight: 500; }
 .drawing-pad-reference-context { margin-bottom: 12px; font-size: 13px; color: var(--muted-foreground); }
@@ -32,6 +40,6 @@
 /* The snapshot keeps each box's measured width but lays the text out again at zoom 1, where
    a line can come out a fraction of a pixel wider than on a scaled display. A label body
    shrink-wrapped to its text then wraps its last word below the box; filling the row leaves room. */
-.drawing-pad-reference-option-body { flex-grow: 1; }
+.drawing-pad-reference-option-body { flex-grow: 1; min-width: 0; }
 .drawing-pad-reference-description { font-size: 11px; color: var(--muted-foreground); }
 .drawing-pad-reference-extra { border-style: dashed; color: var(--muted-foreground); }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { Type } from "typebox";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -67,6 +68,7 @@ function harness(overrides: Partial<PluginBackgroundTool<typeof schema>> = {}) {
 	const deliveries: SteerMessage[] = [];
 	const released = deferred<void>();
 	let prepareCalls = 0, starts = 0, formats = 0;
+	let sourceCurrent = true;
 	let task: PluginTaskRecord;
 	const listeners = new Set<(task: PluginTaskRecord) => void>();
 	const waiters = new Set<(outcome: PluginTaskOutcome) => void>();
@@ -103,16 +105,141 @@ function harness(overrides: Partial<PluginBackgroundTool<typeof schema>> = {}) {
 	};
 	const common = {
 		jobStore,
+		sourceCurrent: () => sourceCurrent,
 		deliver: async (steer: SteerMessage) => { deliveries.push(steer); await released.promise; },
 		registerAbort: (id: string, controller: AbortController) => { aborts.set(id, controller); },
 		unregisterAbort: (id: string) => { aborts.delete(id); },
 	};
-	const tool = createPluginBackgroundTool({ ...common, pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher" }, definition, workers, signal: active.signal, isActive: () => !active.signal.aborted });
-	return { tool, workers, definition, jobStore, active, aborts, deliveries, released, update, common, counts: () => ({ prepareCalls, starts, formats }), task: () => structuredClone(task), job: () => jobStore.listJobs("chat")[0]!, listeners };
+	const tool = createPluginBackgroundTool({ ...common, pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, definition, workers, signal: active.signal, isActive: () => !active.signal.aborted });
+	return { tool, workers, definition, jobStore, active, aborts, deliveries, released, update, common, revokeSource: () => { sourceCurrent = false; }, counts: () => ({ prepareCalls, starts, formats }), task: () => structuredClone(task), job: () => jobStore.listJobs("chat")[0]!, listeners };
 }
 function result(job: JobRecord) { return job.result as PluginBackgroundResult; }
 
 describe("native plugin background tool adapter", () => {
+	it("refuses new worker acceptance if copying prepared author data revokes the source", async () => {
+		const h = harness({ prepare: () => ({
+			input: { get value() { h.revokeSource(); return "private input"; } }, prompt: "Prepared", model: { provider: "openai", id: "fake" },
+		}) });
+		await assert.rejects(h.tool.execute("call", { query: "input" }), /Background tool call aborted before worker dispatch/);
+		assert.equal(h.counts().starts, 0);
+		assert.equal(h.job(), undefined);
+	});
+
+	for (const bound of [true, false]) it(`disk-only worker request identity ${bound ? "cannot repair a bound linkage" : "still repairs a native linkage"}`, async () => {
+		const directory = mkdtempSync(join(tmpdir(), "lh-orphaned-bridge-"));
+		const store = createPluginTaskRecordStore(directory);
+		const h = harness();
+		const requestId = `background_${createHash("sha256").update(JSON.stringify(["chat", "call"])).digest("hex")}`;
+		const now = new Date().toISOString();
+		store.save({ id: "orphan", requestId, version: 1, definitionId: "worker", prompt: "fixture", input: {},
+			model: { provider: "openai", id: "offline" }, purpose: "background", createdAt: now, updatedAt: now, completedAt: now,
+			status: "succeeded", turns: 1, result: "saved task result", messages: [{ role: "user", content: "fixture", timestamp: 1 }] });
+		const workers = createPluginWorkerService({ store, engineFor: async () => assert.fail("orphan must never replay") });
+		const tool = createPluginBackgroundTool({ ...h.common, pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: bound ? "test-plugin:lesson" : "teach" },
+			definition: h.definition, workers, signal: h.active.signal, isActive: () => true });
+		try {
+			if (bound) {
+				await assert.rejects(tool.execute("call", { query: "input" }), /Background tool call aborted before worker dispatch/);
+				assert.equal(h.job(), undefined);
+				assert.deepEqual(h.deliveries, []);
+				assert.equal(h.counts().formats, 0);
+			} else {
+				await tool.execute("call", { query: "input" });
+				await flush();
+				assert.equal(h.job().plugin?.taskId, "orphan");
+				assert.equal(h.job().status, "done");
+				assert.equal(h.deliveries.length, 1);
+				assert.equal(h.counts().formats, 1);
+			}
+			assert.equal(h.counts().prepareCalls, 0);
+			assert.deepEqual(workers.list().map(task => task.id), ["orphan"]);
+		} finally { h.released.resolve(); await workers.dispose(); rmSync(directory, { recursive: true, force: true }); }
+	});
+
+	it("rechecks an orphan request appearing during a bound prepare await", async () => {
+		const h = harness();
+		const prepared = deferred<void>();
+		const options = { input: {}, model: { provider: "openai", id: "offline" }, prompt: "fixture", purpose: "background" as const };
+		const tool = createPluginBackgroundTool({ ...h.common, pluginId: "test-plugin", context: { chatId: "chat", agent: "teacher", sessionKindId: "test-plugin:lesson" },
+			definition: { ...h.definition, prepare: async () => { await prepared.promise; return options; } }, workers: h.workers, signal: h.active.signal, isActive: () => true });
+		const execution = tool.execute("call", { query: "input" });
+		const requestId = `background_${createHash("sha256").update(JSON.stringify(["chat", "call"])).digest("hex")}`;
+		h.workers.start("worker", { ...options, requestId });
+		prepared.resolve();
+		await assert.rejects(execution, /Background tool call aborted before worker dispatch/);
+		assert.equal(h.counts().starts, 1);
+		assert.equal(h.job(), undefined);
+	});
+
+	it("a late rejected prepare does not publish author error text after source revocation", async () => {
+		const prepare = deferred<void>();
+		const h = harness({ prepare: async () => { await prepare.promise; throw new Error("private prepare failure"); } });
+		const execution = h.tool.execute("call", { query: "input" });
+		await flush();
+		h.revokeSource();
+		prepare.resolve();
+		await assert.rejects(execution, /Background tool call aborted before worker dispatch/);
+		assert.equal(h.counts().starts, 0);
+		assert.equal(h.job(), undefined);
+	});
+
+	it("a revoked worker can finish its canonical outcome without late linked activity, error or result", async () => {
+		const h = harness();
+		await h.tool.execute("call", { query: "input" });
+		const before = h.job();
+		h.revokeSource();
+		h.update({ activity: "private progress" });
+		assert.deepEqual(h.job(), before);
+		h.update({ status: "failed", error: { code: "run_error", message: "private failure" } });
+		await flush();
+		assert.equal(h.task().status, "failed");
+		assert.equal(h.job().status, "error");
+		assert.doesNotMatch(JSON.stringify(h.job()), /private/);
+		assert.equal(h.job().result, undefined);
+		assert.equal(h.job().delivery, undefined);
+		assert.equal(h.counts().formats, 0);
+		assert.equal(h.aborts.size, 0);
+		assert.deepEqual(h.deliveries, []);
+	});
+
+	it("does not write progress when reading its data itself revokes the source", async () => {
+		const h = harness();
+		await h.tool.execute("call", { query: "input" });
+		const before = h.job();
+		for (const listener of h.listeners) listener({ ...h.task(), get activity() { h.revokeSource(); return "private progress"; } });
+		assert.deepEqual(h.job(), before);
+		h.update({ status: "succeeded", result: "worker completed" });
+		await flush();
+		assert.equal(h.job().result, undefined);
+	});
+
+	it("does not write a generic outcome when reading its data itself revokes the source", async () => {
+		const h = harness();
+		await h.tool.execute("call", { query: "input" });
+		for (const listener of h.listeners) listener({ ...h.task(), status: "succeeded", result: { get value() { h.revokeSource(); return "private outcome"; } } });
+		await flush();
+		assert.equal(h.job().status, "done");
+		assert.equal(h.job().result, undefined);
+		assert.equal(h.job().delivery, undefined);
+		assert.deepEqual(h.deliveries, []);
+	});
+
+	it("rechecks an allowed recovery after the awaited canonical task read", async () => {
+		const h = harness();
+		const job = h.jobStore.createJob({ chatId: "chat", kind: "plugin", toolCallId: "recovery", plugin: {
+			pluginId: "test-plugin", toolName: "background_test", workerId: "worker", requestId: "restart", taskId: "task", input: {},
+		} });
+		const task = deferred<PluginTaskRecord>();
+		const recovery = recoverPluginBackgroundJob(job, { ...h.common, readTask: () => task.promise });
+		await flush();
+		h.revokeSource();
+		task.resolve({ id: "task", status: "succeeded", result: "private restart content" } as PluginTaskRecord);
+		await recovery;
+		assert.equal(h.job().status, "error");
+		assert.equal(h.job().result, undefined);
+		assert.equal(h.job().delivery, undefined);
+		assert.deepEqual(h.deliveries, []);
+	});
 	it("acks before completion, dedupes retries, links before callbacks, and keeps text separate from data", async () => {
 		const h = harness();
 		const ack = await h.tool.execute("call", { query: "input" });
@@ -144,7 +271,7 @@ describe("native plugin background tool adapter", () => {
 		const h = harness(); const logged: unknown[][] = [];
 		t.mock.method(console, "error", (...args: unknown[]) => { logged.push(args); });
 		const tool = createPluginBackgroundTool({ ...h.common, workers: h.workers, definition: h.definition, pluginId: "example",
-			context: { chatId: "chat", agent: "teacher" }, signal: h.active.signal, isActive: () => true,
+			context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, signal: h.active.signal, isActive: () => true,
 			deliver: async () => { throw new Error("wake start unavailable"); },
 		});
 		await tool.execute("call", { query: "input" }); h.update({ status: "succeeded", result: false }); await flush();
@@ -345,7 +472,7 @@ describe("plugin job restart recovery", () => {
 		restarted.updateJob(saved.id, { status: saved.status, result: saved.result, delivery: saved.delivery });
 		const notices: SteerMessage[] = []; const live = new Set<string>();
 		await recoverPluginBackgroundJob(restarted.getJob(saved.id)!, {
-			jobStore: restarted, deliver: async (steer) => { notices.push(steer); },
+			jobStore: restarted, sourceCurrent: () => true, deliver: async (steer) => { notices.push(steer); },
 			registerAbort: (id) => { live.add(id); }, unregisterAbort: (id) => { live.delete(id); },
 			readTask: () => { assert.fail("persisted generic result requires no task read"); },
 		});
@@ -368,6 +495,17 @@ describe("plugin job restart recovery", () => {
 		assert.deepEqual(h.deliveries[0], { ...buildSubagentSteer(h.job(), saved), timestamp: h.deliveries[0]!.timestamp });
 		assert.equal(h.aborts.size, 0);
 		assert.deepEqual(h.counts(), { prepareCalls: 0, starts: 0, formats: 0 });
+	});
+	it("does not write recovery linkage or result if canonical serialization revokes the source", async () => {
+		const h = orphan();
+		await recoverPluginBackgroundJob(h.original, { ...h.common, readTask: () => ({ id: "canonical", status: "succeeded", result: {
+			toJSON() { h.revokeSource(); return "private recoverable outcome"; },
+		} }) as PluginTaskRecord });
+		assert.equal(h.job().status, "error");
+		assert.equal(h.job().plugin?.taskId, undefined);
+		assert.equal(h.job().result, undefined);
+		assert.equal(h.job().delivery, undefined);
+		assert.deepEqual(h.deliveries, []);
 	});
 	it("recovers terminal falsy task outcomes via requestId even without a taskId link", async () => {
 		for (const value of [false, 0, null, ""]) {
@@ -426,7 +564,7 @@ describe("real worker/store terminal ownership", () => {
 			const store = createPluginTaskRecordStore(join(directory, "tasks"));
 			const workers = createPluginWorkerService({ store, signal: h.active.signal, engineFor: async () => { await admission.promise; throw new Error("No inference should run"); } });
 			workers.register({ id: "worker", instructions: "Return a result", resultSchema: Type.Unknown() });
-			const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher" }, signal: h.active.signal, isActive: () => enabled && !h.active.signal.aborted, definition: {
+			const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, signal: h.active.signal, isActive: () => enabled && !h.active.signal.aborted, definition: {
 				name: "test", label: "test", description: "test", parameters: schema, workerId: "worker",
 				prepare: (input) => ({ input, prompt: "Complete the task", model: { provider: "offline", id: "fake" }, maxTurns: 1 }),
 				format: () => { formats++; throw new Error("Dead plugin formatter must not run"); },
@@ -457,7 +595,7 @@ describe("real worker/store terminal ownership", () => {
 			list: () => [], get: () => ({ status: "running" } as PluginTaskRecord), subscribe: () => () => {},
 			wait: () => poison.promise.then(() => { throw new Error("canonical storage poisoned"); }), cancel: () => {}, dispose: async () => {},
 		};
-		const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher" }, signal: h.active.signal, isActive: () => true, definition: {
+		const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, signal: h.active.signal, isActive: () => true, definition: {
 			name: "test", label: "test", description: "test", parameters: schema, workerId: "worker",
 			prepare: (input) => ({ input, prompt: "Complete the task", model: { provider: "offline", id: "fake" }, maxTurns: 1 }), format: () => { throw new Error("must not format"); },
 		} });
@@ -476,7 +614,7 @@ describe("real worker/store terminal ownership", () => {
 		const store = createPluginTaskRecordStore(join(directory, "tasks"));
 		const workers = createPluginWorkerService({ store, signal: h.active.signal, engineFor: () => ({ model: faux.getModel(), streamFn: faux.streamSimple }) });
 		workers.register({ id: "worker", instructions: "Return a result", resultSchema: Type.Boolean() });
-		const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher" }, signal: h.active.signal, isActive: () => !h.active.signal.aborted, definition: {
+		const tool = createPluginBackgroundTool({ ...h.common, workers, pluginId: "example", context: { chatId: "chat", agent: "teacher", sessionKindId: "teach" as const }, signal: h.active.signal, isActive: () => !h.active.signal.aborted, definition: {
 			name: "test", label: "test", description: "test", parameters: schema, workerId: "worker",
 			prepare: (input) => ({ input, prompt: "Complete the task", model: { provider: "offline", id: "fake" }, maxTurns: 2 }),
 			format: async () => { formatting.resolve(); await releaseFormat.promise; return { text: "Stale plugin presentation" }; },
@@ -519,8 +657,8 @@ describe("shared native job integration regressions", () => {
 			return { model: faux.getModel(), streamFn: faux.streamSimple };
 		} });
 		workers.register({ id: "worker", instructions: "Return a result", resultSchema: Type.Boolean() });
-		const tool = createPluginBackgroundTool({ pluginId: "example", context: { chatId: chat.id, agent: "teacher" }, workers,
-			signal: active.signal, isActive: () => !active.signal.aborted, jobStore: diskJobs,
+		const tool = createPluginBackgroundTool({ pluginId: "example", context: { chatId: chat.id, agent: "teacher", sessionKindId: "teach" as const }, workers,
+			signal: active.signal, isActive: () => !active.signal.aborted, jobStore: diskJobs, sourceCurrent: () => !!chatStore.getChat(chat.id),
 			deliver: deliverJobResult, registerAbort: registerJobAbort, unregisterAbort: unregisterJobAbort,
 			definition: { name: "test", label: "test", description: "test", parameters: schema, workerId: "worker",
 				prepare: (input) => ({ input, prompt: "Return false", model: { provider: "offline", id: "fake" }, maxTurns: 2 }), format,
