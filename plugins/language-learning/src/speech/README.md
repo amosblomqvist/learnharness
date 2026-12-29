@@ -108,7 +108,8 @@ plugin keeps the key; use **Delete** to remove it.
   sits beside the waveform at the same height, with the time directly below the button.
   Play becomes **Pause** while playing, then **Resume**. The waveform fills the available
   width with thin bars, even in a narrow panel. An empty waveform keeps its space before
-  audio arrives. The **1× | Slower** switch sits at the end of the time row. Slower is
+  audio arrives. The **1× | Slower** switch sits at the end of the time row; in a
+  player too narrow for that, **Regenerate audio** and the switch move below it. Slower is
   0.75×. Both speeds use the same recording with pitch preservation, and switching takes
   effect at once, also mid-play. Every question starts at 1× until the learner has chosen
   a speed. The waveform is drawn from the decoded clip; where the browser can't decode it
