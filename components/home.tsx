@@ -53,13 +53,12 @@ function RecordSwitcherLabel({ label }: { label: string }) {
  * record view exists besides the graph — never a one-entry dropdown.
  */
 function RecordSwitcher({ records, current, onPick, refocus }: { records: readonly HomeRecord[]; current: HomeRecord; onPick: (id: string) => void;
-	/** Set by a pick. The next record's bar can hold another switcher, which takes the focus. */
-	refocus: RefObject<boolean> }) {
+	/** The record just picked. Its bar can hold another switcher, which takes the focus. */
+	refocus: RefObject<string | null> }) {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
 	useLayoutEffect(() => {
-		if (refocus.current) triggerRef.current?.focus();
-		refocus.current = false;
+		if (refocus.current === current.id) triggerRef.current?.focus();
 	}, [refocus, current.id]);
 	const interactions = useInteractionLayers();
 	useEffect(() => {
@@ -101,7 +100,7 @@ function RecordSwitcher({ records, current, onPick, refocus }: { records: readon
 					type="button"
 					aria-pressed={record.id === current.id}
 					data-testid={`home-record-${record.id}`}
-					onClick={() => { refocus.current = record.id !== current.id; onPick(record.id); setOpen(false); triggerRef.current?.focus(); }}
+					onClick={() => { if (record.id !== current.id) refocus.current = record.id; onPick(record.id); setOpen(false); triggerRef.current?.focus(); }}
 					className={"flex items-center rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent " + (record.id === current.id ? "bg-accent text-foreground" : "text-foreground")}
 				>
 					<span className="min-w-0 truncate">{record.label}</span>
@@ -273,7 +272,10 @@ export function Home({
 	const ownerLoading = !!listed && snapshot.plugins.some((plugin) => plugin.info.id === listed.pluginId && plugin.phase === "loading");
 	const recordPending = storedRecord === undefined || (!selected && (!kindsCatalog.ready || ownerLoading));
 	const onGraph = record.id === GRAPH_RECORD_ID;
-	const refocusSwitcher = useRef(false);
+	const refocusSwitcher = useRef<string | null>(null);
+	// Runs after the switcher's own effect. A pick moves the focus in its own
+	// commit or not at all, even when that commit has no switcher.
+	useLayoutEffect(() => { refocusSwitcher.current = null; });
 	const recordBar = !recordPending && "mountTopBar" in record ? record : undefined;
 	const kinds = useMemo(() => kindsForRecord(kindsCatalog, record.id), [kindsCatalog, record.id]);
 	const mode: ChatKind = kinds.some((kind) => kind.id === chosenMode) ? chosenMode : kinds[0]?.id ?? "teach";
