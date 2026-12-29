@@ -9,7 +9,7 @@ import { useDictationActive } from "@/components/dictation-state";
 import { DictationGroup, dictationRowForEngine } from "@/components/settings/dictation-group";
 import { changeAuthKey } from "@/components/settings/key-table-row";
 import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
-import { SetupDialogFrame } from "@/components/setup-dialog-frame";
+import { SetupDialogBody, SetupDialogFooter, SetupDialogFrame } from "@/components/setup-dialog-frame";
 
 /** An explicit Dictate command opens setup instead of starting an unconfigured
  * recorder. The only Done action is to close; the next start is up to the learner. */
@@ -77,7 +77,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 
 	return <SetupDialogFrame title="Set up dictation" testid="dictation-setup-dialog" ownerId={ownerId} onClose={onClose}
 		initialFocusRef={engineFocus} returnFocusTarget={returnFocusTarget} cycleControls>
-		<div className="min-h-0 overflow-y-auto px-6 py-5">
+		<SetupDialogBody>
 			<DictationGroup setup engine={engine} statuses={keys.statuses} engineFocus={engineFocus} openRow={openRow}
 				toggleEditor={row => setOpenRow(current => current === row ? null : row)}
 				foldEditor={row => setOpenRow(current => current === row ? null : current)}
@@ -85,10 +85,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 			{keyEngine && keys.failed && <p role="alert" className="mt-2 text-xs text-destructive">
 				Could not check dictation credentials. <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>Retry</button>
 			</p>}
-		</div>
-		<footer className="flex shrink-0 justify-end border-t border-border px-6 py-3">
-			<button type="button" data-testid="dictation-setup-done" disabled={!ready} onClick={onClose}
-				className="rounded-sm border border-border px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground disabled:opacity-40">Done</button>
-		</footer>
+		</SetupDialogBody>
+		<SetupDialogFooter testid="dictation-setup-done" disabled={!ready} onConfirm={onClose}>Done</SetupDialogFooter>
 	</SetupDialogFrame>;
 }

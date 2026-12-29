@@ -54,6 +54,17 @@ traversal. Accepted actions dismiss only that selection, never a selection made 
 while a plugin operation settles. Plugin result surfaces and panel entries use the
 existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
+### Provider and model setup
+
+Provider setup uses the first three groups from Settings → Providers. A
+connection update does not close setup or replace the provider screen. Once
+the catalog contains models from a connected provider, **Next** opens the
+model pickers (or **Done** closes setup if all slots are already saved). Both
+setup dialogs use an explicit Tab/Shift+Tab cycle for their eligible controls;
+an open menu keeps its own key handling. Changing setup screens focuses the
+new title. Closing restores the eligible invoker, or the composer when
+provider setup replaced its own invoking button.
+
 ### Dictation setup and runtime errors
 
 A failed Dictate command with missing setup opens **Set up dictation** only

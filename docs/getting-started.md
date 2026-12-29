@@ -4,20 +4,19 @@ Download LearnHarness from [learnharness.ai](https://learnharness.ai) or [GitHub
 
 ## Connect models
 
-Open **Settings → Providers** and configure a connection:
+Open **Set up your providers** above the composer, or go to **Settings → Providers**. Both show the same connection options:
 
-- **Provider API keys:** use your own account and pay that provider's rates.
-- **Subscription connections:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not silently fall back to API-key billing.
-- **[Claude Code](claude-code.md):** use a separately installed and authenticated CLI. Its own configuration controls routing and billing; this is not a subscription-only guarantee.
-- **[Custom endpoint](custom-providers.md):** connect one OpenAI-compatible server, including a local model server. LearnHarness does not install or download models.
+- **Subscriptions:** ChatGPT, GitHub Copilot, and Grok use their respective sign-in flows and account limits. They do not fall back to API-key billing.
+- **External CLI:** install and sign in to [Claude Code](claude-code.md) or [Antigravity](antigravity-acp.md) separately, then turn on the connection. For Claude Code, LearnHarness checks the version, not whether you are signed in; the CLI controls routing and billing.
+- **Model API keys:** use **+ Add a provider** to add a key billed by that provider, or pick **[Custom endpoint](custom-providers.md)** to connect an OpenAI-compatible server. LearnHarness does not install or download models.
 
-Choose **Strong**, **Cheap**, and **Vision** models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
+The setup dialog stays on Providers while you configure a connection. Once models are available, press **Next**, choose **Strong**, **Cheap**, and **Vision**, then press **Save models**. If all three are already saved, **Done** closes provider setup. You can also choose these models in Settings. There are no factory model selections. New sessions start with Strong; background roles use their assigned slots or role overrides. A model selected inside an existing session belongs to that session and does not change background-role choices.
 
 If a model search has no matches, use **Refresh** under the no-match message to explicitly check Pi for new models from supported, configured API-key providers. The same refresh is available under **Settings → Agent → Model catalog**. It does not run automatically.
 
 In the desktop setup dialog, a connected ChatGPT account can still have an unavailable model catalog. If setup reports that error, use **Retry** to reload the catalog once the connection recovers.
 
-For optional web search, add a key in **Settings → Providers → Search**. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
+For optional web search, use **Settings → Providers → Search → + Add a search provider**. Click a saved key's masked field to replace or delete it. Keys supplied through the environment are read-only here. Under **Settings → Agent → Search engine**, Automatic uses the first configured service in this order: Tavily → Brave → Exa → Firecrawl → hosted Ollama → DeepSeek Search. Select a specific engine to use only that service. Research can still fetch known URLs without a search key.
 
 To use DeepSeek Search, enter a [DeepSeek API key](https://platform.deepseek.com/api_keys) in its Search row, even if you already configured a DeepSeek model. Queries go to DeepSeek, which [charges your account for each successful search with results](https://api-docs.deepseek.com/guides/search/#billing). The app's model usage totals do not include these search fees. Dictation has its own engine selection below.
 

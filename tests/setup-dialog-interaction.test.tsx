@@ -6,6 +6,7 @@ import { afterEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { useModelCatalog } from "../components/model-catalog.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { ModelCatalogEntry } from "../src/core/contracts/models.ts";
@@ -53,6 +54,8 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 		assert.equal(init?.method ?? "GET", "GET", "interaction tests must not write data");
 		const path = new URL(String(input), "http://localhost").pathname;
 		if (path === "/api/keys") return Response.json({ providers: [provider], keys: [] });
+		if (path === "/api/settings") return Response.json({ settings: null });
+		if (path === "/api/custom-provider") return Response.json({});
 		assert.equal(path, "/api/models");
 		if (catalogFails) throw new Error("fixture catalog failure");
 		return Response.json({
@@ -65,8 +68,11 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 	document.body.appendChild(host);
 	root = createRoot(host);
 	function Harness() {
+		const { catalog } = useModelCatalog();
 		const [open, setOpen] = React.useState(true);
-		return <SetupDialog open={open} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />;
+		// If this case starts connected, wait for its own fixture rather
+		// than opening on the previous case's cached disconnected catalog.
+		return <SetupDialog open={open && (!keyed || catalog?.providers[0]?.keyPresent === true)} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />;
 	}
 	await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
 }
@@ -107,33 +113,36 @@ afterEach(async () => {
 });
 
 describe("setup polish interactions", () => {
-	it("provider dropdown closes on a click elsewhere inside the dialog without closing setup", async () => {
+	it("the shared Add provider menu closes on an inside click without closing setup", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.ok(document.querySelector('[data-testid="setup-key-provider-menu"]'));
+		const groups = [...element('[data-testid="setup-stage-keys"]').querySelectorAll('[data-testid^="group-"] > p')];
+		assert.deepEqual(groups.map(group => group.textContent), ["Subscriptions", "External CLI", "Model API keys"]);
+		await click(element('[data-testid="add-provider"]'));
+		assert.ok(document.querySelector('[data-testid="add-provider-menu"]'));
 		await click(element('[data-testid="setup-dialog"] h2'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
 	});
 
-	it("provider trigger still toggles and picking an option still opens the key field", async () => {
+	it("provider trigger still toggles and picking an option opens the key field", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
-		await click(element('[data-testid="setup-key-provider"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
+		await click(element('[data-testid="add-provider"]'));
 		await click(element('[data-testid="provider-option-openrouter"]'));
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
-		assert.ok(document.querySelector('[data-testid="setup-key-input"]'));
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
+		assert.equal(element('[data-testid="key-openrouter_api_key-input"]').getAttribute("placeholder"), "Paste key…");
+		assert.equal(document.querySelector('[data-testid="key-openrouter_api_key-save"]'), null);
 		assert.equal(closed, 0);
 	});
 
 	it("Escape closes the provider dropdown first, then setup on the next press", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
 		await escape();
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
 		await escape();
@@ -143,11 +152,11 @@ describe("setup polish interactions", () => {
 
 	it("a genuine backdrop click closes setup and its open dropdown", async () => {
 		await mount();
-		await click(element('[data-testid="setup-key-provider"]'));
+		await click(element('[data-testid="add-provider"]'));
 		await click(element('[data-testid="setup-backdrop"]'));
 		assert.equal(closed, 1);
 		assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null);
-		assert.equal(document.querySelector('[data-testid="setup-key-provider-menu"]'), null);
+		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 	});
 
 	it("inside press followed by backdrop release and ancestor click does not dismiss setup", async () => {

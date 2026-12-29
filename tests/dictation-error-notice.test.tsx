@@ -115,7 +115,7 @@ test("saving a missing key refreshes readiness in the same setup dialog", async 
 	const f = await fixture({ engine: "openai" });
 	await click(mic()); await f.settle();
 	assert.equal(done().disabled, true);
-	await click(byTest("dictation-key-openai-row"));
+	await click(byTest("dictation-key-openai-field"));
 	await type(byTest<HTMLInputElement>("dictation-key-openai-input"), "fixture-key");
 	const save = byTest<HTMLButtonElement>("dictation-key-openai-save");
 	assert.equal(save.disabled, false, "typing enables Save before testing readiness");

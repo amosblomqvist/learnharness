@@ -244,19 +244,23 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	assert.equal(rows[0]!.getAttribute("data-testid"), "row-dictation-engine");
 	assert.equal(rows[1]!.getAttribute("data-testid"), "key-deepgram_api_key");
 	assert.equal(rows[2]!.getAttribute("data-testid"), "row-dictation-language");
-	assert.equal(rows[3]!.getAttribute("data-testid"), "dictation-setup-hint");
-	assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
-	assert.match(byTest("dictation-setup-hint").className, /text-muted-foreground/);
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
-	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
-	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
+	if (source === "env") {
+		assert.equal(document.querySelector('[data-testid="dictation-setup-hint"]'), null, "do not tell users to add a key to a read-only row");
+		assert.match(byTest("key-deepgram_api_key-env-explanation").textContent!, /set by the DEEPGRAM_API_KEY environment variable/);
+	} else {
+		assert.equal(rows[3]!.getAttribute("data-testid"), "dictation-setup-hint");
+		assert.equal(byTest("dictation-setup-hint").textContent, "Create a Deepgram API key with the Member role or higher, then add it above.");
+		assert.equal(byTest("dictation-setup-hint").querySelector("a")!.href, "https://console.deepgram.com/");
+	}
 	assert.match(rows[2]!.querySelector(".font-prose")!.className, /text-\(length:--lh-prose-size\)/);
 	// The row sets the speech-to-text language, not the app language.
 	assert.equal(rows[2]!.querySelector(".font-prose")!.textContent, "Dictation language");
 	assert.equal(trigger().disabled, false, "language is independent of key ownership");
-	await click(byTest("key-deepgram_api_key-row"));
-	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));
-	assert.ok(byTest("dictation-setup-hint"), "guidance remains visible while the key is edited");
+	if (source !== "env") {
+		await click(byTest("key-deepgram_api_key-field"));
+		assert.ok(byTest("key-deepgram_api_key-editor"));
+		assert.ok(byTest("dictation-setup-hint"), "guidance remains visible while the key is edited");
+	} else assert.equal(byTest("key-deepgram_api_key").querySelector("button, input"), null);
 	await click(trigger());
 	assert(menu());
 	await key(input(), "Escape");
