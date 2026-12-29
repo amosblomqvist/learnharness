@@ -3274,10 +3274,16 @@ export function DockOverlay({
 		// scroll clamping occurs gradually. Scroll intent beyond resistance
 		// is paid progressively, never stored for a single jump at the end.
 		let transfer: {
-			target: number; applied: number; baseTop: number; startHeight: number;
+			target: number; applied: number; baseTop: number; expectedTop: number; startHeight: number;
 			offset: number; lastTime: number | null; committed: boolean; cancelled: boolean;
 		} | null = null;
 		let transferFrame = 0;
+		const maxScrollTop = () => Math.max(0, el.scrollHeight - el.clientHeight);
+		// Native clamping of our previous write is expected. An actual
+		// different position (Find, link navigation, scrollbar or other
+		// external movement) owns the viewport, not our stale gesture.
+		const departed = (motion: NonNullable<typeof transfer>) =>
+			Math.abs(el.scrollTop - Math.min(motion.expectedTop, maxScrollTop())) > 2;
 		const clearTransfer = () => {
 			cancelAnimationFrame(transferFrame);
 			transferFrame = 0;
@@ -3298,8 +3304,8 @@ export function DockOverlay({
 				transferFrame = requestAnimationFrame(finishTransfer);
 				return;
 			}
-			if (expandedRef.current) current.cancelled = true;
-			else current.committed = true;
+			if (expandedRef.current || departed(current)) current.cancelled = true;
+			if (!expandedRef.current) current.committed = true;
 			const animating = widthMorphRef.current?.animating() || shellRef.current?.getAnimations().some(animation => animation.playState === "running" || animation.pending);
 			const actualHeight = overlay.getBoundingClientRect().height;
 			if (foldingGeometryRef.current === mode) {
@@ -3321,9 +3327,10 @@ export function DockOverlay({
 				const remaining = current.target - current.applied;
 				const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 				current.applied += dockScrollStep(remaining, current.lastTime === null ? 16 : now - current.lastTime, reduced);
-				current.baseTop = Math.min(current.baseTop, Math.max(0, el.scrollHeight - el.clientHeight));
+				current.baseTop = Math.min(current.baseTop, maxScrollTop());
 				stopScroll();
 				el.scrollTop = current.baseTop - current.applied;
+				current.expectedTop = el.scrollTop;
 			}
 			current.lastTime = now;
 			if (!animating && (current.cancelled || current.applied >= current.target)) {
@@ -3335,7 +3342,7 @@ export function DockOverlay({
 		const fold = (excess: number) => {
 			resistance.reset();
 			foldingGeometryRef.current = mode;
-			transfer = { target: excess, applied: 0, baseTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
+			transfer = { target: excess, applied: 0, baseTop: el.scrollTop, expectedTop: el.scrollTop, startHeight: overlay.getBoundingClientRect().height,
 				offset: pullOffset, lastTime: null, committed: false, cancelled: false };
 			clearTimeout(intentTimerRef.current);
 			expandIntentRef.current = false;
@@ -3368,7 +3375,11 @@ export function DockOverlay({
 			const returning = el.scrollTop > lastTop;
 			const leaving = el.scrollTop < lastTop;
 			lastTop = el.scrollTop;
-			if (!pendingRef.current || (transfer && !transfer.cancelled)) return;
+			if (!pendingRef.current) return;
+			if (transfer && !transfer.cancelled) {
+				if (!departed(transfer)) return;
+				transfer.cancelled = true;
+			}
 			// Actual scrollbar and keyboard navigation retain the established
 			// position fallback. Resizing/streaming alone is not a departure.
 			if (Date.now() - geometryAtRef.current < 400 || Date.now() - growthAtRef.current < 400) return;

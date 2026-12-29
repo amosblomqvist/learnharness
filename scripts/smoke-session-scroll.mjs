@@ -125,7 +125,7 @@ async function startTrace(page, foldedSelector) {
 		const visible = scroll.getBoundingClientRect();
 		const anchor = foldedSelector && [...column.querySelectorAll("p")].find(p => {
 			const r = p.getBoundingClientRect();
-			return r.top >= visible.top && r.bottom <= visible.top + visible.height / 6;
+			return r.top >= visible.top && r.top < visible.top + visible.height / 6;
 		});
 		let frame;
 		const record = () => {
@@ -432,6 +432,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							await atRest();
 							assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar), `${key} must cancel the old excess rather than move away from the latest input`);
 						}
+						await atRest();
+						await wheelTranscriptPadding(page, -280, "fold before external navigation");
+						await page.waitForSelector(bar, { visible: true });
+						const externalTop = await page.$eval(columnSelector, column => {
+							const scroll = column.parentElement.parentElement;
+							scroll.scrollTop = Math.max(0, scroll.scrollTop - 900);
+							return scroll.scrollTop;
+						});
+						await delay(850);
+						const preservedTop = await page.$eval(columnSelector, column => column.parentElement.parentElement.scrollTop);
+						assert.ok(Math.abs(preservedTop - externalTop) <= 2, "independent scroll navigation must cancel stale gesture surplus");
+						await bottom(page);
+						await page.waitForSelector(region, { visible: true });
+						await delay(850);
 						// A captured finger reversing toward the latest input also
 						// cancels the queued excess instead of waiting for the morph.
 						const reversed = await page.touchscreen.touchStart(margin.x, margin.y);
