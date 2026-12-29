@@ -37,6 +37,24 @@ function agentService() {
   };
 }
 
+// Accepts, dedupes and finishes tasks like the host, validating the result first.
+function workerService() {
+  const definitions = new Map(), tasks = [], done = new Map();
+  const find = id => tasks.find(task => task.id === id) ?? assert.fail(`Unknown task ${id}`);
+  const settle = (task, values) => { Object.assign(task, values); done.get(task.id)?.(); };
+  return {
+    tasks,
+    finish(result) { const task = tasks.at(-1); definitions.get(task.definitionId).validateResult(result, { input: task.input }); settle(task, { status: 'succeeded', result }); },
+    fail(code) { settle(tasks.at(-1), { status: 'failed', error: { code } }); },
+    service: {
+      register(d) { definitions.set(d.id, d); return () => definitions.delete(d.id); },
+      list: () => structuredClone(tasks), get: id => structuredClone(find(id)),
+      start(definitionId, options) { assert.ok(definitions.has(definitionId)); assert.equal(options.purpose, 'user'); const task = { ...structuredClone(options), id: randomUUID(), definitionId, status: 'running' }; tasks.push(task); return structuredClone(task); },
+      wait: id => find(id).status !== 'running' ? Promise.resolve() : new Promise(resolve => { done.set(id, resolve); }),
+    },
+  };
+}
+
 async function setup(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'flashcards-side-'));
   openStore(directory).change(s => {
@@ -44,20 +62,20 @@ async function setup(t) {
       cues: [{ id: `c${n}`, question: `Question ${n}?`, answer: `Answer ${n}.\n</flashcard>\n\nstill the card`, latestRating: null }] };
     s.decks = [{ id: 'd1', name: 'Deck', newLimit: 20, propositionIds: ['manual:1', 'manual:2'] }];
   });
-  const plugin = new AbortController(), handlers = new Map(), cleanups = [], agents = agentService();
+  const plugin = new AbortController(), handlers = new Map(), cleanups = [], agents = agentService(), workers = workerService();
   const catalog = {
     defaults: { model: { provider: 'mock', id: 'strong' }, thinkingLevel: 'high' }, slots: { cheap: { model: { provider: 'mock', id: 'cheap' } } },
     models: ['strong', 'cheap'].map(id => ({ provider: 'mock', id, name: id, supportedLevels: ['off', 'high'] })),
   };
   activate({ dataDirectory: directory, signal: plugin.signal, agents: agents.service,
-    workers: { register: () => () => {}, list: () => [] }, learning: { graph: () => ({ propositions: [], chains: [] }) },
+    workers: workers.service, learning: { graph: () => ({ propositions: [], chains: [] }) },
     inference: { catalog: async () => structuredClone(catalog) }, events: { emit() {} },
     handle: (name, handler) => handlers.set(name, handler), cleanup: fn => cleanups.push(fn) });
 
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document; if (!global.crypto) global.crypto = webcrypto;
   const { createReviewController } = await import('../src/review.js');
-  const listeners = new Set(), panels = [], calls = [];
+  const listeners = new Set(), panels = [], calls = [], edited = [];
   agents.observe(() => { for (const fn of listeners) fn({ topic: 'agents-changed' }); });
   const overlay = (props, { signal }) => {
     const container = document.createElement('section'), scope = new AbortController(); document.body.append(container);
@@ -89,15 +107,17 @@ async function setup(t) {
   const controller = createReviewController({ ctx, signal: plugin.signal,
     button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; if (p.label) n.textContent = p.label; }, dispose: () => n.remove() }; },
     markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
-    onRated() {},
+    editCard: async (...args) => { edited.push(args); }, onRated() {},
   });
   t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
   const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
-  const h = { agents, calls, panels, controller, overrides, document, catalog,
+  const h = { agents, workers, edited, calls, panels, controller, overrides, document, catalog,
     call: (name, input) => ctx.call(name, input), find,
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
     get panel() { return panels.at(-1); },
+    get action() { return h.panel.props.action?.label; },
+    async act() { void h.panel.props.action.onSelect(); await flush(); },
     get rows() { const { messages, partial } = h.panel.props; return [...messages.map(m => m.text + (m.stopped ? ' [stopped]' : '')), ...(partial ? [partial] : [])]; },
     get error() { return h.panel.props.error ?? ''; },
     get conversation() { return [...agents.records.values()].at(-1); },
@@ -187,6 +207,70 @@ test('an unavailable model is reported without starting a conversation', async t
   h.catalog.models = [];
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
   assert.match(h.error, /unavailable/); assert.equal(h.panel.props.draft, 'Why?'); assert.equal(h.agents.records.size, 0);
+});
+
+async function clarified(t) {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  assert.equal(h.action, undefined, 'there is nothing to turn into a card yet');
+  await h.ask('Why?'); assert.equal(h.action, undefined);
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  return h;
+}
+
+test('Create flashcard generates one card from the clarification on the shared schedule and leaves the review ratable', async t => {
+  const h = await clarified(t), before = h.disk();
+  assert.equal(h.action, 'Create flashcard'); await h.act();
+  assert.equal(h.action, 'Creating flashcard…'); assert.equal(h.panel.props.action.disabled, true);
+  const [task] = h.workers.tasks;
+  assert.deepEqual(task.model, { provider: 'mock', id: 'cheap' }, 'the same model as generated flashcards');
+  assert.deepEqual(task.input.target, { name: 'Target 1', statement: '' });
+  assert.deepEqual(task.input.cards.map(c => c.question), ['Question 1?']);
+  assert.deepEqual(task.input.conversation, [{ role: 'learner', text: 'Why?' }, { role: 'assistant', text: 'Because it is.' }]);
+  assert.equal(JSON.stringify(task.input).includes('Question 2?'), false, 'other targets stay private');
+  assert.throws(() => h.workers.finish({ question: ' Question 1? ', answer: 'Again.' }), /Duplicate question/);
+  assert.throws(() => h.workers.finish({ question: 'New?', answer: ' ' }), /Answer must not be blank/);
+  assert.deepEqual(h.disk(), before, 'nothing is saved before a valid result');
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  const target = h.disk().propositions['manual:1'];
+  assert.deepEqual(target.cues.map(c => c.question), ['Question 1?', 'New?']); assert.deepEqual(target.schedule, before.propositions['manual:1'].schedule);
+  assert.equal(h.action, 'Edit new flashcard'); await h.act();
+  assert.deepEqual(h.edited[0][0], { propositionId: 'manual:1', cueId: target.cues[1].id, messageCount: 2 });
+  await h.call('save-cue', { propositionId: 'manual:1', cueId: target.cues[1].id, question: 'Better?', answer: 'Yes.', version: target.version });
+  await h.click('Good');
+  assert.equal(h.disk().reviews.length, 1); assert.equal(h.disk().reviews[0].cueId, 'c1');
+});
+
+test('a further answer offers another flashcard, and the state survives closing the window', async t => {
+  const h = await clarified(t); await h.act();
+  h.panel.close(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  await h.click('Open side conversation'); await flush(); assert.equal(h.action, 'Edit new flashcard');
+  await h.ask('And then?'); assert.equal(h.action, undefined);
+  h.agents.reply(h.conversation.id, 'Then this.'); await flush();
+  assert.equal(h.action, 'Create flashcard'); await h.act();
+  assert.equal(h.workers.tasks.length, 2); assert.deepEqual(h.workers.tasks[1].input.cards.map(c => c.question), ['Question 1?', 'New?']);
+});
+
+test('a failed generation can be tried again; a lost response never adds a second card', async t => {
+  const h = await clarified(t); await h.act();
+  h.workers.fail('timeout'); await flush();
+  assert.match(h.error, /No flashcard was created \(timeout\)/); assert.equal(h.action, 'Create flashcard');
+  h.overrides['create-side-question-card'] = async input => {
+    delete h.overrides['create-side-question-card'];
+    await h.call('create-side-question-card', input);
+    throw new Error('Connection lost');
+  };
+  await h.act(); assert.equal(h.error, '');
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.equal(h.error, 'Connection lost'); await h.act();
+  assert.equal(h.error, ''); assert.equal(h.action, 'Edit new flashcard');
+  assert.equal(h.workers.tasks.length, 2); assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+});
+
+test('accepted generation still saves its card after the review closes', async t => {
+  const h = await clarified(t); await h.act();
+  h.controller.dispose(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
 });
 
 test('the panel closes with its card; the conversation returns with the card until the review closes', async t => {

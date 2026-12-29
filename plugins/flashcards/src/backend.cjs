@@ -7,7 +7,7 @@ const { statistics } = require('./statistics.cjs');
 const { createSideQuestions } = require('./side-question.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
-const { graphInstructions: instructions, graphPromptFor: promptFor } = require('./generation-prompts.cjs');
+const { graphInstructions: instructions, graphPromptFor: promptFor, sideQuestionInstructions, sideQuestionPromptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
   type: 'object', additionalProperties: false, required: ['propositions'], properties: {
     propositions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['propositionId', 'cards'], properties: {
@@ -15,6 +15,8 @@ const resultSchema = {
     } } },
   },
 };
+const cardSchema = resultSchema.properties.propositions.items.properties.cards.items;
+const workerOptions = { timeoutMs: 120000, maxRetries: 0 };
 const estimate = (input) => Math.ceil(Buffer.byteLength(instructions + JSON.stringify(resultSchema) + promptFor(input), 'utf8') / 3) + 256;
 const fingerprint = (input) => createHash('sha256').update(JSON.stringify(input)).digest('hex');
 const activeBatch = (s) => s.batches.findLast(b => ['running', 'cancelling'].includes(b.status));
@@ -54,6 +56,10 @@ function validateResult(result, context) {
     }
   }
   if (remaining.size) fail(`Missing targets: ${[...remaining].join(', ')}`);
+}
+function validateSideQuestionCard(card, { input }) {
+  requiredText(card?.question, 'Question'); requiredText(card.answer, 'Answer');
+  if (input.cards.some(c => c.question.trim() === card.question.trim())) fail('Duplicate question for this target; ask something its active cards do not.');
 }
 function pack(graph, ids, state) {
   const nodes = new Map(graph.propositions.map(n => [n.id, n]));
@@ -223,6 +229,7 @@ function activate(ctx) {
   }
   ctx.cleanup(ctx.workers.register({ id: 'generate-cues-v1', instructions, resultSchema, validateResult }));
   ctx.cleanup(ctx.workers.register({ id: 'generate-file-facts-v1', instructions: fileGeneration.instructions, resultSchema: fileGeneration.resultSchema, validateResult: fileGeneration.validateResult }));
+  ctx.cleanup(ctx.workers.register({ id: 'generate-side-question-card-v1', instructions: sideQuestionInstructions, resultSchema: cardSchema, validateResult: validateSideQuestionCard }));
   reconcile();
 
   async function resolveModel(settings) {
@@ -243,6 +250,11 @@ function activate(ctx) {
   register('get-catalog', () => ctx.inference.catalog());
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
   register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
+  // Adding or editing another cue leaves an open review's question, answer and
+  // schedule unchanged, so it must not expire that review.
+  function keepReviews({ propositionId, cueId, version }) {
+    for (const t of tickets.values()) if (t.propositionId === propositionId && t.cueId !== cueId && t.version === version - 1) t.version = version;
+  }
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
@@ -269,9 +281,10 @@ function activate(ctx) {
       p.cues.push(cue); p.version++;
       s.creationReceipts ??= [];
       s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id });
-      return { propositionId: p.id, cueId: cue.id };
+      return { propositionId: p.id, cueId: cue.id, version: p.version };
     });
-    return { state: view(), ...created };
+    keepReviews(created);
+    return { state: view(), propositionId: created.propositionId, cueId: created.cueId };
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));
@@ -347,7 +360,7 @@ function activate(ctx) {
   });
   register('save-cue', ({ propositionId, cueId, question, answer, version }) => {
     requiredText(question, 'Question'); requiredText(answer, 'Answer');
-    change(s => { const p = prop(s, propositionId); if (p.version !== version) fail('This card changed elsewhere. Reload before saving.'); const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.'); c.question = question; c.answer = answer; p.version++; }); return view();
+    change(s => { const p = prop(s, propositionId); if (p.version !== version) fail('This card changed elsewhere. Reload before saving.'); const c = p.cues.find(c => c.id === cueId && !c.deleted) ?? fail('Card not found.'); c.question = question; c.answer = answer; p.version++; }); keepReviews({ propositionId, cueId, version: version + 1 }); return view();
   });
   register('delete-cue', ({ propositionId, cueId, version }) => {
     const p = prop(store.get(), propositionId);
@@ -461,7 +474,7 @@ function activate(ctx) {
           if (store.get().batches.find(b => b.id === batchId).cancelRequested) return;
           const p = plan.plans[index];
           // Leave output sizing and context fit to native Pi/provider handling.
-          const task = ctx.workers.start(plan.kind === 'file' ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: plan.kind === 'file' ? { ...p.input, sourceId: plan.sourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: { timeoutMs: 120000, maxRetries: 0 } });
+          const task = ctx.workers.start(plan.kind === 'file' ? 'generate-file-facts-v1' : 'generate-cues-v1', { requestId: chunk.requestId, input: plan.kind === 'file' ? { ...p.input, sourceId: plan.sourceId } : p.input, prompt: p.prompt, model: plan.model, purpose: 'user', options: workerOptions });
           change(s => { const c = s.batches.find(b => b.id === batchId).chunks.find(c => c.id === chunk.id); c.taskId = task.id; c.status = 'queued'; }, 'batch-changed');
           watch(batchId, chunk.id, task.id);
         } catch (error) {
@@ -581,6 +594,32 @@ function activate(ctx) {
   });
   register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
   register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
+  // Accepted work finishes and saves even if the review closes meanwhile.
+  register('create-side-question-card', async ({ conversationId, propositionId, cueId, requestId }) => {
+    requiredText(requestId, 'Request ID');
+    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+    if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
+    let task = ctx.workers.list().find(t => t.requestId === requestId);
+    if (!task) {
+      const { messages, answering } = sideQuestions.get(requiredText(conversationId, 'Conversation ID'));
+      if (answering || !messages.some(m => m.role === 'assistant')) fail('Wait for a reply before creating a flashcard from it.');
+      const model = (await resolveModel(store.get().settings)).spec;
+      const p = prop(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
+      const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
+      const input = {
+        target: { name: p.name, statement: p.statement },
+        cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
+        conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
+      };
+      task = ctx.workers.start('generate-side-question-card-v1', { requestId, input, prompt: sideQuestionPromptFor(input), model, purpose: 'user', options: workerOptions });
+    }
+    await ctx.workers.wait(task.id, ctx.signal); alive();
+    const { status, result, error } = ctx.workers.get(task.id);
+    // A finished failure stays with this request; the next attempt needs a new one.
+    if (status !== 'succeeded') return { error: `No flashcard was created (${error?.code || status}). Check Background agents for details.` };
+    const created = createManualCard({ propositionId, ...result, requestId }, false);
+    return { propositionId: created.propositionId, cueId: created.cueId };
+  });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);
 }

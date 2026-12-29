@@ -154,6 +154,13 @@ export function activate(ctx) {
       button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
     });
   }
+  async function editCueById({ propositionId, cueId }, signal) {
+    await refresh();
+    if (signal.aborted) return;
+    const proposition = snapshot?.propositions.find(p => p.id === propositionId), cue = proposition?.cues.find(c => c.id === cueId && !c.deleted);
+    if (!cue) throw new Error('This flashcard no longer exists.');
+    editCue(proposition, cue, signal);
+  }
   function deleteContents(scope, signal) {
     const state = snapshot;
     if (!state) return;
@@ -232,7 +239,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, editCard: editCueById, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';

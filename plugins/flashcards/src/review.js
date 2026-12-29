@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, editCard, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -51,7 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, onRated 
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button });
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
