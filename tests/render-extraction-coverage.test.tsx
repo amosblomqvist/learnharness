@@ -45,7 +45,7 @@ function coverage(over: Partial<SessionCoverage> = {}): SessionCoverage {
 }
 
 describe("ringBasis — follow the session's record", () => {
-	const graph = { enabled: true, chunkTokens: 4096 };
+	const graph = { enabled: true, rendering: true, chunkTokens: 4096 };
 	const record = { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true };
 	it("uses the plugin budget even when graph extraction is off", () => {
 		assert.deepEqual(ringBasis(coverage({ record }), { ...graph, enabled: false }), { status: "ready", chunkTokens: 500 });
@@ -79,7 +79,7 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		const restore = stub({ settings: { version: 1 } });
 		const read = await fetchGraphRead();
 		restore();
-		assert.deepEqual(read, { enabled: true, chunkTokens: 4096 });
+		assert.deepEqual(read, { enabled: true, rendering: true, chunkTokens: 4096 });
 	});
 
 	it("the owner repro shape — graph section present, budget never written — is the factory", async () => {
@@ -93,7 +93,7 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		const restore = stub({ settings: null });
 		const read = await fetchGraphRead();
 		restore();
-		assert.deepEqual(read, { enabled: true, chunkTokens: 4096 });
+		assert.deepEqual(read, { enabled: true, rendering: true, chunkTokens: 4096 });
 	});
 
 	it("a custom budget rides through verbatim", async () => {
@@ -101,6 +101,13 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		const read = await fetchGraphRead();
 		restore();
 		assert.equal(read?.chunkTokens, 2000);
+	});
+
+	it("graph rendering rides through for the sidebar logo's label (#1076)", async () => {
+		const restore = stub({ settings: { version: 1, graph: { rendering: false } } });
+		const read = await fetchGraphRead();
+		restore();
+		assert.equal(read?.rendering, false);
 	});
 
 	it("fetch failure → null → no ring", async () => {
