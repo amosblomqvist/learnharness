@@ -65,6 +65,26 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "a\nb");
 });
 
+test("a BR that ends its line is the browser's placeholder, not a newline", () => {
+	const root = editor();
+	const doc = root.ownerDocument, text = (value: string) => doc.createTextNode(value), br = () => doc.createElement("br");
+	for (const [nodes, value] of [
+		[[text(""), br()], ""],
+		[[br(), text("")], ""],
+		[[text("a\n"), br()], "a\n"],
+		[[text("a"), br(), br()], "a\n"],
+	] as const) {
+		root.replaceChildren(...nodes);
+		assert.equal(readPathInput(root), value);
+		assert.equal(pathInputOffset(root, root, root.childNodes.length), value.length);
+		renderPathInput(root, value);
+		assert.equal(readPathInput(root), value);
+		assert.equal(root.querySelectorAll("br").length, value.endsWith("\n") ? 1 : 0, "only our caret line box is left");
+	}
+	root.innerHTML = "<div>a<br></div><div>b</div>";
+	assert.equal(readPathInput(root), "a\nb");
+});
+
 test("trailing newline caret placeholder is presentation-only and logical end maps before it", () => {
 	const root = editor();
 	for (const value of ["\n", "\n\n", "one\n", "one\n\n", "one\n\n\n"]) {
@@ -342,6 +362,28 @@ test("Enter after typing into an empty composer keeps the browser-created text n
 	assert.ok(f.root.firstChild === typed, "Enter edits the typed node instead of replacing it");
 	assert.equal(f.root.childNodes.length, 2, "the empty boundary node is dropped; only the caret placeholder follows");
 	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
+});
+
+test("deleting the last typed character empties the field, and undo brings it back", async () => {
+	// Chromium types beside the empty boundary node, then on Backspace removes
+	// its own node and leaves that empty one with a placeholder BR.
+	const f = await fixture("");
+	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+	const typed = f.doc.createTextNode("a");
+	f.root.prepend(typed);
+	Object.assign(f.selection, { anchorNode: typed, anchorOffset: 1, focusNode: typed, focusOffset: 1 });
+	await f.event("input", { inputType: "insertText" });
+	await f.event("beforeinput", { inputType: "deleteContentBackward", isComposing: false });
+	typed.remove();
+	f.root.append(f.doc.createElement("br"));
+	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 1, focusNode: f.root, focusOffset: 1 });
+	await f.event("input", { inputType: "deleteContentBackward" });
+	assert.equal(f.value, "");
+	assert.equal(f.root.dataset.empty, "true", "the placeholder text shows again");
+	assert.equal(f.root.querySelector("br"), null);
+	await f.event("keydown", { key: "z", metaKey: true });
+	assert.equal(f.value, "a");
+	assert.deepEqual(f.writes, ["a", "", "a"]);
 });
 
 test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
