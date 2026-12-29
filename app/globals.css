@@ -1199,6 +1199,13 @@ header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow] {
 	overscroll-behavior-x: contain;
 	scrollbar-width: thin;
 }
+/* Home's record switcher sits 4px left of the bar's content edge, where the
+   rail would cut it off. Start the rail at the bar's own edge instead; the
+   padding keeps its contents where they are. */
+header:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow]:has(> [data-testid="home-record-top-bar"]) {
+	margin-left: -0.75rem;
+	padding-left: 0.75rem;
+}
 /* Scrollbar and nonbutton portions of the genuinely overflowing rail are
    interactive in Electron too; the ordinary blank drag strip is unchanged. */
 .lh-electron .lh-drag:has(> [data-right-panel-reveal]:not([hidden])) > [data-top-bar-flow][data-top-bar-overflow] {
