@@ -10,6 +10,11 @@ import katex from "katex";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const built = path.join(root, "dist");
+const requestedPort = process.env.LH_RICH_FIXTURE_PORT;
+const fixturePort = requestedPort === undefined ? 0 : Number(requestedPort);
+if (requestedPort !== undefined && (!/^[0-9]{1,5}$/.test(requestedPort) || fixturePort < 1 || fixturePort > 65535)) {
+  throw new Error("LH_RICH_FIXTURE_PORT must be a decimal port from 1 through 65535.");
+}
 // Test-only reference: the same pinned KaTeX version used by the app. None of
 // these reference assets are included in the plugin's distributable build.
 const katexAssets = path.dirname(fileURLToPath(import.meta.resolve("katex")));
@@ -63,11 +68,18 @@ const server = http.createServer((req, res) => {
   res.setHeader("content-type", mime[path.extname(file)] ?? "application/octet-stream");
   res.end(fs.readFileSync(file));
 });
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+await new Promise((resolve, reject) => {
+  server.once("error", reject);
+  server.listen(fixturePort, "127.0.0.1", resolve);
+});
+const { address, port } = server.address();
+assert.equal(address, "127.0.0.1");
+if (fixturePort !== 0) assert.equal(port, fixturePort);
+const base = `http://${address}:${port}`;
+console.log(`Disposable browser fixture: ${base}`);
 let browser;
 async function runBrowserTests() {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
   const page = await browser.newPage(); await page.setViewport({ width: 1200, height: 1000 });
   const errors = [], network = [], consoleErrors = [];
   page.on("pageerror", error => errors.push(String(error)));
