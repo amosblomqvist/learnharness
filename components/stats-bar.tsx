@@ -106,9 +106,12 @@ export function StatsBar({
 		rule(rowRem + labeledMicRem + compactStatsRem, rowCells + 7, 6, "--lh-composer-mic: icon"),
 		rule(rowRem + 1.75 + compactStatsRem, rowCells, 4, "--lh-composer-layout: stacked"),
 		// Keep the Home switch on the left when wide and above the actions
-		// when compact. Allow for the switch (~149px) and its gap before it moves.
+		// when compact. Allow for its least width (150px) and its gap before it moves.
 		leadingSlot && rule(rowRem + labeledMicRem + 10.125, rowCells + 7, 6, "--lh-composer-leading: above"),
 	].filter(Boolean).join("\n");
+	// Beside the switch, the actions ask for both pills and a 6.5rem mic lane,
+	// enough for Stop and a few meter bars. A long switch scrolls to leave it.
+	const actionsBasis = leadingSlot ? `calc(${rowRem - 1.5 + 6.5}rem + ${rowCells}ch + 4px)` : undefined;
 	const modelChanged = useCallback((model: string | undefined) => {
 		setSelectedModel(model);
 		onModelChange?.(model);
@@ -249,7 +252,7 @@ export function StatsBar({
 			</div>
 			)}
 			{/* Stretch dictation against the picker pair, not the wrapped stats. */}
-			<div className="lh-composer-actions">
+			<div className="lh-composer-actions" style={actionsBasis ? { flexBasis: actionsBasis } : undefined}>
 				{dictationSlot && <div className="lh-composer-dictation">{dictationSlot}</div>}
 				<ModelControl chatId={chatId} onModelChange={modelChanged} seed={seed} onFit={updateFit} />
 			</div>

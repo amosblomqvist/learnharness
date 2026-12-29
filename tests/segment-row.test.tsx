@@ -121,6 +121,17 @@ describe("SegmentRow", () => {
 		assert.deepEqual(["all", "teach", "practice"].map((id) => row.find(`segment-${id}`)!.getAttribute("aria-pressed")), ["true", "false", "false"]);
 	});
 
+	it("draws a segment's icon before its label, and only compact rows are shorter", async () => {
+		const row = await mount(base, "all"), plain = row.find("segment-all")!.className;
+		assert.match(plain, /\bpy-1\b/);
+		await act(async () => root!.render(<SegmentRow compact segments={[{ id: "a", label: "Lesson", icon: <svg /> }, { id: "b", label: "Teach" }]} selected="a" testId="row" segmentTestId={(id) => `segment-${id}`} onSelect={() => {}} />));
+		const [withIcon, without] = [row.find("segment-a")!, row.find("segment-b")!];
+		assert.equal(withIcon.firstElementChild?.tagName.toLowerCase(), "svg");
+		assert.equal(withIcon.textContent, "Lesson");
+		assert.equal(without.children.length, 0);
+		assert.match(without.className, /\bpy-0\.5\b/);
+	});
+
 	it("opens at the selected segment, also when plugins arrive after the first render", async () => {
 		const loaded = await mount(withPlugin, "lang");
 		assert.deepEqual(loaded.scrolls, [{ left: 100, behavior: "instant" }]);
@@ -176,4 +187,29 @@ describe("SegmentRow", () => {
 		await act(async () => report());
 		assert.equal(row.position(), 0);
 	});
+
+	it("does all of its sideways wheel scrolling, and leaves every other wheel to the browser", async () => {
+		const row = await mount(withPlugin, "all"); // 100 to scroll, 260 wide
+		const wheel = async (init: object, over = "segment-practice") => {
+			const { cancelable = true, ...rest } = init as { cancelable?: boolean };
+			const event = Object.assign(new window.Event("wheel", { bubbles: true, cancelable }), { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, shiftKey: false, ...rest });
+			await act(async () => { row.find(over)!.dispatchEvent(event); });
+			return [event.defaultPrevented, row.position()];
+		};
+		assert.match(row.find("row")!.className, /\boverflow-hidden\b/, "the browser doesn't scroll it too");
+		for (const other of [{ deltaY: 40 }, { deltaX: 10, deltaY: 40 }, { deltaX: 40, ctrlKey: true }, { deltaY: 40, shiftKey: true, ctrlKey: true }]) assert.deepEqual(await wheel(other), [false, 0]);
+		assert.deepEqual(row.scrolls, []);
+		assert.deepEqual(await wheel({ deltaX: 40, deltaY: 10 }), [true, 40]);
+		assert.deepEqual(row.scrolls, [{ left: 40, behavior: "instant" }]);
+		assert.deepEqual(await wheel({ deltaX: 20 }, "segment-row-right"), [true, 60], "over an arrow");
+		assert.deepEqual(await wheel({ deltaX: -20, cancelable: false }), [false, 40], "one that can't be cancelled");
+		assert.deepEqual(await wheel({ deltaY: 10, shiftKey: true }), [true, 50], "Shift and an ordinary wheel");
+		assert.deepEqual(await wheel({ deltaX: -10, shiftKey: true }), [true, 40], "the same on macOS");
+		assert.deepEqual(await wheel({ deltaX: -2, deltaMode: 1 }), [true, 8], "lines");
+		assert.deepEqual(await wheel({ deltaX: 1, deltaMode: 2 }), [true, 100], "a page");
+		assert.deepEqual(await wheel({ deltaX: 40 }), [true, 100], "cancelled at the end as well");
+		await row.render(base, "all"); // everything fits
+		assert.equal((await wheel({ deltaX: 40 }))[0], false);
+	});
+
 });

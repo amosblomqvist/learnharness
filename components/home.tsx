@@ -20,6 +20,7 @@ import { TopBar } from "@/components/top-bar";
 import { TopBarRecordingSign } from "@/components/recording-sign";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
+import { SegmentRow } from "@/components/segment-row";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatKind, TurnUsage } from "@/src/core";
@@ -470,27 +471,19 @@ export function Home({
 						dictationSlot={<DictationBar dictation={dictation} disabled={busy} />}
 						turns={[] as TurnUsage[]}
 						leadingSlot={kinds.length > 1 ? (
-							<div className="flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="home-mode-switch">
-								{kinds.map((kind) => (
-									<button
-										key={kind.id}
-										type="button"
-										data-testid={`home-mode-${kind.id}`}
-										aria-pressed={mode === kind.id}
-										onClick={() => setMode(kind.id)}
-										className={
-											"flex min-w-0 items-center gap-1 rounded-sm px-2 py-0.5 text-[11px] uppercase tracking-wider transition-colors " +
-											(mode === kind.id
-												? "bg-accent text-foreground"
-												: "text-muted-foreground hover:text-foreground")
-										}
-									>
-										{kind.id === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3" />
-											: kind.icon ? <SessionKindIcon icon={kind.icon} className="size-3" /> : null}
-										<span className="min-w-0 truncate">{kind.label}</span>
-									</button>
-								))}
-							</div>
+							<SegmentRow
+								segments={kinds.map((kind) => ({
+									id: kind.id,
+									label: kind.label,
+									icon: kind.id === "practice" ? <DumbbellIcon aria-hidden="true" className="size-3 shrink-0" />
+										: kind.icon ? <SessionKindIcon icon={kind.icon} className="size-3" /> : undefined,
+								}))}
+								selected={mode}
+								onSelect={setMode}
+								testId="home-mode-switch"
+								segmentTestId={(id) => `home-mode-${id}`}
+								compact
+							/>
 						) : undefined}
 					/>
 				</div>

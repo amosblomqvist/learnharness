@@ -164,6 +164,19 @@ for (const outcome of ["absent", "disabled", "listing failed", "activation faile
 	} finally { await f.close(); settle.resolve(); other.resolve(); }
 });
 
+test("Home's switch starts the kind that was picked", async () => {
+	const f = await fixture({ hydrate: false, stored: null });
+	try {
+		const button = (id: string) => document.querySelector<HTMLElement>(`[data-testid="home-mode-${id}"]`)!;
+		const pressed = () => ["teach", "practice"].map((id) => button(id).getAttribute("aria-pressed"));
+		assert.deepEqual(pressed(), ["true", "false"]);
+		assert.ok(button("practice").querySelector("svg"), "Practice keeps its icon");
+		await act(async () => button("practice").click());
+		assert.deepEqual(pressed(), ["false", "true"]);
+		assert.equal(document.querySelector<HTMLElement>("[data-placeholder]")?.dataset.placeholder, "What do you want to practice?");
+	} finally { await f.close(); }
+});
+
 test("a record view's tail follows its content, and the composer dock's height is published while it is there", async () => {
 	const saved = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	const watching = new Map<Element, () => void>();
