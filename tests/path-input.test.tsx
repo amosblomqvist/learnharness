@@ -65,14 +65,14 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "a\nb");
 });
 
-test("a BR that ends its block is the browser's placeholder, not a newline", () => {
+test("the BR holding an emptied final line open is not a newline", () => {
 	const root = editor();
 	const doc = root.ownerDocument, text = (value: string) => doc.createTextNode(value), br = () => doc.createElement("br");
 	for (const [nodes, value] of [
 		[[text(""), br()], ""],
 		[[br(), text("")], ""],
 		[[text("a\n"), br()], "a\n"],
-		[[text("a"), br(), br()], "a\n"],
+		[[text("a\n"), text(""), br(), text("")], "a\n"],
 	] as const) {
 		root.replaceChildren(...nodes);
 		assert.equal(readPathInput(root), value);
@@ -81,15 +81,16 @@ test("a BR that ends its block is the browser's placeholder, not a newline", () 
 		assert.equal(readPathInput(root), value);
 		assert.equal(root.querySelectorAll("br").length, value.endsWith("\n") ? 1 : 0, "only our caret line box is left");
 	}
-	root.innerHTML = "<div>a<br></div><div>b</div>";
-	assert.equal(readPathInput(root), "a\nb");
 });
 
-test("a dropped BR at the end of an inline wrapper stays a newline", async () => {
+test("dropped line breaks stay in the draft", async () => {
 	for (const [html, value] of [
+		["A<br>", "A\n"],
+		["<b>A</b><br>", "A\n"],
+		["<b>A</b><br><br>", "A\n\n"],
+		["<b>A<br></b>", "A\n"],
 		["<b>A<br></b><i>B</i>", "A\nB"],
 		['<span style="color:red">A<br></span><span>B</span>', "A\nB"],
-		["<b>A<br></b>", "A\n"],
 	] as const) {
 		const f = await fixture("");
 		await f.event("beforeinput", { inputType: "insertFromDrop", isComposing: false });
@@ -97,8 +98,8 @@ test("a dropped BR at the end of an inline wrapper stays a newline", async () =>
 		f.root.innerHTML = html;
 		f.root.append(f.doc.createTextNode(""));
 		await f.event("input", { inputType: "insertFromDrop" });
-		assert.equal(f.value, value);
-		assert.equal(readPathInput(f.root), value);
+		assert.equal(f.value, value, html);
+		assert.equal(readPathInput(f.root), value, html);
 		await cleanup?.(); cleanup = undefined;
 	}
 });

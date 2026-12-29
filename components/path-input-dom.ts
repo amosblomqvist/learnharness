@@ -16,8 +16,18 @@ function childIndex(node: Node): number {
 	return Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 }
 
-function isBlock(node: Node): boolean {
-	return node.nodeType === 1 && /^(DIV|P)$/.test((node as Element).tagName);
+/** After the last character of the field's final line is deleted, Chromium holds
+ *  that line open with a BR. Only text ending in our own "\n", or nothing, comes
+ *  before it: a BR after other content is a line break someone dropped in. */
+function isEmptiedLine(root: HTMLElement, br: Node): boolean {
+	const beside = (step: "previousSibling" | "nextSibling") => {
+		let node = br[step];
+		while (node?.nodeType === 3 && !(node as Text).length) node = node[step];
+		return node;
+	};
+	if (br.parentNode !== root || beside("nextSibling")) return false;
+	const before = beside("previousSibling");
+	return !before || (before.nodeType === 3 && (before as Text).data.endsWith("\n"));
 }
 
 /** Browser editing can leave BR/block nodes; never use innerText (layout/whitespace dependent). */
@@ -39,19 +49,17 @@ function segments(root: HTMLElement): Segment[] {
 			return;
 		}
 		if (element.tagName === "BR") {
-			// Chromium holds an emptied line open with a BR at the end of its block,
-			// often beside an empty text node. At the end of an inline wrapper the
-			// BR can still break the line before the wrapper's next sibling.
-			const parent = node.parentNode!;
-			let next = node.nextSibling;
-			if (isBlock(parent)) while (next?.nodeType === 3 && !(next as Text).length) next = next.nextSibling;
-			if (isBlock(parent) ? !next : parent.childNodes.length === 1) return;
+			// Chromium's lone BR is an empty editor/paragraph placeholder.
+			if (node.parentNode?.childNodes.length === 1 || isEmptiedLine(root, node)) return;
 			const index = childIndex(node);
 			result.push({ text: "\n", start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 } });
 			return;
 		}
 		Array.from(node.childNodes).forEach((child, index) => {
-			if (index > 0 && (isBlock(child) || isBlock(node.childNodes[index - 1]!))) {
+			const block = child.nodeType === 1 && /^(DIV|P)$/.test((child as Element).tagName);
+			const previous = node.childNodes[index - 1];
+			const previousBlock = previous?.nodeType === 1 && /^(DIV|P)$/.test((previous as Element).tagName);
+			if (index > 0 && (block || previousBlock)) {
 				result.push({ text: "\n", start: { node, offset: index }, end: { node, offset: index } });
 			}
 			walk(child);
