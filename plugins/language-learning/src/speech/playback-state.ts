@@ -1,4 +1,5 @@
 import type { LoadedAudio, LoadOptions } from "./player.ts";
+import { createAudioWork } from "./audio-work.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 
 /** What happened to one pending question's audio in this window. */
@@ -51,8 +52,7 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
    * decodes its own waveform, and lets both go when it unmounts. */
   const clips = new Map<string, { clip: Promise<LoadedAudio>; kind?: string }>();
   const listeners = new Map<string, Set<(record: PlaybackRecord) => void>>();
-  /** Mounted players of open cards, told when their question gets a new take. */
-  const takeListeners = new Map<string, Set<(take: LoadedAudio) => void>>();
+  const audioWork = createAudioWork();
   const answered = new Set<string>();
   /** Dictogloss listens being given back to the backend, by question. */
   const givingBack = new Map<string, Promise<unknown>>();
@@ -153,18 +153,12 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
       pending.catch(() => { if (clips.get(questionId) === entry) clips.delete(questionId); });
       return pending;
     },
-    /** A new take replaces the question's clip, and is handed to every card showing it. It is kept even when the clip
-     * was let go while it was made, since the speech cache may have failed to save it. Not after an answer. */
+    /** A new take replaces the question's kept clip, even if it was let go while the take was being made.
+     * Not after an answer: that card looks up saved audio. */
     keepClip(questionId: string, clip: LoadedAudio, kind?: string): void {
       if (!answered.has(questionId)) keep(questionId, { clip: Promise.resolve(clip), ...(kind ? { kind } : {}) });
-      for (const listener of [...takeListeners.get(questionId) ?? []]) listener(clip);
     },
-    onNewTake(questionId: string, listener: (take: LoadedAudio) => void): () => void {
-      const set = takeListeners.get(questionId) ?? new Set();
-      set.add(listener);
-      takeListeners.set(questionId, set);
-      return () => { set.delete(listener); if (set.size === 0) takeListeners.delete(questionId); };
-    },
+    audioWork,
     /** A listen being given back: a card asks for the count only once it has arrived, mounted again or not. */
     giveBack(questionId: string, sent: Promise<unknown>): void {
       givingBack.set(questionId, Promise.all([givingBack.get(questionId), sent.catch(() => {})]));
@@ -174,7 +168,7 @@ export function createPlaybackStore(saver?: PlaybackSaver) {
     forgetClip(questionId: string): void { answered.add(questionId); clips.delete(questionId); },
     /** Lets go of every kept clip of one kind; the next load asks again. */
     forgetClips(kind: string): void { for (const [questionId, entry] of [...clips]) if (entry.kind === kind) clips.delete(questionId); },
-    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); takeListeners.clear(); answered.clear(); givingBack.clear(); clips.clear(); opened.clear(); },
+    clear(): void { stopPlayback(); stopActive = undefined; records.clear(); listeners.clear(); answered.clear(); givingBack.clear(); clips.clear(); opened.clear(); },
   };
 }
 export type PlaybackStore = ReturnType<typeof createPlaybackStore>;
@@ -229,9 +223,10 @@ export const DIALOGUE_CLIPS = "dialogue";
  * full-playback gate here, so the gate follows the kept clip even when the card closed before the take arrived. The
  * gate is reset first: the cards handed the take draw from it. */
 export function cardLoader(store: PlaybackStore, questionId: string, load: (options?: LoadOptions) => Promise<LoadedAudio>, kind?: string): (options?: LoadOptions) => Promise<LoadedAudio> {
-  return options => options?.regenerate
-    ? load(options).then(clip => { store.update(questionId, regenerated); store.keepClip(questionId, clip, kind); return clip; })
-    : store.clip(questionId, () => load(), kind);
+  const work = store.audioWork("card", questionId);
+  return options => work.load(request => request?.regenerate
+    ? load(request).then(clip => { store.update(questionId, regenerated); store.keepClip(questionId, clip, kind); return clip; })
+    : store.clip(questionId, () => load(), kind), options);
 }
 
 export function startedAt(record: PlaybackRecord, rate: PlaybackRate): PlaybackRecord {

@@ -133,9 +133,9 @@ plugin keeps the key; use **Delete** to remove it.
   preview; otherwise it starts at the beginning.
 - The status shares the **Regenerate audio** slot, between the time and speed switch.
   A slow load may show **Preparing audio…** there; if the preview found saved audio,
-  Play shows its waiting state without that message. Errors can wrap and **Continue
-  another way** is offered beside the error when available. Open cards keep a separate
-  reserved line for the Submit reminder. Answered cards, submitted drills and the word
+  Play shows its waiting state without that message. Errors can wrap. After two failed
+  plays, **Continue another way** is offered while playing still fails, also after a new take fails.
+  Open cards keep a separate reserved line for the Submit reminder. Answered cards, submitted drills and the word
   page use the same transport without the reminder. Dictogloss uses it without speed,
   seeking or Regenerate. Lesson summary rows and individual dialogue lines keep the small
   **Play** and **Slower** buttons, with no waveform or time.
@@ -156,8 +156,10 @@ plugin keeps the key; use **Delete** to remove it.
 - **Regenerate audio**: speech models are non-deterministic, so each take of the same text
   sounds a little different, and now and then one comes out wrong. **Regenerate audio**
   is available before the first Play, unless you chose **Continue another way**. The
-  button's slot shows progress while a take is made, then the action returns.
-  It asks ElevenLabs for a new
+  button's slot shows progress while a take is made, then the action returns. A reopened
+  card joins an outstanding request rather than asking for another clip. The word tile
+  and word panel also share outstanding requests for that word.
+  Regenerate asks ElevenLabs for a new
   take of the same spoken text and replaces the saved clip, so later replays use the new
   one. It doesn't play by itself; press **Play**. On a pending question, Submit locks again
   once the new take is ready, and unlocks after one full playback of it. In a dialogue,

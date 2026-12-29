@@ -89,7 +89,7 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
   const button = (text: string) => [...container.querySelectorAll("button"), ...submitRowContainer.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
   const end = () => { media!.currentTime = media!.duration; media!.onended!.call(media as never, new Event("ended")); };
   /** The text shown from another window, after this card was mounted. */
-  const showElsewhere = () => { shown = true; };
+  const showElsewhere = (notify = false) => { shown = true; if (notify) announce(); };
   return { document, container, submitRowContainer, abort, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
 }
 
@@ -398,6 +398,21 @@ test("a Play after the text was shown elsewhere plays nothing: the card shows th
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Audio locked. The passage will not play again.");
   assert.equal((c.$("textarea") as HTMLTextAreaElement).disabled, true);
   c.handle.dispose();
+});
+
+test("text shown elsewhere locks the audio even while the opening load is still outstanding", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card({ load: () => new Promise<LoadedAudio>(() => {}) });
+  t.after(() => c.handle.dispose());
+  await flush();
+  assert.equal(c.loads.length, 1);
+  c.showElsewhere(true);
+  await flush();
+  assert.deepEqual(c.states.at(-1), { status: "ready", value: { status: "text_shown", listens: 0 } });
+  assert.ok(c.$(".lh-dictogloss__shown").textContent!.includes(PASSAGE));
+  t.mock.timers.tick(1000);
+  assert.equal(c.$(".lh-dictogloss__status").textContent, DICTOGLOSS_CARD_TEXT.locked);
+  assert.equal(c.button("Play")!.disabled, true);
 });
 
 test("audio that fails offers Retry, then Continue another way after two failures, which sends audio_unavailable; Show text opens once the load has failed", async () => {

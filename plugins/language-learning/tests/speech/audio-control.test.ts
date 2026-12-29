@@ -427,12 +427,39 @@ test("a failed preload is quiet and isn't a learner's try; two failed tries of t
   await flush();
   assert.equal(store.get("q1").failures, 2);
   assert.equal(parts(container).continueShown, true);
+  click(container.querySelector("[data-testid=listening-regenerate]"));
+  await flush();
+  assert.equal(load.calls(), 4, "Regenerate actually asked for a take");
+  assert.equal(store.get("q1").failures, 2, "that failed take was not a Play attempt");
+  assert.equal(parts(container).continueShown, true, "the already earned option remains available");
   click(container.querySelector("[data-testid=listening-continue]"));
   assert.equal(store.get("q1").audioUnavailable, true);
   assert.equal(parts(container).hint, UNAVAILABLE_TEXT);
   assert.equal(parts(container).status, "");
   assert.equal(parts(container).continueShown, false);
   assert.equal(parts(container).regenerateShown, false);
+});
+
+test("once audio plays after two failures, Continue another way is gone, also after the full listen", async t => {
+  const store = createPlaybackStore();
+  const { env, end } = environment();
+  const container = document.createElement("div");
+  let available = false;
+  t.after(mountQuestion(container, mountProps(), {
+    ui, store, environment: env,
+    load: async () => { if (!available) throw new Error("Unavailable."); return clip(); },
+  }));
+  await flush();
+  for (let attempt = 0; attempt < 2; attempt++) { click(parts(container).play); await flush(); }
+  assert.equal(parts(container).continueShown, true);
+  available = true;
+  click(parts(container).play);
+  await flush();
+  assert.equal(parts(container).play.getAttribute("aria-label"), "Pause");
+  assert.equal(parts(container).continueShown, false);
+  end();
+  assert.equal(store.get("q1").completed, true);
+  assert.equal(parts(container).continueShown, false, "a finished listen can't be given up by mistake");
 });
 
 test("Slower while it plays slows the same clip at once, and both speeds are saved; the next question starts at 1×", async () => {
@@ -526,6 +553,7 @@ test("a slow normal load of a known saved clip never shows Preparing; the Play b
   assert.equal(parts(container).play.getAttribute("aria-disabled"), "true");
   assert.equal(parts(container).status, "");
   t.mock.timers.tick(1000);
+  assert.equal(parts(container).play.getAttribute("aria-busy"), "true");
   assert.equal(parts(container).status, "");
   assert.equal(container.querySelector(".lh-player__status")!.hasAttribute("data-replacing"), false);
   finish(clip());
@@ -853,6 +881,54 @@ test("only dialogue clips are let go when the pause changes", async () => {
   assert.equal(loads, 3, "the dialogue clip is asked for again");
 });
 
+test("reopening a card joins an outstanding take without preloading or buying another clip, and a failed take can be retried", async t => {
+  const store = createPlaybackStore();
+  const calls: string[] = [];
+  let finish!: (value: LoadedAudio) => void, fail!: (error: Error) => void;
+  const testClip = { blob: new Blob(["take 2"]) };
+  const load = async (_text: string, _language: string, options?: { regenerate?: boolean }) => {
+    calls.push(options?.regenerate ? "take" : "normal");
+    if (!options?.regenerate) {
+      if (calls.length === 1) throw new Error("Not saved yet.");
+      return { blob: new Blob(["unexpected normal load"]) };
+    }
+    return new Promise<LoadedAudio>((resolve, reject) => { finish = resolve; fail = reject; });
+  };
+  const mount = () => {
+    const { env, medias, end } = environment();
+    const container = document.createElement("div");
+    const urls: Blob[] = [];
+    const close = mountQuestion(container, mountProps(), { ui, load, store, environment: { ...env, createURL: blob => { urls.push(blob); return "blob:x"; } } });
+    t.after(close);
+    return { container, close, medias, end, urls };
+  };
+  const first = mount();
+  await flush();
+  click(first.container.querySelector("[data-testid=listening-regenerate]"));
+  first.close();
+  const second = mount();
+  await flush();
+  click(parts(second.container).play);
+  click(second.container.querySelector("[data-testid=listening-regenerate]"));
+  assert.deepEqual(calls, ["normal", "take"]);
+  assert.equal(parts(second.container).status, "Making a new take…");
+  assert.equal(second.medias.length, 0);
+  fail(new Error("New take failed."));
+  await flush();
+  assert.equal(parts(second.container).status, "New take failed.");
+  click(second.container.querySelector("[data-testid=listening-regenerate]"));
+  finish(testClip);
+  await flush();
+  assert.equal(store.get("q1").completed, false);
+  click(parts(second.container).play);
+  await flush();
+  assert.equal(await second.urls.at(-1)?.text(), "take 2");
+  assert.equal(store.get("q1").completed, false);
+  assert.deepEqual(calls, ["normal", "take", "take"]);
+  second.end();
+  assert.equal(store.get("q1").completed, true);
+});
+
 test("a new take that arrives after its card closed must still be heard all the way through before Submit", async () => {
   const store = createPlaybackStore();
   let finishTake!: (clip: LoadedAudio) => void;
@@ -951,7 +1027,7 @@ test("a card shows the question's saved speed once it arrives and plays at it; a
   assert.deepEqual(saved.at(-1), ["q1", "c", { speed: 1, rates: [0.75, 1], lineReplays: [] }]);
 });
 
-test("a card holding the old take when a new one arrives drops it: the old recording never unlocks Submit, and Play plays the new one", async () => {
+test("a card reopened during a new take cannot play the old one, and the new one still has to be heard before submitting", async () => {
   const store = createPlaybackStore();
   let finishTake!: (clip: LoadedAudio) => void;
   const load = async (_text: string, _language: string, options?: { regenerate?: boolean }) => (options?.regenerate ? new Promise<LoadedAudio>(resolve => { finishTake = resolve; }) : clip());
@@ -972,17 +1048,14 @@ test("a card holding the old take when a new one arrives drops it: the old recor
   first.close();
   const again = await open();
   await play(again);
-  const old = again.medias.at(-1)!;
+  assert.equal(again.medias.length, 0, "Play cannot start the old take while this one is made");
   finishTake(clip());
   await flush();
   assert.equal(store.get("q1").completed, false, "the new take needs its own playback");
   assert.equal(parts(again.container).regenerateShown, true, "the new take can be replaced without having to hear it first");
-  // The old recording, playing as the new one arrived, reaches no end that counts.
-  old.onended?.call(old as unknown as HTMLAudioElement, new Event("ended"));
-  assert.equal(store.get("q1").completed, false);
-  assert.equal(parts(again.container).play.getAttribute("aria-label"), "Play", "and it stopped");
+  assert.equal(parts(again.container).play.getAttribute("aria-label"), "Play", "ready without playing itself");
   await play(again);
-  assert.notEqual(again.medias.at(-1), old, "Play plays the new take");
+  assert.equal(again.medias.length, 1, "Play plays the new take");
   again.end();
   assert.equal(store.get("q1").completed, true);
   assert.equal(parts(again.container).regenerateShown, true);
@@ -1021,7 +1094,7 @@ for (const reopened of ["before", "after"]) {
     await flush();
     assert.equal(again.played.at(-1), take.blob);
     assert.equal(ordinary, asked, "Play asked for nothing");
-    assert.equal(ordinary, reopened === "before" ? 2 : 1);
+    assert.equal(ordinary, 1, "reopening before or after a new take did not start an ordinary load");
     again.end();
     assert.equal(store.get("q1").completed, true);
     again.close();

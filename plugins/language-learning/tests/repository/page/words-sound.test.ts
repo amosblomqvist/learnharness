@@ -9,7 +9,7 @@ import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
 import { HEARING_NEEDS_SPEECH, PRONUNCIATION, SET_UP_SPEECH } from "../../../src/repository/page/words-text.ts";
 import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
-import { change, fakeDeps, flush, newDocument, overview } from "../words-dom.ts";
+import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../words-dom.ts";
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
 
 const text = (node: Element | null) => node?.textContent ?? "";
@@ -46,7 +46,7 @@ function fakeSound(speaks: boolean) {
     hold: () => { held = []; }, release: () => { const waiting = held ?? []; held = null; for (const resolve of waiting) resolve(); } };
 }
 
-async function mounted(speaks: boolean | null, details: (id: number, form: string) => WordDetail = (id, form) => (form === "买单" ? billDetail(id) : plainDetail(id, form))) {
+async function mounted(speaks: boolean | null, details: (id: number, form: string) => WordDetail | Promise<WordDetail> = (id, form) => (form === "买单" ? billDetail(id) : plainDetail(id, form))) {
   const document = newDocument();
   const container = document.createElement("div");
   document.body.append(container);
@@ -61,7 +61,7 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
   await flush();
   const tile = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => text(t.querySelector(".lr-words-tile__form")) === form)!;
   const open = async (form: string) => { (tile(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
-  return { container, deps, fake, tile, open, unmount: () => mount.abort(), failOverview: () => { broken = true; } };
+  return { document, container, deps, fake, tile, open, unmount: () => mount.abort(), failOverview: () => { broken = true; } };
 }
 
 test("each tile has a Play that speaks the written form and does not open the panel", async () => {
@@ -145,6 +145,84 @@ test("the word panel offers Regenerate before Play and makes a new take without 
   assert.equal(link.hidden, false);
   assert.deepEqual(page.fake.regenerates, ["买单"]);
   assert.deepEqual([page.fake.loads.length, page.fake.made.length], [0, 0]);
+});
+
+test("the word panel keeps the same focused player and outstanding take when its details arrive", async t => {
+  let finishDetail!: () => void;
+  const page = await mounted(true, (id, form) => new Promise(resolve => { finishDetail = () => resolve(plainDetail(id, form)); }));
+  t.after(page.unmount);
+  trackFocus(page.document);
+  const panel = await page.open("刷卡");
+  const link = panel.querySelector<HTMLButtonElement>('[data-testid="listening-regenerate"]')!;
+  link.focus();
+  page.fake.hold();
+  link.click();
+  finishDetail();
+  await flush();
+  panel.querySelector<HTMLButtonElement>('.lh-player__play')!.click();
+  assert.deepEqual(page.fake.regenerates, ["刷卡"]);
+  assert.deepEqual(page.fake.loads, [], "the redraw did not enable a second request");
+  assert.ok(page.document.activeElement === link && panel.contains(link), "focus stays on the attached Regenerate button");
+  assert.equal(text(panel.querySelector('.lh-player__status [role="status"]')), "Making a new take…");
+  page.fake.release();
+  await flush();
+  assert.ok(page.document.activeElement === link);
+  assert.equal(link.getAttribute("aria-disabled"), null);
+});
+
+for (const action of ["regenerate", "play"]) {
+  test(`on a cache miss the tile's Play joins the panel's ${action} request`, async t => {
+    const page = await mounted(true);
+    t.after(page.unmount);
+    const panel = await page.open("刷卡");
+    page.fake.hold();
+    panel.querySelector<HTMLButtonElement>(`[data-testid="listening-${action}"]`)!.click();
+    page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!.click();
+    assert.deepEqual(page.fake.regenerates, action === "regenerate" ? ["刷卡"] : []);
+    assert.deepEqual(page.fake.loads, action === "play" ? [["刷卡", "zh"]] : [], "tile did not start a second request");
+    page.fake.release();
+    await flush();
+    assert.equal(page.tile("刷卡").querySelector<HTMLElement>(".lr-words-play")!.dataset.state, "playing");
+  });
+}
+
+test("the panel joins the tile's outstanding cache miss, without a second load or regenerate", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  page.fake.hold();
+  page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!.click();
+  const panel = await page.open("刷卡");
+  panel.querySelector<HTMLButtonElement>('[data-testid="listening-regenerate"]')!.click();
+  panel.querySelector<HTMLButtonElement>(".lh-player__play")!.click();
+  assert.deepEqual(page.fake.loads, [["刷卡", "zh"]]);
+  assert.deepEqual(page.fake.regenerates, []);
+  assert.deepEqual(page.fake.lookups, [], "the panel joined outstanding work instead of previewing");
+  page.fake.release();
+  await flush();
+  assert.equal(panel.querySelector<HTMLElement>(".lh-player__play")!.dataset.state, "playing");
+});
+
+test("reopening a word joins its slow known-saved load without a Preparing announcement or another lookup", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const first = await page.open("买单");
+  assert.equal(first.querySelector(".lh-player__wave")!.getAttribute("data-mode"), "bars");
+  page.fake.hold();
+  first.querySelector<HTMLButtonElement>(".lh-player__play")!.click();
+  first.querySelector<HTMLButtonElement>(".lr-words-panel__close")!.click();
+  const second = await page.open("买单");
+  const play = second.querySelector<HTMLButtonElement>(".lh-player__play")!;
+  play.click();
+  t.mock.timers.tick(1000);
+  assert.equal(text(second.querySelector('.lh-player__status [role="status"]')), "");
+  assert.equal(play.getAttribute("aria-busy"), "true");
+  assert.deepEqual(page.fake.loads, [["买单", "zh"]]);
+  assert.deepEqual(page.fake.lookups, [["买单", "zh"]]);
+  page.fake.release();
+  await flush();
+  assert.equal(play.dataset.state, "playing");
+  assert.equal(play.getAttribute("aria-busy"), null);
 });
 
 test("the word's Play stops when the panel steps to another word or closes", async () => {

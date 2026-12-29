@@ -69,6 +69,7 @@ export function drawPlayButton(play: HTMLButtonElement, state: ControlState["pla
   if (play.dataset.icon !== view.icon) { play.dataset.icon = view.icon; play.innerHTML = ICONS[view.icon]; }
   // Kept focusable while busy, so a keyboard learner's focus never drops to the page.
   if (view.busy) play.setAttribute("aria-disabled", "true"); else play.removeAttribute("aria-disabled");
+  if (view.waiting) play.setAttribute("aria-busy", "true"); else play.removeAttribute("aria-busy");
 }
 
 /** The large Play, the waveform, the time and the "1× | Slower" switch. */

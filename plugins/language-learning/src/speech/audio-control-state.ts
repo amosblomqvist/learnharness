@@ -168,7 +168,8 @@ export function playerStatus(input: {
   const offerRegenerate = !unavailable && (!input.compact || input.loadedOnce === true);
   return {
     text, error: !unavailable && (take.phase === "failed" || (taken === undefined && error)),
-    offerContinue: taken === undefined && error && pending && input.continueAvailable,
+    // Only while playing fails: once audio plays, the learner can listen after all. A failed take leaves the error as it was.
+    offerContinue: pending && !unavailable && state.phase === "error" && take.phase !== "loading" && input.continueAvailable,
     offerRegenerate, blockRegenerate: busy, replaceRegenerate: offerRegenerate && busy && !!text,
     announceOnly: take.phase === "ready",
     hint: unavailable ? UNAVAILABLE_TEXT : pending && !input.completed ? input.lockedText ?? LOCKED_TEXT : "",

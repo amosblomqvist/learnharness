@@ -316,22 +316,20 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
       .then(() => { showing = false; if (!disposed) { apply(); publish(); } });
   });
 
-  const statusText = (showPreparing: boolean): string => {
-    // After "Continue another way" the card's own line for that state speaks; no speech error stays beside it.
+  const startingElsewhere = () => pending && (listens ?? 0) >= DICTOGLOSS_LISTENS;
+  const settledStatus = (): string | undefined => {
+    // The card's authoritative state wins over any earlier request for audio.
     if (record().audioUnavailable) return "";
-    if (state.phase === "error") return state.message ?? "";
-    if (state.phase === "loading" || prepared.status === "loading") return showPreparing ? DICTOGLOSS_CARD_TEXT.loading : "";
-    if (errored()) return prepared.message ?? "";
+    if (draft.textShown) return DICTOGLOSS_CARD_TEXT.locked;
     if (state.phase === "playing") return DICTOGLOSS_CARD_TEXT.playing(Math.max(1, listens ?? 1));
     if (state.phase === "paused") return DICTOGLOSS_CARD_TEXT.paused;
-    if (failedPress) return failedPress;
     if (refused) return DICTOGLOSS_CARD_TEXT.noListenLeft;
-    if (pending && (listens ?? 0) >= DICTOGLOSS_LISTENS && !draft.textShown) return DICTOGLOSS_CARD_TEXT.otherStarting;
-    // After "Show text" the passage never plays again.
-    if (draft.textShown) return DICTOGLOSS_CARD_TEXT.locked;
-    if (listens === null) return "";
-    if (listens >= DICTOGLOSS_LISTENS) return DICTOGLOSS_CARD_TEXT.locked;
-    return listens === 1 ? DICTOGLOSS_CARD_TEXT.between : DICTOGLOSS_CARD_TEXT.ready;
+    if (startingElsewhere()) return DICTOGLOSS_CARD_TEXT.otherStarting;
+    if (locked()) return DICTOGLOSS_CARD_TEXT.locked;
+    if (failedPress) return failedPress;
+    if (state.phase === "error") return state.message ?? "";
+    if (errored()) return prepared.message ?? "";
+    return undefined;
   };
 
   const apply = () => {
@@ -345,8 +343,14 @@ export function mountDictoglossEditor(container: HTMLElement, props: PluginSelec
     drawPlayButton(play, playerState.phase, view, label);
     play.disabled = !busy(state.phase) && (!playable() || unavailable);
     count.textContent = DICTOGLOSS_CARD_TEXT.count(Math.min(DICTOGLOSS_LISTENS, Math.max(1, listens ?? 1)));
-    const showPreparing = preparing.update(!unavailable && (prepared.status === "loading" || (state.phase === "loading" && prepared.status !== "ready")));
-    status.render({ text: statusText(showPreparing), error: error && !unavailable, offerContinue: error && record().failures >= 2 && !unavailable, offerRegenerate: false });
+    const settled = settledStatus();
+    const loading = prepared.status === "loading" || state.phase === "loading";
+    const showPreparing = preparing.update(settled === undefined && active && !showing && (listens ?? 0) < DICTOGLOSS_LISTENS
+      && loading && prepared.status !== "ready");
+    const text = settled ?? (loading ? (showPreparing ? DICTOGLOSS_CARD_TEXT.loading : "")
+      : listens === null ? "" : listens === 1 ? DICTOGLOSS_CARD_TEXT.between : DICTOGLOSS_CARD_TEXT.ready);
+    const showError = error && !unavailable && !draft.textShown && !locked() && !refused && !startingElsewhere();
+    status.render({ text, error: showError, offerContinue: showError && record().failures >= 2, offerRegenerate: false });
     waveform.draw();
     if (!draft.dontKnow && !draft.textShown && box.value !== draft.rebuild) box.value = draft.rebuild;
     box.disabled = !active || !open || !!draft.dontKnow;

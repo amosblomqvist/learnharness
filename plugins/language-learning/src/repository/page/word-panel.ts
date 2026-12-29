@@ -142,13 +142,10 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     return plainButton(document, "lr-words-session", o.chatCreatedAt ? `${title} · ${shortDate(o.chatCreatedAt)}` : title, () => host.app.openSession(o.chat_id));
   };
 
-  function head(word: WordSummary, detail: WordDetail | null): HTMLElement {
-    const node = el(document, "div", "lr-words-panel__head");
+  function headText(word: WordSummary, detail: WordDetail | null): HTMLElement[] {
     const line = el(document, "div", "lr-words-panel__word");
     line.append(inLanguage(el(document, "span", "lr-words-panel__form", word.form), word.language));
-    const audio = el(document, "div", "lr-words-panel__audio");
-    host.wordPlay?.(audio, word);
-    node.append(line, el(document, "p", "lr-words-panel__meaning", detail?.item.meaning ?? word.meaning));
+    const nodes = [line, el(document, "p", "lr-words-panel__meaning", detail?.item.meaning ?? word.meaning)];
     const sub = el(document, "div", "lr-words-panel__sub");
     if (word.kind === "expression") { const tag = el(document, "span", "lr-words-tag", TAGS.expression); tag.dataset.tag = "expression"; sub.append(tag); }
     if (host.languageName) sub.append(el(document, "span", "lr-words-panel__language", host.languageName(word.language)));
@@ -158,9 +155,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
       spellings.forEach((s, i) => { if (i) also.append(", "); also.append(inLanguage(el(document, "span", "lr-words-panel__spelling", s), word.language)); });
       sub.append(also);
     }
-    if (sub.childNodes.length) node.append(sub);
-    node.append(audio);
-    return node;
+    if (sub.childNodes.length) nodes.push(sub);
+    return nodes;
   }
 
   function pronunciationSection(word: WordSummary, detail: WordDetail): HTMLElement {
@@ -394,8 +390,8 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     return node;
   }
 
-  /** The panel and its top bar stay while it is open, so focus on its buttons survives a redraw; only the body changes. */
-  let frame: { panel: HTMLElement; body: HTMLElement } | null = null;
+  /** Keep the top bar and audio attached while changing the word's details, so playback and focus survive. */
+  let frame: { panel: HTMLElement; body: HTMLElement; head: HTMLElement; audio: HTMLElement } | null = null;
   function render(): void {
     if (!current) { frame = null; slot.replaceChildren(); return; }
     const { word, detail, error } = current;
@@ -409,22 +405,30 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
         el(document, "span", "lr-words-panel__position"));
       top.append(nav, iconButton("lr-words-panel__close", CLOSE_PANEL, ICONS.close, close));
       const body = el(document, "div", "lr-words-panel__body");
+      const head = el(document, "div", "lr-words-panel__head");
+      const audio = el(document, "div", "lr-words-panel__audio");
+      head.append(audio);
+      body.append(head);
       panel.append(top, body);
       slot.replaceChildren(panel);
-      frame = { panel, body };
+      frame = { panel, body, head, audio };
     }
-    const { panel, body } = frame;
+    const { panel, body, head, audio } = frame;
     const same = panel.dataset.id === String(word.id);
     const scroll = same ? panel.scrollTop : 0;
     const openFolds = same ? [...body.querySelectorAll("details")].map(d => d.hasAttribute("open")) : [];
     panel.dataset.id = String(word.id);
     panel.setAttribute("aria-label", PANEL_LABEL(word.form));
-    const nodes: HTMLElement[] = [head(word, detail)];
+    for (const child of [...head.children]) if (child !== audio) child.remove();
+    audio.before(...headText(word, detail));
+    host.wordPlay?.(audio, word);
+    const nodes: HTMLElement[] = [];
     if (error !== null) nodes.push(el(document, "p", "lr-error", error));
     else if (!detail) nodes.push(el(document, "p", "lr-words-small", PANEL_LOADING));
     else nodes.push(pronunciationSection(word, detail), levelSection(word, detail), laddersSection(word, detail), mistakesSection(word, detail),
       metSection(word, detail), scheduleSection(word, detail), decidedSection(word, detail));
-    body.replaceChildren(...nodes);
+    for (const child of [...body.children]) if (child !== head) child.remove();
+    body.append(...nodes);
     position();
     panel.scrollTop = scroll;
     body.querySelectorAll("details").forEach((d, i) => { if (openFolds[i]) d.setAttribute("open", ""); });

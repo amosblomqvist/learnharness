@@ -425,28 +425,37 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
   // One readiness check per language; Play only where speech speaks the language.
   const readiness = createSpeechReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); }, signal);
-  let tileAudio = new AbortController(), panelAudio = new AbortController();
+  let tileAudio = new AbortController(), quoteAudio = new AbortController();
+  let wordAudio: { key: string; ready: boolean | undefined; stop?: () => void } | undefined;
   const pronunciations = createPronunciations({ call: deps.call, changed: () => void grid.load(), signal,
     canPlay: language => !!deps.sound && readiness.ready(language) === true });
   const panel = createWordPanel(side, {
     pronunciation: pronunciations.section,
     hearingReady: language => readiness.ready(language) !== false,
     wordPlay: (slot, word) => {
-      panelAudio.abort();
-      panelAudio = new AbortController();
+      quoteAudio.abort(); // Those buttons live in the details that are being redrawn.
+      quoteAudio = new AbortController();
+      const key = JSON.stringify([word.id, word.language, word.form]);
       const ready = readiness.ready(word.language);
-      if (ready === true && deps.sound) mountWordAudio(slot, deps.sound, word.form, word.language, panelAudio.signal);
+      if (wordAudio?.key === key && (ready === undefined || ready === wordAudio.ready)) return;
+      wordAudio?.stop?.();
+      slot.replaceChildren();
+      wordAudio = { key, ready };
+      if (ready === true && deps.sound) wordAudio.stop = mountWordAudio(slot, deps.sound, word.id, word.form, word.language, signal);
       else if (ready === false) setUpSpeechLink(slot, () => deps.app.openSettings());
     },
     languageName: code => grid.data()?.languages.find(l => l.code === code)?.name ?? code,
-    quotePlay: (slot, text, language) => { if (readiness.ready(language) === true && deps.sound) mountPlayIcon(slot, deps.sound, text, language, panelAudio.signal); },
+    quotePlay: (slot, text, language) => { if (readiness.ready(language) === true && deps.sound) mountPlayIcon(slot, deps.sound, text, language, quoteAudio.signal); },
     call: deps.call, app: deps.app,
     shown: () => grid.shown(),
     tileButton,
     changed: () => {
-      // Audio the panel started stops when it closes (moving to another word draws its head again, which stops it too).
-      if (panel.openId() === null) { panelAudio.abort(); panelAudio = new AbortController(); }
-      if (panel.openId() === null) root.removeAttribute("data-panel"); else root.dataset.panel = "open";
+      if (panel.openId() === null) {
+        wordAudio?.stop?.();
+        wordAudio = undefined;
+        quoteAudio.abort();
+        root.removeAttribute("data-panel");
+      } else root.dataset.panel = "open";
       grid.refresh();
     },
   });
@@ -454,7 +463,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     open: word => { void panel.open(word); },
     openId: () => panel.openId(),
     drawing: () => { tileAudio.abort(); tileAudio = new AbortController(); },
-    tilePlay: (slot, word) => { if (readiness.ready(word.language) === true && deps.sound) mountPlayIcon(slot, deps.sound, word.form, word.language, tileAudio.signal); },
+    tilePlay: (slot, word) => { if (readiness.ready(word.language) === true && deps.sound) mountPlayIcon(slot, deps.sound, word.form, word.language, tileAudio.signal, word.id); },
     drawn: page => {
       panel.position();
       const names = new Map((page.data()?.languages ?? []).map(l => [l.code, l.name]));
@@ -515,5 +524,5 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     else if (event.topic === "status-changed") readiness.reset();
   });
   const offSync = deps.onResync(() => void grid.load());
-  signal.addEventListener("abort", () => { offNote(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); panelAudio.abort(); root.remove(); }, { once: true });
+  signal.addEventListener("abort", () => { offNote(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); quoteAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });
 }

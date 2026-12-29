@@ -5,6 +5,7 @@ import { decodeInBrowser, type PcmAudio } from "./dialogue-audio.ts";
 import { createSpeechPlayer, type LineRange, type LoadedAudio, type LoadOptions, type PlaybackSlot, type PlayerMedia } from "./player.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 import type { SpeedMemory } from "./playback-state.ts";
+import type { AudioWork } from "./audio-work.ts";
 import { changesSpeedNow, INITIAL_CONTROL, isNewFailure, LOCKED_TEXT, playerChanged, playerStatus, playPressed, preparingAudio, rateChosen, regenerateStarted, shownRate, takeAfter, type ControlMode, type ControlSubject } from "./audio-control-state.ts";
 import { compactButtons, fullPlayer, lineRows, statusLine } from "./audio-control-parts.ts";
 import { mountWaveform } from "./waveform-view.ts";
@@ -31,7 +32,7 @@ export interface LineControls {
 }
 
 export interface AudioControlOptions {
-  load(options?: LoadOptions): Promise<LoadedAudio>;
+  load(options?: LoadOptions, knownSaved?: boolean): Promise<LoadedAudio>;
   signal: AbortSignal;
   slot: PlaybackSlot;
   subject?: ControlSubject;
@@ -62,9 +63,9 @@ export interface AudioControlOptions {
   onFailed?(): void;
   /** A new take is ready; pending questions reset the full-playback gate. */
   onRegenerated?(): void;
-  /** Calls `listener` when this audio gets a new take; returns the way to stop. */
-  newTake?(listener: (take: LoadedAudio) => void): () => void;
-  /** Shown after two failures, while audio is failing. */
+  /** Outstanding requests for this audio, shared with the other mounts of this player. */
+  work?: AudioWork;
+  /** Shown after two failed plays, while playing still fails. */
   continueAnotherWay?: { available(): boolean; run(): void };
 }
 
@@ -137,8 +138,10 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     unobserve = undefined;
   };
   const startPlayback = (rate: PlaybackRate, line?: number) => {
+    const request = options.work?.current();
+    if (request?.regenerate) return;
     skipPreview();
-    void player.play(rate, line);
+    void player.play(rate, line, request?.result);
   };
   /** The dialogue line being heard, as the speech player last said. */
   let speakingLine: number | undefined;
@@ -160,13 +163,15 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     options.speed?.choose(rate);
   };
   // A new take of the same text. It never plays on its own: the learner presses Play.
-  const regenerate = () => {
-    const started = disposed || options.unavailable?.() ? undefined : regenerateStarted(control);
+  const makeTake = (join?: Promise<LoadedAudio>) => {
+    const started = disposed || options.unavailable?.() ? undefined
+      : join ? { ...control, take: { phase: "loading" as const } }
+      : regenerateStarted(control);
     if (!started) return;
     skipPreview();
     control = started;
     render();
-    void player.regenerate().then(result => {
+    void player.regenerate(join).then(result => {
       if (disposed) return;
       const take = takeAfter(result, options.onRegenerated);
       control = { ...control, take };
@@ -177,7 +182,10 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   const root = document.createElement("div");
   root.className = `lh-player${options.compact ? " lh-player--compact" : options.mode === "pending" ? "" : " lh-player--small"}`;
   root.dataset.testid = "listening-audio";
-  const status = statusLine(document, { continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); }, regenerate }, !!options.compact);
+  const status = statusLine(document, {
+    continueAnotherWay: () => { options.continueAnotherWay?.run(); render(); },
+    regenerate: () => { if (!options.work?.current()) makeTake(); },
+  }, !!options.compact);
   const full = options.compact ? undefined : fullPlayer(document, status.element, { play: pressPlay, choose }, options.audioName);
   const compact = options.compact ? compactButtons(document, startPlayback) : undefined;
   if (full) root.append(full.element);
@@ -203,16 +211,20 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
 
   const render = () => {
     if (disposed) return;
+    const request = options.work?.current();
+    const loading = request && !request.regenerate && (control.player.phase === "idle" || control.player.phase === "ready")
+      ? { phase: "loading", preload: true } as const
+      : control.player;
     const display = playerStatus({
-      take: control.take, mode: options.mode, subject: options.subject, state: control.player,
+      take: control.take, mode: options.mode, subject: options.subject, state: loading,
       completed: options.completed?.() ?? false,
       unavailable: options.unavailable?.() ?? false,
       continueAvailable: options.continueAnotherWay?.available() ?? false,
-      preparing: preparing.update(control.player.phase === "loading" && !savedPreviewFound && !player.position() && control.take.phase !== "loading"),
+      preparing: preparing.update(loading.phase === "loading" && !savedPreviewFound && !player.position() && control.take.phase !== "loading"),
       compact: options.compact, loadedOnce: control.loadedOnce, lockedText: options.lockedText,
     });
     full?.render(control);
-    status.render(display);
+    status.render(request ? { ...display, blockRegenerate: true } : display);
     if (hint) {
       hint.toggleAttribute("data-reserved", !display.hint);
       const text = display.hint || options.lockedText || LOCKED_TEXT;
@@ -224,7 +236,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     wave?.follow(control.player.phase === "playing");
   };
   const player = createSpeechPlayer({
-    load: request => options.load(request),
+    load: request => options.load(request, savedPreviewFound),
     lineRange: (line, clip) => options.lines?.range(line, clip),
     lineStarted: (line, rate) => options.lines?.onLineStarted?.(line, rate),
     ...(options.lines?.speaking ? {
@@ -251,7 +263,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     const rate = options.speed!.current();
     if (rate !== control.chosen) applyRate(rate);
   });
-  const unsubscribeTake = options.newTake?.(take => player.replaced(take));
+  let unsubscribeWork: (() => void) | undefined;
   // Space presses these buttons, so it stays with them. Enter follows the host: it presses a button the keyboard
   // focused, and after a click it does what the page's Enter does.
   root.addEventListener("keydown", event => { if (event.key === " ") event.stopPropagation(); });
@@ -266,7 +278,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
     preparing.dispose();
     view?.removeEventListener("pagehide", onPageHide);
     unsubscribeSpeed?.();
-    unsubscribeTake?.();
+    unsubscribeWork?.();
     wave?.dispose();
     player.dispose();
     root.remove();
@@ -274,7 +286,20 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
   if (options.signal.aborted) dispose();
   else {
     options.signal.addEventListener("abort", dispose, { once: true });
+    unsubscribeWork = options.work?.subscribe(request => {
+      skipPreview();
+      if (request.regenerate) {
+        if (control.take.phase !== "loading") makeTake(request.result);
+      } else {
+        // Observe the existing result without making another request. A press can play it when it arrives.
+        savedPreviewFound ||= request.knownSaved;
+        void player.preload(request.result);
+        render();
+        void request.result.then(render, render);
+      }
+    });
     const loadCached = options.loadCached;
+    if (options.work?.current()) return dispose;
     if (loadCached && wave) {
       const near = () => {
         if (previewDone || disposed || options.signal.aborted) return;
@@ -290,7 +315,7 @@ export function mountAudioControl(container: HTMLElement, options: AudioControlO
       else unobserve = stop;
     } else {
       // An open card asks for its clip before Play, so Play starts without a wait. A failure here is quiet.
-      const preload = () => { if (!disposed && !options.signal.aborted) void player.preload(); };
+      const preload = () => { if (!disposed && !options.signal.aborted && !options.work?.current()) void player.preload(); };
       if (typeof options.preload === "function") options.preload(preload);
       else if (options.preload) preload();
     }
