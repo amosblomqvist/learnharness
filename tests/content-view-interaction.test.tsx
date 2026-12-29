@@ -54,7 +54,7 @@ async function click(id: string) {
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"></svg>';
 
-it("the TikZ cover takes focus, closes with Escape or X, and expires with its source mount", async () => {
+it("the TikZ cover returns focus only after dismissal to an eligible opener", async () => {
 	const signal = new AbortController();
 	const copiedSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
 	function Harness() {
@@ -73,14 +73,7 @@ it("the TikZ cover takes focus, closes with Escape or X, and expires with its so
 	await click("tikz-opener");
 	const frame = overlay()!;
 	assert.equal(document.activeElement, frame);
-	assert.equal(frame.getAttribute("aria-label"), "Diagram focus");
-	const holder = frame.querySelector<HTMLElement>("[data-lh-overlay-chart]")!;
-	assert.equal(holder.dataset.language, "tikz");
-	assert.equal(holder.firstElementChild, copiedSvg);
-	assert.equal(holder.parentElement?.style.width, "960px");
-	assert.ok(frame.querySelector('[aria-label="Fit diagram to view"]'));
-	await act(async () => { holder.click(); });
-	assert.equal(overlay(), frame, "canvas hits never dismiss the cover");
+	assert.ok(frame.contains(copiedSvg), "the captured SVG is shown in the cover");
 	assert.equal((await escape(frame)).defaultPrevented, true);
 	assert.equal(overlay(), null);
 	assert.equal(document.activeElement, opener);

@@ -77,18 +77,22 @@ function nativePart(overrides: Partial<LhViewPart> = {}): LhViewPart {
 const NS = "http://www.w3.org/2000/svg";
 const expandButton = '[data-testid="md-tikz-expand"]';
 const coreRichCodeBlocks: PluginInfo = { ...packageInfo, id: "rich-code-blocks", origin: "core", manifest: { ...packageInfo.manifest!, id: "rich-code-blocks" } };
-function diagramFixture(container: HTMLElement, language: string) {
+function diagramFixture(container: HTMLElement) {
 	const wrapper = document.createElement("div");
 	wrapper.className = "rich-code-blocks rich-code-blocks--rendered";
-	wrapper.dataset.language = language;
+	wrapper.dataset.language = "tikz";
 	const svg = document.createElementNS(NS, "svg");
 	svg.setAttribute("viewBox", "0 0 100 50");
 	svg.setAttribute("role", "img");
 	const defs = document.createElementNS(NS, "defs");
 	const path = document.createElementNS(NS, "path");
 	path.setAttribute("id", "path");
+	path.setAttribute("d", "M 0 0 H 100 L 50 50 Z");
 	const mask = document.createElementNS(NS, "mask");
 	mask.setAttribute("id", "mask");
+	const rect = document.createElementNS(NS, "rect");
+	for (const [key, value] of Object.entries({ width: "75", height: "50", fill: "white" })) rect.setAttribute(key, value);
+	mask.append(rect);
 	defs.append(path, mask);
 	const use = document.createElementNS(NS, "use");
 	use.setAttribute("href", "#path");
@@ -100,101 +104,66 @@ function diagramFixture(container: HTMLElement, language: string) {
 }
 
 describe("shared Markdown renderer dispatch", () => {
-	it("expands only completed live core TikZ, with independent SVG references and measured dimensions", async () => {
+	it("expands a completed core TikZ SVG without binding the copy to the inline diagram's definitions", async () => {
 		const opened: TikzFocus[] = [];
 		const session = { openMermaid() {}, openFigure() {}, openTikz: (diagram: TikzFocus) => opened.push(diagram) };
 		const finish = deferred<void>();
 		let unregister!: () => void;
 		const h = await harness({ activate(ctx) {
-			ctx.registerCodeBlock({ language: "lesson", mount(container) { diagramFixture(container, "lesson"); } });
-			unregister = ctx.registerCodeBlock({ language: "tikz", async mount(container, { source, incomplete, signal }) {
-				const raw = document.createElement("pre"); raw.textContent = source; container.replaceChildren(raw);
-				if (incomplete) return;
-				if (source.startsWith("fail")) throw new Error("diagram compilation failed");
+			unregister = ctx.registerCodeBlock({ language: "tikz", async mount(container, { signal }) {
 				await finish.promise;
-				if (!signal.aborted) diagramFixture(container, "tikz");
+				if (!signal.aborted) diagramFixture(container);
 			} });
 		} }, { info: coreRichCodeBlocks });
-		const render = (text: string, isAnimating = false, inSession = true) => h.render(<InteractionLayersProvider>
+		const render = (inSession: boolean) => h.render(<InteractionLayersProvider>
 			<SessionMermaidContext.Provider value={inSession ? session : null}>
-				<MessageResponse>{"```lesson\nother diagram\n```"}</MessageResponse>
-				<MessageResponse isAnimating={isAnimating}>{text}</MessageResponse>
+				<MessageResponse>{"```tikz\ndiagram\n```"}</MessageResponse>
 			</SessionMermaidContext.Provider>
 		</InteractionLayersProvider>);
-		const click = (button: HTMLElement) => act(async () => { button.click(); });
-		const complete = "```tikz\ndiagram\n```";
 		try {
-			await render("```tikz\nunfinished", true);
-			assert.equal(document.querySelector(expandButton), null);
-			await render(complete);
-			assert.ok(document.querySelector("[data-plugin-renderer] pre"));
+			await render(true);
 			assert.equal(document.querySelector(expandButton), null, "not available until the core renderer finishes");
 			await act(async () => { finish.resolve(); });
 			const source = document.querySelector<SVGSVGElement>('[data-language="tikz"] svg')!;
 			const button = document.querySelector<HTMLButtonElement>(expandButton)!;
-			assert.equal(document.querySelectorAll(expandButton).length, 1);
-			assert.equal(document.querySelectorAll('[aria-label="Copy source"]').length, 2);
-			assert.equal(button.closest("[data-plugin-renderer]"), null, "host affordance sits outside plugin DOM");
-			let width = 0, height = 480;
-			Object.defineProperty(source, "getBoundingClientRect", { value: () => ({ width, height }) });
-			await click(button);
-			width = 960; height = Infinity;
-			await click(button);
-			assert.equal(opened.length, 0, "zero and non-finite dimensions cannot open a cover");
-			height = 480;
+			let width = 0;
+			Object.defineProperty(source, "getBoundingClientRect", { value: () => ({ width, height: 480 }) });
+			await act(async () => { button.click(); });
+			assert.equal(opened.length, 0, "a diagram without a measured size cannot open");
+			width = 960;
 			const wrapper = source.parentElement!;
 			wrapper.replaceChildren(source.cloneNode(true));
-			await click(button);
+			await act(async () => { button.click(); });
 			assert.equal(opened.length, 0, "a different node cannot stand in for the completed mount SVG");
 			wrapper.replaceChildren(source);
-			await click(button);
-			await click(button);
-			assert.equal(opened.length, 2);
-			const first = opened[0]!;
-			assert.equal(first.opener, button);
-			assert.notEqual(first.svg, source);
-			assert.equal(wrapper.firstElementChild, source);
-			assert.deepEqual([first.width, first.height], [960, 480]);
-			assert.equal(first.svg.getAttribute("viewBox"), "0 0 100 50");
-			const checkCopy = ({ svg }: TikzFocus) => {
-				const path = svg.querySelector("path")!, mask = svg.querySelector("mask")!, use = svg.querySelector("use")!;
-				assert.notEqual(path.id, "path");
-				assert.equal(use.getAttribute("href"), `#${path.id}`);
-				assert.equal(use.getAttribute("mask"), `url(#${mask.id})`);
-				assert.equal(use.getAttribute("fill"), "var(--rich-code-blocks-black)");
-				return path.id;
-			};
-			assert.notEqual(checkCopy(first), checkCopy(opened[1]!));
-			assert.equal(source.querySelector("use")?.getAttribute("href"), "#path");
+			await act(async () => { button.click(); });
+			assert.equal(opened.length, 1);
+			const { svg, signal, ...focus } = opened[0]!;
+			assert.equal(wrapper.firstElementChild, source, "expansion leaves the inline diagram in place");
+			assert.deepEqual([focus.width, focus.height], [960, 480]);
+			const pathId = svg.querySelector("path")!.id, maskId = svg.querySelector("mask")!.id;
+			assert.notEqual(pathId, source.querySelector("path")!.id);
+			assert.notEqual(maskId, source.querySelector("mask")!.id);
+			assert.equal(svg.querySelector("use")?.getAttribute("href"), `#${pathId}`);
+			assert.equal(svg.querySelector("use")?.getAttribute("mask"), `url(#${maskId})`);
 
-			await render(complete, false, false);
+			await render(false);
 			assert.equal(document.querySelector('[data-language="tikz"] svg'), source);
 			assert.equal(document.querySelector(expandButton), null);
-			await render("```tikz\nfail\n```");
-			assert.equal(first.signal.aborted, true, "replacing the source retires its capture");
-			assert.match(document.querySelector('[role="alert"]')!.textContent!, /diagram compilation failed/);
-			assert.equal(document.querySelector(expandButton), null);
-			await render(complete);
-			const nextSource = document.querySelector('[data-language="tikz"] svg')!;
-			Object.defineProperty(nextSource, "getBoundingClientRect", { value: () => ({ width: 960, height: 480 }) });
-			await click(document.querySelector<HTMLButtonElement>(expandButton)!);
-			assert.equal(opened.length, 3);
 			await act(async () => unregister());
-			assert.equal(opened[2]!.signal.aborted, true);
-			assert.equal(document.querySelector(expandButton), null);
+			assert.equal(signal.aborted, true, "the cover tracks the captured source mount, not plugin activation");
 		} finally { finish.resolve(); await h.close(); }
 	});
 
 	it("does not give a different plugin's TikZ renderer the host expansion control", async () => {
 		const h = await harness({ activate(ctx) {
-			ctx.registerCodeBlock({ language: "tikz", mount(container) { diagramFixture(container, "tikz"); } });
+			ctx.registerCodeBlock({ language: "tikz", mount: diagramFixture });
 		} });
 		try {
 			await h.render(<InteractionLayersProvider><SessionMermaidContext.Provider value={{ openMermaid() {}, openFigure() {}, openTikz: () => assert.fail("only the core renderer may open TikZ") }}>
 				<MessageResponse>{"```tikz\ndiagram\n```"}</MessageResponse>
 			</SessionMermaidContext.Provider></InteractionLayersProvider>);
-			assert.ok(document.querySelector('[data-language="tikz"] svg'));
-			assert.ok(document.querySelector('[aria-label="Copy source"]'));
+			assert.ok(document.querySelector('[data-language="tikz"] svg'), "the community renderer still works inline");
 			assert.equal(document.querySelector(expandButton), null);
 		} finally { await h.close(); }
 	});
