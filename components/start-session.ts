@@ -1,10 +1,13 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
 import { ClipboardImageDraft } from "./clipboard-images";
+import type { ChatSettings } from "@/src/core";
 
 interface SessionCreation {
 	title: string;
 	/** practice, or a plugin session kind's full id (stage C). */
 	kind?: "practice" | `${string}:${string}`;
+	/** The draft's own model choice; absent stamps the Strong slot. */
+	settings?: ChatSettings;
 	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
 }
 

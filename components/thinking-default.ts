@@ -53,3 +53,13 @@ export function populateLevel(
 ): ThinkingLevel {
 	return explicit ?? defaultOrderLevel(supported);
 }
+
+const LEVELS = Object.keys(THINKING_LABEL) as ThinkingLevel[];
+
+/** Pi's clampThinkingLevel over a catalog ladder, for a draft's pick, which
+ *  has no server write to clamp it: the next level up, else the next down. */
+export function clampLevel(level: ThinkingLevel, supported: readonly ThinkingLevel[]): ThinkingLevel {
+	if (supported.includes(level)) return level;
+	const at = LEVELS.indexOf(level);
+	return [...LEVELS.slice(at), ...LEVELS.slice(0, Math.max(at, 0)).reverse()].find((l) => supported.includes(l)) ?? supported[0] ?? "off";
+}

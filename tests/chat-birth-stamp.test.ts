@@ -98,6 +98,18 @@ describe("POST /api/chats — the birth stamp", () => {
 		assert.deepEqual(record.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" } });
 	});
 
+	it("a draft's own pick is stamped, clamped to its model, and leaves Strong alone; a bad one creates nothing", async () => {
+		const strong = { model: { provider: "openai", id: "gpt-6-luna" }, thinkingLevel: "low" as const };
+		writeSettings({ version: 1, models: { strong } });
+		const create = (settings: unknown) => POST(new Request("http://test/api/chats", { method: "POST", body: JSON.stringify({ title: "Pick", settings }) }));
+		const { id } = (await (await create({ model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" })).json()) as { id: string };
+		assert.deepEqual(chatStore.getChat(id)?.settings, { model: { provider: "openrouter", id: "z-ai/glm-5.3-flash" }, thinkingLevel: "high" });
+		assert.deepEqual(readSettings()?.models?.strong, strong);
+		const before = chatStore.listChats().length;
+		assert.equal((await create({ model: { provider: "openrouter", id: "no-such/model" } })).status, 400);
+		assert.equal(chatStore.listChats().length, before);
+	});
+
 	it("changing the strong slot afterward NEVER touches existing sessions — the stamp is a copy, not a live view", async () => {
 		writeSettings({
 			version: 1,

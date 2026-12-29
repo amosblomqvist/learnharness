@@ -6,6 +6,7 @@ import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { DraftModelContext, useDraftModel } from "../components/draft-model.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { AgentSection } from "../components/settings/agent-section.tsx";
 import { providerKeyLabel, classifyKeys } from "../components/settings/keys-section.tsx";
@@ -210,6 +211,28 @@ test("reconnect with saved slots requires Done even if every saved selection rem
 	assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null, "no intermediate picker frame after reconnect");
 });
 
+test("a new-session pick stays with the draft until Use for new sessions saves it as Strong", async () => {
+	installFetch(); await warm();
+	const requestsOnly = globalThis.fetch;
+	const models = catalog().slots as ModelsSettings;
+	globalThis.fetch = async (input, init) => input === "/api/settings" ? Response.json({ settings: { models: writes.at(-1) ?? models } }) : requestsOnly(input, init);
+	let draft: ReturnType<typeof useDraftModel>;
+	function Draft() {
+		draft = useDraftModel(useModelCatalog().catalog);
+		return <DraftModelContext.Provider value={draft.draft}><StatsBar turns={[]} /></DraftModelContext.Provider>;
+	}
+	await render(<><Reader /><Draft /></>);
+	await click("stats-model");
+	assert.ok(element("model-use-for-new").hasAttribute("disabled"), "already the default");
+	await click(`model-option-${b.id}`);
+	assert.deepEqual(draft!.draft.pick, { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" }, "level follows the model's own ladder");
+	assert.deepEqual(writes, []);
+	assert.ok(element("model-menu"), "the picker stays open for the button");
+	await click("model-use-for-new");
+	assert.deepEqual(writes, [{ ...models, strong: { model: { provider: b.provider, id: b.id }, thinkingLevel: "medium" } }]);
+	assert.ok(element("model-use-for-new").hasAttribute("disabled"));
+});
+
 test("Claude Code aliases do not enable Next before the version check passes", async () => {
 	installFetch();
 	const priorFetch = globalThis.fetch;
@@ -389,7 +412,7 @@ for (const chatId of [undefined, "fixture"] as const) test(`${chatId ? "session"
 	await click("stats-thinking");
 	await click("stats-model");
 	assert.ok(element("model-option-claude-opus-5-5"));
-	assert.ok(element("model-menu").lastElementChild === element("model-list"), "no trailing footer or divider");
+	assert.ok(element("model-menu").lastElementChild?.contains(element("model-use-for-new")), "only the new-session default follows the options");
 	await answer(requests.length - 1, catalog(false));
 	assert.match(element("model-menu").textContent ?? "", /No models — add a provider key in Providers/);
 });

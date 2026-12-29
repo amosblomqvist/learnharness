@@ -12,9 +12,9 @@ export const dynamic = "force-dynamic";
  * the real page, whose initialPrompt path delivers the message as turn 1.
  * Static segment beats the dynamic [id] route — "new" is never a chat id.
  *
- * The draft's model control binds the STRONG SLOT (the new-session
- * default); the session the first send creates is stamped from it
- * server-side (per-session models, owner 2026-09-28).
+ * The draft's model control starts from the STRONG SLOT (the new-session
+ * default). A pick there applies only to the session the first send
+ * creates (owner, 2026-12-29); "Use for new sessions" changes the default.
  *
  * ?kind=<pluginId>:<localId> opens a plugin session kind's draft (session/
  * record kinds stage C, owner C3: every session kind is a door). The kind
