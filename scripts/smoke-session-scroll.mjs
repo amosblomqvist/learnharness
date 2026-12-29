@@ -274,7 +274,15 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						const dock = document.querySelector(selector);
 						return !dock.hasAttribute("data-dock-pulling") && getComputedStyle(dock).translate === "none";
 					}, {}, overlay);
+					const atRest = async () => {
+						const wait = () => page.waitForFunction(selector => {
+							const el = document.querySelector(selector).parentElement.parentElement;
+							return el.scrollHeight - el.clientHeight - el.scrollTop <= 2;
+						}, {}, columnSelector);
+						await wait(); await delay(100); await wait();
+					};
 					const heldTrace = async (label, run) => {
+						await atRest(); // Initial/reopened reserve growth must have settled.
 						const first = await startTrace(page, bar);
 						assert.notEqual(first.anchor, null, "fixture has a visible transcript paragraph");
 						await run();
@@ -382,6 +390,37 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.waitForSelector(region, { visible: true });
 					await delay(450);
 					if (kind === "practice") {
+						// Stretch only the synthetic shell animation so a real key is
+						// guaranteed to arrive during the deferred wheel transfer.
+						const shell = "[data-attachment-composer]";
+						await page.$eval(shell, node => {
+							const animate = node.animate.bind(node);
+							node.animate = (frames, options) => animate(frames, { ...options, duration: 700 });
+						});
+						for (const key of ["End", "PageDown"]) {
+							await atRest();
+							await page.$eval(columnSelector, column => { const el = column.parentElement.parentElement; el.tabIndex = 0; el.focus({ preventScroll: true }); });
+							await wheelTranscriptPadding(page, -136, `fold before ${key}`);
+							await page.waitForSelector(bar, { visible: true });
+							assert.ok(await page.$eval(shell, node => node.getAnimations().some(animation => animation.playState === "running")), "wheel transfer is still waiting for the folded morph");
+							await page.keyboard.press(key);
+							await page.waitForSelector(region, { visible: true, timeout: 3000 });
+							await delay(850);
+							await atRest();
+							assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar), `${key} must cancel the old excess rather than move away from the latest input`);
+						}
+						// A captured finger reversing toward the latest input also
+						// cancels the queued excess instead of waiting for the morph.
+						const reversed = await page.touchscreen.touchStart(margin.x, margin.y);
+						await reversed.move(margin.x, margin.y + 136);
+						await page.waitForSelector(bar, { visible: true });
+						await reversed.move(margin.x, margin.y + 100);
+						await reversed.end();
+						await page.waitForSelector(region, { visible: true, timeout: 3000 });
+						await delay(850);
+						await atRest();
+						assert.ok((await geometry()).toEnd <= 2 && !await page.$(bar));
+						await page.$eval(shell, node => { delete node.animate; });
 						// Real touchscreen input: downward finger movement is a pull
 						// to scroll up. A released short gesture cannot move history.
 						await heldTrace("touch release snaps back", async () => {
@@ -392,9 +431,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							await settledPull();
 						});
 						const finger = await page.touchscreen.touchStart(margin.x, margin.y);
-						await finger.move(margin.x, margin.y + 120);
-						await page.waitForSelector(bar, { visible: true });
-						await finger.move(margin.x, margin.y + 160);
+						await finger.move(margin.x, margin.y + 80);
+						await page.waitForSelector(`${overlay}[data-dock-pulling]`);
+						await finger.move(margin.x + 1, margin.y + 81);
+						await finger.move(margin.x + 1, margin.y + 81);
+						await finger.move(margin.x + 1, margin.y + 120);
+						await page.waitForSelector(bar, { visible: true, timeout: 3000 });
+						await finger.move(margin.x + 1, margin.y + 160);
 						await finger.end();
 						await delay(450);
 						const touched = await geometry();

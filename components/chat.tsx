@@ -3263,6 +3263,13 @@ export function DockOverlay({
 			transferFrame = 0;
 			transfer = null;
 		};
+		const cancelTransferForNavigation = () => {
+			if (transfer === null) return;
+			// Keep the latch until React commits the pending fold; thereafter
+			// explicit navigation owns the viewport, not a queued old wheel.
+			if (expandedRef.current) transfer = 0;
+			else clearTransfer();
+		};
 		const finishTransfer = () => {
 			transferFrame = 0;
 			if (transfer === null) return;
@@ -3329,10 +3336,7 @@ export function DockOverlay({
 			}
 			if (event.deltaY >= 0) {
 				resistance.reset();
-				if (transfer !== null) {
-					if (expandedRef.current) transfer = 0;
-					else clearTransfer();
-				}
+				cancelTransferForNavigation();
 				return false;
 			}
 			if (!event.cancelable || (transfer === null && !canPull())) { resistance.reset(); return false; }
@@ -3358,10 +3362,16 @@ export function DockOverlay({
 		};
 		const onKey = (event: KeyboardEvent) => {
 			resistance.reset();
-			if (isDockScrollKey(event, "up") && !canScrollInside(dockEventTarget(event), el, -1) && canPull() && event.cancelable) {
-				event.preventDefault();
-				fold(0); // A discrete navigation key needs no analog resistance.
-			} else if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
+			if (isDockScrollKey(event, "up") && !canScrollInside(dockEventTarget(event), el, -1)) {
+				cancelTransferForNavigation();
+				if (canPull() && event.cancelable) {
+					event.preventDefault();
+					fold(0); // A discrete navigation key needs no analog resistance.
+				}
+			} else if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) {
+				cancelTransferForNavigation();
+				reopenAtEdge();
+			}
 		};
 		const onTouchStart = (event: TouchEvent) => { endTouch(); touchGesture.start(event); };
 		const moveTouch = (event: TouchEvent, boundary: HTMLElement) => {
@@ -3369,6 +3379,13 @@ export function DockOverlay({
 			if (!motion) { endTouch(); return; }
 			if (!motion.vertical) { resistance.reset(); return; }
 			const delta = motion.deltaY;
+			if (delta === 0) {
+				if (touchHeld) {
+					if (event.cancelable) event.preventDefault();
+					else endTouch();
+				}
+				return;
+			}
 			if (!touchHeld && canScrollInside(dockEventTarget(event), boundary, delta)) { endTouch(); return; }
 			if (!touchHeld && !(delta < 0 && canPull())) {
 				if (touchGesture.towardBottom(event)) reopenAtEdge();
@@ -3379,11 +3396,9 @@ export function DockOverlay({
 			if (!event.cancelable) { endTouch(); return; }
 			event.preventDefault();
 			touchHeld = true;
+			if (delta > 0) cancelTransferForNavigation();
 			if (delta < 0 && (transfer !== null || expandedRef.current)) pullUp(-delta, "touch");
-			else if (expandedRef.current || transfer !== null) {
-				resistance.reset();
-				if (transfer !== null) transfer = 0;
-			}
+			else if (expandedRef.current || transfer !== null) resistance.reset();
 			else {
 				// Cancelled touch pans cannot resume native scrolling in the same
 				// contact. Continue with the remaining finger movement ourselves.

@@ -259,7 +259,7 @@ export function isDockScrollKey(event: KeyboardEvent, direction: "up" | "down" =
 /** Only a single continuing finger moving mainly up indicates scrolling down.
  * In particular, lifting one finger after a pinch must not arm a new gesture. */
 export function dockTouchGesture() {
-	let start: { identifier: number; x: number; y: number; lastX: number; lastY: number } | null = null;
+	let start: { identifier: number; x: number; y: number; lastX: number; lastY: number; vertical: boolean } | null = null;
 	const reset = () => { start = null; };
 	const current = (event: TouchEvent) => {
 		const touch = event.touches[0];
@@ -273,7 +273,7 @@ export function dockTouchGesture() {
 		start(event: TouchEvent) {
 			const touch = event.touches[0];
 			start = !event.defaultPrevented && event.touches.length === 1 && touch
-				? { identifier: touch.identifier, x: touch.clientX, y: touch.clientY, lastX: touch.clientX, lastY: touch.clientY } : null;
+				? { identifier: touch.identifier, x: touch.clientX, y: touch.clientY, lastX: touch.clientX, lastY: touch.clientY, vertical: false } : null;
 		},
 		move(event: TouchEvent) {
 			const sample = current(event);
@@ -283,7 +283,11 @@ export function dockTouchGesture() {
 			const deltaX = start.lastX - touch.clientX;
 			start.lastX = touch.clientX;
 			start.lastY = touch.clientY;
-			return { deltaY, vertical: Math.abs(deltaY) > Math.abs(deltaX) && Math.abs(start.y - touch.clientY) > Math.abs(start.x - touch.clientX) };
+			const verticalSample = Math.abs(deltaY) > Math.abs(deltaX);
+			// Acquire the vertical axis once. A stationary or sideways sample
+			// within the same contact neither reverses nor discards the pull.
+			if (verticalSample && Math.abs(start.y - touch.clientY) > Math.abs(start.x - touch.clientX)) start.vertical = true;
+			return { deltaY: verticalSample ? deltaY : 0, vertical: start.vertical };
 		},
 		towardBottom(event: TouchEvent) {
 			const sample = current(event);

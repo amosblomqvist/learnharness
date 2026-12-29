@@ -418,6 +418,14 @@ describe("intent to return to the dock", () => {
 		gesture.start(event(touch(1, 100, 100)));
 		assert.deepEqual(gesture.move(event(touch(1, 101, 105))), { deltaY: -5, vertical: true });
 		assert.deepEqual(gesture.move(event(touch(1, 102, 125))), { deltaY: -20, vertical: true });
+		// Once acquired, the vertical axis survives stationary or equal-axis
+		// jitter, and a genuine vertical reversal across the starting point.
+		gesture.start(event(touch(1, 100, 200)));
+		assert.deepEqual(gesture.move(event(touch(1, 100, 280))), { deltaY: -80, vertical: true });
+		assert.deepEqual(gesture.move(event(touch(1, 101, 281))), { deltaY: 0, vertical: true });
+		assert.deepEqual(gesture.move(event(touch(1, 101, 281))), { deltaY: 0, vertical: true });
+		assert.deepEqual(gesture.move(event(touch(1, 101, 320))), { deltaY: -39, vertical: true });
+		assert.deepEqual(gesture.move(event(touch(1, 101, 190))), { deltaY: 130, vertical: true });
 		assert.equal(gesture.move(event(touch(1, 102, 125), touch(2, 200, 200))), null);
 		assert.equal(gesture.move(event(touch(2, 200, 230))), null, "remaining finger cannot resume a pull");
 	});
