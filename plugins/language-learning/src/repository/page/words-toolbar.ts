@@ -10,8 +10,8 @@ const CONTROLS_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 2
 const CONTROLS_LABEL = "Word controls";
 const ALL_OPTION = { value: ALL, label: ALL_LANGUAGES };
 const SORT_OPTIONS = SORT_KEYS.map(value => ({ value, label: SORT_LABELS[value] }));
-// Compact minima: language 48 + search 46 + sort 32 + switch 24 + three 6px gaps.
-const MIN_INLINE_WIDTH = 168;
+// Compact minima: language 48 + search 100 + sort 32 + switch 24 + three 6px gaps.
+const MIN_INLINE_WIDTH = 222;
 
 type Options = PluginSelectProps["options"];
 interface ControlsState { language: string; query: string; sort: SortKey; pronunciation: boolean; languages: Options | null }

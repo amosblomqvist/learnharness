@@ -138,7 +138,7 @@
 .lr-words-toolbar__language-icon svg { width: 16px; height: 16px; }
 .lr-words-menu { min-width: 0; max-width: 100%; }
 .lr-words-menu button { max-width: 100%; }
-.lr-words-search { display: flex; align-items: center; flex: 1 100 220px; min-width: 46px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
+.lr-words-search { display: flex; align-items: center; flex: 1 100 220px; min-width: 100px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); }
 .lr-words-toolbar__fields--popover .lr-words-search { width: 100%; }
 .lr-words-search__icon { display: none; flex: none; color: var(--muted-foreground); }
 .lr-words-search__icon svg { width: 12px; height: 12px; }
@@ -152,9 +152,10 @@
 .lr-words-switch input:checked::after { left: 14px; background: var(--primary-foreground); }
 .lr-words-switch input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-switch:has(input:checked) { color: var(--foreground); }
-/* At the app's 12px monospace size: 142px for language, 46px for search, 90px for sort, 164px for the
-   switch and 30px in gaps. Allow for rounding. The compact controls need 168px before the app popover takes over. */
-@container lr-word-controls (max-width: 480px) {
+/* At the app's 12px monospace size: 142px for language, 100px for search (enough to read what's typed), 90px for
+   sort, 164px for the switch and 30px in gaps. Allow for rounding. The compact controls need 222px (48, 100, 32, 24
+   and 18 in gaps); below that the app popover takes over (MIN_INLINE_WIDTH in words-toolbar.ts). */
+@container lr-word-controls (max-width: 536px) {
   .lr-words-toolbar__fields { gap: 6px; }
   .lr-words-toolbar__language { min-width: 48px; gap: 4px; }
   .lr-words-toolbar__language .lr-words-menu { min-width: 28px; }

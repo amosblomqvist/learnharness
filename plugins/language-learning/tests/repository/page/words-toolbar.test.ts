@@ -139,12 +139,12 @@ test("narrow overflow moves focus, keeps all choices, and search-only results st
   page.mount("body");
   page.mount("top");
   await flush();
-  page.resize(168);
+  page.resize(222);
   const input = search(page.top);
   assert.ok(input && !overflow(page.top));
   change(input, "maidan");
   input.focus();
-  page.resize(167);
+  page.resize(221);
   const button = overflow(page.top)!;
   assert.ok(button && page.active() === button, "shrinking hands focus to the app button");
   assert.equal(search(page.top), null, "there are no hidden copies of the four fields");
@@ -169,7 +169,7 @@ test("narrow overflow moves focus, keeps all choices, and search-only results st
   setPronunciation(pronunciation(popup), true);
   change(search(popup), "maidan");
   select(popup, "sort").focus();
-  page.resize(168);
+  page.resize(222);
   assert.equal(popover(page.document), null);
   assert.equal(overflow(page.top), null);
   assert.ok(page.active() === select(page.top, "sort"), "widening returns focus to the same control");
