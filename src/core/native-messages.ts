@@ -355,7 +355,7 @@ export interface GraphContextPick {
  *  to a user message by toLlmMessages like every marker); `details`
  *  feeds the transcript's collapsible GraphContextCard. No more seed
  *  text glued into the first prompt. */
-export function newGraphContextMessage(picks: readonly GraphContextPick[], chains: readonly string[]): LhMarkerMessage {
+export function newGraphContextMessage(picks: readonly GraphContextPick[], chains: readonly string[], notes: readonly string[] = []): LhMarkerMessage {
 	// IDS FIRST (owner round 9, 2026-10-05 — the mastery-trace contract):
 	// each proposition is introduced ONCE with its id, name, and statement;
 	// the problem tool's `target` field takes these ids (names normalize to
@@ -375,13 +375,14 @@ export function newGraphContextMessage(picks: readonly GraphContextPick[], chain
 	if (chains.length > 0) {
 		lines.push("", "Reasoning chains among them (premises → conclusion):", ...chains.map((c) => `- ${c}`));
 	}
+	if (notes.length) lines.push("", ...notes);
 	return {
 		id: newMessageId(),
 		role: "custom",
 		customType: "graph-context",
 		content: lines.join("\n"),
 		display: true,
-		details: { propositions: picks, chains },
+		details: { propositions: picks, chains, ...(notes.length ? { notes } : {}) },
 		timestamp: Date.now(),
 	};
 }

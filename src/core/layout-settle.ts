@@ -1,7 +1,7 @@
 import type { GraphChain, GraphNode, Position } from "./contracts.ts";
 import { incrementalLayout } from "./layout.ts";
 import { attachImpToCommunities, birthSessionPartition } from "./session-clusters.ts";
-import { deriveView, getGraph } from "./graph.ts";
+import { deriveView, getVisibleGraph } from "./graph.ts";
 
 /**
  * The merge-time settle: recompute the resting layout from the CURRENT
@@ -29,7 +29,7 @@ export function settleGraphLayout(graphStore: {
 	readPositions(): Record<string, Position>;
 	writePositions(positions: Record<string, Position>): void;
 }): void {
-	const graph = getGraph(graphStore);
+	const graph = getVisibleGraph(graphStore);
 	if (graph.nodes.length === 0) return;
 	const view = deriveView(graph);
 	const previous = new Map(Object.entries(graphStore.readPositions()));

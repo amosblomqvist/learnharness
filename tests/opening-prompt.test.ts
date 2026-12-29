@@ -180,6 +180,18 @@ describe("new-session create and handover", () => {
 		await assert.rejects(start, { name: "AbortError" });
 		assert.equal(readOpeningPromptEntry("chat_abandoned"), undefined);
 	});
+	it("asks to refresh stale picks, keeps the draft and allows an adjusted retry", async () => {
+		const starter = new SessionStarter();
+		const pick = { id: "n_a", name: "Old", statement: "Statement" };
+		const body = { title: "Keep it", graphContext: { propositions: [pick] } };
+		const failed = async () => Response.json({ code: "graph-selection-stale" }, { status: 409 });
+		await assert.rejects(starter.start(body, failed), /Reopen the picker/);
+		const { bodies, fetchLike } = createFetch();
+		const revised = { ...body, graphContext: { propositions: [{ ...pick, name: "Updated" }] } };
+		assert.equal(await starter.start(revised, fetchLike), "/chat/chat_1");
+		assert.deepEqual(bodies, [revised]);
+		assert.equal(readOpeningPrompt("chat_1"), "Keep it");
+	});
 	it("does not stash or navigate on a refused creation or invalid ID", async () => {
 		for (const response of [new Response("unavailable", { status: 503 }), Response.json({}), Response.json({ id: "../bad?prompt=leak" })]) {
 			const starter = new SessionStarter();

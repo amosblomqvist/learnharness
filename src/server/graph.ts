@@ -3,7 +3,9 @@ import { LEDGER_FILES, POSITIONS_FILE } from "../../config.ts";
 import type { GraphSnapshot } from "../core/contracts.ts";
 import type { GraphCostSummary } from "../core/cost-summary.ts";
 import { graphCostSummary } from "../core/cost-summary.ts";
-import { graphSnapshot } from "../core/graph.ts";
+import { getVisibleGraph, graphSnapshot } from "../core/graph.ts";
+import { formatChainLine, graphContextLabels, graphPickChanges, previewGraphPicks, type SessionGraphPick } from "../core/chains.ts";
+import { newGraphContextMessage } from "../core/native-messages.ts";
 import { birthSessionPartition } from "../core/session-clusters.ts";
 import {
 	deleteNodeTraces,
@@ -23,6 +25,20 @@ export function graphView(): GraphSnapshot {
 	const organization = stores.sourceOrganizationStore.read();
 	const names = Object.fromEntries(Object.entries(organization.placements).flatMap(([id, p]) => p.name === undefined ? [] : [[id, p.name]]));
 	return graphSnapshot(stores, names);
+}
+
+/** Resolve the entire selection against one merged, simplified graph.
+ *  A changed or removed node requires a new pick. Never mix a stale
+ *  statement with live relationships or read individual source rows. */
+export function sessionGraphContext(picks: readonly SessionGraphPick[]) {
+	const graph = getVisibleGraph(stores.graphStore);
+	const preview = previewGraphPicks(picks.map((p) => p.id), graph.nodes, graph.chains);
+	if (graphPickChanges(picks, preview.picks)) return null;
+	const selected = preview.picks.map(({ id, name, statement }) => ({ id, name, statement }));
+	const labels = graphContextLabels(selected);
+	const lines = preview.chains.map((chain) => formatChainLine(chain, labels, preview.outside));
+	const notes = preview.alternatives.map((id) => `Another argument for ${labels[id]!.name} has premises outside the selection.`);
+	return newGraphContextMessage(selected, lines, notes);
 }
 
 /** The graph view's cost surface (GET /api/graph/costs — the 2026-09 cost

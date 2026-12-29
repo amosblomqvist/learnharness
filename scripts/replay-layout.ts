@@ -19,7 +19,7 @@ const depthMode: "off" | "vertical" | "radial" =
 	depthArg === "--depth=vertical" ? "vertical" : depthArg === "--depth=radial" ? "radial" : "off";
 import { incrementalLayout } from "../src/core/layout.ts";
 import { birthSessionPartition } from "../src/core/session-clusters.ts";
-import { deriveView, getGraph } from "../src/core/graph.ts";
+import { deriveView, getVisibleGraph } from "../src/core/graph.ts";
 import type { GraphNode, Position } from "../src/core/contracts.ts";
 
 function main() {
@@ -28,8 +28,8 @@ function main() {
 	// CHAINS-PRIMARY (2026-09-30): the stored truth is nodes + chains; the
 	// replay lays out the DERIVED view (implication nodes included, untyped
 	// arrows) exactly like the real settle.
-	const graph = getGraph(graphStore);
-	const nodes = graph.nodes; // getGraph already merges lines by id
+	const graph = getVisibleGraph(graphStore);
+	const nodes = graph.nodes; // getVisibleGraph already merges lines by id
 	const view = deriveView(graph);
 	const edges = view.edges;
 	const logicalEdges = view.logicalEdges;

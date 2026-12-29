@@ -18,9 +18,9 @@ import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
-import { SessionStarter } from "@/components/start-session";
+import { GraphSelectionError, SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import type { ChatKind, TurnUsage } from "@/src/core";
+import { graphSelectionOverflow, type ChatKind, type SessionGraphPick, type TurnUsage } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { PluginMountPoint, usePlugins } from "@/components/plugins";
 import { SessionKindIcon } from "@/components/session-kind-icon";
@@ -159,7 +159,7 @@ export function Home({
 	const startingRef = useRef<AbortController | null>(null);
 	useLayoutEffect(() => () => startingRef.current?.abort(), []);
 	const starterRef = useRef(new SessionStarter());
-	const [startError, setStartError] = useState(false);
+	const [startError, setStartError] = useState<string>();
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
 	 * the keyboard from the stop. Falling edge only; this surface's only
 	 * dictation target IS this textarea, so no case-split is needed. */
@@ -219,10 +219,14 @@ export function Home({
 	const mode: ChatKind = kinds.some((kind) => kind.id === chosenMode) ? chosenMode : kinds[0]?.id ?? "teach";
 	const shape = kinds.find((kind) => kind.id === mode)?.shape;
 	const practiceShaped = shape === "practice";
-	const [practiceProps, setPracticeProps] = useState<{ id: string; name: string; statement: string }[]>([]);
+	const [practiceProps, setPracticeProps] = useState<SessionGraphPick[]>([]);
+	const applyPicks = (picks: SessionGraphPick[]) => {
+		setStartError(undefined);
+		setPracticeProps(picks);
+	};
+	const overflow = onGraph && graphSelectionOverflow(practiceProps.length);
+	const warning = overflow || startError;
 	const [chainSelectOpen, setChainSelectOpen] = useState(false);
-	// The chain table is CONTROLLED off this id set (the lifted pick).
-	const pickedIds = useMemo(() => new Set(practiceProps.map((p) => p.id)), [practiceProps]);
 
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): Enter may arrive while a
 	 * run is live with the topic still deferred in the run's buffer — stop
@@ -238,7 +242,7 @@ export function Home({
 		void dictation.finish().then(() => begin(captureImages), () => {});
 	};
 	const begin = async (captureImages?: CaptureClipboardSubmission) => {
-		if (startingRef.current || recordPending || kinds.length === 0) return;
+		if (startingRef.current || recordPending || kinds.length === 0 || overflow) return;
 		const t = topicRef.current.trim();
 		const files = captureImages?.().files ?? [];
 		if (!t && !files.length) return;
@@ -267,7 +271,7 @@ export function Home({
 		const start = new AbortController();
 		startingRef.current = start;
 		setBusy(true);
-		setStartError(false);
+		setStartError(undefined);
 		try {
 			// The map context (owner, 2026-10-04): picks in EITHER mode ride
 			// the CREATION as graphContext — the server writes a
@@ -283,10 +287,12 @@ export function Home({
 			}, fetch, JSON.stringify(catalog?.slots.strong), files, start.signal);
 			start.signal.throwIfAborted();
 			router.push(target);
-		} catch {
+		} catch (error) {
 			startingRef.current = null;
 			setBusy(false);
-			if (!start.signal.aborted) setStartError(true);
+			if (start.signal.aborted) return;
+			if (error instanceof GraphSelectionError) window.dispatchEvent(new CustomEvent("lh:graph-revision"));
+			setStartError(error instanceof GraphSelectionError ? error.message : OPENING_PROMPT_FAILURE);
 		}
 	};
 
@@ -328,15 +334,13 @@ export function Home({
 					<GraphView
 						folderFilterSlot={folderFilterSlot}
 						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
+						sessionPicker={{ picks: practiceProps, onChange: applyPicks }}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				) : (
 					<MinimalHome
 						chainSelectOpen={chainSelectOpen}
-						practiceSelection={pickedIds}
-						onPracticeSelectionChange={setPracticeProps}
+						sessionPicker={{ picks: practiceProps, onChange: applyPicks }}
 						onChainSelectClose={() => setChainSelectOpen(false)}
 					/>
 				)}
@@ -360,8 +364,9 @@ export function Home({
 						picker={onGraph && (practiceProps.length > 0 || practiceShaped) && (
 							<NodePickerControl
 								count={practiceProps.length}
+								disabled={busy}
 								onOpen={() => setChainSelectOpen(true)}
-								onClear={() => setPracticeProps([])}
+								onClear={() => applyPicks([])}
 							/>
 						)}
 						setup={zeroKeys ? (
@@ -379,7 +384,7 @@ export function Home({
 							)
 						)}
 					/>
-					{startError && <p role="alert" className="mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+					{warning && <p role="alert" className="mb-2 text-sm text-destructive">{warning}</p>}
 					<div data-attachment-composer="" className="rounded-2xl border bg-card shadow-lg">
 						<Composer
 							inputRef={topicInputRef}
@@ -393,6 +398,7 @@ export function Home({
 							busy={false}
 							starting={busy}
 							canSend={!!topic.trim() || dictation.active}
+							sendAllowed={!overflow}
 							sendLabel="Start session"
 							onEscape={dictation.active ? dictation.cancel : undefined}
 							placeholder={shape === "free" ? "Ask anything…" : practiceShaped ? "What do you want to practice?" : "What do you want to learn?"}

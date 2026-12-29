@@ -1927,6 +1927,24 @@ test("an ordinary graph-seeded lesson opening keeps its map context and complete
 	} finally { await closeLiveAcpSession(chatId); }
 });
 
+test("a large graph-only opening is current input, even over the ordinary history allowance", { timeout: 5000 }, async () => {
+	const chatId = "runtime-graph-large-opening";
+	const fixture = fakeAgy((message, respond, update) => {
+		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }
+	});
+	const picks = Array.from({ length: 64 }, (_, i) => ({ id: "n_" + i, name: "Address", statement: "a".repeat(4096) }));
+	const seed = newGraphContextMessage(picks, ["[n_1] Address → [n_2] Address"]);
+	const wrapped = agent({ chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: 1, tutoringReplay: true } }, [seed, user("practice")]);
+	try {
+		await wrapped.continue();
+		const blocks = prompts(fixture)[0]?.params?.prompt as { text: string }[];
+		assert.equal(blocks.length, 2);
+		assert.ok(blocks[0]!.text.includes("[n_63] Address"));
+		assert.ok(blocks[0]!.text.includes("[n_1] Address → [n_2] Address"));
+		assert.equal(blocks[1]!.text, "practice");
+	} finally { await closeLiveAcpSession(chatId); }
+});
+
 test("lesson replay counts UTF-8 bytes and block separators without counting the current image payload", { timeout: 5000 }, async () => {
 	const fixture = fakeAgy((message, respond, update) => {
 		if (message.method === "session/prompt") { update(text("answer")); respond({ stopReason: "end_turn" }); }

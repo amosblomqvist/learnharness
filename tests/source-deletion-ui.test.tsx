@@ -10,6 +10,7 @@ import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import type { GraphNode, SourceDirectory } from "../src/core/index.ts";
+import { previewGraphPicks, type SessionGraphPick } from "../src/core/chains.ts";
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
 const restoreDom = installModalDom(dom);
@@ -150,6 +151,49 @@ it("practice folder picking omits practice-born groups and retains caller-owned 
 	await click("folder-checkbox-f");
 	assert.deepEqual(changes, [["already-picked", "visible"]]);
 	assert.equal(document.querySelector('[data-testid="chain-delete"]'), null);
+});
+
+it("a deleted session pick must be acknowledged before editing, while surviving picks stay selected", async () => {
+	globalThis.fetch = async () => Response.json(directory());
+	const original = [sourceNode("Removed", "a"), sourceNode("Updated", "b"), sourceNode("Kept", "b")];
+	const current = [{ ...original[1]!, statement: "Revised" }, original[2]!, sourceNode("New", "a")];
+	const changes: SessionGraphPick[][] = [];
+	function Picker() {
+		const [picks, setPicks] = React.useState<SessionGraphPick[]>(() => previewGraphPicks(original.map((n) => n.id), original, []).picks);
+		return <ChainTableOverlay open selectMode nodes={current} chains={[]} sessions={{}} fileSources={{}} onClose={() => {}}
+			sessionPicker={{ picks, onChange: (next) => { changes.push(next); setPicks(next); } }} />;
+	}
+	await mount(<Picker />);
+	const warning = document.querySelector('[data-testid="graph-pick-review"]')!.textContent!;
+	assert.match(warning, /Removed from the graph — Removed/);
+	assert.match(warning, /Changed text or reasoning — Updated/);
+	assert.equal(document.querySelector('[data-testid="cluster-checkbox-a"]'), null);
+	assert.equal(changes.length, 0);
+	await click("graph-pick-update");
+	assert.deepEqual(changes[0]?.map((n) => n.id), ["Updated", "Kept"]);
+	assert.equal(changes[0]?.[0]?.statement, "Revised");
+	await click("cluster-checkbox-a");
+	assert.deepEqual(changes[1]?.map((n) => n.id), ["Updated", "Kept", "New"]);
+});
+
+it("minimal home ignores an older graph read that finishes after a revision", async () => {
+	let first = true;
+	let release!: (response: Response) => void;
+	globalThis.fetch = async (url) => {
+		if (url === "/api/chats") return Response.json({ chats: [] });
+		if (url !== "/api/graph") throw new Error("No synthetic cost response");
+		if (first) {
+			first = false;
+			return new Promise<Response>((resolve) => { release = resolve; });
+		}
+		return Response.json({ propositions: [sourceNode("Kept", "a")], chains: [], sessions: {}, fileSources: {} });
+	};
+	await mount(<MinimalHome />);
+	await act(async () => { window.dispatchEvent(new CustomEvent("lh:graph-revision")); });
+	const summary = () => document.querySelector('[data-testid="knowledge-summary"]')!.textContent!;
+	assert.match(summary(), /1 proposition/);
+	await act(async () => { release(Response.json({ propositions: [], chains: [], sessions: {}, fileSources: {} })); });
+	assert.match(summary(), /1 proposition/);
 });
 
 it("minimal home refreshes its snapshot and summary immediately after source deletion, without a reload", async () => {

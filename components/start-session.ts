@@ -1,11 +1,16 @@
 import { clearOpeningPrompt, OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "./opening-prompt";
 import { ClipboardImageDraft } from "./clipboard-images";
+import { graphSelectionOverflow, type SessionGraphPick } from "@/src/core";
+
+/** Only display selection errors we recognize. Other failures keep the
+ *  normal retry message and the composer's pending draft. */
+export class GraphSelectionError extends Error {}
 
 interface SessionCreation {
 	title: string;
 	/** practice, or a plugin session kind's full id (stage C). */
 	kind?: "practice" | `${string}:${string}`;
-	graphContext?: { propositions: readonly { id: string; name: string; statement: string }[] };
+	graphContext?: { propositions: readonly SessionGraphPick[] };
 }
 
 /** Per source-composer instance. Retain a successful creation if storage
@@ -17,6 +22,8 @@ export class SessionStarter {
 
 	async start(body: SessionCreation, fetchLike: typeof fetch, settingsIdentity?: string, files: readonly File[] = [], signal?: AbortSignal): Promise<string> {
 		signal?.throwIfAborted();
+		const overflow = graphSelectionOverflow(body.graphContext?.propositions.length ?? 0);
+		if (overflow) throw new GraphSelectionError(overflow);
 		const identity = JSON.stringify([body, settingsIdentity]);
 		if (this.created?.identity !== identity) {
 			if (this.created) clearOpeningPrompt(this.created.id);
@@ -27,7 +34,15 @@ export class SessionStarter {
 				body: JSON.stringify(body),
 				signal,
 			});
-			if (!res.ok) throw new Error(OPENING_PROMPT_FAILURE);
+			if (!res.ok) {
+				if (body.graphContext && (res.status === 409 || res.status === 400)) {
+					const failure = await res.json().catch(() => null);
+					if (failure?.code === "graph-selection-stale" || failure?.code === "graph-selection-invalid") {
+						throw new GraphSelectionError("The selection changed. Reopen the picker and update your nodes. Your draft is still here.");
+					}
+				}
+				throw new Error(OPENING_PROMPT_FAILURE);
+			}
 			const result = await res.json() as { id?: unknown };
 			// The server may finish creation after the caller has left. It no
 			// longer owns a handoff, even if the late response was successful.

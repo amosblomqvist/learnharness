@@ -391,12 +391,106 @@ try {
 		}
 	}
 	mode = "accepted";
+	// Use a real isolated graph. Both screens exercise the same session API.
+	const graph = path.join(home, "data", "graph");
+	fs.mkdirSync(graph, { recursive: true });
+	const createdAt = new Date().toISOString();
+	const sources = ["src_network", "src_extra"];
+	const nodes = Array.from({ length: 65 }, (_, i) => ({
+		id: i ? "n_" + i : "synthetic_node", name: i ? "Node " + i : "Fixture", statement: i ? "Claim " + i : "Synthetic",
+		createdAt, aliases: [], provenance: [{ chatId: sources[Number(i === 64)], messageId: "" }],
+	}));
+	fs.writeFileSync(path.join(graph, "nodes.jsonl"), nodes.map(node => JSON.stringify(node)).join("\n") + "\n");
+	fs.writeFileSync(path.join(graph, "sources.json"), JSON.stringify(Object.fromEntries(sources.map(id => [id, { id, filePath: id + ".md", importedAt: createdAt }]))));
+	const clickTest = id => page.locator(`[data-testid="${id}"]`).click();
+	for (const route of ["/chat/new?mode=practice", "/"]) {
+		await open(route);
+		if (route === "/") await clickTest("home-mode-practice");
+		const draft = "Graph selection retry " + route;
+		await fill(draft);
+		const before = creates.length;
+		if (route === "/") {
+			await clickTest("practice-props-chip");
+		} else {
+			const reads = await page.$eval('[data-testid="practice-props-chip"]', chip => {
+				const fetch = window.fetch;
+				let count = 0;
+				window.fetch = (input, init) => {
+					if (input === "/api/graph") count++;
+					return fetch(input, init);
+				};
+				try { chip.click(); chip.click(); } finally { window.fetch = fetch; }
+				return count;
+			});
+			assert.equal(reads, 1, "double-clicking the practice chip must share the pending graph read");
+			checks.push("double-clicking the standalone picker opens a single graph snapshot");
+		}
+		for (const id of sources) await clickTest("cluster-checkbox-" + id);
+		await page.waitForFunction(() => document.querySelector('[data-testid="chain-practice-done"]')?.disabled);
+		await clickTest("chain-table-close");
+		await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some(e => e.textContent.includes("Remove 1 node")));
+		assert.ok(await page.$eval('[data-testid="composer"] button[type="submit"]', button => button.disabled));
+		await page.focus('[data-testid="composer"] [data-file-path-input]');
+		await page.keyboard.press("Enter");
+		await assertDraft(draft);
+		await clickTest("practice-props-chip");
+		await clickTest("cluster-checkbox-src_extra");
+		await clickTest("chain-practice-done");
+		assert.equal(creates.length, before, "oversized selection created no session");
+		if (route !== "/") {
+			// A background import changes only the relationships, not the selected node text.
+			fs.writeFileSync(path.join(graph, "chains.jsonl"), JSON.stringify({
+				id: "arg_new", premises: ["n_1"], conclusion: "n_2", createdAt, provenance: nodes[1].provenance,
+			}) + "\n");
+			// Hold the stale response to exercise the pending-creation controls.
+			await page.evaluate(() => {
+				const fetch = window.fetch;
+				window.fetch = async (input, init) => {
+					const response = await fetch(input, init);
+					if (input === "/api/chats" && init?.method === "POST" && response.status === 409) {
+						await new Promise(release => { window.releaseSelectionConflict = release; });
+					}
+					return response;
+				};
+			});
+			const refusal = page.waitForResponse(res => new URL(res.url()).pathname === "/api/chats" && res.status() === 409);
+			await submit();
+			await refusal;
+			await page.waitForFunction(() => window.releaseSelectionConflict);
+			for (const control of ["practice-props-chip", "practice-props-clear"]) {
+				assert.ok(await page.$eval(`[data-testid="${control}"]`, button => button.disabled));
+			}
+			await page.evaluate(() => window.releaseSelectionConflict());
+			await page.waitForFunction(() => document.body.innerText.includes("Reopen the picker"));
+			await assertDraft(draft);
+			await clickTest("practice-props-chip");
+			await page.waitForSelector('[data-testid="graph-pick-review"]');
+			assert.match(await page.$eval('[data-testid="graph-pick-review"]', node => node.textContent), /Node 2/);
+			assert.doesNotMatch(await page.$eval('[data-testid="graph-pick-review"]', node => node.textContent), /Removed from the graph/);
+			await clickTest("graph-pick-update");
+			await clickTest("chain-practice-done");
+			checks.push("a changed argument requires explicit review and leaves the draft intact");
+		}
+		const count = posts.length;
+		await submit();
+		await page.waitForFunction(() => /^\/chat\/chat_/.test(location.pathname));
+		const id = new URL(page.url()).pathname.split("/").at(-1);
+		await page.waitForFunction(chat => !sessionStorage.getItem(`lh.openingPrompt.${chat}`), {}, id);
+		assert.equal(posts.length, count + 1);
+		assert.equal(posts.at(-1).input.text, draft);
+		const { details } = JSON.parse(fs.readFileSync(path.join(home, "data", "chats", id + ".json"), "utf8")).messages[0];
+		assert.equal(details.propositions.length, 64);
+		assert.ok(details.chains.includes("Node 1 → Node 2"));
+		checks.push(route + " retained the draft at 65 nodes and sent the adjusted 64 once");
+	}
 	// Marker-only session must still automatically deliver a fresh opening.
 	await open("/chat/new");
 	const markerId = await page.evaluate(async () => {
 		const res = await fetch("/api/chats", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "marker fixture", graphContext: { propositions: [{ id: "synthetic_node", name: "Fixture", statement: "Synthetic" }] } }) });
+		if (!res.ok) throw new Error("Graph fixture failed: " + res.status);
 		return (await res.json()).id;
 	});
+	assert.match(markerId, /^chat_/);
 	await page.evaluate(id => sessionStorage.setItem(`lh.openingPrompt.${id}`, JSON.stringify({ text: "marker opening", attempted: false })), markerId);
 	const markerCount = posts.length;
 	await page.goto(`${origin}/chat/${markerId}`, { waitUntil: "domcontentloaded" });

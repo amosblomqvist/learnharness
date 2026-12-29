@@ -19,7 +19,7 @@
  * (minted from the chain ledger), so persisting them is sound.
  */
 import type { Position } from "../core/contracts.ts";
-import { deriveView, getGraph } from "../core/graph.ts";
+import { deriveView, getVisibleGraph } from "../core/graph.ts";
 import { settleGraphLayout } from "../core/layout-settle.ts";
 import { stores } from "./stores.ts";
 
@@ -39,7 +39,7 @@ export function commitPositions(input: unknown): Record<string, Position> {
 	// the DERIVED arg_ implication nodes (deriveView of the current graph
 	// — the same derivation the snapshot serves, so ids agree by
 	// construction).
-	const known = new Set(deriveView(getGraph(stores.graphStore)).nodes.map((n) => n.id));
+	const known = new Set(deriveView(getVisibleGraph(stores.graphStore)).nodes.map((n) => n.id));
 
 	const positions: Record<string, Position> = {};
 	for (const [id, value] of Object.entries(raw)) {

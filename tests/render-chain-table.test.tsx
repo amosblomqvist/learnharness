@@ -81,6 +81,7 @@ const BASE = {
 	selection: new Set<string>(),
 	selectedSources: new Set<string>(),
 	selectMode: false,
+	sessionMode: false,
 	expandedClusters: new Set<string>(),
 	expandedChains: new Set<string>(),
 	onToggleCluster: () => {},
@@ -451,6 +452,24 @@ describe("ChainTableBody — the floating selection bar (never shifts layout)", 
 	it("a premise WITHOUT its conclusion derives as the singleton it becomes", () => {
 		const html = render({ selectMode: true, selection: new Set(["a", "d"]) });
 		assert.ok(html.includes("2 nodes → 2 chains"), "no follows-edge survives inside the selection");
+	});
+
+	it("distinguishes partial arguments and warns about over-limit picks without changing them", () => {
+		const partial = render({ selectMode: true, sessionMode: true, selection: new Set(["a", "c1"]) });
+		assert.match(partial, /premises outside/i);
+		const complete = render({ selectMode: true, sessionMode: true, selection: new Set(["a", "b", "c1"]) });
+		assert.doesNotMatch(complete, /premises outside/i);
+		const nodes = Array.from({ length: 65 }, (_, i) => node("id" + i, "N" + i, "S", "chat1"));
+		const selection = new Set(nodes.map((n) => n.id));
+		const over = render({ nodes, chains: [], selectMode: true, sessionMode: true, selection });
+		assert.match(over, /65 nodes/);
+		assert.match(over, /Remove 1 node.*64/);
+		assert.ok(over.includes('data-testid="chain-clear"'));
+		assert.equal(selection.size, 65);
+		const general = render({ nodes, chains: [], selectMode: true, selection });
+		assert.doesNotMatch(general, /Remove 1 node|data-testid="chain-practice-done"[^>]* disabled=""/);
+		selection.delete("id64");
+		assert.doesNotMatch(render({ nodes, chains: [], selectMode: true, sessionMode: true, selection }), /Remove 1 node/);
 	});
 });
 
