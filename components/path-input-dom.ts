@@ -16,20 +16,6 @@ function childIndex(node: Node): number {
 	return Array.prototype.indexOf.call(node.parentNode!.childNodes, node);
 }
 
-/** After the last character of the field's final line is deleted, Chromium holds
- *  that line open with a BR. Only text ending in our own "\n", or nothing, comes
- *  before it: a BR after other content is a line break someone dropped in. */
-function isEmptiedLine(root: HTMLElement, br: Node): boolean {
-	const beside = (step: "previousSibling" | "nextSibling") => {
-		let node = br[step];
-		while (node?.nodeType === 3 && !(node as Text).length) node = node[step];
-		return node;
-	};
-	if (br.parentNode !== root || beside("nextSibling")) return false;
-	const before = beside("previousSibling");
-	return !before || (before.nodeType === 3 && (before as Text).data.endsWith("\n"));
-}
-
 /** Browser editing can leave BR/block nodes; never use innerText (layout/whitespace dependent). */
 function segments(root: HTMLElement): Segment[] {
 	const result: Segment[] = [];
@@ -50,7 +36,7 @@ function segments(root: HTMLElement): Segment[] {
 		}
 		if (element.tagName === "BR") {
 			// Chromium's lone BR is an empty editor/paragraph placeholder.
-			if (node.parentNode?.childNodes.length === 1 || isEmptiedLine(root, node)) return;
+			if (node.parentNode?.childNodes.length === 1) return;
 			const index = childIndex(node);
 			result.push({ text: "\n", start: { node: node.parentNode!, offset: index }, end: { node: node.parentNode!, offset: index + 1 } });
 			return;
@@ -67,6 +53,15 @@ function segments(root: HTMLElement): Segment[] {
 	}
 	walk(root);
 	return result;
+}
+
+/** Deleting the last character of the final line makes Chromium hold that line
+ *  open with a BR. Call this only after a deletion: the same BR after a drop is
+ *  a line break from the dropped text. */
+export function removeEmptiedLinePlaceholder(root: HTMLElement): void {
+	let last = root.lastChild;
+	while (last?.nodeType === 3 && !(last as Text).length) last = last.previousSibling;
+	if (last?.nodeType === 1 && (last as Element).tagName === "BR" && !(last as Element).hasAttribute(PATH_CARET_ATTRIBUTE)) last.remove();
 }
 
 export function readPathInput(root: HTMLElement): string {

@@ -8,7 +8,7 @@ import { actionForBinding, eventBinding, kbdEventForAction } from "@/src/core";
 import { cn } from "../lib/utils";
 import {
 	adjacentPathRange, atomicPathRange, clampPathSelection, insertCitation, insertFilePaths, locateToken,
-	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, renderPathInput,
+	normalizePathEdit, normalizePathInputValue, pathInputStaticRange, PathInputHistory, readNativePathInputChips, readPathInput, readPathSelection, removeEmptiedLinePlaceholder, renderPathInput,
 	replacePathSelection, restorePathSelection,
 	type ChipHost, type PathEditSnapshot, type TextSelection,
 } from "./path-input-dom";
@@ -239,11 +239,12 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 				}
 			}
 		}
-		function input() {
+		function input(event: Event) {
 			if (composing.current) {
 				root.dataset.empty = normalizePathInputValue(readPathInput(root), callbacks.current.singleLine).length === 0 ? "true" : "false";
 				return;
 			}
+			if ((event as InputEvent).inputType?.startsWith("delete")) removeEmptiedLinePlaceholder(root);
 			const nextValue = readPathInput(root);
 			const selection = readPathSelection(root);
 			const previous = beforeEdit ?? snapshot();

@@ -65,30 +65,14 @@ test("BR/block fallback never reads visual labels or normalizes ordinary spaces"
 	assert.equal(readPathInput(root), "a\nb");
 });
 
-test("the BR holding an emptied final line open is not a newline", () => {
-	const root = editor();
-	const doc = root.ownerDocument, text = (value: string) => doc.createTextNode(value), br = () => doc.createElement("br");
-	for (const [nodes, value] of [
-		[[text(""), br()], ""],
-		[[br(), text("")], ""],
-		[[text("a\n"), br()], "a\n"],
-		[[text("a\n"), text(""), br(), text("")], "a\n"],
-	] as const) {
-		root.replaceChildren(...nodes);
-		assert.equal(readPathInput(root), value);
-		assert.equal(pathInputOffset(root, root, root.childNodes.length), value.length);
-		renderPathInput(root, value);
-		assert.equal(readPathInput(root), value);
-		assert.equal(root.querySelectorAll("br").length, value.endsWith("\n") ? 1 : 0, "only our caret line box is left");
-	}
-});
-
 test("dropped line breaks stay in the draft", async () => {
 	for (const [html, value] of [
 		["A<br>", "A\n"],
 		["<b>A</b><br>", "A\n"],
 		["<b>A</b><br><br>", "A\n\n"],
 		["<b>A<br></b>", "A\n"],
+		["A\n<br>", "A\n\n"],
+		["<br>", "\n"],
 		["<b>A<br></b><i>B</i>", "A\nB"],
 		['<span style="color:red">A<br></span><span>B</span>', "A\nB"],
 	] as const) {
@@ -383,26 +367,51 @@ test("Enter after typing into an empty composer keeps the browser-created text n
 	assert.equal(readPathInput(f.root), "Thiss is misspeled\n");
 });
 
-test("deleting the last typed character empties the field, and undo brings it back", async () => {
-	// Chromium types beside the empty boundary node, then on Backspace removes
-	// its own node and leaves that empty one with a placeholder BR.
-	const f = await fixture("");
-	await f.event("beforeinput", { inputType: "insertText", isComposing: false });
-	const typed = f.doc.createTextNode("a");
-	f.root.prepend(typed);
-	Object.assign(f.selection, { anchorNode: typed, anchorOffset: 1, focusNode: typed, focusOffset: 1 });
-	await f.event("input", { inputType: "insertText" });
+test("deleting the last character of the final line leaves no extra newline, and undo brings it back", async () => {
+	// Chromium holds the emptied line open with a BR, beside or without an empty text node.
+	for (const before of ["", "a\n", "`/notes.pdf`"]) for (const trailing of [true, false]) {
+		const f = await fixture(before);
+		f.select(before.length);
+		f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`)?.remove();
+		await f.event("beforeinput", { inputType: "insertText", isComposing: false });
+		const typed = f.doc.createTextNode("x");
+		f.root.append(typed);
+		Object.assign(f.selection, { anchorNode: typed, anchorOffset: 1, focusNode: typed, focusOffset: 1 });
+		await f.event("input", { inputType: "insertText" });
+		assert.equal(f.value, `${before}x`);
+		await f.event("beforeinput", { inputType: "deleteContentBackward", isComposing: false });
+		(f.root.lastChild as Text).data = "";
+		const br = f.doc.createElement("br");
+		if (trailing) f.root.insertBefore(br, f.root.lastChild); else f.root.append(br);
+		Object.assign(f.selection, { anchorNode: f.root, anchorOffset: f.root.childNodes.length, focusNode: f.root, focusOffset: f.root.childNodes.length });
+		await f.event("input", { inputType: "deleteContentBackward" });
+		assert.equal(f.value, before);
+		assert.equal(f.root.dataset.empty, String(!before));
+		assert.equal(f.root.querySelectorAll("br").length, before.endsWith("\n") ? 1 : 0, "only our caret line box is left");
+		await f.event("keydown", { key: "z", metaKey: true });
+		assert.equal(f.value, `${before}x`);
+		await cleanup?.(); cleanup = undefined;
+	}
+});
+
+test("a deletion leaves composing DOM and our own caret line box alone", async () => {
+	const composing = await fixture("");
+	composing.select(0);
+	await composing.event("compositionstart");
+	const br = composing.doc.createElement("br");
+	composing.root.replaceChildren(br, composing.doc.createTextNode(""));
+	await composing.event("input", { inputType: "deleteContentBackward", isComposing: true });
+	assert.ok(composing.root.firstChild === br, "nothing is removed while composing");
+	await cleanup?.(); cleanup = undefined;
+
+	const f = await fixture("a\n\n");
+	const caret = f.root.lastChild!;
+	f.select(3);
 	await f.event("beforeinput", { inputType: "deleteContentBackward", isComposing: false });
-	typed.remove();
-	f.root.append(f.doc.createElement("br"));
-	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 1, focusNode: f.root, focusOffset: 1 });
+	(f.root.firstChild as Text).data = "a\n";
 	await f.event("input", { inputType: "deleteContentBackward" });
-	assert.equal(f.value, "");
-	assert.equal(f.root.dataset.empty, "true", "the placeholder text shows again");
-	assert.equal(f.root.querySelector("br"), null);
-	await f.event("keydown", { key: "z", metaKey: true });
-	assert.equal(f.value, "a");
-	assert.deepEqual(f.writes, ["a", "", "a"]);
+	assert.equal(f.value, "a\n");
+	assert.ok(f.root.lastChild === caret, "the marked BR stays");
 });
 
 test("Enter, paste, word deletion and undo keep the composer's text nodes, chip and caret", async () => {
