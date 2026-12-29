@@ -35,7 +35,8 @@ async function mounted(handlers: Record<string, Handler> = {}, details: (word: W
   };
   const button = (label: string) => [...pronunciation().querySelectorAll("button")].find(b => text(b) === label);
   const close = () => container.querySelector<HTMLButtonElement>(".lr-words-panel__close button")!.click();
-  return { container, deps, open, pronunciation, button, close, unmount: () => mount.abort(), calls: () => deps.calls.filter(c => c.method === "get-pronunciations").map(c => (c.input as { itemIds: number[] }).itemIds) };
+  const openId = () => Number(container.querySelector<HTMLElement>(".lr-words-panel")!.dataset.id);
+  return { container, deps, open, pronunciation, button, close, openId, unmount: () => mount.abort(), calls: () => deps.calls.filter(c => c.method === "get-pronunciations").map(c => c.input) };
 }
 
 test("the pronunciation filter stays, but the grid offers no bulk button and starts no requests", async () => {
@@ -49,13 +50,12 @@ test("the pronunciation filter stays, but the grid offers no bulk button and sta
 
 test("Get pronunciation and its loading status are inline; returned rows get a disclosure", async () => {
   let release!: () => void;
-  const card = words().find(w => w.form === "刷卡")!;
   let fetched: ReturnType<typeof ok>["results"][number] | undefined;
   const page = await mounted({ "get-pronunciations": input => new Promise(resolve => { release = () => {
     const output = ok((input as { itemIds: number[] }).itemIds);
     fetched = output.results[0];
     resolve(output);
-  }; }) }, w => w.form === card.form && fetched ? { pronunciations: fetched.pronunciations, pronunciationsFetchedAt: fetched.fetchedAt } : {});
+  }; }) }, w => w.form === "刷卡" && fetched ? { pronunciations: fetched.pronunciations, pronunciationsFetchedAt: fetched.fetchedAt } : {});
   const box = await page.open("刷卡");
   assert.equal(box.closest('[data-section="pronunciation"]'), null);
   assert.doesNotMatch(text(box), /One small model call/);
@@ -64,7 +64,7 @@ test("Get pronunciation and its loading status are inline; returned rows get a d
   assert.equal(box.closest('[data-section="pronunciation"]'), null);
   assert.equal(text(box.querySelector('[role="status"]')), PRONUNCIATION.loading);
   assert.equal(page.button(PRONUNCIATION.get), undefined, "no second click while it runs");
-  assert.deepEqual(page.calls(), [[Number(page.container.querySelector(".lr-words-panel")!.getAttribute("data-id"))]]);
+  assert.deepEqual(page.calls(), [{ itemIds: [page.openId()] }]);
   release();
   await flush();
   const rows = page.container.querySelector('[data-section="pronunciation"]');
@@ -80,7 +80,9 @@ test("a failed first request keeps its error and Try again inline", async () => 
   const inline = page.pronunciation();
   assert.equal(inline.closest('[data-section="pronunciation"]'), null);
   assert.equal(text(inline.querySelector('[role="alert"]')), `${PRONUNCIATION.callFailed} ${PRONUNCIATION.nothingSaved}`);
-  assert.ok(page.button(PRONUNCIATION.retry));
+  page.button(PRONUNCIATION.retry)!.click();
+  await flush();
+  assert.deepEqual(page.calls(), Array(2).fill({ itemIds: [page.openId()] }));
 });
 
 test("an up-to-date word shows its rows and quiet Regenerate pronunciation, with no fetch date", async () => {
@@ -92,8 +94,11 @@ test("an up-to-date word shows its rows and quiet Regenerate pronunciation, with
   assert.doesNotMatch(text(box), /Fetched|Wrong\? Get it again/);
   regenerate.click();
   await flush();
-  assert.equal(page.calls().length, 1, "regenerating asks for just the open word");
   assert.ok(text(page.pronunciation()).includes("mǎidān"), "old rows survive a failure");
+  page.button(PRONUNCIATION.retry)!.click();
+  await flush();
+  const regenerateRequest = { itemIds: [page.openId()], regenerate: true };
+  assert.deepEqual(page.calls(), [regenerateRequest, regenerateRequest], "Regenerate bypasses the saved rows and Try again repeats it");
   choose(select(page.container, "language"), "ru");
   const multiple = await page.open("замок");
   assert.ok(!text(multiple).includes(PRONUNCIATION.multiple), "no Play, so no note about what Play says");
@@ -125,6 +130,7 @@ test("a failed call says so by the button with Try again; nothing is saved and t
   page.button(PRONUNCIATION.retry)!.click();
   await flush();
   assert.ok(text(page.pronunciation()).includes(PRONUNCIATION.wordFailed));
+  assert.deepEqual(page.calls(), Array(3).fill({ itemIds: [page.openId()] }), "Update and its retries never bypass saved rows");
 });
 
 test("with no model pinned there is an actionable message without a fetch button, and any stale rows remain marked", async () => {

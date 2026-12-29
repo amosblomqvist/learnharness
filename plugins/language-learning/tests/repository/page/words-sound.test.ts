@@ -11,7 +11,7 @@ import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
 import { HEARING_NEEDS_SPEECH, PRONUNCIATION, SET_UP_SPEECH } from "../../../src/repository/page/words-text.ts";
 import { REGENERATE_NOTE } from "../../../src/speech/audio-control-parts.ts";
-import { change, choose, fakeDeps, flush, newDocument, overview, select, trackFocus } from "../words-dom.ts";
+import { change, choose, fakeDeps, flush, newDocument, overview, press, select, trackFocus } from "../words-dom.ts";
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
 
 const text = (node: Element | null) => node?.textContent ?? "";
@@ -119,6 +119,57 @@ test("the word panel uses the transcript's player and opening a word only looks 
   assert.equal(other.querySelector(".lh-player__wave")!.getAttribute("data-mode"), "empty", "a cache miss keeps the empty waveform");
   assert.ok(page.fake.lookups.some(([t, l]) => t === "刷卡" && l === "zh"));
   assert.equal(page.fake.loads.length, 0, "opening an uncached word never buys a clip");
+});
+
+test("a changed notification restores focus to the replacement tile's Play button without scrolling", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  let focusOptions: FocusOptions | undefined;
+  const active = trackFocus(page.document, options => { focusOptions = options; });
+  const play = () => page.tile("服务员").querySelector<HTMLButtonElement>(".lr-words-play")!;
+  const old = play();
+  old.focus();
+  page.deps.notify("changed");
+  await flush();
+  assert.ok(play() !== old, "the tile's Play was replaced");
+  assert.ok(active() === play(), "the new Play for the same word has focus, not its open button");
+  assert.equal(focusOptions?.preventScroll, true);
+});
+
+test("the full word player keeps its arrows and focus; Escape from the player closes the panel", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const active = trackFocus(page.document);
+  const panel = await page.open("服务员");
+  const player = panel.querySelector('[data-testid="listening-audio"]')!;
+  const controls = [...player.querySelectorAll<HTMLButtonElement>("button")].filter(button => !button.hidden && !button.closest("[hidden]"));
+  for (const testId of ["listening-play", "listening-slow", "listening-regenerate"]) {
+    assert.ok(controls.some(button => button.dataset.testid === testId));
+  }
+  for (const button of controls) {
+    button.focus();
+    for (const key of ["ArrowLeft", "ArrowRight"]) {
+      assert.equal(press(button, key).defaultPrevented, false, `leave ${key} on ${button.dataset.testid ?? button.textContent} alone`);
+      assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+      assert.ok(active() === button, "focus stays in the original player");
+    }
+  }
+  assert.equal(press(active()!, "Escape").defaultPrevented, true);
+  assert.equal(page.container.querySelector(".lr-words-panel"), null);
+  assert.ok(active() === page.tile("服务员").querySelector(".lr-words-tile__open"));
+});
+
+test("the small Play buttons on tiles and quotes still step through words", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const panel = await page.open("买单");
+  const quotePlay = panel.querySelector("[data-section='met'] .lr-words-play")!;
+  assert.equal(press(quotePlay, "ArrowRight").defaultPrevented, true);
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 服务员");
+  assert.equal(press(page.tile("服务员").querySelector(".lr-words-play")!, "ArrowLeft").defaultPrevented, true);
+  await flush();
+  assert.equal(panel.getAttribute("aria-label"), "Word page: 买单");
 });
 
 test("the word's Play: a busy state while loading, then Pause while playing and Resume once paused; Slower plays at 0.75×", async () => {
