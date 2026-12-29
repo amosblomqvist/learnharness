@@ -263,8 +263,15 @@ it("queue keys stay local and restore only eligible focus as actions disappear",
 	press(triggerRef.current!, "ArrowDown");
 	assert.equal(document.activeElement, action("Cancel A/same.md"));
 
+	const successor = action("Cancel B/same.md");
+	const scroller = successor.closest("ul")!;
+	const rect = (top: number, bottom: number) => ({ top, bottom } as DOMRect);
+	scroller.getBoundingClientRect = () => rect(0, 100);
+	scroller.scrollTop = 20;
+	successor.getBoundingClientRect = () => rect(140, 164);
 	await render([{ ...waiting[0], state: "running" }, waiting[1]], true);
-	assert.equal(document.activeElement, action("Cancel B/same.md"), "promotion moves focus to the remaining action");
+	assert.equal(document.activeElement, successor, "promotion moves focus to the remaining action");
+	assert.equal(scroller.scrollTop, 84, "reveal the successor by scrolling only the queue");
 	await render([{ ...waiting[0], state: "done" }, { ...waiting[1], state: "cancelled" }], false);
 	assert.equal(document.activeElement, action("Close import list"));
 	await render([], false);

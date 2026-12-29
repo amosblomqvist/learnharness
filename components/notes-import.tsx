@@ -176,8 +176,19 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss, trigge
 		const doc = lost.button.ownerDocument;
 		if (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== lost.button) return;
 		const actions = importActions(rootRef.current);
-		const next = actions[Math.min(Math.max(lost.index, 0), actions.length - 1)] ?? triggerRef?.current ?? null;
-		if (next && isInteractionScopeEligible(next, interactions)) placeFocus(next);
+		const successor = actions[Math.min(Math.max(lost.index, 0), actions.length - 1)];
+		const next = successor ?? triggerRef?.current ?? null;
+		if (!next || !isInteractionScopeEligible(next, interactions)) return;
+		placeFocus(next);
+		// Reveal a successor within the list without scrolling the page or
+		// making automatic focus count as a keyboard choice for Enter.
+		const scroller = successor?.closest("ul");
+		if (scroller && doc.activeElement === successor) {
+			const view = scroller.getBoundingClientRect();
+			const button = next.getBoundingClientRect();
+			if (button.top < view.top) scroller.scrollTop += button.top - view.top;
+			else if (button.bottom > view.bottom) scroller.scrollTop += button.bottom - view.bottom;
+		}
 	}, [files, importing, interactions, triggerRef]);
 
 	const shown = files.length > 0;
@@ -206,7 +217,7 @@ export function NotesImportFiles({ files, importing, onCancel, onDismiss, trigge
 	if (!shown) return null;
 	const finished = files.filter(({ state }) => state === "done" || state === "failed").length;
 	const total = files.filter(({ state }) => state !== "cancelled").length;
-	const buttonClass = "grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent";
+	const buttonClass = "grid size-6 shrink-0 place-items-center rounded text-muted-foreground transition-colors hover:bg-accent focus:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 	return (
 		<div ref={rootRef} role="group" aria-label="Notes import queue" className="w-72 max-w-full rounded-xl border bg-card/85 p-2 text-xs shadow-lg backdrop-blur"
 			onKeyDown={(event) => {
