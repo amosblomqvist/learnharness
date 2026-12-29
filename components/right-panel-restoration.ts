@@ -21,6 +21,7 @@ function mountRegistered(boundary: SurfaceBoundary, source: RegisteredSidePanelS
 	body.setAttribute("role", "region");
 	body.setAttribute("aria-label", source.title);
 	body.dataset.pluginShortcutOwner = source.pluginId;
+	body.dataset.pluginShortcutView = source.id;
 	body.className = "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden";
 	const scroll = doc.createElement("div");
 	scroll.className = "min-h-0 flex-1 overflow-auto";

@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import puppeteer from "puppeteer-core";
+import { buildSubagentSteer } from "../src/core/contracts/jobs.ts";
 import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -22,7 +23,7 @@ const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "lh-dock-smo
 const data = path.join(home, "data"), auth = path.join(home, "auth.json");
 const id = "dock-smoke";
 const plugin = path.join(data, "plugins", id, "dist");
-const chat = "chat_dock_smoke";
+const chat = "chat_dock_smoke", planChat = "chat_dock_plan", demoChat = "chat_dock_demos", replayChat = "chat_dock_replay";
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1" };
 let server, browser, logs = "";
 try {
@@ -33,7 +34,7 @@ try {
 	json(path.join(data, "plugins-state.json"), { version: 1, communityEnabled: true, enabled: { [id]: true } });
 	json(path.join(plugin, "manifest.json"), { apiVersion: 1, id, name: "Dock smoke", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" });
 	fs.writeFileSync(path.join(plugin, "main.js"), `export function activate(ctx) {
-  const stats = window.__dockSmoke = { logs: [], opens: {}, popovers: 0 };
+  const stats = window.__dockSmoke = { logs: [], opens: {}, popovers: 0, entries: [] };
   let captured;
   const action = (id, name, run, location = 'sidebar') => {
     ctx.registerAction({ id, name, run }); ctx.placeAction({ id, actionId: id, location, ...(location === 'top-bar' ? {sessions:['teaching']} : {}) });
@@ -81,17 +82,39 @@ try {
   action('use', 'Use old dock target', () => {
     try { open('openFloatingWindow','Stale proof',true,captured); } catch (e) { stats.stale=e.message; }
   });
+  action('inspect-transcript', 'Inspect replay transcript', context => { stats.transcript = context.view.transcript.map(row => row.id); }, 'top-bar');
+  ctx.registerTranscriptEntryAction({ id: 'inspect-entry',
+    button: entry => entry.kind === 'artifact' ? {label:'Inspect replay artifact'} : null,
+    run: ({entry, signal}) => { stats.entries.push({id:entry.id, signal}); }
+  });
 }`);
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	const at = "2026-11-01T00:00:00.000Z";
 	const teach = (id, content) => ({ id, role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content, stopReason: "stop", timestamp: 2 });
 	const tree = { nodes: [{ id: "alpha", title: "Alpha" }, { id: "beta", title: "Beta" }], edges: [{ from: "alpha", to: "beta" }], version: 1 };
-	json(path.join(data, "chats", chat + ".json"), { version: 1, id: chat, title: "Dock smoke lesson", kind: "teach", createdAt: at, updatedAt: at, tree, messages: [
+	const planMessages = [
 		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
 		teach("plan", [{ type: "toolCall", id: "plan_init_call", name: "plan_init", arguments: { tree } }]),
 		{ id: "plan_result", role: "toolResult", toolCallId: "plan_init_call", toolName: "plan_init", content: [{ type: "text", text: "ok" }], details: { ok: true, tree }, isError: false, timestamp: 2 },
 		teach("teaching", [{ type: "text", text: "The teaching passage belongs to Alpha." }, { type: "toolCall", id: "alpha_check", name: "quiz", arguments: { type: "check", nodeId: "alpha", question: "Can Plan follow its link?", options: [{ label: "Yes" }, { label: "No" }], correctAnswer: "Yes", explanation: "Yes." } }]),
+	];
+	for (const [id, title] of [[chat, "Dock smoke lesson"], [planChat, "Another Plan lesson"]]) {
+		json(path.join(data, "chats", id + ".json"), { version: 1, id, title, kind: "teach", createdAt: at, updatedAt: at, tree, messages: planMessages });
+	}
+	const demoHtml = `<!doctype html><body style="margin:0;height:160px"><button id="count" onclick="this.textContent = Number(this.textContent) + 1">0</button></body>`;
+	json(path.join(data, "chats", demoChat + ".json"), { version: 1, id: demoChat, title: "Demo dock smoke", kind: "teach", createdAt: at, updatedAt: at, messages: [
+		{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+		...['Counter demo', 'Another demo'].map((title, i) => buildSubagentSteer(
+			{ id: `demo${i}`, kind: "demo", toolCallId: `demo_call${i}` }, { title, html: demoHtml, tested: true },
+		)),
 	] });
+	const beforeReplay = { id: "before", role: "user", timestamp: 1, content: "Before the demos" };
+	const afterReplay = { id: "after", role: "user", timestamp: 3, content: "After the demos" };
+	const replayDemos = ["Inline replay demo", "Docked replay demo"].map((title, i) => buildSubagentSteer(
+		{ id: `replay${i}`, kind: "demo", toolCallId: `replay_call${i}` }, { title, html: demoHtml, tested: true },
+	));
+	json(path.join(data, "chats", replayChat + ".json"), { version: 1, id: replayChat, title: "Replay dock smoke", kind: "teach",
+		createdAt: at, updatedAt: at, messages: [beforeReplay] });
 	const requestedPort = Number(process.env.LH_DOCK_SMOKE_PORT ?? 0);
 	assert.ok(Number.isInteger(requestedPort) && requestedPort >= 0 && requestedPort <= 65535, "Invalid LH_DOCK_SMOKE_PORT");
 	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
@@ -134,7 +157,19 @@ try {
 	const absent = selector => page.waitForSelector(selector, { hidden: true });
 	const click = async selector => { await visible(selector); await page.click(selector); };
 	const action = label => click(`button[aria-label="${label}"]`);
-	const gotoChat = () => page.goto(`${origin}/chat/${chat}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+	let fixtureEnabled = true;
+	const setFixtureEnabled = async enabled => {
+		await page.evaluate((id, enabled) => window.__lhPluginWindow.manager.setEnabled(id, enabled), id, enabled);
+		fixtureEnabled = enabled;
+	};
+	const gotoChat = async (id = chat) => {
+		await page.goto(`${origin}/chat/${id}`, { waitUntil: "domcontentloaded", timeout: 120_000 });
+		if (!fixtureEnabled) return;
+		// The fixture's late-loaded toolbar actions move the Plan chip. Wait for
+		// the last action's width probe, even if the button itself overflows.
+		await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-testid="plugin-top-bar-actions"] > [aria-hidden="true"] > span'))
+			.some(probe => probe.textContent === 'Inspect replay transcript'));
+	};
 	const float = '[data-testid="plugin-floating-window"]';
 	const cover = '[data-plugin-session-surface-frame]';
 	const helper = '[data-testid="side-thread-input"]';
@@ -149,14 +184,19 @@ try {
 	const pin = title => action(`Pin ${title} to right panel`);
 	const unpin = title => action(`Unpin ${title}`);
 	const select = title => click(`${panel} [role="tab"][title="${title}"]`);
-	const close = title => click(`${panel} button[aria-label="Close ${title}"]`);
+	const panelSettled = () => page.waitForFunction(() => !document.querySelector('[data-right-panel][data-right-panel-motion]'));
+	const close = async title => {
+		// The header buttons have a box before the opening split stops clipping them.
+		await panelSettled();
+		await click(`${panel} button[aria-label="Close ${title}"]`);
+	};
 	await action("Open ordinary cover"); await visible(cover);
 	assert.equal(await page.$('[aria-label="Pin Plain proof to right panel"]'), null);
 	await click(`${cover} [data-page-surface-corner-close]`); await absent(cover);
 	if (!forceFallback) {
 		await action('Open other tab'); await action('Open second tab'); await select('Other tab');
 		await action('Hide right panel'); await absent(panel);
-		await page.waitForFunction(() => !document.querySelector('[data-right-panel][data-right-panel-motion]'));
+		await panelSettled();
 	}
 	await action("Open dockable window"); await visible(float);
 	await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Window proof draft");
@@ -320,7 +360,8 @@ try {
 	assert.ok(await page.evaluate(() => document.activeElement === window.__planLink));
 	await page.waitForFunction((graph, panned) => document.querySelector(graph).style.transform !== panned, {}, graph, panned);
 	assert.equal((await transform()).match(/scale\(.*\)/)?.[0], panned.match(/scale\(.*\)/)?.[0], 'same zoom in the narrower tab');
-	await visible(`${panel} ${link}`); await page.keyboard.press('Enter');
+	// Space does not follow a link, and no keyboard route leads to this one.
+	await click(`${panel} ${link}`);
 	assert.equal(new URL(page.url()).hash, '#message-teaching'); await visible(`${panel} ${plan}`);
 	await unpin('Plan'); await visible(link);
 	await page.waitForFunction((graph, panned) => document.querySelector(graph).style.transform === panned, {}, graph, panned);
@@ -329,7 +370,7 @@ try {
 	await click('[data-testid="plan-chip"]'); await visible(plan); await pin('Plan'); await visible(`${panel} ${plan}`);
 	await click(link); await visible(`${panel} ${plan}`);
 	await close('Plan'); await absent(plan);
-	await click('[data-testid="plan-chip"]'); await pin('Plan'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
 	await action('Open dockable cover'); await pin('Cover proof'); await visible(`${panel} ${cover}`);
 	const beforeLeave = await counts('Cover proof');
 	await click('[aria-label="Home"]');
@@ -341,6 +382,18 @@ try {
 	await click(`button[data-session-id="${chat}"]`); await visible('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`); await absent(cover);
 	assert.ok(await page.evaluate(() => !document.querySelector('[data-testid="plan-popup"]').contains(document.activeElement)));
 	await close('Plan'); await absent(plan); await absent(panel);
+	await gotoChat(planChat); await visible('[data-testid="plan-chip"]');
+	assert.equal(await page.$(plan), null, 'the Plan dock preference does not create an opening in another session');
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
+	await click(`${panel} ${link}`); assert.equal(new URL(page.url()).hash, '#message-teaching'); await visible(`${panel} ${plan}`);
+	await click('[data-testid="plan-chip"]'); await absent(plan);
+	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
+	await unpin('Plan'); await visible(`[data-page-main-body] ${plan}`);
+	await click(link); await absent(plan);
+	await click('[data-testid="plan-chip"]'); await visible(`[data-page-main-body] ${plan}`);
+	await click('[data-testid="plan-popup-close"]'); await absent(plan);
+	await gotoChat(); await visible('[data-testid="plan-chip"]');
+	assert.equal(await page.$(plan), null, 'a closed Plan does not restore on return');
 
 	const rememberedFloat = `${float}[aria-label="Remembered float"]`;
 	const rememberedInput = '[aria-label="Remembered float draft"]';
@@ -373,7 +426,17 @@ try {
 	await page.waitForSelector(`[data-right-panel][hidden] ${rememberedCover}`);
 	assert.equal(await page.$(`[data-page-main-body] ${rememberedCover}`), null, 'remembered cover goes straight to its saved hidden tab');
 	await action('Show right panel'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await gotoChat(demoChat); await visible('button[aria-label="Open remembered cover"]');
+	assert.equal(await page.$(rememberedCover), null, 'the dock preference does not open a window by itself');
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
+	await close('Remembered cover'); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`${panel} ${rememberedCover}`);
 	await unpin('Remembered cover'); await visible(`[data-page-main-body] ${rememberedCover}`);
+	await click(`${rememberedCover} [data-page-surface-corner-close]`); await absent(rememberedCover);
+	await action('Open remembered cover'); await visible(`[data-page-main-body] ${rememberedCover}`);
 	await gotoChat(); await visible(rememberedFloat); await absent(rememberedCover);
 	await pin('Remembered float'); await visible(`${panel} ${rememberedFloat}`);
 	await gotoChat(); await visible(`${panel} ${rememberedFloat}`);
@@ -399,7 +462,7 @@ try {
 	await page.setViewport({ width: 1440, height: 900 }); await visible(`${panel} ${float}`);
 	await liveIdentity('Window proof', true);
 	const beforeDisable = await counts('Window proof');
-	await page.evaluate(id => window.__lhPluginWindow.manager.setEnabled(id, false), id);
+	await setFixtureEnabled(false);
 	await absent(float); await absent(panel);
 	assert.equal((await counts('Window proof')).close, beforeDisable.close);
 	assert.equal((await counts('Window proof')).cleanup, beforeDisable.cleanup + 1);
@@ -431,8 +494,156 @@ try {
 	assert.ok(near(savedNative, await page.$eval(nativeFloat, elem => elem.getBoundingClientRect().toJSON())), 'native Side Question returns at saved frame');
 	assert.ok(await page.$eval(nativeFloat, el => !el.contains(document.activeElement)), 'restored native float does not take focus');
 	await action("Close side conversation"); await absent(nativeFloat);
+	const gotoDemos = () => gotoChat(demoChat);
+	const demoOpen = title => click(`[aria-label="Open ${title} in right panel"]:not([disabled])`);
+	const iframe = '[data-testid="demo-iframe"]';
+	const counter = `${iframe}[title="Counter demo"]`;
+	const demoPanel = `${panel} ${counter}`;
+	const demoInline = `[data-page-main-body] ${counter}`;
+	const counterFrame = async selector => (await (await visible(selector)).contentFrame());
+	const emitError = async selector => (await counterFrame(selector)).evaluate(() => {
+		window.dispatchEvent(new ErrorEvent("error", { message: "fixture error" }));
+	});
+	const expectCount = async (selector, count) => {
+		const frame = await counterFrame(selector);
+		await frame.waitForFunction(value => document.querySelector("#count")?.textContent === value, {}, String(count));
+	};
+	await gotoDemos(); await visible('[data-testid="demo-preview"]');
+	assert.equal(await page.$(iframe), null, 'opening a session does not execute its demos');
+	const opener = '[data-testid="demo-preview"][aria-label="Open Counter demo in right panel"]:not([disabled])';
+	await visible(opener); await page.focus(opener); await page.keyboard.press('Space');
+	await visible(demoPanel);
+	assert.ok(await page.$eval(demoPanel, el => el.clientHeight > 160), 'a docked demo gets the available viewport');
+	assert.ok(await page.$eval(demoPanel, el => {
+		const footer = el.nextElementSibling;
+		return footer?.matches('[data-testid="demo-actions"]') && footer.getBoundingClientRect().top >= el.getBoundingClientRect().bottom - 1;
+	}), 'the docked action strip sits below the demo canvas');
+	await (await counterFrame(demoPanel)).click("#count");
+	await demoOpen('Another demo'); await absent(demoPanel);
+	assert.equal((await page.$$(iframe)).length, 2);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
+	await action('Hide right panel'); await absent(panel);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 1);
+	await emitError(demoPanel);
+	const chip = '[data-testid="demo-error-chip"]';
+	const inlineChip = `[data-page-main-body] ${chip}`;
+	const panelChip = `${panel} ${chip}`;
+	await visible(panelChip);
+	assert.match(await page.$eval(panelChip, element => element.textContent), /fixture error/);
+	await action('Show Counter demo inline');
+	await expectCount(demoInline, forceFallback ? 0 : 1);
+	await page.waitForFunction(selector => document.querySelector(selector)?.clientHeight === 160, {}, demoInline);
+	if (forceFallback) assert.equal(await page.$(inlineChip), null, 'a fresh iframe does not inherit old errors');
+	else await visible(inlineChip);
+	await emitError(demoInline);
+	await visible(inlineChip);
+	await pin('Counter demo'); await expectCount(demoPanel, forceFallback ? 0 : 1);
+	if (forceFallback) assert.equal(await page.$(panelChip), null, 'repinning also clears the restarted iframe');
+	else await visible(panelChip);
+	await close('Counter demo'); assert.equal(await page.$(counter), null);
+	await demoOpen('Counter demo'); await expectCount(demoPanel, 0);
+	await close('Counter demo');
+	const another = `${panel} ${iframe}[title="Another demo"]`;
+	await (await counterFrame(another)).evaluate(() => document.querySelector('#count').click());
+	await expectCount(another, 1);
+	const sessionRow = chatId => `[data-testid="session-row"][data-session-id="${chatId}"]`;
+	const openSidebar = 'button[aria-label="Open sidebar"]:not([aria-hidden="true"])';
+	if (await page.$(openSidebar)) await click(openSidebar);
+	await click(sessionRow(chat)); await visible('[data-testid="plan-chip"]');
+	assert.equal(await page.$(iframe), null, 'the live demo does not cross the session boundary');
+	await click(sessionRow(demoChat));
+	await expectCount(another, 0);
+	assert.equal(await page.$(`${iframe}[title="Counter demo"]`), null, 'closed tab stays closed on return');
+	await gotoDemos(); await expectCount(another, 0);
+
+	// Drive a real Chat attachment with synthetic SSE. There is a paint
+	// after the replay reset but before either marker arrives again.
+	await setFixtureEnabled(true);
+	await page.evaluateOnNewDocument(({ chatId, demos, before, after }) => {
+		if (location.pathname !== `/chat/${chatId}`) return;
+		let events, active = false, recovering = false, settled = false;
+		window.EventSource = class extends EventTarget {
+			constructor(url) { super(); if (url === '/api/events') events = this; }
+			addEventListener(name, callback, options) {
+				super.addEventListener(name, callback, options);
+				if (name === 'turn-started') window.__demoReplayStart = () => {
+					active = true;
+					events.dispatchEvent(new MessageEvent(name, { data: JSON.stringify({ chatId }) }));
+				};
+			}
+			close() {}
+		};
+		const realFetch = window.fetch;
+		const encoder = new TextEncoder();
+		const wire = value => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);
+		const base = `/api/chats/${chatId}`;
+		const send = (stream, messages) => messages.forEach(message => stream.enqueue(wire({ type: 'message_start', message })));
+		window.fetch = async (request, init) => {
+			if (request === `${base}/stream`) return new Response(new ReadableStream({ start(stream) {
+				if (!recovering) {
+					send(stream, [...demos, after]);
+					window.__demoReplayDrop = () => { recovering = true; stream.error(new Error('Fixture stream interrupted')); };
+				} else {
+					window.__demoReplayResume = () => send(stream, demos);
+					window.__demoReplaySettle = () => { settled = true; stream.enqueue(wire({ type: 'turn-settled' })); stream.close(); };
+				}
+			} }));
+			const response = await realFetch(request, init);
+			if (request !== base) return response;
+			const record = await response.json();
+			return Response.json({ ...record, turnInFlight: active && !settled, messages: settled ? [before, ...demos, after] : recovering ? [before, after] : [before] });
+		};
+	}, { chatId: replayChat, demos: replayDemos, before: beforeReplay, after: afterReplay });
+	await gotoChat(replayChat);
+	await page.waitForFunction(() => typeof window.__demoReplayStart === 'function');
+	await page.evaluate(() => window.__demoReplayStart());
+	await demoOpen('Inline replay demo'); await action('Show Inline replay demo inline');
+	await demoOpen('Docked replay demo');
+	const inline = `[data-page-main-body] ${iframe}[title="Inline replay demo"]`;
+	const dockedDemo = `${panel} ${iframe}[title="Docked replay demo"]`;
+	for (const selector of [inline, dockedDemo]) {
+		await expectCount(selector, 0);
+		await (await counterFrame(selector)).evaluate(() => document.querySelector('#count').click());
+	}
+	const artifactAction = '[aria-label="Inspect replay artifact"]';
+	await visible(artifactAction);
+	await page.$eval(artifactAction, button => button.click());
+	assert.equal(await page.evaluate(() => window.__dockSmoke.entries.length), 1);
+	await page.evaluate(selectors => { window.__keptDemos = selectors.map(selector => {
+		const node = document.querySelector(selector); return [node, node.contentWindow];
+	}); }, [inline, dockedDemo]);
+	const expectLiveDemos = async () => {
+		for (const selector of [inline, dockedDemo]) await expectCount(selector, 1);
+		assert.ok(await page.evaluate(selectors => selectors.every((selector, i) => {
+			const node = document.querySelector(selector);
+			return node === window.__keptDemos[i][0] && node.contentWindow === window.__keptDemos[i][1];
+		}), [inline, dockedDemo]));
+	};
+	await page.evaluate(() => window.__demoReplayDrop());
+	await page.waitForFunction(() => typeof window.__demoReplayResume === 'function');
+	await page.waitForFunction(selector => window.__dockSmoke.entries[0].signal.aborted && !document.querySelector(selector), {}, artifactAction);
+	await action('Hide right panel');
+	await action('Inspect replay transcript');
+	await action('Show right panel');
+	assert.deepEqual(await page.evaluate(() => window.__dockSmoke.transcript), ['before', 'after']);
+	assert.ok(await page.$eval(inline, element => {
+		const after = Array.from(document.querySelectorAll('[data-learner-passage]')).find(row => row.textContent.includes('After the demos'));
+		return element.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING;
+	}), 'the live inline demo stays before the later row while replay waits');
+	await expectLiveDemos();
+	await page.evaluate(() => window.__demoReplayResume());
+	await visible(artifactAction);
+	await page.$eval(artifactAction, button => button.click());
+	assert.ok(await page.evaluate(() => {
+		const [old, fresh] = window.__dockSmoke.entries;
+		return old.signal.aborted && !fresh.signal.aborted && old.id !== fresh.id;
+	}));
+	await expectLiveDemos();
+	await page.evaluate(() => window.__demoReplaySettle());
+	await page.waitForFunction(() => window.__dockSmoke.entries[1].signal.aborted);
+	await expectLiveDemos();
 	assert.deepEqual(errors, []); assert.deepEqual(writes, []);
-	console.log(`Live cover/window/Plan pin/unpin, registered placement/geometry restoration and native Side Question remembered mode passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
+	console.log(`Live cover/window/Plan pin/unpin, registered placement/geometry restoration, native Side Question remembered mode, and demo docking/restoration/replay passed on ${await browser.version()} (${forceFallback ? 'forced capability-absent Chromium; not Safari' : 'native moveBefore'}, real fonts).`);
 } catch (error) {
 	console.error(logs); throw error;
 } finally {

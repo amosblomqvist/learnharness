@@ -254,12 +254,49 @@ describe("chat server render (React development build)", () => {
 		assert.deepEqual(stepsInOrder(html), ["AGENT’S THINKING", "read", "AGENT’S THINKING"]);
 	});
 
+	const probe = [prose("assessment", "fixture prose before")];
+	const plan = [...probe, ...toolStep("probe_done"), buildProbeHandoffSteer("chat_dev_render"), prose("plan", "fixture prose after")];
+	const quiz = assistant("teach", [{ type: "toolCall", id: "quiz", name: "quiz", arguments: { nodeId: "lesson", question: "Why?" } }], "toolUse");
+	const answer = newAnswerResult("quiz", "quiz", { kind: "quiz", questionText: "Why?", answers: [], dontKnow: true, answeredAt: "fixture" });
+	const teach = [...plan, quiz, answer];
+
+	for (const [phase, messages, dividers] of [
+		["probe", probe, []],
+		["plan", plan, ["Planning"]],
+		["teach", teach, ["Planning", "Teaching"]],
+	] as const) {
+		it(`shows no phase label in the teaching session header during ${phase}`, () => {
+			const { document } = parseHTML(renderChat(messages));
+			const header = document.querySelector("header [data-plugin-chrome-title]")?.closest("header");
+			assert.ok(header);
+			assert.doesNotMatch(header.textContent, /Probing|Planning|Teaching/i);
+			const cuts = document.querySelectorAll('[data-page-main-body] [data-testid^="phase-divider-"]');
+			assert.deepEqual([...cuts].map(cut => cut.textContent), dividers);
+		});
+	}
+
 	it("keeps the teaching cut after the plan presentation inside an assistant group", () => {
-		const quiz = assistant("teach", [{ type: "toolCall", id: "quiz", name: "quiz", arguments: { nodeId: "lesson", question: "Why?" } }], "toolUse");
-		const answer = newAnswerResult("quiz", "quiz", { kind: "quiz", questionText: "Why?", answers: [], dontKnow: true, answeredAt: "fixture" });
-		const html = renderChat([prose("assessment", "fixture prose before"), ...toolStep("probe_done"),
-			buildProbeHandoffSteer("chat_dev_render"), prose("plan", "fixture prose after"), quiz, answer]);
-		assert.deepEqual(stepsInOrder(html), ["fixture prose before", "transcript-prose-rule", "phase-divider-plan", "fixture prose after", "phase-divider-teach", "answered-card"]);
+		assert.deepEqual(stepsInOrder(renderChat(teach)), ["fixture prose before", "transcript-prose-rule", "phase-divider-plan", "fixture prose after", "phase-divider-teach", "answered-card"]);
+	});
+
+	it("spaces full Research and PDF briefs as cards, but keeps compact completion lines in the work run", () => {
+		const pdfJob = { ...researchJob, kind: "pdf" as const, id: "job-pdf", toolCallId: "call-pdf" };
+		const pdf = { path: "fixture.pdf", question: "What is on page one?", pagesRead: [], pagesConsulted: [] };
+		const cases = [
+			[researchJob, researchFailed, "research-brief-card", true],
+			[researchJob, researchFinished, "research-complete-badge", false],
+			[pdfJob, { ...pdf, brief: "PDF failed: fixture failure." }, "pdf-brief-card", true],
+			[pdfJob, { ...pdf, brief: "A saved result from the PDF reader." }, "pdf-complete-badge", false],
+		] as const;
+		const thought = assistant("thought", [{ type: "thinking", thinking: "Consider the result." }]);
+		for (const [job, result, testId, full] of cases) {
+			const { document } = parseHTML(renderChat([buildSubagentSteer(job, result), thought]));
+			assert.ok(document.querySelector(`[data-testid="${testId}"]`), `renders ${testId}`);
+			const row = document.querySelector('[data-slot="collapsible-trigger"]')?.closest(".lh-transcript-action-entry");
+			assert.ok(row, `Thinking follows ${testId}`);
+			assert.equal(row.previousElementSibling?.className, full ? "lh-transcript-space lh-transcript-space-change" : "lh-transcript-space", testId);
+			assert.equal(document.querySelector('[data-testid="transcript-prose-rule"]'), null, "neither seam is a prose boundary");
+		}
 	});
 
 	it("gives a sub-agent return one leading rule, not a sandwich", () => {
