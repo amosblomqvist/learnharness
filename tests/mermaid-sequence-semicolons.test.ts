@@ -60,6 +60,7 @@ test("an already valid sequence renders with its original separators and escaped
 
 test("keeps the original error for ambiguous text or an unsuccessful retry", () => {
 	assertOriginalError("sequenceDiagram\n  K->>A: one; more text");
+	assertOriginalError("sequenceDiagram\n  A->>B: first; B: ->>A: second");
 	assertOriginalError("sequenceDiagram\n  Note over K: one; CNI: two");
 	assertOriginalError(`${REPORT}\n  K ??? A`);
 });

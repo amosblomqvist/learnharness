@@ -142,7 +142,9 @@ function escapeSequenceMessageSemicolon(chart: string, error: unknown): string |
 	const index = error.line - 1;
 	const line = lines[index];
 	const colon = error.column - 1;
-	if (line === undefined || !/^:[ \t]+[^\s;]/.test(line.slice(colon))) return null;
+	// The continuation must be plain prose up to the next statement boundary.
+	// For example, `B: ->>A: text` could be an attempted arrow, not label text.
+	if (line === undefined || !/^:[ \t]+\p{L}[\p{L}\p{M}\p{N}\t ,.!?'"()]*(?:;|\r?$)/u.test(line.slice(colon))) return null;
 	const boundary = /;[ \t]+[A-Za-z]\w*$/.exec(line.slice(0, colon));
 	if (!boundary) return null;
 
