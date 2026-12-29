@@ -1,8 +1,10 @@
 /** Sound on the word page, with a fake speech part: Play on tiles that never opens the panel, Play with Slower in
  * the panel, Play only on right, natural quotes, one playback slot, and the page without speech. */
 import assert from "node:assert/strict";
+import { resolveObjectURL } from "node:buffer";
 import { test } from "node:test";
-import { mountWordsView } from "../../../src/repository/page/words-view.ts";
+import type { PluginFrontendContext } from "learnharness-plugin-api";
+import { activate as activateRepository } from "../../../src/repository/main.ts";
 import { createSpeechReadiness, type WordSound } from "../../../src/repository/page/word-sound.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
@@ -13,37 +15,41 @@ import { change, fakeDeps, flush, newDocument, overview, trackFocus } from "../w
 import { billDetail, plainDetail } from "./word-panel-fixtures.ts";
 
 const text = (node: Element | null) => node?.textContent ?? "";
-function fakeSound(speaks: boolean) {
+function fakeSound(ready: boolean) {
   const loads: [string, string][] = [];
   const lookups: [string, string][] = [];
   const regenerates: string[] = [];
   const store = createPlaybackStore();
-  let claims = 0, pauses = 0;
+  const played: string[] = [];
+  let claims = 0, pauses = 0, voice = 1;
   /** While set, loads wait until `release()`. */
   let held: (() => void)[] | null = null;
   const claim = store.claimPlayback;
   store.claimPlayback = stop => { claims++; claim(stop); };
   const made: PlayerMedia[] = [];
   const media = (): PlayerMedia => {
-    const m = { play: async () => {}, pause() { pauses++; }, load() {}, currentTime: 0, onended: null, onerror: null, src: "", playbackRate: 1, preservesPitch: true } as unknown as PlayerMedia;
+    const m = { async play(this: PlayerMedia) { played.push(await resolveObjectURL(this.src)?.text() ?? ""); }, pause() { pauses++; }, load() {}, currentTime: 0, onended: null, onerror: null, src: "", playbackRate: 1, preservesPitch: true } as unknown as PlayerMedia;
     made.push(m);
     return m;
   };
   const sound: WordSound = {
     load: async (t, l, options) => {
       if (options?.regenerate) regenerates.push(t); else loads.push([t, l]);
+      const audio = `voice ${voice}: ${options?.regenerate ? `take ${regenerates.length}` : "normal"}`;
       if (held) await new Promise<void>(resolve => held!.push(resolve));
-      return { blob: new Blob(["x"], { type: "audio/mpeg" }) };
+      return { blob: new Blob([audio], { type: "audio/mpeg" }) };
     },
     loadCached: async (t, l) => {
       lookups.push([t, l]);
-      return t === "买单" ? { blob: new Blob(["x"], { type: "audio/mpeg" }) } : undefined;
+      return t === "买单" ? { blob: new Blob([`voice ${voice}: normal`], { type: "audio/mpeg" }) } : undefined;
     },
-    store, speaks: async () => speaks,
+    store, speaks: async () => ready,
     environment: { audio: media, decode: async () => ({ sampleRate: 2, channels: [Float32Array.from([0.5, 1, 0.5, 1])] }) },
   };
-  return { sound, loads, lookups, regenerates, made, claims: () => claims, pauses: () => pauses,
-    hold: () => { held = []; }, release: () => { const waiting = held ?? []; held = null; for (const resolve of waiting) resolve(); } };
+  const release = (waiting = held) => { if (held === waiting) held = null; for (const resolve of waiting ?? []) resolve(); };
+  return { sound, loads, lookups, regenerates, made, played, claims: () => claims, pauses: () => pauses,
+    newVoice: () => { voice++; }, setReady: (value: boolean) => { ready = value; }, release,
+    hold: () => { const waiting = held = []; return () => release(waiting); } };
 }
 
 async function mounted(speaks: boolean | null, details: (id: number, form: string) => WordDetail | Promise<WordDetail> = (id, form) => (form === "买单" ? billDetail(id) : plainDetail(id, form))) {
@@ -54,14 +60,26 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
   const forms = new Map(data.items.map(w => [w.id, w.form]));
   const fake = fakeSound(speaks ?? false);
   let broken = false;
-  const deps = fakeDeps(document, { overview: () => { if (broken) throw new Error("The repository can't be read."); return data; }, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } },
-    speaks === null ? {} : { sound: fake.sound });
-  const mount = new AbortController();
-  mountWordsView(container, mount.signal, deps);
-  await flush();
+  const deps = fakeDeps(document, { overview: () => { if (broken) throw new Error("The repository can't be read."); return data; }, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } });
+  const cleanups: (() => void)[] = [];
+  let record!: Parameters<PluginFrontendContext["registerRecordView"]>[0];
+  await activateRepository({ ...deps, cleanup: (stop: () => void) => cleanups.push(stop),
+    registerRecordView: (view: typeof record) => { record = view; return () => {}; },
+  } as unknown as PluginFrontendContext, speaks === null ? undefined : fake.sound);
+  let mount = new AbortController();
+  const remount = async () => {
+    mount.abort();
+    mount = new AbortController();
+    record.mount(container, mount.signal);
+    await flush();
+  };
+  await remount();
   const tile = (form: string) => [...container.querySelectorAll(".lr-words-tile")].find(t => text(t.querySelector(".lr-words-tile__form")) === form)!;
   const open = async (form: string) => { (tile(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
-  return { document, container, deps, fake, tile, open, unmount: () => mount.abort(), failOverview: () => { broken = true; } };
+  return { document, container, deps, fake, tile, open, remount, hide: () => mount.abort(),
+    unmount: () => { mount.abort(); for (const stop of cleanups) stop(); },
+    changeVoice: () => { fake.newVoice(); deps.notify("status-changed"); },
+    failOverview: () => { broken = true; } };
 }
 
 test("each tile has a Play that speaks the written form and does not open the panel", async () => {
@@ -225,6 +243,102 @@ test("reopening a word joins its slow known-saved load without a Preparing annou
   assert.equal(play.getAttribute("aria-busy"), null);
 });
 
+test("a word tile with an unused take always plays the newest take from its panel", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const panel = await page.open("刷卡");
+  const tilePlay = page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!;
+  tilePlay.click();
+  await flush();
+  const regenerate = panel.querySelector<HTMLButtonElement>('[data-testid="listening-regenerate"]')!;
+  regenerate.click();
+  await flush();
+  regenerate.click();
+  await flush();
+  assert.deepEqual(page.fake.played, ["voice 1: normal"], "neither take played between regenerations");
+  tilePlay.click();
+  await flush();
+  assert.deepEqual(page.fake.played, ["voice 1: normal", "voice 1: take 2"]);
+  assert.deepEqual(page.fake.loads, [["刷卡", "zh"]], "the tile owned both replacement takes");
+});
+
+test("a settings change discards paused word audio even when speech stays ready", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const panel = await page.open("买单");
+  const play = () => panel.querySelector<HTMLButtonElement>(".lh-player__play")!;
+  play().click();
+  await flush();
+  play().click();
+  assert.equal(play().dataset.state, "paused");
+  page.changeVoice();
+  await flush();
+  assert.deepEqual(page.fake.loads, [["买单", "zh"]], "refresh only consults saved audio");
+  play().click();
+  await flush();
+  assert.deepEqual(page.fake.played, ["voice 1: normal", "voice 2: normal"], "Play must not resume the old voice");
+  assert.deepEqual(page.fake.lookups, [["买单", "zh"], ["买单", "zh"]]);
+});
+
+for (const action of ["play", "regenerate"] as const) {
+  for (const first of ["old", "new"] as const) {
+    test(`a settings change isolates an outstanding word ${action} request when the ${first} voice settles first`, async t => {
+      const page = await mounted(true);
+      t.after(page.unmount);
+      const panel = await page.open("刷卡");
+      const press = () => panel.querySelector<HTMLButtonElement>(`[data-testid="listening-${action}"]`)!.click();
+      const releaseOld = page.fake.hold();
+      press();
+      await flush();
+      const calls = () => page.fake.loads.length + page.fake.regenerates.length;
+      assert.equal(calls(), 1);
+      page.changeVoice();
+      await flush();
+      assert.equal(calls(), 1, "refresh doesn't generate audio");
+      const releaseNew = page.fake.hold();
+      press();
+      await flush();
+      assert.equal(calls(), 2, "a press starts fresh work with the changed settings");
+      if (first === "old") {
+        releaseOld();
+        await flush();
+        assert.deepEqual(page.fake.played, [], "the old request can neither play nor resolve the new wait");
+      }
+      const tilePlay = page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!;
+      tilePlay.click();
+      await flush();
+      assert.equal(calls(), 2, "the tile joins the new word request; the old result cannot clear it");
+      releaseNew();
+      await flush();
+      assert.deepEqual(page.fake.played, [`voice 2: ${action === "play" ? "normal" : "take 2"}`]);
+      if (first === "new") { releaseOld(); await flush(); }
+      tilePlay.click();
+      tilePlay.click();
+      await flush();
+      assert.deepEqual(page.fake.played, Array(2).fill(`voice 2: ${action === "play" ? "normal" : "take 2"}`));
+      assert.equal(calls(), 2, "the old result did not replace the new clip");
+    });
+  }
+}
+
+test("changing speech settings while the word page is closed also retires its outstanding request", async t => {
+  const page = await mounted(true);
+  t.after(page.unmount);
+  const panel = await page.open("刷卡");
+  const release = page.fake.hold();
+  panel.querySelector<HTMLButtonElement>('[data-testid="listening-regenerate"]')!.click();
+  page.hide();
+  page.changeVoice();
+  await page.remount();
+  const reopened = await page.open("刷卡");
+  reopened.querySelector<HTMLButtonElement>(".lh-player__play")!.click();
+  await flush();
+  assert.deepEqual(page.fake.loads, [["刷卡", "zh"]], "the initial request belongs to a different voice");
+  release();
+  await flush();
+  assert.deepEqual(page.fake.played, ["voice 2: normal"]);
+});
+
 test("the word's Play stops when the panel steps to another word or closes", async () => {
   const page = await mounted(true);
   for (const leave of ["next", "close"] as const) {
@@ -276,7 +390,7 @@ test("without speech: no Play on tiles or quotes, a Set up speech link in the pa
 test("a speech settings change asks again whether speech speaks the language", async () => {
   const page = await mounted(false);
   assert.equal(page.container.querySelector(".lr-words-tile .lr-words-play"), null);
-  page.fake.sound.speaks = async () => true;
+  page.fake.setReady(true);
   page.deps.notify("status-changed");
   await flush();
   assert.ok(page.container.querySelector(".lr-words-tile .lr-words-play"));

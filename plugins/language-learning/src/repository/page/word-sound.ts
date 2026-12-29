@@ -1,7 +1,7 @@
 /** Sound on the word page. The speech part supplies the audio loaders and one shared playback slot. */
 import { browserEnvironment, mountAudioControl, type PlayerEnvironment } from "../../speech/audio-control.ts";
 import type { SharedSound } from "../../speech/main.ts";
-import type { AudioRequest } from "../../speech/audio-work.ts";
+import type { AudioRequest, AudioWork } from "../../speech/audio-work.ts";
 import { createSpeechPlayer, type PlayerState } from "../../speech/player.ts";
 import { PLAY_ICON } from "../cards/scene-audio.ts";
 import { el } from "./words-nodes.ts";
@@ -39,8 +39,7 @@ export function createSpeechReadiness(sound: WordSound | undefined, changed: () 
 }
 
 /** A small icon Play for a tile or a quote. It never opens the panel. Returns its cleanup. */
-export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string, language: string, signal: AbortSignal, wordId?: number): () => void {
-  const work = wordId === undefined ? undefined : sound.store.audioWork("word", String(wordId));
+export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string, language: string, signal: AbortSignal, work?: AudioWork): () => void {
   const button = el(slot.ownerDocument, "button", "lr-words-play");
   button.type = "button";
   button.innerHTML = PLAY_ICON;
@@ -62,7 +61,7 @@ export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string,
   const unsubscribe = work?.subscribe(request => {
     if (!request.regenerate) return;
     void request.result.then(take => {
-      if (joined !== request && player.position()) player.replaced(take);
+      if (joined !== request && player.hasClip()) player.replaced(take);
     }, () => {});
   });
   button.addEventListener("click", event => {
@@ -80,8 +79,7 @@ export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string,
 }
 
 /** The same full player as the transcript, with a saved-only preview of the word if there is one. */
-export function mountWordAudio(slot: HTMLElement, sound: WordSound, wordId: number, text: string, language: string, signal: AbortSignal): () => void {
-  const work = sound.store.audioWork("word", String(wordId));
+export function mountWordAudio(slot: HTMLElement, sound: WordSound, work: AudioWork, text: string, language: string, signal: AbortSignal): () => void {
   return mountAudioControl(slot, {
     work, load: (options, knownSaved) => work.load(request => sound.load(text, language, request), options, knownSaved),
     loadCached: () => sound.loadCached(text, language),

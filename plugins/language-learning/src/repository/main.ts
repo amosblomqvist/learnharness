@@ -1,4 +1,5 @@
 import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle } from "learnharness-plugin-api";
+import { createAudioWork } from "../speech/audio-work.ts";
 import { mountLanguagePicker, type LanguagePickerHandle } from "./language-picker.ts";
 import { SETTING_SPECS, type Settings } from "./sessions/settings.ts";
 
@@ -15,11 +16,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function activate(ctx: PluginFrontendContext, sound?: WordSound): Promise<void> {
+  // A settings change ends sharing for the old voice, even if the word page isn't mounted. The old requests may
+  // finish in their own registry, but won't be joined by new players or clear newer requests for the same word.
+  let wordRequests = createAudioWork();
+  const wordSound = sound && { ...sound, work: (id: number) => wordRequests("word", String(id)) };
+  if (wordSound) ctx.cleanup(ctx.onNotification(event => { if (event.topic === "status-changed") wordRequests = createAudioWork(); }));
   // The repository, as the record's body on Home: the word page.
   ctx.cleanup(ctx.registerRecordView({ recordKind: RECORD_KIND, mount: (container, signal) => mountWordsView(container, signal, {
     call: (method, input) => ctx.call(method, input), ui: ctx.ui, app: ctx.app,
     onNotification: listener => ctx.onNotification(listener), onResync: listener => ctx.onResync(listener),
-    ...(sound ? { sound } : {}),
+    ...(wordSound ? { sound: wordSound } : {}),
   }) }));
 }
 

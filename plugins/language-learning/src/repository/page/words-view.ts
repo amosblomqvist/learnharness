@@ -2,6 +2,7 @@
  * switch, the quick filters with their counts, and a grid of word tiles. Built from plain nodes; the host's
  * buttons where the page offers an action. */
 import type { PluginFrontendContext } from "learnharness-plugin-api";
+import type { AudioWork } from "../../speech/audio-work.ts";
 import type { LadderBar } from "../backend.ts";
 import {
   ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, SORT_KEYS, anyFilter, cleared, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
@@ -31,8 +32,8 @@ export interface WordsDeps {
   app: Pick<PluginFrontendContext["app"], "openSession" | "openSettings">;
   onNotification(listener: (event: { topic: string; data?: unknown }) => void): () => void;
   onResync(listener: () => void): () => void;
-  /** The speech part's player and readiness check; without it the page has no Play. */
-  sound?: WordSound;
+  /** The speech part's player and readiness check, with shared work for the current settings. */
+  sound?: WordSound & { work(id: number): AudioWork };
 }
 
 const SKELETON_TILES = 12;
@@ -441,7 +442,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
       wordAudio?.stop?.();
       slot.replaceChildren();
       wordAudio = { key, ready };
-      if (ready === true && deps.sound) wordAudio.stop = mountWordAudio(slot, deps.sound, word.id, word.form, word.language, signal);
+      if (ready === true && deps.sound) wordAudio.stop = mountWordAudio(slot, deps.sound, deps.sound.work(word.id), word.form, word.language, signal);
       else if (ready === false) setUpSpeechLink(slot, () => deps.app.openSettings());
     },
     languageName: code => grid.data()?.languages.find(l => l.code === code)?.name ?? code,
@@ -463,7 +464,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     open: word => { void panel.open(word); },
     openId: () => panel.openId(),
     drawing: () => { tileAudio.abort(); tileAudio = new AbortController(); },
-    tilePlay: (slot, word) => { if (readiness.ready(word.language) === true && deps.sound) mountPlayIcon(slot, deps.sound, word.form, word.language, tileAudio.signal, word.id); },
+    tilePlay: (slot, word) => { if (readiness.ready(word.language) === true && deps.sound) mountPlayIcon(slot, deps.sound, word.form, word.language, tileAudio.signal, deps.sound.work(word.id)); },
     drawn: page => {
       panel.position();
       const names = new Map((page.data()?.languages ?? []).map(l => [l.code, l.name]));
@@ -521,7 +522,11 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {
     if (event.topic === "changed") void grid.load();
-    else if (event.topic === "status-changed") readiness.reset();
+    else if (event.topic === "status-changed") {
+      wordAudio?.stop?.();
+      wordAudio = undefined;
+      readiness.reset(); // Redraw tiles and quotes, and check readiness before looking up the new voice's preview.
+    }
   });
   const offSync = deps.onResync(() => void grid.load());
   signal.addEventListener("abort", () => { offNote(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); quoteAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });

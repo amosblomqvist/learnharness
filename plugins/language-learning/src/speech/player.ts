@@ -428,6 +428,8 @@ export function createSpeechPlayer(deps: {
   }
   return {
     play, preview, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
+    /** Includes a replacement waiting for its first Play, which does not have a position yet. */
+    hasClip: () => !!(clip || fresh),
     state: () => state,
     dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
   };
