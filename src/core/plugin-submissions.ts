@@ -79,7 +79,7 @@ const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const imageMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 export const isSubmissionImageMimeType = (value: string) => imageMimeTypes.has(value);
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-export function isCanonicalNativeBase64(value: string): boolean {
+function isCanonicalNativeBase64(value: string): boolean {
 	if (!value.length || value.length % 4 !== 0) return false;
 	let padding = 0;
 	for (let index = 0; index < value.length; index++) {
