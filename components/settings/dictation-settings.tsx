@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type LocalSttStatus } from "@/src/core";
+import { DICTATION_ENGINES, GROQ_DICTATION_MODELS, isDictationEngineId, isGroqDictationModel, normalizeBaseUrl, type AppleSpeechStatus, type LocalSttStatus } from "@/src/core";
+import { AppleDictationLanguageSetting } from "@/components/apple-dictation-language";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { useDictationActive } from "@/components/dictation-state";
 import { SettingsMenuTrigger, SettingsRow } from "./controls";
@@ -52,15 +53,33 @@ function DictationChoiceMenu({ label, selected, choices, placeholder, testid, di
 	</>;
 }
 
+/** Whether this server can run Apple Speech; null until it answers. */
+function useAppleSpeechAvailable(): boolean | null {
+	const [available, setAvailable] = useState<boolean | null>(null);
+	useEffect(() => {
+		let stale = false;
+		void fetch("/api/stt/apple").then(async response => {
+			const status = response.ok ? await response.json() as AppleSpeechStatus : null;
+			if (!stale) setAvailable(status?.available === true);
+		}).catch(() => { if (!stale) setAvailable(false); });
+		return () => { stale = true; };
+	}, []);
+	return available;
+}
+
 export function DictationEngineSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
+	const appleAvailable = useAppleSpeechAvailable();
 	const selected = preference.selectedEngine ?? "";
+	// Apple Speech is offered only where it runs. A saved choice stays
+	// visible so the learner sees what is selected (its settings explain).
+	const engines = DICTATION_ENGINES.filter(engine => engine.id !== "apple" || appleAvailable === true || selected === "apple");
 	const placeholder = preference.section === undefined ? "Loading…" : preference.selectedEngine === undefined ? "Engine not confirmed" : "Choose an engine";
 	const disabled = active || preference.saving || preference.section === undefined;
 	return <>
 		<SettingsRow label="Engine" dimmed={active} testid="row-dictation-engine">
-			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={DICTATION_ENGINES} placeholder={placeholder}
+			<DictationChoiceMenu label="Dictation engine" selected={selected} choices={engines} placeholder={placeholder}
 				testid="dictation-engine" disabled={disabled} onPick={value => {
 					if (isDictationEngineId(value)) void preference.savePatch({ engine: value });
 				}} />
@@ -141,6 +160,84 @@ export function ParakeetDictationSettings() {
 		<SettingsRow label="Dictation language" hint="25 European languages"><span className="text-xs text-muted-foreground">Automatic</span></SettingsRow>
 		<p className="text-[11px] text-muted-foreground/70">Audio is processed on the machine running LearnHarness, without a cloud transcription service.</p>
 		{(error || (model?.state === "missing" && model.error)) && <p role="alert" className="text-xs text-destructive">{error || (model?.state === "missing" && model.error)}</p>}
+	</>;
+}
+
+export function AppleDictationSettings() {
+	const preference = useDictationLanguage();
+	const active = useDictationActive();
+	const [status, setStatus] = useState<AppleSpeechStatus | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	// Serialized polls and mutations, as for Parakeet: a delayed GET cannot overwrite an action.
+	const generation = useRef(0);
+	const mutating = useRef(false);
+	const mounted = useRef(false);
+	useEffect(() => {
+		mounted.current = true;
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const poll = async () => {
+			if (mutating.current) { timer = setTimeout(poll, 1000); return; }
+			const gen = generation.current;
+			try {
+				const response = await fetch("/api/stt/apple");
+				if (!response.ok) throw new Error();
+				const next = await response.json() as AppleSpeechStatus;
+				if (!cancelled && gen === generation.current) { setStatus(next); setError(null); }
+			} catch {
+				if (!cancelled && gen === generation.current) setError("Could not check Apple Speech");
+			} finally { if (!cancelled) timer = setTimeout(poll, 1000); }
+		};
+		void poll();
+		return () => { mounted.current = false; cancelled = true; clearTimeout(timer); };
+	}, []);
+	async function mutate(work: () => Promise<AppleSpeechStatus | null>, failure: string): Promise<boolean> {
+		if (mutating.current) return false;
+		mutating.current = true;
+		const gen = ++generation.current;
+		setBusy(true); setError(null);
+		try {
+			const next = await work();
+			if (next && mounted.current && gen === generation.current) setStatus(next);
+			return next !== null;
+		} catch (error) {
+			if (mounted.current) setError(error instanceof Error && error.message ? error.message : failure);
+			return false;
+		} finally {
+			mutating.current = false;
+			if (mounted.current) setBusy(false);
+		}
+	}
+	async function model(method: "POST" | "DELETE"): Promise<AppleSpeechStatus> {
+		const response = await fetch("/api/stt/apple/model", { method });
+		const body = await response.json() as AppleSpeechStatus & { error?: string };
+		if (!response.ok) throw new Error(body.error ?? "Could not change the speech model");
+		return body;
+	}
+	// macOS downloads a newly picked language right away: it owns the model
+	// and there is no size to agree to.
+	const pickLanguage = (locale: string) => mutate(async () => {
+		if (!await preference.savePatch({ appleLocale: locale })) return null;
+		return model("POST");
+	}, "Could not change the dictation language");
+	const ready = status?.available ? status : null;
+	return <>
+		<SettingsRow label="Apple Speech" testid="row-apple-speech" hint={!status ? "Checking…"
+			: !ready ? "Not available on this computer. Apple Speech needs macOS 26 or later."
+				: ready.state === "ready" ? `Ready · ${ready.label}`
+					: ready.state === "downloading" ? `Downloading ${ready.label} · ${Math.floor(ready.fraction * 100)}%`
+						: `${ready.label} speech model not downloaded`}>
+			{ready && ready.state !== "ready" && <button type="button" disabled={active || busy} className={actionClass}
+				onClick={() => void mutate(() => model(ready.state === "missing" ? "POST" : "DELETE"), "Could not change the speech model")}>
+				{ready.state === "missing" ? "Download" : "Cancel"}
+			</button>}
+		</SettingsRow>
+		{ready?.state === "downloading" && <progress aria-label="Speech model download" className="h-1 w-full" max={1} value={ready.fraction} />}
+		{ready && <AppleDictationLanguageSetting locale={ready.locale} label={ready.label} locales={ready.locales}
+			disabled={active || busy || preference.saving || preference.section === undefined} dimmed={active} onPick={pickLanguage} />}
+		<p className="text-[11px] text-muted-foreground/70">Audio is processed by macOS on the machine running LearnHarness, without a cloud transcription service. macOS manages the language models.</p>
+		{(error || (ready?.state === "missing" && ready.error)) && <p role="alert" className="text-xs text-destructive">{error || (ready?.state === "missing" && ready.error)}</p>}
 	</>;
 }
 
