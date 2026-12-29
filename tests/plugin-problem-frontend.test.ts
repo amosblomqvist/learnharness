@@ -29,7 +29,7 @@ test("problem renderer registration is owner-scoped, receiver-bound and removed 
       chatId: "chat", problemId: snapshot.problemId, contractVersion: snapshot.contractVersion,
       input: snapshot.input, signal: editor.signal, active: true, submission: { status: "empty" }, onChange() {},
     });
-    assert.throws(() => contexts[0]!.registerProblemRenderer({ ...registrations[0]!.renderer, supportedContractVersions: [] }), /contract versions/);
+    assert.throws(() => contexts[0]!.registerProblemRenderer({ ...registrations[0]!.renderer, availability: undefined, supportedContractVersions: [] }), /contract versions/);
     manager.reconcile([info("two")]); assert.deepEqual(manager.getSnapshot().problemRenderers!.map(entry => entry.pluginId), ["two"]);
   } finally { editor.abort(); await manager.dispose(); }
 });

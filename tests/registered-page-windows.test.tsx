@@ -19,8 +19,8 @@ function Page({ view, session }: { view: string; session?: boolean }) {
 	const body = useRef<HTMLDivElement>(null), frame = useRef<HTMLDivElement>(null), region = useRef<HTMLElement>(null);
 	const targetRef = useRef<ReturnType<typeof usePageSurfaceBoundary>>(undefined);
 	const target = usePageSurfaceBoundary({ active: true, viewKey: view, panelView: session ? ["session", view] : ["plugin-view", "fixture", view], bodyRef: body, frameRef: frame, panelRef: region,
-		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionId: view, surfaceTarget: targetRef.current!, view: {
-			kind: "teaching", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
+		readSessionPanel: () => ({ surface: "session", kind: "teaching", sessionKindId: "teach", sessionId: view, surfaceTarget: targetRef.current!, view: {
+			kind: "teaching", sessionKindId: "teach", sessionId: view, title: "Fixture", messages: [], transcript: [], status: "ready", reconciliation: "ready", busy: false,
 			compacting: false, phase: "teach", contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false },
 		} }) });
 	targetRef.current = target;
@@ -54,7 +54,7 @@ async function fixture(storage: Map<string, string>, fail: (id: string) => boole
 		const previous = Object.getOwnPropertyDescriptor(dom.window, "localStorage");
 		Object.defineProperty(dom.window, "localStorage", { configurable: true, value: {
 			getItem: (key: string) => storage.get(key) ?? null,
-			setItem: (key: string, value: string) => { writes.push(value); storage.set(key, value); },
+			setItem: (key: string, value: string) => { if (key === pref) writes.push(value); storage.set(key, value); },
 		} });
 		return () => { if (previous) Object.defineProperty(dom.window, "localStorage", previous); else Reflect.deleteProperty(dom.window, "localStorage"); };
 	} });
@@ -71,6 +71,7 @@ it("registered floats use one exact page opening, remember placement and remount
 		await act(async () => { stale = f.float.open(); f.float.open(target); });
 		assert.equal(f.mounts.length, 1);
 		const first = f.mounts[0]!;
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "floating placement");
 		assert.equal(first.context.surfaceTarget, target);
 		assert.equal(first.context.surface, "plugin-view");
 		assert.deepEqual(layout().floating?.map(entry => entry.id), [floatingId]);
@@ -106,11 +107,11 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		const pin = get('[data-page-widget-pin]');
 		const proto = Object.getPrototypeOf(panel().region) as HTMLElement & { moveBefore?: () => void };
 		const previous = Object.getOwnPropertyDescriptor(proto, "moveBefore");
-		const memory = storage.get(pref);
+		const memory = new Map(storage);
 		try {
 			Object.defineProperty(proto, "moveBefore", { configurable: true, value: () => { throw new Error("forced move failure"); } });
 			await f.click(pin);
-			assert.equal(storage.get(pref), memory);
+			assert.deepEqual(storage, memory, "failing to pin changes neither the page layout nor the dock preference");
 			assert.equal(panel().getSnapshot().visible, false);
 			assert.equal(panel().getSnapshot().entries.length, 1);
 			assert.ok(!first.input.closest("[data-right-panel]"), "failed move leaves the same float outside the panel");
@@ -123,6 +124,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		assert.equal(layout().floating, undefined);
 		assert.ok(first.input.closest("[data-right-panel]") === panel().region, "successful pin moves the existing field into the panel");
+		assert.equal(first.input.closest("[data-plugin-shortcut-view]")?.getAttribute("data-plugin-shortcut-view"), "shared", "pinned placement");
 		assert.equal(first.input.value, "live");
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.equal(f.writes.length, writes + 2);
@@ -156,6 +158,7 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.equal(panel().region.hidden, false);
 		await f.click(get("[data-right-panel-unpin]"));
 		assert.ok(get("[data-plugin-session-surface]").contains(f.mounts.find(mount => mount.id === "cover")!.input));
+		assert.equal(get("[data-plugin-session-surface]").getAttribute("data-plugin-shortcut-view"), "cover");
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId, floatingId]);
 		await f.enter("second"); await act(async () => { f.float.open(); });
 		await f.enter();
@@ -164,6 +167,66 @@ it("persistent pin commits only after a successful move, coexists with the old p
 		assert.deepEqual(layout().entries.map(e => e.id), [panelId]);
 		assert.equal(layout("second").floating, undefined);
 		assert.match(storage.get(pref)!, /^\{"version":1,/, "legacy panel layout retains v1 after new placement is forgotten");
+	} finally { await f.close(); }
+});
+
+it("only an explicit reopen uses the dock preference, including on another session", async () => {
+	const f = await fixture(new Map());
+	try {
+		const openCover = async () => { await act(async () => { f.cover.open(); }); return f.mounts.at(-1)!.input; };
+		const docked = (input: HTMLElement) => input.closest("[data-right-panel]") === panel().region;
+		const close = async () => { await act(async () => { f.cover.close(); }); };
+		await f.enter("session-a", true);
+		const first = await openCover();
+		assert.equal(docked(first), false);
+		await f.click(get("[data-page-surface-corner-pin]"));
+		assert.equal(docked(first), true);
+		await close();
+		assert.equal(first.isConnected, false);
+		assert.deepEqual(panel().getLayout().entries, []);
+		const second = await openCover();
+		assert.equal(docked(second), true);
+		assert.notEqual(first, second);
+		await f.enter("session-b", true);
+		assert.equal(f.mounts.length, 2, "dock preference never creates an opening on entry");
+		assert.equal(docked(await openCover()), true);
+		await f.click(get("[data-right-panel-unpin]"));
+		await close();
+		assert.ok((await openCover()).closest("[data-plugin-session-surface]"));
+		await close();
+		await f.enter("session-a", true);
+		assert.equal(docked(f.mounts.at(-1)!.input), true, "the saved page layout wins over another session's Unpin");
+		await close();
+		await f.enter("session-b", true);
+		await f.enter("session-a", true);
+		assert.equal(document.querySelector("[data-window-input=cover]"), null, "a closed window stays closed on return");
+		assert.ok((await openCover()).closest("[data-plugin-session-surface]"));
+	} finally { await f.close(); }
+});
+
+it("if the panel is too narrow, an explicit reopen falls back without forgetting the dock preference", async () => {
+	const f = await fixture(new Map());
+	try {
+		await act(async () => { f.cover.open(); });
+		await f.click(get("[data-page-surface-corner-pin]"));
+		await act(async () => { f.cover.close(); panel().setNarrow(true); f.cover.open(); });
+		assert.deepEqual(layout().entries, []);
+		assert.ok(f.mounts.at(-1)!.input.closest("[data-plugin-session-surface]"));
+		await act(async () => { f.cover.close(); panel().setNarrow(false); f.cover.open(); });
+		assert.deepEqual(layout().entries.map(entry => entry.id), [coverId]);
+		assert.equal(f.mounts.at(-1)!.input.closest("[data-right-panel]"), panel().region);
+	} finally { await f.close(); }
+});
+
+it("explicitly reopening a float docked does not overwrite its new pin with a floating layout", async () => {
+	const f = await fixture(new Map());
+	try {
+		await act(async () => { f.float.open(); });
+		await f.click(get("[data-page-widget-pin]"));
+		await act(async () => { f.float.close(); f.float.open(); });
+		assert.deepEqual(layout().entries.map(entry => entry.id), [floatingId]);
+		assert.equal(layout().floating, undefined);
+		assert.equal(f.mounts.at(-1)!.input.closest("[data-right-panel]"), panel().region);
 	} finally { await f.close(); }
 });
 

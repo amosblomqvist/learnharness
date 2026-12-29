@@ -46,8 +46,10 @@ export function enterRegion(boundary: SurfaceBoundary, root: HTMLElement, rememb
 }
 
 /** A view, not a modal: no trap, global hiding, viewport portal or scroll lock. */
-export function PluginSurface({ pluginId, title, background = "dimmed", requestClose, runtime, boundary, opener, dock, children }: {
+export function PluginSurface({ pluginId, viewId, title, background = "dimmed", requestClose, runtime, boundary, opener, dock, children }: {
 	pluginId?: string;
+	/** Set only for a registered page window: its shortcut view ID. */
+	viewId?: string;
 	title: string;
 	background?: PluginSurfaceProps["background"];
 	requestClose(): CloseOutcome;
@@ -100,7 +102,7 @@ export function PluginSurface({ pluginId, title, background = "dimmed", requestC
 	}, [boundary, runtime, layer.isTop, focusInitial]);
 	useLayoutEffect(() => { dock?.restoreFocus(focusInitial); }, [dock, docked, focusInitial]);
 	return <InteractionLayerOwner.Provider value={docked ? null : layer.id}>
-		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-interaction-layer={docked ? undefined : layer.id}
+		<div ref={root} data-plugin-session-surface="" data-plugin-shortcut-owner={pluginId} data-plugin-shortcut-view={viewId} data-interaction-layer={docked ? undefined : layer.id}
 			role="region" aria-label={title} style={{ display: "contents" }}>
 			<PageSurfaceFrame data-plugin-session-surface-frame="" tabIndex={-1} aria-label={title}
 				background={background} className="overflow-hidden outline-none" zIndex={layer.zIndex} docked={docked}
