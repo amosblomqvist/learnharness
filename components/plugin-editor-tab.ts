@@ -53,6 +53,14 @@ export function registerEditorTabHandler(editor: HTMLElement, handle: (event: Ke
 	return { dispose };
 }
 
+let toolbarTab: ((event: KeyboardEvent) => boolean) | null = null;
+/** The visible selection toolbar takes Tab from selected text before any field cycle. */
+export function ownToolbarTab(next: (event: KeyboardEvent) => boolean): () => void {
+	toolbarTab = next;
+	return () => { if (toolbarTab === next) toolbarTab = null; };
+}
+export function claimToolbarTab(event: KeyboardEvent): boolean { return toolbarTab?.(event) === true; }
+
 export function claimEditorTab(event: KeyboardEvent): boolean {
 	// Use the original target, never a containing panel/editor wrapper.
 	return editors.get(event.target as HTMLElement)?.route(event) === true;

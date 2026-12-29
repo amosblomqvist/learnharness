@@ -19,7 +19,7 @@ it("packaged question SDK contracts support strict consumers without exposing ho
 		const consumer = path.join(home, "consumer.mts");
 		fs.writeFileSync(consumer, `
 import { Type } from "typebox";
-import type { PluginBackendContext, PluginFrontendContext, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionRenderer, PluginQuestionTypeDefinition, PluginQuestionGradingContext, PluginQuestionGradingOutcome } from "./api/index.d.ts";
+import type { PluginBackendContext, PluginFrontendContext, PluginQuestionAnswerState, PluginQuestionEditorHandle, PluginQuestionRenderer, PluginQuestionTypeDefinition, PluginQuestionGradingContext, PluginQuestionGradingOutcome, PluginQuestionSnapshot, PluginSelectedQuestionTypeDefinition, PluginSelectedQuestionRenderer, PluginSessionViewInput } from "./api/index.d.ts";
 declare const backend: PluginBackendContext;
 declare const frontend: PluginFrontendContext;
 const payload = Type.Object({ source: Type.String() });
@@ -45,8 +45,8 @@ backend.registerQuestionType({
   id: "example", label: "Example", contractVersion: 1, showThinking: false,
   questionSchema: payload, answerSchema: answer,
   teach: { toolName: "example_teach", description: "Ask a teaching example" },
-  validateQuestion(context) { void [context.chatId, context.variant, context.contractVersion, context.input]; return []; },
-  validateAnswer(context) { void [context.questionId, context.answer]; return undefined; }
+  validateQuestion(context) { const source: string = context.input.payload.source; const method: "predict" | "check" | undefined = context.input.type; void [source, method]; return []; },
+  validateAnswer(context) { const value: string | null | boolean | number = context.answer; void value; return undefined; }
 });
 const syncGrading: PluginQuestionTypeDefinition<typeof payload, typeof answer> = { ...typed, gradeAnswer(context) { return {source:context.input.payload.source, answer:context.answer}; } };
 const gradingResult: PluginQuestionGradingOutcome = {result:null};
@@ -89,6 +89,55 @@ const renderer: PluginQuestionRenderer = {
   }
 };
 frontend.registerQuestionRenderer(renderer);
+interface LegacyExtension extends PluginQuestionSnapshot { extra: number }
+declare const legacy: LegacyExtension;
+const legacyProtocol: 1 | 2 = legacy.protocolVersion;
+const selected: PluginSelectedQuestionTypeDefinition<typeof payload, typeof answer> = {
+  id: "selected", label: "Selected", contractVersion: 1, showThinking: false,
+  availability: "selected", teachPresentation: "reveal",
+  questionSchema: payload, answerSchema: answer,
+  teach: { toolName: "selected_teach", description: "Ask a selected quiz" },
+  validateQuestion({input}) { const source: string = input.payload.source; void source; return []; }
+};
+backend.registerQuestionType(selected);
+backend.registerSessionKind({ id: "lesson", label: "Lesson", quizTypes: ["selected"], prompts: { prober: "Probe", teacher: "Teach" } });
+// @ts-expect-error Selected enrollment is controlled by the session kind only.
+backend.registerQuestionType({ ...selected, sessionKinds: ["teach"] });
+// @ts-expect-error An additive definition cannot customize reveal independently of its tool input.
+backend.registerQuestionType({ ...typed, teachPresentation: "reveal" });
+const selectedRenderer: PluginSelectedQuestionRenderer = {
+  id: "selected", availability: "selected", supportedContractVersions: [1],
+  mountAnswerEditor(_container, props) {
+    const noMethod: undefined = props.input.type;
+    void noMethod;
+    return { update() {}, focus() {}, dispose() {} };
+  }
+};
+frontend.registerQuestionRenderer(selectedRenderer);
+// Existing wrappers extracting the registration parameter still get the additive API.
+function registerLegacyDefinition(definition: Parameters<PluginBackendContext["registerQuestionType"]>[0]) { backend.registerQuestionType(definition); }
+function registerLegacyRenderer(definition: Parameters<PluginFrontendContext["registerQuestionRenderer"]>[0]) { frontend.registerQuestionRenderer(definition); }
+registerLegacyDefinition(typed);
+registerLegacyRenderer(renderer);
+backend.registerQuestionType({ ...selected, validateQuestion({input}) {
+  const source: string = input.payload.source;
+  const noMethod: undefined = input.type;
+  void [source, noMethod]; return [];
+}});
+frontend.registerQuestionRenderer({ ...selectedRenderer, mountAnswerEditor(_container, props) {
+  const noMethod: undefined = props.input.type;
+  void noMethod;
+  return { update() {}, focus() {}, dispose() {} };
+}});
+frontend.registerQuestionRenderer({ ...renderer, mountAnswerEditor(_container, props) {
+  const method: "predict" | "check" | undefined = props.input.type;
+  void method;
+  return { update() {}, focus() {}, dispose() {} };
+}});
+declare const view: PluginSessionViewInput;
+if (view.type === "selected-plugin-question-answer") { const noMethod: undefined = view.input.type; void noMethod; }
+if (view.type === "plugin-question-answer" && view.input.type === undefined) { const noNode: undefined = view.input.nodeId; void noNode; }
+void legacyProtocol;
 // @ts-expect-error Every renderer explicitly lists supported historical versions.
 frontend.registerQuestionRenderer({id:"missing-support", mountAnswerEditor:renderer.mountAnswerEditor});
 // @ts-expect-error An empty state cannot retain a draft value.

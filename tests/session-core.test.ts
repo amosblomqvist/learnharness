@@ -224,6 +224,31 @@ describe("postInputEvent (the 409 identity-retry)", { skip: process.env.NO_SLOW 
 		assert.equal(posts[1]!.body, posts[0]!.body, "the event body is byte-identical");
 	});
 
+	for (const revoked of [false, true]) it(`a kind-bound busy retry ${revoked ? "rechecks admission before reposting" : "preserves the original 409 retry"}`, async () => {
+		let reason: string | null = null;
+		let stampedPosts = 0, serverRefusals = 0;
+		const calls = installFetch({
+			chatPOST: (_call, n) => n === 1 ? Response.json({ error: "A turn is already running for this session" }, { status: 409 }) : Response.json({ ok: true }),
+			jobsGET: () => { if (revoked) reason = "Kind revoked while waiting"; return false; },
+		});
+		const m = model({ pollMs: 1, waitMaxMs: 100, kindAdmission: {
+			readOnlyReason: () => reason,
+			beginPost() { stampedPosts++; return () => { serverRefusals++; }; },
+		} });
+		const input: ChatInput = { type: "text", text: "one draft" };
+		if (revoked) {
+			assert.equal(await m.send(input), false);
+			assert.deepEqual(m.getState().nativeMessages, [], "the local refusal rolls back the optimistic text");
+			assert.equal(m.getState().error, null, "read-only preflight is not a failed model turn");
+			assert.equal(reason, "Kind revoked while waiting");
+		} else assert.equal((await m.postInputEvent(input)).status, 200);
+		assert.equal(serverRefusals, 0, "local preflight must not report a server refusal");
+		assert.equal(stampedPosts, revoked ? 1 : 2, "only actual POSTs are stamped");
+		const posts = calls.filter(call => call.url === "/api/chat");
+		assert.equal(posts.length, revoked ? 1 : 2);
+		assert.ok(posts.every(call => call.body === posts[0]!.body));
+	});
+
 	it("never reads the record — the event is the only payload", async () => {
 		const calls = installFetch({
 			chatPOST: (_c, n) => (n === 1 ? new Response("busy", { status: 409 }) : new Response("stream", { status: 200 })),
@@ -971,6 +996,33 @@ describe("answer submission recovery", () => {
 		await m.submitAnswer("quiz", "q1", answer);
 		assert.equal(m.getState().nativeMessages.length, 1);
 		assert.equal(m.status, "error");
+	});
+
+	it("a saved-kind refusal rolls back the optimistic answer without accepting or clearing its draft", async () => {
+		const server = Promise.withResolvers<Response>();
+		const draft = { readingThinking: "retain the learner's reasoning" };
+		let accepted = false, refusal: string | undefined, posts = 0;
+		const m = model({ initialMessages: [question], fetch: async (url) => {
+			assert.equal(url, "/api/chat");
+			posts++;
+			return server.promise;
+		}, kindAdmission: {
+			readOnlyReason: () => refusal ?? null,
+			beginPost: () => reason => {
+				assert.equal(m.status, "ready", "a continuation check after the refusal may run now");
+				refusal = reason;
+			},
+		} });
+		m.saveQuestionDraft("q1", draft);
+		const pending = m.send({ type: "answer", toolCallId: "q1", answer }, () => { accepted = true; });
+		assert.equal(m.getState().nativeMessages.length, 2, "the learner sees the optimistic answer until the POST settles");
+		server.resolve(Response.json({ code: "session-kind-unavailable", error: "The kind is missing" }, { status: 409 }));
+		assert.equal(await pending, false);
+		assert.equal(posts, 1);
+		assert.equal(refusal, "The kind is missing");
+		assert.equal(accepted, false);
+		assert.equal(m.getState().nativeMessages.length, 1);
+		assert.deepEqual(m.questionDraft("q1"), draft);
 	});
 
 	it("does not repost an answer whose acceptance acknowledgement was lost", async () => {
