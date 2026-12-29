@@ -197,6 +197,23 @@ test("a record view's tail follows its content, and the composer dock's height i
 			overflowY = "visible"; content = 1000;
 			mount.parentElement!.dispatchEvent(new window.Event("scroll"));
 			assert.equal(tail.style.top, "400px", "scrolling catches growth no size reported");
+			const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
+			const nested = document.createElement("p"), child = document.createElement("div");
+			mount.append(child);
+			await settled();
+			assert.ok(watching.has(child), "a new direct child's size is watched");
+			content = 640;
+			child.append(nested);
+			await settled();
+			assert.equal(tail.style.top, "40px", "nested growth is followed without a resize or a scroll");
+			content = 600;
+			nested.remove();
+			await settled();
+			assert.equal(tail.style.top, "0px", "and so is shrinking");
+			content = 700;
+			child.setAttribute("style", "height: 700px");
+			await settled();
+			assert.equal(tail.style.top, "100px", "and a style change");
 		} finally { Object.assign(globalThis, { getComputedStyle: style }); }
 		Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
 		const told = () => home.style.getPropertyValue("--lh-home-dock-height");

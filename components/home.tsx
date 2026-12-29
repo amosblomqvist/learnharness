@@ -117,22 +117,39 @@ function publishDockHeight(dock: HTMLDivElement | null) {
 
 /** Moves the record view's tail to the end of content that overflows the
  *  plugin's mount. The mount's layout is the plugin's, so nothing is added
- *  inside it. Its overflow has no event of its own: sizes cover the usual
- *  growth, and scrolling covers the rest before the end is reached. */
+ *  inside it. Overflow has no event of its own, and a small one stays under the
+ *  composer without making the view scroll, so any change inside the mount
+ *  measures again, at most once a frame. */
 function followRecordEnd(scroller: HTMLDivElement | null) {
 	const mount = scroller?.querySelector<HTMLElement>(":scope > [data-plugin-mount]"), tail = scroller?.lastElementChild as HTMLElement | null;
 	if (!scroller || !mount || !tail || typeof ResizeObserver === "undefined") return;
+	let frame = 0;
 	const update = () => {
+		cancelAnimationFrame(frame);
+		frame = 0;
 		const spills = getComputedStyle(mount).overflowY === "visible";
 		tail.style.top = `${spills ? Math.max(0, mount.scrollHeight - mount.clientHeight) : 0}px`;
 	};
+	const soon = () => { frame ||= requestAnimationFrame(update); };
 	const sizes = new ResizeObserver(update);
 	const watch = () => { sizes.disconnect(); for (const element of [mount, ...mount.children]) sizes.observe(element); };
-	const children = new MutationObserver(watch);
-	children.observe(mount, { childList: true });
+	const changes = new MutationObserver((records) => {
+		if (records.some((record) => record.type === "childList" && record.target === mount)) watch();
+		soon();
+	});
+	changes.observe(mount, { subtree: true, childList: true, characterData: true, attributes: true });
+	// Growth that changes no markup: images, typing, and the end of animations.
+	const late = ["load", "input", "transitionend", "animationend"];
+	for (const type of late) mount.addEventListener(type, soon, true);
 	scroller.addEventListener("scroll", update, { passive: true });
 	watch();
-	return () => { sizes.disconnect(); children.disconnect(); scroller.removeEventListener("scroll", update); };
+	return () => {
+		cancelAnimationFrame(frame);
+		sizes.disconnect();
+		changes.disconnect();
+		for (const type of late) mount.removeEventListener(type, soon, true);
+		scroller.removeEventListener("scroll", update);
+	};
 }
 
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
