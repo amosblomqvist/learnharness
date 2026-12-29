@@ -793,3 +793,191 @@ test("private leases bind active account, authority revision and raw visible mod
 		assert.equal((await f.rawLease(false, expected)).accountId, catalog.accountId);
 	} finally { f.service.close(); }
 });
+
+test("PROV-5: invalid select/logout/disconnect targets never stop active account or wedge suspended", async () => {
+	const first = await loggedIn(); first.service.close();
+	const state = structuredClone(first.saved);
+	const active = state.registrations[0];
+	const loggedOut = { id: "logged-out-account", clientId: "oaiapp_logged_out", issuer: "https://auth.openai.com", subject: "logged-out-subject", email: "out@example.invalid" };
+	state.registrations.push(loggedOut);
+	const f = fixture({ state });
+	try {
+		const catalog = await f.service.models();
+		const expected = { expectedAccountId: active.id, expectedAuthorityRevision: catalog.authorityRevision, selectedModelId: "gpt-5" };
+		const before = f.service.stamp();
+		await assert.rejects(f.service.select("nonexistent"), /disconnected/);
+		await assert.rejects(f.service.select(loggedOut.id), /disconnected/);
+		await assert.rejects(f.service.logout("nonexistent"), /identity/);
+		await assert.rejects(f.service.disconnect("nonexistent"), /identity/);
+		assert.equal(f.service.stamp().epoch, before.epoch, "invalid targets must not call stop()");
+		assert.equal(f.service.stamp().authorityRevision, before.authorityRevision);
+		const status = await f.service.status();
+		assert.equal(status.activeId, active.id);
+		assert.equal(status.accounts.find((a: any) => a.id === active.id).connected, true);
+		assert.equal((await f.rawLease(false, expected)).accountId, active.id);
+	} finally { f.service.close(); }
+});
+
+test("PROV-5: select() racing pause() validates before save and rolls back if interrupted mid-save", async () => {
+	const first = await loggedIn(); first.service.close();
+	const base = structuredClone(first.saved);
+	const acctA = base.registrations[0];
+	const acctB = { ...structuredClone(acctA), id: "account-b", clientId: "oaiapp_b", subject: "subject-b" };
+	acctB.tokens.idToken = await signed(acctB.clientId, "nonce-b", acctB.subject);
+	base.registrations.push(acctB);
+
+	// Case 1: pause() runs while select(B) is queued behind another serialized operation -> must NOT write B.
+	{
+		const entered = deferred(), release = deferred();
+		let holdConsent = true;
+		const f = fixture({
+			state: structuredClone(base),
+			write: async (next) => {
+				if (holdConsent && next.allowBackgroundUse === false) {
+					holdConsent = false;
+					entered.resolve();
+					await release.promise;
+				}
+			},
+		});
+		try {
+			await f.service.status();
+			const consentOp = f.service.consent(false);
+			await entered.promise;
+			const selecting = f.service.select(acctB.id);
+			f.service.pause();
+			release.resolve();
+			await consentOp;
+			await assert.rejects(selecting, /disconnected/);
+			assert.equal(f.saved.activeId, acctA.id, "paused select must not persist unapproved activeId");
+			f.service.resume();
+			const status = await f.service.status();
+			assert.equal(status.activeId, acctA.id);
+			assert.equal(status.accounts.find((a: any) => a.id === acctA.id).connected, true);
+		} finally { release.resolve(); f.service.close(); }
+	}
+
+	// Case 2: pause() runs while select(B) is suspended inside store.write -> rolls back to A.
+	{
+		const entered = deferred(), release = deferred();
+		let heldSelect = false;
+		const f = fixture({
+			state: structuredClone(base),
+			write: async (next) => {
+				if (!heldSelect && next.activeId === acctB.id) {
+					heldSelect = true;
+					entered.resolve();
+					await release.promise;
+				}
+			},
+		});
+		try {
+			await f.service.status();
+			const selecting = f.service.select(acctB.id);
+			await entered.promise;
+			f.service.pause();
+			release.resolve();
+			await assert.rejects(selecting, /disconnected/);
+			assert.equal(f.saved.activeId, acctA.id, "select interrupted during save must roll back activeId");
+			f.service.resume();
+			assert.equal((await f.service.status()).activeId, acctA.id);
+		} finally { release.resolve(); f.service.close(); }
+	}
+});
+
+test("PROV-5: duplicate concurrent disconnect(activeId) clears suspended cleanly instead of wedging remaining accounts", async () => {
+	const first = await loggedIn(); first.service.close();
+	const state = structuredClone(first.saved);
+	const acctA = state.registrations[0];
+	const acctB = { ...structuredClone(acctA), id: "account-b", clientId: "oaiapp_b", subject: "subject-b" };
+	acctB.tokens.idToken = await signed(acctB.clientId, "nonce-b", acctB.subject);
+	state.registrations.push(acctB);
+
+	const revokeEntered = deferred(), revokeRelease = deferred();
+	let held = false;
+	const f = fixture({
+		state,
+		provider: async (url) => {
+			if (url.endsWith("/revoke") && !held) {
+				held = true;
+				revokeEntered.resolve();
+				await revokeRelease.promise;
+			}
+			return undefined;
+		},
+	});
+	try {
+		await f.service.status();
+		const d1 = f.service.disconnect(acctA.id);
+		await revokeEntered.promise;
+		const d2 = f.service.disconnect(acctA.id);
+		revokeRelease.resolve();
+		await d1;
+		await assert.rejects(d2, /identity/);
+		const status = await f.service.status();
+		assert.equal(status.activeId, null);
+		assert.equal(status.accounts.length, 1);
+		assert.equal(status.accounts[0].id, acctB.id);
+		assert.equal(status.accounts[0].connected, true, "remaining saved account must not be wedged with suspended=true");
+	} finally { revokeRelease.resolve(); f.service.close(); }
+});
+
+test("PROV-8: transient startup storage read failure clears init so subsequent login() recovers without restart", async () => {
+	let failRead = true;
+	let armed = false, sawPending = false;
+	const loginDone = deferred<ChatGPTStatus>();
+	const f = fixture({
+		read: () => { if (failRead) throw Object.assign(new Error("EACCES"), { code: "storage" }); },
+		change: (push) => {
+			if (!armed) return;
+			if (push.status.pending) sawPending = true;
+			else if (sawPending) loginDone.resolve(push.status);
+		},
+	});
+	try {
+		const initialStatus = await f.service.status();
+		assert.equal(initialStatus.available, false);
+		assert.match(initialStatus.error, /could not be read or saved/);
+		await assert.rejects(f.service.login(), (err: any) => err?.code === "storage");
+
+		// User fixes local file permissions; login() must recover without restarting the process.
+		failRead = false;
+		armed = true;
+		await f.service.login();
+		await f.callback();
+		const recovered = await loginDone.promise;
+		assert.equal(recovered.available, true);
+		assert.equal(recovered.error, null);
+		assert.equal(recovered.accounts.length, 1);
+		assert.equal(recovered.accounts[0]!.connected, true);
+		assert.equal((await f.service.lease(false)).accessToken, "scratch-oauth-token");
+	} finally { f.service.close(); }
+});
+
+test("PROV-10: idempotent consent(true) does not transiently revoke active background leases", async () => {
+	const writeEntered = deferred(), writeRelease = deferred();
+	let holdWrite = false;
+	const f = await loggedIn({
+		write: async (next) => {
+			if (holdWrite && next.allowBackgroundUse === true) {
+				holdWrite = false;
+				writeEntered.resolve();
+				await writeRelease.promise;
+			}
+		},
+	});
+	try {
+		const catalog = await f.service.models();
+		const expected = { expectedAccountId: catalog.accountId, expectedAuthorityRevision: catalog.authorityRevision, selectedModelId: "gpt-5" };
+		assert.equal((await f.service.status()).allowBackgroundUse, true);
+		holdWrite = true;
+		const saving = f.service.consent(true);
+		await writeEntered.promise;
+		assert.equal((await f.service.status()).allowBackgroundUse, true, "idempotent consent(true) must not flip allowBackgroundUse to false");
+		const leasePromise = f.rawLease(true, expected);
+		writeRelease.resolve();
+		const [status, leased] = await Promise.all([saving, leasePromise]);
+		assert.equal(status.allowBackgroundUse, true);
+		assert.equal(leased.accountId, catalog.accountId);
+	} finally { writeRelease.resolve(); f.service.close(); }
+});

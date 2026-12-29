@@ -12,9 +12,11 @@ import { acpEffortOption, acpModelOption, acpSessionId, effortLevelMap, setAdver
 
 const CATALOG_KEY = Symbol.for("lh.antigravity.models");
 const ADMISSION_KEY = Symbol.for("lh.antigravity.runtime-admission");
+const INVALIDATE_KEY = Symbol.for("lh.antigravity.catalog-invalidate");
 const catalogGlobal = globalThis as typeof globalThis & {
 	[CATALOG_KEY]?: readonly Model<Api>[];
 	[ADMISSION_KEY]?: () => boolean;
+	[INVALIDATE_KEY]?: () => void;
 };
 
 /** Server-composed fresh opt-in and installation check. Unconfigured agent
@@ -24,6 +26,16 @@ export function setAntigravityRuntimeAdmission(provider: () => boolean): void {
 }
 export function antigravityRuntimeAllowed(): boolean {
 	return catalogGlobal[ADMISSION_KEY]?.() === true;
+}
+
+/** Server-composed catalog cache invalidator invoked when a fresh runtime
+ * session reports that a selected model is no longer advertised. */
+export function setAntigravityCatalogInvalidator(invalidator: (() => void) | undefined): void {
+	if (invalidator) catalogGlobal[INVALIDATE_KEY] = invalidator;
+	else delete catalogGlobal[INVALIDATE_KEY];
+}
+export function notifyAntigravityModelNotAdvertised(): void {
+	catalogGlobal[INVALIDATE_KEY]?.();
 }
 
 /** One in-memory catalog shared by picker and engine across Next route modules. */
@@ -100,7 +112,7 @@ export async function probeAntigravityModels(binary: string, run: RunCatalogCli 
 	let client: AcpClient | undefined;
 	try {
 		signal?.throwIfAborted();
-		const child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
+		const child = run(binary, ["acp", "--stdio", "--include-default-customizations=false", "--sandbox", "--process-per-session"], { cwd, env: { ...externalCliEnv(), AGY_CLI_DISABLE_AUTO_UPDATE: "true" } });
 		// Group ownership follows only our own detached spawn, not an injected
 		// runner. Retire its worker(s), not just the ACP supervisor.
 		client = new AcpClient(child, () => false, run === runCatalogCli);

@@ -277,17 +277,49 @@ function startServer(port) {
 	});
 }
 
-/** No "ready" event exists — poll until the server answers (docs-confirmed). */
+/** No "ready" event exists — poll until the server answers (docs-confirmed).
+ *  An overall deadline also bounds accepted sockets that never write headers. */
 function waitUntilUp(url, tries = 150) {
+	const deadlineMs = Math.max(0, tries) * 200;
 	return new Promise((resolve, reject) => {
+		let settled = false;
+		let activeRequest;
+		let retryTimer;
+		const cleanup = () => {
+			clearTimeout(deadlineTimer);
+			clearTimeout(retryTimer);
+			if (activeRequest) {
+				activeRequest.destroy();
+				activeRequest = undefined;
+			}
+		};
+		const succeed = (ready) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resolve(ready);
+		};
+		const fail = (error) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			reject(error);
+		};
+		const deadlineTimer = setTimeout(() => fail(new Error(`server never answered on ${url}`)), deadlineMs);
 		const attempt = (n) => {
-			const req = http.get(url, (res) => {
+			if (settled) return;
+			const req = http.get(url, { agent: false }, (res) => {
+				res.on("error", () => {});
 				res.resume();
-				resolve(res.statusCode !== undefined);
+				succeed(res.statusCode !== undefined);
 			});
+			activeRequest = req;
 			req.on("error", () => {
-				if (n <= 0) reject(new Error(`server never answered on ${url}`));
-				else setTimeout(() => attempt(n - 1), 200);
+				if (settled) return;
+				activeRequest = undefined;
+				req.destroy();
+				if (n <= 0) fail(new Error(`server never answered on ${url}`));
+				else retryTimer = setTimeout(() => attempt(n - 1), 200);
 			});
 		};
 		attempt(tries);

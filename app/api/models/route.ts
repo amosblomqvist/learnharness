@@ -1,4 +1,4 @@
-import { modelCatalogHttp, refreshConnectionCatalog, refreshModelCatalog } from "@/src/server";
+import { antigravityInstallationResponse, modelCatalogHttp, readSettingsRecord, refreshConnectionCatalog, refreshModelCatalog } from "@/src/server";
 import type { ModelCatalogHttpRefreshResponse } from "@/src/core";
 
 const headers = { "Cache-Control": "no-store" };
@@ -21,5 +21,12 @@ export async function POST() {
 	let outcome;
 	try { outcome = await refreshModelCatalog(); }
 	catch { return Response.json({ error: "Model catalog refresh failed" }, { status: 502, headers }); }
+	if (readSettingsRecord()?.antigravity?.enabled === true) {
+		// Force-refresh Antigravity via the server barrel; offline/failed CLI
+		// probes stay scoped to Antigravity status and never fail POST /api/models.
+		await antigravityInstallationResponse(new Request("http://localhost/api/antigravity", {
+			headers: { "x-learnharness-antigravity": "1" },
+		})).catch(() => {});
+	}
 	return Response.json({ outcome, catalog: modelCatalogHttp() } satisfies ModelCatalogHttpRefreshResponse, { headers });
 }

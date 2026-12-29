@@ -117,6 +117,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	let closed = false;
 	let paused = false;
 	let suspended = false;
+	const suspending = new Set();
 	let retryRegistration;
 	let transportAbort = new AbortController();
 	let backgroundAbort = new AbortController();
@@ -158,9 +159,22 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		catalogError = null;
 		notify("all");
 	}
+	function beginStop(token) {
+		suspending.add(token);
+		stop();
+		return epoch;
+	}
+	function endStop(token) {
+		if (!suspending.delete(token)) return false;
+		if (suspending.size === 0 && !closed && !paused && !storageDenied && suspended) {
+			suspended = false;
+			return true;
+		}
+		return false;
+	}
 	async function ready() {
 		if (closed) throw fail("disconnected");
-		if (!init) init = (async () => {
+		const attempt = init ??= (async () => {
 			const loaded = await store.read();
 			state = loaded ? validateState(loaded) : null;
 			if (!state) {
@@ -169,7 +183,11 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 				state = first;
 			}
 		})();
-		try { await init; } catch (err) { denyStorage(err); throw err; }
+		try { await attempt; } catch (err) {
+			if (init === attempt) init = undefined;
+			denyStorage(err);
+			throw err;
+		}
 	}
 	function denyStorage(err) {
 		if (!storageDenied) { storageDenied = true; lastError = publicError(err); stop(); }
@@ -339,7 +357,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 						}
 						stop();
 						storageDenied = false;
-						suspended = false;
+						if (suspending.size === 0 && !closed && !paused) suspended = false;
 						retryRegistration = undefined;
 					});
 					lastError = planScopes(tokens) ? null : publicError(fail("scope"));
@@ -390,6 +408,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 						next.activeId = null;
 						await save(next);
 						stop();
+						if (suspending.size === 0 && !closed && !paused && !storageDenied) suspended = false;
 						notify();
 					}
 					throw err;
@@ -407,6 +426,7 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 					record.reconnectRequired = true;
 					if (nonempty(body.refresh_token)) record.tokens.refreshToken = body.refresh_token;
 					await save(restricted);
+					if (suspending.size === 0 && !closed && !paused && !storageDenied) suspended = false;
 					lastError = publicError(fail("identity")); notify();
 					throw err;
 				}
@@ -467,31 +487,58 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 		}
 	}
 	async function select(id) {
-		pending?.cancel();
-		stop();
-		const selectionIntent = epoch;
-		await ready();
-		return serial(async () => {
-			const account = state.registrations.find((r) => r.id === id);
-			if (!account?.tokens) throw fail("disconnected");
-			await save({ ...state, activeId: id });
-			if (epoch !== selectionIntent || closed || paused || storageDenied) throw fail("disconnected");
-			suspended = false;
-			lastError = null;
-			notify();
-			return snapshot();
-		});
+		if (closed || paused || storageDenied) throw fail("disconnected");
+		let token;
+		let selectionIntent;
+		if (state) {
+			const initial = state.registrations.find((r) => r.id === id);
+			if (!initial?.tokens) throw fail("disconnected");
+			pending?.cancel();
+			token = Symbol("select");
+			selectionIntent = beginStop(token);
+		}
+		try {
+			await ready();
+			if (closed || paused || storageDenied) throw fail("disconnected");
+			if (!token) {
+				const initial = state.registrations.find((r) => r.id === id);
+				if (!initial?.tokens) throw fail("disconnected");
+				pending?.cancel();
+				token = Symbol("select");
+				selectionIntent = beginStop(token);
+			}
+			return await serial(async () => {
+				if (epoch !== selectionIntent || closed || paused || storageDenied) throw fail("disconnected");
+				const account = state.registrations.find((r) => r.id === id);
+				if (!account?.tokens) throw fail("disconnected");
+				const previous = structuredClone(state);
+				await save({ ...state, activeId: id });
+				if (epoch !== selectionIntent || closed || paused || storageDenied) {
+					if (!storageDenied) await save(previous);
+					throw fail("disconnected");
+				}
+				endStop(token);
+				lastError = null;
+				notify();
+				return snapshot();
+			});
+		} finally {
+			if (token && endStop(token)) notify();
+		}
 	}
 	async function consent(enabled) {
 		if (typeof enabled !== "boolean") throw fail("identity");
 		// One app-owned intent, independent of account/registration lifetime.
-		const intent = { enabled: false };
-		backgroundIntent = intent; // ON cannot grant until its durable save.
+		// Only install a blocking intent when disabling or transitioning from
+		// disabled/unloaded to enabled; an idempotent consent(true) must not
+		// transiently revoke active background leases.
+		const intent = (!enabled || !state || !backgroundAllowed()) ? { enabled: false } : undefined;
+		if (intent) backgroundIntent = intent; // ON cannot grant until its durable save.
 		if (!enabled) stop(true); // Revoke all ChatGPT background streams only.
 		await ready();
 		return serial(async () => {
 			await save({ ...structuredClone(state), allowBackgroundUse: enabled });
-			if (backgroundIntent === intent && enabled) backgroundIntent = undefined;
+			if (intent && backgroundIntent === intent && enabled) backgroundIntent = undefined;
 			notify();
 			return snapshot();
 		});
@@ -517,53 +564,100 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 	async function disconnect(id) {
 		// Explicit local forgetting: a visible account represents every retained
 		// registration with this exact verified issuer/subject, never its email.
-		pending?.cancel();
-		const initial = state?.registrations.find((r) => r.id === id);
-		let stopped = !!initial && state.registrations.some((r) => r.id === state.activeId && sameAccount(r, initial));
-		if (stopped) stop();
-		await ready();
-		return serial(async () => {
-			const target = state.registrations.find((r) => r.id === id);
-			if (!target) throw fail("identity");
-			const members = state.registrations.filter((r) => sameAccount(r, target));
-			const activeGroup = members.some((r) => r.id === state.activeId);
-			if (activeGroup && !stopped) { stop(); stopped = true; }
-			const disconnectEpoch = epoch;
-			let revoked = true;
-			for (const member of members) { const confirmed = await revoke(member); revoked = confirmed && revoked; }
-			const next = structuredClone(state);
-			next.registrations = next.registrations.filter((r) => !sameAccount(r, target));
-			if (activeGroup) next.activeId = null; // Never silently select another account.
-			await save(next);
-			if (members.some((r) => r.clientId === retryRegistration?.clientId)) retryRegistration = undefined;
-			if (stopped && !closed && epoch === disconnectEpoch) suspended = false;
-			lastError = revoked ? null : REVOCATION_WARNING;
-			notify();
-			return snapshot();
-		});
+		if (closed) throw fail("disconnected");
+		let token;
+		if (state) {
+			const initial = state.registrations.find((r) => r.id === id);
+			if (!initial) throw fail("identity");
+			pending?.cancel();
+			if (state.registrations.some((r) => r.id === state.activeId && sameAccount(r, initial))) {
+				token = Symbol("disconnect");
+				beginStop(token);
+			}
+		}
+		try {
+			await ready();
+			if (!token) {
+				const initial = state.registrations.find((r) => r.id === id);
+				if (!initial) throw fail("identity");
+				pending?.cancel();
+				if (state.registrations.some((r) => r.id === state.activeId && sameAccount(r, initial))) {
+					token = Symbol("disconnect");
+					beginStop(token);
+				}
+			}
+			return await serial(async () => {
+				const target = state.registrations.find((r) => r.id === id);
+				if (!target) throw fail("identity");
+				const members = state.registrations.filter((r) => sameAccount(r, target));
+				const activeGroup = members.some((r) => r.id === state.activeId);
+				if (activeGroup && !token) {
+					token = Symbol("disconnect");
+					beginStop(token);
+				}
+				let revoked = true;
+				for (const member of members) { const confirmed = await revoke(member); revoked = confirmed && revoked; }
+				const next = structuredClone(state);
+				next.registrations = next.registrations.filter((r) => !sameAccount(r, target));
+				if (activeGroup) next.activeId = null; // Never silently select another account.
+				await save(next);
+				if (members.some((r) => r.clientId === retryRegistration?.clientId)) retryRegistration = undefined;
+				if (token) endStop(token);
+				lastError = revoked ? null : REVOCATION_WARNING;
+				notify();
+				return snapshot();
+			});
+		} finally {
+			if (token && endStop(token)) notify();
+		}
 	}
 	async function logout(id) {
-		pending?.cancel();
-		stop();
-		await ready();
-		return serial(async () => {
-			const account = state.registrations.find((r) => r.id === id);
-			if (!account) throw fail("identity");
-			const revoked = await revoke(account);
-			const next = structuredClone(state);
-			delete next.registrations.find((r) => r.id === id).tokens;
-			if (next.activeId === id) next.activeId = null;
-			const logoutEpoch = epoch;
-			await save(next);
-			if (!closed && epoch === logoutEpoch) suspended = false;
-			lastError = revoked ? null : REVOCATION_WARNING;
-			notify();
-			return snapshot();
-		});
+		if (closed) throw fail("disconnected");
+		let token;
+		if (state) {
+			const initial = state.registrations.find((r) => r.id === id);
+			if (!initial) throw fail("identity");
+			pending?.cancel();
+			if (state.activeId === id) {
+				token = Symbol("logout");
+				beginStop(token);
+			}
+		}
+		try {
+			await ready();
+			if (!token) {
+				const initial = state.registrations.find((r) => r.id === id);
+				if (!initial) throw fail("identity");
+				pending?.cancel();
+				if (state.activeId === id) {
+					token = Symbol("logout");
+					beginStop(token);
+				}
+			}
+			return await serial(async () => {
+				const account = state.registrations.find((r) => r.id === id);
+				if (!account) throw fail("identity");
+				if (state.activeId === id && !token) {
+					token = Symbol("logout");
+					beginStop(token);
+				}
+				const revoked = await revoke(account);
+				const next = structuredClone(state);
+				delete next.registrations.find((r) => r.id === id).tokens;
+				if (next.activeId === id) next.activeId = null;
+				await save(next);
+				if (token) endStop(token);
+				lastError = revoked ? null : REVOCATION_WARNING;
+				notify();
+				return snapshot();
+			});
+		} finally {
+			if (token && endStop(token)) notify();
+		}
 	}
 	function close() { closed = true; pending?.cancel(); stop(); }
 	function pause() { paused = true; pending?.cancel(); stop(); notify(); }
-	function resume() { paused = false; if (!storageDenied) suspended = false; notify(); }
+	function resume() { paused = false; if (!storageDenied && suspending.size === 0) suspended = false; notify(); }
 	return { status, login, cancelLogin, lease, models, select, consent, disconnect, logout, close, pause, resume, stamp };
 }
 

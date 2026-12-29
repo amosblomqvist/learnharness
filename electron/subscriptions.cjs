@@ -51,15 +51,16 @@ function createSubscriptions(options) {
 	let closed = false, paused = false;
 	const entries = new Map(PROVIDERS.map((providerId) => [providerId, {
 		providerId, state: { version: 1, allowBackgroundUse: true }, disk: options.stores?.[providerId] ?? fileStore(path.join(options.directory, `${providerId}-credentials.json`), providerId),
-		epoch: 0, authorityRevision: 0, revision: 0, tail: Promise.resolve(), fatal: false, blocked: false, ready: false, error: undefined, authFailed: false, attempt: null, catalog: [], endpoint: null,
+		epoch: 0, authorityRevision: 0, revision: 0, tail: Promise.resolve(), fatal: false, blockCount: 0, directDelete: false, ready: false, error: undefined, authFailed: false, attempt: null, catalog: [], endpoint: null,
 	}]));
 	const entryFor = (id) => { const entry = entries.get(id); if (!entry) throw failure("unavailable"); return entry; };
+	const isBlocked = (entry) => entry.blockCount > 0 || entry.fatal;
 	function serialized(entry, fn) { const result = entry.tail.then(fn); entry.tail = result.catch(() => {}); return result; }
 	function statusOf(entry) {
 		const available = entry.ready && !closed && !paused && !entry.fatal;
 		const attempt = entry.attempt;
 		return {
-			providerId: entry.providerId, available, connected: !!(available && entry.state.credential && !entry.blocked && !entry.authFailed), pending: !!attempt, committing: attempt?.committing === true,
+			providerId: entry.providerId, available, connected: !!(available && entry.state.credential && !isBlocked(entry) && !entry.authFailed), pending: !!attempt, committing: attempt?.committing === true,
 			allowBackgroundUse: entry.state.allowBackgroundUse, connectionId: entry.state.connectionId ?? null,
 			epoch: entry.epoch, authorityRevision: entry.authorityRevision, revision: entry.revision,
 			...(entry.error ? { error: entry.error } : {}),
@@ -86,7 +87,7 @@ function createSubscriptions(options) {
 		}
 		if (entry.endpoint !== endpoint) { entry.endpoint = endpoint; entry.authorityRevision++; }
 	}
-	function storageFailed(entry) { entry.fatal = true; entry.blocked = true; entry.epoch++; entry.error = MESSAGES.storage; changed(entry); }
+	function storageFailed(entry) { entry.fatal = true; entry.epoch++; entry.error = MESSAGES.storage; changed(entry); }
 	async function save(entry, state) {
 		try { await entry.disk.write(state); } catch { storageFailed(entry); throw failure("storage"); }
 		entry.state = clone(state);
@@ -117,10 +118,13 @@ function createSubscriptions(options) {
 						}
 						return clone(entry.state.credential);
 					}),
-					delete: (id) => serialized(entry, async () => {
-						if (id !== entry.providerId || entry.fatal) throw failure("storage");
-						await save(entry, { version: 1, allowBackgroundUse: entry.state.allowBackgroundUse });
-					}),
+					delete: (id) => {
+						const run = async () => {
+							if (id !== entry.providerId || entry.fatal) throw failure("storage");
+							await save(entry, { version: 1, allowBackgroundUse: entry.state.allowBackgroundUse });
+						};
+						return entry.directDelete ? run() : serialized(entry, run);
+					},
 				};
 				entry.models = sdk.createModels({ credentials: store }); entry.models.setProvider(entry.provider);
 				await updateEndpoint(entry); entry.ready = true; catalog(entry); changed(entry);
@@ -175,9 +179,13 @@ function createSubscriptions(options) {
 			if (!validEndpoint(providerId, auth, credential) || !active()) throw failure("login");
 			await serialized(entry, async () => {
 				if (!active() || entry.fatal) throw failure("cancel");
-				attempt.committing = true; entry.blocked = true; entry.epoch++; changed(entry);
-				await save(entry, { version: 1, allowBackgroundUse: enabled ?? entry.state.allowBackgroundUse, connectionId: randomUUID(), credential });
-				entry.blocked = false; entry.authFailed = false; entry.error = undefined;
+				attempt.committing = true; entry.blockCount++; entry.epoch++; changed(entry);
+				try {
+					await save(entry, { version: 1, allowBackgroundUse: enabled ?? entry.state.allowBackgroundUse, connectionId: randomUUID(), credential });
+					entry.authFailed = false; entry.error = undefined;
+				} finally {
+					entry.blockCount--;
+				}
 			});
 		} catch (error) {
 			if (active() && !entry.fatal) entry.error = error?.code === "cancel" ? undefined : MESSAGES.login;
@@ -188,7 +196,7 @@ function createSubscriptions(options) {
 	async function resolveAuth(entry, modelId) {
 		if (entry.fatal || closed || paused || !entry.state.credential) throw failure("unavailable");
 		const connectionId = entry.state.connectionId, epoch = entry.epoch;
-		const unchanged = () => connectionId === entry.state.connectionId && epoch === entry.epoch && !entry.blocked && !closed && !paused;
+		const unchanged = () => connectionId === entry.state.connectionId && epoch === entry.epoch && !isBlocked(entry) && !closed && !paused;
 		try {
 			const model = entry.provider.getModels().find((m) => m.id === modelId);
 			if (!model) throw failure("stale");
@@ -234,14 +242,36 @@ function createSubscriptions(options) {
 		},
 		async retry(providerId) {
 			await ready; const entry = entryFor(providerId);
-			const model = entry.catalog[0]; if (!model || entry.fatal || entry.blocked) throw failure("unavailable");
+			const model = entry.catalog[0]; if (!model || entry.fatal || isBlocked(entry)) throw failure("unavailable");
 			await resolveAuth(entry, model.id); entry.authFailed = false; entry.error = undefined; changed(entry);
 		},
 		async disconnect(providerId) {
 			await ready; const entry = entryFor(providerId); cancel(providerId);
 			if (entry.fatal) throw failure("storage");
-			entry.blocked = true; entry.epoch++; changed(entry);
-			await entry.models.logout(providerId); entry.blocked = false; entry.authFailed = false; entry.error = undefined; changed(entry);
+			entry.blockCount++; entry.epoch++; changed(entry);
+			let released = false;
+			const releaseBlock = () => { if (!released) { released = true; entry.blockCount--; } };
+			try {
+				await serialized(entry, async () => {
+					try {
+						cancel(providerId);
+						if (entry.fatal) throw failure("storage");
+						entry.epoch++;
+						entry.directDelete = true;
+						try {
+							await entry.models.logout(providerId);
+						} finally {
+							entry.directDelete = false;
+						}
+						entry.authFailed = false; entry.error = undefined;
+					} finally {
+						releaseBlock();
+						changed(entry);
+					}
+				});
+			} finally {
+				if (!released) { releaseBlock(); changed(entry); }
+			}
 		},
 		pause() { paused = true; for (const entry of entries.values()) { cancel(entry.providerId); entry.epoch++; changed(entry); } },
 		resume() { if (closed) return; paused = false; for (const entry of entries.values()) changed(entry); },
