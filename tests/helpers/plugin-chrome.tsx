@@ -1,5 +1,6 @@
 import React, { act, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime.js";
@@ -15,8 +16,15 @@ export const pluginInfo = (id = "fixture"): PluginInfo => ({
 });
 
 /** In-memory plugins/fetch only: never opens a real data directory or provider. */
-export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom }: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void) } = {}) {
-	const dom = parseHTML("<html><head></head><body><div id='root'></div></body></html>");
+export async function mountPluginChrome(frontend: PluginFrontendModule, children: ReactNode, { strictMode = false, pathname = "/plugins/fixture/overview", fetch: fixtureFetch = async () => { throw new Error("No real requests in chrome fixtures"); }, catalogFetch, prepareDom, hydrate = false }: { strictMode?: boolean; pathname?: string; fetch?: typeof globalThis.fetch; catalogFetch?: typeof globalThis.fetch; prepareDom?: (dom: ReturnType<typeof parseHTML>) => void | (() => void); hydrate?: boolean } = {}) {
+	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
+	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
+	const tree = (content: ReactNode) => {
+		const wrapped = <InteractionLayersProvider><AppRouterContext.Provider value={router}><PathnameContext.Provider value={pathname}><ServerEventsProvider connect={connect}><PluginsProvider>{content}</PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></InteractionLayersProvider>;
+		return strictMode ? <React.StrictMode>{wrapped}</React.StrictMode> : wrapped;
+	};
+	const html = hydrate ? renderToString(tree(children)) : "";
+	const dom = parseHTML(`<html><head></head><body><div id='root'>${html}</div></body></html>`);
 	let width = 900;
 	const globals = {
 		window: dom.window, self: dom.window, document: dom.document, innerWidth: 900, innerHeight: 700,
@@ -58,16 +66,23 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 		importModule: async () => frontend, pathname: () => pathname, navigate() {},
 	});
 	window.__lhPluginWindow = owner;
-	const connect = (): NotifySource => ({ close() {}, onOpen() {}, onEvent() {} });
-	const router = { bfcacheId: "fixture", back() {}, forward() {}, refresh() {}, hmrRefresh() {}, push() {}, replace() {}, async prefetch() {} };
-	const root = createRoot(document.querySelector("#root")!);
+	const container = document.querySelector("#root")!;
+	const hydrationErrors: unknown[] = [];
+	let root: ReturnType<typeof createRoot>;
 	const render = async (content: ReactNode) => {
-		const tree = <InteractionLayersProvider><AppRouterContext.Provider value={router}><PathnameContext.Provider value={pathname}><ServerEventsProvider connect={connect}><PluginsProvider>{content}</PluginsProvider></ServerEventsProvider></PathnameContext.Provider></AppRouterContext.Provider></InteractionLayersProvider>;
-		await act(async () => { root.render(strictMode ? <React.StrictMode>{tree}</React.StrictMode> : tree); });
+		await act(async () => { root.render(tree(content)); });
 	};
-	try { await render(children); }
+	try {
+		if (hydrate) await act(async () => {
+			root = hydrateRoot(container, tree(children), { onRecoverableError: error => hydrationErrors.push(error) });
+		});
+		else {
+			root = createRoot(container);
+			await render(children);
+		}
+	}
 	catch (error) {
-		await act(async () => { root.unmount(); });
+		await act(async () => { root?.unmount(); });
 		await new Promise(resolve => setTimeout(resolve, 5));
 		restore(); throw error;
 	}
@@ -79,7 +94,7 @@ export async function mountPluginChrome(frontend: PluginFrontendModule, children
 		}
 	}
 	return {
-		document: dom.document, owner, render,
+		document: dom.document, owner, render, hydrationErrors,
 		async resize(value: number) { width = value; Object.defineProperty(dom.window, "innerWidth", { configurable: true, value }); await act(async () => { window.dispatchEvent(new dom.window.Event("resize")); }); },
 		async click(element: HTMLElement) { await act(async () => { element.dispatchEvent(new dom.window.Event("click", { bubbles: true })); }); },
 		async close() {

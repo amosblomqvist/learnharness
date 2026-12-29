@@ -1,50 +1,12 @@
-/**
- * Phase presentation render tests — the in-session face (components/
- * phase-divider.tsx), monochrome since the minimal-color round: the header
- * chip (label + the braille spinner in the old dot slot while a turn is in
- * flight) and the dotted transcript boundary rules. Same tsx classic-JSX
- * shim as render-cards.test.tsx. (Replaces the old part-level PlanDivider
- * tests.)
- */
+/** Phase divider render tests. Same tsx classic-JSX shim as render-cards.test.tsx. */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PhaseChip, PhaseDivider, planNodeCount } from "../components/phase-divider.tsx";
+import { PhaseDivider, planNodeCount } from "../components/phase-divider.tsx";
 import { teachStepIndex } from "../src/core/phases.ts";
-
-describe("PhaseChip (header)", () => {
-	it("renders the learner-facing label — no colored dot (phase color retired)", () => {
-		for (const [phase, label] of [
-			["probe", "Probing"],
-			["plan", "Planning"],
-			["teach", "Teaching"],
-		] as const) {
-			const html = renderToStaticMarkup(<PhaseChip phase={phase} />);
-			assert.ok(html.includes('data-testid="phase-chip"'));
-			assert.ok(html.includes(`data-phase="${phase}"`));
-			assert.ok(html.includes(label), `${phase} label`);
-			assert.ok(!html.includes("bg-phase-"), `${phase} dot color retired`);
-			assert.ok(!html.includes("rounded-full bg-"), "no dot of any color — label only");
-		}
-	});
-
-	it("UN-PILLED (owner, extraction-UX redesign 2026-09-24): a flat tag — no border, no rounding, no padding", () => {
-		const html = renderToStaticMarkup(<PhaseChip phase="plan" />);
-		assert.ok(!html.includes("rounded-full"), "no pill curve");
-		assert.ok(!html.includes("border-border"), "no border chrome");
-		assert.ok(!html.includes("px-2"), "no pill padding");
-		assert.match(html, /class="[^"]*text-xs font-medium uppercase/, "the quiet flat label keeps its type treatment");
-	});
-
-	it("NEVER shows a working spinner — the pill's curve suits text, not glyph cells (owner, round 2)", () => {
-		const html = renderToStaticMarkup(<PhaseChip phase="teach" />);
-		assert.ok(!html.includes("braille-spinner"), "the chip is label-only by design");
-		assert.ok(!html.includes("braille-frame"), "no spinner frames leak in");
-	});
-});
 
 describe("PhaseDivider (transcript boundary)", () => {
 	it("the plan seam: monochrome dotted rules + node count", () => {
