@@ -335,18 +335,17 @@ function evidenceResult(typeId: unknown, result: unknown): unknown {
   const record = result as Record<string, unknown>;
   if ((typeId === QUESTION_TYPE_ID && record.format === "choice") ||
     (typeId === DRILL_TYPE_ID && (record.form === "read_pick" || record.form === "hear_pick")) || typeId === HINGE_TYPE_ID) {
-    return withoutOptionLetters(record);
+    return withoutOptionOrder(record);
   }
   if (typeId !== DIALOGUE_TYPE_ID || !Array.isArray(record.questions)) return result;
   return { ...record, questions: record.questions.map(question =>
-    question && typeof question === "object" && !Array.isArray(question) && question.format === "choice" ? withoutOptionLetters(question) : question) };
+    question && typeof question === "object" && !Array.isArray(question) && question.format === "choice" ? withoutOptionOrder(question) : question) };
 }
 
-function withoutOptionLetters(record: Record<string, unknown>): Record<string, unknown> {
-  if (!("optionOrder" in record || "letter" in record)) return record;
+function withoutOptionOrder(record: Record<string, unknown>): Record<string, unknown> {
+  if (!("optionOrder" in record)) return record;
   const evidence = { ...record };
   delete evidence.optionOrder;
-  delete evidence.letter;
   return evidence;
 }
 

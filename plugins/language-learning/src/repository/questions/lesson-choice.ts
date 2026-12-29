@@ -96,7 +96,7 @@ export function lessonChoiceAnswerProblems(payload: LessonChoicePayload, answer:
 /** Called after validation. The learner's confidence belongs to the answer, not the grade. A multi-select answer is
  * right only when it is exactly the correct set. */
 export function gradeLessonChoice(payload: LessonChoicePayload, answer: LessonChoiceAnswer, questionId?: string) {
-  const display = payload.multiSelect ? {} : optionResult(payload.options, questionId, lessonChoiceKey, "choices" in answer ? answer.choices[0] : undefined);
+  const display = payload.multiSelect ? {} : optionResult(payload.options, questionId);
   if ("dontKnow" in answer) return { dontKnow: true as const, ...display };
   const correct = lessonChoiceCorrect(payload);
   return { correct: answer.choices.length === correct.length && correct.every(key => answer.choices.includes(key)), ...display };

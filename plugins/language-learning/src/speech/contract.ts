@@ -158,7 +158,7 @@ export function answerProblems(payload: ListeningPayload, answer: ListeningAnswe
 export function gradeListening(payload: ListeningPayload, answer: ListeningAnswer, questionId?: string): JsonValue {
   if (answer.status === "audio_unavailable") return { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" };
   const playback = { playbackRates: answer.playbackRates, slowPlaybackUsed: answer.playbackRates.includes(0.75) };
-  if ("choice" in answer) return { modality: "listening", format: "choice", correct: answer.choice === payload.correctAnswer.trim(), ...playback, ...optionResult(payload.options ?? [], questionId, optionKey, answer.choice) };
+  if ("choice" in answer) return { modality: "listening", format: "choice", correct: answer.choice === payload.correctAnswer.trim(), ...playback, ...optionResult(payload.options ?? [], questionId) };
   return { modality: "listening", format: "recall", ...("dontKnow" in answer ? { dontKnow: true } : {}), ...playback };
 }
 

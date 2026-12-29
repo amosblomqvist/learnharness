@@ -406,8 +406,8 @@ it("marks an answer given after slow playback, from the speeds the card saved wi
   assert.ok(byId.get("s1")!.lines.some(l => l.startsWith("PROCESSING") && l.includes('"slowPlaybackUsed":true')));
 });
 
-it("does not feed display letters into listening, dialogue, drill or hinge evidence, and keeps saved results intact", () => {
-  const letters = { optionOrder: { A: 2, B: 1 }, letter: "B" };
+it("omits the option order from listening, dialogue, drill and hinge evidence without changing the saved result", () => {
+  const order = { optionOrder: { A: 2, B: 1 } };
   const option = { label: "A museum" }, other = { label: "A garden" };
   const target = [{ id: 1 }], options = [option, other];
   const quiz = { format: "choice", options, prompt: "Which?" };
@@ -435,11 +435,11 @@ it("does not feed display letters into listening, dialogue, drill or hinge evide
   };
   const picked = { status: "answered", choice: option.label };
   for (const [messages, old, updated] of [
-    [question("listening", { ...quiz, target }, { ...picked, playbackRates: [1] }), listening, { ...listening, ...letters }],
+    [question("listening", { ...quiz, target }, { ...picked, playbackRates: [1] }), listening, { ...listening, ...order }],
     [question("listening-dialogue-predict", { questions: [quiz, { format: "recall" }], target }, { status: "answered", answers: [{ choice: option.label }, { dontKnow: true }] }),
-      dialogue, { ...dialogue, questions: [{ ...choice, ...letters }, recall] }],
-    [problem("drill", { ...drill, target, options, correctAnswer: option.label }, picked), drill, { ...drill, ...letters }],
-    [problem("hinge_reading", hingePayload(target), { ...picked, question: 1 }), hinge, { ...hinge, ...letters }],
+      dialogue, { ...dialogue, questions: [{ ...choice, ...order }, recall] }],
+    [problem("drill", { ...drill, target, options, correctAnswer: option.label }, picked), drill, { ...drill, ...order }],
+    [problem("hinge_reading", hingePayload(target), { ...picked, question: 1 }), hinge, { ...hinge, ...order }],
   ] as const) {
     // These names at an unrelated nested location are not ours to strip.
     const unrelated = { label: "other record", letter: "X", optionOrder: { X: 24 } };

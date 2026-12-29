@@ -155,8 +155,8 @@ The speech part hands the page its player and its "can speak this language" chec
 The Languages table (sessions, words, words due now and skipped batches per language) is in a folded **Processing details** section at the bottom.
 
 Single-select quiz, drill and hinge reading options use the app's rows. Lists with at most 26 options
-show letters in their shuffled order; the tutor receives the map to its original options, plus the picked
-letter when there is a pick. "I don't know" has no letter. Older answers without a saved map stay unlettered,
+show letters in their shuffled order; the tutor receives the map to its original options.
+"I don't know" has no letter. Older answers without a saved map stay unlettered,
 and the extractor does not read the display letters. In a quiz, Up/Down moves between options, Left/Right
 adjusts Confidence, and Tab leaves the options for the host's next field without stopping on the slider.
 

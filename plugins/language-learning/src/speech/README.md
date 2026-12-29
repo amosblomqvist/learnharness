@@ -171,8 +171,8 @@ plugin keeps the key; use **Delete** to remove it.
   the slider; it still reaches other questions and audio controls. Free recall has no Confidence slider.
   Once the audio is unavailable the slider is grayed out and no confidence is sent.
 - Single-select lists with at most 26 options show letters in their shuffled order. The tutor sees the
-  picked letter and the map to its original options, one map per choice question in a dialogue. Answered
-  cards saved before the map was recorded keep their shuffled order but show no letters.
+  map to its original options, one map per choice question in a dialogue. Answered cards saved before
+  the map was recorded keep their shuffled order but show no letters.
 - After answering, multiple choice shows correct/incorrect, ✓/✗ marks, the confidence and
   an optional **Why**. Free recall shows the learner's answer, or "I don't know", and the
   agent's committed answer.

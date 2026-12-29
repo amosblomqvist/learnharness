@@ -45,7 +45,7 @@ it("offers the drill in the language practice kinds only, checked like target, w
   const signal = new AbortController().signal;
   const drillContext = { chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input: { statement: "?", payload: { ...picked, modelSolution: "house" } } };
   assert.deepEqual(await drill().processSubmission({ ...drillContext, submission: { status: "answered", choice: " dog " } }),
-    { form: "read_pick", modality: "read", task: "options", correct: false, optionOrder: { A: 2, B: 1 }, letter: "A" });
+    { form: "read_pick", modality: "read", task: "options", correct: false, optionOrder: { A: 2, B: 1 } });
   assert.deepEqual(await drill().processSubmission({ ...drillContext, submission: { status: "answered", dontKnow: true } }),
     { form: "read_pick", modality: "read", task: "options", dontKnow: true, optionOrder: { A: 2, B: 1 } });
   const call = async (name: string, input?: unknown) => await h.handlers.get(name)!(input) as any;
@@ -115,8 +115,8 @@ it("offers hinge reading in the language practice kinds only, checks it against 
   assert.deepEqual(submit({ status: "answered", question: 1, choice: "A coffee", tapped: [] }), []);
   const signal = new AbortController().signal;
   const processed = (submission: object) => hinge().processSubmission({ chatId: "practice", problemId: "p1", contractVersion: 1, thinking: "", signal, input, submission });
-  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "Café"] }), { question: 1, word: "café", correct: true, lookedUp: true, optionOrder: { A: 2, B: 1 }, letter: "B" }, "the word was tapped, with a capital");
-  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "cafe"] }), { question: 1, word: "café", correct: true, lookedUp: false, optionOrder: { A: 2, B: 1 }, letter: "B" }, "cafe is another word");
+  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "Café"] }), { question: 1, word: "café", correct: true, lookedUp: true, optionOrder: { A: 2, B: 1 } }, "the word was tapped, with a capital");
+  assert.deepEqual(await processed({ status: "answered", question: 1, choice: "A coffee", tapped: ["Ana", "cafe"] }), { question: 1, word: "café", correct: true, lookedUp: false, optionOrder: { A: 2, B: 1 } }, "cafe is another word");
   assert.deepEqual(await processed({ status: "answered", question: 2, dontKnow: true, tapped: ["Ana"] }), { question: 2, word: "vecino", dontKnow: true, lookedUp: false, optionOrder: { A: 1, B: 2 } });
   await h.handlers.get("save-repository-settings")!({ languages: [] });
   assert.deepEqual(offeredIn(h, "hinge_reading"), [], "no language, no hinge reading");

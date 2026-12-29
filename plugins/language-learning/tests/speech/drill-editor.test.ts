@@ -148,6 +148,6 @@ test("the drill's \"I don't know\" button toggles the press, locks the options o
   const lettered = document.createElement("div");
   mountDrillSubmitted(lettered, { chatId: "c1", problemId: "p-read_pick", contractVersion: 1, signal: new AbortController().signal,
     input: { statement: "?", payload: { ...read, modelSolution: "碗" } }, submission: { status: "answered", choice: "cup" },
-    processing: { result: { optionOrder: { A: 2, B: 1 }, letter: "A" } } } as never, deps);
+    processing: { result: { optionOrder: { A: 2, B: 1 } } } } as never, deps);
   assert.deepEqual(answeredRows(lettered).map(row => [row.textContent, row.getAttribute("data-letter")]), [["cup", "A"], ["bowl", "B"]]);
 });

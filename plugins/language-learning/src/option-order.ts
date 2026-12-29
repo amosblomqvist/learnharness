@@ -65,16 +65,15 @@ export function displayedLetter(order: OptionOrder | undefined, index: number): 
   return letter && order && Object.hasOwn(order, letter) ? letter : undefined;
 }
 
-/** These are display observations, independent of validation and correctness. No pick still carries the map. */
-export function optionResult<T>(options: readonly T[], seed: string | undefined, keyOf: (option: T) => string, picked?: string): { optionOrder?: OptionOrder; letter?: string } {
+/** The displayed order is independent of the answer, including when there was no pick. */
+export function optionResult<T>(options: readonly T[], seed: string | undefined): { optionOrder?: OptionOrder } {
   if (seed === undefined || !options.length || options.length > LETTERS.length) return {};
-  const displayed = displayOptions(options, seed, "assign");
-  const letter = picked === undefined ? undefined : displayedLetter(displayed.optionOrder, displayed.options.findIndex(option => keyOf(option) === picked));
-  return { optionOrder: displayed.optionOrder!, ...(letter === undefined ? {} : { letter }) };
+  const { optionOrder } = displayOptions(options, seed, "assign");
+  return { optionOrder: optionOrder! };
 }
 
 export function optionLetterDescription(result: string, options: string): string {
-  return `When single-select options are lettered, \`${result}.optionOrder\` maps each displayed letter to its one-based position in your original \`${options}\` array, and \`${result}.letter\` gives the selected answer’s displayed letter.`;
+  return `When single-select options are lettered, \`${result}.optionOrder\` maps each displayed letter to its one-based position in your original \`${options}\` array.`;
 }
 
 export const GRADED_OPTION_LETTERS = optionLetterDescription("grading.result", "payload.options");

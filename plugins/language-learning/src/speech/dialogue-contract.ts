@@ -280,7 +280,7 @@ export function gradeDialogue(payload: DialoguePayload, answer: DialogueAnswer, 
     if (question.format === "choice") {
       const picked = given && "choice" in given ? given.choice : undefined;
       return { index: index + 1, format: "choice", correct: picked === question.correctAnswer.trim(),
-        ...optionResult(question.options, questionId === undefined ? undefined : dialogueOptionSeed(questionId, index), optionKey, picked) };
+        ...optionResult(question.options, questionId === undefined ? undefined : dialogueOptionSeed(questionId, index)) };
     }
     return { index: index + 1, format: "recall", ...(given !== undefined && "dontKnow" in given ? { dontKnow: true } : {}) };
   });

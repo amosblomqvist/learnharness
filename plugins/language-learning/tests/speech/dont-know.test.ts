@@ -48,7 +48,7 @@ test("each recall question of a dialogue takes its own I don't know", () => {
 });
 
 test("the tool descriptions and instructions say what the learner can press and what the tutor receives", () => {
-  assert.match(definition.teach.description, /In format "recall" the learner can press "I don't know" instead of typing\. You receive the answer plus playbackRates\/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable"\. When single-select options are lettered, `grading\.result\.optionOrder` maps each displayed letter to its one-based position in your original `payload\.options` array, and `grading\.result\.letter` gives the selected answer’s displayed letter\.$/);
+  assert.match(definition.teach.description, /In format "recall" the learner can press "I don't know" instead of typing\. You receive the answer plus playbackRates\/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable"\. When single-select options are lettered, `grading\.result\.optionOrder` maps each displayed letter to its one-based position in your original `payload\.options` array\.$/);
   assert.match(dialogueDefinition.teach.description, /On a recall question the learner can press "I don't know" instead of typing\. You receive the answers \(dontKnow for a recall question the learner did not know\)/);
   const model = { id: "m", label: "M", maxTextLength: 100, languages: ["es"] };
   assert.ok(listeningInstructions(model).includes("- In \"recall\" format the learner can press \"I don't know\" instead of typing. The result then carries dontKnow: a genuine gap, never a wrong answer. It is saved as \"does not know\" for the words in payload.target."));

@@ -68,7 +68,7 @@ it("a lesson kind asks with the plugin's own question types, with the host's gra
     assert.deepEqual(pose("practice"), ["These questions are only available in language lessons."]);
     const answered = { questionId: "q", input: { question: "casa?", payload }, answer: { choices: ["house"], confidence: 70 } };
     assert.deepEqual(choice.validateAnswer(answered), []);
-    assert.deepEqual(choice.gradeAnswer(answered), { correct: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
+    assert.deepEqual(choice.gradeAnswer(answered), { correct: true, optionOrder: { A: 2, B: 1 } });
     assert.deepEqual(choice.gradeAnswer({ ...answered, answer: { dontKnow: true } }), { dontKnow: true, optionOrder: { A: 2, B: 1 } });
     assert.deepEqual(choice.gradeAnswer({ ...answered, input: { ...answered.input, payload: { ...payload, multiSelect: true, correctAnswer: ["house"] } } }), { correct: true });
     const many = { ...payload, options: [...payload.options, ...Array.from({ length: 25 }, (_, n) => ({ label: `Choice ${n}` }))] };

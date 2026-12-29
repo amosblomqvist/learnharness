@@ -433,7 +433,7 @@ export function processHinge(payload: HingePayload, submission: HingeSubmission,
   const elsewhere = (w: string) => payload.text.some((line, s) => Array.isArray(line) && line.some((token, t) => token?.w === w && !(span && s === span.sentence - 1 && span.tokens.includes(t))));
   const lookedUp = (submission.tapped ?? []).some(w => (written !== "" && formKey(w, context.language) === written) || (matcher.matches(w) && !elsewhere(w)));
   const question = questionOf(payload, n);
-  const display = optionResult(question?.options ?? [], context.problemId === undefined ? undefined : hingeOptionSeed(context.problemId, n), option => option.label.trim(), "choice" in submission ? submission.choice.trim() : undefined);
+  const display = optionResult(question?.options ?? [], context.problemId === undefined ? undefined : hingeOptionSeed(context.problemId, n));
   const base = { question: n, word: entryWord(context.store, entry) };
   if ("dontKnow" in submission) return { ...base, dontKnow: true, lookedUp, ...display };
   return { ...base, correct: submission.choice.trim() === question?.correctAnswer.trim(), lookedUp, ...display };

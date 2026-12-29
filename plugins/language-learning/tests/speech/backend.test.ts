@@ -432,13 +432,13 @@ test("answers are checked against the format, and grading reports observations",
   assert.match(validateAnswer!(context(choicePayload, { status: "answered", text: "x", playbackRates: [1] }))![0]!, /Choose/);
   assert.match(validateAnswer!(context(recallPayload, { status: "answered", choice: "x", playbackRates: [1] }))![0]!, /Write/);
   assert.deepEqual(validateAnswer!(context(recallPayload, { status: "audio_unavailable" })), []);
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [0.75, 1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [0.75, 1], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false, optionOrder: { A: 2, B: 1 }, letter: "A" });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [0.75, 1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [0.75, 1], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 } });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "Tea", playbackRates: [1] })), { modality: "listening", format: "choice", correct: false, playbackRates: [1], slowPlaybackUsed: false, optionOrder: { A: 2, B: 1 } });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "answered", text: "hi", playbackRates: [1] })), { modality: "listening", format: "recall", playbackRates: [1], slowPlaybackUsed: false });
   assert.deepEqual(await gradeAnswer!(context(recallPayload, { status: "audio_unavailable" })), { modality: "listening", outcome: "audio_unavailable", assessment: "unassessed" });
   // A slow listen another window saved counts, though this answer doesn't know of it.
   await h.call("save-playback", { questionId: "q", chatId: "c", rates: [0.75], lineReplays: [] });
-  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [1, 0.75], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 }, letter: "B" });
+  assert.deepEqual(await gradeAnswer!(context(choicePayload, { status: "answered", choice: "coffee", playbackRates: [1] })), { modality: "listening", format: "choice", correct: true, playbackRates: [1, 0.75], slowPlaybackUsed: true, optionOrder: { A: 2, B: 1 } });
   h.cleanup();
 });
 
@@ -763,9 +763,9 @@ test("the dialogue type registers at activation; poses need dialogue readiness a
     answer: { status: "answered", answers: [{ choice: "yes", confidence: 50 }, { dontKnow: true }, { choice: "no", confidence: 70 }], playback: { playbackRates: [1], lineReplays: [] } } };
   assert.deepEqual(await h.questions[3]!.gradeAnswer!(context as never), {
     modality: "listening", kind: "dialogue", questions: [
-      { index: 1, format: "choice", correct: true, optionOrder: { A: 1, B: 2 }, letter: "A" },
+      { index: 1, format: "choice", correct: true, optionOrder: { A: 1, B: 2 } },
       { index: 2, format: "recall", dontKnow: true },
-      { index: 3, format: "choice", correct: false, optionOrder: { A: 1, B: 2 }, letter: "B" },
+      { index: 3, format: "choice", correct: false, optionOrder: { A: 1, B: 2 } },
     ], playbackRates: [1], slowPlaybackUsed: false, lineReplays: [],
   });
   h.cleanup();
