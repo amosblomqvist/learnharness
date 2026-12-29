@@ -4,7 +4,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode
 import type { ViewReaderRef } from "./session-view-readers";
 import { ChevronRightIcon } from "lucide-react";
 import { practiceRetryStatement, practiceStatementExcerpt } from "./practice-retry-statement";
-import type { LhMessage, PluginSubmissionOccurrence } from "@/src/core";
+import { failedOutputCallIds, nativeInputCause, userFacingTextOf, type LhMessage, type PluginSubmissionOccurrence } from "@/src/core";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { joinDictation, useDictationTarget } from "@/components/dictation";
@@ -18,21 +18,42 @@ import { cn } from "@/lib/utils";
 
 /** The saved record is the prefix of live history. The dock may already own
  * a newer streamed pose, or contain an optimistic, unconfirmed first attempt. */
-export function hasPracticeAttempt(saved: readonly LhMessage[], pose: PluginSubmissionOccurrence, live = saved): boolean {
+export function latestPracticeAttempt(saved: readonly LhMessage[], pose: PluginSubmissionOccurrence, live = saved): { id: string; index: number } | null {
 	const isOwner = (m: LhMessage) => m.id === pose.messageId;
 	const index = live.findIndex(isOwner);
 	const owner = saved[index];
-	if (owner?.role !== "assistant" || owner.id !== pose.messageId || index !== live.findLastIndex(isOwner)) return false;
+	if (owner?.role !== "assistant" || owner.id !== pose.messageId || index !== live.findLastIndex(isOwner)) return null;
 	const call = owner.content[pose.contentIndex];
 	if (pose.toolName !== "problem" || call?.type !== "toolCall" || call.name !== pose.toolName || call.id !== pose.toolCallId
-		|| owner.content.some((c, i) => i !== pose.contentIndex && c.type === "toolCall" && c.id === pose.toolCallId)) return false;
+		|| owner.content.some((c, i) => i !== pose.contentIndex && c.type === "toolCall" && c.id === pose.toolCallId)) return null;
+	let attempt: { id: string; index: number } | null = null;
 	for (let i = index + 1; i < saved.length; i++) {
 		const message = saved[i]!;
 		if (message.role === "assistant" && message.content.some(c => c.type === "toolCall" && c.id === pose.toolCallId)) break;
 		if (message.role === "custom" && message.customType === "practice-thinking"
-			&& (message.details as { problemCallId?: string } | null)?.problemCallId === pose.toolCallId) return true;
+			&& (message.details as { problemCallId?: string } | null)?.problemCallId === pose.toolCallId) attempt = { id: message.id, index: i };
 	}
-	return false;
+	return attempt;
+}
+
+export function hasPracticeAttempt(saved: readonly LhMessage[], pose: PluginSubmissionOccurrence, live = saved): boolean {
+	return latestPracticeAttempt(saved, pose, live) !== null;
+}
+
+/** A retry is ready only after the accepted attempt's tutor turn finishes
+ * normally with learner-facing feedback. The caller also checks that the
+ * same problem remains active and the session is idle. No prose grading:
+ * a successful conclude removes the problem from the dock instead. */
+export function hasPracticeFeedback(saved: readonly LhMessage[], attempt: { id: string; index: number }): boolean {
+	if (saved[attempt.index]?.id !== attempt.id) return false;
+	const tail = saved.slice(attempt.index + 1);
+	const last = tail.findLast(message => message.role === "assistant");
+	if (last?.role !== "assistant" || last.stopReason !== "stop") return false;
+	// Another learner input or background request supersedes this attempt.
+	if (tail.some(message => nativeInputCause(message, saved) !== "neutral")) return false;
+	const failedOutput = failedOutputCallIds(tail);
+	return tail.some(message => message.role === "assistant" && (message.stopReason === "stop" || message.stopReason === "toolUse")
+		&& userFacingTextOf(message.content, failedOutput).length > 0);
 }
 
 function FollowUpReference({ fullStatement, context }: { fullStatement: string; context: string | null }) {

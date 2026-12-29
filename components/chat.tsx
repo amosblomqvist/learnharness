@@ -111,7 +111,7 @@ import { useSideThread, type SideThreadOpenArgs } from "@/components/use-side-th
 import type { SessionKindAdmission } from "@/components/session-kind-admission";
 import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
-import { PracticeDock, hasPracticeAttempt } from "@/components/practice-dock";
+import { PracticeDock, latestPracticeAttempt, hasPracticeFeedback } from "@/components/practice-dock";
 import { PluginProblemDockContent, problemRendererMatches, type PluginProblemDockProps } from "./plugin-problem-dock";
 import { nextProblemReady } from "@/components/practice-pause";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
@@ -714,6 +714,10 @@ export function Chat({
 
 	const localStream = status === "submitted" || status === "streaming";
 	const busy = localStream || turnInFlight || reconciliation !== "ready";
+	const practiceAttempt = kind === "practice" && activeProblemOccurrence && !activeProblem?.pluginProblem
+		? latestPracticeAttempt(canonicalMessages, activeProblemOccurrence, nativeMessages) : null;
+	const practiceFeedbackReady = !!practiceAttempt && !busy && status === "ready" && !error
+		&& hasPracticeFeedback(canonicalMessages, practiceAttempt);
 	const busyRef = useRef(busy);
 	busyRef.current = busy;
 	// The attach handoff (stream-reattach wave): the moment a resumed
@@ -2455,7 +2459,9 @@ export function Chat({
 					onSaveQuestionDraft={(form) => { if (pending) saveQuestionDraft(pending.key, { form }); }}
 					workingRef={workingRef}
 					practice={activeProblem}
-					practiceFollowUp={kind === "practice" && !!activeProblemOccurrence && !activeProblem?.pluginProblem && hasPracticeAttempt(canonicalMessages, activeProblemOccurrence, nativeMessages)}
+					practiceFollowUp={practiceAttempt !== null}
+					practiceAttemptId={practiceAttempt?.id}
+					practiceFeedbackReady={practiceFeedbackReady && !compacting}
 					pluginPractice={activeProblem?.pluginProblem && activeProblemOccurrence ? {
 						snapshot: activeProblem.pluginProblem, occurrence: activeProblemOccurrence, chatId, draft: pluginProblemDraft(activeProblem.pluginProblem),
 						available: pluginProblemAvailability?.problemId === activeProblem.pluginProblem.problemId && pluginProblemAvailability.status === "available",
@@ -2788,7 +2794,7 @@ export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	answerImageDraft, practiceDraftKey, practiceFollowUp,
+	answerImageDraft, practiceDraftKey, practiceFollowUp, practiceAttemptId, practiceFeedbackReady,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginDismissOnly, pluginReadOnly, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
@@ -2828,6 +2834,8 @@ export function DockOverlay({
 	answerImageDraft?: ClipboardImageDraft;
 	practiceDraftKey?: string;
 	practiceFollowUp?: boolean;
+	practiceAttemptId?: string;
+	practiceFeedbackReady?: boolean;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
 	onPrepareThinking: PrepareThinkingSubmission;
 	pendingThinkingInput: boolean;
@@ -3244,6 +3252,35 @@ export function DockOverlay({
 			expandIntentRef.current = false;
 		});
 	};
+	// Same-problem feedback is a single arrival, not a permanent demand to
+	// open whenever a retry is on screen. Seed restored attempts without
+	// opening; arm a newly saved attempt, then consume it on normal settle.
+	const retryOwner = !pendingId && practice && !pluginPractice ? JSON.stringify([chatId, practiceDraftKey ?? practice.toolCallId]) : null;
+	const observedRetry = useRef({ owner: retryOwner, attempt: practiceAttemptId, waiting: false });
+	useLayoutEffect(() => {
+		let observed = observedRetry.current;
+		if (observed.owner !== retryOwner) {
+			observedRetry.current = { owner: retryOwner, attempt: practiceAttemptId, waiting: false };
+			return;
+		}
+		// A transient canonical/live prefix mismatch can hide an attempt ID.
+		// It is not a new attempt when the same saved ID is visible again.
+		if (practiceAttemptId && observed.attempt !== practiceAttemptId) {
+			observed = observedRetry.current = { owner: retryOwner, attempt: practiceAttemptId, waiting: true };
+		}
+		if (!retryOwner || !practiceAttemptId || observed.attempt !== practiceAttemptId || !observed.waiting || !practiceFeedbackReady) return;
+		observed.waiting = false;
+		// Do not pull a learner out of older history. A following reader can
+		// get the next input immediately, even when a geometry-induced fold
+		// left it closed at the bottom. Later deliberate folds still work.
+		const scroll = scrollRef.current;
+		const atEdge = !!scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < EXPAND_DIST;
+		if (!expandedRef.current && (atBottomRef.current || atEdge)) {
+			setExpanded(true);
+			void suppressFoldDuringReveal();
+		}
+	}, [retryOwner, practiceAttemptId, practiceFeedbackReady]);
+
 	const expandAndReveal = () => {
 		setRevealed(true); // the teach-check invitation was accepted (W5)
 		setExpanded(true);
