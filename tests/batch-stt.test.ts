@@ -134,7 +134,7 @@ for (const engine of ["openai", "groq", "custom"] as const) {
 test("custom dictation strips one leading Qwen3-ASR wrapper with or without a language hint", async () => {
 	const prefix = "language Russian<asr_text>";
 	for (const [language, customModel, text] of [
-		["multi", "qwen3-asr", " Привет!\n"],
+		["multi", "qwen3-asr", " \tПривет! 👋 e\u0301\r\n "],
 		["ru", "local-alias", `${prefix}Привет`],
 		["ru", "qwen3-asr", ""],
 	] as const) {
@@ -146,13 +146,27 @@ test("custom dictation strips one leading Qwen3-ASR wrapper with or without a la
 	}
 });
 
-test("custom dictation preserves literal text and blank or multiline language labels", async () => {
+test("custom dictation strips the Qwen3-ASR silence wrapper without discarding any suffix", async () => {
+	writeSettings({ version: 1, dictation: custom });
+	for (const text of ["", " \t\r\n", " Unrecognized words\n"]) {
+		const res = await batchTranscriptionPost(recording(custom), "custom", deps(async () => Response.json({ text: `language None<asr_text>${text}` })));
+		assert.equal(res.status, 200);
+		assert.deepEqual(await res.json(), { text });
+	}
+});
+
+test("custom dictation preserves text that does not start with the exact canonical wrapper", async () => {
 	writeSettings({ version: 1, dictation: custom });
 	for (const text of [
-		"language learning", "Say language English<asr_text>hello", "Language English<asr_text>hello",
+		"language learning", "language learning<asr_text>is fun", "language Esperanto<asr_text>hello",
+		"Say language English<asr_text>hello", " language English<asr_text>hello", "<asr_text>hello",
+		"language English<asr_text", "Language English<asr_text>hello", "language english<asr_text>hello",
+		"language  English<asr_text>hello", "language English <asr_text>hello", "language English\r\n<asr_text>hello",
 		"language <asr_text>hello", "language   <asr_text>hello", "language notes\nexample<asr_text>hello",
+		"<|en|> [BLANK_AUDIO]",
 	]) {
 		const res = await batchTranscriptionPost(recording(custom), "custom", deps(async () => Response.json({ text })));
+		assert.equal(res.status, 200);
 		assert.deepEqual(await res.json(), { text });
 	}
 });
@@ -200,10 +214,10 @@ test("Parakeet receives unchanged PCM and ignores unrelated language/model setti
 		local: async (audio, signal) => {
 			assert.equal(signal.aborted, false);
 			assert.deepEqual(audio, pcm);
-			return "offline text";
+			return "language English<asr_text>offline text";
 		},
 	});
-	assert.deepEqual(await res.json(), { text: "offline text" });
+	assert.deepEqual(await res.json(), { text: "language English<asr_text>offline text" });
 });
 
 test("reject mismatched engine, malformed settings, changed relevant config, and unsupported engine before transport", async () => {
