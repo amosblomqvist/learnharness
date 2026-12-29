@@ -31,11 +31,14 @@ const { CLAUDE_CODE_MODELS } = await import("../src/agent/claude-code/provider.t
 const { createClaudeCodeStreamFunction } = await import("../src/agent/claude-code/stream.ts");
 const { createTeacherAgent } = await import("../src/agent/teacher-agent.ts");
 const { cliContextWindowOf, danglingQuestionOf } = await import("../src/core/native-messages.ts");
+const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
 const { handleChatRequest } = await import("../src/server/chat-handler.ts");
 const { isTurnRunning } = await import("../src/server/turn-liveness.ts");
 const { runningTurn } = await import("../src/server/turn-runs.ts");
 const { chatStore } = await import("../src/store/chats.ts");
+const { jobStore } = await import("../src/store/jobs.ts");
 const { graphStore } = await import("../src/store/graph.ts");
+const { graphCoverage } = await import("../src/store/coverage.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { copyPluginSubmissionHistory } = await import("../src/core/plugin-submissions.ts");
 const { projectView } = await import("../src/core/view.ts");
@@ -215,6 +218,28 @@ test("switching off blocks future requests but does not interrupt an already adm
 	await waitForExit(child);
 });
 
+test("fresh learner turns send the previous replay blocks unchanged to the CLI", async (t) => {
+	const scenario = readFileSync(TEXT_FIXTURE, "utf8").trim().split("\n");
+	const fakeRun = createFakeRun(t, [scenario, scenario, scenario]);
+	const agentFactory = createAgentFactory(fakeRun);
+	const chatId = createClaudeCodeChat(t);
+	for (const text of ["Teach me sockets.", "What is TCP?", "What is UDP?"]) {
+		await runChatTurn(chatId, { type: "text", text }, agentFactory);
+		assert.equal(getLastAssistantText(chatId), "hello there");
+	}
+	assert.equal(fakeRun.children.length, 3);
+	const content = fakeRun.stdinFiles.map((path) => {
+		const lines = readFileSync(path, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+		const prompts = lines.filter((line) => line.type === "user");
+		assert.equal(prompts.length, 1);
+		return prompts[0].message.content;
+	});
+	const first = { type: "text", text: "Teach me sockets." };
+	const second = { type: "text", text: "[assistant]\nhello there\n\n[user]\nWhat is TCP?" };
+	const third = { type: "text", text: "[assistant]\nhello there\n\n[user]\nWhat is UDP?" };
+	assert.deepEqual(content, [[first], [first, second], [first, second, third]]);
+});
+
 test("a question answered before the idle timeout continues the waiting CLI process with the answer", async (t) => {
 	const fakeRun = createFakeRun(t, [toAskScenario()]);
 	const run = fakeRun.runClaude;
@@ -344,6 +369,84 @@ function toolBatch(...blocks: string[][]): string[] {
 	];
 }
 
+test("switching to Free recall replays the old quiz and admits only the CLI's corrected question (#1681)", async (t) => {
+	const nodeId = "tcp-syn";
+	const quizId = "toolu_old_quiz";
+	const staleId = "toolu_stale_quiz";
+	const explainId = "toolu_retried_explain";
+	const quiz = {
+		type: "check", nodeId, question: "What does a SYN carry?",
+		options: [{ label: "An initial sequence number" }, { label: "A checksum only" }],
+		explanation: "The SYN announces where numbering starts.", correctAnswer: "An initial sequence number",
+	};
+	const explain = {
+		type: "check", nodeId, question: "Why does a SYN announce a sequence number?",
+		correctAnswer: "It tells the other endpoint where this sender's numbering starts.",
+	};
+	const fakeRun = createFakeRun(t, [
+		[
+			...toolBatch(toolUseLines(0, quizId, "mcp__learnharness__quiz", quiz)),
+			JSON.stringify({ fake: "call", id: quizId, name: "quiz", arguments: quiz }),
+			JSON.stringify({ fake: "reply" }),
+		],
+		[
+			...toolBatch(toolUseLines(0, staleId, "mcp__learnharness__quiz", quiz)),
+			JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: staleId, is_error: true,
+				content: "<tool_use_error>Error: No such tool available: mcp__learnharness__quiz</tool_use_error>" }] } }),
+			...toolBatch(toolUseLines(0, explainId, "mcp__learnharness__explain", explain)),
+			JSON.stringify({ fake: "call", id: explainId, name: "explain", arguments: explain }),
+		],
+	]);
+	const allowedTools: string[][] = [];
+	const streamFn = createClaudeCodeStreamFunction((args, options) => {
+		allowedTools.push((args[args.indexOf("--allowedTools") + 1] ?? "").split(","));
+		return fakeRun.runClaude(args, options);
+	});
+	const model = CLAUDE_CODE_MODELS.find((candidate) => candidate.id === "sonnet");
+	assert.ok(model);
+	const chatId = createClaudeCodeChat(t);
+	// Inject a teacher for this fixture, but use the handler's current settings
+	// and the real teacher registry, turn execution, and transcript saving.
+	const factory: Parameters<typeof handleChatRequest>[1] = (opts) => {
+		assert.equal(opts.chatId, chatId);
+		return createTeacherAgent({ chatId, chatStore, jobStore, spawn: () => assert.fail("unexpected job") },
+			{ ...opts, engine: { model, streamFn } });
+	};
+	chatStore.saveTree(chatId, { version: 1, nodes: [{ id: nodeId, title: "TCP SYN" }], edges: [] });
+	const settings = readSettings()!;
+	const selectFormat = (free: boolean) => writeSettings({ ...settings,
+		agent: { ...settings.agent, tools: { ...settings.agent?.tools, explain: free } },
+	});
+	selectFormat(false);
+	await runChatTurn(chatId, { type: "text", text: "Teach me what a SYN carries" }, factory);
+	assert.equal(danglingQuestionOf(chatStore.getChat(chatId)!.messages)?.toolCallId, quizId);
+	const [waiting] = fakeRun.children;
+	assert.ok(waiting && waiting.exitCode === null && waiting.signalCode === null, "old process is still waiting for the answer");
+
+	selectFormat(true);
+	const options = normalizeOptions(quiz.options);
+	const answer = buildAnswer({
+		id: quizId, kind: "quiz", question: quiz.question, mode: "single-select", options,
+		correctIndices: resolveCorrect(quiz.correctAnswer, options).indices,
+		explanation: quiz.explanation, createdAt: new Date().toISOString(),
+	}, { values: [quiz.correctAnswer] });
+	const wire = await runChatTurn(chatId, { type: "answer", toolCallId: quizId, answer }, factory);
+	await waitForExit(waiting);
+	assert.equal(fakeRun.children.length, 2, "the changed tools require a fresh process");
+	assert.ok(allowedTools[0]?.includes("mcp__learnharness__quiz") && !allowedTools[0].includes("mcp__learnharness__explain"));
+	assert.ok(allowedTools[1]?.includes("mcp__learnharness__explain") && !allowedTools[1].includes("mcp__learnharness__quiz"));
+	const replay = readFileSync(fakeRun.stdinFiles[1]!, "utf8");
+	assert.match(replay, /\[tool call quiz\]/);
+	assert.match(replay, /\[tool result quiz\]/);
+	const saved = chatStore.getChat(chatId)!.messages;
+	assert.equal(danglingQuestionOf(saved)?.toolCallId, explainId);
+	assert.ok(wire.includes(explainId) && !wire.includes(staleId), "only the retry is visible to the learner");
+	assert.deepEqual(saved.flatMap(message => message.role === "assistant"
+		? message.content.flatMap(block => block.type === "toolCall" ? [[block.name, block.id]] : []) : []),
+	[["quiz", quizId], ["explain", explainId]]);
+	assert.ok(!JSON.stringify(saved).includes(staleId), "the skipped call has no saved result either");
+});
+
 for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_user with ${rejection} rejection holds the question until the message is resent through MCP (#791)`, async (t) => {
 	const explanation = "A SYN carries the client's initial sequence number.";
 	const quiz = {
@@ -395,7 +498,7 @@ for (const rejection of ["bare-name", "invalid-json"] as const) test(`a send_to_
 	assert.ok(disk.includes(firstQuizId));
 	assert.ok(wire.includes(firstQuizId) && wire.includes(quizId), "subscribed to both responses");
 	assert.ok(modelInputs.some(input => input.includes(firstQuizId) && input.includes(reasonText)), "retry sees the rejected quiz result");
-	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore,
+	const learning = createPluginLearningData({ directory: PATHS.data, chatStore, graphStore, coverage: graphCoverage,
 		isBusy: isTurnRunning, isCompacting: () => false, readMetadata: () => null });
 	const pluginRecord = learning.getSession(chatId);
 	assert.deepEqual(pluginRecord?.messages, messages);

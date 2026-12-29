@@ -4,7 +4,7 @@ import type { LhViewPart } from "@/src/core";
 import { readPluginQuestionAnswer, readPluginQuestionCancellation } from "@/src/core";
 import { usePlugins } from "./plugins";
 import { SubmittedImages } from "./submitted-images";
-import { PluginQuestionAnswered } from "./plugin-question-slots";
+import { PluginQuestionAnswered, questionRendererMatches } from "./plugin-question-slots";
 import { DismissedQuestionCard } from "./dismissed-question-card";
 
 export function pluginQuestionTranscript(part: LhViewPart, shownInDock: boolean) {
@@ -38,7 +38,7 @@ export function PluginQuestionPart({ part, chatId, shownInDock = false }: { part
 	if (presentation.kind === "hidden") return null;
 	if (presentation.kind === "answered") {
 		const { snapshot, answer } = presentation;
-		const registration = plugins.questionRenderers?.find(entry => entry.pluginId === snapshot.pluginId && entry.renderer.id === snapshot.typeId && entry.renderer.supportedContractVersions.includes(snapshot.contractVersion));
+		const registration = plugins.questionRenderers?.find(entry => questionRendererMatches(snapshot, entry));
 		return <>
 			<PluginQuestionAnswered snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} />
 			<SubmittedImages images={answer.images?.answer} />
