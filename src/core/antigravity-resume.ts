@@ -1,4 +1,5 @@
 import type { SavedChatRecord, SideChatThread } from "./contracts/chat.ts";
+import type { ClaudeResumeReference } from "./claude-resume.ts";
 import type { PluginAgentRecord } from "./plugin-agents.ts";
 
 /** Local-only reference to a native AGY session. The fingerprint covers the
@@ -11,6 +12,7 @@ export interface AntigravityResumeReference {
 }
 
 export interface StoredChatRecord extends SavedChatRecord {
+	claudeResume?: ClaudeResumeReference;
 	antigravityResume?: AntigravityResumeReference;
 }
 

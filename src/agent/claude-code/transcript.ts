@@ -120,12 +120,17 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 // Keep a leading user message's original blocks and end a segment at each later projected user.
 // This preserves an earlier user-ending replay's blocks on append if its content and tool labels
 // still render the same. Tool names depend on the full history, and an open text tail can grow.
-function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlock[] {
-	const [first] = conversation;
-	const leadsWithUser = first?.role === "user";
+//
+// `resumeAfter` counts messages the resumed CLI session already holds. The CLI drops calls that
+// were still unanswered when it stopped, so those are sent again with their results.
+function toUserContent(conversation: Message[], tools: Tool[], resumeAfter: number): ClaudeContentBlock[] {
+	const first = conversation[resumeAfter];
+	const last = conversation[resumeAfter - 1];
+	const unanswered = last?.role === "assistant" ? { ...last, content: last.content.filter((block) => block.type === "toolCall") } : undefined;
+	const leadsWithUser = first?.role === "user" && !unanswered?.content.length;
 	const blocks: ClaudeContentBlock[] = leadsWithUser ? toUnlabelledBlocks(first.content) : [];
 	const names = getReplayToolNames(conversation, tools);
-	let pending: ReplayPart[] = [];
+	let pending: ReplayPart[] = unanswered ? getReplayParts(unanswered, resumeAfter - 1, names) : [];
 
 	const flush = () => {
 		blocks.push(...toContentBlocks(pending));
@@ -133,7 +138,7 @@ function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlo
 	};
 
 	for (const [index, message] of conversation.entries()) {
-		if (leadsWithUser && index === 0) continue;
+		if (index < resumeAfter || (leadsWithUser && index === resumeAfter)) continue;
 		pending.push(...getReplayParts(message, index, names));
 		if (message.role === "user") flush();
 	}
@@ -143,14 +148,14 @@ function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlo
 	return blocks;
 }
 
-export function toClaudeInput(messages: Message[]): ClaudeInput {
+export function toClaudeInput(messages: Message[], resumeAfter = 0): ClaudeInput {
 	const conversation = messages.filter((message) => message.role !== "system");
 	const tools = getCurrentTools(messages);
 
 	return {
 		systemPrompt: getCurrentSystemPrompt(messages),
 		tools,
-		userContent: toUserContent(conversation, tools),
+		userContent: toUserContent(conversation, tools, resumeAfter),
 	};
 }
 

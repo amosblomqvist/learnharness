@@ -10,6 +10,7 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { ClaudeResumeReference } from "./claude-resume.ts";
 import type { AntigravityResumeReference, StoredChatRecord, StoredPluginAgentRecord } from "./antigravity-resume.ts";
 import type { PluginTaskRecord } from "./plugin-workers.ts";
 import type {
@@ -70,6 +71,8 @@ export interface ChatStore {
 	getChat(id: string): StoredChatRecord | null;
 	/** Local provider resume cache; absent clears it without changing activity. */
 	saveAntigravityResume(id: string, reference?: AntigravityResumeReference): void;
+	/** Same cache for a saved Claude Code CLI session. */
+	saveClaudeResume(id: string, reference?: ClaudeResumeReference): void;
 	/** All sessions, newest activity first (the sidebar's list view). */
 	listChats(projectMessages?: (record: StoredChatRecord) => readonly LhMessage[]): ChatSummary[];
 	/** Persist the full native message list (the record IS the agent
