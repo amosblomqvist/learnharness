@@ -618,20 +618,35 @@ function QuestionDockForm({
 	const [kbdIdx, setKbdIdx] = useState<number | null>(null);
 	const otherInputRef = useRef<HTMLDivElement>(null);
 	const otherFrameRef = useRef<HTMLDivElement>(null);
+	const syncOtherOverflow = useCallback(() => {
+		const frame = otherFrameRef.current;
+		const editor = otherInputRef.current;
+		if (!frame || !editor) return;
+		// Measure layout height, not scrollHeight: ink can extend past a line
+		// box even when every line fits. Measure at the scrollbar-free width,
+		// or the classic gutter can cause wrapping that keeps itself active.
+		const hasGutter = frame.offsetWidth > frame.clientWidth;
+		const scrollTop = hasGutter ? frame.scrollTop : 0;
+		if (hasGutter) frame.style.setProperty("scrollbar-width", "none");
+		const overflows = editor.getBoundingClientRect().height > frame.getBoundingClientRect().height;
+		if (hasGutter) frame.style.removeProperty("scrollbar-width");
+		frame.toggleAttribute("data-overflowing", overflows);
+		// The temporary wider layout can clamp the scroll position. Restore
+		// it if we're still over the cap after putting the scrollbar back.
+		if (hasGutter && overflows && frame.scrollTop !== scrollTop) frame.scrollTop = scrollTop;
+	}, []);
+	// Edits can change wrapping at full width without resizing the narrower
+	// editor, so a resize observer alone isn't enough once the gutter is on.
+	useIsoLayoutEffect(syncOtherOverflow, [kind, qd.mode, other, syncOtherOverflow]);
 	useIsoLayoutEffect(() => {
 		const frame = otherFrameRef.current;
 		const editor = otherInputRef.current;
 		if (!frame || !editor || typeof ResizeObserver === "undefined") return;
-		// Use the editor's layout height, not its scrollHeight: ink can extend
-		// outside a line box even when every line fits. The frame scrolls only
-		// when its cap is smaller than the editor laid out at the current width.
-		const sync = () => frame.toggleAttribute("data-overflowing", editor.getBoundingClientRect().height > frame.getBoundingClientRect().height);
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver(syncOtherOverflow);
 		observer.observe(frame);
 		observer.observe(editor);
-		sync();
 		return () => observer.disconnect();
-	}, [kind, qd.mode]);
+	}, [kind, qd.mode, syncOtherOverflow]);
 	// Selecting Other moves focus into its input during keydown. Remember only
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);

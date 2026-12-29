@@ -359,6 +359,45 @@ test("Other enables scrolling only when the editor outgrows its frame", async ()
 	} finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+test("a classic scrollbar doesn't keep itself active after shrinking Other", async () => {
+	const ask = { toolName: "ask_user_question" as const, input: askInput };
+	const { host, root } = await mount(null, [], "q-other-classic-gutter", ask);
+	try {
+		const frame = host.querySelector<HTMLElement>('[data-testid="other-answer-scroll"]')!;
+		const field = frame.querySelector<HTMLElement>('[role="textbox"]')!;
+		const gutter = () => frame.hasAttribute("data-overflowing") && frame.style.getPropertyValue("scrollbar-width") !== "none" ? 8 : 0;
+		let fullWidthHeight = 208;
+		Object.defineProperties(frame, {
+			offsetWidth: { value: 350 }, clientWidth: { get: () => 350 - gutter() },
+			getBoundingClientRect: { value: () => ({ height: Math.min(192, fullWidthHeight) }) },
+			scrollTop: { value: 0, writable: true },
+		});
+		Object.defineProperty(field, "getBoundingClientRect", {
+			value: () => {
+				if (frame.style.getPropertyValue("scrollbar-width") === "none") frame.scrollTop = Math.min(frame.scrollTop, fullWidthHeight - 192);
+				return { height: gutter() ? 224 : fullWidthHeight };
+			},
+		});
+		resize(208, field);
+		assert.equal(frame.hasAttribute("data-overflowing"), true);
+		assert.equal(frame.offsetWidth - frame.clientWidth, 8);
+		frame.scrollTop = 24;
+		resize(224, field);
+		assert.equal(frame.scrollTop, 24, "a still-scrollable draft keeps its scroll position");
+
+		// The same edit still wraps to 224px with the gutter, so there is no
+		// resize notification. Only the scrollbar-free measurement shows it fits.
+		fullWidthHeight = 192;
+		await act(async () => {
+			field.textContent = "A draft that fits when the scrollbar is gone";
+			field.dispatchEvent(new window.Event("input", { bubbles: true }));
+		});
+		assert.equal(frame.hasAttribute("data-overflowing"), false);
+		assert.equal(frame.offsetWidth, frame.clientWidth);
+		assert.equal(frame.style.getPropertyValue("scrollbar-width") || "", "");
+	} finally { await act(async () => root.unmount()); host.remove(); }
+});
+
 test("a deferred re-measure still obeys the current budget", async () => {
 	const layouts: (QuestionLayout | null)[] = [];
 	const { host, root, render } = await mount(request, layouts, "q-deferred");
