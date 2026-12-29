@@ -73,8 +73,10 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginAgentService](plugin-agents.md#pluginagentservice) | `plugin-agents` |
 | [PluginAgentSnapshot](plugin-agents.md#pluginagentsnapshot) | `plugin-agents` |
 | [PluginAgentTool](plugin-agents.md#pluginagenttool) | `plugin-agents` |
+| [PluginAnswerDisclosureProps](plugin-ui.md#pluginanswerdisclosureprops) | `plugin-ui` |
 | [PluginAnsweredOption](plugin-ui.md#pluginansweredoption) | `plugin-ui` |
 | [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops) | `plugin-ui` |
+| [PluginAnswerPart](plugin-ui.md#pluginanswerpart) | `plugin-ui` |
 | [PluginBackendContext](plugins.md#pluginbackendcontext) | `plugins` |
 | [PluginBackendModule](plugins.md#pluginbackendmodule) | `plugins` |
 | [PluginBackgroundMeta](plugin-workers.md#pluginbackgroundmeta) | `plugin-workers` |
@@ -125,6 +127,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginInstructions](plugins.md#plugininstructions) | `plugins` |
 | [PluginKindSummary](plugins.md#pluginkindsummary) | `plugins` |
 | [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops) | `plugin-ui` |
+| [PluginLearnerAnswerProps](plugin-ui.md#pluginlearneranswerprops) | `plugin-ui` |
 | [PluginLearningData](plugins.md#pluginlearningdata) | `plugins` |
 | [PluginManifest](plugins.md#pluginmanifest) | `plugins` |
 | [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops) | `plugin-ui` |
@@ -246,6 +249,7 @@ The SDK is **type-only**. Call the contexts supplied by LearnHarness, not runtim
 | [PluginTaskStatus](plugin-workers.md#plugintaskstatus) | `plugin-workers` |
 | [PluginTeachingSessionKindDefinition](plugins.md#pluginteachingsessionkinddefinition) | `plugins` |
 | [PluginTextareaProps](plugin-ui.md#plugintextareaprops) | `plugin-ui` |
+| [PluginTextDirection](plugin-ui.md#plugintextdirection) | `plugin-ui` |
 | [PluginTextFieldProps](plugin-ui.md#plugintextfieldprops) | `plugin-ui` |
 | [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops) | `plugin-ui` |
 | [PluginToggleProps](plugin-ui.md#plugintoggleprops) | `plugin-ui` |
@@ -356,4 +360,4 @@ These are reachable through public data, event, inheritance or helper-type relat
 
 Standard JavaScript/DOM types (`Promise`, `AbortSignal`, `File`, `HTMLElement`, and utility types) use their standard contracts. Pi model/messages/tools and TypeBox schemas use the exact peer versions declared by the bundled SDK's `package.json`. Supply those peers when typechecking; they are development types, not permission to import private LearnHarness runtime modules.
 
-Coverage: **228 public types**, **68 supporting declarations**, **1304 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.
+Coverage: **232 public types**, **68 supporting declarations**, **1318 declared member signatures/variants**. Generation contains no build timestamps or absolute source paths.

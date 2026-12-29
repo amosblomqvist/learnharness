@@ -762,6 +762,8 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `mountDisclosure` | `label`, `expanded`, `content`, `onChange`; optional `disabled` |
 | `mountOptionList` | `label`, `mode: "single" \| "multiple"`, `options`, `selected` keys, `onChange`; optional `disabled` |
 | `mountAnsweredOptions` | `label`, `options` with explicit selected/correct flags |
+| `mountAnswerDisclosure` | `label: "Why" \| "Answer"`, `parts: [{markdown,label?,lang?,dir?}]` |
+| `mountLearnerAnswer` | plain `text`; optional `lang`, `dir` |
 | `mountConfidencePicker` | `label`, `value: 0 \| 30 \| 50 \| 70 \| 90 \| 100`, `onChange`; optional `disabled` |
 | `mountConfidenceReadout` | `label`, finite percentage `value` from 0–100 |
 | `mountSettingsRows` | `{rows}` as described below |
@@ -912,8 +914,13 @@ activate; normal button Enter behavior remains subject to host submission rules 
 native sessions. A widget's local Space/arrow operations take precedence over the
 unrelated native question's row/rail shortcuts when that widget is focused, without
 changing the host's Tab, Enter or Escape rules. This is not the
-native dock's global keyboard machine and it adds no special “Other” or “I don't know”
-answer semantics.
+native dock's global keyboard machine and it adds no special “Other” answer semantics.
+
+Give the last option `dontKnow: true` for the app's own dashed “I don't know” row. It
+takes only a `key` and a `label`, there can be at most one, and `selected` and `onChange`
+carry its key like any other. The app keeps it exclusive in both modes: choosing it
+proposes `[key]`, choosing another option drops it, and pressing it again proposes `[]`.
+What that answer means is still up to your plugin.
 
 `mountAnsweredOptions` shares the native static answered rows. Each option supplies
 `selected: boolean` and optional `correct: boolean`. Omit `correct` for ungraded paint;
@@ -926,6 +933,24 @@ uses the exact native six stops, rail, ticks and thumb; focused arrow/Home/End k
 stops, and a disabled picker shows “—”. `mountConfidenceReadout` uses the static rail
 and percentage without a thumb, including non-stop historical percentages. Neither
 control owns a native confidence record or adds confidence to submission payloads.
+
+**Answered cards.** `mountAnswerDisclosure` is the app's own collapsible section: “Why” on
+the app's quiz cards, “Answer” on its other cards. The app owns whether it is open, so
+there is no `expanded` or `onChange`: it follows the learner's **Appearance** setting and
+the Why shortcut together with the app's own cards. The first part is headed by `label`.
+Later parts start on their own line under their own optional label:
+
+```js
+ctx.ui.mountAnswerDisclosure(container, { label: "Answer", parts: [
+  { markdown: "ذهبتُ إلى السوق", lang: "ar", dir: "rtl" },
+  { label: "Also accepted", markdown: "رحتُ إلى السوق", lang: "ar", dir: "rtl" },
+  { label: "Why", markdown: "The past tense carries its own subject." },
+] }, { signal });
+```
+
+`mountLearnerAnswer` is the app's own “Your answer” block for typed text. It keeps line
+breaks, shows the text exactly as typed, never collapses, and shows nothing for blank
+text. In both, `lang` and `dir` apply to the text and not to its label.
 
 **In a question/problem editor.** Use its own mount signal and publish drafts through the
 existing editor context. The host still owns Enter submission, Tab field cycling, Escape

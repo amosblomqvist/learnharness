@@ -64,10 +64,10 @@ function getPlugins() {
  * pipeline, including its presentation-only tool-math recovery. The local
  * profile never changes transcript controls or plugin renderers. A new snapshot
  * retires the old async code/diagram subtree. */
-export function HostMarkdown({ text, passiveLinks = false }: { text: string; passiveLinks?: boolean }) {
+export function HostMarkdown({ text, passiveLinks = false, className }: { text: string; passiveLinks?: boolean; className?: string }) {
 	return (
 		<MarkdownDisplayOnlyContext.Provider value={true}>
-			<ToolContentResponse key={text} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
+			<ToolContentResponse key={text} className={className} mode="static" isAnimating={false} controls={false} components={passiveLinks ? getPassiveComponents() : getComponents()} plugins={getPlugins()} linkSafety={linkSafety}>
 				{text}
 			</ToolContentResponse>
 		</MarkdownDisplayOnlyContext.Provider>

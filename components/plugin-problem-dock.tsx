@@ -13,6 +13,7 @@ import { flashFocus } from "./arrival-flash";
 import { isInteractionScopeEligible, isShownOnPage } from "./plugin-input-focus";
 import { useEditorWidthPreference, type EditorWidthPreference } from "./plugin-editor-width";
 import { finishDictation } from "./dictation";
+import { createSubmitRowContainer } from "./submit-row";
 import type { PreparePluginProblemSubmission } from "./plugin-submission-adapters";
 
 export function problemRendererMatches(snapshot: PluginSavedProblemSnapshot, registration: ProblemRendererRegistration): boolean {
@@ -37,7 +38,8 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
   const { snapshot, occurrence, chatId, draft, expanded, ready, available, reconciliation } = props;
   const registration = props.registration && problemRendererMatches(snapshot, props.registration) ? props.registration : undefined;
   const controller = useOptionalInteractionLayers();
-  const root = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), editor = useRef<HTMLDivElement>(null), submitSlot = useRef<HTMLDivElement>(null);
+  const inEditor = (target: EventTarget | null) => target instanceof Node && (!!editor.current?.contains(target) || !!submitSlot.current?.contains(target));
   const lease = useRef<ProblemEditorLease | null>(null), owner = useRef(registration);
   const key = `${snapshot.problemId}:${pluginQuestionOccurrenceKey(occurrence)}`, ownerKey = useRef(key);
   const current = useRef({ ...props, registration, key }); current.current = { ...props, registration, key };
@@ -57,16 +59,17 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
     setFailed(false);
     if (!mountRegistration || !editor.current) return;
     const container = editor.current.ownerDocument.createElement("div"); editor.current.append(container);
+    const submitRowContainer = submitSlot.current ? createSubmitRowContainer(submitSlot.current) : undefined;
     const generation = createProblemEditorLease({
       props: { ...problemMountContext(snapshot, chatId, new AbortController().signal), submission: draft.submission,
-        active: expanded && ready && reconciliation === "ready", onChange() {} },
+        active: expanded && ready && reconciliation === "ready", onChange() {}, submitRowContainer },
       publish(value) { const now = current.current; if (now.key === key && now.registration === mountRegistration && now.available) draft.submission = value; },
       changed: render, failed: () => setFailed(true),
     });
     lease.current = generation; owner.current = mountRegistration; ownerKey.current = key;
     try { Promise.resolve(mountRegistration.renderer.mountSubmissionEditor(container, generation.props)).then(handle => generation.adopt(handle), () => generation.fail()); }
     catch { generation.fail(); }
-    return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); };
+    return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); submitRowContainer?.remove(); };
   }, [key, chatId, mountRegistration]);
   useLayoutEffect(() => {
     if (lease.current && (owner.current !== registration || ownerKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
@@ -111,12 +114,12 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
       return now.ready && now.reconciliation === "ready" && now.expanded && now.available && !!lease.current?.mounted && owner.current === now.registration && ownerKey.current === now.key && isInteractionScopeEligible(root.current, controller);
     },
     card: target => target instanceof Node && !!root.current?.contains(target),
-    contains: target => target instanceof Node && !!editor.current?.contains(target),
+    contains: inEditor,
     key: key => lease.current?.key(key) ?? "pass",
     submit: () => { void latestSubmit.current(); },
     cycle() {
       const thinking = root.current?.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]');
-      if (editor.current?.contains(document.activeElement)) thinking?.focus(); else lease.current?.focus();
+      if (inEditor(document.activeElement)) thinking?.focus(); else lease.current?.focus();
       const landed = document.activeElement;
       if (landed && landed !== document.body) flashFocus(landed, controller);
     },
@@ -132,6 +135,7 @@ export function PluginProblemDockContent(props: PluginProblemDockProps & { regis
           {unavailable && <p role="status" className="text-sm text-muted-foreground">Problem unavailable</p>}
           <div ref={editor} data-plugin-mount="" data-lh-flash-box="" hidden={unavailable || failed} />
         </div>,
+        submitSlot: { ref: submitSlot, hidden: unavailable || failed },
         prepare: (captureThinking, clearThinking) => { void latestSubmit.current(captureThinking, clearThinking); },
       }} />
   </div>;

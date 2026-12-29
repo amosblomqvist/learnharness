@@ -1,20 +1,22 @@
 "use client";
 
-import { useId, useLayoutEffect, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
-import { CONFIDENCE_STOPS, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
+import { CONFIDENCE_STOPS, type PluginAnswerDisclosureProps, type PluginAnsweredOptionsProps, type PluginCheckboxProps, type PluginChoiceContent,
 	type PluginConfidencePickerProps, type PluginConfidenceReadoutProps, type PluginConfidenceValue, type PluginDisclosureProps,
-	type PluginInputProps, type PluginOptionListProps, type PluginSelectProps, type PluginSliderProps, type PluginTextareaProps,
+	type PluginInputProps, type PluginLearnerAnswerProps, type PluginOptionListProps, type PluginSelectProps, type PluginSliderProps, type PluginTextareaProps,
 	type PluginToggleProps, type PluginUiCallback, type PluginUiContent } from "@/src/core";
 import { Toggle, ThinSelect, SettingsSlider, SettingsSegmentedControl } from "./settings/controls";
 import { TreeCheckbox } from "./tree-presentation";
 import { ConfidenceControl, ConfidenceReadout } from "./confidence-rail";
-import { AnsweredOptionRow, QuestionOptionRow, ANSWERED_OPTION_LIST, QC_OPTION_LIST } from "./question-option-presentation";
+import { AnsweredOptionRow, DontKnowOptionRow, QuestionOptionRow, ANSWERED_OPTION_LIST, QC_OPTION_LIST } from "./question-option-presentation";
 import { Input } from "./ui/input";
 import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collapsible";
 import { HostMarkdown } from "./host-markdown";
+import { DisclosureLabel, DISCLOSURE_TEXT, QuestionDisclosureFrame } from "./question-transcript-presentation";
+import { LearnerAnswer } from "./thinking-block";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
 import { composingQuestionKey } from "./plugin-question-keys";
@@ -89,14 +91,34 @@ function choices(options: readonly PluginChoiceContent[]) {
 export function validateOptionList(props: PluginOptionListProps) {
 	control(props); requireValue(props.mode === "single" || props.mode === "multiple", "Option mode must be single or multiple.");
 	const keys = choices(props.options);
-	for (const option of props.options) optionalBool(option.disabled, "Option disabled");
+	for (const [index, option] of props.options.entries()) {
+		optionalBool(option.disabled, "Option disabled");
+		if (option.dontKnow === undefined) continue;
+		requireValue(option.dontKnow === true, "Option dontKnow must be true or absent.");
+		requireValue(index === props.options.length - 1, "Only the last option can be dontKnow.");
+		requireValue([option.letter, option.description, option.markdown, option.content].every(value => value === undefined), "A dontKnow option has only a key and a label.");
+	}
 	requireValue(Array.isArray(props.selected) && new Set(props.selected).size === props.selected.length && props.selected.every(key => keys.has(key)), "selected must contain unique option keys.");
 	requireValue(props.mode !== "single" || props.selected.length <= 1, "Single mode allows at most one selected key.");
+	requireValue(props.selected.length <= 1 || !props.options.some(option => option.dontKnow && props.selected.includes(option.key)), "A selected dontKnow option must be the only one.");
 }
 export function validateAnsweredOptions(props: PluginAnsweredOptionsProps) {
 	name(props.label); choices(props.options);
 	for (const option of props.options) { bool(option.selected, "selected"); optionalBool(option.correct, "correct"); }
 }
+function language(value: { lang?: unknown; dir?: unknown }) {
+	optionalText(value.lang, "lang"); requireValue(value.dir === undefined || value.dir === "ltr" || value.dir === "rtl" || value.dir === "auto", "dir must be ltr, rtl or auto.");
+}
+export function validateAnswerDisclosure(props: PluginAnswerDisclosureProps) {
+	requireValue(props.label === "Why" || props.label === "Answer", 'An answer disclosure\'s label must be "Why" or "Answer".');
+	requireValue(Array.isArray(props.parts) && props.parts.length > 0, "parts must be a nonempty array.");
+	for (const [index, part] of props.parts.entries()) {
+		text(part.markdown, "Part markdown"); language(part);
+		requireValue(index > 0 || part.label === undefined, "The first part uses the section's own label.");
+		if (part.label !== undefined) name(part.label);
+	}
+}
+export function validateLearnerAnswer(props: PluginLearnerAnswerProps) { text(props.text, "text"); language(props); }
 export function validateConfidencePicker(props: PluginConfidencePickerProps) {
 	control(props); requireValue(CONFIDENCE_STOPS.includes(props.value), "Confidence must be one of 0, 30, 50, 70, 90, 100.");
 }
@@ -193,15 +215,23 @@ export function PluginOptionList({ props, current, report, renderContent }: { pr
 	return <div role={props.mode === "single" ? "radiogroup" : "group"} aria-label={props.label} className={QC_OPTION_LIST} onKeyDown={walk}>
 		{props.options.map((option, index) => {
 			const selected = props.selected.includes(option.key), descriptionId = `${descriptionPrefix}-${index}`;
-			return <QuestionOptionRow key={option.key} multiple={props.mode === "multiple"} selected={selected} letter={option.letter}
-				aria-label={option.label} aria-describedby={option.description !== undefined ? descriptionId : undefined} data-plugin-choice={option.key} disabled={props.disabled || option.disabled}
-				className={cn(!selected && "focus-visible:ring-1 focus-visible:ring-border focus-visible:bg-accent/40", "disabled:opacity-40 disabled:cursor-not-allowed")}
-				onClick={event => {
+			const row = {
+				selected, "data-plugin-choice": option.key, disabled: props.disabled || option.disabled,
+				className: cn(!selected && "focus-visible:ring-1 focus-visible:ring-border focus-visible:bg-accent/40", "disabled:opacity-40 disabled:cursor-not-allowed"),
+				onClick: (event: MouseEvent<HTMLButtonElement>) => {
 					const latest = current();
-					if (latest.disabled || !latest.options.some(item => item.key === option.key && !item.disabled) || !isInteractionScopeEligible(event.currentTarget, controller)) return;
-					const next = latest.mode === "single" ? [option.key] : latest.selected.includes(option.key) ? latest.selected.filter(key => key !== option.key) : [...latest.selected, option.key];
+					const pressed = latest.options.find(item => item.key === option.key);
+					if (latest.disabled || !pressed || pressed.disabled || !isInteractionScopeEligible(event.currentTarget, controller)) return;
+					const others = latest.selected.filter(key => key !== option.key && !latest.options.some(item => item.key === key && item.dontKnow));
+					const wasSelected = latest.selected.includes(option.key);
+					const next = pressed.dontKnow ? (wasSelected ? [] : [option.key])
+						: latest.mode === "single" ? [option.key] : wasSelected ? others : [...others, option.key];
 					request(props.onChange, next, report);
-				}}><ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} /></QuestionOptionRow>;
+				},
+			};
+			if (option.dontKnow) return <DontKnowOptionRow key={option.key} {...row}>{option.label}</DontKnowOptionRow>;
+			return <QuestionOptionRow key={option.key} {...row} multiple={props.mode === "multiple"} letter={option.letter}
+				aria-label={option.label} aria-describedby={option.description !== undefined ? descriptionId : undefined}><ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} /></QuestionOptionRow>;
 		})}
 	</div>;
 }
@@ -214,6 +244,18 @@ export function PluginAnsweredOptions({ label, options, renderContent }: PluginA
 			<ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} />
 		</AnsweredOptionRow>;
 	})}</div>;
+}
+export function PluginAnswerDisclosure({ label, parts }: PluginAnswerDisclosureProps) {
+	return <QuestionDisclosureFrame label={label}>{parts.map((part, index) => {
+		const heading = index === 0 ? label : part.label;
+		return <div key={index} className={index > 0 ? "mt-1.5" : undefined}>
+			{heading && <DisclosureLabel>{heading}</DisclosureLabel>}
+			<div lang={part.lang} dir={part.dir} className="inline"><HostMarkdown className={DISCLOSURE_TEXT} text={part.markdown} /></div>
+		</div>;
+	})}</QuestionDisclosureFrame>;
+}
+export function PluginLearnerAnswer({ text, lang, dir }: PluginLearnerAnswerProps) {
+	return text.trim() ? <LearnerAnswer plain text={text} lang={lang} dir={dir} /> : null;
 }
 export function PluginConfidencePicker(props: PluginConfidencePickerProps & { report: Report }) {
 	const controller = useOptionalInteractionLayers();

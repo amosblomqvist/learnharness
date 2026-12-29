@@ -17,7 +17,9 @@ import { createQuestionEditorLease, type QuestionEditorLease } from "./plugin-qu
 import { PluginQuestionPresentation, questionMountContext, questionRendererMatches } from "./plugin-question-slots";
 import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapters";
 import { Button } from "./ui/button";
+import { cn } from "@/lib/utils";
 import { flashFocus } from "./arrival-flash";
+import { createSubmitRowContainer, SubmitRow } from "./submit-row";
 
 const keyOf = (snapshot: PluginSavedQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
 
@@ -37,6 +39,8 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 	const controller = useOptionalInteractionLayers();
 	const root = useRef<HTMLDivElement>(null);
 	const editor = useRef<HTMLDivElement>(null);
+	const submitSlot = useRef<HTMLDivElement>(null);
+	const inEditor = (target: EventTarget | null) => target instanceof Node && (!!editor.current?.contains(target) || !!submitSlot.current?.contains(target));
 	const thinking = useRef<HTMLDivElement>(null);
 	const lease = useRef<QuestionEditorLease | null>(null);
 	const leaseRegistration = useRef(registration);
@@ -66,8 +70,9 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		if (!mountRegistration || !editor.current) return;
 		const container = editor.current.ownerDocument.createElement("div");
 		editor.current.append(container);
+		const submitRowContainer = submitSlot.current ? createSubmitRowContainer(submitSlot.current) : undefined;
 		const generation = createQuestionEditorLease({
-			props: { ...questionMountContext(snapshot, chatId, new AbortController().signal), answer: draft.answer, active: expanded && canonicalReady && ready && !reveal, onChange() {} },
+			props: { ...questionMountContext(snapshot, chatId, new AbortController().signal), answer: draft.answer, active: expanded && canonicalReady && ready && !reveal, onChange() {}, submitRowContainer },
 			publish: answer => { const now = current.current; if (now.registration === registration && keyOf(now.snapshot) === key && now.available) draft.answer = answer; }, changed: render, failed: () => setFailed(true),
 		});
 		lease.current = generation;
@@ -75,7 +80,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		leaseKey.current = key;
 		try { Promise.resolve(mountRegistration.renderer.mountAnswerEditor(container, generation.props)).then(handle => generation.adopt(handle), () => generation.fail()); }
 		catch { generation.fail(); }
-		return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); };
+		return () => { if (lease.current === generation) lease.current = null; generation.dispose(); container.remove(); submitRowContainer?.remove(); };
 	}, [key, chatId, mountRegistration]);
 	useLayoutEffect(() => {
 		if (lease.current && (leaseRegistration.current !== registration || leaseKey.current !== key || !mountRegistration)) { lease.current.dispose(); lease.current = null; }
@@ -113,7 +118,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 		eligible: key => current.current.expanded && !current.current.reveal && current.current.reconciliation === "ready" && current.current.ready && isInteractionScopeEligible(root.current, controller)
 			&& (key !== "Escape" || (current.current.available && !current.current.failed && !!current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && !!lease.current?.mounted && isInteractionScopeEligible(editor.current, controller))),
 		card: target => target instanceof Node && !!root.current?.contains(target),
-		contains: target => target instanceof Node && !!editor.current?.contains(target),
+		contains: inEditor,
 		key: key => current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) ? lease.current?.key(key) ?? "pass" : "pass",
 		submit: () => { void latestSubmit.current(); },
 		cycle: key => {
@@ -121,7 +126,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 			const hasReading = pluginQuestionNeedsReveal(current.current.snapshot);
 			const chain = [
 				...(hasReading && readingRef.current ? [{ contains: () => readingRef.current === active || !!readingRef.current?.contains(active), focus: () => readingRef.current?.focus() }] : []),
-				...(current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && lease.current?.mounted ? [{ contains: () => !!editor.current?.contains(active), focus: () => lease.current?.focus() }] : []),
+				...(current.current.registration && leaseRegistration.current === current.current.registration && leaseKey.current === keyOf(current.current.snapshot) && lease.current?.mounted ? [{ contains: () => inEditor(active), focus: () => lease.current?.focus() }] : []),
 				...(current.current.snapshot.showThinking && thinking.current ? [{ contains: () => thinking.current === active || !!thinking.current?.contains(active), focus: () => thinking.current?.focus() }] : []),
 			];
 			if (!chain.length) return;
@@ -162,9 +167,16 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 				<div ref={editor} data-lh-flash-box="" className={unavailable || failed ? "hidden" : "min-w-0"} />
 			</div>
 			{/* Plugin DOM is intentionally outside the footer's native form. */}
-			<form onSubmit={event => { event.preventDefault(); void submit(); }} className="border-t border-border/60 p-1.5">
+			<form onSubmit={event => {
+				event.preventDefault();
+				// A plugin's own button beside Submit is not a submit button.
+				const by = (event.nativeEvent as SubmitEvent).submitter;
+				if (!by || !submitSlot.current?.contains(by)) void submit();
+			}} className={cn("border-t border-border/60 p-1.5",
+				// With no thinking field, a plugin's control joins its answer box to this row.
+				!snapshot.showThinking && "has-[[data-plugin-submit-slot]:not([hidden])>:not(:empty)]:border-t-0")}>
 				<div data-testid={snapshot.showThinking && !dismissOnly ? "thinking-field" : undefined} data-lh-flash-box={snapshot.showThinking && !dismissOnly ? "" : undefined}
-					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
+					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50 has-[[data-plugin-submit-slot]:focus-within]:border-border/70!" : undefined}>
 					{snapshot.showThinking && !dismissOnly && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
 						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
@@ -173,11 +185,10 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 							if (event.key === "Enter" && !event.altKey && (!event.shiftKey || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
 						}} className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70" placeholder="Your thinking" />
 					</>}
-					<div className="flex items-center justify-between gap-2 p-1">
-						{!dismissOnly && <span aria-hidden className="pl-1.5 text-xs text-muted-foreground">↵ submits · ⇧↵ newline</span>}
-						{(unavailable || readOnly) && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current || !current.current.ready) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}
-						{!dismissOnly && <Button type="submit" disabled={!canSubmit} className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>}
-					</div>
+					<SubmitRow hint={dismissOnly ? undefined : "↵ submits · ⇧↵ newline"} slot={{ ref: submitSlot, hidden: !!dismissOnly || unavailable || failed }}
+						dismiss={(unavailable || readOnly) && <Button type="button" variant="ghost" disabled={!ready || submitting} onClick={() => { if (latch.current || !current.current.ready) return; latch.current = true; void finishDictation().then(dismiss).catch(() => {}).finally(() => { latch.current = false; }); }}>Dismiss question</Button>}>
+						{!dismissOnly && <Button type="submit" disabled={!canSubmit} className="h-9 rounded-[6px] px-3.5 text-sm font-medium">Submit answer</Button>}
+					</SubmitRow>
 				</div>
 			</form>
 		</div>

@@ -31,6 +31,18 @@ export function QuestionOptionRow({ multiple, selected, highlighted, letter, chi
 	</button>;
 }
 
+/** The deliberate non-answer, last in a quiz's options. */
+export function DontKnowOptionRow({ selected, highlighted, children, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+	selected: boolean; highlighted?: boolean; children: ReactNode;
+}) {
+	return <button type="button" aria-pressed={selected} {...props}
+		className={cn(QC_OPTION_ROW, "border-dashed", selected ? "border-primary text-foreground" : "text-muted-foreground",
+			highlighted && !selected && "ring-1 ring-border bg-accent/40", className)}>
+		<QuestionOptionMark multiple={false} selected={selected} />
+		<span>{children}</span>
+	</button>;
+}
+
 /** Static row. Omitted correctness means an ungraded selection, not incorrect. */
 export function AnsweredOptionRow({ selected, correct, letter, children, className, ...props }: HTMLAttributes<HTMLDivElement> & {
 	selected: boolean; correct?: boolean; letter?: string; children: ReactNode;

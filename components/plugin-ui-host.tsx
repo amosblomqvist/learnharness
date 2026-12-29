@@ -4,9 +4,9 @@ import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, ty
 import { createPortal } from "react-dom";
 import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
-	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
+	PluginOptionList, PluginAnsweredOptions, PluginAnswerDisclosure, PluginLearnerAnswer, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
-	validateOptionList, validateAnsweredOptions, validateConfidencePicker, validateConfidenceReadout } from "./plugin-ui-controls";
+	validateOptionList, validateAnsweredOptions, validateAnswerDisclosure, validateLearnerAnswer, validateConfidencePicker, validateConfidenceReadout } from "./plugin-ui-controls";
 import type { Dictation } from "@/components/dictation";
 import { PluginComposer, PluginDictation, PluginStandardComposer } from "@/components/plugin-composer";
 import { PluginModelPicker, PluginThinkingPicker } from "@/components/plugin-model-picker";
@@ -387,6 +387,8 @@ export function createPluginUiStore() {
 					validateOptionList, 'button[data-plugin-choice]', OPTION_KEYS, { attribute: "data-plugin-choice", order: props => orderedChoiceKeys(props.options, option => option.key, option => !option.disabled, option => props.selected.includes(option.key)) }),
 				mountAnsweredOptions: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginAnsweredOptions {...props}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validateAnsweredOptions),
+				mountAnswerDisclosure: (target, props, options) => mount(target, props, options, props => <PluginAnswerDisclosure {...props} />, undefined, false, validateAnswerDisclosure),
+				mountLearnerAnswer: (target, props, options) => mount(target, props, options, props => <PluginLearnerAnswer {...props} />, undefined, false, validateLearnerAnswer),
 				mountConfidencePicker: (target, props, options) => focusable(target, props, options, (props, runtime) => <PluginConfidencePicker {...props} report={runtime.report} />, validateConfidencePicker, 'input[type="range"]', RANGE_KEYS),
 				mountConfidenceReadout: (target, props, options) => mount(target, props, options, props => <PluginConfidenceReadout {...props} />, undefined, false, validateConfidenceReadout),
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
