@@ -13,7 +13,7 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 	sessionId: string;
 	anchorRef: RefObject<HTMLElement | null>;
 	onPick: (folderId: string | null) => void;
-	onClose: () => void;
+	onClose: (returnFocus: boolean) => void;
 }) {
 	const interactions = useInteractionLayers();
 	const currentFolderId = placementOf(organization, sessionId)?.folderId ?? null;
@@ -34,7 +34,7 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 			const popup = interactions.getTopLayer();
 			if (popup?.kind !== "popup" || popup.anchorRef !== anchorRef || !interactions.isElementEligible(popup.rootRef.current)) return;
 			if (event.target instanceof Node && popup.rootRef.current?.contains(event.target)) return;
-			onClose();
+			onClose(false);
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
@@ -45,8 +45,7 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 		testid="move-folder-menu"
 		preferredSide="down"
 		onClose={(reason) => {
-			onClose();
-			if (reason === "escape") anchorRef.current?.focus();
+			onClose(reason === "escape");
 			return "closed";
 		}}
 		menuClass="flex w-64 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
@@ -62,10 +61,10 @@ export function SessionFolderPicker({ organization, sessionId, anchorRef, onPick
 				searchTerms={(item) => [item.name]}
 				isSelected={(item) => item.id === currentFolderId}
 				onPick={(item) => {
-					anchorRef.current?.focus();
-					if (item.id === currentFolderId) onClose();
+					if (item.id === currentFolderId) onClose(true);
 					else onPick(item.id);
 				}}
+				listbox={{ optionLabel: (item) => item.parentPath ? `${item.parentPath} / ${item.name}` : item.name }}
 				requireQueryOrHighlight
 				searchTestid="move-folder-search"
 				listTestid="move-folder-list"

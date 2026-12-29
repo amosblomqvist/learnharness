@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { fuzzyScore } from "@/src/core";
 
 /** The model picker's search, arrow-walk, row styling and scrolling machine.
@@ -9,7 +9,7 @@ import { fuzzyScore } from "@/src/core";
 export function SearchMenuList<T>({
 	items, itemKey, searchTerms, compare, prioritize, isSelected, onPick, renderItem,
 	searchTestid, listTestid, optionTestid, placeholder, ariaLabel, loading, empty, emptyAction,
-	disabled = false, requireQueryOrHighlight = false,
+	disabled = false, requireQueryOrHighlight = false, listbox,
 }: {
 	items: readonly T[] | undefined;
 	itemKey: (item: T) => string;
@@ -35,7 +35,11 @@ export function SearchMenuList<T>({
 	disabled?: boolean;
 	/** Enter needs a non-blank query or a highlighted result. */
 	requireQueryOrHighlight?: boolean;
+	/** Opt-in combobox semantics when the input keeps focus during option navigation. */
+	listbox?: { optionLabel: (item: T) => string };
 }) {
+	const listId = useId();
+	const optionId = (item: T) => `${listId}-${itemKey(item)}`;
 	const [query, setQuery] = useState("");
 	const [menuIdx, setMenuIdx] = useState<number | null>(null);
 	const searchRef = useRef<HTMLInputElement>(null);
@@ -60,6 +64,7 @@ export function SearchMenuList<T>({
 				(compare?.(a.item, b.item) ?? 0),
 		)
 		.map(({ item }) => item);
+	const highlighted = menuIdx === null ? undefined : results[menuIdx];
 
 	return <>
 		<input
@@ -67,6 +72,11 @@ export function SearchMenuList<T>({
 			ref={searchRef}
 			data-testid={searchTestid}
 			aria-label={ariaLabel}
+			role={listbox ? "combobox" : undefined}
+			aria-expanded={listbox ? true : undefined}
+			aria-controls={listbox ? listId : undefined}
+			aria-autocomplete={listbox ? "list" : undefined}
+			aria-activedescendant={listbox && highlighted !== undefined ? optionId(highlighted) : undefined}
 			value={query}
 			disabled={disabled}
 			onChange={(event) => { setQuery(event.target.value); setMenuIdx(null); }}
@@ -97,10 +107,16 @@ export function SearchMenuList<T>({
 		/>
 		{!items && loading && <div className="px-2 py-3 text-center text-muted-foreground">{loading}</div>}
 		{items && results.length === 0 && <div className="px-2 py-3 text-center text-muted-foreground">{empty}{!disabled && emptyAction?.(emptyActionRef, focusSearch)}</div>}
-		<ul ref={listRef} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto px-1">
-			{results.map((item, i) => <li key={itemKey(item)}>
+		<ul ref={listRef} id={listbox ? listId : undefined} role={listbox ? "listbox" : undefined}
+			aria-label={listbox ? ariaLabel : undefined} data-testid={listTestid} className="flex max-h-72 flex-col overflow-y-auto px-1">
+			{results.map((item, i) => <li key={itemKey(item)} role={listbox ? "presentation" : undefined}>
 				<button
 					type="button"
+					id={listbox ? optionId(item) : undefined}
+					role={listbox ? "option" : undefined}
+					tabIndex={listbox ? -1 : undefined}
+					aria-label={listbox?.optionLabel(item)}
+					aria-selected={listbox ? isSelected(item) : undefined}
 					data-testid={optionTestid(item)}
 					data-idx={i}
 					disabled={disabled}
