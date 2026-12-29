@@ -19,10 +19,16 @@ export function rowOverflow(view: RowView): { left: boolean; right: boolean } {
 }
 
 /** The nearest scroll position that shows a segment clear of both arrows. One
- *  too wide for that shows its start. */
+ *  too wide for that shows its start. A move that ends just short of either end
+ *  goes all the way, so that no arrow is left covering the last segment. */
 export function revealSegment(view: RowView, span: RowSpan): number {
 	const start = span.left - view.inset, end = span.right + view.inset - view.width;
-	return clamp(view, Math.min(start, Math.max(view.left, end)));
+	const target = clamp(view, Math.min(start, Math.max(view.left, end)));
+	if (target === view.left) return target;
+	const last = view.content - view.width;
+	if (last - target < view.inset && span.left >= last + view.inset) return last;
+	if (target < view.inset && span.right <= view.width - view.inset) return 0;
+	return target;
 }
 
 /** Where an arrow scrolls to: the first segment it covers or hides moves to the

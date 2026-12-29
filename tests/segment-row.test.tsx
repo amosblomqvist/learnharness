@@ -39,6 +39,14 @@ describe("segment row geometry", () => {
 		}
 	});
 
+	it("goes all the way to an end it would stop just short of", () => {
+		const { spans, at } = layout(75, 75, 138, 40); // 68 too many
+		assert.equal(revealSegment(at(0), spans[2]!), 68);
+		assert.equal(revealSegment(at(61), spans[2]!), 61, "already clear");
+		const short = layout(50, 75, 138, 70); // 73 too many
+		assert.equal(revealSegment(short.at(73), short.spans[1]!), 0);
+	});
+
 	it("shows the start of a segment too wide for the row", () => {
 		const { spans, at } = layout(75, 600, 40);
 		for (const left of [0, 200, 455]) assert.equal(revealSegment(at(left), spans[1]!), 75 - INSET);
