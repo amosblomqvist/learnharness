@@ -9,9 +9,25 @@ LearnHarness can use an externally installed **Claude Code CLI** as a model prov
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
 4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
 
-The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Settings and fresh model processes both check candidates in discovery order (PATH first, then known installation locations) and select the first executable meeting the minimum version, skipping old or unverifiable candidates. If none qualifies, model launch is refused. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
+The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The version check runs only `--version`, not inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Settings and fresh model processes both check candidates in discovery order (PATH first, then known installation locations) and select the first executable meeting the minimum version, skipping old or unverifiable candidates. If none qualifies, model launch is refused. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
-Install, update, sign in, and change CLI accounts externally. LearnHarness has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
+Install, update, sign in, and change CLI accounts externally. LearnHarness shows the [account source](#account-source) but has no reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
+
+### Account source
+
+Settings and model menus show whether Claude Code would use a Claude plan or an API key. LearnHarness runs `claude auth status --json` with the same environment as lessons and a five-second limit. This makes no model request and does not run an `apiKeyHelper` script. It is information only: API keys are never blocked.
+
+| CLI reports | Settings | Model menus |
+| --- | --- | --- |
+| Claude login with a known plan and no key | Claude plan (Pro, Max, Team, or Enterprise) | Claude plan |
+| API key, including one set beside a Claude login | API key | API key |
+| `apiKeyHelper` | Key from the helper script | API key |
+| Bedrock, Vertex, or another cloud provider | Cloud provider account | CLI billing |
+| `ANTHROPIC_AUTH_TOKEN` or `CLAUDE_CODE_OAUTH_TOKEN` | Token; plan or API billing unclear | CLI billing |
+| Signed out | Not signed in | CLI billing |
+| Plan login beside a Console key saved by `/login`, a failed check, or unrecognized output | Couldn't determine the account | CLI billing |
+
+With both a login and `ANTHROPIC_API_KEY`, lessons send the key. CLI 2.1.259 still reports `authMethod: "claude.ai"` there, so LearnHarness reads `apiKeySource` first. The server returns only the category and plan name. It does not log or return the rest of the output, which includes the account's email and organization. These results were checked on 2.1.259 and 2.1.358 with synthetic credentials and a local API stand-in. Settings checks on open and on **Check again**; model menus check each time they open.
 
 ## What goes through the CLI
 
@@ -27,11 +43,25 @@ These are integration boundaries, **not an OS sandbox or a provider-policy certi
 
 ### Instruction loading
 
-LearnHarness forces `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` in the child environment **and** inline settings, and pins `outputStyle: default`. User auth/routing settings otherwise remain available. The CLI's documented memory switch excludes user/project/managed-policy `CLAUDE.md` instructions, their imports/rules, and auto memory; it does not remove managed settings.
+LearnHarness forces `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` in the child environment **and** inline settings, and pins `outputStyle: default`. User auth/routing settings remain available. The CLI's documented memory switch excludes user/project/managed-policy `CLAUDE.md` instructions, their imports/rules, and auto memory; it does not remove managed settings.
 
-These controls depend on the CLI honoring them. Instruction isolation at the accepted minimum **2.1.259 has not been runtime verified**. Official documentation does not establish the switch's first supported version or exact startup evaluation order; managed settings can outrank inline settings. This is not a guarantee against every plugin instruction channel or CLI-added account context.
+These controls depend on the CLI honoring them. With synthetic user files, user `CLAUDE.md`, rules, hooks, and output style did not reach the request on 2.1.259 or 2.1.358. Official documentation does not establish the switch's first supported version or exact startup evaluation order; managed settings can outrank inline settings. This is not a guarantee against every plugin instruction channel or CLI-added account context.
 
 Official references: [memory switch](https://code.claude.com/docs/en/env-vars#variables), [managed instruction files](https://code.claude.com/docs/en/memory#deploy-organization-wide-claude-md), [settings precedence](https://code.claude.com/docs/en/settings#settings-precedence), and [settings environment values](https://code.claude.com/docs/en/settings-reference#env).
+
+### Personal settings
+
+LearnHarness still loads the user settings file, because it can hold keys and routing. Inline settings give these preferences neutral values for lessons only:
+
+| Setting | Effect without the override |
+| --- | --- |
+| `language` | Adds a response-language instruction |
+| `CLAUDE_CODE_EFFORT_LEVEL` | Replaces the effort chosen in LearnHarness |
+| `alwaysThinkingEnabled`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING` | Can turn thinking off |
+
+The variables are overridden whether they come from user settings or the server's environment. Managed settings can still win.
+
+This is a fixed list, so a preference added by a later CLI can still reach lessons. These also still apply: model routing and restrictions (`ANTHROPIC_DEFAULT_*_MODEL`, `modelOverrides`, `availableModels`), `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_EXTRA_BODY`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS`, `DISABLE_PROMPT_CACHING`, `autoCompactWindow`, and permission rules. A `permissions.deny` rule matching `mcp__learnharness__*` removes the lesson tools.
 
 ## Questions, reuse, and cancellation
 
@@ -51,13 +81,13 @@ Abort terminates the child and active stream. Cancelling a queued tool request p
 
 Tokens come from CLI stream usage, including cache counts. A best-effort local CLI query may report an effective context budget; it can be lower than the nominal model window because of CLI auto-compaction. Missing metadata leaves the maximum unknown, not guessed.
 
-Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
+Dollar costs remain **unpriced** and menus say **Claude plan**, **API key**, or **CLI billing** ([account source](#account-source)). LearnHarness does not import successful CLI result-line dollar totals; internal zero rates are placeholders, not free inference. Check actual charges and entitlements independently. See [accounting](compaction-accounting.md).
 
 | Symptom | Check |
 | --- | --- |
 | Model absent/unavailable | Enable opt-in; check executable discovery under the server's OS user/environment. |
 | Not found, unchecked, or update required | Repair/update the external executable, then **Check again**. Each version probe times out after five seconds; checking several candidates can take longer. |
-| Meets minimum but requests fail | Check native authentication, routing, model access, and quota externally. |
+| Meets minimum but requests fail | Check the account line in Settings, then native authentication, routing, model access, and quota externally. |
 | Model refused to complete the request | The provider declined the request. LearnHarness displays any refusal category and explanation supplied in the terminal stream; missing details leave the generic refusal message. |
 | MCP identity/admission error | Investigate installed-CLI compatibility; do not bypass the bridge's admission checks. |
 | Answer starts a new process | Expected after idle expiry, restart, or failed reuse validation. |
@@ -65,6 +95,6 @@ Dollar costs remain **unpriced** and menus say **CLI billing**. LearnHarness doe
 
 ## Maintainer entry points
 
-[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, stream adaptation, MCP admission, reuse, replay, and context-window probing. The engine is registered in [`models.ts`](../src/agent/models.ts); credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings status is exposed by [`server/claude-code.ts`](../src/server/claude-code.ts).
+[`src/agent/claude-code/`](../src/agent/claude-code/) contains discovery/launch, the account check, stream adaptation, MCP admission, reuse, replay, and context-window probing. The engine is registered in [`models.ts`](../src/agent/models.ts); credential provenance is in [`auth-env.ts`](../src/core/auth-env.ts). Settings status is exposed by [`server/claude-code.ts`](../src/server/claude-code.ts).
 
 The `tests/claude-code-*.test.*` suites use synthetic CLI processes and MCP requests. They cover adapter contracts, not live account eligibility, provider approval, billing, or lesson quality.
