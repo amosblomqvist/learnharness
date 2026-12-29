@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
+import * as fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import * as os from "node:os";
+import * as path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { it, mock } from "node:test";
 import puppeteer, { type Browser } from "puppeteer-core";
@@ -20,12 +23,17 @@ function lifecycleFixture() {
 	const spawned = deferred(), heldLoad = deferred(), releaseLoad = deferred();
 	let pauseHandshake = false, connections = 0;
 	const helpers: ReturnType<typeof makeHelper>[] = [];
-	function makeHelper(id: number) {
+	const spawnCalls: { binary: string; args: string[] }[] = [];
+	let failNextHandshake = false;
+	function makeHelper(id: number, args: string[]) {
 		let liveDocument = false, guarded = false;
 		const owner = { alive: true, failRetirement: false, holdNextLoad: false };
 		const proc = Object.assign(new EventEmitter(), {
 			exitCode: null as number | null,
+			signalCode: null as NodeJS.Signals | null,
+			connected: true,
 			stdout: new EventEmitter(), stderr: new EventEmitter(),
+			disconnect: () => { proc.connected = false; },
 			kill: () => { killed.push(id); owner.alive = false; proc.exitCode = 0; return true; },
 		});
 		const page = Object.assign(new EventEmitter(), {
@@ -48,13 +56,25 @@ function lifecycleFixture() {
 			return [page];
 		} } as unknown as Browser;
 		const handshake = () => proc.stdout.emit("data", Buffer.from(`BROWSER_SERVICE_CDP ${46000 + id}\n`));
-		return { id, owner, proc, page, browser, handshake, guarded: () => guarded };
+		const profileArg = args.find((a) => a.startsWith("--user-data-dir="));
+		const profileDir = profileArg ? profileArg.slice("--user-data-dir=".length) : undefined;
+		return { id, owner, proc, page, browser, handshake, args, profileDir, guarded: () => guarded };
 	}
-	mock.method(childProcess, "spawn", (() => {
-		const helper = makeHelper(helpers.length + 1);
+	mock.method(childProcess, "spawn", ((binary: string, args: string[] = []) => {
+		spawnCalls.push({ binary, args: [...args] });
+		const helper = makeHelper(helpers.length + 1, [...args]);
 		helpers.push(helper);
 		spawned.resolve();
-		if (!pauseHandshake) queueMicrotask(helper.handshake);
+		if (failNextHandshake) {
+			failNextHandshake = false;
+			queueMicrotask(() => {
+				helper.owner.alive = false;
+				helper.proc.exitCode = 3;
+				helper.proc.emit("exit", 3, null);
+			});
+		} else if (!pauseHandshake) {
+			queueMicrotask(helper.handshake);
+		}
 		return helper.proc;
 	}) as unknown as typeof childProcess.spawn);
 	syncBuiltinESMExports();
@@ -68,13 +88,18 @@ function lifecycleFixture() {
 		return helpers[id - 1]!.browser;
 	});
 	return {
-		helpers, killed, spawned, heldLoad, releaseLoad, connections: () => connections,
+		helpers, killed, spawned, heldLoad, releaseLoad, spawnCalls, connections: () => connections,
 		pauseHandshake() { pauseHandshake = true; },
+		failNextHandshake() { failNextHandshake = true; },
 		releaseHandshakes() { pauseHandshake = false; for (const helper of helpers) helper.handshake(); },
 		dispose() {
 			// Mark mocks dead before restoring spawn: the next test must not reuse
 			// this fixture's module-global helper, or start a real process.
-			for (const helper of helpers) { helper.owner.alive = false; helper.proc.exitCode = 0; }
+			for (const helper of helpers) {
+				helper.owner.alive = false;
+				helper.proc.exitCode = 0;
+				helper.proc.emit("exit", 0, null);
+			}
 			mock.restoreAll(); syncBuiltinESMExports();
 		},
 	};
@@ -138,5 +163,49 @@ it("concurrent cold-start production demos cannot replace the helper whose retir
 		assert.equal(fixture.helpers[1]!.owner.alive, true);
 		assert.equal(fixture.helpers[1]!.guarded(), false);
 		assert.equal(fixture.helpers[1]!.page.listenerCount("request"), 0);
+	} finally { fixture.dispose(); }
+});
+
+it("spawns each browser-service helper with a per-session temp --user-data-dir, keeps it alive while running, cleans on exit, and registers only one process exit hook across 15 restarts", { timeout: 5_000 }, async () => {
+	const fixture = lifecycleFixture();
+	const exitListenersBefore = process.listenerCount("exit");
+	const seenDirs = new Set<string>();
+	try {
+		for (let i = 0; i < 15; i++) {
+			assert.equal((await realHeadless.runDemo(`<p>run ${i}</p>`, { settleMs: 0 })).ok, true);
+			const helper = fixture.helpers[i]!;
+			assert.ok(helper.profileDir, "spawn args must include --user-data-dir=<tempDir>");
+			assert.ok(
+				path.resolve(helper.profileDir).startsWith(path.resolve(os.tmpdir())),
+				`profile dir must live under os.tmpdir(): ${helper.profileDir}`,
+			);
+			assert.equal(fs.existsSync(helper.profileDir), true, "profile dir must remain alive while helper is running");
+			assert.equal(seenDirs.has(helper.profileDir), false, "each helper restart must get a distinct profile dir");
+			seenDirs.add(helper.profileDir);
+
+			// Simulate helper exit before next restart.
+			helper.owner.alive = false;
+			helper.proc.exitCode = 0;
+			helper.proc.emit("exit", 0, null);
+			assert.equal(fs.existsSync(helper.profileDir), false, "profile dir must be removed when helper exits");
+		}
+		assert.ok(
+			process.listenerCount("exit") - exitListenersBefore <= 1,
+			`expected at most 1 module-level exit listener across 15 restarts, added ${process.listenerCount("exit") - exitListenersBefore}`,
+		);
+	} finally { fixture.dispose(); }
+});
+
+it("cleans up the temp profile directory when browser-service exits early before handshake", { timeout: 5_000 }, async () => {
+	const fixture = lifecycleFixture();
+	fixture.failNextHandshake();
+	// Also stub puppeteer.launch so fallback Chrome is never invoked.
+	mock.method(puppeteer, "launch", async () => { throw new Error("fallback-chrome-sentinel"); });
+	try {
+		await assert.rejects(realHeadless.runDemo("<p>early exit</p>", { settleMs: 0 }), /fallback-chrome-sentinel/);
+		assert.equal(fixture.helpers.length, 1);
+		const failedHelper = fixture.helpers[0]!;
+		assert.ok(failedHelper.profileDir, "failed spawn still received an isolated --user-data-dir");
+		assert.equal(fs.existsSync(failedHelper.profileDir), false, "temp profile dir must be removed after early startup exit");
 	} finally { fixture.dispose(); }
 });

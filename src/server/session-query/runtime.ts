@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ForkOptions } from "node:child_process";
 import path from "node:path";
 import type { SessionEvidence, SessionGrepInput, SessionGrepResult, SessionQueryCoverage, SessionQueryResult } from "../../core/session-evidence.ts";
 
@@ -66,8 +66,8 @@ async function runEvidenceWorker<Result>(
 		const workerPath = path.join(/* turbopackIgnore: true */ process.cwd(), "src/server/session-query/worker.cjs");
 		const child = fork(/* turbopackIgnore: true */ workerPath, [], {
 			env: workerEnv(), execArgv: ["--max-old-space-size=96"], stdio: ["ignore", "ignore", "ignore", "ipc"],
-			serialization: "advanced",
-		});
+			serialization: "advanced", windowsHide: true,
+		} as ForkOptions);
 		let pending: { resolve: (message: WorkerReply<Result>) => void; reject: (error: Error) => void } | undefined;
 		let failure: Error | undefined;
 		const fail = (error: Error) => {
