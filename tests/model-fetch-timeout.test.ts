@@ -307,7 +307,7 @@ describe("model fetch transport", { concurrency: false }, () => {
 	it("streams native OpenAI Responses through the timeout delegate without bypassing admission", { timeout: 5000 }, async () => {
 		const previous = getGlobalDispatcher();
 		const agent = new Agent();
-		const waits: Array<number | undefined> = [];
+		const waits: Array<Dispatcher.DispatchOptions["headersTimeout"]> = [];
 		setGlobalDispatcher({ dispatch(options: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
 			waits.push(options.headersTimeout);
 			return agent.dispatch(options, handler);
