@@ -2,7 +2,7 @@
  * switch, the quick filters with their counts, and a grid of word tiles. Built from plain nodes; the host's
  * buttons where the page offers an action. */
 import type { PluginFrontendContext } from "learnharness-plugin-api";
-import type { AudioWork } from "../../speech/audio-work.ts";
+import type { WordSpeech } from "./word-speech.ts";
 import type { LadderBar } from "../backend.ts";
 import {
   ALL, LEVEL_KEYS, NOT_ASSESSED_KEY, SORT_KEYS, anyFilter, cleared, filterCounts, initialState, isStale, openingLanguage, shownInOrder, wordGroups,
@@ -15,7 +15,7 @@ import {
 import { el, inLanguage, levelName, plainButton } from "./words-nodes.ts";
 import { FILL, createWordPanel } from "./word-panel.ts";
 import { createPronunciations } from "./words-pronunciation.ts";
-import { createSpeechReadiness, mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
+import { mountPlayIcon, mountWordAudio, setUpSpeechLink, type WordSound } from "./word-sound.ts";
 
 interface WordsStatus { running: boolean; waitingForModels: boolean; lastError: string | null; lastRunAt: string | null }
 interface WordsLanguage { code: string; name: string; dueToday: number; chats: number; items: number; skipped: number }
@@ -32,8 +32,8 @@ export interface WordsDeps {
   app: Pick<PluginFrontendContext["app"], "openSession" | "openSettings">;
   onNotification(listener: (event: { topic: string; data?: unknown }) => void): () => void;
   onResync(listener: () => void): () => void;
-  /** The speech part's player and readiness check, with shared work for the current settings. */
-  sound?: WordSound & { work(id: number): AudioWork };
+  /** The speech player's slot and the repository's current speech snapshot. */
+  sound?: WordSound & { speech: WordSpeech };
 }
 
 const SKELETON_TILES = 12;
@@ -424,29 +424,41 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   root.append(main, side);
   container.append(root);
   const tileButton = (id: number) => results.querySelector(`.lr-words-tile[data-id="${id}"] .lr-words-tile__open`) as HTMLButtonElement | null;
-  // One readiness check per language; Play only where speech speaks the language.
-  const readiness = createSpeechReadiness(deps.sound, () => { grid.refresh(); panel.redraw(); }, signal);
+  const sound = deps.sound;
+  const voice = (language: string) => sound ? sound.speech.voice(language) : null;
   let tileAudio = new AbortController(), quoteAudio = new AbortController();
-  let wordAudio: { key: string; ready: boolean | undefined; stop?: () => void } | undefined;
+  let wordAudio: { key: string; stop?: () => void } | undefined;
+  const tileSlots = new Map<HTMLElement, { word: WordSummary; stop?: () => void }>();
+  const drawTilePlay = (slot: HTMLElement, tile: { word: WordSummary; stop?: () => void }) => {
+    tile.stop?.();
+    const { language, form } = tile.word;
+    const selection = voice(language);
+    tile.stop = sound && selection ? mountPlayIcon(slot, sound, form, sound.speech.clip(form, language, selection), tileAudio.signal, true) : undefined;
+  };
   const pronunciations = createPronunciations({ call: deps.call, changed: () => void grid.load(), signal,
-    canPlay: language => !!deps.sound && readiness.ready(language) === true });
+    canPlay: language => !!voice(language) });
   const panel = createWordPanel(side, {
     pronunciation: pronunciations.section,
-    hearingReady: language => readiness.ready(language) !== false,
+    hearingReady: language => voice(language) !== null,
     wordPlay: (slot, word) => {
       quoteAudio.abort(); // Those buttons live in the details that are being redrawn.
       quoteAudio = new AbortController();
-      const key = JSON.stringify([word.id, word.language, word.form]);
-      const ready = readiness.ready(word.language);
-      if (wordAudio?.key === key && (ready === undefined || ready === wordAudio.ready)) return;
+      const selection = voice(word.language);
+      const clip = sound && selection ? sound.speech.clip(word.form, word.language, selection) : undefined;
+      // Requests are shared by speech identity; the panel itself belongs to one record as well.
+      const key = JSON.stringify([word.id, clip?.key ?? (selection === null ? "not ready" : "waiting")]);
+      if (wordAudio?.key === key) return;
       wordAudio?.stop?.();
       slot.replaceChildren();
-      wordAudio = { key, ready };
-      if (ready === true && deps.sound) wordAudio.stop = mountWordAudio(slot, deps.sound, deps.sound.work(word.id), word.form, word.language, signal);
-      else if (ready === false) setUpSpeechLink(slot, () => deps.app.openSettings());
+      wordAudio = { key };
+      if (sound && clip) wordAudio.stop = mountWordAudio(slot, sound, clip, word.form, signal);
+      else if (selection === null) setUpSpeechLink(slot, () => deps.app.openSettings());
     },
     languageName: code => grid.data()?.languages.find(l => l.code === code)?.name ?? code,
-    quotePlay: (slot, text, language) => { if (readiness.ready(language) === true && deps.sound) mountPlayIcon(slot, deps.sound, text, language, quoteAudio.signal); },
+    quotePlay: (slot, text, language) => {
+      const selection = voice(language);
+      if (sound && selection) mountPlayIcon(slot, sound, text, sound.speech.clip(text, language, selection), quoteAudio.signal, false);
+    },
     call: deps.call, app: deps.app,
     shown: () => grid.shown(),
     tileButton,
@@ -463,8 +475,12 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   const grid = mountWordsGrid({ toolbar, chips, results }, deps, signal, {
     open: word => { void panel.open(word); },
     openId: () => panel.openId(),
-    drawing: () => { tileAudio.abort(); tileAudio = new AbortController(); },
-    tilePlay: (slot, word) => { if (readiness.ready(word.language) === true && deps.sound) mountPlayIcon(slot, deps.sound, word.form, word.language, tileAudio.signal, deps.sound.work(word.id)); },
+    drawing: () => { tileAudio.abort(); tileSlots.clear(); tileAudio = new AbortController(); },
+    tilePlay: (slot, word) => {
+      const tile = { word };
+      tileSlots.set(slot, tile);
+      drawTilePlay(slot, tile);
+    },
     drawn: page => {
       panel.position();
       const names = new Map((page.data()?.languages ?? []).map(l => [l.code, l.name]));
@@ -522,12 +538,13 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {
     if (event.topic === "changed") void grid.load();
-    else if (event.topic === "status-changed") {
-      wordAudio?.stop?.();
-      wordAudio = undefined;
-      readiness.reset(); // Redraw tiles and quotes, and check readiness before looking up the new voice's preview.
-    }
+  });
+  const offSpeech = sound?.speech.subscribe(changed => {
+    // A settings update only replaces controls whose audio actually changed. Data and filter redraws still rebuild the grid.
+    for (const [slot, tile] of tileSlots) if (changed(tile.word.language)) drawTilePlay(slot, tile);
+    const language = panel.openLanguage();
+    if (language && changed(language)) panel.redraw();
   });
   const offSync = deps.onResync(() => void grid.load());
-  signal.addEventListener("abort", () => { offNote(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); quoteAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });
+  signal.addEventListener("abort", () => { offNote(); offSpeech?.(); offSync(); panel.dispose(); document.removeEventListener("keydown", keys); tileAudio.abort(); quoteAudio.abort(); wordAudio?.stop?.(); root.remove(); }, { once: true });
 }

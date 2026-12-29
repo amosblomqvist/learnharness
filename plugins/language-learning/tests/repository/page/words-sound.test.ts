@@ -5,7 +5,7 @@ import { resolveObjectURL } from "node:buffer";
 import { test } from "node:test";
 import type { PluginFrontendContext } from "learnharness-plugin-api";
 import { activate as activateRepository } from "../../../src/repository/main.ts";
-import { createSpeechReadiness, type WordSound } from "../../../src/repository/page/word-sound.ts";
+import type { WordSound } from "../../../src/repository/page/word-sound.ts";
 import type { WordDetail } from "../../../src/repository/page/word-panel.ts";
 import { createPlaybackStore } from "../../../src/speech/playback-state.ts";
 import type { PlayerMedia } from "../../../src/speech/player.ts";
@@ -43,11 +43,12 @@ function fakeSound(ready: boolean) {
       lookups.push([t, l]);
       return t === "买单" ? { blob: new Blob([`voice ${voice}: normal`], { type: "audio/mpeg" }) } : undefined;
     },
-    store, speaks: async () => ready,
+    store,
     environment: { audio: media, decode: async () => ({ sampleRate: 2, channels: [Float32Array.from([0.5, 1, 0.5, 1])] }) },
   };
   const release = (waiting = held) => { if (held === waiting) held = null; for (const resolve of waiting ?? []) resolve(); };
-  return { sound, loads, lookups, regenerates, made, played, claims: () => claims, pauses: () => pauses,
+  const status = () => ({ provider: "fake", modelId: "model", voiceId: `voice ${voice}`, ready, model: { languages: ["zh", "ar", "de", "ru"] } });
+  return { sound, status, loads, lookups, regenerates, made, played, claims: () => claims, pauses: () => pauses,
     newVoice: () => { voice++; }, setReady: (value: boolean) => { ready = value; }, release,
     hold: () => { const waiting = held = []; return () => release(waiting); } };
 }
@@ -60,7 +61,9 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
   const forms = new Map(data.items.map(w => [w.id, w.form]));
   const fake = fakeSound(speaks ?? false);
   let broken = false;
-  const deps = fakeDeps(document, { overview: () => { if (broken) throw new Error("The repository can't be read."); return data; }, "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } });
+  const deps = fakeDeps(document, { "get-status": fake.status,
+    overview: () => { if (broken) throw new Error("The repository can't be read."); return data; },
+    "item-detail": input => { const id = (input as { itemId: number }).itemId; return details(id, forms.get(id)!); } });
   const cleanups: (() => void)[] = [];
   let record!: Parameters<PluginFrontendContext["registerRecordView"]>[0];
   await activateRepository({ ...deps, cleanup: (stop: () => void) => cleanups.push(stop),
@@ -78,7 +81,7 @@ async function mounted(speaks: boolean | null, details: (id: number, form: strin
   const open = async (form: string) => { (tile(form).querySelector(".lr-words-tile__open") as HTMLButtonElement).click(); await flush(); return container.querySelector(".lr-words-panel") as HTMLElement; };
   return { document, container, deps, fake, tile, open, remount, hide: () => mount.abort(),
     unmount: () => { mount.abort(); for (const stop of cleanups) stop(); },
-    changeVoice: () => { fake.newVoice(); deps.notify("status-changed"); },
+    changeVoice: () => { fake.newVoice(); deps.notify("status-changed", fake.status()); },
     failOverview: () => { broken = true; } };
 }
 
@@ -165,7 +168,7 @@ test("the word panel offers Regenerate before Play and makes a new take without 
   assert.deepEqual([page.fake.loads.length, page.fake.made.length], [0, 0]);
 });
 
-test("the word panel keeps the same focused player and outstanding take when its details arrive", async t => {
+test("row 13: the word panel keeps the same focused player and outstanding take when its details arrive", async t => {
   let finishDetail!: () => void;
   const page = await mounted(true, (id, form) => new Promise(resolve => { finishDetail = () => resolve(plainDetail(id, form)); }));
   t.after(page.unmount);
@@ -321,7 +324,7 @@ for (const action of ["play", "regenerate"] as const) {
   }
 }
 
-test("changing speech settings while the word page is closed also retires its outstanding request", async t => {
+test("changing voice while the word page is closed leaves its outstanding request with the old identity", async t => {
   const page = await mounted(true);
   t.after(page.unmount);
   const panel = await page.open("刷卡");
@@ -391,7 +394,7 @@ test("a speech settings change asks again whether speech speaks the language", a
   const page = await mounted(false);
   assert.equal(page.container.querySelector(".lr-words-tile .lr-words-play"), null);
   page.fake.setReady(true);
-  page.deps.notify("status-changed");
+  page.deps.notify("status-changed", page.fake.status());
   await flush();
   assert.ok(page.container.querySelector(".lr-words-tile .lr-words-play"));
 });
@@ -462,26 +465,4 @@ test("a tile's audio stops when its tile leaves the grid: no match, or a reload 
   await flush();
   assert.ok(page.fake.pauses() > playing, "a failed reload removes the tiles and stops them");
   assert.equal(page.container.querySelector(".lr-words-many"), null, "and offers nothing for words no longer shown");
-});
-
-test("a readiness answer from before a settings change is dropped, and none repaints a page that is gone", async () => {
-  const answers: ((speaks: boolean) => void)[] = [];
-  const sound = { speaks: () => new Promise<boolean>(resolve => { answers.push(resolve); }) } as unknown as WordSound;
-  let repaints = 0;
-  const mount = new AbortController();
-  const readiness = createSpeechReadiness(sound, () => { repaints++; }, mount.signal);
-  readiness.ready("de");
-  readiness.reset();
-  readiness.ready("de");
-  answers[1]!(false);
-  await flush();
-  answers[0]!(true);
-  await flush();
-  assert.equal(readiness.ready("de"), false, "the newer answer stands");
-  readiness.ready("fr");
-  const before = repaints;
-  mount.abort();
-  answers[2]!(true);
-  await flush();
-  assert.equal(repaints, before);
 });

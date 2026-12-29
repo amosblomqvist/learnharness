@@ -1,7 +1,8 @@
 /** Sound on the word page. The speech part supplies the audio loaders and one shared playback slot. */
 import { browserEnvironment, mountAudioControl, type PlayerEnvironment } from "../../speech/audio-control.ts";
 import type { SharedSound } from "../../speech/main.ts";
-import type { AudioRequest, AudioWork } from "../../speech/audio-work.ts";
+import type { AudioRequest } from "../../speech/audio-work.ts";
+import type { WordClip } from "./word-speech.ts";
 import { createSpeechPlayer, type PlayerState } from "../../speech/player.ts";
 import { PLAY_ICON } from "../cards/scene-audio.ts";
 import { el } from "./words-nodes.ts";
@@ -12,44 +13,23 @@ export interface WordSound extends SharedSound {
   environment?: Partial<PlayerEnvironment>;
 }
 
-/** Whether speech can speak each language, asked once per language until speech settings change. */
-export function createSpeechReadiness(sound: WordSound | undefined, changed: () => void, signal: AbortSignal) {
-  const known = new Map<string, boolean>();
-  /** A new set after each settings change: an answer to an earlier question is dropped. */
-  let asked = new Set<string>();
-  return {
-    /** true or false once known; undefined while asking (and it asks). Without the speech part: false. */
-    ready(language: string): boolean | undefined {
-      if (!sound) return false;
-      if (known.has(language)) return known.get(language);
-      if (!asked.has(language)) {
-        asked.add(language);
-        const mine = asked;
-        void sound.speaks(language).catch(() => false).then(value => {
-          if (signal.aborted || mine !== asked) return;
-          known.set(language, value);
-          changed();
-        });
-      }
-      return undefined;
-    },
-    /** Text-to-speech settings changed: ask again. */
-    reset(): void { known.clear(); asked = new Set(); changed(); },
-  };
-}
-
-/** A small icon Play for a tile or a quote. It never opens the panel. Returns its cleanup. */
-export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string, language: string, signal: AbortSignal, work?: AudioWork): () => void {
+/** A small icon Play: tiles share work with the panel, and quotes only load on an explicit press. */
+export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string, clip: WordClip, signal: AbortSignal, shared: boolean): () => void {
+  const work = shared ? clip.work : undefined;
+  let disposed = false;
   const button = el(slot.ownerDocument, "button", "lr-words-play");
   button.type = "button";
   button.innerHTML = PLAY_ICON;
   button.setAttribute("aria-label", playLabel(text));
   const render = (state: PlayerState) => {
-    button.dataset.state = state.phase;
+    if (disposed) return;
+    const busy = work?.current() || state.phase === "loading";
+    button.dataset.state = busy && state.phase !== "playing" ? "loading" : state.phase;
+    if (busy) button.setAttribute("aria-busy", "true"); else button.removeAttribute("aria-busy");
     button.title = state.phase === "error" ? state.message ?? "" : "";
   };
   const player = createSpeechPlayer({
-    load: () => work ? work.load(() => sound.load(text, language)) : sound.load(text, language),
+    load: () => work ? work.load(clip.load) : clip.load(),
     audio: sound.environment?.audio ?? (() => new Audio()),
     createURL: blob => URL.createObjectURL(blob),
     revokeURL: url => URL.revokeObjectURL(url),
@@ -59,30 +39,31 @@ export function mountPlayIcon(slot: HTMLElement, sound: WordSound, text: string,
   render(player.state());
   let joined: AudioRequest | undefined;
   const unsubscribe = work?.subscribe(request => {
-    if (!request.regenerate) return;
+    render(player.state());
     void request.result.then(take => {
-      if (joined !== request && player.hasClip()) player.replaced(take);
-    }, () => {});
+      if (!disposed && request.regenerate && joined !== request && player.hasClip()) player.replaced(take);
+      render(player.state());
+    }, () => render(player.state()));
   });
   button.addEventListener("click", event => {
     event.stopPropagation();
     if (player.state().phase === "playing") player.stop();
     else {
       const request = joined = work?.current();
-      void player.play(1, undefined, request?.result).then(() => { if (joined === request) joined = undefined; });
+      void (request ? player.playJoined(request.result) : player.play(1)).then(() => { if (joined === request) joined = undefined; });
     }
   });
   slot.append(button);
-  const dispose = () => { unsubscribe?.(); player.dispose(); button.remove(); };
+  const dispose = () => { disposed = true; signal.removeEventListener("abort", dispose); unsubscribe?.(); player.dispose(); button.remove(); };
   if (signal.aborted) dispose(); else signal.addEventListener("abort", dispose, { once: true });
   return dispose;
 }
 
 /** The same full player as the transcript, with a saved-only preview of the word if there is one. */
-export function mountWordAudio(slot: HTMLElement, sound: WordSound, work: AudioWork, text: string, language: string, signal: AbortSignal): () => void {
+export function mountWordAudio(slot: HTMLElement, sound: WordSound, clip: WordClip, text: string, signal: AbortSignal): () => void {
   return mountAudioControl(slot, {
-    work, load: (options, knownSaved) => work.load(request => sound.load(text, language, request), options, knownSaved),
-    loadCached: () => sound.loadCached(text, language),
+    work: clip.work, load: (options, knownSaved) => clip.work.load(clip.load, options, knownSaved),
+    loadCached: clip.loadCached,
     mode: "replay", audioName: text, slot: sound.store, signal,
     ...(sound.environment ? { environment: { ...browserEnvironment(slot.ownerDocument.defaultView), ...sound.environment } } : {}),
   });

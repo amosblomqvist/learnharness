@@ -400,7 +400,7 @@ test("a Play after the text was shown elsewhere plays nothing: the card shows th
   c.handle.dispose();
 });
 
-test("text shown elsewhere locks the audio even while the opening load is still outstanding", async t => {
+test("row 34: text shown elsewhere locks the audio even while the opening load is still outstanding", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const c = card({ load: () => new Promise<LoadedAudio>(() => {}) });
   t.after(() => c.handle.dispose());

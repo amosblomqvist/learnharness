@@ -158,7 +158,9 @@ plugin keeps the key; use **Delete** to remove it.
   is available before the first Play, unless you chose **Continue another way**. The
   button's slot shows progress while a take is made, then the action returns. A reopened
   card joins an outstanding request rather than asking for another clip. The word tile
-  and word panel also share outstanding requests for that word.
+  and word panel share outstanding requests for the same speech identity. At the backend,
+  Play uses a saved clip if it finds one; on a miss it waits for an overlapping new take,
+  or for an ordinary generation already in progress, rather than buying another generation.
   Regenerate asks ElevenLabs for a new
   take of the same spoken text and replaces the saved clip, so later replays use the new
   one. It doesn't play by itself; press **Play**. On a pending question, Submit locks again

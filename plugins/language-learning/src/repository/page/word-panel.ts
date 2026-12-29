@@ -507,6 +507,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     /** The page is gone: nothing still on its way draws into it. */
     dispose(): void { current = null; ticket++; },
     openId: () => current?.word.id ?? null,
+    openLanguage: () => current?.word.language,
     /** The overview reloaded: take the word's new summary and reload its detail, keeping the panel as it is. */
     refresh(words: readonly WordSummary[]): void {
       if (!current) return;

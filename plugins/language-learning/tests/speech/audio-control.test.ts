@@ -403,7 +403,7 @@ test("an open card asks for its clip once: a remount, even while the first reque
   assert.equal(parts(third).play.getAttribute("aria-label"), "Pause");
 });
 
-test("a failed preload is quiet and isn't a learner's try; two failed tries of the learner offer Continue another way", async () => {
+test("row 33: a failed preload is quiet and isn't a learner's try; two failed tries of the learner offer Continue another way", async () => {
   const load = counted(async () => { throw new Error("Speech is unavailable. Try again."); });
   const store = createPlaybackStore();
   const { env } = environment();
@@ -440,7 +440,7 @@ test("a failed preload is quiet and isn't a learner's try; two failed tries of t
   assert.equal(parts(container).regenerateShown, false);
 });
 
-test("once audio plays after two failures, Continue another way is gone, also after the full listen", async t => {
+test("row 33: after two failed Plays and a failed regenerate, a successful Play removes Continue another way", async t => {
   const store = createPlaybackStore();
   const { env, end } = environment();
   const container = document.createElement("div");
@@ -451,6 +451,8 @@ test("once audio plays after two failures, Continue another way is gone, also af
   }));
   await flush();
   for (let attempt = 0; attempt < 2; attempt++) { click(parts(container).play); await flush(); }
+  click(container.querySelector("[data-testid=listening-regenerate]"));
+  await flush();
   assert.equal(parts(container).continueShown, true);
   available = true;
   click(parts(container).play);
