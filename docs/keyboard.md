@@ -318,6 +318,11 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   **↓** focuses that button, **Enter** activates it, and **↑** or activation
   returns focus to search. Menus without a search field instead move button focus
   with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
+- **Move to folder…:** open it from a sidebar session's right-click menu. Focus
+  stays in the folder search; **↑/↓** highlight results without wrapping. With a
+  query, **Enter** chooses the highlighted result or the first match. With an
+  empty search, **Enter** does nothing until you highlight a destination. **Esc**
+  closes the picker without moving the session.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen
