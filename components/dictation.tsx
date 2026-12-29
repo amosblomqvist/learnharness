@@ -1,18 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
-import { Loader2Icon, MicIcon, SquareIcon, XIcon } from "lucide-react";
-import { DictationSetupDialog } from "@/components/dictation-setup-dialog";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
-import { useAnchoredPlacement } from "@/components/anchored-popup-placement";
-import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
 import { publishRecording, setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
-import { DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
+import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
 export { DICTATION_KEYLESS, WARM_TOKEN_TTL_MS, createWarmMinter, type WarmMinter } from "@/components/dictation-engines";
 
@@ -312,7 +308,6 @@ export function useDictation({ append, destination = "primary", disabled = false
 		} catch (error) {
 			if (gen !== genRef.current) return;
 			if (error instanceof DictationSetupError) {
-				// The setup row on the error opens the setup dialog.
 				cleanup("", { error }, false);
 				return;
 			}
@@ -359,85 +354,11 @@ export function useDictation({ append, destination = "primary", disabled = false
 	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, controlRef };
 }
 
-/** Portal the notice outside the toolbar lane's clip-path. */
-function DictationErrorNotice({ anchorRef, error, onDismiss }: {
-	anchorRef: RefObject<HTMLElement | null>;
-	error: string;
-	onDismiss: () => void;
-}) {
-	const layers = useOptionalInteractionLayers();
-	const rootRef = useRef<HTMLDivElement>(null);
-	const [visible, setVisible] = useState(false);
-	const visibleRef = useRef(false);
-	const [intersects, setIntersects] = useState(typeof IntersectionObserver === "undefined");
-	useLayoutEffect(() => {
-		const anchor = anchorRef.current;
-		if (!anchor || typeof IntersectionObserver === "undefined") return;
-		const observer = new IntersectionObserver(([entry]) => { if (entry) setIntersects(entry.isIntersecting); });
-		observer.observe(anchor);
-		return () => observer.disconnect();
-	}, [anchorRef]);
-	const trackAnchor = () => {
-		const anchor = anchorRef.current;
-		const next = !!anchor?.isConnected && !anchor.closest('[hidden], [inert], [aria-hidden="true"]') &&
-			(anchor.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true);
-		if (next !== visibleRef.current) {
-			visibleRef.current = next;
-			setVisible(next);
-		}
-		return next;
-	};
-	// The local dock includes any actions above the box and the question
-	// dock's reading field. Plugin presets supply their own composer wrapper.
-	// A standalone plugin mic has neither, so it anchors to itself.
-	const getAnchorRect = () => {
-		const mic = anchorRef.current;
-		if (!mic) return null;
-		const dock = mic.closest("[data-dictation-dock], [data-plugin-standard-composer]") ?? mic;
-		const box = dock.querySelector("[data-attachment-composer]") ?? dock;
-		const { left, right } = box.getBoundingClientRect();
-		const { top, bottom } = dock.getBoundingClientRect();
-		// Center the notice over the box; placement still clamps it on screen.
-		const inset = (right - left - (rootRef.current?.getBoundingClientRect().width ?? 0)) / 2;
-		return { left: left + inset, right: right - inset, top, bottom };
-	};
-	// A mic inside a dialog needs its notice above that dialog's backdrop.
-	const [portal, setPortal] = useState<HTMLElement | null>(null);
-	useLayoutEffect(() => {
-		setPortal(layers?.getPortalContainer(anchorRef.current) ?? document.body);
-	}, [layers, anchorRef]);
-	const placement = useAnchoredPlacement({ root: rootRef, content: rootRef, anchorRef, getAnchorRect,
-		preferredSide: "up", align: "left", gap: 6, flip: false, portal, trackAnchor });
-	if (!portal) return null;
-	const shown = visible && intersects && !!placement && placement.maxHeight > 0;
-	const dismiss = (
-		<button type="button" aria-label="Dismiss" data-testid="dictation-notice-dismiss"
-			onClick={onDismiss} className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring">
-			<XIcon aria-hidden className="size-3" />
-		</button>
-	);
-	return createPortal(
-		<div ref={rootRef} role="alert" data-testid="dictation-error-notice" aria-hidden={!shown || undefined}
-			className="w-max overflow-y-auto rounded-lg border border-border bg-card p-2 font-ui text-xs shadow-lg"
-			style={{ position: "fixed", zIndex: 40, ...(placement?.style ?? { left: 0, top: 0 }),
-				maxWidth: "min(18rem, calc(100vw - 16px))", maxHeight: placement?.maxHeight, visibility: shown ? undefined : "hidden" }}>
-			<div className="flex items-start gap-2">
-				<p className="min-w-0 text-destructive [overflow-wrap:anywhere]">{error}</p>
-				{dismiss}
-			</div>
-		</div>, portal);
-}
-
 /** The meter is the only live recording feedback. */
-export function DictationBar({ dictation, disabled = false, sideSetup }: {
-	dictation: Dictation;
-	disabled?: boolean;
-	sideSetup?: { error: string; row: string } | null;
-}) {
+export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
 	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, controlRef } = dictation;
 	const { open: openSettings } = useSettingsDialog();
-	const setup = sideSetup ?? (error && setupRow ? { error, row: setupRow } : null);
-	const anchorRef = useRef<HTMLButtonElement | null>(null);
+	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
 	const [cellCount, setCellCount] = useState(METER_CELLS);
 	const meterRef = useRef<HTMLDivElement | null>(null);
@@ -457,20 +378,16 @@ export function DictationBar({ dictation, disabled = false, sideSetup }: {
 		return () => ro.disconnect();
 	}, [active]);
 	if (!active) {
-		const mic = <button ref={error ? anchorRef : undefined} type="button" onClick={toggle}
-			disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Dictate"}
-			data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
-			className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
-			<MicIcon aria-hidden className={error ? "size-3.5 shrink-0 text-destructive" : "size-3.5 shrink-0"} />
-			<span className="lh-dictate-label max-w-full truncate">Dictate</span>
-		</button>;
-		return <>
-			{error ? mic : <Hint label="Dictate" action="toggle-dictation" side="top">{mic}</Hint>}
-			{setup ? <DictationSetupDialog error={setup.error} onClose={clearError} onOpenSettings={() => {
-				clearError();
-				openSettings("keys", setup.row);
-			}} /> : error && <DictationErrorNotice anchorRef={anchorRef} error={error} onDismiss={clearError} />}
-		</>;
+		return <Hint label={row ? "Open settings" : "Dictate"} action={row ? undefined : "toggle-dictation"} side="top">
+			<button type="button" onClick={() => {
+				if (row) { clearError(); openSettings("keys", row); } else toggle();
+			}} disabled={disabled || blocked} aria-label={error ? `Dictation failed: ${error}` : "Dictate"}
+				data-testid="dictation-toggle" data-dictation-error={error ? "" : undefined}
+				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
+				<MicIcon aria-hidden className={error ? "size-3.5 shrink-0 text-destructive" : "size-3.5 shrink-0"} />
+				<span className="lh-dictate-label max-w-full truncate">Dictate</span>
+			</button>
+		</Hint>;
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
 		<Hint label="Stop dictation (Esc)" side="top">

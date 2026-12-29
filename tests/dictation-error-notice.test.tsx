@@ -6,7 +6,9 @@ import { parseHTML } from "linkedom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
 import { SettingsDialogProvider } from "../components/settings/settings-dialog.tsx";
-import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
+import { DictationNotice } from "../components/dictation-notice.tsx";
+import { PluginDictation } from "../components/plugin-composer.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { SideThreadBody } from "../components/side-thread.tsx";
@@ -19,15 +21,21 @@ let dispose: (() => Promise<void>) | undefined;
 let restore: (() => void) | undefined;
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-const notice = () => document.querySelector<HTMLElement>('[data-testid="dictation-error-notice"]');
+const notice = (root: ParentNode = document) => root.querySelector<HTMLElement>('[data-testid="dictation-error-notice"]');
 const mic = () => document.querySelector<HTMLElement>('[data-testid="dictation-toggle"]')!;
+const sideMic = () => document.querySelector<HTMLElement>('[data-testid="side-dictation-toggle"]')!;
+const field = () => document.querySelector<HTMLElement>('#main textarea')!;
+const setup = () => notice()?.querySelector<HTMLElement>('[data-testid="dictation-notice-settings"]');
+const dismiss = () => notice()?.querySelector<HTMLElement>('[data-testid="dictation-notice-dismiss"]');
 
-async function fixture(options: { engine?: "custom" | null; denyMic?: boolean; side?: boolean;
+async function fixture(options: { engine?: "custom" | null; denyMic?: boolean; side?: "panel" | "popover";
 	openMic?: () => Promise<unknown>; wrap?: (composer: ReactNode) => ReactNode } = {}) {
 	const engine = options.engine === undefined ? "custom" : options.engine;
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 	const state = { scrolledToDictation: false };
+	let controller!: InteractionLayersController;
 	let setAway: ((next: boolean) => void) | undefined;
+	let setCovered: ((next: boolean) => void) | undefined;
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
 		React, window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
@@ -50,23 +58,12 @@ async function fixture(options: { engine?: "custom" | null; denyMic?: boolean; s
 	}
 	const restoreModal = installModalDom(dom);
 	const prototype = dom.window.HTMLElement.prototype;
-	const oldRect = prototype.getBoundingClientRect;
 	const oldScroll = prototype.scrollIntoView;
-	prototype.getBoundingClientRect = function () {
-		// A plugin view starts at the top of the page, far above its mic.
-		if (this.hasAttribute("data-plugin-mount")) {
-			const rect = { x: 0, y: 10, left: 0, top: 10, right: 800, bottom: 700, width: 800, height: 690 };
-			return { ...rect, toJSON: () => rect };
-		}
-		const rect = { x: 200, y: 500, left: 200, top: 500, right: 290, bottom: 528, width: 90, height: 28 };
-		return { ...rect, toJSON: () => rect };
-	};
 	prototype.scrollIntoView = function () {
 		if (this.getAttribute("data-testid") === "group-dictation") state.scrolledToDictation = true;
 	};
 	restore = () => {
 		restoreModal();
-		prototype.getBoundingClientRect = oldRect;
 		prototype.scrollIntoView = oldScroll;
 		for (const [key, descriptor] of previous) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -74,21 +71,26 @@ async function fixture(options: { engine?: "custom" | null; denyMic?: boolean; s
 		}
 	};
 	function Harness() {
+		controller = useInteractionLayers();
 		const [away, changeAway] = useState(false);
+		const [covered, cover] = useState(false);
 		setAway = changeAway;
+		setCovered = cover;
 		const core = useDictation({ append: () => {} });
 		const main = core.destinationId === "main";
 		const shown: Dictation = { ...core, phase: main ? core.phase : "idle", active: main && core.active,
 			error: main ? core.error : null, setupRow: main ? core.setupRow : null };
 		return <>
-			<div hidden={away}><DictationBar dictation={shown}
-				sideSetup={!main && core.error && core.setupRow ? { error: core.error, row: core.setupRow } : null} /></div>
+			<div id="main" data-dictation-scope="" hidden={away}>
+				<DictationNotice {...shown} /><textarea aria-label="Draft" /><DictationBar dictation={shown} />
+			</div>
 			{options.side && <div id="side" hidden={away}><SideThreadBody
-				state={{ threadId: "t", segmentId: "s", messages: [], answering: false, streamText: "", mode: "panel", anchor: { kind: "composer" }, restored: false }}
+				state={{ threadId: "t", segmentId: "s", messages: [], answering: false, streamText: "", mode: options.side, anchor: { kind: "composer" }, restored: false }}
 				draft="" onDraftChange={() => {}} onAsk={async () => true} onStop={() => {}} onExpand={() => {}} onFloat={() => {}} onClose={() => {}}
-				dictation={{ phase: "idle", active: false, blocked: false, error: main || core.setupRow ? null : core.error,
-					levelRef: core.levelRef, toggle: () => core.toggleFor({ id: "side:t", append: () => {} }),
+				dictation={{ phase: "idle", active: false, blocked: false, error: main ? null : core.error, setupRow: main ? null : core.setupRow,
+					levelRef: core.levelRef, clearError: core.clearError, toggle: () => core.toggleFor({ id: "side:t", append: () => {} }),
 					finish: async () => {} }} /></div>}
+			{covered && <HostDialog open aria-label="Foreground dialog" onClose={() => {}}><input aria-label="Foreground field" /></HostDialog>}
 		</>;
 	}
 	const { createRoot } = await import("react-dom/client");
@@ -100,6 +102,13 @@ async function fixture(options: { engine?: "custom" | null; denyMic?: boolean; s
 	await act(async () => { notifySettingsSaved("dictation"); });
 	await settle();
 	return { state, setAway: async (next: boolean) => { await act(async () => { setAway?.(next); }); },
+		cover: async (next: boolean) => { await act(async () => { setCovered?.(next); }); },
+		async tab(target: HTMLElement) {
+			let claimed = false;
+			await act(async () => controller.captureKeyDown({ key: "Tab", target, preventDefault() {},
+				stopImmediatePropagation() { claimed = true; } } as unknown as KeyboardEvent));
+			return claimed;
+		},
 		settle };
 }
 
@@ -107,85 +116,120 @@ async function click(element: HTMLElement) {
 	await act(async () => { element.click(); });
 }
 
-test("a mic denial shows the notice and no setup dialog", async () => {
+// KeyboardShortcuts dispatches this event for Mod+D. Browser coverage sends
+// the physical key and activates the focused buttons with native Enter.
+async function shortcut() {
+	await act(async () => { window.dispatchEvent(new window.CustomEvent("lh:kbd-toggle-dictation")); });
+}
+
+test("a mic denial reports inside the initiating composer with no settings action", async () => {
 	const f = await fixture({ denyMic: true });
 	await click(mic());
 	await f.settle();
-	const element = notice();
-	assert.ok(element, "the notice appears for a transport failure");
-	assert.equal(element.textContent?.includes("Microphone permission denied"), true);
-	assert.equal(document.querySelector('[data-testid="dictation-setup-dialog"]'), null);
+	assert.match(notice(document.querySelector('#main')!)?.textContent ?? "", /Microphone permission denied/);
+	assert.equal(setup(), null);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
 	assert.ok(mic().getAttribute("aria-label")?.startsWith("Dictation failed: "));
 });
 
-test("the shortcut path shows the same notice and Dismiss clears it", async () => {
+test("a shortcut failure does not move focus; Tab reaches Dismiss and dismissal returns to the draft", async () => {
 	const f = await fixture({ denyMic: true });
-	// KeyboardShortcuts dispatches this exact event for Mod+D.
-	await act(async () => { window.dispatchEvent(new window.CustomEvent("lh:kbd-toggle-dictation")); });
+	field().focus();
+	await shortcut();
 	await f.settle();
-	assert.ok(notice(), "the shortcut path reaches the same error state");
-	const dismiss = notice()!.querySelector<HTMLElement>('[data-testid="dictation-notice-dismiss"]')!;
-	assert.equal(dismiss.getAttribute("aria-label"), "Dismiss");
-	await click(dismiss);
-	await f.settle();
+	assert.ok(notice(), "the shortcut reaches the same error state");
+	assert.equal(document.activeElement, field());
+	assert.equal(await f.tab(field()), true);
+	assert.equal(document.activeElement, dismiss());
+	await click(dismiss()!);
 	assert.equal(notice(), null);
+	assert.equal(document.activeElement, field());
+	assert.equal(await f.tab(field()), false, "ordinary field cycling resumes");
 	assert.equal(mic().getAttribute("aria-label"), "Dictate");
-	assert.equal(mic().getAttribute("data-slot"), "tooltip-trigger", "the hover tooltip returns with the notice");
 });
 
-test("the notice hides while its mic is hidden and returns when it is shown again", async () => {
-	const f = await fixture({ denyMic: true });
+test("missing setup offers a single keyboard-reachable deep link without opening a modal itself", async () => {
+	const f = await fixture({ engine: null });
+	field().focus();
+	await shortcut();
+	await f.settle();
+	assert.match(notice()?.textContent ?? "", /Choose a dictation engine/);
+	assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+	assert.equal(await f.tab(field()), true);
+	assert.equal(document.activeElement, setup());
+	assert.equal(await f.tab(setup()!), true);
+	assert.equal(document.activeElement, dismiss());
+	assert.equal(await f.tab(dismiss()!), true);
+	assert.equal(document.activeElement, field());
+	assert.equal(await f.tab(field()), false);
+	assert.equal(await f.tab(field()), true);
+	await click(setup()!);
+	await f.settle();
+	assert.ok(document.querySelector('[data-testid="settings-dialog"]'));
+	assert.equal(f.state.scrolledToDictation, true);
+	assert.equal(notice(), null);
+});
+
+test("after a setup failure Mod+D still retries and clicking the mic still opens settings", async () => {
+	const f = await fixture({ engine: null });
 	await click(mic());
 	await f.settle();
-	assert.equal(notice()!.getAttribute("aria-hidden"), null);
-	await f.setAway(true);
+	await shortcut();
 	await f.settle();
-	assert.equal(notice()!.getAttribute("aria-hidden"), "true");
-	assert.equal(notice()!.style.visibility, "hidden");
-	await f.setAway(false);
-	await f.settle();
-	assert.equal(notice()!.getAttribute("aria-hidden"), null);
-	assert.equal(notice()!.style.visibility, "");
-});
-
-test("the side thread opens one setup dialog without a duplicate error", async () => {
-	const f = await fixture({ engine: null, side: true });
-	await click(document.querySelector<HTMLElement>('[data-testid="side-dictation-toggle"]')!);
-	await f.settle();
-	const dialogs = document.querySelectorAll('[data-testid="dictation-setup-dialog"]');
-	assert.equal(dialogs.length, 1);
-	assert.match(dialogs[0]?.textContent ?? "", /Choose a dictation engine/);
-	assert.equal(document.querySelector('[data-testid="side-thread"] [role="alert"]'), null);
-	assert.equal(notice(), null);
-	await click(dialogs[0]!.querySelector<HTMLElement>('[data-testid="dictation-setup-open"]')!);
+	assert.ok(setup());
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+	await click(mic());
 	await f.settle();
 	assert.equal(f.state.scrolledToDictation, true);
-	assert.equal(document.querySelector('[data-testid="dictation-setup-dialog"]'), null);
+	assert.equal(notice(), null);
 });
 
-test("the side thread shows other errors inline and no setup dialog", async () => {
-	const f = await fixture({ denyMic: true, side: true });
-	await click(document.querySelector<HTMLElement>('[data-testid="side-dictation-toggle"]')!);
-	await f.settle();
-	const alert = document.querySelector('[data-testid="side-thread"] [role="alert"]');
-	assert.ok(alert);
-	assert.equal(alert.textContent?.includes("Microphone permission denied"), true);
-	assert.equal(document.querySelector('[data-testid="dictation-setup-dialog"]'), null);
-});
-
-test("a standalone mic in a plugin view anchors the notice to itself", async () => {
-	const f = await fixture({ denyMic: true, wrap: composer => <div data-plugin-mount="">{composer}</div> });
+test("a hidden or covered composer cannot claim Tab for its retained notice", async () => {
+	const f = await fixture({ denyMic: true });
 	await click(mic());
 	await f.settle();
-	assert.equal(notice()!.getAttribute("aria-hidden"), null, "the view's own top edge leaves no room above it");
+	await f.setAway(true);
+	assert.ok(notice()?.closest('[hidden]'));
+	assert.equal(await f.tab(field()), false);
+	await f.setAway(false);
+	await f.cover(true);
+	assert.equal(await f.tab(field()), false);
+	assert.equal(document.activeElement?.getAttribute("aria-label"), "Foreground field");
+	await f.cover(false);
+	field().focus();
+	assert.equal(await f.tab(field()), true);
+	assert.equal(document.activeElement, dismiss());
 });
 
-test("a mic inside a dialog shows its notice in that dialog", async () => {
-	const f = await fixture({ denyMic: true, wrap: composer => <HostDialog open onClose={() => {}}>{composer}</HostDialog> });
-	await click(mic());
+for (const mode of ["panel", "popover"] as const) test(`a ${mode} side thread owns its setup notice and its keyboard actions`, async () => {
+	const f = await fixture({ engine: null, side: mode });
+	await click(sideMic());
 	await f.settle();
-	assert.ok(notice()!.closest("[data-interaction-popup-host]"), "the notice paints above the dialog's backdrop");
-	assert.equal(notice()!.getAttribute("aria-hidden"), null);
+	assert.equal(document.querySelectorAll('[data-testid="dictation-error-notice"]').length, 1);
+	assert.match(notice(document.querySelector('#side')!)?.textContent ?? "", /Choose a dictation engine/);
+	assert.equal(document.querySelector('[role="dialog"]'), null);
+	field().focus();
+	assert.equal(await f.tab(field()), false, "main cannot enter a side notice");
+	sideMic().focus();
+	assert.equal(await f.tab(sideMic()), true);
+	assert.equal(document.activeElement, setup());
+	await click(setup()!);
+	await f.settle();
+	assert.equal(f.state.scrolledToDictation, true);
+	assert.equal(notice(), null);
+});
+
+test("standalone plugin dictation keeps its notice inside the invoking dialog", async () => {
+	const f = await fixture({ denyMic: true, wrap: composer => <>{composer}<HostDialog open onClose={() => {}}>
+		<div id="plugin"><PluginDictation onTranscript={() => {}} /></div>
+	</HostDialog></> });
+	const plugin = document.querySelector('#plugin')!;
+	await click(plugin.querySelector<HTMLElement>('[data-testid="dictation-toggle"]')!);
+	await f.settle();
+	assert.match(notice(plugin)?.textContent ?? "", /Microphone permission denied/);
+	assert.ok(notice(plugin)?.closest('[role="dialog"]'));
+	assert.equal(notice(plugin)?.closest('[data-interaction-popup-host]'), null);
 });
 
 test("a recording elsewhere reports on the mic that was pressed, not the last one used", async () => {
@@ -194,11 +238,12 @@ test("a recording elsewhere reports on the mic that was pressed, not the last on
 		const other = useDictation({ append: () => {}, destination: "explicit" });
 		return <button type="button" id="other" onClick={other.toggle}>Other</button>;
 	}
-	const f = await fixture({ side: true, wrap: composer => <>{composer}<OtherMic /></>,
+	const f = await fixture({ side: "panel", wrap: composer => <>{composer}<OtherMic /></>,
 		openMic: () => hold ? new Promise(() => {}) : Promise.reject(new DOMException("denied", "NotAllowedError")) });
-	await click(document.querySelector<HTMLElement>('[data-testid="side-dictation-toggle"]')!);
+	await click(sideMic());
 	await f.settle();
-	assert.equal(notice(), null, "the first failure belongs to the side thread");
+	assert.match(notice(document.querySelector('#side')!)?.textContent ?? "", /Microphone permission denied/);
+	assert.equal(notice(document.querySelector('#main')!), null, "the first failure belongs to the side thread");
 	hold = true;
 	await click(document.querySelector<HTMLElement>("#other")!);
 	await f.settle();

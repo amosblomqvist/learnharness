@@ -7,6 +7,7 @@ import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -213,7 +214,8 @@ export function DraftShell({
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
-							<div data-dictation-dock="" className={DOCK}>
+							<div data-dictation-scope="" className={DOCK}>
+								<DictationNotice {...dictation} />
 								<ComposerActions
 									picker={(picks.length > 0 || graphPicks) && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />

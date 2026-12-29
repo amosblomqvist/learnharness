@@ -225,7 +225,7 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			settings: pick(chosen), messages }));
 	}
 	let transcriptionCalls = 0;
-	const newPage = async (desktop = false) => {
+	const newPage = async (desktop = false, missingSetup = false) => {
 		const context = await browser.createBrowserContext();
 		const page = await context.newPage();
 		page.on("pageerror", error => child.diagnostic(String(error?.stack ?? error)));
@@ -235,7 +235,9 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		page.on("request", req => {
 			const send = body => req.respond({ contentType: "application/json", body: JSON.stringify(body) });
 			if (req.url() === base + "/api/models") return send({ providers: [{ id: "custom", keyPresent: true }], slots, models: modelEntries });
-			if (req.url() === base + "/api/settings" && req.method() === "GET") return send({ settings: { models: slots, dictation: { engine: "custom", customBaseUrl: base, customModel: "audio-fixture" } }, dictationEngine: "custom" });
+			if (req.url() === base + "/api/settings" && req.method() === "GET") return send({ settings: { version: 1, models: slots,
+				dictation: missingSetup ? {} : { engine: "custom", customBaseUrl: base, customModel: "audio-fixture" } }, dictationEngine: missingSetup ? null : "custom" });
+			if (missingSetup && req.url() === base + "/api/keys") return send({ keys: [], providers: [] });
 			if (req.url() === base + "/api/stt/transcribe/custom") { transcriptionCalls++; return send({ text: "" }); }
 			return req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort();
 		});
@@ -275,14 +277,29 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 		child.diagnostic(`${label} toolbar breakpoints: ${points.map(({ w, stage }) => `${stage} ${w}px`).join(", ")}`);
 	};
 	const report = (label, g) => child.diagnostic(`${label}: pane ${g.pane}px, toolbar ${g.baseWidth}→${g.bar.w}px × ${g.bar.h.toFixed(1)}px; mic ${g.mic.w.toFixed(1)}px, ${g.stage}`);
+	const notice = '[data-testid="dictation-error-notice"]';
+	const dismiss = '[data-testid="dictation-notice-dismiss"]';
+	const settingsAction = '[data-testid="dictation-notice-settings"]';
+	const mainField = '[data-testid="composer"] [data-file-path-input]';
+	async function noticeAbove(page, editor = "[data-attachment-composer]") {
+		await page.waitForSelector(notice, { visible: true });
+		await page.waitForFunction((notice, editor) => {
+			const alert = document.querySelector(notice);
+			const field = alert?.closest("[data-dictation-scope]")?.querySelector(editor);
+			if (!field) return false;
+			const n = alert.getBoundingClientRect(), f = field.getBoundingClientRect();
+			return n.top >= 0 && n.bottom <= f.top + 1 && n.left >= f.left - 1 && n.right <= f.right + 1;
+		}, {}, notice, editor);
+		return page.$eval(notice, node => node.getBoundingClientRect().toJSON());
+	}
 	for (const theme of ["default", "ivory"]) {
 		await request(base, "/api/settings/appearance", "PUT", { theme });
 		let page = await newPage();
-		const freshPage = async () => {
+		const freshPage = async (missingSetup = false) => {
 			// A fresh document for each fixture cannot inherit an open
 			// menu, live dock animation, interception or audio worklet.
 			await page.browserContext().close();
-			page = await newPage();
+			page = await newPage(false, missingSetup);
 		};
 		try {
 			await width(page, 1920);
@@ -318,10 +335,15 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			await page.evaluate(() => { window.denyFixtureMic = true; });
 			await page.click(mic);
 			await page.waitForSelector(`${mic}[aria-label="Dictation failed: Microphone permission denied"]`);
-			const notice = '[data-testid="dictation-error-notice"]';
-			await page.waitForSelector(notice, { visible: true });
+			await noticeAbove(page);
 			assert.ok(await page.$eval(notice, node => node.textContent.includes("Microphone permission denied")));
-			assert.equal(await page.$eval(mic, node => node.hasAttribute("data-slot")), false);
+			assert.equal(await page.$(settingsAction), null);
+			await page.focus(mainField);
+			await page.keyboard.press("Tab");
+			assert.ok(await page.$eval(dismiss, node => document.activeElement === node));
+			await page.keyboard.press("Enter");
+			await page.waitForSelector(notice, { hidden: true });
+			assert.ok(await page.$eval(mainField, node => document.activeElement === node));
 			await page.evaluate(() => { window.denyFixtureMic = false; });
 			await recording(page, `${theme}/error recovery`);
 
@@ -367,18 +389,27 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				report("pending quiz at 640×900 with both panels", quizGeometry);
 				await page.evaluate(() => { window.denyFixtureMic = true; });
 				await page.click(mic);
-				const questionNotice = '[data-testid="dictation-error-notice"]';
-				await page.waitForSelector(questionNotice, { visible: true });
-				const wrapsAboveQuestion = await page.$eval(questionNotice, (el, micSelector) => {
-					const dock = document.querySelector(micSelector).closest("[data-dictation-dock]");
-					const question = dock.querySelector('[data-testid="question-dock"]');
-					const rect = el.getBoundingClientRect();
-					return !!question && el.textContent.includes("Microphone permission denied") &&
-						rect.bottom < dock.getBoundingClientRect().top && rect.left >= 7 && rect.right <= innerWidth - 7;
-				}, mic);
-				assert(wrapsAboveQuestion, "the denial notice stays above the pending question dock");
-				await page.click('[data-testid="dictation-notice-dismiss"]');
-				await page.waitForSelector(questionNotice, { hidden: true });
+				await noticeAbove(page);
+				assert.ok(await page.$eval(notice, node => node.closest('[data-dictation-scope]').querySelector('[data-testid="question-dock"]') !== null));
+				await page.click(dismiss);
+				await page.waitForSelector(notice, { hidden: true });
+
+				await freshPage(true);
+				await width(page, 640, 500);
+				await goto(page, "/chat/new");
+				await page.focus(mainField);
+				await page.keyboard.down("Control");
+				await page.keyboard.press("d");
+				await page.keyboard.up("Control");
+				await noticeAbove(page);
+				assert.ok(await page.$eval(notice, node => node.textContent.includes("Choose a dictation engine")));
+				assert.ok(await page.$eval(mainField, node => document.activeElement === node));
+				assert.equal(await page.$('[role="dialog"]'), null);
+				await page.keyboard.press("Tab");
+				assert.ok(await page.$eval(settingsAction, node => document.activeElement === node));
+				await page.keyboard.press("Enter");
+				await page.waitForSelector('[data-testid="settings-dialog"] [data-testid="group-dictation"]', { visible: true });
+				await page.waitForSelector(notice, { hidden: true });
 			}
 
 			for (const [surface, route] of [["home", "/"], ["new", "/chat/new"]]) {
@@ -391,35 +422,22 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				if (theme === "default" && surface === "home") {
 					await page.evaluate(() => { window.denyFixtureMic = true; });
 					await page.click(mic);
-					const notice = '[data-testid="dictation-error-notice"]';
-					const boundary = '[data-dictation-dock]';
-					const anchors = async () => {
-						await page.waitForFunction((notice, boundary) => {
-							const alert = document.querySelector(notice);
-							const dock = document.querySelector(boundary);
-							if (!alert?.checkVisibility({ visibilityProperty: true }) || !dock) return false;
-							const n = alert.getBoundingClientRect(), d = dock.getBoundingClientRect();
-							return Math.abs(d.top - n.bottom - 6) < 1;
-						}, {}, notice, boundary);
-						return page.$eval(notice, node => node.getBoundingClientRect().toJSON());
-					};
-					const original = await anchors();
+					const original = await noticeAbove(page);
 					await page.$eval('[data-attachment-composer] [data-file-path-input]', editor => {
 						editor.dispatchEvent(new CustomEvent("lh:insert-file-paths", {
 							detail: Array.from({ length: 12 }, (_, index) => `/tmp/attachment-fixture-${index}.txt`),
 						}));
 					});
-					await page.waitForFunction((boundary, top) => document.querySelector(boundary).getBoundingClientRect().top < top,
-						{}, boundary, original.bottom);
-					const withAttachments = await anchors();
-					assert(withAttachments.bottom < original.bottom);
+					await page.waitForFunction((notice, bottom) => document.querySelector(notice).getBoundingClientRect().bottom < bottom,
+						{}, notice, original.bottom);
+					const withAttachments = await noticeAbove(page);
 					await page.click('[aria-label="Close sidebar"]');
 					await paneState(page, false, false);
-					const sidebarClosed = await anchors();
+					const sidebarClosed = await noticeAbove(page);
 					assert.notEqual(sidebarClosed.left, withAttachments.left);
 					await page.click('[aria-label="Open sidebar"]');
 					await paneState(page, true, false);
-					await anchors();
+					await noticeAbove(page);
 					await goto(page, route);
 					await paneState(page, true, false);
 				}

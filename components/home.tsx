@@ -11,6 +11,7 @@ import { SetupDialog } from "@/components/setup-dialog";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useInteractionLayers, useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -348,7 +349,8 @@ export function Home({
 			    bottom edge). Matches chat.tsx's DOCK geometry (max-w-[46rem]
 			    px-4) so nothing shifts when a session starts (owner). */}
 			{kinds.length > 0 && !recordPending && <div className="pointer-events-none absolute inset-x-0 bottom-0 pb-5">
-				<div data-dictation-dock="" className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+				<div data-dictation-scope="" className="pointer-events-auto mx-auto w-full max-w-[46rem] px-4">
+					<DictationNotice {...dictation} />
 					{/* The pick bar (owner vision, 2026-10-04): the chain
 					    table's selection is PERSISTENT — picked
 					    propositions show here as a count + Clear in EITHER

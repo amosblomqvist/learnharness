@@ -194,6 +194,12 @@ open question's thinking field, else the message box, and focus stays where it
 is. Native Side Questions retain their own close, Enter and dictation behavior.
 The separator uses Left/Right to resize.
 
+When dictation fails, focus stays in the current surface. Tab from its input or
+mic enters the notice's actions, including **Open settings** for setup errors.
+Enter or Space activates the focused action. Tab past the last action returns
+to the input or mic, then normal navigation resumes. This does not change
+Escape or the shortcut for retrying dictation.
+
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
 Up/Down and Home/End move between enabled native and plugin buttons; Enter/Space

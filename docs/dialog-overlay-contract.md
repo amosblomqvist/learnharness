@@ -54,6 +54,14 @@ traversal. Accepted actions dismiss only that selection, never a selection made 
 while a plugin operation settles. Plugin result surfaces and panel entries use the
 existing opaque page target and page/registration signal, not a toolbar DOM anchor.
 
+### Dictation failure notice
+
+The notice sits in the originating input's layout, including in an open dialog
+or a floating or docked companion. It is not a new interaction layer and does
+not move focus on failure. Its buttons accept explicit Tab entry only from its
+own eligible input or mic; covered or hidden notices cannot claim keys. Only
+setup errors offer the existing Settings deep link.
+
 ### Recording sign over a dialog
 
 While the mic is on and the recording's own Stop button is out of sight, an open

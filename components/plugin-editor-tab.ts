@@ -53,13 +53,16 @@ export function registerEditorTabHandler(editor: HTMLElement, handle: (event: Ke
 	return { dispose };
 }
 
-let toolbarTab: ((event: KeyboardEvent) => boolean) | null = null;
-/** The visible selection toolbar takes Tab from selected text before any field cycle. */
+const toolbarTabs = new Set<(event: KeyboardEvent) => boolean>();
+/** Only visible local actions can claim Tab from their own focus origin. */
 export function ownToolbarTab(next: (event: KeyboardEvent) => boolean): () => void {
-	toolbarTab = next;
-	return () => { if (toolbarTab === next) toolbarTab = null; };
+	toolbarTabs.add(next);
+	return () => { toolbarTabs.delete(next); };
 }
-export function claimToolbarTab(event: KeyboardEvent): boolean { return toolbarTab?.(event) === true; }
+export function claimToolbarTab(event: KeyboardEvent): boolean {
+	for (const claim of toolbarTabs) if (claim(event)) return true;
+	return false;
+}
 
 export function claimEditorTab(event: KeyboardEvent): boolean {
 	// Use the original target, never a containing panel/editor wrapper.
