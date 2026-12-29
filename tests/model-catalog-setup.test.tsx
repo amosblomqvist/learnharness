@@ -6,6 +6,7 @@ import { installModalDom } from "./modal-dom.ts";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { ProviderModelReview } from "../components/model-review.tsx";
 import { modelProblem } from "../components/model-notice.tsx";
 import { DraftModelContext, useDraftModel } from "../components/draft-model.tsx";
 import { isModelRejection } from "../src/core/index.ts";
@@ -182,7 +183,7 @@ test("cached setup is immediately usable; fresh metadata/untouched slots update 
 	});
 });
 
-test("reconnect with saved slots requires Done even if every saved selection remains unavailable", async () => {
+test("reconnecting without the saved models leads to the model step and marks what is unavailable", async () => {
 	installFetch(); await warm();
 	let closed = 0, completed = 0;
 	function Dialog() {
@@ -198,7 +199,7 @@ test("reconnect with saved slots requires Done even if every saved selection rem
 	assert.ok(element("setup-stage-keys"));
 	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	assert.equal(document.querySelector('[data-testid="setup-save"]'), null);
-	assert.equal(element("setup-next").textContent, "Done");
+	assert.equal(element("setup-next").textContent, "Next");
 	await act(async () => notifySettingsSaved("keys"));
 	const other = catalog(false); other.providers = [{ id: "other", envVar: "OTHER_KEY", keyPresent: true }];
 	await answer(3, other);
@@ -209,8 +210,44 @@ test("reconnect with saved slots requires Done even if every saved selection rem
 	assert.equal(closed, 0);
 	assert.equal(document.querySelector('[data-testid="setup-stage-pickers"]'), null);
 	await click("setup-next");
-	assert.equal(closed, 1); assert.equal(completed, 0); assert.deepEqual(writes, []);
-	assert.equal(document.querySelector('[data-testid="setup-dialog"]'), null, "no intermediate picker frame after reconnect");
+	for (const slot of ["strong", "cheap", "vision"]) assert.ok(element(`setup-unavailable-${slot}`));
+	assert.equal(closed, 0); assert.equal(completed, 0); assert.deepEqual(writes, [], "nothing changes until Save models");
+});
+
+test("reconnecting the provider the saved models use closes with Done", async () => {
+	installFetch(); await warm(catalog(false));
+	let closed = 0;
+	await render(<><Reader />{setup(() => { closed++; })}</>);
+	await act(async () => notifySettingsSaved("keys"));
+	await answer(requests.length - 1, catalog());
+	assert.equal(element("setup-next").textContent, "Done");
+	await click("setup-next");
+	assert.equal(closed, 1); assert.deepEqual(writes, []);
+});
+
+test("Settings offers a model review after a new provider connects, and names the slots a lost one leaves behind", async () => {
+	installFetch(); await warm();
+	const saved: ModelsSettings[] = [];
+	await render(<><Reader /><ProviderModelReview onSave={async (next) => { saved.push(next); return true; }} /></>);
+	const notice = () => document.querySelector('[data-testid="provider-model-review"] p')?.textContent;
+	const reload = async (body: ModelCatalogHttpResponse) => { await act(async () => notifySettingsSaved("keys")); await answer(requests.length - 1, body); };
+	assert.equal(notice(), undefined);
+	const both = catalog();
+	both.providers.push({ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true });
+	both.models.push({ ...b, provider: CLAUDE_CODE_PROVIDER });
+	await reload(both);
+	assert.match(notice()!, /^Claude Code is connected\. Strong, Cheap and Vision still use /);
+	await click("provider-model-keep");
+	assert.equal(notice(), undefined);
+	await reload({ ...both, models: both.models.slice(-1), providers: both.providers.slice(-1) });
+	assert.match(notice()!, /^Strong, Cheap and Vision use .+, which isn't connected\.$/);
+	await click("provider-model-review-open");
+	assert.ok(element("setup-unavailable-strong"));
+	await click("setup-trigger-strong"); await click(`model-option-${b.id}`);
+	assert.equal(document.querySelector('[data-testid="setup-unavailable-strong"]'), null);
+	await click("setup-save");
+	assert.deepEqual(saved.map((next) => next.strong?.model), [{ provider: CLAUDE_CODE_PROVIDER, id: b.id }]);
+	assert.deepEqual(writes, [], "Settings saves through its own record");
 });
 
 test("a new-session pick stays with the draft until Use for new sessions saves it as Strong", async () => {

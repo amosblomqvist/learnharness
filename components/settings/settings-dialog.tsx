@@ -49,6 +49,7 @@ import {
 } from "@/src/core";
 import { useAppearance } from "./appearance.tsx";
 import { SettingsSection } from "./controls.tsx";
+import { ProviderModelReview } from "@/components/model-review";
 import { UpdateSettings } from "./update-settings.tsx";
 import { AgentSection, composePromptSwitch } from "./agent-section.tsx";
 import type { ModelsSettings } from "@/src/core";
@@ -520,6 +521,7 @@ export function SettingsDialogBody({
 							)}
 							{active === "keys" && (
 								<SettingsSection title="Providers" testid="section-keys">
+									<ProviderModelReview onSave={(next) => write("models", next)} />
 									<KeysSection initialRow={initialRow ?? undefined} navigationRequest={navigationRequest} />
 								</SettingsSection>
 							)}
