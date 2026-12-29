@@ -153,8 +153,11 @@ export function mountWordsToolbar(slot: HTMLElement, ui: ToolbarUi, signal: Abor
       const forget = () => { if (popover === open) popover = undefined; };
       open.handle = ui.openPopover(anchor, { title: CONTROLS_LABEL, align: "left", onClose: forget,
         content: (target, contentSignal) => {
-          open.fields = mountFields(target, ui, contentSignal, controls, true);
-          return forget;
+          // The host may mount the same content again, and run the first mount's cleanup before or after that.
+          const mounted = mountFields(target, ui, contentSignal, controls, true);
+          popover = open;
+          open.fields = mounted;
+          return () => { if (open.fields === mounted) forget(); };
         },
       }, { signal });
     },
