@@ -707,9 +707,8 @@ async function main() {
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// The child must not outlive us — cover every quit path. will-quit, not
-	// before-quit: window close (a dirty note's beforeunload) can still cancel
-	// the quit after before-quit, and a killed server is never restarted.
+	// Keep the server running while a window can still veto Quit (for example,
+	// via beforeunload in an embedded frame). Tear down after the windows close.
 	app.on("will-quit", killServer);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
