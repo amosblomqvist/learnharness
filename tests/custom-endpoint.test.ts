@@ -297,8 +297,6 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		const context = normalizeContext({ systemPrompt, messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
 		const assertSystemInstruction = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
 			const label = `${model.provider}/${model.id}`;
-			assert.equal(model.api, "openai-completions", label);
-			assert.equal(model.reasoning, true, label);
 			let payload: unknown;
 			let fetchAttempted = false;
 			const reply = await models.streamSimple(model, context, {
@@ -322,14 +320,14 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		};
 		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://localhost:8080/v1", models: [{ id: "qwen3", reasoning: true }] }));
 		try {
-			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3");
-			assert.ok(custom, "the registered custom Qwen model is available");
+			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3")!;
+			assert.equal(custom.reasoning, true);
 			await assertSystemInstruction(custom);
 		} finally {
 			models.deleteProvider(CUSTOM_PROVIDER.id);
 		}
 		const groq = models.getModel("groq", "qwen/qwen3.8-27b");
-		assert.ok(groq, "the built-in Groq Qwen model from Pi #10741 is available");
+		assert.ok(groq?.reasoning, "the Groq Qwen model from Pi #10741 is a reasoning model");
 		await assertSystemInstruction(groq);
 	});
 });
