@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, batchDictationLanguageHint, type DictationLanguage } from "@/src/core";
+import {
+	BATCH_DICTATION_LANGUAGES, DICTATION_LANGUAGES, FACTORY_SETTINGS, MIMO_DICTATION_LANGUAGES,
+	batchDictationLanguageHint, isMiMoDictationLanguage, type DictationLanguage,
+} from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
 import { SettingsMenuTrigger, SettingsRow } from "@/components/settings/controls";
+import { DictationChoiceMenu } from "@/components/settings/dictation-settings";
 import { SearchMenuList } from "@/components/settings/search-menu-list";
 import { useDictationActive } from "@/components/dictation-state";
 import { useDictationLanguage } from "@/components/dictation-preference";
@@ -15,11 +19,17 @@ type LanguagePreference = ReturnType<typeof useDictationLanguage>;
 export function DictationLanguageSetting() {
 	const preference = useDictationLanguage();
 	const active = useDictationActive();
-	const engine = preference.section?.engine;
+	const engine = preference.selectedEngine;
 	const batch = engine === "openai" || engine === "groq" || engine === "custom";
 	return <SettingsRow label={batch ? "Language hint" : "Dictation language"} testid="row-dictation-language" dimmed={active}
 		hint={batch ? engine === "custom" ? "Base language only; support depends on your server." : "Base language only; no regional or script selection." : undefined}>
-		<DictationLanguagePicker preference={preference} disabled={active} batch={batch} />
+		{engine === "deepseek" ? <span className="text-xs text-muted-foreground">Automatic</span>
+			: engine === "mimo" ? <DictationChoiceMenu label="MiMo dictation language" choices={MIMO_DICTATION_LANGUAGES}
+				selected={preference.section?.mimoLanguage ?? FACTORY_SETTINGS.dictation.mimoLanguage}
+				placeholder="Choose a language" testid="dictation-language" disabled={active || preference.saving} onPick={value => {
+					if (isMiMoDictationLanguage(value)) void preference.savePatch({ mimoLanguage: value });
+				}} />
+			: <DictationLanguagePicker preference={preference} disabled={active} batch={batch} />}
 	</SettingsRow>;
 }
 

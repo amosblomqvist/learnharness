@@ -36,7 +36,10 @@ import { ANTIGRAVITY_PROVIDER } from "./contracts/antigravity.ts";
 import type { ModelRole } from "../../config.ts";
 import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
-import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
+import {
+	isDictationLanguage, isDictationEngineId, isGroqDictationModel, isMiMoDictationLanguage,
+	type DictationEngineId, type DictationLanguage, type GroqDictationModel, type MiMoDictationLanguage,
+} from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
 import { parsePluginKindId } from "./session-kinds.ts";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
@@ -360,6 +363,7 @@ export interface DictationSettings {
 	customBaseUrl?: string;
 	customModel?: string;
 	groqModel?: GroqDictationModel;
+	mimoLanguage?: MiMoDictationLanguage;
 }
 
 export function sanitizeDictationSettings(raw: Record<string, unknown>): DictationSettings {
@@ -369,6 +373,7 @@ export function sanitizeDictationSettings(raw: Record<string, unknown>): Dictati
 	if (typeof raw.customBaseUrl === "string" && raw.customBaseUrl.length <= 2048) result.customBaseUrl = normalizeBaseUrl(raw.customBaseUrl);
 	if (typeof raw.customModel === "string" && raw.customModel.length <= 256) result.customModel = raw.customModel.trim();
 	if (isGroqDictationModel(raw.groqModel)) result.groqModel = raw.groqModel;
+	if (isMiMoDictationLanguage(raw.mimoLanguage)) result.mimoLanguage = raw.mimoLanguage;
 	return result;
 }
 
@@ -619,7 +624,7 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	version: CURRENT_SETTINGS_VERSION,
 	agent: { workerRequestConcurrency: 8 },
 	general: { autoUpdate: true },
-	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
+	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", mimoLanguage: "auto" },
 	appearance: {
 		theme: "default",
 		background: null, // null = the active theme's background

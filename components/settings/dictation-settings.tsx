@@ -9,9 +9,8 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers, useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 
-/** Small fixed catalog, using the same shell and keyboard behavior as the
- * other settings menus. No search box needed for two or five choices. */
-function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick }: {
+/** Small fixed catalog with the same keyboard behavior as the other settings menus. */
+export function DictationChoiceMenu({ label, selected, choices, placeholder, testid, disabled, onPick }: {
 	label: string;
 	selected: string;
 	choices: readonly { id: string; label: string }[];

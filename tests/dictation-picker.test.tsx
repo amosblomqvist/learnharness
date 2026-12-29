@@ -295,7 +295,7 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	let options = byTest("dictation-engine-menu");
 	assert(options.hasAttribute("data-lh-menu-options"));
 	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
-		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+		["deepgram", "parakeet", "custom", "openai", "groq", "deepseek", "mimo"].map(id => `dictation-engine-${id}`));
 	await key(options, "ArrowDown");
 	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
 	await key(byTest("dictation-engine-deepgram"), "ArrowDown");
@@ -318,6 +318,48 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	assert.equal(select.disabled, true);
 	const download = [...group.querySelectorAll('button')].find(button => button.textContent === "Download")!;
 	assert.equal(download.disabled, true);
+});
+
+test("DeepSeek displays the shared key, automatic language and recording limit while preserving a saved locale", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "deepgram", language: "zh-HK" };
+	f.state.keys = [{ id: "DEEPSEEK_API_KEY", info: null, present: true, masked: "…abcd (32 chars)", source: "file", shadowedByEnv: false }];
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-deepseek"));
+	assert.equal(f.state.record.dictation?.engine, "deepseek");
+	assert.match(byTest("dictation-key-deepseek").textContent!, /DeepSeek API key.*abcd/);
+	assert.match(byTest("group-dictation").textContent!, /2 minutes/);
+	assert.match(byTest("row-dictation-language").textContent!, /Automatic/);
+	assert.equal(trigger(), null);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-deepgram"));
+	assert.match(trigger().textContent!, /Cantonese, Traditional/);
+});
+
+test("MiMo shares the Xiaomi key and saves its own language across engine switches", async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine: "deepgram", language: "pl" };
+	f.state.keys = [{ id: "XIAOMI_API_KEY", info: null, present: true, masked: "…abcd (32 chars)", source: "file", shadowedByEnv: false }];
+	await act(async () => { notifySettingsSaved("dictation"); });
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-mimo"));
+	assert.match(byTest("dictation-key-mimo").textContent!, /Xiaomi MiMo API key.*abcd/);
+	assert.match(trigger().textContent!, /Automatic/);
+	await click(trigger());
+	assert.deepEqual([...menu()!.querySelectorAll("button")].map(item => item.textContent!.replace("✓", "")), ["Automatic", "Chinese", "English"]);
+	await click(byTest("dictation-language-zh"));
+	assert.deepEqual(f.state.record.dictation, { engine: "mimo", language: "pl", mimoLanguage: "zh" });
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-deepgram"));
+	assert.match(trigger().textContent!, /Polish/);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-mimo"));
+	assert.match(trigger().textContent!, /Chinese/);
 });
 
 test("Groq model selection uses the same menu, and capture or an outside click dismisses it", async () => {

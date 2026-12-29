@@ -79,6 +79,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		nextMic: undefined as Promise<{ getTracks: () => { stop: () => void }[] }> | undefined,
 		readFails: false,
 		deepgramReady: true,
+		keys: ["OPENAI_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "XIAOMI_API_KEY"],
 		readCacheModes: [] as RequestCache[],
 		batch: deferred<Response>(),
 		uploads: [] as { url: string; init: RequestInit }[],
@@ -106,7 +107,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/stt/token") return Response.json({ token: "test-token" });
 			if (url === "/api/stt/local") return Response.json({ model: { state: "ready" } });
-			if (url === "/api/keys") return Response.json({ keys: [{ id: "OPENAI_API_KEY", present: true }, { id: "GROQ_API_KEY", present: true }] });
+			if (url === "/api/keys") return Response.json({ keys: state.keys.map(id => ({ id, present: true })) });
 			if (url.startsWith("/api/stt/transcribe/")) {
 				state.uploads.push({ url, init: init! });
 				return state.batch.promise;
@@ -173,7 +174,7 @@ async function fixture(language: "pl" | "en" = "pl", delayedRead?: Promise<Respo
 
 afterEach(async () => { await dispose?.(); restore?.(); dispose = undefined; restore = undefined; });
 
-for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
+for (const engine of ["parakeet", "custom", "openai", "groq", "deepseek", "mimo"] as const) {
 	test(`${engine}: one batch, drained tail, immutable engine and original destination`, async () => {
 		const f = await fixture();
 		f.state.record.dictation = { engine, language: "pl", customBaseUrl: "http://localhost:8000/v1", customModel: "speech" };
@@ -199,6 +200,35 @@ for (const engine of ["parakeet", "custom", "openai", "groq"] as const) {
 		assert.equal(f.state.uploads.length, 1);
 	});
 }
+
+for (const [engine, samples] of [["deepseek", 120 * 16_000], ["mimo", (7_500_000 - 44) / 2]] as const) test(`${engine} clips the last frame at the provider limit and uploads once`, async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine };
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	await act(async () => { Worklet.current.audio(new Int16Array(samples - 1)); });
+	assert.equal(f.dictation.phase, "recording");
+	assert.equal(f.state.uploads.length, 0);
+	await act(async () => { Worklet.current.audio(new Int16Array([42, 43])); });
+	assert.equal(f.state.stops, 1);
+	assert.equal(f.state.uploads.length, 1);
+	const audio = f.state.uploads[0]!.init.body as Uint8Array;
+	assert.equal(audio.byteLength, samples * 2);
+	assert.equal(new Int16Array(audio.buffer).at(-1), 42);
+	await act(async () => { f.state.batch.resolve(Response.json({ text: "这是一段录音。" })); });
+	assert.deepEqual(f.state.appends, ["这是一段录音。"]);
+});
+
+for (const [engine, message] of [["deepseek", /DeepSeek API key/], ["mimo", /Xiaomi MiMo API key/]] as const) test(`${engine} checks the model key before opening the microphone`, async () => {
+	const f = await fixture();
+	f.state.record.dictation = { engine };
+	f.state.keys = ["DEEPSEEK_SEARCH_API_KEY", "XIAOMI_TOKEN_PLAN_CN_API_KEY", "GROQ_API_KEY"];
+	await f.mount();
+	await act(async () => { f.dictation.toggle(); });
+	assert.equal(f.state.captures, 0);
+	assert.equal(f.dictation.setupRow, "dictation");
+	assert.match(f.dictation.error!, message);
+});
 
 test("stop flushes the live source before stopping the mic and finishes after the drained tail", async () => {
 	const f = await fixture(); await f.mount();

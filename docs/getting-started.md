@@ -44,8 +44,14 @@ Choose an engine under **Settings → Providers → Dictation**. Existing Deepgr
 | Custom transcription server | Enter the full OpenAI-compatible API base URL (for example `http://localhost:8000/v1`), model name, and optional API key. LearnHarness sends audio to `<base URL>/audio/transcriptions`. Localhost is the machine running LearnHarness, not necessarily your browser's machine. Changing the base URL clears the transcription server key. |
 | OpenAI | Add an OpenAI API key or reuse your existing OpenAI model key. Audio is sent to OpenAI. |
 | Groq | Add a Groq API key or reuse your existing Groq model key. Choose a Whisper model. Audio is sent to Groq. |
+| DeepSeek | Add a [DeepSeek API key](https://platform.deepseek.com/api_keys) or reuse your DeepSeek model key. DeepSeek detects the language automatically. Recording stops at **2 minutes**. |
+| Xiaomi MiMo | Add a Xiaomi API key or reuse your Xiaomi model key. MiMo-V2.5-ASR defaults to **Automatic**. You can select **Chinese** or **English** under **Dictation language**. Recording stops after about **3 minutes 54 seconds** to fit the 10 MB encoded audio limit. |
 
-Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc cancellation discards the pending transcript**; stop normally to keep it. Deepgram's language selector offers its supported regional choices and **Multilingual** recognition. OpenAI, Groq and custom servers receive a generic language hint (for example English rather than British English); **Automatic** sends no hint, and support depends on the model or server. Switching engines retains your saved language choice. Parakeet selects its language automatically. Engines other than Deepgram transcribe the recording after you stop, with a ten-minute recording limit. The selected engine is checked before capture starts. No recording silently falls back to another engine. If transcription fails during a send, the send stops and the error and existing draft remain; already finalized Deepgram words are kept.
+Use the microphone or **Mod+D** to start and stop. Review the text before sending. **Esc** discards the pending transcript. DeepSeek and Xiaomi MiMo receive the full recording when you stop or reach their recording limit. Parakeet, OpenAI, Groq and custom servers also transcribe after you stop and allow up to ten minutes per recording.
+
+Deepgram's language selector offers its supported regional choices and **Multilingual** recognition. OpenAI, Groq and custom servers receive a generic language hint such as English. **Automatic** sends no hint, and support depends on the model or server. Parakeet detects the language automatically. Switching engines retains your saved language choices, including MiMo’s separate preference.
+
+LearnHarness checks the selected engine before capture starts and uses only that engine for the recording. If transcription fails during a send, the send stops and the error and existing draft remain. Already finalized Deepgram words are kept.
 
 ## Use local files in a session
 
