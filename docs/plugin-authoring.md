@@ -1078,8 +1078,9 @@ on the tab is a real close. Don't add a second copy of the widget or its chrome.
 An ad hoc opening remains temporary even when pinned.
 
 **Side questions.** `ctx.ui.openSideQuestion(anchor, props, {signal})` opens the app's
-own Side question window beside a visible control, over a conversation your plugin owns,
-for example a [managed agent](#managed-conversational-agents). The host renders and places
+own Side question window from a visible control, over a conversation your plugin owns,
+for example a [managed agent](#managed-conversational-agents). It opens at the top right
+of the page, below its controls. The host renders and places
 it; it makes no model call and saves nothing. Update `messages`, `partial` and `answering`
 as the reply arrives. `onAsk` returns `false` to keep the draft; **Retry answer** calls it
 again with the last question. Opened from a control inside a surface, the window stays in

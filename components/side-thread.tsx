@@ -203,13 +203,6 @@ function anchorPlacement(anchor: SideThreadAnchor, composer: () => HTMLElement |
 	return { kind, rect: new DOMRect(Math.max(8, window.innerWidth - 440), 80, 400, 0) };
 }
 
-/** The height the window needs to show its whole conversation. */
-export function sideThreadHeight(box: HTMLElement): number {
-	const content = box.firstElementChild as HTMLElement | null;
-	const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
-	return (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0) + 26;
-}
-
 /** Retains #451's anchored placement and draggable header; all eight
  * borders/corners resize the floating window without changing the dock.
  * Render as native session content, not a body portal: whole-session surfaces
@@ -227,7 +220,10 @@ export function SideThreadPopover({ state, chatId, composer, dockAnchor, onIniti
 		dock: anchor.kind === "composer" ? dockAnchor?.() : null,
 	}), [anchor.kind, dockAnchor]);
 	const place = useCallback((box: HTMLElement, viewport: FloatingViewport) => {
-		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: sideThreadHeight(box) });
+		const content = box.firstElementChild as HTMLElement | null;
+		const scroller = box.querySelector<HTMLElement>("[data-side-scroll]");
+		const natural = (content?.scrollHeight ?? 0) + (scroller ? scroller.scrollHeight - scroller.clientHeight : 0);
+		return placeSideThread({ ...anchorPlacement(anchor, composer, dockAnchor), viewport, contentHeight: natural + 26 });
 	}, [anchor, composer, dockAnchor]);
 	return <FloatingWindow boxRef={boxRef} title="Side question" testId="side-thread-popover" resizeTestPrefix="side-thread-resize"
 		zIndex={60} place={place} observeAnchor={observeAnchor} initialFrame={state.initialFrame} onFrameCommit={onFrameCommit}
