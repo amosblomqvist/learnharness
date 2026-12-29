@@ -450,11 +450,17 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const nearEnd = await geometry();
 					assert.ok(nearEnd.toEnd > 0 && nearEnd.toEnd <= 2, JSON.stringify(nearEnd));
 					const loneStart = await startTrace(page, bar);
-					await page.mouse.wheel({ deltaX: 2, deltaY: 1 });
+					await page.mouse.wheel({ deltaX: 5, deltaY: 1 });
 					await delay(350);
 					const loneTrace = await page.evaluate(() => window.stopScrollSmokeTrace());
 					assert.ok(loneTrace.some(sample => sample.top > loneStart.top), "lone native diagonal reaches the rounded bottom");
 					assert.ok(loneTrace.every(sample => sample.folded), "a lone pixel of mixed-axis return cannot reveal");
+					assert.equal((await geometry()).toEnd, 0, "native alignment reached the exact end");
+					await page.mouse.wheel({ deltaX: 2, deltaY: 1 });
+					await page.mouse.wheel({ deltaY: 80 });
+					await page.waitForSelector(overlay + "[data-dock-opening-pull]");
+					await page.waitForFunction(selector => !document.querySelector(selector).hasAttribute("data-dock-opening-pull") && getComputedStyle(document.querySelector("[data-dock-folded]")).translate === "none", {}, overlay);
+					assert.ok(await page.$(bar), "leading diagonal at the exact end cannot steal a new pull");
 					await page.$eval(columnSelector, column => {
 						const scroll = column.parentElement.parentElement;
 						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
