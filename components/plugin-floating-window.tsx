@@ -71,7 +71,13 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 		ownerId: controller.ownerOf(boundary.body)?.id ?? null,
 		// A nonmodal float owns keys while focus is in it. It doesn't make a
 		// click into the uncovered page, sidebar, or companion inert.
-		isAvailable: () => isInteractionElementVisible(root.current) && (entering.current || root.current.contains(root.current.ownerDocument.activeElement)),
+		// Over a surface it also owns them while nothing has focus, as after a dialog
+		// it opened: focus can return to it, and Escape doesn't close the surface.
+		isAvailable: () => {
+			if (!isInteractionElementVisible(root.current)) return false;
+			const { activeElement, body } = root.current.ownerDocument;
+			return entering.current || root.current.contains(activeElement) || (overSurface && (!activeElement?.isConnected || activeElement === body));
+		},
 		focusInitial, onClose: requestClose,
 	});
 	useLayoutEffect(() => {
