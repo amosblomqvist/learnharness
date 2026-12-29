@@ -28,6 +28,8 @@ async function fixture(options: { engine?: DictationEngineId | null; side?: "pan
 	openMic?: () => Promise<MediaStream>; wrap?: (composer: ReactNode) => ReactNode; confirm?: () => Promise<void> } = {}) {
 	const engine = options.engine === undefined ? "custom" : options.engine;
 	const dom = parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
+	// Use React's delegated input events, as in the Settings editor fixture.
+	Object.defineProperty(dom.document, "oninput", { configurable: true, value: null });
 	const state = { captures: 0, downloads: 0, cancels: 0, model: "missing" as "missing" | "downloading" | "ready",
 		keys: new Set(options.blankDeepgramEnv ? ["DEEPGRAM_API_KEY"] : []), effectiveDeepgramKey: options.blankDeepgramEnv ? false : undefined as boolean | undefined };
 	let section: DictationSettings = { ...(engine ? { engine } : {}), ...(engine === "custom" ? { customBaseUrl: "http://fixture.invalid/v1", customModel: "fixture" } : {}) };
@@ -115,7 +117,10 @@ test("saving a missing key refreshes readiness in the same setup dialog", async 
 	assert.equal(done().disabled, true);
 	await click(byTest("dictation-key-openai-row"));
 	await type(byTest<HTMLInputElement>("dictation-key-openai-input"), "fixture-key");
-	await click(byTest("dictation-key-openai-save")); await f.settle();
+	const save = byTest<HTMLButtonElement>("dictation-key-openai-save");
+	assert.equal(save.disabled, false, "typing enables Save before testing readiness");
+	await click(save); await f.settle();
+	assert.ok(f.state.keys.has("OPENAI_API_KEY"), "Save commits the synthetic OpenAI key");
 	assert.equal(done().disabled, false);
 	assert.equal(f.state.captures, 0);
 });
