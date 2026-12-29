@@ -300,11 +300,13 @@ export const PathInput = React.forwardRef<HTMLDivElement, PathInputProps>(functi
 			composing.current = true;
 			compositionStart = snapshot();
 		}
-		function endComposition() {
+		function endComposition(event: CompositionEvent) {
+			// Cancelled input is deleted, so the browser may hold its line open as after a deletion.
+			const read = event.data === "" ? readPathInputAfterDelete : readPathInput;
 			// Some browsers send the final input immediately AFTER compositionend.
 			queueMicrotask(() => {
 				if (!mounted) return;
-				let nextValue = readPathInput(root);
+				let nextValue = read(root);
 				let selection = readPathSelection(root) ?? saved;
 				const previous = compositionStart ?? snapshot();
 				const reset = pendingExternal !== null && !pendingExternal.startsWith(previous.value);

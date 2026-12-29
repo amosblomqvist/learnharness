@@ -889,6 +889,57 @@ test("single-line mode never adds a trailing newline caret placeholder", async (
 	assert.equal(f.root.querySelector(`[${PATH_CARET_ATTRIBUTE}]`), null);
 });
 
+test("cancelled IME input leaves no extra newline, publishes nothing and keeps redo", async () => {
+	const chip = "`/notes.pdf`", cite = serializeCitation({ version: 1, chatId: "one", messageId: "m", text: "Saved", start: 0, end: 5, prefix: "", suffix: "." });
+	// [text, caret, the nodes and caret position Chromium leaves]: recorded in a real browser when the input is cancelled.
+	for (const [value, caret, shape, at] of [
+		["", 0, ["br"], 0], ["", 0, ["br", ""], 0], ["a\n", 2, ["a\n", "br"], 1],
+		[chip, 0, ["br", "", 0, ""], 0], [chip, chip.length, ["", 0, "", "br"], 3], [chip + cite, chip.length, ["", 0, "br", 1, ""], 2],
+	] as const) {
+		const f = await fixture(value);
+		f.select(caret);
+		await f.event("paste", { clipboardData: { getData: () => "x" } });
+		await f.event("keydown", { key: "z", metaKey: true });
+		const label = JSON.stringify([value, shape]), before = f.writes.length;
+		await f.event("compositionstart");
+		const chips = [...f.root.querySelectorAll(`[${PATH_SOURCE_ATTRIBUTE}]`)];
+		f.root.replaceChildren(...shape.map((part) => part === "br" ? f.doc.createElement("br") : typeof part === "number" ? chips[part]! : f.doc.createTextNode(part)));
+		Object.assign(f.selection, { anchorNode: f.root, anchorOffset: at, focusNode: f.root, focusOffset: at });
+		await f.event("input", { inputType: "insertCompositionText", isComposing: true });
+		await f.event("compositionend", { data: "" });
+		assert.equal(readPathInput(f.root), value, label);
+		assert.deepEqual(readPathSelection(f.root), { anchor: caret, focus: caret }, label);
+		assert.equal(f.writes.length, before, `${label}: nothing changed, so nothing is published`);
+		assert.equal(f.root.dataset.empty, String(!value), label);
+		await f.event("keydown", { key: "z", metaKey: true, shiftKey: true });
+		assert.equal(f.value, `${value.slice(0, caret)}x${value.slice(caret)}`, `${label}: redo survives`);
+		await cleanup?.(); cleanup = undefined;
+	}
+});
+
+test("cancelled IME input adds no newline to text that arrived meanwhile", async () => {
+	const f = await fixture("a\n");
+	f.select(2);
+	await f.event("compositionstart");
+	await f.external("a\n later");
+	await f.event("paste", { clipboardData: { getData: () => "P" } });
+	f.root.replaceChildren(f.doc.createTextNode("a\n"), f.doc.createElement("br"));
+	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 1, focusNode: f.root, focusOffset: 1 });
+	await f.event("compositionend", { data: "" });
+	assert.equal(f.value, "a\nP later");
+	assert.deepEqual(f.writes, ["a\nP later"]);
+});
+
+test("a BR after the caret stays a line break when the IME input was confirmed", async () => {
+	const f = await fixture("");
+	f.select(0);
+	await f.event("compositionstart");
+	f.root.replaceChildren(f.doc.createTextNode("中"), f.doc.createElement("br"));
+	Object.assign(f.selection, { anchorNode: f.root, anchorOffset: 1, focusNode: f.root, focusOffset: 1 });
+	await f.event("compositionend", { data: "中" });
+	assert.equal(f.value, "中\n");
+});
+
 test("paste during IME stays plaintext and is deferred until composition finishes", async () => {
 	const f = await fixture("");
 	f.select(0);
