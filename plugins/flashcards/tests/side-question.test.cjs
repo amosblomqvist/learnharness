@@ -116,8 +116,8 @@ async function setup(t) {
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
     get panel() { return panels.at(-1); },
-    get action() { return h.panel.props.action?.label; },
-    async act() { void h.panel.props.action.onSelect(); await flush(); },
+    get action() { return h.panel.props.actions[0]?.label; },
+    async act() { void h.panel.props.actions[0].onSelect(); await flush(); },
     get rows() { const { messages, partial } = h.panel.props; return [...messages.map(m => m.text + (m.stopped ? ' [stopped]' : '')), ...(partial ? [partial] : [])]; },
     get error() { return h.panel.props.error ?? ''; },
     get conversation() { return [...agents.records.values()].at(-1); },
@@ -221,7 +221,7 @@ async function clarified(t) {
 test('Create flashcard generates one card from the clarification on the shared schedule and leaves the review ratable', async t => {
   const h = await clarified(t), before = h.disk();
   assert.equal(h.action, 'Create flashcard'); await h.act();
-  assert.equal(h.action, 'Creating flashcard…'); assert.equal(h.panel.props.action.disabled, true);
+  assert.equal(h.action, 'Creating flashcard…'); assert.equal(h.panel.props.actions[0].disabled, true);
   const [task] = h.workers.tasks;
   assert.deepEqual(task.model, { provider: 'mock', id: 'cheap' }, 'the same model as generated flashcards');
   assert.deepEqual(task.input.target, { name: 'Target 1', statement: '' });

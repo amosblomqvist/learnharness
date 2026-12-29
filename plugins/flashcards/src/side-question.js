@@ -36,13 +36,13 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
     let view = conversation.view, askError = '', loadError = '', sending = false, stopRequested = false, refreshing = false, refreshAgain = false;
     // One card per clarification: a further answer offers a new one.
-    const cardAction = () => {
-      if (conversation.creating) return { label: 'Creating flashcard…', disabled: true, onSelect() {} };
-      if (conversation.created?.messageCount === view.messages.length) return { label: 'Edit new flashcard', title: 'Added to the same target as this card', onSelect: async () => {
+    const cardActions = () => {
+      if (conversation.creating) return [{ label: 'Creating flashcard…', disabled: true, onSelect() {} }];
+      if (conversation.created?.messageCount === view.messages.length) return [{ label: 'Edit new flashcard', title: 'Added to the same target as this card', onSelect: async () => {
         try { await editCard(conversation.created, cardSignal); } catch (cause) { conversation.cardError = message(cause); update(); }
-      } };
-      if (sending || view.answering || view.messages.at(-1)?.role !== 'assistant') return undefined;
-      return { label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: () => createCard(card, conversation) };
+      } }];
+      if (sending || view.answering || view.messages.at(-1)?.role !== 'assistant') return [];
+      return [{ label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: () => createCard(card, conversation) }];
     };
     const props = () => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error || conversation.cardError,
@@ -51,7 +51,7 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
       onAsk: ask,
       // Before the question is accepted there is no reply to stop yet.
       onStop: async () => { if (conversation.request) stopRequested = true; else { await stop(conversation); await refresh(); } },
-      action: cardAction(),
+      actions: cardActions(),
       onClose: close,
     });
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });
