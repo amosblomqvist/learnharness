@@ -17,6 +17,7 @@ building or exercising it: plugins are trusted local code, not sandboxed extensi
 | [Drawing Pad](../plugins/drawing-pad/README.md) | Core source reference | Session-context actions, shortcuts, surfaces, learner-submission image attachment and acknowledgment-aware draft consumption |
 | [Rich code blocks](../plugins/rich-code-blocks/README.md) | Core source reference | Conditional fence renderers, additive instructions, settings synchronization, local assets and bounded rendering |
 | [Session Notes](../plugins/session-notes/README.md) | Core source reference | Session side panel, selection actions, editable Markdown and host syntax colours |
+| [Language Learning](../plugins/language-learning/README.md) | Core source reference | Plugin session kinds, custom question types, a Home page, speech playback and plain-file learner records |
 
 Hello is the smallest place to begin. The official source projects are the primary
 substantial examples; read a route below for the extension point you need rather than
@@ -27,7 +28,7 @@ of replacing these primary examples.
 ## Core references are not Community packages
 
 The IDs **`flashcards`**, **`coding-questions`**, **`drawing-pad`**,
-**`rich-code-blocks`** and **`session-notes`** are reserved for app-shipped Core plugins, even when a Core
+**`rich-code-blocks`**, **`session-notes`** and **`language-learning`** are reserved for app-shipped Core plugins, even when a Core
 package is disabled, broken or missing. Their sources are included for study and
 adaptation, not installation as Community duplicates. Enable the app-supplied features
 in **Settings → Core plugins**. App updates supply Core code; writable records live
@@ -64,6 +65,7 @@ The downloaded authoring kit preserves the repository layout:
     drawing-pad/
     rich-code-blocks/
     session-notes/
+    language-learning/
     ui-showcase/
 ```
 
@@ -77,8 +79,8 @@ install the whole kit as a plugin.
 
 ### TypeScript projects
 
-For Coding questions, Drawing Pad, Rich code blocks, Session Notes and UI Showcase, copy
-the extracted kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
+For Coding questions, Drawing Pad, Rich code blocks, Session Notes, Language Learning and
+UI Showcase, copy the extracted kit's `types/` **contents** into that project's `.sdk/` **before npm dependency setup**.
 From the project's `plugins/<id>/` directory in the extracted kit:
 
 ```sh
@@ -241,6 +243,16 @@ CodeMirror, mounts rich Markdown widgets and applies host syntax ranges to sourc
 [`src/documents.ts`](../plugins/session-notes/src/documents.ts) owns the draft and
 save lifecycle.
 
+### Language Learning: session kinds, question types and plain-file records
+
+Read the [README](../plugins/language-learning/README.md) for the two parts, then theirs:
+[speech](../plugins/language-learning/src/speech/README.md) and
+[repository](../plugins/language-learning/src/repository/README.md).
+[`src/backend.ts`](../plugins/language-learning/src/backend.ts) starts both, and
+[`src/main.ts`](../plugins/language-learning/src/main.ts) connects the word page to the
+speech player. Using it can cost money: its sessions call models, and speech uses an
+ElevenLabs key.
+
 ### UI Showcase: all 27 UI methods
 
 The [README gallery map](../plugins/ui-showcase/README.md#gallery-map) groups all methods
@@ -302,6 +314,7 @@ behavior.
 | Flashcards | `npm run build`; `npm test` with its additional DOM-test prerequisite | `linkedom` is used by tests but not declared locally; the checkout supplies it. Native harness needs `puppeteer-core`, Chrome, Electron Node and a matching standalone host/digest. |
 | Coding questions | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Unit tests launch real local Node processes. Browser host/Markdown are mocked. Native teaching harness needs a matching standalone host, Chrome and checkout macOS Electron; it is not a practice-turn check. |
 | Drawing Pad | `npm run typecheck`, `npm test`, `npm run build` | `test:browser` imports private checkout host components/assets and dependencies; the exported kit alone cannot run it. No `test:native` script. |
+| Language Learning | `npm run typecheck`, `npm test`, `npm run build` | `linkedom` is used by tests but not declared locally; the checkout supplies it. Unit tests use a fake host, model and speech provider. No `test:browser` or `test:native` script. |
 | Rich code blocks | `npm run typecheck`, `npm test`, `npm run build`; `npm run test:browser` with Chrome | Browser fixture uses built bundles and real rendering libraries with a mocked host. No `test:native` script. |
 | UI Showcase | `npm run typecheck`, `npm test`, `npm run build` | Native harness needs a matching standalone host/digest, readiness flag, Chrome and Electron Node; unit UI recorders do not establish real native layout/focus. |
 

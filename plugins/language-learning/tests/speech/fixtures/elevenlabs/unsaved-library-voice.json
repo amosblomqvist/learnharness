@@ -1,0 +1,15 @@
+{
+  "recorded": "2026-11-15",
+  "request": "GET /v1/voices/{voice_id}",
+  "status": 400,
+  "contentType": "application/json",
+  "body": {
+    "detail": {
+      "type": "not_found",
+      "code": "voice_not_found",
+      "message": "A voice with ID 'BBHoHpGBAZTswB4lLbUH' was not found.",
+      "status": "voice_not_found",
+      "request_id": "00000000000000000000000000000000"
+    }
+  }
+}
