@@ -48,14 +48,15 @@ test("activation explicitly registers gallery sidebar and teaching/practice-only
     assert.equal(fixture.records.length, 0, "Rejected contexts must not call openSurface");
     for (const kind of ["teaching", "practice"] as const) {
       const target = Object.freeze({}) as Extract<Parameters<PluginAction["run"]>[0], { surface: "session" }>["surfaceTarget"];
+      const sessionKindId = kind === "practice" ? "practice" : "teach";
       const view = Object.freeze({
-        sessionId: "synthetic", kind, title: "Synthetic session", messages: [], transcript: [],
+        sessionId: "synthetic", kind, sessionKindId, title: "Synthetic session", messages: [], transcript: [],
         status: "ready" as const, reconciliation: "ready" as const, busy: false, compacting: false,
         phase: kind === "practice" ? "practice" as const : "teach" as const,
         contextTokens: null, queuedSteers: [], composer: { text: "" },
         input: { type: "unavailable" as const, expanded: false, revealed: false },
       });
-      await surface.run({ placement: "top-bar", surface: "session", sessionId: "synthetic", kind, surfaceTarget: target, view });
+      await surface.run({ placement: "top-bar", surface: "session", sessionId: "synthetic", kind, sessionKindId, surfaceTarget: target, view });
       assert.equal(fixture.records.findLast(record => record.method === "openSurface")!.target, target);
     }
     assert.equal(fixture.records.filter(record => record.method === "openSurface").length, 2);
@@ -80,8 +81,8 @@ test("activation explicitly registers gallery sidebar and teaching/practice-only
 function sessionContext() {
   const surfaceTarget = Object.freeze({}) as Extract<Parameters<PluginAction["run"]>[0], { surface: "session" }>["surfaceTarget"];
   return {
-    placement: "top-bar", surface: "session", sessionId: "synthetic", kind: "teaching", surfaceTarget,
-    view: { sessionId: "synthetic", kind: "teaching", title: "Synthetic session", messages: [], transcript: [],
+    placement: "top-bar", surface: "session", sessionId: "synthetic", kind: "teaching", sessionKindId: "teach", surfaceTarget,
+    view: { sessionId: "synthetic", kind: "teaching", sessionKindId: "teach", title: "Synthetic session", messages: [], transcript: [],
       status: "ready", reconciliation: "ready", busy: false, compacting: false, phase: "teach",
       contextTokens: null, queuedSteers: [], composer: { text: "" }, input: { type: "unavailable", expanded: false, revealed: false } },
   } satisfies Parameters<PluginAction["run"]>[0];
@@ -119,9 +120,9 @@ test("real panel demo mounts controlled reader widgets and resets/disposes their
   try {
     const f = registrationContext(fixture.ui), dispose = activate(f.context);
     const [reader] = f.panels;
-    const { surface, sessionId, kind, surfaceTarget, view } = sessionContext();
+    const { surface, sessionId, kind, sessionKindId, surfaceTarget, view } = sessionContext();
     const first = new AbortController();
-    const cleanup = await reader!.mount(fixture.root, { surface, sessionId, kind, surfaceTarget, view, signal: first.signal });
+    const cleanup = await reader!.mount(fixture.root, { surface, sessionId, kind, sessionKindId, surfaceTarget, view, signal: first.signal });
     const draft = fixture.find("panel-draft-retained-field");
     draft.props.rows[0].onChange("Reader draft for this mount only");
     const toggle = fixture.find("panel-toggle"), options = fixture.find("panel-options"), confidence = fixture.find("panel-confidence");
@@ -136,7 +137,7 @@ test("real panel demo mounts controlled reader widgets and resets/disposes their
     assert.equal(fixture.root.childElementCount, 0);
     assert.equal(draft.disposed, 1);
     const next = new AbortController();
-    const remount = await reader!.mount(fixture.root, { surface, sessionId, kind, surfaceTarget: sessionContext().surfaceTarget, view, signal: next.signal });
+    const remount = await reader!.mount(fixture.root, { surface, sessionId, kind, sessionKindId, surfaceTarget: sessionContext().surfaceTarget, view, signal: next.signal });
     const fresh = fixture.find("panel-draft-retained-field");
     assert.notEqual(fresh, draft);
     assert.equal(fresh.props.rows[0].value, "Retained local text");

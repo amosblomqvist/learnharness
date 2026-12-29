@@ -110,16 +110,16 @@ describe("keyboard rebind shares layout normalization with dispatch", () => {
 		assert.equal(actionForBinding(defaultBinding), id);
 	});
 
-	it("an unbound core action reads Unbound, takes a binding on Rebind, and Reset unbinds it again", async () => {
+	for (const id of ["toggle-agent-thinking", "open-session-structure"] as const) it(`${id} is unbound until assigned in Settings and resets to unbound`, async () => {
 		const host = await mount();
-		const shown = () => host.querySelector('[data-testid="kbd-row-toggle-agent-thinking"] kbd')?.textContent;
+		const shown = () => host.querySelector(`[data-testid="kbd-row-${id}"] kbd`)?.textContent;
 		assert.equal(shown(), "Unbound");
-		await click(host, "kbd-rebind-toggle-agent-thinking");
+		await click(host, `kbd-rebind-${id}`);
 		await press({ key: "u", code: "KeyU", ctrlKey: true, altKey: true });
-		assert.deepEqual(loadOverrides(), { "toggle-agent-thinking": "mod+alt+u" });
-		assert.equal(actionForBinding("mod+alt+u"), "toggle-agent-thinking");
+		assert.deepEqual(loadOverrides(), { [id]: "mod+alt+u" });
+		assert.equal(actionForBinding("mod+alt+u"), id);
 		assert.equal(shown(), formatBinding("mod+alt+u"));
-		await click(host, "kbd-reset-toggle-agent-thinking");
+		await click(host, `kbd-reset-${id}`);
 		assert.equal(shown(), "Unbound");
 		assert.equal(actionForBinding("mod+alt+u"), undefined);
 	});
