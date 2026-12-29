@@ -346,9 +346,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				replyStart = scenario === "send" ? Promise.withResolvers() : undefined;
 				replyDone = Promise.withResolvers();
 				const history = [user("u1", "Earlier synthetic question."), reply("a1", answer ? 12 : 2), user("u2", "Another synthetic question."), reply("a2", answer ? 14 : 3)];
-				// With the tall draft this still overflows the viewport even when
-				// the transcript has no extra padding; after submit it fits again.
-				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", short ? 2 : answer ? 4 : 36), ...(answer ? [quiz] : [])];
+				// Keep enough history to be scrolled with a tall draft, even in
+				// short sessions whose settled transcript fits the viewport.
+				const messages = [...(short ? [] : history), user("u3", "Synthetic start of the last turn."), reply("a3", answer ? 4 : 36), ...(answer ? [quiz] : [])];
 				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic Scroll Smoke", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages }));
 				const page = await browser.newPage();
 				const navigations = [];
@@ -358,7 +358,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				page.on("console", msg => { if (["warning", "error"].includes(msg.type())) browserErrors.push(msg.text()); });
 				try {
 					page.setDefaultTimeout(15_000);
-					await page.setViewport({ width: 1180, height: short ? 920 : 880 });
+					await page.setViewport({ width: 1180, height: short ? 960 : 880 });
 					await page.setRequestInterception(true);
 					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
 					const load = { timeout: answer ? 15_000 : 45_000 }; // First route compiles cold.
@@ -378,6 +378,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await page.focus(selector);
 					if (answer) {
 						const reserveBefore = await page.$eval(spacerSelector, el => el.offsetHeight);
+						const fieldBefore = await page.$eval(selector, el => el.scrollHeight);
 						for (let i = 0; i < 14; i++) {
 							if (i) {
 								await page.keyboard.down("Shift");
@@ -386,7 +387,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							}
 							await page.keyboard.type(`Example draft line ${i + 1}`);
 						}
-						await page.waitForFunction((spacer, prior) => document.querySelector(spacer).offsetHeight > prior + 100, {}, spacerSelector, reserveBefore);
+						// A tall draft must really grow, but the overlay stops at its
+						// viewport budget; additional draft lines scroll within it.
+						await page.waitForFunction(({ field, spacer, column, reserveBefore, fieldBefore }) => {
+							const scroll = document.querySelector(column).parentElement.parentElement;
+							const maximum = Math.floor(scroll.clientHeight * 2 / 3);
+							return document.querySelector(field).scrollHeight > fieldBefore + 100
+								&& document.querySelector(spacer).offsetHeight >= Math.min(reserveBefore + 101, maximum) - 1;
+						}, {}, { field: selector, spacer: spacerSelector, column: columnSelector, reserveBefore, fieldBefore });
 						await page.$eval(selector, el => {
 							const selection = getSelection(), range = document.createRange();
 							range.selectNodeContents(el);
@@ -395,6 +403,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.keyboard.press("Backspace");
 					}
 					await page.keyboard.type("Synthetic input.");
+					if (short) {
+						// Keep the pre-submit form visibly tall with editable blank
+						// lines, not stale spacer height. The submitted text trims
+						// to one line, so the real submit handoff has space to give back.
+						await page.keyboard.down("Shift");
+						try { for (let i = 0; i < 13; i++) await page.keyboard.press("Enter"); }
+						finally { await page.keyboard.up("Shift"); }
+					}
 					assert.equal(await page.$eval(selector, el => el.textContent.trim()), "Synthetic input.");
 					await bottom(page);
 					const before = await startTrace(page);
@@ -436,7 +452,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await delay(400); // Include the settle animation, not just the status flip.
 						const settled = await page.evaluate(() => window.stopScrollSmokeTrace());
 						assert.ok(settled.every(({ top }) => Math.abs(top - reading.top) <= 1), `Settle moved the reader: ${JSON.stringify(settled)}`);
-						assert.ok(settled.at(-1).total < reading.total, "Space below the reading viewport was not released");
+						// Spare height may have gone away when the draft was erased, before
+						// settlement. Only real content or the floor protecting this reader
+						// (three pixels past the viewport) can justify remaining space.
+						const natural = await page.$eval(columnSelector, column =>
+							column.getBoundingClientRect().height + document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect().height);
+						const allowed = Math.ceil(Math.max(natural, reading.top + reading.viewport + 3));
+						assert.ok(settled.at(-1).total <= allowed + 1,
+							`Space below the reading viewport was not released: ${JSON.stringify({ reading, settled, natural, allowed })}`);
 						await bottom(page);
 						await waitForNaturalHeight(page);
 						return;
