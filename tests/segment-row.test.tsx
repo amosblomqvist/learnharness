@@ -191,11 +191,11 @@ describe("SegmentRow", () => {
 	it("scrolls and cancels a sideways wheel, and leaves every other wheel to the browser", async () => {
 		const row = await mount(withPlugin, "all");
 		const wheel = async (deltaX: number, deltaY = 0, more = {}, over = "segment-practice") => {
-			const event = Object.assign(new window.Event("wheel", { bubbles: true, cancelable: true }), { deltaX, deltaY, ctrlKey: false, ...more });
+			const event = Object.assign(new window.Event("wheel", { bubbles: true, cancelable: true }), { deltaX, deltaY, deltaMode: 0, ctrlKey: false, ...more });
 			await act(async () => { row.find(over)!.dispatchEvent(event); });
 			return event.defaultPrevented;
 		};
-		assert.deepEqual([await wheel(0, 40), await wheel(10, 40), await wheel(40, 0, { ctrlKey: true })], [false, false, false]);
+		assert.deepEqual([await wheel(0, 40), await wheel(10, 40), await wheel(40, 0, { ctrlKey: true }), await wheel(3, 0, { deltaMode: 1 }), await wheel(1, 0, { deltaMode: 2 })], [false, false, false, false, false]);
 		assert.deepEqual(row.scrolls, []);
 		assert.equal(await wheel(40, 10), true);
 		assert.deepEqual(row.scrolls, [{ left: 40, behavior: "instant" }]);

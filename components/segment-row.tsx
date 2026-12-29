@@ -124,11 +124,12 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 		if (!frame || !row) return;
 		const onWheel = (event: WheelEvent) => {
 			// A wheel that can't be cancelled is one the browser is scrolling with.
-			if (!event.cancelable || event.ctrlKey || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
-			const { view } = readRow(row);
-			if (!(view.content - view.width > EDGE)) return;
+			// One counted in lines or pages (deltaMode) is left to it as well.
+			if (!event.cancelable || event.ctrlKey || event.deltaMode !== 0 || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+			const last = row.scrollWidth - row.clientWidth;
+			if (!(last > EDGE)) return;
 			event.preventDefault();
-			row.scrollTo({ left: clamp(view, view.left + event.deltaX), behavior: "instant" });
+			row.scrollTo({ left: Math.max(0, Math.min(row.scrollLeft + event.deltaX, last)), behavior: "instant" });
 		};
 		frame.addEventListener("wheel", onWheel, { passive: false }); // React's onWheel can't cancel
 		return () => frame.removeEventListener("wheel", onWheel);
