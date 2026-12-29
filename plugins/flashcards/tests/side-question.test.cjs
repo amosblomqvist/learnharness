@@ -327,6 +327,18 @@ test('a rephrased card may not repeat another card of its target, and a closed w
   await h.click('Open side conversation'); await flush(); assert.equal(h.rephrasing, 'Show rephrased flashcard');
 });
 
+test('repeating a lost rephrase request reuses its suggestion', async t => {
+  const h = await clarified(t);
+  h.overrides['rephrase-side-question-card'] = async input => {
+    delete h.overrides['rephrase-side-question-card'];
+    await h.call('rephrase-side-question-card', input);
+    throw new Error('Connection lost');
+  };
+  await h.act('Rephrase flashcard'); h.workers.finish({ question: 'Clear?', answer: 'Yes.' }); await flush();
+  assert.equal(h.error, 'Connection lost'); await h.act('Rephrase flashcard');
+  assert.equal(h.workers.tasks.length, 1); assert.deepEqual(h.compared[0][1], { question: 'Clear?', answer: 'Yes.' });
+});
+
 test('editing the reviewed card before reveal still expires the review', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush();

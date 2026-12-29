@@ -111,7 +111,6 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         const reveal = text => {
           const shownAnswer = markdown(answer, text, cs);
           sideQuestions.mountAction(card, ticket, cs, saved => {
-            ticket.question = saved.question;
             shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
           });
         };
