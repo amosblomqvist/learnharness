@@ -115,6 +115,26 @@ function publishDockHeight(dock: HTMLDivElement | null) {
 	return () => { observer.disconnect(); home.style.removeProperty("--lh-home-dock-height"); };
 }
 
+/** Moves the record view's tail to the end of content that overflows the
+ *  plugin's mount. The mount's layout is the plugin's, so nothing is added
+ *  inside it. Its overflow has no event of its own: sizes cover the usual
+ *  growth, and scrolling covers the rest before the end is reached. */
+function followRecordEnd(scroller: HTMLDivElement | null) {
+	const mount = scroller?.querySelector<HTMLElement>(":scope > [data-plugin-mount]"), tail = scroller?.lastElementChild as HTMLElement | null;
+	if (!scroller || !mount || !tail || typeof ResizeObserver === "undefined") return;
+	const update = () => {
+		const spills = getComputedStyle(mount).overflowY === "visible";
+		tail.style.top = `${spills ? Math.max(0, mount.scrollHeight - mount.clientHeight) : 0}px`;
+	};
+	const sizes = new ResizeObserver(update);
+	const watch = () => { sizes.disconnect(); for (const element of [mount, ...mount.children]) sizes.observe(element); };
+	const children = new MutationObserver(watch);
+	children.observe(mount, { childList: true });
+	scroller.addEventListener("scroll", update, { passive: true });
+	watch();
+	return () => { sizes.disconnect(); children.disconnect(); scroller.removeEventListener("scroll", update); };
+}
+
 const TOP_ROW = "pointer-events-none absolute inset-x-0 top-0 flex items-center gap-2 px-3 py-2";
 
 /**
@@ -329,8 +349,9 @@ export function Home({
 			    clear of the floating composer. */}
 			{recordPending ? null : !onGraph && "mount" in record ? (
 				<main className="absolute inset-0 flex flex-col pt-13" data-testid="home-record-view">
-					<div data-plugin-view-scroll="" className="lh-home-record-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-						<PluginMountPoint key={record.id} pluginId={record.pluginId} mount={record.mount} label={record.label} />
+					<div key={record.id} ref={followRecordEnd} data-plugin-view-scroll="" className="lh-home-record-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
+						<PluginMountPoint pluginId={record.pluginId} mount={record.mount} label={record.label} />
+						<div className="lh-home-record-tail" aria-hidden="true" />
 					</div>
 				</main>
 			) : (

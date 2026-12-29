@@ -164,7 +164,7 @@ for (const outcome of ["absent", "disabled", "listing failed", "activation faile
 	} finally { await f.close(); settle.resolve(); other.resolve(); }
 });
 
-test("a record view is told the composer dock's height as it changes, and not after it goes away", async () => {
+test("a record view's tail follows its content, and the composer dock's height is published while it is there", async () => {
 	const saved = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	const watching = new Map<Element, () => void>();
 	let height = 120;
@@ -181,7 +181,23 @@ test("a record view is told the composer dock's height as it changes, and not af
 	try {
 		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
 		const dock = document.querySelector<HTMLElement>('[data-testid="home-dock"]')!, home = dock.parentElement!;
-		assert.ok(home.querySelector(".lh-home-record-scroll > [data-plugin-mount]"), "the rule's selector matches the view");
+		const mount = home.querySelector<HTMLElement>(".lh-home-record-scroll > [data-plugin-mount]")!, tail = mount.nextElementSibling as HTMLElement;
+		assert.equal(tail.className, "lh-home-record-tail", "outside the plugin's own container");
+		let content = 900, overflowY = "visible";
+		Object.defineProperties(mount, { clientHeight: { configurable: true, get: () => 600 }, scrollHeight: { configurable: true, get: () => content } });
+		const style = globalThis.getComputedStyle;
+		Object.assign(globalThis, { getComputedStyle: (element: Element) => element === mount ? { overflowY } : style(element) });
+		try {
+			const top = () => { watching.get(mount)!(); return tail.style.top; };
+			assert.equal(top(), "300px");
+			content = 600;
+			assert.equal(top(), "0px");
+			content = 900; overflowY = "auto";
+			assert.equal(top(), "0px", "a mount that scrolls by itself has no overflow to follow");
+			overflowY = "visible"; content = 1000;
+			mount.parentElement!.dispatchEvent(new window.Event("scroll"));
+			assert.equal(tail.style.top, "400px", "scrolling catches growth no size reported");
+		} finally { Object.assign(globalThis, { getComputedStyle: style }); }
 		Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
 		const told = () => home.style.getPropertyValue("--lh-home-dock-height");
 		watching.get(dock)!();
