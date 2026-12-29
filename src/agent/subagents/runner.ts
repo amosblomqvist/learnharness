@@ -36,6 +36,7 @@ import { runResearcherAgent } from "./researcher.ts";
 import { runVisualMaker } from "./visual-maker.ts";
 import { loadLearnerImage, type LearnerImage } from "../tools/learner-image.ts";
 import { loadPdfFigureSource, type PdfFigureSource } from "../tools/pdf-figure.ts";
+import type { LearningLanguage } from "../../core/settings.ts";
 
 /**
  * The background job runner (contracts.ts "THE ASYNC PROTOCOL" §2–3), created
@@ -100,6 +101,8 @@ export interface JobRunnerDeps {
 	 *  Injected because the agent layer may not read the key store; absent
 	 *  in tests that inject engines directly (test engines never owe a key). */
 	providerKeyMissing?: (provider: string, tier: ModelSlotName) => ProviderKeyMissing | null;
+	/** Resolve the learner-facing language fresh for each background job. */
+	learningLanguage?: () => LearningLanguage;
 }
 
 export interface JobRunner {
@@ -122,6 +125,7 @@ interface LoopContext {
 	/** The job's chat (debug: raw provider-event recording under
 	 * LH_PROVIDER_EVENTS=1 — forwarded into every subagent run). */
 	chatId?: string;
+	learningLanguage: LearningLanguage;
 	/** Fold one model call's usage into the job record (progress write). */
 	onUsage: (step: UsageStepLike) => void;
 }
@@ -152,6 +156,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			canPublish: () => canUseSession?.() !== false,
 			finish: result => finishJob(jobId, result, canUseSession, sessionSignal),
 			chatId,
+			learningLanguage: deps.learningLanguage?.() ?? "en",
 			onUsage: (step) => {
 				const next = accumulateJobUsage(usageTotals.get(jobId), model, step);
 				usageTotals.set(jobId, next);
@@ -406,6 +411,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				pdfDir,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
+				learningLanguage: loop.learningLanguage,
 				// Money channel: each agent step is one model call — fold its
 				// usage into the record as it completes (progress write).
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
@@ -456,6 +462,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				{ title, brief },
 				{
 					engine: model,
+					learningLanguage: loop.learningLanguage,
 					abortSignal: loop.abortSignal,
 					chatId: loop.chatId,
 					onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
@@ -514,6 +521,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 					{ brief, image, pdf },
 					{
 						engine: model,
+						learningLanguage: loop.learningLanguage,
 						abortSignal: loop.abortSignal,
 						chatId: loop.chatId,
 						onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),
@@ -561,6 +569,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 				{ path, question },
 			{
 				engine: model,
+					learningLanguage: loop.learningLanguage,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
 				onUsage: (usage) => loop.onUsage(piUsageToStep(usage)),

@@ -6,6 +6,7 @@ import { downloadFile } from "@/components/artifacts/download";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import type { ArtifactPartProps, ImageSnapshot, ShowImageDetails } from "@/src/core";
 import { useImageSnapshot } from "./use-image-snapshot";
+import { useI18n } from "@/components/i18n-provider";
 
 /**
  * The show_image card (issue #363): one of the learner's own images, as
@@ -51,12 +52,13 @@ export function showsImageArtifact(part: { state?: string }): boolean {
 }
 
 export function ImageCard({ part }: ArtifactPartProps) {
+	const { t } = useI18n();
 	if (!showsImageArtifact(part)) return <ToolCallCard part={part} />;
 	const image = part.output;
 	if (!isShowImageDetails(image)) {
 		return (
 			<div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
-				Image shown, but it could not be displayed.
+				{t("artifact.imageUnreadable")}
 			</div>
 		);
 	}
@@ -64,13 +66,15 @@ export function ImageCard({ part }: ArtifactPartProps) {
 }
 
 function StoredImageCard({ details }: { details: ShowImageDetails }) {
+	const { t } = useI18n();
 	const { image, failed } = useImageSnapshot(details.snapshotId);
-	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? "Image snapshot could not be loaded." : "Loading image…"}</div>;
+	if (!image) return <div className="text-sm text-muted-foreground" role="status">{failed ? t("artifact.imageLoadFailed") : t("artifact.imageLoading")}</div>;
 	return <ImagePresentation image={{ ...image, path: details.path, caption: details.caption }} />;
 }
 
 /** Resolved presentation shared by inline display, download and fullscreen. */
 export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowImageDetails, "path" | "caption"> }) {
+	const { t } = useI18n();
 	const overlay = useSessionMermaid();
 	const save = () => {
 		const bytes = Uint8Array.from(atob(image.data), (c) => c.charCodeAt(0));
@@ -95,7 +99,7 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 			</div>
 			<figcaption className="mt-2 flex w-0 min-w-full items-start justify-between gap-2">
 				<div className="flex min-w-0 items-baseline gap-2">
-					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">Image</span>
+					<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">{t("artifact.image")}</span>
 					{image.caption && (
 						<span className="text-sm text-muted-foreground" data-testid="image-caption">
 							{image.caption}
@@ -105,8 +109,8 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 				<div className="flex shrink-0 items-center gap-1.5">
 					<button
 						type="button"
-						aria-label="Download image"
-						title="Download image"
+						aria-label={t("artifact.imageDownload")}
+						title={t("artifact.imageDownload")}
 						onClick={save}
 						data-testid="image-download"
 						className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -116,8 +120,8 @@ export function ImagePresentation({ image }: { image: ImageSnapshot & Pick<ShowI
 					{overlay && (
 						<button
 							type="button"
-							aria-label="Open image fullscreen"
-							title="Open fullscreen"
+							aria-label={t("artifact.imageFullscreen")}
+							title={t("artifact.openFullscreen")}
 							onClick={() => overlay.openFigure(imageSvgDocument(image), false)}
 							data-testid="image-open"
 							className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"

@@ -47,6 +47,8 @@ import { toLlmMessages, nativeInputCause, PRACTICE_PROBLEM_TOOL, PRACTICE_CONCLU
 import type { ChatGPTRequestCycle } from "./chatgpt-request-cycle.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 import { PluginQuestionLedger, type NativePluginQuestionContribution } from "./plugin-question-tools.ts";
+import { withLearningLanguage } from "./learning-language.ts";
+import type { LearningLanguage } from "../core/settings.ts";
 
 /**
  * The two teaching-side agents (docs/archive/probe-teach-split.md): the PROBER and
@@ -101,14 +103,15 @@ function sessionEvidenceDefaults(phase: SessionKindPhase, enabled: boolean, delt
 
 /** Compose source/override segments in discovery order. Tool-gated doctrine
  * follows actual registration, including any override at that segment key. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false, learningLanguage: LearningLanguage = "en"): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
-	return segments
+	const prompt = segments
 		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
 		.map((t) => t.trim())
 		.filter(Boolean)
 		.join("\n\n---\n\n");
+	return withLearningLanguage(prompt, learningLanguage);
 }
 
 /** A string replaces the native phase fragments. An ordered recipe replaces
@@ -211,6 +214,8 @@ export interface AgentBuildOptions {
 	 *  fresh per turn, honoring enabled overrides (switch on + file
 	 *  exists); absent → the cached pure-source composition. */
 	promptSwitches?: Record<string, boolean>;
+	/** Language of learner-facing model content; absent preserves English. */
+	learningLanguage?: LearningLanguage;
 	/** The session's kind; absent reads as the native kind of the agent
 	 *  (teach for prober/teacher, practice for practice). */
 	sessionKind?: AgentSessionKind;
@@ -406,9 +411,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	];
 	const kindPrompt = opts.sessionKind?.prompts?.[kind];
 	const composedPrompt = kindPrompt !== undefined
-		? composeSessionKindInstructions(kind, kindPrompt, opts.promptSwitches, { enabled: !!memory, toolDelta: kindTools })
-		: opts.promptSwitches || memory
-			? composeInstructions(kind, opts.promptSwitches, evidenceTools.length === SESSION_EVIDENCE_DEFAULTS.length)
+		? withLearningLanguage(composeSessionKindInstructions(kind, kindPrompt, opts.promptSwitches, { enabled: !!memory, toolDelta: kindTools }), opts.learningLanguage)
+		: opts.promptSwitches || memory || opts.learningLanguage === "ru"
+			? composeInstructions(kind, opts.promptSwitches, evidenceTools.length === SESSION_EVIDENCE_DEFAULTS.length, opts.learningLanguage)
 			: composedInstructions[kind]!;
 	const builtinPrompt = narrationGuard ? `${composedPrompt}\n\n---\n\n${SEND_TO_USER_DELIVERY_RULE}` : composedPrompt;
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions

@@ -110,3 +110,16 @@ it("the real app window (main.cjs createWindow) pops the menu for a misspelled w
 	assert.equal(popups.length, 1);
 	assert.deepEqual(shape(popups[0]!), ["misspelled", "cut", "copy", "paste", "---", "selectAll"]);
 });
+
+it("localizes edit commands and empty spellcheck label in Russian", () => {
+	const { webContents } = fixture();
+	const template: Item[] = contextMenuTemplate(
+		{ isEditable: true, misspelledWord: "ошыбка", dictionarySuggestions: [], editFlags: allEdits },
+		webContents,
+		{ locale: "ru" },
+	);
+	assert.deepEqual(
+		template.map((item) => item.type === "separator" ? "---" : `${item.label}${item.enabled === false ? " (disabled)" : ""}`),
+		["Нет вариантов исправления (disabled)", "Вырезать", "Копировать", "Вставить", "---", "Выделить всё"],
+	);
+});

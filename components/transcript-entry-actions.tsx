@@ -6,6 +6,7 @@ import { EllipsisVerticalIcon } from "lucide-react";
 import { MenuShell } from "./menu-shell";
 import { isInteractionElementVisible, useOptionalInteractionLayers } from "./interaction-layers";
 import { Button } from "./ui/button";
+import { useI18n } from "@/components/i18n-provider";
 
 type Action = { key: number; button: HTMLButtonElement; label: string; disabled: boolean; dockOnly?: boolean };
 export type DockOnlyTranscriptAction = { id: string; open: (anchor: HTMLButtonElement) => void };
@@ -33,6 +34,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 	atAnchor?: boolean;
 	dockNeighbor?: DockOnlyTranscriptAction;
 }) {
+	const { t } = useI18n();
 	const rail = useRef<HTMLDivElement>(null);
 	const stack = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
@@ -81,7 +83,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 			const next = shared || (buttons.length > 1 && !fits) ? (shared && dockButton ? [dockButton, ...buttons] : buttons).map(button => {
 				let key = keys.get(button);
 				if (key === undefined) { key = sequence++; keys.set(button, key); }
-				return { key, button, label: button.getAttribute("aria-label") || button.title || button.textContent?.trim() || "Transcript action",
+				return { key, button, label: button.getAttribute("aria-label") || button.title || button.textContent?.trim() || t("transcript.action"),
 					disabled: button.disabled, dockOnly: button === dockButton };
 			}) : NO_OVERFLOW;
 			const modeChanges = actions.hasAttribute("data-overflow") !== (next.length > 0);
@@ -124,7 +126,7 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 			sharedDockButton.current = null;
 			dockButton?.removeAttribute("data-shared-dock-action");
 		};
-	}, [interactions, dockNeighborId]);
+	}, [interactions, dockNeighborId, t]);
 
 	useLayoutEffect(() => {
 		const row = rail.current?.parentElement;
@@ -176,11 +178,11 @@ export function TranscriptEntryActions({ children, atAnchor = false, dockNeighbo
 		}}>
 		<div ref={stack} className="lh-transcript-action-buttons" data-overflow={hasOverflow ? "" : undefined}>{children}</div>
 		{hasOverflow && <Button ref={trigger} type="button" variant="ghost" size="icon-xs" data-transcript-action-trigger=""
-			aria-label="Transcript actions" title="Transcript actions" aria-haspopup="menu" aria-expanded={showMenu} aria-controls={showMenu ? menuId : undefined}
+			aria-label={t("transcript.actions")} title={t("transcript.actions")} aria-haspopup="menu" aria-expanded={showMenu} aria-controls={showMenu ? menuId : undefined}
 			className={TRANSCRIPT_QUIET_ACTION_INK} onClick={() => setOpen(value => !value)}>
 			<EllipsisVerticalIcon aria-hidden className="size-3.5" />
 		</Button>}
-		{showMenu && <MenuShell anchorRef={trigger} menuId={menuId} menuLabel="Transcript actions" testid="transcript-action-menu" preferredSide="down" fitViewport
+		{showMenu && <MenuShell anchorRef={trigger} menuId={menuId} menuLabel={t("transcript.actions")} testid="transcript-action-menu" preferredSide="down" fitViewport
 			menuClass="w-56 rounded-xl border border-border bg-popover p-1 text-xs shadow-lg"
 			onClose={reason => { setOpen(false); if (reason === "escape") trigger.current?.focus({ preventScroll: true }); return "closed"; }}>
 			{overflow.map(({ key, button, label, disabled, dockOnly }) => <button key={key} type="button" role="menuitem" data-transcript-menu-action={key} disabled={disabled}

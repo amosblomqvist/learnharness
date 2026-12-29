@@ -16,11 +16,11 @@ import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill 
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
-import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
 import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
 import { isPluginSessionKindId } from "@/src/core";
+import { useI18n } from "@/components/i18n-provider";
 import { graphPicksFor, sessionKindOf } from "@/components/session-kind-catalog";
 import { useKindCatalog } from "@/components/session-kind-icon";
 
@@ -130,6 +130,7 @@ export function DraftShell({
 	overlay?: ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
+	const { t } = useI18n();
 	const pathname = usePathname();
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const frameRef = useRef<HTMLDivElement>(null);
@@ -200,12 +201,12 @@ export function DraftShell({
 						<Conversation className="h-full min-w-0 flex-1" initial="instant">
 							<ConversationContent className="min-h-full gap-0 p-0">
 								<ConversationEmptyState
-									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : "New session") : mode === "practice" ? "New practice session" : "New session"}
+									title={pluginKind ? (pluginKind.available && pluginKind.label ? `New ${pluginKind.label} session` : t("home.newSession")) : mode === "practice" ? t("home.newPracticeSession") : t("home.newSession")}
 									description={
 										mode === "free" ? undefined
-											: mode === "teach" ? "The teacher will open by probing what you already know."
+											: mode === "teach" ? t("home.teacherOpening")
 											: graphPicks
-												? "Pick nodes from your knowledge graph, describe what you want to practice, or bring your own problem."
+												? t("home.practiceOpening")
 												: "Describe what you want to practice, or bring your own problem."
 									}
 								/>
@@ -220,7 +221,7 @@ export function DraftShell({
 									)}
 									setup={setupCta}
 								/>
-								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{t("home.openingFailure")}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
 										This kind of session needs the &ldquo;{pluginKind.pluginName}&rdquo; plugin, which is disabled or not installed.
@@ -242,7 +243,7 @@ export function DraftShell({
 										// input (owner refinement round, 2026-09-24) — no lesson has
 										// started yet, so the composer must not read like one is in
 										// flight.
-										placeholder={mode === "free" ? "Ask anything…" : mode === "practice" ? "What do you want to practice?" : "What do you want to learn?"}
+										placeholder={mode === "free" ? t("home.freePlaceholder") : mode === "practice" ? t("home.practicePlaceholder") : t("home.learnPlaceholder")}
 									/>
 								</div>
 								)}
@@ -280,6 +281,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	/** Plugin kinds: the server's first-paint resolution (page.tsx). */
 	initialKind?: DraftKind;
 }) {
+	const { t } = useI18n();
 	const router = useRouter();
 	const kindCatalog = useKindCatalog();
 	const pluginKindId = isPluginSessionKindId(mode) ? mode as PluginSessionKindId : null;
@@ -437,7 +439,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 								onClick={() => setSetupOpen(true)}
 								className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 							>
-								Set up your models
+								{t("home.setupModels")}
 							</button>
 						)
 					)

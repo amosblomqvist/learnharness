@@ -1,8 +1,9 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from "@codemirror/commands";
-import { EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, StateEffect, StateField, Text, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, keymap, runScopeHandlers, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { PluginUi } from "learnharness-plugin-api";
 import { codeHighlighting, type CodeSource } from "./highlighting.ts";
+import { t, type Locale } from "./i18n.ts";
 import { projectMarkdown, type CaretText, type RenderSpan } from "./markdown.ts";
 
 type MarkdownUi = Pick<PluginUi, "mountMarkdown">;
@@ -317,14 +318,17 @@ function syntaxMarks(highlight: PluginUi["highlightCode"], signal: AbortSignal,
   }, { decorations: plugin => plugin.decorations });
 }
 
-export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void) {
+export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, signal: AbortSignal, onEdit: (text: string) => void, locale: Locale = "en") {
   let external = false;
   let blurredSelection: EditorSelection | undefined;
+  const attributes = new Compartment();
+  const contentAttributes = (activeLocale: Locale) =>
+    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": t(activeLocale, "editor.ariaLabel"), spellcheck: "true" });
   const registerTab = typeof ui.registerEditorTabHandler === "function" ? ui.registerEditorTabHandler.bind(ui) : undefined;
   const doc = Text.of(text.split(/\r\n?|\n/));
   const view = new EditorView({ parent: container, state: EditorState.create({ doc, selection: { anchor: doc.length }, extensions: [
     history(), keymap.of([...defaultKeymap, ...historyKeymap, ...(registerTab ? [indentWithTab] : [])]), EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ class: "lh-prose", "aria-label": "Session notes", spellcheck: "true" }),
+    attributes.of(contentAttributes(locale)),
     EditorView.domEventObservers({ focus() { blurredSelection = undefined; }, blur(event, view) {
       // CodeMirror's legacy clipboard fallback can focus a temporary input
       // inside the editor's slot without moving the user to another surface.
@@ -373,6 +377,9 @@ export function mountEditor(container: HTMLElement, ui: EditorUi, text: string, 
           annotations: isolateHistory.of("full"),
         });
       } finally { external = false; }
+    },
+    setLocale(nextLocale: Locale) {
+      view.dispatch({ effects: attributes.reconfigure(contentAttributes(nextLocale)) });
     },
     dispose() { tab?.dispose(); view.destroy(); },
   };

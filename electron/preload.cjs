@@ -96,6 +96,7 @@ contextBridge.exposeInMainWorld("lh", {
 	},
 	expandWindow: (minimumCssWidth) => minimumCssWidth === undefined ? ipcRenderer.send("lh:expand-window") : ipcRenderer.send("lh:expand-window", minimumCssWidth),
 	setAppearance: (a) => ipcRenderer.send("lh:appearance", a),
+	setLocale: (locale) => ipcRenderer.send("lh:locale", locale),
 	onZoom: (cb) => {
 		const listener = (_event, factor) => cb(factor);
 		ipcRenderer.on("lh:zoom", listener);

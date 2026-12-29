@@ -7,6 +7,7 @@ import type { CallUsage, JobKind, JobRecord } from "@/src/core";
 import { isModelsRefusal, isProviderKeyRefusal, subscriptionLabel, subscriptionLabels } from "@/src/core";
 import { formatTokens, planCostLabel } from "@/components/usage-format";
 import { useServerEvent, useServerResync } from "@/components/server-events";
+import { useI18n } from "@/components/i18n-provider";
 
 /**
  * THE BACKGROUND-AGENTS SECTION (owner, sidebar round — the successor of
@@ -327,6 +328,7 @@ const KIND_ICON: Record<JobKind, typeof SearchIcon> = {
 type AbortState = "pending" | "failed";
 
 export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
+	const { t } = useI18n();
 	const ctx = useContext(ActivityContext);
 	const feed = feedProp ?? ctx.feed;
 	const refresh = ctx.refresh;
@@ -385,9 +387,9 @@ export function ActivitySection({ feed: feedProp }: { feed?: ActivityFeed }) {
 		<section data-testid="activity-section" className="border-t border-border px-3 pb-3 pt-2">
 			<div className="mb-1 flex items-center gap-1.5 text-xs uppercase tracking-widest text-muted-foreground/70">
 				<ActivityIcon className="size-3" />
-				Background agents
+				{t("activity.title")}
 				{blobs.length > 0 && (
-					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title="Total running cost (inferred)">
+					<span className="ml-auto tabular-nums" data-testid="activity-total-cost" title={t("activity.totalCostTitle")}>
 						{planCostLabel(totalCost, subscriptionLabels(blobs.map((blob) => blob.model)))}
 				</span>
 				)}
@@ -427,21 +429,39 @@ function ActivityBlobRow({
 	abortState: AbortState | undefined;
 	onAbort: () => void;
 }) {
+	const { t } = useI18n();
 	const Icon = blob.process === "extraction" ? WaypointsIcon : (blob.jobKind && KIND_ICON[blob.jobKind]) || BotIcon;
+	const phaseLabel = (phase: string | undefined) => {
+		if (!phase) return t("activity.phase.running");
+		switch (phase) {
+			case "running": return t("activity.phase.running");
+			case "extracting": return t("activity.phase.extracting");
+			case "auditing": return t("activity.phase.auditing");
+			case "merging": return t("activity.phase.merging");
+			case "embedding": return t("activity.phase.embedding");
+			default: return phase;
+		}
+	};
 	const label =
 		blob.process === "extraction"
-			? `Extraction — ${blob.phase ?? "running"}`
+			? t("activity.extraction", { phase: phaseLabel(blob.phase) })
 			: blob.jobKind === "research"
-				? "Researcher"
+				? t("activity.kind.research")
 				: blob.jobKind === "demo"
-					? "Demo builder"
+					? t("activity.kind.demo")
 					: blob.jobKind === "visual"
-						? "Figure maker"
+						? t("activity.kind.visual")
 						: blob.jobKind === "pdf"
-							? "PDF reader"
+							? t("activity.kind.pdf")
 							: blob.jobKind === "plugin"
-								? "Plugin worker"
-								: "Sub-agent";
+								? t("activity.kind.plugin")
+								: t("activity.kind.subagent");
+	const displayTitle = blob.jobKind === "plugin" && blob.title === "Plugin worker" ? t("activity.pluginWorker") : blob.title;
+	const displayActivity = blob.activity === "needs model setup"
+		? t("activity.needsModelSetup")
+		: blob.activity === "needs a provider key"
+			? t("activity.needsProviderKey")
+			: blob.activity;
 	return (
 		<div
 			data-testid={`activity-blob-${blob.process}`}
@@ -457,12 +477,12 @@ function ActivityBlobRow({
 				>
 					<Icon className="size-3.5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
-						<span className="block truncate font-medium text-card-foreground" title={blob.title}>
-							{blob.title}
+						<span className="block truncate font-medium text-card-foreground" title={displayTitle}>
+							{displayTitle}
 						</span>
-						{blob.activity ? (
-							<span className="block truncate text-muted-foreground" title={blob.activity}>
-								{blob.activity}
+						{displayActivity ? (
+							<span className="block truncate text-muted-foreground" title={displayActivity}>
+								{displayActivity}
 							</span>
 						) : (
 							<span className="block truncate text-muted-foreground/80">{label}</span>
@@ -481,8 +501,8 @@ function ActivityBlobRow({
 					data-testid="activity-abort"
 					onClick={onAbort}
 					disabled={abortState !== undefined}
-					title={abortState === "failed" ? "Abort failed — try again" : "End this background process"}
-					aria-label={`End ${label} in ${blob.title}`}
+					title={abortState === "failed" ? t("activity.abortFailed") : t("activity.endTitle")}
+					aria-label={t("activity.endAria", { label, title: displayTitle })}
 					className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground/70 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
 				>
 					<SquareIcon className="size-3" />
@@ -502,15 +522,15 @@ function ActivityBlobRow({
 						</span>
 					</div>
 					<div className="flex flex-col gap-1 text-muted-foreground">
-						{blob.activity && <div className="break-words">{blob.activity}</div>}
+						{displayActivity && <div className="break-words">{displayActivity}</div>}
 						<div className="flex justify-between gap-2">
-							<span>Cost</span>
+							<span>{t("activity.cost")}</span>
 							<span className="tabular-nums text-card-foreground">
 								{planCostLabel(blob.cost, subscriptionLabel(blob.model))}
 							</span>
 						</div>
 						<div className="flex justify-between gap-2">
-							<span>Context</span>
+							<span>{t("activity.context")}</span>
 							<span className="tabular-nums text-card-foreground" data-testid="activity-blob-context">
 								{blob.context === null
 									? "—"
@@ -519,25 +539,25 @@ function ActivityBlobRow({
 						</div>
 						{blob.model && (
 							<div className="flex justify-between gap-2">
-								<span>Model</span>
+								<span>{t("activity.model")}</span>
 								<span className="truncate text-card-foreground">{blob.model}</span>
 							</div>
 						)}
 						{blob.steps !== undefined && (
 							<div className="flex justify-between gap-2">
-								<span>Steps</span>
+								<span>{t("activity.steps")}</span>
 								<span className="tabular-nums text-card-foreground">{blob.steps}</span>
 							</div>
 						)}
 						{blob.sessionId && (
 							<a href={`/chat/${encodeURIComponent(blob.sessionId)}`} className="text-primary hover:underline">
-								Open session →
+								{t("activity.openSession")}
 							</a>
 						)}
 					</div>
 					<div className="mt-2 text-muted-foreground/80">
-					{abortState === "failed" && "Abort failed — try again"}
-					{abortState === "pending" && "Stopping…"}
+					{abortState === "failed" && t("activity.abortFailed")}
+					{abortState === "pending" && t("common.stopping")}
 				</div>
 				</div>
 			)}

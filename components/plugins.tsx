@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { SERVER_EVENT_TYPES, type PluginFrontendModule, type ServerEvent } from "@/src/core";
+import { useI18n } from "@/components/i18n-provider";
 import { useNotifyHub } from "@/components/server-events";
 import { PluginFrontendManager, type PluginHost, type PluginMount, type PluginSnapshot } from "@/components/plugin-manager";
 import { createPluginUiStore, PluginUiHost } from "@/components/plugin-ui-host";
@@ -89,9 +90,29 @@ export function PluginsProvider({ children }: { children: ReactNode }) {
 	routerRef.current = router;
 	const [manager, setManager] = useState<PluginFrontendManager | null>(null);
 	const [uiStore, setUiStore] = useState<ReturnType<typeof createPluginUiStore> | null>(null);
+	const i18n = useI18n();
+	const i18nRef = useRef(i18n);
+	i18nRef.current = i18n;
+	const localeListenersRef = useRef<Set<(locale: "en" | "ru") => void>>(new Set());
+	useEffect(() => {
+		for (const listener of localeListenersRef.current) {
+			try { listener(i18n.locale); } catch { /* plugin listener errors must not break host */ }
+		}
+	}, [i18n.locale]);
 	useEffect(() => {
 		if (!window.__lhPluginWindow || window.__lhPluginWindow.disposed) {
 			window.__lhPluginWindow = createPluginWindowOwner({
+				i18n: {
+					get locale() { return i18nRef.current.locale; },
+					t: (key, values) => i18nRef.current.t(key as Parameters<typeof i18n.t>[0], values),
+					formatDate: (value, options) => i18nRef.current.formatDate(value, options),
+					formatNumber: (value, options) => i18nRef.current.formatNumber(value, options),
+					plural: (count, forms) => i18nRef.current.plural(count, forms),
+					onChange: (listener) => {
+						localeListenersRef.current.add(listener);
+						return () => { localeListenersRef.current.delete(listener); };
+					},
+				},
 				reservedCodeBlockLanguages: [BUILTIN_MERMAID_LANGUAGE], reservedToolNames: reservedToolRendererNames(),
 				fetch: (...args) => fetch(...args), importModule: importPluginModule,
 				pathname: () => window.location.pathname, navigate: path => routerRef.current.push(path),

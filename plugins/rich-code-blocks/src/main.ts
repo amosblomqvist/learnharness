@@ -1,9 +1,12 @@
 import type { PluginFrontendContext, PluginSettingsSchema, PluginWidgetHandle } from "learnharness-plugin-api";
-import { FAMILIES, LABELS, LANGUAGES, parseSettings, type Family, type Settings } from "./contract.ts";
+import { FAMILIES, LANGUAGES, familyLabel, parseSettings, type Family, type Settings } from "./contract.ts";
+import { onLocaleChange, resolveLocale, type HasI18n, type Locale } from "./i18n.ts";
 import { RenderService } from "./render.ts";
 
 export async function activate(ctx: PluginFrontendContext): Promise<() => void> {
-  const rendering = new RenderService();
+  const i18nHost = ctx as unknown as HasI18n;
+  let locale: Locale = resolveLocale(i18nHost);
+  const rendering = new RenderService(locale);
   let current: Settings | undefined;
   let registration: PluginWidgetHandle<PluginSettingsSchema> | undefined;
   const renderers = new Map<Family, () => void>();
@@ -11,7 +14,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   let disposed = false;
   let resync: Promise<void> = Promise.resolve();
   const rows = (settings: Settings): PluginSettingsSchema["rows"] => FAMILIES.map(family => ({
-    key: family, type: "toggle" as const, label: LABELS[family], value: settings[family],
+    key: family, type: "toggle" as const, label: familyLabel(family, locale), value: settings[family],
     async onChange(enabled: boolean) {
       const accepted = await ctx.call("set-family", { family, enabled });
       if (!disposed && !ctx.signal.aborted) apply(accepted);
@@ -19,7 +22,7 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }));
   function apply(value: unknown): void {
     if (disposed || ctx.signal.aborted) return;
-    const next = parseSettings(value);
+    const next = parseSettings(value, locale);
     if (current && next.revision <= current.revision) return;
     const familiesChanged = !current || FAMILIES.some(family => current![family] !== next[family]);
     current = next;
@@ -57,6 +60,12 @@ export async function activate(ctx: PluginFrontendContext): Promise<() => void> 
   }));
   subscriptions.push(ctx.onResync(() => {
     void refresh().catch(error => { if (!disposed) console.error("Rich code blocks settings resync failed; retaining the last accepted settings.", error); });
+  }));
+  subscriptions.push(onLocaleChange(i18nHost, next => {
+    if (disposed || ctx.signal.aborted || next === locale) return;
+    locale = next;
+    rendering.setLocale(next);
+    if (current && registration) registration.update({ rows: rows(current) });
   }));
   try { await refresh(); }
   catch (error) { dispose(); throw error; }

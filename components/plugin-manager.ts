@@ -4,7 +4,8 @@ import type {
 	PluginActionContext, PluginActionPlacement, PluginSettingsRegistration, PluginPageActionContext, PluginActionShortcut, CommunityOffer,
 	PluginSelection, PluginSelectionAction, PluginTranscriptEntry, PluginTranscriptEntryAction, PluginTranscriptEntryActionRegistration, PluginTranscriptEntryButton,
 	PluginRegisteredSidePanel, PluginSidePanelContext, PluginSidePanelRegistration, PluginSurfaceTarget, PluginTopBarItem, PluginTopBarMountContext,
-	PluginRegisteredPageWindow, PluginPageWindowRegistration, PluginQuestionRenderer, PluginQuestionMountContext, PluginQuestionEditorProps,
+	PluginRegisteredPageWindow, PluginPageWindowRegistration, PluginI18n,
+	PluginQuestionRenderer, PluginQuestionMountContext, PluginQuestionEditorProps,
 	PluginQuestionGradingOutcome, JsonValue, PluginProblemRenderer, PluginConcludeRenderer, PluginProblemEditorProps, PluginProblemMountContext, PluginProblemProcessingOutcome,
 } from "@/src/core";
 
@@ -173,6 +174,7 @@ interface Lifecycle {
 	error?: string;
 }
 export interface PluginHost {
+	i18n?: PluginI18n;
 	/** Exclusive claims supplied by the actual host UI, not backend tool lists. */
 	reservedCodeBlockLanguages?: readonly string[];
 	reservedToolNames?: readonly string[];
@@ -551,6 +553,7 @@ export class PluginFrontendManager {
 		let ui: import("@/src/core/plugin-ui").PluginUi | undefined;
 		const context: PluginFrontendContext = {
 			manifest, signal: life.controller.signal,
+			i18n: this.host.i18n ?? { locale: "en", t: key => key, formatDate: value => new Intl.DateTimeFormat("en-US").format(new Date(value)), formatNumber: value => new Intl.NumberFormat("en-US").format(value), plural: (_count, forms) => forms.other },
 			cleanup: cleanup => { this.addCleanup(life, cleanup); },
 			registerView: view => register(life.views, view, "mount"),
 			registerRecordView: view => {

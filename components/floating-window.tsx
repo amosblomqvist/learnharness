@@ -5,6 +5,7 @@ import { GripVertical, Pin, PinOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { HostCloseButton } from "./host-close-button";
+import { useI18n } from "@/components/i18n-provider";
 import { fitFloatingFrame, resizeFloatingFrame, type FloatingFrame, type FloatingPlacement, type FloatingResizeEdge, type FloatingViewport } from "./floating-window-geometry";
 
 function windowControlsOverlay(win: Window) {
@@ -183,12 +184,13 @@ export function FloatingPinButton({ onClick, unpin = false, preserveFocus = fals
 export function FloatingWindowHeader({ title, startDrag, icon, actions, close, closeLabel, testId }: {
 	title: string; startDrag?: StartDrag; icon?: ReactNode; actions?: ReactNode; close(): void; closeLabel: string; testId?: string;
 }) {
+	const { t } = useI18n();
 	return <div className={cn("flex shrink-0 items-center gap-1.5", startDrag && "cursor-grab touch-none select-none active:cursor-grabbing")}
 		data-testid={testId} onPointerDown={startDrag}>
 		{startDrag && <GripVertical aria-hidden="true" className="-ml-1 size-3.5 text-muted-foreground" />}
 		{icon}
 		<span className="min-w-0 flex-1 truncate font-ui text-xs text-muted-foreground">{title}</span>
 		{actions}
-		<HostCloseButton data-floating-window-close="" aria-label={closeLabel} title="Close" onClick={close} />
+		<HostCloseButton data-floating-window-close="" aria-label={closeLabel} title={t("common.close")} onClick={close} />
 	</div>;
 }

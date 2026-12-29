@@ -14,7 +14,9 @@ import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCaptur
 import { acquireNativeWorkerRequest, createWorkerRequestScope } from "../worker-request-admission.ts";
 import { guardSavedWorkStream, savedWorkAvailable, savedWorkRevoked } from "../saved-work-consumption.ts";
 import type { PdfResult, PdfToolInput } from "../../core/contracts.ts";
+import type { LearningLanguage } from "../../core/settings.ts";
 import { getHeadless, type HeadlessApi } from "./headless.ts";
+import { withLearningLanguage } from "../learning-language.ts";
 import { pdfExtract, pdfInfo, pdfProbe, pdfSearch, type PdfSearchHit } from "./pdf-ops.ts";
 
 /**
@@ -70,6 +72,7 @@ const RENDER_BATCH_CAP = 6;
 const EXTRACT_CAP = 24_000;
 
 export interface PdfReaderOptions {
+	learningLanguage?: LearningLanguage;
 	engine?: PiEngine;
 	abortSignal?: AbortSignal;
 	onUsage?: (usage: Usage) => void;
@@ -331,7 +334,7 @@ export async function runPdfReaderAgent(
 				identity: APP_IDENTITY,
 				sessionId,
 				initialState: {
-					systemPrompt: INSTRUCTIONS,
+					systemPrompt: withLearningLanguage(INSTRUCTIONS, opts.learningLanguage),
 					model: engine.model,
 					thinkingLevel: reasoning,
 					tools: agentTools,
@@ -422,7 +425,7 @@ export async function runPdfReaderAgent(
 		for (let iteration = 0; maxIterations === undefined || iteration < maxIterations; iteration++) {
 			const result = await streamOnce(
 				streamEngine,
-				INSTRUCTIONS,
+				withLearningLanguage(INSTRUCTIONS, opts.learningLanguage),
 				messages,
 				toolDeclarations,
 				sessionId,

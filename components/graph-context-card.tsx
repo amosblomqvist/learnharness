@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
+import { useI18n } from "@/components/i18n-provider";
 import { cn } from "@/lib/utils";
 
 /**
@@ -21,9 +22,21 @@ export interface GraphContextData {
 }
 
 export function GraphContextCard({ data }: { data: GraphContextData }) {
+	const { t, plural } = useI18n();
 	const [open, setOpen] = useState(false);
 	const { propositions = [], chains = [] } = data ?? {};
-	const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+	const propLabel = plural(propositions.length, {
+		one: t("graph.count.proposition.one", { count: propositions.length }),
+		few: t("graph.count.proposition.few", { count: propositions.length }),
+		many: t("graph.count.proposition.many", { count: propositions.length }),
+		other: t("graph.count.proposition.other", { count: propositions.length }),
+	});
+	const chainLabel = plural(chains.length, {
+		one: t("graph.count.chain.one", { count: chains.length }),
+		few: t("graph.count.chain.few", { count: chains.length }),
+		many: t("graph.count.chain.many", { count: chains.length }),
+		other: t("graph.count.chain.other", { count: chains.length }),
+	});
 	return (
 		<div data-testid="graph-context-card">
 			<button
@@ -33,10 +46,10 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 				className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-dashed border-border/70 px-3 py-2 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
 			>
 				<ChevronRightIcon aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-				<span className="font-medium">Graph context</span>
+				<span className="font-medium">{t("graph.context.title")}</span>
 				<span className="min-w-0 flex-1 truncate">
-					{noun(propositions.length, "proposition", "propositions")}
-					{chains.length > 0 ? ` · ${noun(chains.length, "chain", "chains")}` : ""}
+					{propLabel}
+					{chains.length > 0 ? ` · ${chainLabel}` : ""}
 				</span>
 			</button>
 			{open && (

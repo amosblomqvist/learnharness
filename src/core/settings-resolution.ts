@@ -205,6 +205,8 @@ export function resolveSettings(record: UserSettings | null): EffectiveSettings 
 	return {
 		general: {
 			autoUpdate: record?.general?.autoUpdate ?? FACTORY_SETTINGS.general.autoUpdate,
+			locale: record?.general?.locale ?? FACTORY_SETTINGS.general.locale,
+			learningLanguage: record?.general?.learningLanguage ?? FACTORY_SETTINGS.general.learningLanguage,
 		},
 		dictation: { ...FACTORY_SETTINGS.dictation, ...record?.dictation },
 		agent: {

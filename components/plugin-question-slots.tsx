@@ -9,6 +9,7 @@ import { ToolContentResponse } from "./ai-elements/message";
 import { ThinkingBlock } from "./thinking-block";
 import { StatusBadge } from "./ui/status-badge";
 import { readOutcomeBadge } from "./plugin-badge";
+import { useI18n } from "@/components/i18n-provider";
 
 export function questionMountContext(snapshot: PluginSavedQuestionSnapshot, chatId: string, signal: AbortSignal): PluginQuestionMountContext<JsonValue, PluginSavedQuestionSnapshot["input"]> {
 	return Object.freeze({ input: freezePluginQuestionValue(clonePluginQuestionJson(snapshot.input)) as unknown as PluginSavedQuestionSnapshot["input"], chatId, questionId: snapshot.questionId, contractVersion: snapshot.contractVersion, variant: snapshot.variant, signal });
@@ -101,13 +102,14 @@ export function PluginQuestionPresentation({ snapshot, chatId, registration, ans
 }
 
 export function PluginQuestionAnswered({ snapshot, answer, chatId, registration }: { snapshot: PluginSavedQuestionSnapshot; answer: PluginQuestionAnswer; chatId: string; registration?: QuestionRendererRegistration }) {
+	const { t } = useI18n();
 	const headerRoot = useRef<HTMLSpanElement>(null);
 	const footerRoot = useRef<HTMLDivElement>(null);
 	return <div data-testid="plugin-question-answered" data-plugin-mount="" className="rounded-2xl border bg-card px-4 py-3">
 		<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.label}<span ref={headerRoot} className="inline-flex items-center" /></div>
 		<PluginQuestionPresentation snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} headerRoot={headerRoot} footerRoot={footerRoot} />
 		{(answer.thinking !== undefined || !!answer.images?.thinking?.length) && <ThinkingBlock
-			testId="your-thinking" label="YOUR THINKING" text={answer.thinking ?? ""} images={answer.images?.thinking} inCard
+			testId="your-thinking" label={t("question.yourThinking")} text={answer.thinking ?? ""} images={answer.images?.thinking} inCard
 		/>}
 		<div ref={footerRoot} />
 	</div>;

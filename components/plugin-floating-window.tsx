@@ -8,6 +8,7 @@ import { fitFloatingFrame, type FloatingFrame, type FloatingViewport } from "./f
 import { InteractionLayerOwner, isInteractionElementVisible, useInteractionLayer, type CloseOutcome } from "./interaction-layers";
 import type { SurfaceBoundary } from "./plugin-surface-targets";
 import { enterRegion } from "./plugin-surface-shell";
+import { useI18n } from "@/components/i18n-provider";
 
 export function defaultPluginFloatingFrame(boundary: SurfaceBoundary, viewport: FloatingViewport) {
 	const area = boundary.body.getBoundingClientRect();
@@ -33,6 +34,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 	onFrameCommit?(frame: FloatingFrame): void;
 	children: ReactNode;
 }) {
+	const { t } = useI18n();
 	const id = useId();
 	const root = useRef<HTMLDivElement>(null);
 	const box = useRef<HTMLDivElement>(null);
@@ -99,7 +101,7 @@ export function PluginFloatingWindow({ title, pluginId, viewId, boundary, opener
 			<FloatingWindow boxRef={box} title={title} place={place} zIndex={layer.order} className="pointer-events-auto" avoidWindowControls onPlaced={onPlaced} initialFrame={rememberedFrame} onFrameCommit={onFrameCommit}
 				testId="plugin-floating-window" resizeTestPrefix="plugin-floating-resize" docked={docked}>
 				{drag => <>
-					{!docked && <FloatingWindowHeader title={title} startDrag={drag} close={requestClose} closeLabel={`Close ${title}`}
+					{!docked && <FloatingWindowHeader title={title} startDrag={drag} close={requestClose} closeLabel={t("panel.closeTab", { title })}
 						actions={dock && <PageWidgetPin title={title} dock={dock} />} />}
 					<div className={`${docked ? "" : "mt-3 "}min-h-0 w-full flex-1 overflow-y-auto`}>{children}</div>
 				</>}

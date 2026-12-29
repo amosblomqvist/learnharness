@@ -10,6 +10,7 @@ import { highlightRange } from "./citation-source";
 import { PATH_SOURCE_ATTRIBUTE } from "./path-input-dom";
 import { UPDATE_CITATION_EVENT, type UpdateCitationDetail } from "./path-input";
 import { resolveCitationRange } from "./selection-text";
+import { useI18n } from "@/components/i18n-provider";
 
 /** The comment popover for one composer citation: anchored to the cited
  *  tutor text (highlighted while open), else to the chip. */
@@ -21,6 +22,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	/** Save-and-send: the composer's own send, run after the link updates. */
 	onSend: () => void;
 }) {
+	const { t } = useI18n();
 	const anchorRef = useRef<HTMLElement | null>(null);
 	const draftRef = useRef<string | null>(null);
 	const { citation } = target;
@@ -74,7 +76,7 @@ export function CitationCommentPopover({ target, transcript, composer, onClose, 
 	};
 
 	return (
-		<AnchoredPopover testid="citation-comment-popover" title="Edit citation comment" anchorRef={anchorRef}
+		<AnchoredPopover testid="citation-comment-popover" title={t("citation.editComment")} anchorRef={anchorRef}
 			getAnchorRect={getAnchorRect} legacyPlacement outsideAnchor className="w-80 rounded-xl border bg-popover p-2 text-sm shadow-xl"
 			onFocusOut={() => dismiss("focus-out")} onClose={reason => dismiss(reason === "escape" ? "escape" : "outside")}>
 			<CitationCommentEditor
