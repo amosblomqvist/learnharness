@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { AnsweredCard } from "../components/answered-card.tsx";
+import { SessionModel } from "../components/session-core.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
 import { questionCardStandIn } from "../components/question-dock.tsx";
 import { AppearanceProvider } from "../components/settings/appearance.tsx";
 import { DEFAULT_THEME } from "../src/core/themes.ts";
@@ -146,4 +148,41 @@ test("the question card stand-in mirrors the pending card: options, I don't know
 	assert.equal(ask.options.firstElementChild!.children.length, 2, "option + the empty Other field");
 	assert.ok(ask.options.firstElementChild!.firstElementChild!.lastElementChild!.classList.contains("min-w-0"), "ask option label shrinks like the pending row");
 	assert.equal(ask.confidence, null);
+});
+
+test("answered card: a stream update elsewhere in the chat does not render it again", async () => {
+	const answer = buildAnswer(quizQD(), { values: ["Zero"], confidence: 70 });
+	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+	const assistant = (content: unknown[]) => ({ role: "assistant", api: "x", provider: "x", model: "x", usage, stopReason: "stop", timestamp: 1, content });
+	const model = new SessionModel({ chatId: "c", initialMessages: [
+		{ ...assistant([{ type: "toolCall", id: "q1", name: "quiz", arguments: quizInput }]), id: "m1", stopReason: "toolUse" },
+		{ role: "toolResult", id: "m2", toolCallId: "q1", toolName: "quiz", content: [{ type: "text", text: "Zero" }], details: answer, isError: false, timestamp: 1 },
+	] as unknown as LhMessage[] });
+	const quiz = () => model.getState().messages.flatMap((m) => m.parts).find((part) => part.type === "tool-quiz")!;
+	model.applyWireEvent({ type: "message_start", message: assistant([]) });
+	const before = quiz();
+	assert.equal(before.state, "output-available");
+	// One counting stand-in per saved answer object: a render reads it.
+	let reads = 0;
+	const seen = new Map<unknown, typeof answer>();
+	const counted = (output: unknown) => {
+		if (!seen.has(output)) seen.set(output, new Proxy(output as typeof answer, { get(target, key, receiver) { reads++; return Reflect.get(target, key, receiver); } }));
+		return seen.get(output)!;
+	};
+	const appearance = { adaptiveQuestions: false };
+	const host = document.createElement("div"); document.body.append(host);
+	const root = createRoot(host);
+	const render = (part: typeof before) => act(async () => root.render(
+		<AppearanceProvider initialAppearance={appearance} initialTheme={DEFAULT_THEME}>
+			<AnsweredCard answer={counted(part.output)} input={part.input} toolCallId={part.toolCallId} toolName="quiz" />
+		</AppearanceProvider>,
+	));
+	try {
+		await render(before);
+		const mounted = reads;
+		assert.ok(mounted > 0);
+		model.applyWireEvent({ type: "message_update", message: assistant([{ type: "text", text: "next" }]) });
+		await render(quiz());
+		assert.equal(reads, mounted);
+	} finally { await act(async () => root.unmount()); host.remove(); }
 });
