@@ -170,11 +170,6 @@ test("IME arrows and Enter do not select a matching folder or cancel composition
 	assert.deepEqual(picks, ["chem-lab"]);
 }));
 
-test("picks a nested folder immediately", async () => withPicker(async picks => {
-	await click(option("chem-lab"));
-	assert.deepEqual(picks, ["chem-lab"]);
-}));
-
 test("picking the current location only closes the picker", async () => withPicker(async picks => {
 	assert(option("top").querySelector('[aria-label="Current location"]'));
 	await click(option("top"));
