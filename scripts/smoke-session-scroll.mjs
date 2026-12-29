@@ -338,7 +338,15 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await heldTrace("an inner wheel burst reaching the top never moves the transcript", async () => {
 						await page.$eval(region, el => { el.scrollTop = 20; });
 						await page.mouse.move(nested.x, nested.y);
-						for (const deltaY of [-120, -100, -90, -70, -50, -30, -10]) await page.mouse.wheel({ deltaY });
+						await page.mouse.wheel({ deltaY: -120 });
+						await page.waitForFunction(selector => document.querySelector(selector).scrollTop === 0, {}, region);
+						// A small sideways/diagonal or stationary sample during
+						// trackpad inertia leaves native inner ownership intact.
+						await page.$eval(region, el => {
+							el.dispatchEvent(new WheelEvent("wheel", { deltaX: 2, deltaY: -1, bubbles: true, cancelable: true }));
+							el.dispatchEvent(new WheelEvent("wheel", { deltaX: 0, deltaY: 0, bubbles: true, cancelable: true }));
+						});
+						for (const deltaY of [-100, -90, -70, -50, -30, -10]) await page.mouse.wheel({ deltaY });
 						await page.waitForFunction(selector => document.querySelector(selector).scrollTop === 0, {}, region);
 						assert.equal(await page.$(bar), null);
 						assert.equal(await page.$(`${overlay}[data-dock-pulling]`), null);

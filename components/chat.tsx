@@ -3401,7 +3401,11 @@ export function DockOverlay({
 				if (!inside && event.cancelable) event.preventDefault();
 				return true;
 			}
-			if (boundary !== overlay || !vertical) innerWheel.reset();
+			// Small horizontal/diagonal samples can be part of the same
+			// trackpad burst. Leave them native without discarding its inner
+			// ownership; a modifier, a plugin claim or leaving this dock is
+			// instead a distinct interaction.
+			if (boundary !== overlay || event.ctrlKey || event.shiftKey || event.defaultPrevented) innerWheel.reset();
 			if (!vertical || inside) {
 				resistance.reset();
 				return false;

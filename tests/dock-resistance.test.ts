@@ -50,6 +50,7 @@ test("scroll surplus drains monotonically and exactly instead of jumping", () =>
 test("inner scroll owns a continuing wheel burst through its edge", () => {
 	const gesture = createDockInnerWheel();
 	assert.equal(gesture.owns(-120, true, 0), true);
+	assert.equal(gesture.owns(0, false, 8), false, "stationary sample leaves ownership alone");
 	assert.equal(gesture.owns(-120, false, 16), true);
 	assert.equal(gesture.owns(-120, false, 170), true, "momentum renews inner ownership");
 	assert.equal(gesture.owns(-120, false, 170 + DOCK_WHEEL_IDLE_MS), false, "fresh intent uses its full resistance");
