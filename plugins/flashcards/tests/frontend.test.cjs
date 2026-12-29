@@ -1343,3 +1343,23 @@ if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
 }
+
+test('Edit new flashcard opens the created card, not the reviewed one', async () => {
+  const h = await setup(h => {
+    Object.assign(h.overrides, {
+      'ask-side-question': () => ({ conversationId: 's1' }),
+      'get-side-question': () => ({ messages: [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'So.' }], answering: false }),
+      'create-side-question-card': async () => { const { propositionId, cueId } = await h.ctx.call('create-cue', { propositionId: 'p1', question: 'New?', answer: 'Yes.', requestId: 'r1' }); return { propositionId, cueId }; },
+    });
+  });
+  try {
+    click(h, 'Review', rowNode(h, 'deck:d1')); await flush(); click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    click(h, 'Ask a side question', surfaceRoot(h));
+    const panel = h.handles.findLast(handle => handle.kind === 'side-question');
+    await panel.props.onAsk('Why?'); await flush();
+    const act = async label => { await panel.props.actions.find(action => action.label === label).onSelect(); await flush(); };
+    await act('Create flashcard'); await act('Edit new flashcard');
+    const dialog = h.handles.findLast(handle => handle.kind === 'dialog').container;
+    assert.equal(dialog.getAttribute('aria-label'), 'Edit cue'); assert.equal(dialog.querySelector('textarea').value, 'New?');
+  } finally { h.dispose(); }
+});

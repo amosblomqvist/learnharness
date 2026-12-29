@@ -212,6 +212,7 @@ function fixture(document) {
         }
         return handle('tree', container, props, signal, render, () => { for (const entry of entries.values()) drop(entry); entries.clear(); });
       },
+      openSideQuestion(anchor, props, { signal }) { return handle('side-question', document.createElement('section'), props, signal); },
       openDialog(props, options) { return overlay('dialog', props, options); },
       openSurface(props, options) {
         if (arguments.length !== 2 || typeof props?.content !== 'function') throw new Error('Expected targetless openSurface(props, options)');

@@ -267,6 +267,26 @@ test('a failed generation can be tried again; a lost response never adds a secon
   assert.equal(h.workers.tasks.length, 2); assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
 });
 
+test('generation waits for a reply and tells the model which of several cards is under review', async t => {
+  const h = await setup(t);
+  for (const [requestId, question] of [['r1', 'Second?'], ['r2', 'Third?']]) await h.call('create-cue', { propositionId: 'manual:1', requestId, question, answer: 'Yes.' });
+  const cue = h.disk().propositions['manual:1'].cues[2];
+  const { conversationId } = await h.call('ask-side-question', { propositionId: 'manual:1', cueId: cue.id, question: 'Why?', requestId: 'r3' });
+  const create = () => h.call('create-side-question-card', { conversationId, propositionId: 'manual:1', cueId: cue.id, requestId: 'r4' });
+  await assert.rejects(create(), /Wait for a reply/); assert.equal(h.workers.tasks.length, 0);
+  h.agents.reply(conversationId, 'So.'); const created = create(); await flush();
+  assert.deepEqual(h.workers.tasks[0].input.cards.map(c => c.question), ['Third?', 'Question 1?', 'Second?']);
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await created;
+});
+
+test('creating a flashcard does not revive a review that already expired', async t => {
+  const h = await clarified(t);
+  await h.call('set-memberships', { propositionId: 'manual:1', deckIds: ['d1'] });
+  // Rating an outdated ticket must stay refused after another change.
+  await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  await h.click('Good'); assert.equal(h.disk().reviews.length, 0);
+});
+
 test('accepted generation still saves its card after the review closes', async t => {
   const h = await clarified(t); await h.act();
   h.controller.dispose(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
