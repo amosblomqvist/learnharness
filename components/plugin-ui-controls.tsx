@@ -208,6 +208,8 @@ function ChoiceLabel({ option, renderContent, descriptionId }: { option: PluginC
 		{option.description !== undefined && <span id={descriptionId} className="lh-prose block text-xs text-muted-foreground"><HostMarkdown text={option.description} passiveLinks /></span>}
 	</>;
 }
+/** An aria-label replaces the row's visible text, so it has to carry the letter too. */
+const optionName = ({ letter, label }: PluginChoiceContent) => letter ? `${letter} ${label}` : label;
 export function PluginOptionList({ props, current, report, renderContent }: { props: PluginOptionListProps; current(): PluginOptionListProps; report: Report; renderContent: RenderContent }) {
 	const controller = useOptionalInteractionLayers();
 	const walk = useChoiceWalk('button[data-plugin-choice]');
@@ -231,7 +233,7 @@ export function PluginOptionList({ props, current, report, renderContent }: { pr
 			};
 			if (option.dontKnow) return <DontKnowOptionRow key={option.key} {...row}>{option.label}</DontKnowOptionRow>;
 			return <QuestionOptionRow key={option.key} {...row} multiple={props.mode === "multiple"} letter={option.letter}
-				aria-label={option.label} aria-describedby={option.description !== undefined ? descriptionId : undefined}><ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} /></QuestionOptionRow>;
+				aria-label={optionName(option)} aria-describedby={option.description !== undefined ? descriptionId : undefined}><ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} /></QuestionOptionRow>;
 		})}
 	</div>;
 }
@@ -239,7 +241,7 @@ export function PluginAnsweredOptions({ label, options, renderContent }: PluginA
 	const descriptionPrefix = useId();
 	return <div role="list" aria-label={label} className={ANSWERED_OPTION_LIST}>{options.map((option, index) => {
 		const descriptionId = `${descriptionPrefix}-${index}`;
-		return <AnsweredOptionRow key={option.key} role="listitem" aria-label={`${option.label}, ${option.selected ? "selected" : "not selected"}${option.correct === undefined ? "" : option.correct ? ", correct option" : ", incorrect option"}`}
+		return <AnsweredOptionRow key={option.key} role="listitem" aria-label={`${optionName(option)}, ${option.selected ? "selected" : "not selected"}${option.correct === undefined ? "" : option.correct ? ", correct option" : ", incorrect option"}`}
 			aria-describedby={option.description !== undefined ? descriptionId : undefined} selected={option.selected} correct={option.correct} letter={option.letter}>
 			<ChoiceLabel option={option} renderContent={renderContent} descriptionId={descriptionId} />
 		</AnsweredOptionRow>;

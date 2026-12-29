@@ -116,7 +116,7 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	const live = slot(target), answered = slot(target);
 	const handle = await mounted(() => ui.mountOptionList(live, { label: "Choices", mode: "single", options: rows, selected: ["a"], onChange: value => { chosen.push(value); } }, options));
 	await mounted(() => ui.mountAnsweredOptions(answered, { label: "Result", options: [
-		{ key: "a", label: "selected right", correct: true, selected: true }, { key: "b", label: "selected wrong", correct: false, selected: true },
+		{ key: "a", label: "selected right", letter: "A", correct: true, selected: true }, { key: "b", label: "selected wrong", correct: false, selected: true },
 		{ key: "c", label: "unselected right", correct: true, selected: false }, { key: "d", label: "unselected wrong", correct: false, selected: false },
 		{ key: "e", label: "ungraded selected", selected: true, description: "Feedback detail" }, { key: "f", label: "ungraded unselected", selected: false },
 	] }, options));
@@ -125,6 +125,7 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	assert.equal(c!.querySelector("a"), null, "markdown links inside an option are passive presentation"); assert.match(c!.textContent!, /Link.*math/s);
 	const description = document.getElementById(c!.getAttribute("aria-describedby")!);
 	assert.equal(description?.textContent, "Details"); assert.equal(description?.closest("[inert]"), null);
+	assert.deepEqual([a, b, c].map(row => row!.getAttribute("aria-label")), ["A Alpha", "Beta", "Gamma"], "a letter is part of the name, as on the app's own rows");
 	handle.focus(); assert.equal(document.activeElement, a);
 	await act(async () => { assert.equal(key(a!, "ArrowDown").defaultPrevented, true); }); assert.equal(document.activeElement, c); assert.deepEqual(chosen, []);
 	assert.equal(key(c!, "Enter").defaultPrevented, false, "the editor/host retains Enter ownership");
@@ -136,6 +137,7 @@ test("option selection stays controlled by stable keys, uses local walking, and 
 	assert.deepEqual(resultRows.map(row => row.querySelector('[data-mark]')?.getAttribute("data-mark") ?? null), ["check", "x", "check", null, null, null]);
 	assert.match(resultRows[0]!.className, /border-success\/60 bg-success\/10/); assert.match(resultRows[1]!.className, /border-error\/60 bg-error\/10/);
 	assert.match(resultRows[2]!.className, /border-success\/40/); assert.match(resultRows[4]!.className, /border-primary bg-accent/);
+	assert.equal(resultRows[0]!.getAttribute("aria-label"), "A selected right, selected, correct option");
 	assert.equal(resultRows[2]!.getAttribute("aria-label"), "unselected right, not selected, correct option");
 	const feedbackDetail = document.getElementById(resultRows[4]!.getAttribute("aria-describedby")!);
 	assert.equal(feedbackDetail?.textContent, "Feedback detail"); assert.equal(feedbackDetail?.closest("[inert]"), null);

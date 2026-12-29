@@ -901,7 +901,7 @@ or built-in Why semantics is added.
 
 **Question option presentation.** `mountOptionList` shares the native question-row
 shell and selection marks. It accepts options with unique stable `key`, accessible
-`label` (plain visible text by default), optional `letter`, `description` (Markdown),
+`label` (plain visible text by default), optional `letter` (part of the accessible name), `description` (Markdown),
 `disabled`, and either `markdown` or `content` as a visual label override. The latter
 is the usual signal-scoped `PluginUiContent`; it is a *noninteractive* slot, not a nested
 editor/button. Option Markdown uses the built-in renderer with passive links;
