@@ -8,6 +8,7 @@ import { parseHTML } from "linkedom";
 import { ActivityProvider, useActivity } from "../components/activity-dock.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 import {
 	CoverageMenuBlock,
 	CoverageMenuBody,
@@ -15,6 +16,7 @@ import {
 	CoverageRingDetail,
 	CoverageRingGlyph,
 	fetchGraphRead,
+	ringBasis,
 	requestExtract,
 	ringFill,
 	type SessionCoverage,
@@ -41,6 +43,19 @@ function coverage(over: Partial<SessionCoverage> = {}): SessionCoverage {
 		...over,
 	};
 }
+
+describe("ringBasis — follow the session's record", () => {
+	const graph = { enabled: true, chunkTokens: 4096 };
+	const record = { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true };
+	it("uses the plugin budget even when graph extraction is off", () => {
+		assert.deepEqual(ringBasis(coverage({ record }), { ...graph, enabled: false }), { status: "ready", chunkTokens: 500 });
+		assert.deepEqual(ringBasis(coverage(), graph), { status: "ready", chunkTokens: 4096 });
+	});
+	it("hides switched-off extraction and distinguishes an unavailable record", () => {
+		assert.equal(ringBasis(coverage({ record: { ...record, extraction: false } }), graph), null);
+		assert.deepEqual(ringBasis(coverage({ record: { ...record, available: false, chunkTokens: null } }), graph), { status: "unavailable" });
+	});
+});
 
 describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)", () => {
 	// The meter's denominator MUST be the number the server's
@@ -472,7 +487,7 @@ describe("CoverageMenuBlock — settles the click even without a running observa
 });
 
 describe("CoverageRing — the top bar's icon-only button", () => {
-	it("has an accessible name", async () => {
+	for (const plugin of [false, true]) it(plugin ? "shows the plugin record threshold in the anchored popover with graph extraction off" : "has an accessible name", async () => {
 		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
 		const globals = {
 			window: dom.window,
@@ -484,9 +499,9 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 			IS_REACT_ACT_ENVIRONMENT: true,
 			fetch: async (input: unknown) => {
 				const url = String(input);
-				if (url === "/api/settings") return Response.json({ settings: null });
+				if (url === "/api/settings") return Response.json({ settings: plugin ? { graph: { enabled: false } } : null });
 				if (url === "/api/activity") return Response.json({ jobs: [], extractions: [] });
-				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage() });
+				if (url === "/api/chats/chat_ring") return Response.json({ coverage: coverage(plugin ? { record: { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true } } : {}) });
 				throw new Error(`Unexpected fetch: ${url}`);
 			},
 		};
@@ -495,13 +510,22 @@ describe("CoverageRing — the top bar's icon-only button", () => {
 		const { createRoot } = await import("react-dom/client");
 		const root = createRoot(dom.document.getElementById("root")!);
 		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		const restoreDom = installModalDom(dom);
 		try {
 			await act(async () => root.render(<InteractionLayersProvider><ServerEventsProvider connect={connect}><ActivityProvider><CoverageRing chatId="chat_ring" /></ActivityProvider></ServerEventsProvider></InteractionLayersProvider>));
-			const ring = dom.document.querySelector('[data-testid="coverage-ring"]');
+			const ring = dom.document.querySelector<HTMLButtonElement>('[data-testid="coverage-ring"]');
 			assert.ok(ring, "the ring renders once graph settings and coverage load");
 			assert.equal(ring.getAttribute("aria-label"), "How much of this session isn't mapped yet");
+			if (plugin) {
+				await act(async () => ring.click());
+				const popup = dom.document.querySelector('[data-testid="coverage-ring-popover"]');
+				assert.ok(popup?.hasAttribute("data-lh-popover"));
+				assert.notEqual(popup?.getAttribute("aria-hidden"), "true");
+				assert.match(popup?.textContent ?? "", /Chunk threshold500 tokens/);
+			}
 		} finally {
 			await act(async () => root.unmount());
+			restoreDom();
 			for (const [k, desc] of saved) {
 				if (desc) Object.defineProperty(globalThis, k, desc);
 				else delete (globalThis as Record<string, unknown>)[k];

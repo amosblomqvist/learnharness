@@ -33,7 +33,7 @@ export interface PdfFigureSource {
 	path: string;
 	page: number;
 	pageImage: PdfFigureImage;
-	crop(box: CropBox, signal?: AbortSignal): Promise<PdfFigureImage>;
+	crop(box: CropBox, signal?: AbortSignal, assertCurrent?: () => void): Promise<PdfFigureImage>;
 	/** Any page or crop image this source produced, by snapshot id. */
 	imageFor(snapshotId: string): PdfFigureImage | undefined;
 	/** Release the opened PDF, including its source bytes. */
@@ -118,10 +118,13 @@ export async function loadPdfFigureSource(rawPath: string, page: number, signal?
 		const sourcePage = await doc.getPage(page);
 		const made = new Map<string, PdfFigureImage>();
 
-		const render = async (crop: PdfCrop | undefined, abort = signal): Promise<PdfFigureImage> => {
+		const render = async (crop: PdfCrop | undefined, abort = signal, assertCurrent?: () => void): Promise<PdfFigureImage> => {
+			assertCurrent?.();
 			const png = await renderOpenPdfPage(sourcePage, { dpi: MAX_FIGURE_DPI, fitLongSide: FIGURE_LONG_SIDE, crop }, abort);
+			assertCurrent?.();
 			abort?.throwIfAborted();
 			const image: PdfFigureImage = { ...(await learnerImageFromBytes(png, path, abort)), page, ...(crop ? { crop } : {}) };
+			assertCurrent?.();
 			made.set(image.snapshotId, image);
 			return image;
 		};
@@ -131,7 +134,7 @@ export async function loadPdfFigureSource(rawPath: string, page: number, signal?
 			path,
 			page,
 			pageImage,
-			crop: (box, abort) => render(cropFraction(box, pageImage.width, pageImage.height), abort),
+			crop: (box, abort, assertCurrent) => render(cropFraction(box, pageImage.width, pageImage.height), abort, assertCurrent),
 			imageFor: (snapshotId) => made.get(snapshotId),
 			close,
 		};
