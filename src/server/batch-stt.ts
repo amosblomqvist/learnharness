@@ -1,7 +1,8 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
+	DICTATION_ENGINES, DICTATION_SAMPLE_RATE, DICTATION_WAV_HEADER_BYTES, batchDictationLanguageHint,
+	isDictationEngineId, isDictationLanguage, isGroqDictationModel, isMiMoDictationLanguage,
 } from "../core/dictation.ts";
-import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
+import { FACTORY_SETTINGS, normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
 import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
@@ -13,6 +14,12 @@ type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
 const RESPONSE_LIMIT = 1024 * 1024;
 const OPENAI_ERROR_LIMIT = 16 * 1024;
+const TRANSCRIPTION_ENDPOINTS = {
+	openai: "https://api.openai.com/v1/audio/transcriptions",
+	groq: "https://api.groq.com/openai/v1/audio/transcriptions",
+	deepseek: "https://api.deepseek.com/v1/tools/asr",
+	mimo: "https://api.xiaomimimo.com/v1/chat/completions",
+};
 const response = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const failure = (message: string, status = 400) => response({ message }, status);
 const stale = () => failure("Dictation settings changed during recording. Record again with the current settings.", 409);
@@ -22,18 +29,21 @@ function recordingConfig(request: Request): Config | undefined {
 	if (!header || header.length > HEADER_LIMIT) return;
 	try {
 		const raw = JSON.parse(decodeURIComponent(header)) as Record<string, unknown>;
-		const { engine, language, customBaseUrl, customModel, groqModel } = raw;
+		const { engine, language, customBaseUrl, customModel, groqModel, mimoLanguage = FACTORY_SETTINGS.dictation.mimoLanguage } = raw;
 		if (!isDictationEngineId(engine) || !isDictationLanguage(language) || !isGroqDictationModel(groqModel)) return;
+		if (!isMiMoDictationLanguage(mimoLanguage)) return;
 		if (typeof customBaseUrl !== "string" || customBaseUrl.length > 2048 || normalizeBaseUrl(customBaseUrl) !== customBaseUrl) return;
 		if (typeof customModel !== "string" || customModel.length > 256 || customModel.trim() !== customModel) return;
-		return { engine, language, customBaseUrl, customModel, groqModel };
+		return { engine, language, customBaseUrl, customModel, groqModel, mimoLanguage };
 	} catch { return; }
 }
 
 function stillCurrent(config: Config): boolean {
 	const current = resolveSettings(readSettings()).dictation;
-	return config.engine === current.engine
-		&& (config.engine === "parakeet" || config.language === current.language)
+	if (config.engine !== current.engine) return false;
+	if (config.engine === "parakeet" || config.engine === "deepseek") return true;
+	if (config.engine === "mimo") return config.mimoLanguage === current.mimoLanguage;
+	return config.language === current.language
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
 		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
 }
@@ -110,41 +120,84 @@ async function openAITranscriptionError(upstream: Response, signal: AbortSignal)
 	return "OpenAI rejected transcription (429). Check API credits, billing, rate limits and project access to gpt-transcribe; the free API tier is not supported.";
 }
 
+function deepSeekTranscriptionError(status: number): string {
+	switch (status) {
+		case 400: return "DeepSeek rejected the audio format (400).";
+		case 401: return "DeepSeek rejected the API key (401). Check your key in Settings.";
+		case 408: return "DeepSeek audio upload timed out (408).";
+		case 413: return "The recording exceeds DeepSeek’s 8 MiB file limit (413).";
+		case 429: return "DeepSeek’s concurrent request limit was reached (429). Try again shortly.";
+		case 503: return "DeepSeek is busy (503). Try again shortly.";
+		case 504: return "DeepSeek transcription timed out (504).";
+		default: return `DeepSeek transcription failed (${status}).`;
+	}
+}
+
 /** The only media format admitted is the capture worklet's signed 16-bit
  * little-endian mono PCM. The WAV header is generated here, never trusted
  * from the client. No audio is written to disk. */
-function wav(pcm: Uint8Array<ArrayBuffer>): Blob {
-	const header = new ArrayBuffer(44);
+function wavHeader(pcmBytes: number): Uint8Array<ArrayBuffer> {
+	const header = new ArrayBuffer(DICTATION_WAV_HEADER_BYTES);
 	const view = new DataView(header);
 	const ascii = (offset: number, text: string) => {
 		for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
 	};
-	ascii(0, "RIFF"); view.setUint32(4, 36 + pcm.byteLength, true); ascii(8, "WAVE");
+	ascii(0, "RIFF"); view.setUint32(4, 36 + pcmBytes, true); ascii(8, "WAVE");
 	ascii(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
 	view.setUint16(22, 1, true); view.setUint32(24, DICTATION_SAMPLE_RATE, true);
 	view.setUint32(28, DICTATION_SAMPLE_RATE * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-	ascii(36, "data"); view.setUint32(40, pcm.byteLength, true);
-	return new Blob([header, pcm], { type: "audio/wav" });
+	ascii(36, "data"); view.setUint32(40, pcmBytes, true);
+	return new Uint8Array(header);
+}
+
+function transcriptionPayload(config: Config, pcm: Uint8Array<ArrayBuffer>, key: string): Pick<RequestInit, "headers" | "body"> {
+	const header = wavHeader(pcm.byteLength);
+	if (config.engine === "mimo") {
+		const data = Buffer.concat([header, pcm]).toString("base64");
+		return {
+			headers: { "api-key": key, "Content-Type": "application/json" },
+			body: JSON.stringify({
+				model: "mimo-v2.5-asr",
+				messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data, format: "wav" } }] }],
+				asr_options: { language: config.mimoLanguage },
+				stream: false,
+			}),
+		};
+	}
+	const form = new FormData();
+	form.append("file", new Blob([header, pcm], { type: "audio/wav" }), "dictation.wav");
+	if (config.engine !== "deepseek") {
+		const model = config.engine === "openai" ? "gpt-transcribe" : config.engine === "groq" ? config.groqModel : config.customModel;
+		form.append("model", model);
+		form.append("response_format", "json");
+		const languageHint = batchDictationLanguageHint(config.language);
+		if (languageHint) form.append("language", languageHint);
+	}
+	return { headers: key ? { Authorization: `Bearer ${key}` } : undefined, body: form };
 }
 
 /** POST handler shared by the dynamic batch routes. Dependency injection is
  * limited to the transport and on-device inference for offline tests. */
-export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
+export async function batchTranscriptionPost(request: Request, engineId: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
-	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
+	const engine = DICTATION_ENGINES.find(item => item.id === engineId);
+	if (!engine || engine.id === "deepgram") return failure("Unknown batch dictation engine.", 404);
 	if (request.headers.get("content-type") !== "application/octet-stream") return failure("Expected PCM audio.", 415);
 	const config = recordingConfig(request);
-	if (!config || config.engine !== engine) return failure("Invalid recording settings.");
+	if (!config || config.engine !== engine.id) return failure("Invalid recording settings.");
 	if (!stillCurrent(config)) return stale();
-	if (engine === "custom" && (!config.customBaseUrl || !config.customModel)) return failure("Configure the custom transcription server and model in Settings first.", 503);
+	if (engine.id === "custom" && (!config.customBaseUrl || !config.customModel)) return failure("Configure the custom transcription server and model in Settings first.", 503);
 
 	let pcm: Uint8Array<ArrayBuffer>;
 	try {
-		pcm = await readBytes(request, DICTATION_MAX_PCM_BYTES, request.signal);
+		pcm = await readBytes(request, engine.maxPcmBytes, request.signal);
 	} catch (error) {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
-		return error instanceof BodyLimitError ? failure("Recording exceeds the ten-minute limit.", 413) : failure("Could not read dictation audio.");
+		if (!(error instanceof BodyLimitError)) return failure("Could not read dictation audio.");
+		if (engine.id === "mimo") return failure("Recording exceeds MiMo’s 10 MB encoded audio limit.", 413);
+		if (engine.id === "deepseek") return failure("Recording exceeds DeepSeek’s 120-second limit.", 413);
+		return failure("Recording exceeds the ten-minute limit.", 413);
 	}
 	const announced = request.headers.get("content-length");
 	if (!pcm.byteLength || pcm.byteLength % 2 !== 0 || (announced !== null && Number(announced) !== pcm.byteLength)) return failure("Invalid PCM audio.");
@@ -154,38 +207,34 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
-		if (engine === "parakeet") {
+		if (engine.id === "parakeet") {
 			const text = await deps.local(pcm, signal);
 			signal.throwIfAborted();
 			return response({ text });
 		}
-		const key = engine === "custom" ? customSttKey(config.customBaseUrl) : keyValue(engine === "openai" ? "OPENAI_API_KEY" : "GROQ_API_KEY");
-		const label = engine === "openai" ? "OpenAI" : engine === "groq" ? "Groq" : "Custom transcription server";
-		if (engine !== "custom" && !key?.trim()) return failure(`${label} dictation needs an API key in Settings.`, 503);
-		const endpoint = engine === "openai" ? "https://api.openai.com/v1/audio/transcriptions"
-			: engine === "groq" ? "https://api.groq.com/openai/v1/audio/transcriptions"
-				: `${config.customBaseUrl}/audio/transcriptions`;
-		const form = new FormData();
-		form.append("file", wav(pcm), "dictation.wav");
-		form.append("model", engine === "openai" ? "gpt-transcribe" : engine === "groq" ? config.groqModel : config.customModel);
-		form.append("response_format", "json");
-		const languageHint = batchDictationLanguageHint(config.language);
-		if (languageHint) form.append("language", languageHint);
+		const { id, label } = engine;
+		const key = (id === "custom" ? customSttKey(config.customBaseUrl) : keyValue(engine.keyId))?.trim() ?? "";
+		if (id !== "custom" && !key) return failure(`${label} dictation needs an API key in Settings.`, 503);
+		const endpoint = id === "custom" ? `${config.customBaseUrl}/audio/transcriptions` : TRANSCRIPTION_ENDPOINTS[id];
 		const upstream = await deps.fetchFn(endpoint, {
 			method: "POST", redirect: "error", cache: "no-store", signal,
-			headers: key ? { Authorization: `Bearer ${key.trim()}` } : undefined,
-			body: form,
+			...transcriptionPayload(config, pcm, key),
 		});
 		if (!upstream.ok) {
-			if (engine === "openai" && [403, 404, 429].includes(upstream.status)) {
+			if (id === "openai" && [403, 404, 429].includes(upstream.status)) {
 				return failure(await openAITranscriptionError(upstream, signal), 502);
 			}
 			void upstream.body?.cancel().catch(() => undefined);
+			if (id === "deepseek") return failure(deepSeekTranscriptionError(upstream.status), 502);
 			return failure(`${label} transcription failed (${upstream.status}).`, 502);
 		}
-		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as { text?: unknown } | null;
-		if (!result || typeof result.text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
-		return response({ text: result.text });
+		const result = JSON.parse(new TextDecoder().decode(await readBytes(upstream, RESPONSE_LIMIT, signal))) as {
+			text?: unknown;
+			choices?: { message?: { content?: unknown } }[];
+		} | null;
+		const text = id === "mimo" ? result?.choices?.[0]?.message?.content : result?.text;
+		if (typeof text !== "string") return failure(`${label} returned an invalid transcription.`, 502);
+		return response({ text });
 	} catch {
 		if (request.signal.aborted) return failure("Dictation cancelled.", 499);
 		if (signal.aborted) return failure("Transcription timed out.", 504);

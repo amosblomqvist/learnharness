@@ -29,6 +29,7 @@ import {
 	CUSTOM_MODEL_DEFAULT_CONTEXT_WINDOW,
 	CUSTOM_MODEL_DEFAULT_MAX_TOKENS,
 	CUSTOM_PROVIDER,
+	DICTATION_ENGINES,
 	normalizeBaseUrl,
 	type AuthKeyStatus,
 	type AuthProviderInfo,
@@ -384,11 +385,13 @@ function AddProviderRow({
 	);
 }
 
-const DICTATION_KEY_ROWS = [
-	{ engine: "deepgram", id: "DEEPGRAM_API_KEY", row: "DEEPGRAM_API_KEY", label: "Deepgram API key", testid: "key-deepgram_api_key" },
-	{ engine: "openai", id: "OPENAI_API_KEY", row: "dictation:OPENAI_API_KEY", label: "OpenAI API key", testid: "dictation-key-openai" },
-	{ engine: "groq", id: "GROQ_API_KEY", row: "dictation:GROQ_API_KEY", label: "Groq API key", testid: "dictation-key-groq" },
-] as const;
+const DICTATION_KEY_ROWS = DICTATION_ENGINES.filter(engine => "keyId" in engine).map(({ id, keyId, label }) => ({
+	engine: id,
+	id: keyId,
+	row: id === "deepgram" ? keyId : `dictation:${keyId}`,
+	label: `${label} API key`,
+	testid: id === "deepgram" ? "key-deepgram_api_key" : `dictation-key-${id}`,
+}));
 const CUSTOM_DICTATION_ROW = "dictation:custom";
 const isDictationEditor = (row: string | null) => row === CUSTOM_DICTATION_ROW || DICTATION_KEY_ROWS.some(item => item.row === row);
 
@@ -662,6 +665,8 @@ export function KeysSection({
 						Create a <a href="https://console.deepgram.com/" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">Deepgram API key</a> with the Member role or higher, then add it above.
 					</p>}
 					{(engine === "openai" || engine === "groq") && <p className="text-[11px] text-muted-foreground/70">Audio is sent to {engine === "openai" ? "OpenAI" : "Groq"} using your API key.</p>}
+					{engine === "deepseek" && <p className="text-[11px] text-muted-foreground/70">Recording stops after 2 minutes. Audio is sent to DeepSeek using your DeepSeek model API key.</p>}
+					{engine === "mimo" && <p className="text-[11px] text-muted-foreground/70">Recording stops after about 3 min 54 sec. Audio is sent to MiMo-V2.5-ASR using your Xiaomi model API key.</p>}
 				</>}
 			</SettingsGroup>
 			<SettingsGroup label="Search" testid="group-search">

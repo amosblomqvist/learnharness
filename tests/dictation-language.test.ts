@@ -74,7 +74,7 @@ describe("Batch language hint contract", () => {
 	});
 
 	it("resolving an engine switch never rewrites the persisted language alias", () => {
-		for (const engine of ["deepgram", "parakeet", "openai", "groq", "custom"] as const) {
+		for (const engine of ["deepgram", "parakeet", "openai", "groq", "deepseek", "mimo", "custom"] as const) {
 			const raw = { version: 1, dictation: { engine, language: "zh-HK" } };
 			const record = sanitizeUserSettings(raw);
 			assert.deepEqual(record, raw);
@@ -87,6 +87,15 @@ const testData = mkdtempSync(path.join(tmpdir(), "lh-dictation-settings-"));
 process.env.LH_DATA_DIR = testData;
 after(() => { rmSync(testData, { recursive: true, force: true }); });
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
+
+it("MiMo defaults to automatic and saves only supported language options alongside the shared locale", () => {
+	assert.equal(resolveSettings({ version: 1, dictation: { engine: "mimo", language: "en" } }).dictation.mimoLanguage, "auto");
+	for (const mimoLanguage of ["auto", "zh", "en"]) {
+		const settings = { engine: "mimo", language: "zh-HK", mimoLanguage };
+		assert.deepEqual(parseDictationSettingsBody(settings), { ok: true, settings });
+	}
+	assert.equal(parseDictationSettingsBody({ engine: "mimo", mimoLanguage: "fr" }).ok, false);
+});
 
 it("the section route persists language independently and rejects unsupported values without writing", async () => {
 	const { PUT } = await import("../app/api/settings/[section]/route.ts");

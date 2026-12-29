@@ -1,11 +1,22 @@
+export const DICTATION_SAMPLE_RATE = 16000;
+const PCM_BYTES_PER_SECOND = DICTATION_SAMPLE_RATE * 2;
+export const DICTATION_MAX_PCM_BYTES = 10 * 60 * PCM_BYTES_PER_SECOND;
+export const DICTATION_WAV_HEADER_BYTES = 44;
+// Each four Base64 characters carry three bytes, including the WAV header.
+const MIMO_MAX_PCM_BYTES = 10_000_000 / 4 * 3 - DICTATION_WAV_HEADER_BYTES;
+
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
-	{ id: "parakeet", label: "Parakeet (on-device)" },
-	{ id: "custom", label: "Custom transcription server" },
-	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
-	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
+	{ id: "parakeet", label: "Parakeet (on-device)", maxPcmBytes: DICTATION_MAX_PCM_BYTES },
+	{ id: "custom", label: "Custom transcription server", maxPcmBytes: DICTATION_MAX_PCM_BYTES },
+	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY", maxPcmBytes: DICTATION_MAX_PCM_BYTES },
+	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY", maxPcmBytes: DICTATION_MAX_PCM_BYTES },
+	{ id: "deepseek", label: "DeepSeek", keyId: "DEEPSEEK_API_KEY", maxPcmBytes: 120 * PCM_BYTES_PER_SECOND },
+	{ id: "mimo", label: "Xiaomi MiMo", keyId: "XIAOMI_API_KEY", maxPcmBytes: MIMO_MAX_PCM_BYTES },
 ] as const;
-export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
+type DictationEngine = (typeof DICTATION_ENGINES)[number];
+export type DictationEngineId = DictationEngine["id"];
+export type BatchDictationEngine = Exclude<DictationEngine, { id: "deepgram" }>;
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);
 }
@@ -14,9 +25,16 @@ export type GroqDictationModel = (typeof GROQ_DICTATION_MODELS)[number];
 export function isGroqDictationModel(value: unknown): value is GroqDictationModel {
 	return GROQ_DICTATION_MODELS.some(model => model === value);
 }
-export const DICTATION_SAMPLE_RATE = 16000;
-/** Batch engines buffer at most ten minutes of mono s16le audio. */
-export const DICTATION_MAX_PCM_BYTES = 10 * 60 * DICTATION_SAMPLE_RATE * 2;
+
+export const MIMO_DICTATION_LANGUAGES = [
+	{ id: "auto", label: "Automatic" },
+	{ id: "zh", label: "Chinese" },
+	{ id: "en", label: "English" },
+] as const;
+export type MiMoDictationLanguage = (typeof MIMO_DICTATION_LANGUAGES)[number]["id"];
+export function isMiMoDictationLanguage(value: unknown): value is MiMoDictationLanguage {
+	return MIMO_DICTATION_LANGUAGES.some(language => language.id === value);
+}
 
 /** Preserve configured legacy Deepgram setups without picking a cloud
  * engine for a new learner. Other API keys never select dictation. */
@@ -103,7 +121,7 @@ export const DICTATION_LANGUAGES: readonly { code: DictationLanguage; label: str
 	).sort((a, b) => a.label.localeCompare(b.label, "en")),
 ];
 
-/** Batch HTTP engines send a single ISO 639-1 hint, or omit the hint for
+/** OpenAI-compatible engines send a single ISO 639-1 hint, or omit the hint for
  * automatic detection. Regional language/script choices are Deepgram-only;
  * these are generic hints, not a guarantee of every model's capabilities.
  * https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create

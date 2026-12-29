@@ -21,10 +21,16 @@ const { GET: getSettings } = await import("../app/api/settings/route.ts");
 const { SETTINGS_FILE } = await import("../config.ts");
 
 const defaults: Required<DictationSettings> = {
-	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo",
+	engine: "openai", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo", mimoLanguage: "auto",
 };
 const pcm = new Uint8Array([0, 0, 1, 128, 255, 127]);
-const fakeKeys = { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq", unknown: { preserve: true } };
+const modelKeys = {
+	OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq",
+	DEEPSEEK_API_KEY: "fake-deepseek", XIAOMI_API_KEY: "x".repeat(16),
+};
+const fakeKeys = { ...modelKeys, unknown: { preserve: true } };
+const deepseek = { ...defaults, engine: "deepseek", language: "zh-HK" } as const;
+const mimo = { ...defaults, engine: "mimo", language: "pl" } as const;
 const base = "http://localhost:8000/v1";
 const custom = { ...defaults, engine: "custom", customBaseUrl: base, customModel: "whisper" } as const;
 
@@ -130,6 +136,117 @@ for (const engine of ["openai", "groq", "custom"] as const) {
 		assert.deepEqual(await result.json(), { text: "Olá" });
 	});
 }
+
+test("DeepSeek accepts 120 seconds as a single WAV field and detects language independently of saved hints", async () => {
+	writeSettings({ version: 1, dictation: { ...deepseek, language: "fr" } });
+	const audio = new Uint8Array(120 * 16_000 * 2);
+	audio.set(pcm, audio.length - pcm.length);
+	let calls = 0;
+	const res = await batchTranscriptionPost(recording(deepseek, { body: audio }), "deepseek", deps(async (url, init) => {
+		calls++;
+		assert.equal(String(url), "https://api.deepseek.com/v1/tools/asr");
+		assert.equal(init?.method, "POST");
+		assert.equal(init?.redirect, "error");
+		assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${modelKeys.DEEPSEEK_API_KEY}`);
+		const form = init?.body as FormData;
+		assert.deepEqual([...form.keys()], ["file"]);
+		const file = form.get("file") as File;
+		assert.equal(file.type, "audio/wav");
+		assert.equal(file.size, 44 + audio.length);
+		const wav = Buffer.from(await file.arrayBuffer());
+		assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+		assert.equal(wav.readUInt16LE(22), 1);
+		assert.equal(wav.readUInt32LE(24), 16_000);
+		assert.equal(wav.readUInt16LE(34), 16);
+		assert.deepEqual(wav.subarray(44), Buffer.from(audio));
+		return Response.json({ request_id: "request", text: "上海今天天气怎么样？", duration_ms: 120_000 });
+	}));
+	assert.equal(calls, 1);
+	assert.equal(res.status, 200);
+	assert.deepEqual(await res.json(), { text: "上海今天天气怎么样？" });
+});
+
+test("DeepSeek rejects one extra sample and requires the model key even when a search key exists", async () => {
+	writeSettings({ version: 1, dictation: deepseek });
+	const oversized = recording(deepseek, { body: new Uint8Array((120 * 16_000 + 1) * 2) });
+	assert.equal((await batchTranscriptionPost(oversized, "deepseek", deps())).status, 413);
+	fs.writeFileSync(authFile, JSON.stringify({ DEEPSEEK_SEARCH_API_KEY: "search-key", GROQ_API_KEY: "groq-key" }));
+	const res = await batchTranscriptionPost(recording(deepseek), "deepseek", deps());
+	assert.equal(res.status, 503);
+	assert.match((await res.json()).message, /DeepSeek.*API key/);
+});
+
+test("DeepSeek failures identify the provider error without exposing the response body", async () => {
+	writeSettings({ version: 1, dictation: deepseek });
+	for (const [status, reason] of [
+		[400, /format/], [401, /API key/], [408, /upload timed out/], [413, /8 MiB/],
+		[429, /concurrent request/], [503, /busy/], [504, /transcription timed out/],
+	] as const) {
+		const res = await batchTranscriptionPost(recording(deepseek), "deepseek", deps(async () => new Response("private details", { status })));
+		assert.equal(res.status, 502);
+		const { message } = await res.json();
+		assert.match(message, reason);
+		assert.match(message, new RegExp(`DeepSeek.*${status}`));
+		assert.doesNotMatch(message, /private details/);
+	}
+});
+
+test("MiMo sends one Base64 WAV to chat completions with the Xiaomi key and selected ASR language", async () => {
+	for (const mimoLanguage of ["auto", "zh", "en"] as const) {
+		const config = { ...mimo, mimoLanguage };
+		writeSettings({ version: 1, dictation: { ...config, language: "fr" } });
+		const calls: Parameters<typeof fetch>[] = [];
+		const res = await batchTranscriptionPost(recording(config), "mimo", deps(async (...args) => {
+			calls.push(args);
+			return Response.json({ choices: [{ message: { content: "你好，世界！" } }] });
+		}));
+		assert.equal(calls.length, 1);
+		const [url, init] = calls[0]!;
+		assert.equal(String(url), "https://api.xiaomimimo.com/v1/chat/completions");
+		assert.equal(init?.method, "POST");
+		assert.equal(init?.redirect, "error");
+		const headers = new Headers(init?.headers);
+		assert.equal(headers.get("api-key"), modelKeys.XIAOMI_API_KEY);
+		assert.equal(headers.has("authorization"), false);
+		assert.equal(headers.get("content-type"), "application/json");
+		const body = JSON.parse(init?.body as string);
+		assert.equal(body.model, "mimo-v2.5-asr");
+		assert.equal(body.stream, false);
+		assert.deepEqual(body.asr_options, { language: mimoLanguage });
+		const data = body.messages[0].content[0].input_audio.data;
+		assert.deepEqual(body.messages, [{ role: "user", content: [{ type: "input_audio", input_audio: { format: "wav", data } }] }]);
+		const wav = Buffer.from(data, "base64");
+		assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+		assert.deepEqual(wav.subarray(44), Buffer.from(pcm));
+		assert.equal(res.status, 200);
+		assert.deepEqual(await res.json(), { text: "你好，世界！" });
+	}
+});
+
+test("MiMo applies its 10 MB Base64 limit to the whole WAV including the header", async () => {
+	writeSettings({ version: 1, dictation: { engine: "mimo" } });
+	const request = (bytes: number) => recording(mimo, { body: new Uint8Array(bytes) });
+	const res = await batchTranscriptionPost(request(7_499_956), "mimo", deps(async (_url, init) => {
+		const body = JSON.parse(init?.body as string);
+		assert.equal(body.messages[0].content[0].input_audio.data.length, 10_000_000);
+		return Response.json({ choices: [{ message: { content: "" } }] });
+	}));
+	assert.equal(res.status, 200);
+	assert.equal((await batchTranscriptionPost(request(7_499_958), "mimo", deps())).status, 413);
+});
+
+test("MiMo rejects changed or invalid language, missing Xiaomi key and malformed chat responses", async () => {
+	writeSettings({ version: 1, dictation: mimo });
+	const changed = recording({ ...mimo, mimoLanguage: "zh" });
+	assert.equal((await batchTranscriptionPost(changed, "mimo", deps())).status, 409);
+	const invalid = encodeURIComponent(JSON.stringify({ ...mimo, mimoLanguage: "de" }));
+	const malformed = recording(mimo, { headers: { "x-dictation-config": invalid } });
+	assert.equal((await batchTranscriptionPost(malformed, "mimo", deps())).status, 400);
+	const res = await batchTranscriptionPost(recording(mimo), "mimo", deps(async () => Response.json({ text: "wrong response shape" })));
+	assert.equal(res.status, 502);
+	fs.writeFileSync(authFile, JSON.stringify({ XIAOMI_TOKEN_PLAN_CN_API_KEY: "plan-only" }));
+	assert.equal((await batchTranscriptionPost(recording(mimo), "mimo", deps())).status, 503);
+});
 
 test("keyless custom and multilingual omit authorization and language; other cloud keys cannot substitute", async () => {
 	const config = { ...custom, language: "multi" } as const;
@@ -306,7 +423,7 @@ test("custom key is bound, hidden from generic inventory, and permanently cleare
 	const put = await mutation("PUT", { baseUrl: `${base}/`, key: "secret" });
 	assert.deepEqual(await put.json(), { keyPresent: true });
 	assert.deepEqual(await getKey().json(), { keyPresent: true });
-	assert.deepEqual(authStore.authVars(), { OPENAI_API_KEY: "fake-openai", GROQ_API_KEY: "fake-groq" });
+	assert.deepEqual(authStore.authVars(), modelKeys);
 	assert.equal((fs.statSync(authFile).mode & 0o777), 0o600);
 	assert.deepEqual(JSON.parse(fs.readFileSync(authFile, "utf8")).unknown, { preserve: true });
 	for (const url of [`${base}/other`, base]) {
