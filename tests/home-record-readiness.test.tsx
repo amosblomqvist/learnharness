@@ -35,8 +35,8 @@ const deferred = <T,>() => {
 	return { promise, resolve };
 };
 
-async function fixture({ hydrate, stored, frontend = { activate() {} } }: {
-	hydrate: boolean; stored: string | null | "blocked"; frontend?: PluginFrontendModule;
+async function fixture({ hydrate, stored, strictMode = false, frontend = { activate() {} } }: {
+	hydrate: boolean; stored: string | null | "blocked"; strictMode?: boolean; frontend?: PluginFrontendModule;
 }) {
 	const catalog = deferred<Response>();
 	const requests: string[] = [], writes: string[] = [];
@@ -46,7 +46,7 @@ async function fixture({ hydrate, stored, frontend = { activate() {} } }: {
 		<Home initialConfigured rendering />
 	</Profiler></SettingsDialogProvider>;
 	const f = await mountPluginChrome(frontend, hydrate ? home : null, {
-		pathname: "/", hydrate, catalogFetch: async () => catalog.promise,
+		pathname: "/", hydrate, strictMode, catalogFetch: async () => catalog.promise,
 		prepareDom(dom) {
 			if (hydrate) { serverShell = shellNodes(); serverContent = homeContent(); }
 			const storage = new Map<string, string>(stored !== null && stored !== "blocked" ? [[KEY, stored]] : []);
@@ -309,5 +309,48 @@ for (const broken of ["bar", "body"] as const) test(`a record view whose ${broke
 		const bar = document.querySelector('[data-testid="home-record-top-bar"]')!, body = document.querySelector('[data-testid="home-record-view"]')!;
 		assert.equal((broken === "bar" ? body : bar).textContent, broken === "bar" ? "Notebook body" : "Controls");
 		assert.match((broken === "bar" ? bar : body).querySelector('[role="alert"]')!.textContent!, /Synthetic mount failure/);
+	} finally { await f.close(); }
+});
+
+test("a pick whose record disappears with it takes no focus when the record returns", async () => {
+	let register!: () => () => void, unregister!: () => void;
+	const f = await fixture({ hydrate: false, stored: "graph", frontend: { activate(ctx) {
+		register = () => ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Notebook body"; }, mountTopBar(root) { root.textContent = "Controls"; } });
+		unregister = register();
+	} } });
+	const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		await act(async () => find('[data-testid="home-record-switcher"]')!.click());
+		await act(async () => { find(`[data-testid="home-record-${notebook}"]`)!.click(); unregister(); });
+		assert.equal(find('[data-testid="home-record-switcher"]'), null);
+		const other = document.createElement("button");
+		document.body.append(other);
+		other.focus();
+		await act(async () => { register(); });
+		assert.equal(find('[data-testid="home-record-top-bar"]')?.textContent, "Controls");
+		assert.ok(document.activeElement === other, "the learner's focus stays where they put it");
+	} finally { await f.close(); }
+});
+
+test("registering a record view again in StrictMode ends the old pair before the new one mounts", async () => {
+	const events: string[] = [];
+	let register!: (name: string) => () => void, unregister!: () => void;
+	const f = await fixture({ hydrate: false, stored: notebook, strictMode: true, frontend: { activate(ctx) {
+		register = (name) => {
+			const mount = (side: string) => (_root: HTMLElement, signal: AbortSignal) => {
+				events.push(`${name} ${side} mounted`);
+				signal.addEventListener("abort", () => events.push(`${name} ${side} aborted`));
+			};
+			return ctx.registerRecordView({ recordKind: "notebook", mount: mount("body"), mountTopBar: mount("bar") });
+		};
+		unregister = register("old");
+	} } });
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		assert.deepEqual(events.splice(0).sort(), ["old bar mounted", "old body mounted"]);
+		await act(async () => { unregister(); register("new"); });
+		assert.deepEqual(events.slice(0, 2).sort(), ["old bar aborted", "old body aborted"]);
+		assert.deepEqual(events.slice(2).sort(), ["new bar mounted", "new body mounted"]);
 	} finally { await f.close(); }
 });
