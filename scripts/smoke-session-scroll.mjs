@@ -129,8 +129,22 @@ async function startTrace(page, foldedSelector) {
 		});
 		let frame;
 		const record = () => {
+			const overlay = document.querySelector(".lh-chat-dock-overlay");
+			const fixedTop = selector => overlay?.querySelector(selector)?.getBoundingClientRect().top ?? null;
 			const sample = { top: scroll.scrollTop, total: scroll.scrollHeight, viewport: scroll.clientHeight, reserve: spacer.offsetHeight,
-				...(foldedSelector ? { anchor: anchor?.getBoundingClientRect().top ?? null, folded: !!document.querySelector(foldedSelector), dock: document.querySelector(".lh-chat-dock-overlay").getBoundingClientRect().height, toEnd: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop } : {}) };
+				...(foldedSelector ? {
+					anchor: anchor?.getBoundingClientRect().top ?? null, folded: !!document.querySelector(foldedSelector),
+					dock: overlay.getBoundingClientRect().height, dockTop: overlay.getBoundingClientRect().top,
+					pullTop: fixedTop("[data-dock-pull-region]"),
+					fixed: [
+						fixedTop('[data-testid="practice-thinking-field"],[data-testid="thinking-field"],[data-testid="answer-field"]'),
+						fixedTop('[data-testid="practice-send"], form button[type="submit"]'),
+						fixedTop("[data-question-options]"),
+						document.querySelector('[data-testid="stats-bar"]')?.getBoundingClientRect().top ?? null,
+					],
+					innerHeight: overlay.querySelector("[data-dock-scroll-area]")?.scrollHeight ?? null,
+					toEnd: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop,
+				} : {}) };
 			if (JSON.stringify(sample) !== JSON.stringify(snapshots.at(-1))) snapshots.push(sample);
 		};
 		const observer = new ResizeObserver(record);
@@ -272,7 +286,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const overlay = ".lh-chat-dock-overlay";
 					const settledPull = () => page.waitForFunction(selector => {
 						const dock = document.querySelector(selector);
-						return !dock.hasAttribute("data-dock-pulling") && getComputedStyle(dock).translate === "none";
+						const upper = dock.querySelector("[data-dock-pull-region]");
+						return !dock.hasAttribute("data-dock-pulling") && (!upper || getComputedStyle(upper).translate === "none");
 					}, {}, overlay);
 					const atRest = async () => {
 						const wait = () => page.waitForFunction(selector => {
@@ -281,12 +296,20 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						}, {}, columnSelector);
 						await wait(); await delay(100); await wait();
 					};
-					const heldTrace = async (label, run) => {
+					const heldTrace = async (label, run, upperMoves = false) => {
 						await atRest(); // Initial/reopened reserve growth must have settled.
 						const first = await startTrace(page, bar);
 						assert.notEqual(first.anchor, null, "fixture has a visible transcript paragraph");
 						await run();
 						const trace = await page.evaluate(() => window.stopScrollSmokeTrace());
+						assert.ok(trace.every(sample => Math.abs(sample.dockTop - first.dockTop) <= 1
+							&& sample.innerHeight === first.innerHeight
+							&& sample.fixed.every((position, index) => position === null ? first.fixed[index] === null : first.fixed[index] !== null && Math.abs(position - first.fixed[index]) <= 1)),
+							"held pull must not move any lower controls, toolbar, dock shell or change the scroll range");
+						if (upperMoves) {
+							assert.ok(trace.some(sample => sample.pullTop > first.pullTop + 1), "the upper presentation visibly springs");
+							assert.ok(Math.abs(trace.at(-1).pullTop - first.pullTop) <= 1, "the upper presentation settles at its resting position");
+						}
 						assert.ok(trace.every(sample => !sample.folded && Math.abs(sample.top - first.top) <= 2 && Math.abs(sample.anchor - first.anchor) <= 2 && sample.reserve === first.reserve), `${label}: ${JSON.stringify(trace)}`);
 					};
 					let margin;
@@ -294,14 +317,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						margin = await wheelTranscriptPadding(page, -12, "slight pull");
 						await page.mouse.wheel({ deltaY: -12 });
 						await page.waitForSelector(`${overlay}[data-dock-pulling]`);
-						const offset = await page.$eval(overlay, el => parseFloat(getComputedStyle(el).translate.split(" ").at(-1)));
+						const offset = await page.$eval(overlay + " [data-dock-pull-region]", el => parseFloat(getComputedStyle(el).translate.split(" ").at(-1)));
 						assert.ok(offset > 0 && offset <= 24, `visible pull offset ${offset}px`);
 						await settledPull();
-					});
+					}, true);
 					await heldTrace("one typical wheel notch cannot fold the dock", async () => {
 						await page.mouse.wheel({ deltaY: -120 });
 						await settledPull();
-					});
+					}, true);
 					await heldTrace("idle and direction reversal reset the resistance", async () => {
 						await page.mouse.wheel({ deltaY: -60 });
 						await settledPull();
@@ -400,24 +423,43 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					});
 					await delay(250);
 					assert.ok(await page.$(bar), "non-scroll controls and plugin-owned wheel events leave the dock folded");
-					await wheelTranscriptPadding(page, 180, "return to dock");
+					// Native arrival (even with momentum) cannot open the folded dock.
+					await wheelTranscriptPadding(page, -160, "read older history");
+					await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop >= 100; }, {}, columnSelector);
+					await wheelTranscriptPadding(page, 200, "reach latest transcript");
+					await page.mouse.wheel({ deltaY: 120 });
+					await delay(250);
+					assert.ok(await page.$(bar), "arrival burst does not reveal the dock");
+					const foldedPullAtRest = await geometry();
+					const statsTop = await page.$eval('[data-testid="stats-bar"]', el => el.getBoundingClientRect().top);
+					await wheelTranscriptPadding(page, 120, "short upward bar spring");
+					await page.waitForSelector(overlay + "[data-dock-opening-pull]");
+					const openingOffset = await page.$eval("[data-dock-folded]", el => parseFloat(getComputedStyle(el).translate.split(" ").at(-1)));
+					assert.ok(openingOffset < 0 && openingOffset >= -12, "opening preview moves only the folded bar upward");
+					assert.equal(await page.$eval('[data-testid="stats-bar"]', el => el.getBoundingClientRect().top), statsTop);
+					await page.waitForFunction(selector => !document.querySelector(selector).hasAttribute("data-dock-opening-pull") && getComputedStyle(document.querySelector("[data-dock-folded]")).translate === "none", {}, overlay);
+					assert.ok(await page.$(bar), "short opening pull returns folded");
+					assert.deepEqual(await geometry(), foldedPullAtRest);
+					await wheelTranscriptPadding(page, 440, "deliberately open dock");
+					await page.mouse.wheel({ deltaY: 40 }); // continuation must never be replayed
 					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
 					assert.equal(await page.$(bar), null);
 					await delay(450);
 					await bottom(page);
 					const beforeExcess = await startTrace(page, bar);
-					await wheelTranscriptPadding(page, -280, "fold with excess");
+					await wheelTranscriptPadding(page, -440, "fold with oversized gesture");
 					await page.waitForSelector(bar, { visible: true });
+					await page.mouse.wheel({ deltaY: -40 }); // continuation during morph
 					await delay(650);
 					const excess = await geometry();
 					const excessTrace = await page.evaluate(() => window.stopScrollSmokeTrace());
-					assert.ok(excessTrace.filter(sample => sample.toEnd > 3 && sample.toEnd < 37).length >= 2, "surplus scroll is delivered progressively");
+					assert.ok(excessTrace.filter(sample => sample.folded).every(sample => Math.abs(sample.toEnd) <= 3), "committed gesture never replays overshoot");
 					assert.ok(excessTrace.filter(sample => !sample.folded).every(sample => Math.abs(sample.top - beforeExcess.top) <= 2));
-					assert.ok(Math.abs(excess.toEnd - 40) <= 3, `Only threshold excess reaches the folded transcript: ${JSON.stringify(excess)}`);
+					assert.ok(excess.toEnd <= 2, "oversized gesture is consumed without additional transcript movement");
 					await wheelTranscriptPadding(page, -70, "continue after fold");
-					await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop >= 100; }, {}, columnSelector);
+					await page.waitForFunction(selector => { const el = document.querySelector(selector).parentElement.parentElement; return el.scrollHeight - el.clientHeight - el.scrollTop >= 65; }, {}, columnSelector);
 					assert.ok(await page.$(bar), "continuing to read does not reopen dock");
-					await bottom(page);
+					await page.click(bar); // explicit click still reveals immediately
 					await page.waitForSelector(region, { visible: true });
 					await delay(450);
 					if (kind === "practice") {
@@ -451,7 +493,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await delay(850);
 						const preservedTop = await page.$eval(columnSelector, column => column.parentElement.parentElement.scrollTop);
 						assert.ok(Math.abs(preservedTop - externalTop) <= 2, "independent scroll navigation must cancel stale gesture surplus");
-						await bottom(page);
+						await page.click(bar);
 						await page.waitForSelector(region, { visible: true });
 						await delay(850);
 						// A navigation can cancel the surplus in the very same
@@ -471,7 +513,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							const closing = trace.filter(sample => sample.folded);
 							assert.ok(new Set(closing.map(sample => sample.reserve)).size >= 5, "canceling surplus before commit cannot remove the animated reserve");
 							assert.ok(closing.every((sample, i) => (!i || Math.abs(sample.top - closing[i - 1].top) < 150) && Math.abs(sample.reserve - sample.dock) < 100), "same-task navigation must not cause a stale spacer jump");
-							await bottom(page);
+							await page.click(bar);
 							await page.waitForSelector(region, { visible: true });
 							await delay(850);
 						}
@@ -482,6 +524,9 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.waitForSelector(bar, { visible: true });
 						await reversed.move(margin.x, margin.y + 120);
 						await reversed.end();
+						await delay(850);
+						assert.ok(await page.$(bar), "reversing a close contact does not bypass reveal resistance");
+						await page.click(bar);
 						await page.waitForSelector(region, { visible: true, timeout: 3000 });
 						await delay(850);
 						await atRest();
@@ -495,7 +540,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 							await page.waitForSelector(`${overlay}[data-dock-pulling]`);
 							await finger.end();
 							await settledPull();
-						});
+						}, true);
 						const finger = await page.touchscreen.touchStart(margin.x, margin.y);
 						await finger.move(margin.x, margin.y + 120);
 						await page.waitForSelector(`${overlay}[data-dock-pulling]`);
@@ -507,8 +552,19 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await finger.end();
 						await delay(650);
 						const touched = await geometry();
-						assert.ok(Math.abs(touched.toEnd - 64) <= 3, `Captured touch continues after fold: ${JSON.stringify(touched)}`);
-						await bottom(page);
+						assert.ok(touched.toEnd <= 2, "touch overshoot during the fold is consumed");
+						const touchStatsTop = await page.$eval('[data-testid="stats-bar"]', el => el.getBoundingClientRect().top);
+						const shortOpen = await page.touchscreen.touchStart(margin.x, margin.y + 210);
+						await shortOpen.move(margin.x, margin.y + 138);
+						await page.waitForSelector(overlay + "[data-dock-opening-pull]");
+						assert.equal(await page.$eval('[data-testid="stats-bar"]', el => el.getBoundingClientRect().top), touchStatsTop);
+						await shortOpen.end();
+						await page.waitForFunction(selector => !document.querySelector(selector).hasAttribute("data-dock-opening-pull") && getComputedStyle(document.querySelector("[data-dock-folded]")).translate === "none", {}, overlay);
+						assert.ok(await page.$(bar), "released short touch does not open");
+						assert.ok((await geometry()).toEnd <= 2);
+						const intentionalOpen = await page.touchscreen.touchStart(margin.x, margin.y + 210);
+						await intentionalOpen.move(margin.x, margin.y + 66);
+						await intentionalOpen.end();
 						await page.waitForSelector(region, { visible: true });
 						await delay(450);
 						await bottom(page); // The newly expanded reserve is also at rest.
@@ -516,7 +572,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await heldTrace("reduced motion keeps resistance without visual motion", async () => {
 							await wheelTranscriptPadding(page, -24, "reduced motion pull");
 							await page.waitForSelector(`${overlay}[data-dock-pulling]`);
-							assert.equal(await page.$eval(overlay, el => getComputedStyle(el).translate), "none");
+							assert.equal(await page.$eval(overlay + " [data-dock-pull-region]", el => getComputedStyle(el).translate), "none");
 							await settledPull();
 						});
 						await page.$eval(columnSelector, column => { const el = column.parentElement.parentElement; el.tabIndex = 0; el.focus({ preventScroll: true }); });

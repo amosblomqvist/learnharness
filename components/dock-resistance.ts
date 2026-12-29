@@ -43,13 +43,6 @@ export function createDockResistance(preview: (offset: number) => void) {
 	};
 }
 
-/** Pay real scroll intent over successive painted frames; preserve the sum
- * rather than dropping wheel packets or releasing a backlog in one jump. */
-export function dockScrollStep(remaining: number, elapsedMs: number, reducedMotion: boolean): number {
-	if (remaining <= 1 || reducedMotion) return remaining;
-	return remaining * (1 - Math.exp(-Math.max(0, Math.min(32, elapsedMs)) / 65));
-}
-
 /** An internally scrolling dock owns the rest of the same directional wheel
  * burst, including inertia after it reaches an edge. A fresh burst at the
  * edge may pull the dock, but cannot reuse any inner-scroll pixels. */
@@ -69,6 +62,47 @@ export function createDockInnerWheel() {
 		keepAlive(now: number) {
 			if (direction && now - last < DOCK_WHEEL_IDLE_MS) last = now;
 			else reset();
+		},
+		reset,
+	};
+}
+
+/** A physical return burst that began away from the latest input owns its
+ * native scrolling and momentum. Only a fresh gesture at the actual end
+ * may spend the reveal resistance. Scrollbar/keyboard/click reset it. */
+export function createDockReturnIntent() {
+	let lastWheel = -Infinity;
+	let nativeAt = -Infinity;
+	let wheelArrival = false;
+	let touchArrival = false;
+	let touching = false;
+	const reset = () => { lastWheel = nativeAt = -Infinity; wheelArrival = touchArrival = touching = false; };
+	return {
+		wheel(away: boolean, now: number) {
+			const owns = away || (wheelArrival && now - lastWheel < DOCK_WHEEL_IDLE_MS);
+			wheelArrival = owns;
+			if (owns) lastWheel = nativeAt = now;
+			else lastWheel = -Infinity;
+			return owns;
+		},
+		keepAlive(now: number) {
+			if (wheelArrival && now - lastWheel < DOCK_WHEEL_IDLE_MS) lastWheel = nativeAt = now;
+		},
+		startTouch(away: boolean) { reset(); touching = true; touchArrival = away; },
+		touch(away: boolean, now: number) {
+			if (away || touchArrival) { touchArrival = true; nativeAt = now; return true; }
+			return false;
+		},
+		endTouch(now: number) {
+			if (touching && touchArrival) nativeAt = now;
+			touching = touchArrival = false;
+		},
+		scroll(now: number) {
+			if (touching && touchArrival || now - nativeAt < DOCK_WHEEL_IDLE_MS) {
+				nativeAt = now;
+				return true;
+			}
+			return false;
 		},
 		reset,
 	};
