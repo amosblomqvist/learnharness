@@ -188,11 +188,13 @@ export class Store {
     const saved = cloneSettings(settings);
     return this.write(scope => writeSettings(scope, this.records, saved));
   }
-  /** Change the settings as they are when the write runs, so two changes at once both hold. */
-  updateSettings(change: (current: Settings) => Settings): Promise<Settings> {
+  /** Change the settings as they are when the write runs, so two changes at once both hold. `saved` runs in the same
+   * turn as the successful disk write, before any work waiting on the old settings can resume. */
+  updateSettings(change: (current: Settings) => Settings, saved?: (next: Settings) => void): Promise<Settings> {
     return this.write(scope => {
       const next = change(this.settings());
       writeSettings(scope, this.records, cloneSettings(next));
+      saved?.(next);
       return next;
     });
   }
@@ -321,14 +323,15 @@ export class Store {
   /** A new fetch replaces the word's pronunciations. `meaning` is the meaning the fetch was asked for; when the saved
    * meaning changed since, the rows are saved and the word stays out of date. `removals` is the count when the fetch
    * was asked for: after a removal the answer may rest on what was removed, so it is not saved. */
-  replacePronunciations(itemId: number, rows: readonly Pronunciation[], fetchedAt: string, meaning?: string, removals = this.removed): Promise<void> {
+  replacePronunciations(itemId: number, rows: readonly Pronunciation[], fetchedAt: string, meaning?: string, removals = this.removed, signal?: AbortSignal): Promise<void> {
     return this.write(scope => {
+      signal?.throwIfAborted();
       if (removals !== this.removed) throw new Error("Records were removed while this was being fetched. Fetch it again.");
       const item = this.index.items.get(itemId);
       if (!item) throw new Error(`Unknown item ${itemId}.`);
       this.save(scope, { pronunciations: [{ item_id: itemId, fetched_at: fetchedAt, meaning: meaning ?? item.meaning,
         pronunciations: rows.map(row => ({ pronunciation: row.pronunciation, notation: row.notation, meaning: row.meaning })) }] });
-    });
+    }, signal);
   }
   /** The notation most of the learner's other words in the language are written in (counted by words; a tie goes
    * to the most recently fetched), leaving out the words in `exceptIds`. Null when none has a pronunciation. */
