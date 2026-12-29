@@ -160,14 +160,14 @@ export function DraftShell({
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
-			// Failed transcription stays visible in the dictation bar, with the draft intact.
+			// The notice keeps the failure visible, with the draft intact.
 			void dictation.finish().then(() => onSend(captureImages), () => {});
 			return;
 		}
 		onSend(captureImages);
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
-	 * the keyboard from the stop — falling edge of `active` only. */
+	 * the keyboard from the stop. An asynchronous failure leaves focus alone. */
 	const composerInputRef = useRef<HTMLDivElement>(null);
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
@@ -175,9 +175,9 @@ export function DraftShell({
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			if (!dictation.error && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title

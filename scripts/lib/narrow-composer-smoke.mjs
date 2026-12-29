@@ -245,6 +245,14 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 			// Dev chunks can fill the default buffer before the side-thread fetch.
 			performance.setResourceTimingBufferSize(2000);
 			navigator.mediaDevices.getUserMedia = async () => {
+				if (window.denyFixtureMic === "hold") {
+					await new Promise((_, reject) => {
+						window.denyPendingFixtureMic = () => {
+							delete window.denyPendingFixtureMic;
+							reject(new DOMException("fixture", "NotAllowedError"));
+						};
+					});
+				}
 				if (window.denyFixtureMic) throw new DOMException("fixture", "NotAllowedError");
 				// Use the browser's real Web Audio and worklet, not microphone
 				// permission or a model/provider. The fixture tone drives the meter.
@@ -281,6 +289,24 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 	const dismiss = '[data-testid="dictation-notice-dismiss"]';
 	const settingsAction = '[data-testid="dictation-notice-settings"]';
 	const mainField = '[data-testid="composer"] [data-file-path-input]';
+	const toolbarControl = '[data-testid="stats-model"]';
+	const focused = (page, selector) => page.$eval(selector, node => document.activeElement === node);
+	async function toggleDictation(page) {
+		await page.keyboard.down("Control");
+		try { await page.keyboard.press("d"); }
+		finally { await page.keyboard.up("Control"); }
+	}
+	async function denyAfterConnecting(page, focus) {
+		await page.evaluate(() => { window.denyFixtureMic = "hold"; });
+		await page.focus(focus);
+		await toggleDictation(page);
+		await page.waitForFunction(() => typeof window.denyPendingFixtureMic === "function");
+		assert.ok(await focused(page, focus), "focus stays in place while connecting");
+		await page.evaluate(() => window.denyPendingFixtureMic());
+		await page.waitForSelector(notice);
+		assert.ok(await focused(page, focus), "the asynchronous error does not move focus");
+		await page.evaluate(() => { window.denyFixtureMic = false; });
+	}
 	async function noticeAbove(page, editor = "[data-attachment-composer]") {
 		await page.waitForSelector(notice, { visible: true });
 		await page.waitForFunction((notice, editor) => {
@@ -332,8 +358,7 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				["stats-summary", "dictation-toggle", "stats-model", "stats-thinking"]);
 			await page.hover(mic);
 			await page.waitForFunction(() => [...document.querySelectorAll('[role="tooltip"]')].some(node => node.textContent.startsWith("Dictate")));
-			await page.evaluate(() => { window.denyFixtureMic = true; });
-			await page.click(mic);
+			await denyAfterConnecting(page, toolbarControl);
 			await page.waitForSelector(`${mic}[aria-label="Dictation failed: Microphone permission denied"]`);
 			await noticeAbove(page);
 			assert.ok(await page.$eval(notice, node => node.textContent.includes("Microphone permission denied")));
@@ -394,13 +419,62 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				await page.click(dismiss);
 				await page.waitForSelector(notice, { hidden: true });
 
+				// With a walked answer the native question otherwise takes Space.
+				// At this height the real dock scrolls above the Thinking field.
+				await width(page, 640, 320);
+				const thinking = '[data-testid="question-dock"] [data-file-path-input]';
+				const viewport = '[data-dock-viewport]';
+				await page.focus(thinking);
+				await page.keyboard.press("Tab");
+				assert.ok(await page.evaluate(() => document.activeElement.matches('[data-kbdrow="0"]')));
+				await page.keyboard.press("Tab");
+				assert.ok(await focused(page, thinking));
+				const answerState = () => page.$$eval(option, rows => rows.map(row => row.getAttribute("aria-checked")));
+				const before = await answerState();
+				await denyAfterConnecting(page, thinking);
+				await page.waitForFunction(selector => {
+					const node = document.querySelector(selector);
+					return getComputedStyle(node).overflowY === "auto" && node.scrollHeight > node.clientHeight;
+				}, {}, viewport);
+				await page.$eval(viewport, node => { node.scrollTop = node.scrollHeight; });
+				assert.ok(await page.$eval(dismiss, node => node.getBoundingClientRect().bottom <= node.closest('[data-dock-viewport]').getBoundingClientRect().top));
+				await page.keyboard.press("Tab");
+				assert.ok(await focused(page, dismiss));
+				await page.waitForFunction(selector => {
+					const node = document.querySelector(selector);
+					const rect = node.getBoundingClientRect();
+					return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+				}, {}, dismiss);
+				await page.keyboard.press("Space");
+				await page.waitForSelector(notice, { hidden: true });
+				assert.ok(await focused(page, thinking));
+				assert.deepEqual(await answerState(), before, "Space activates Dismiss, not the walked answer");
+
+				await freshPage();
+				await width(page, 1280, 800);
+				await openSession(page);
+				await openPanel(page);
+				await page.evaluate(() => { window.denyFixtureMic = true; });
+				for (const mode of ["panel", "popover"]) {
+					const side = `[data-testid="side-thread-${mode}"]`;
+					const input = `${side} [data-testid="side-thread-input"]`;
+					await page.click(`${side} [data-testid="side-dictation-toggle"]`);
+					await page.waitForSelector(`${side} ${notice}`, { visible: true });
+					assert.equal(await page.$$eval(notice, nodes => nodes.length), 1);
+					await page.focus(input);
+					await page.keyboard.press("Tab");
+					assert.ok(await focused(page, `${side} ${dismiss}`));
+					await page.keyboard.press("Enter");
+					await page.waitForSelector(notice, { hidden: true });
+					assert.ok(await focused(page, input));
+					if (mode === "panel") await page.click('[data-right-panel-native-pin]');
+				}
+
 				await freshPage(true);
 				await width(page, 640, 500);
 				await goto(page, "/chat/new");
 				await page.focus(mainField);
-				await page.keyboard.down("Control");
-				await page.keyboard.press("d");
-				await page.keyboard.up("Control");
+				await toggleDictation(page);
 				await noticeAbove(page);
 				assert.ok(await page.$eval(notice, node => node.textContent.includes("Choose a dictation engine")));
 				assert.ok(await page.$eval(mainField, node => document.activeElement === node));
@@ -419,9 +493,10 @@ export async function checkNarrowComposer({ browser, base, data, request, child,
 				// SSR starts with the sidebar closed. Wait for the saved open
 				// state to finish animating so the dock can't move under a click.
 				await paneState(page, true, false);
+				if (theme === "default") {
+					await denyAfterConnecting(page, toolbarControl);
+				}
 				if (theme === "default" && surface === "home") {
-					await page.evaluate(() => { window.denyFixtureMic = true; });
-					await page.click(mic);
 					const original = await noticeAbove(page);
 					await page.$eval('[data-attachment-composer] [data-file-path-input]', editor => {
 						editor.dispatchEvent(new CustomEvent("lh:insert-file-paths", {

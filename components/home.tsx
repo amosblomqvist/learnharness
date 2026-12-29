@@ -162,8 +162,8 @@ export function Home({
 	const starterRef = useRef(new SessionStarter());
 	const [startError, setStartError] = useState(false);
 	/* Run end focuses the topic input (owner, 2026-10-01): the hands are on
-	 * the keyboard from the stop. Falling edge only; this surface's only
-	 * dictation target IS this textarea, so no case-split is needed. */
+	 * the keyboard from the stop. An asynchronous failure leaves focus
+	 * wherever it is when the notice appears. */
 	const topicInputRef = useRef<HTMLDivElement>(null);
 	// Tab navigates INTO the topic composer (owner, keyboard round
 	// 2026-10-06): the only text field on this surface.
@@ -178,9 +178,9 @@ export function Home({
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			if (isInteractionScopeEligible(topicInputRef.current, controller)) topicInputRef.current!.focus();
+			if (!dictation.error && isInteractionScopeEligible(topicInputRef.current, controller)) topicInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller]);
 
 	/* PRACTICE MODE (owner, 2026-10-04): the graph composer's teach |
 	 *  practice switch — practice creates a kind:"practice" session and

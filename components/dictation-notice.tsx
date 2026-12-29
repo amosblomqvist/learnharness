@@ -34,7 +34,7 @@ export function DictationNotice({ error, setupRow, clearError }: {
 			const buttons = [...root.querySelectorAll<HTMLButtonElement>("button")];
 			if (root.contains(origin)) {
 				const next = buttons[buttons.indexOf(origin as HTMLButtonElement) + 1];
-				if (next) next.focus({ preventScroll: true });
+				if (next) next.focus();
 				else {
 					resume = returnToInput(root, scope, opener.current, layers);
 					if (!resume) return false;
@@ -49,7 +49,8 @@ export function DictationNotice({ error, setupRow, clearError }: {
 			}
 			if ((origin !== scope && !origin.closest(ENTRY)) || !buttons[0] || !isInteractionScopeEligible(origin, layers)) return false;
 			opener.current = origin;
-			buttons[0].focus({ preventScroll: true });
+			// On explicit entry, reveal the action even if the dock is scrolled.
+			buttons[0].focus();
 			return true;
 		});
 		return () => { release(); opener.current = null; };
@@ -69,8 +70,8 @@ export function DictationNotice({ error, setupRow, clearError }: {
 	return <div ref={rootRef} data-testid="dictation-error-notice"
 		className="mb-2 flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1 rounded-lg border border-border bg-card p-2 font-ui text-xs"
 		onKeyDown={event => {
-			// A focused notice button keeps native Enter, not the page's main action.
-			if (event.key === "Enter") event.stopPropagation();
+			// Keep native button activation without submitting or toggling a quiz row.
+			if (event.key === "Enter" || event.key === " ") event.stopPropagation();
 		}}>
 		<p role="alert" className="min-w-0 flex-1 basis-32 text-destructive [overflow-wrap:anywhere]">{error}</p>
 		<div className="ml-auto flex max-w-full items-center gap-1">
@@ -88,7 +89,7 @@ function returnToInput(root: HTMLElement, scope: HTMLElement, opener: HTMLElemen
 	const candidates = [opener, ...scope.querySelectorAll<HTMLElement>(ENTRY)];
 	for (const node of candidates) {
 		if (!node || node.closest(SCOPE) !== scope || node.matches(":disabled") || !isInteractionScopeEligible(node, layers)) continue;
-		node.focus({ preventScroll: true });
+		node.focus();
 		if (root.ownerDocument.activeElement === node) return true;
 	}
 	return false;
