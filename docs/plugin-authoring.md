@@ -1104,21 +1104,27 @@ Registration itself opens nothing. `open()` captures the current page synchronou
 `open(surfaceTarget)` requires the exact live target. Reopening on the same live page
 reuses the instance. Explicitly opening a pinned instance, including a restored pin,
 selects its tab and requests that the right panel show. The usual narrow-width
-suppression still applies. `presentation` defaults to `"floating"`; `"surface"` starts
-as a full-page cover with a Pin control only if `dockable: true` and a matching right panel
-is available. Its `background` is `"dimmed"` by default, or `"opaque"` as with
-`openSurface`; the option does not change floating or pinned presentation. A cover that
-was left pinned returns pinned and Unpin brings back the cover. An unpinned cover does
-not reopen. A floating window returns at the saved position and size, fitted to the
-current viewport. Restored layout does not take focus.
+suppression still applies. With no saved layout for this window on the page, an explicit
+open uses the learner's last Pin/Unpin choice for that registration, even in a different
+session. If it can't open docked, it opens in its declared `presentation` without
+changing the choice. `presentation` defaults to `"floating"`; `"surface"` is a full-page
+cover. The Pin control is offered only for `dockable: true` with a matching right panel.
+The cover's `background` is `"dimmed"` by default, or `"opaque"` as with `openSurface`;
+it does not change floating or pinned presentation. A cover that was left pinned returns
+pinned, and Unpin brings back the cover. An unpinned cover does not reopen on its own.
+A floating window returns at the saved position and size, fitted to the current viewport.
+Restored layout does not take focus.
 
 Use `close(target?)` to close and forget the exact opening without selecting or revealing
 its tab, including one that restored without an `open()` call. Like `open()`, it captures
 the current page when no target is supplied and throws for an expired explicit target.
 If there is no opening for that registration on the live page, it does nothing.
+A closed window stays closed on return to the page. Closing doesn't change the
+Pin/Unpin choice, which is kept in browser storage like Side Questions (on desktop,
+it lasts until the app quits).
 
-Only placement and layout survive navigation or app restart. Each return mounts
-fresh content and a fresh `context.signal`. To keep plugin data or drafts, use your own
+Only the page's window layout survives app restart. Each return mounts fresh
+content and a fresh `context.signal`. To keep plugin data or drafts, use your own
 plugin storage. Existing `ctx.ui.openSurface` and `ctx.ui.openFloatingWindow` calls do
 not gain persistence, even with `dockable: true`. `registerSidePanel` is still the
 simpler choice for content that should always be a side tab. Plugins supporting older

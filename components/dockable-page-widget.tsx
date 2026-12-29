@@ -20,7 +20,7 @@ function moveConnected(node: HTMLElement, destination: HTMLElement) {
 
 /** Private to page widgets. The moving node is a portal target, never a DOM
  * element React expects to remove from its JSX parent. */
-export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, unpinLabel, expirePopups, memory }: {
+export function createDockablePageWidget({ boundary, target, original, signal, opener, title, close, report, unpinLabel, expirePopups, memory, onDockChange }: {
 	boundary: SurfaceBoundary;
 	target: HTMLElement;
 	original: HTMLElement;
@@ -32,6 +32,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 	unpinLabel?: string;
 	expirePopups?: (roots: readonly HTMLElement[]) => void;
 	memory?: { pinned(): PanelIntent; unpinned(): PanelIntent | undefined };
+	onDockChange?: (docked: boolean) => void;
 }) {
 	const panel = boundary.rightPanel;
 	const slot = panel?.region.querySelector<HTMLElement>("[data-right-panel-mounts]");
@@ -149,6 +150,7 @@ export function createDockablePageWidget({ boundary, target, original, signal, o
 				panel.releasePin(id, memory?.pinned().id, memory?.unpinned());
 				root.remove();
 			}
+			onDockChange?.(pin);
 			retireChildren();
 			if (!live()) return;
 			restore = finish;
