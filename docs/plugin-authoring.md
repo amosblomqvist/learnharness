@@ -985,8 +985,9 @@ invalid Mermaid shows its error/source directly. Do not fabricate a worker resul
 to obtain Markdown styling or import a private renderer.
 
 **Scrolling.** `mountScrollArea` puts your content in the app's own scroller, whose bar
-lies over the content and shows only while scrolling or hovering. Mount it in a column
-flex box with a height or a `max-height`. Fixed rows, such as a header, go beside it:
+lies over the content and shows only while scrolling, hovering or focused from the
+keyboard. Mount it in a column flex box with a height or a `max-height`. Fixed rows, such
+as a header, go beside it:
 
 ```ts
 panel.style.cssText = "display:flex; flex-direction:column; max-height:20rem";
@@ -1006,9 +1007,10 @@ if (typeof ctx.ui.mountScrollArea === "function") {
 
 Under a `max-height` the area is as short as its content. Keep one `content` element and
 change what is inside it to redraw; passing a new `content` remounts it and starts at the
-top. A `scrollTop` set before the content is on the page is applied when it is. Scrolling
-past either end doesn't scroll the page behind. Clicking the content's text focuses the
-scroller, so its arrow and Page keys work.
+top. A `scrollTop` set right after mounting or passing new `content` is applied when that
+content mounts. If an async mount function adds its content later, set `scrollTop` after
+adding it. Scrolling past either end doesn't scroll the page behind. Clicking the content's
+text focuses the scroller, so its arrow and Page keys work.
 
 **Code in an editor.** Use `ctx.ui.highlightCode({ text, language }, { signal })` for
 an editor that owns the actual text and selection. Unlike `mountMarkdown`, this does

@@ -237,7 +237,8 @@ export type PluginHighlightCodeResult =
 	| { readonly status: "highlighted"; readonly ranges: readonly PluginCodeHighlightRange[] }
 	| { readonly status: "plain"; readonly reason: "unsupported-language" | "too-large" | "unavailable" };
 /** A vertical scroller with the app's own bar, shown over the content only while
- * scrolling or hovering. It never takes width from the content. */
+ * scrolling, hovering or focused from the keyboard. It never takes width from the
+ * content. */
 export interface PluginScrollAreaProps {
 	/** Replacing this remounts the content and starts it at the top. To keep the
 	 * position, keep one element here and change what is inside it. */
@@ -248,9 +249,10 @@ export interface PluginScrollAreaProps {
 }
 export interface PluginScrollAreaHandle extends PluginWidgetHandle<PluginScrollAreaProps> {
 	/** Scroll position in pixels from the top. Reads and writes the live position,
-	 * limited to the content's current height. A value set before the content is on
-	 * the page is kept and applied when it is. After disposal it reads 0 and
-	 * ignores writes. */
+	 * limited to the content's current height. A value set right after mounting or
+	 * replacing the content is applied once, when that content mounts. If an async
+	 * mount adds its content later, set the position after adding it. After
+	 * disposal it reads 0 and ignores writes. */
 	scrollTop: number;
 }
 export interface PluginWorkerResultProps {

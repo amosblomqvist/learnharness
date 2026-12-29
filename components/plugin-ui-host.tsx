@@ -399,27 +399,32 @@ export function createPluginUiStore() {
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
 				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
 				mountScrollArea: (target, props, options) => {
-					const position: ScrollAreaPosition = { element: null, shown: undefined, start: { content: props.content, top: 0 } };
-					let current = () => props, live = false;
-					const handle = mount(target, props, options, (props, runtime) => <PluginScrollArea {...props} position={position} runtime={runtime} />,
+					const position: ScrollAreaPosition = { element: null, shown: undefined, start: { version: 0, top: 0 } };
+					const first: VersionedScrollAreaProps = { ...props, version: 0 };
+					let current = () => first, live = false;
+					const handle = mount(target, first, options, (props, runtime) => <PluginScrollArea {...props} position={position} runtime={runtime} />,
 						undefined, false, validateScrollArea, [], (runtime, getCurrent) => {
 							current = getCurrent; live = true;
 							runtime.target.className = "flex min-h-0 min-w-0 flex-1 flex-col";
 							runtime.signal.addEventListener("abort", () => { live = false; }, { once: true });
 						});
 					// Accepted content may not be on the page yet; its position waits with it.
-					const shown = () => position.shown === current().content ? position.element : null;
+					const shown = () => position.shown === current().version ? position.element : null;
 					return { ...handle,
+						update(next) {
+							const { content, version } = current();
+							handle.update({ ...next, version: "content" in next && next.content !== content ? version + 1 : version });
+						},
 						get scrollTop() {
 							if (!live) return 0;
-							return shown()?.scrollTop ?? (position.start.content === current().content ? position.start.top : 0);
+							return shown()?.scrollTop ?? (position.start.version === current().version ? position.start.top : 0);
 						},
 						set scrollTop(top) {
-							if (typeof top !== "number" || !Number.isFinite(top)) throw new TypeError("Scroll position must be a finite number.");
 							if (!live) return;
+							if (typeof top !== "number" || !Number.isFinite(top)) throw new TypeError("Scroll position must be a finite number.");
 							const element = shown();
 							if (element) element.scrollTop = top;
-							else position.start = { content: current().content, top: Math.max(0, top) };
+							else position.start = { version: current().version, top: Math.max(0, top) };
 						},
 					};
 				},
@@ -569,7 +574,8 @@ function PluginMenu({ anchor, items, label, preferredSide = "down", closeMenu, r
 	</MenuShell>;
 }
 
-function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, "content"> & { runtime: Runtime; className?: string }) {
+/** A new `version` remounts the content even when it is the same object. */
+function PluginContent({ content, version, runtime, className }: Pick<PluginDialogProps, "content"> & { version?: number; runtime: Runtime; className?: string }) {
 	const root = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const scope = new AbortController();
@@ -594,30 +600,34 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 			} catch (error) { runtime.report(error); }
 		} else root.current!.append(content);
 		return () => { runtime.signal.removeEventListener("abort", dispose); dispose(); };
-	}, [content, runtime]);
+	}, [content, version, runtime]);
 	return <div ref={root} className={className} />;
 }
 
+/** Counts accepted replacements. The content's own identity can't tell them
+ * apart: a plugin may replace it and go back before React renders. */
+type VersionedScrollAreaProps = PluginScrollAreaProps & { version: number };
+
 interface ScrollAreaPosition {
 	element: HTMLDivElement | null;
-	/** The content on the page, which can lag the accepted props. */
-	shown: PluginUiContent | undefined;
-	/** Where that content starts when it mounts. */
-	start: { content: PluginUiContent; top: number };
+	/** The version on the page, which can lag the accepted one. */
+	shown: number | undefined;
+	/** Where a version not on the page yet starts. */
+	start: { version: number; top: number };
 }
 
-function PluginScrollArea({ content, label, position, runtime }: PluginScrollAreaProps & { position: ScrollAreaPosition; runtime: Runtime }) {
+function PluginScrollArea({ content, label, version, position, runtime }: VersionedScrollAreaProps & { position: ScrollAreaPosition; runtime: Runtime }) {
 	const scroller = useRef<HTMLDivElement>(null);
 	// Runs after PluginContent's own layout effect, so the content is in place.
+	// That may have accepted a newer version, whose position is left alone.
 	useLayoutEffect(() => {
-		if (position.start.content !== content) position.start = { content, top: 0 };
 		position.element = scroller.current;
-		position.shown = content;
-		scroller.current!.scrollTop = position.start.top;
+		position.shown = version;
+		scroller.current!.scrollTop = position.start.version === version ? position.start.top : 0;
 		return () => { position.element = null; position.shown = undefined; };
-	}, [content, position]);
+	}, [version, position]);
 	return <OverlayScrollArea scrollRef={scroller} role={label ? "region" : undefined} aria-label={label} tabIndex={-1} className="overscroll-contain outline-none">
-		<PluginContent content={content} runtime={runtime} />
+		<PluginContent content={content} version={version} runtime={runtime} />
 	</OverlayScrollArea>;
 }
 

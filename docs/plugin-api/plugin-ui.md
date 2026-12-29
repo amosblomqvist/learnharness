@@ -1488,9 +1488,10 @@ export interface PluginScrollAreaHandle extends PluginWidgetHandle<PluginScrollA
 ### PluginScrollAreaHandle scrollTop
 
 Scroll position in pixels from the top. Reads and writes the live position,
-limited to the content's current height. A value set before the content is on
-the page is kept and applied when it is. After disposal it reads 0 and
-ignores writes.
+limited to the content's current height. A value set right after mounting or
+replacing the content is applied once, when that content mounts. If an async
+mount adds its content later, set the position after adding it. After
+disposal it reads 0 and ignores writes.
 
 ```ts
 scrollTop: number;
@@ -1501,7 +1502,8 @@ scrollTop: number;
 Public SDK type, exported as `PluginScrollAreaProps`. Import with `import type`; the SDK has no runtime exports.
 
 A vertical scroller with the app's own bar, shown over the content only while
-scrolling or hovering. It never takes width from the content.
+scrolling, hovering or focused from the keyboard. It never takes width from the
+content.
 
 ```ts
 export interface PluginScrollAreaProps {

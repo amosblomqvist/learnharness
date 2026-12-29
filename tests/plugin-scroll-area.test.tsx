@@ -86,6 +86,45 @@ test("replacing a scroll area's content cleans the old one and starts at the top
 	assert.deepEqual(errors, []);
 }));
 
+test("a position belongs to one replacement, not to the content object or to an older render", () => fixture(async ({ ui, target, options, errors }) => {
+	const a = body(500, "a"), b = body(600, "b"), c = body(700, "c");
+	let area!: ReturnType<PluginUi["mountScrollArea"]>;
+	await act(async () => { area = ui.mountScrollArea(target, { content: a }, options); });
+	await act(async () => {
+		area.update({ content: b }); area.scrollTop = 230;
+		area.update({ content: c }); area.update({ content: b });
+		assert.equal(area.scrollTop, 0);
+	});
+	assert.equal(scrollerOf(target).textContent, "b"); assert.equal(area.scrollTop, 0, "the position set before the later replacements is gone");
+
+	area.scrollTop = 90;
+	await act(async () => { area.update({ content: c }); area.update({ content: b }); assert.equal(area.scrollTop, 0); area.scrollTop = 40; area.update({ label: "B" }); assert.equal(area.scrollTop, 40); });
+	assert.equal(scrollerOf(target).textContent, "b"); assert.equal(area.scrollTop, 40, "going back to the content on the page is still a replacement");
+
+	await act(async () => area.update({ content: container => {
+		container.append(body(600, "passing"));
+		area.update({ content: c }); area.scrollTop = 350;
+		assert.equal(area.scrollTop, 350);
+	} }));
+	assert.equal(scrollerOf(target).textContent, "c"); assert.equal(area.scrollTop, 350, "the older content's render leaves the newer position alone");
+	assert.deepEqual(errors, []);
+}));
+
+test("async content is positioned after it is added, not by an earlier position", () => fixture(async ({ ui, target, options, errors }) => {
+	let finish!: () => void;
+	const ready = new Promise<void>(resolve => { finish = resolve; });
+	let area!: ReturnType<PluginUi["mountScrollArea"]>, added!: () => void;
+	await act(async () => {
+		area = ui.mountScrollArea(target, { content: async (container, signal) => { await ready; if (!signal.aborted) { container.append(body(700, "late")); added(); } } }, options);
+		area.scrollTop = 350;
+	});
+	let before = -1;
+	added = () => { before = area.scrollTop; area.scrollTop = 350; };
+	await act(async () => finish());
+	assert.equal(scrollerOf(target).textContent, "late"); assert.equal(before, 0); assert.equal(area.scrollTop, 350);
+	assert.deepEqual(errors, []);
+}));
+
 test("a scroll area validates its props and is inert once its lifetime ends", () => fixture(async ({ ui, target, options, scope }) => {
 	for (const props of [{ content: "text" }, { content: null }, { content: body(10), label: " " }, { content: body(10), label: 3 }]) {
 		assert.throws(() => ui.mountScrollArea(target, props as never, options), TypeError);
@@ -98,6 +137,7 @@ test("a scroll area validates its props and is inert once its lifetime ends", ()
 	assert.throws(() => area.update({ content: undefined }), TypeError); assert.equal(area.scrollTop, 80);
 	await act(async () => scope.abort());
 	assert.equal(target.children.length, 0); area.scrollTop = 50; assert.equal(area.scrollTop, 0);
+	area.scrollTop = Number.NaN; assert.equal(area.scrollTop, 0, "every write is ignored, even an invalid one");
 	const late = ui.mountScrollArea(target, { content: body(500) }, options);
 	late.scrollTop = 50; assert.equal(late.scrollTop, 0); assert.equal(target.children.length, 0);
 }));
