@@ -82,6 +82,18 @@ test("one synchronous store per document, separate view layouts, stable snapshot
 	assert.equal(browser.writes.length, 6, "opening stored preferences does not rewrite them");
 });
 
+test("free drafts retain a separate layout across reloads", () => {
+	const FREE = ["draft", "free"] as const;
+	const backing = preference();
+	const store = createPanelLayoutStore(backing);
+	store.update(FREE, () => layout([a]));
+	store.update(TEACHING, () => layout([b]));
+	const reloaded = createPanelLayoutStore(backing);
+	assert.deepEqual(reloaded.get(FREE), layout([a]));
+	assert.deepEqual(reloaded.get(TEACHING), layout([b]));
+	assert.deepEqual(reloaded.get(PRACTICE), empty);
+});
+
 test("forgetting and pruning plugin registrations removes identities globally, never native thread references", () => {
 	const backing = preference(rawViews(
 		view(HOME, layout([a, b], [b.id, a.id], false, 380)),
