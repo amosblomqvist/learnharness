@@ -369,22 +369,34 @@ describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
 });
 /** Keep the process-wide filesystem mock and environment changes synchronous. */
 function withClaudeInstalled(installed: boolean, fn: () => undefined, enabled = true): void {
-	const saved = { PATH: process.env.PATH, HOME: process.env.HOME, npm_config_prefix: process.env.npm_config_prefix };
+	const saved = {
+		PATH: process.env.PATH,
+		HOME: process.env.HOME,
+		USERPROFILE: process.env.USERPROFILE,
+		APPDATA: process.env.APPDATA,
+		npm_config_prefix: process.env.npm_config_prefix,
+	};
 	const settings = readSettings();
 	const dir = fs.mkdtempSync(path.resolve(os.tmpdir(), "claude-catalog-"));
+	const windows = process.platform === "win32";
+	const binaryName = windows ? "claude.exe" : "claude";
 	try {
 		writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled } });
 		if (installed) {
-			fs.writeFileSync(path.join(dir, "claude"), "", { mode: 0o755 });
-		} else if (process.platform !== "win32") {
-			// Simulate an off-PATH install in scratch HOME so the missing cases
+			fs.writeFileSync(path.join(dir, binaryName), "", { mode: 0o755 });
+		} else {
+			// Simulate an off-PATH install in the scratch home so the missing cases
 			// catch a broken mask even on a machine without Claude installed.
 			const fallback = path.join(dir, ".local", "bin");
 			fs.mkdirSync(fallback, { recursive: true });
-			fs.writeFileSync(path.join(fallback, "claude"), "", { mode: 0o755 });
+			fs.writeFileSync(path.join(fallback, binaryName), "", { mode: 0o755 });
 		}
 		process.env.PATH = dir;
 		process.env.HOME = dir;
+		if (windows) {
+			process.env.USERPROFILE = dir;
+			process.env.APPDATA = dir;
+		}
 		delete process.env.npm_config_prefix;
 
 		// Discovery also checks fixed install directories outside PATH and HOME.
