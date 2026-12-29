@@ -32,7 +32,7 @@ const click = async (element: HTMLElement) => { await act(async () => { element.
 
 async function withDom(run: (root: Root) => Promise<void>, globals: Record<string, unknown> = {}) {
 	const dom = parseHTML("<html><body><div id='root'></div></body></html>");
-	const values = { React, window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+	const values = { React, window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
 		Element: dom.window.Element, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true,
 		getSelection: () => ({ anchorNode: null, focusNode: null, anchorOffset: 0, focusOffset: 0 }), ...globals };
 	const saved = new Map(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
