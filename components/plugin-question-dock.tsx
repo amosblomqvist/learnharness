@@ -176,7 +176,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 				// With no thinking field, a plugin's control joins its answer box to this row.
 				!snapshot.showThinking && "has-[[data-plugin-submit-slot]:not([hidden])>:not(:empty)]:border-t-0")}>
 				<div data-testid={snapshot.showThinking && !dismissOnly ? "thinking-field" : undefined} data-lh-flash-box={snapshot.showThinking && !dismissOnly ? "" : undefined}
-					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50 has-[[data-plugin-submit-slot]:focus-within]:border-border/70!" : undefined}>
+					className={snapshot.showThinking && !dismissOnly ? "rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50" : undefined}>
 					{snapshot.showThinking && !dismissOnly && <>
 						<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">Your thinking</div>
 						<PathInput ref={thinking} value={draft.thinking} onValueChange={value => { draft.thinking = value; render(); }} onKeyDown={event => {
