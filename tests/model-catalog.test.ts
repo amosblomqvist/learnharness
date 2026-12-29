@@ -371,7 +371,7 @@ describe("pi thinking truth (pinned against pi-ai upgrades)", () => {
 function withClaudeInstalled(installed: boolean, fn: () => undefined, enabled = true): void {
 	const saved = { PATH: process.env.PATH, HOME: process.env.HOME, npm_config_prefix: process.env.npm_config_prefix };
 	const settings = readSettings();
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-catalog-"));
+	const dir = fs.mkdtempSync(path.resolve(os.tmpdir(), "claude-catalog-"));
 	try {
 		writeSettings({ ...(settings ?? { version: 1 }), claudeCode: { enabled } });
 		if (installed) {
