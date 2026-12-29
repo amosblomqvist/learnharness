@@ -163,3 +163,37 @@ for (const outcome of ["absent", "disabled", "listing failed", "activation faile
 		assert.equal(window.localStorage.getItem(KEY), notebook);
 	} finally { await f.close(); settle.resolve(); other.resolve(); }
 });
+
+test("a record view is told the composer dock's height as it changes, and not after it goes away", async () => {
+	const saved = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+	const watching = new Map<Element, () => void>();
+	let height = 120;
+	Object.assign(globalThis, { ResizeObserver: class {
+		seen: Element[] = [];
+		constructor(readonly report: () => void) {}
+		observe(element: Element) { this.seen.push(element); watching.set(element, this.report); }
+		unobserve() {}
+		disconnect() { for (const element of this.seen) if (watching.get(element) === this.report) watching.delete(element); }
+	} });
+	const f = await fixture({ hydrate: false, stored: notebook, frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Notebook body"; } });
+	} } });
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		const dock = document.querySelector<HTMLElement>('[data-testid="home-dock"]')!, home = dock.parentElement!;
+		assert.ok(home.querySelector(".lh-home-record-scroll > [data-plugin-mount]"), "the rule's selector matches the view");
+		Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
+		const told = () => home.style.getPropertyValue("--lh-home-dock-height");
+		watching.get(dock)!();
+		assert.equal(told(), "120px");
+		height = 196;
+		watching.get(dock)!();
+		assert.equal(told(), "196px");
+		await f.render(null);
+		assert.equal(watching.has(dock), false);
+		assert.ok(!told());
+	} finally {
+		await f.close();
+		if (saved) Object.defineProperty(globalThis, "ResizeObserver", saved); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+	}
+});

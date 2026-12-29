@@ -1258,6 +1258,22 @@ header.lh-wco-gutter div:has(> [data-testid="recording-sign"]) {
 	--lh-panel-reveal-offset: 3rem;
 }
 
+/* A record view's mount keeps the height left above the composer, so a view
+   that fills it or scrolls by itself stays clear. Longer content overflows the
+   mount and would run over the padding, so an empty tail follows it. The tail
+   takes no space of its own (its margin cancels its height). */
+.lh-home-record-scroll {
+	--lh-home-record-clearance: calc(var(--lh-home-dock-height, 0px) + 3rem);
+	padding-bottom: var(--lh-home-record-clearance);
+}
+.lh-home-record-scroll > [data-plugin-mount]::after {
+	content: "";
+	display: block;
+	flex: none;
+	height: var(--lh-home-record-clearance);
+	margin-bottom: calc(-1 * var(--lh-home-record-clearance));
+}
+
 /* Plugin action lists scroll without adding visible chrome to the graph rail. */
 .lh-plugin-scroll {
 	scrollbar-width: none;
