@@ -269,12 +269,9 @@ function activate(ctx) {
       p.cues.push(cue); p.version++;
       s.creationReceipts ??= [];
       s.creationReceipts.push({ requestId, hash, propositionId: p.id, cueId: cue.id });
-      return { propositionId: p.id, cueId: cue.id, version: p.version };
+      return { propositionId: p.id, cueId: cue.id };
     });
-    // Appending a cue leaves an open review's question, answer and schedule
-    // unchanged, so a cue added from its side question must not expire it.
-    for (const t of tickets.values()) if (t.propositionId === created.propositionId && t.version === created.version - 1) t.version = created.version;
-    return { state: view(), propositionId: created.propositionId, cueId: created.cueId };
+    return { state: view(), ...created };
   }
   register('create-card', input => createManualCard(input, true));
   register('create-cue', input => createManualCard(input, false));

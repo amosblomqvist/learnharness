@@ -1841,11 +1841,6 @@ export interface PluginSideQuestionProps {
     onDraftChange: PluginUiCallback<string>;
     onAsk: (question: string) => boolean | Promise<boolean>;
     onStop: () => void | Promise<void>;
-    action?: {
-        label: string;
-        title?: string;
-        onSelect: () => void | Promise<void>;
-    };
     onClose?: () => void | Promise<void>;
 }
 ```
@@ -1862,10 +1857,6 @@ export interface PluginSideQuestionProps {
 - [onDraftChange](#pluginsidequestionprops-ondraftchange)
 - [onAsk](#pluginsidequestionprops-onask)
 - [onStop](#pluginsidequestionprops-onstop)
-- [action](#pluginsidequestionprops-action)
-- [action.label](#pluginsidequestionprops-actionlabel)
-- [action.title](#pluginsidequestionprops-actiontitle)
-- [action.onSelect](#pluginsidequestionprops-actiononselect)
 - [onClose](#pluginsidequestionprops-onclose)
 
 ### PluginSideQuestionProps messages
@@ -1930,38 +1921,6 @@ onAsk: (question: string) => boolean | Promise<boolean>;
 
 ```ts
 onStop: () => void | Promise<void>;
-```
-
-**Returns:** `void \| Promise<void>`.
-
-### PluginSideQuestionProps action
-
-One quiet button above the input.
-
-```ts
-action?: {
-    label: string;
-    title?: string;
-    onSelect: () => void | Promise<void>;
-};
-```
-
-### PluginSideQuestionProps action.label
-
-```ts
-label: string;
-```
-
-### PluginSideQuestionProps action.title
-
-```ts
-title?: string;
-```
-
-### PluginSideQuestionProps action.onSelect
-
-```ts
-onSelect: () => void | Promise<void>;
 ```
 
 **Returns:** `void \| Promise<void>`.

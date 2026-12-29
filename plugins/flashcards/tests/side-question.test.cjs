@@ -57,7 +57,7 @@ async function setup(t) {
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document; if (!global.crypto) global.crypto = webcrypto;
   const { createReviewController } = await import('../src/review.js');
-  const listeners = new Set(), panels = [], calls = [], added = [];
+  const listeners = new Set(), panels = [], calls = [];
   agents.observe(() => { for (const fn of listeners) fn({ topic: 'agents-changed' }); });
   const overlay = (props, { signal }) => {
     const container = document.createElement('section'), scope = new AbortController(); document.body.append(container);
@@ -89,11 +89,11 @@ async function setup(t) {
   const controller = createReviewController({ ctx, signal: plugin.signal,
     button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; if (p.label) n.textContent = p.label; }, dispose: () => n.remove() }; },
     markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
-    addCue: (...args) => added.push(args), onRated() {},
+    onRated() {},
   });
   t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
   const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
-  const h = { agents, calls, panels, added, controller, overrides, document, catalog,
+  const h = { agents, calls, panels, controller, overrides, document, catalog,
     call: (name, input) => ctx.call(name, input), find,
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
@@ -187,16 +187,6 @@ test('an unavailable model is reported without starting a conversation', async t
   h.catalog.models = [];
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
   assert.match(h.error, /unavailable/); assert.equal(h.panel.props.draft, 'Why?'); assert.equal(h.agents.records.size, 0);
-});
-
-test('a cue added from a side question leaves the open card ratable on the shared schedule', async t => {
-  const h = await setup(t);
-  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); h.panel.props.action.onSelect();
-  assert.equal(h.added[0][0], 'manual:1'); assert.equal(h.added[0][1].aborted, false);
-  await h.call('create-cue', { propositionId: 'manual:1', question: 'Mine?', answer: 'Yes.', requestId: 'r1' });
-  await h.click('Good');
-  const { reviews, propositions } = h.disk();
-  assert.equal(reviews.length, 1); assert.equal(reviews[0].cueId, 'c1'); assert.equal(propositions['manual:1'].cues.length, 2);
 });
 
 test('the panel closes with its card; the conversation returns with the card until the review closes', async t => {

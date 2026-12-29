@@ -6,7 +6,7 @@ const message = error => error instanceof Error ? error.message : String(error);
 
 /** One review's conversations, keyed by cue. They stay reachable while that
  * review is open, including when the same cue comes back, and end with it. */
-export function createSideQuestions({ ctx, signal, button, addCue }) {
+export function createSideQuestions({ ctx, signal, button }) {
   const conversations = new Map();
   const stop = conversation => ctx.call('stop-side-question', { conversationId: conversation.id });
   // Nobody can read a reply that finishes after its review has closed.
@@ -26,7 +26,6 @@ export function createSideQuestions({ ctx, signal, button, addCue }) {
       onAsk: ask,
       // Before the question is accepted there is no reply to stop yet.
       onStop: async () => { if (conversation.request) stopRequested = true; else { await stop(conversation); await refresh(); } },
-      action: { label: 'Add cue', title: 'Turn what you learned into your own question for this target', onSelect: () => addCue(card.propositionId, cardSignal) },
       onClose: close,
     });
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });

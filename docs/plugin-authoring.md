@@ -773,7 +773,7 @@ The plugin owns values and persistence; feed accepted values back through `updat
 | `openDialog` | Accessible `title`, `content`, optional `onClose` |
 | `openSurface` | Accessible `title`, `content`; optional `background`, `onClose`; optional explicit live-view target and `dockable` opening option |
 | `openFloatingWindow` | Accessible `title` and visible caption, `content`, optional `onClose`; optional explicit live-view target and `dockable` opening option |
-| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `answering`, `partial`, `error`, `action`, `onClose` and `dockable` opening option |
+| `openSideQuestion` | Controlled `messages`, `draft`, `onDraftChange`, `onAsk`, `onStop`; optional `answering`, `partial`, `error`, `onClose` and `dockable` opening option |
 | `openSidePanel` | Ad hoc entry: accessible `title` (tab label), `content`, optional `onClose`; optional explicit live-view target |
 
 Mount methods take a container before props; `openMenu`, `openPopover` and `openSideQuestion` take an anchor. See the types

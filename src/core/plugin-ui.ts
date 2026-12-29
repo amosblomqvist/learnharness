@@ -288,8 +288,6 @@ export interface PluginSideQuestionProps {
 	/** Send, or Retry answer with the last question. Resolve false to keep the draft. */
 	onAsk: (question: string) => boolean | Promise<boolean>;
 	onStop: () => void | Promise<void>;
-	/** One quiet button above the input. */
-	action?: { label: string; title?: string; onSelect: () => void | Promise<void> };
 	/** User close only, not an asynchronous veto. */
 	onClose?: () => void | Promise<void>;
 }
