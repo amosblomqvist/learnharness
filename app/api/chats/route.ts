@@ -1,7 +1,6 @@
 import { chainsForSelection, formatChainLine } from "@/src/core";
-import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
-import type { ChatListItem } from "@/src/core";
+import { isPluginSessionKindId, newGraphContextMessage, type ChatListItem, type GraphContextPick } from "@/src/core";
+import { compactionInFlight, createBoundPluginSession, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
 
 /** The session picker's list: record-derived summaries (phase, pending
  *  question) + live liveness — a running turn marks the session busy
@@ -25,8 +24,18 @@ export async function POST(req: Request) {
 	const title = typeof body.title === "string" ? body.title : "";
 	// Practice sessions (owner, 2026-10-04): kind "practice" marks the
 	// record — the practice agent + its tools from turn 1, no extraction.
-	const kind = body.kind === "practice" ? ("practice" as const) : undefined;
-	const chat = createChat(titleFromPrompt(title || "Untitled session"), kind);
+	// Session kinds (stage B): absent/"teach" → teach, "practice", or an
+	// ACTIVE plugin session kind's full id; anything else is refused.
+	const sessionUnavailable = () => Response.json({ error: "Unknown or unavailable session kind", code: "session-kind-unavailable" }, { status: 400 });
+	const chatTitle = titleFromPrompt(title || "Untitled session");
+	let chat;
+	if (body.kind === undefined || body.kind === "teach" || body.kind === "practice") {
+		chat = createChat(chatTitle, body.kind === "practice" ? "practice" : undefined);
+	} else {
+		if (!isPluginSessionKindId(body.kind)) return sessionUnavailable();
+		chat = await createBoundPluginSession(body.kind, (kind, binding) => createChat(chatTitle, kind, binding));
+		if (!chat) return sessionUnavailable();
+	}
 	// PER-SESSION MODELS (owner, 2026-09-28): a session owns its model +
 	// thinking level from birth — stamped verbatim from the STRONG slot,
 	// the new-session default. From here the strong slot never reaches

@@ -66,6 +66,50 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 	removeTemp(tmp);
 }
 
+/** Scoped plugin replacement. No in-place fallback, no directory sweep. An
+ * exclusive open and matching identity authorize this attempt's temp only;
+ * crash leftovers and files with unproven ownership stay untouched. Like
+ * the scope's path guards, this is not a sandbox against filesystem races. */
+export function writeOwnedFileAtomicSync(file: string, bytes: string | Uint8Array, beforeRename: () => void): void {
+	const tmp = `${file}${TEMP_MARKER}${randomUUID()}`;
+	const fd = fs.openSync(tmp, "wx", 0o600); // If creation fails, never attempt to unlink that name.
+	let owner: fs.BigIntStats | undefined;
+	const ownsTemp = () => {
+		if (!owner || !owner.isFile() || owner.ino === 0n) return false;
+		const named = fs.lstatSync(tmp, { bigint: true, throwIfNoEntry: false });
+		return named?.isFile() && named.nlink === 1n && named.dev === owner.dev && named.ino === owner.ino;
+	};
+	try {
+		let failure: { error: unknown } | undefined;
+		try {
+			owner = fs.fstatSync(fd, { bigint: true });
+			if (!ownsTemp()) throw new Error("Plugin storage temporary file ownership cannot be verified");
+			fs.fchmodSync(fd, 0o600);
+			fs.writeFileSync(fd, bytes, "utf-8");
+			fs.fsyncSync(fd);
+		} catch (error) {
+			failure = { error };
+			throw error;
+		} finally {
+			try { fs.closeSync(fd); }
+			catch (error) {
+				if (!failure) throw error;
+				throw new AggregateError([failure.error, error], "Could not close owned atomic temp after failure", { cause: failure.error });
+			}
+		}
+		renameRetryingSync(tmp, file, false, () => {
+			beforeRename();
+			if (!ownsTemp()) throw new Error("Plugin storage temporary file ownership changed before replacement");
+		});
+	} catch (error) {
+		// An inability to check the original identity is not consent to unlink.
+		let owned = false;
+		try { owned = ownsTemp() === true; } catch { /* Leave an unverifiable path alone. */ }
+		if (owned) removeTemp(tmp);
+		throw error;
+	}
+}
+
 /** Delete temp files that crashes left beside `file`. Call it after deleting `file`,
  *  or leftovers would keep the deleted record's newest bytes on disk. */
 export function removeLeftoverTemps(file: string): void {
@@ -84,9 +128,10 @@ export function removeLeftoverTemps(file: string): void {
 
 /** True when the rename landed. False only when the caller allows the
  *  Windows compatibility fallback and sharing violations outlast the retry. */
-function renameRetryingSync(tmp: string, file: string, allowInPlaceFallback: boolean): boolean {
+function renameRetryingSync(tmp: string, file: string, allowInPlaceFallback: boolean, beforeRename?: () => void): boolean {
 	const deadline = Date.now() + RENAME_RETRY_MS;
 	for (let delay = 5; ; delay = Math.min(delay * 2, 40)) {
+		beforeRename?.();
 		try {
 			fs.renameSync(tmp, file);
 			return true;

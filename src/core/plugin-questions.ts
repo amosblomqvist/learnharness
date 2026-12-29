@@ -6,6 +6,8 @@ import { checkPluginSchema, preparePluginSchema } from "./plugin-validation.ts";
 import { copyImmutableData, ImmutableReadCache } from "./immutable-data.ts";
 import { Format } from "typebox/format";
 import { validatePluginSubmissionImages, type PluginSubmissionImages } from "./plugin-submissions.ts";
+import type { ChatKind } from "./contracts/chat.ts";
+import { isSessionKindId } from "./session-kinds.ts";
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 export type PluginQuestionVariant = "probe" | "teach";
@@ -13,21 +15,23 @@ export type PluginQuestionInput<Q = JsonValue> = { question: string; payload: Q 
 	| { type?: never; nodeId?: never }
 	| { type: "predict" | "check"; nodeId: string }
 );
-export interface PluginQuestionValidationContext<Q = JsonValue> {
+export type PluginSelectedQuestionInput<Q = JsonValue> = { question: string; payload: Q; type?: never; nodeId?: string };
+export type PluginQuestionTeachPresentation = "open" | "reveal";
+export interface PluginQuestionValidationContext<Q = JsonValue, I = PluginQuestionInput<Q>> {
 	readonly chatId: string;
 	readonly variant: PluginQuestionVariant;
 	readonly contractVersion: number;
-	readonly input: PluginQuestionInput<Q>;
+	readonly input: I;
 }
-export interface PluginQuestionAnswerValidationContext<Q = JsonValue, A = JsonValue> extends PluginQuestionValidationContext<Q> {
+export interface PluginQuestionAnswerValidationContext<Q = JsonValue, A = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionValidationContext<Q, I> {
 	readonly questionId: string;
 	readonly answer: A;
 }
-export interface PluginQuestionGradingContext<Q = JsonValue, A = JsonValue> extends PluginQuestionAnswerValidationContext<Q, A> {
+export interface PluginQuestionGradingContext<Q = JsonValue, A = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionAnswerValidationContext<Q, A, I> {
 	readonly signal: AbortSignal;
 }
 export type PluginQuestionGradingOutcome = { result: JsonValue } | { error: string };
-export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> {
+interface QuestionDefinition<Q extends TSchema, A extends TSchema, I> {
 	id: string;
 	label: string;
 	contractVersion: number;
@@ -37,20 +41,42 @@ export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A ext
 	answerSchema: A;
 	probe?: { toolName: string; description: string };
 	teach?: { toolName: string; description: string };
-	validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>>) => undefined | string[];
-	validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>>) => undefined | string[];
-	gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>>) => JsonValue | Promise<JsonValue>;
+	validateQuestion?: (context: PluginQuestionValidationContext<Static<Q>, I>) => undefined | string[];
+	validateAnswer?: (context: PluginQuestionAnswerValidationContext<Static<Q>, Static<A>, I>) => undefined | string[];
+	gradeAnswer?: (context: PluginQuestionGradingContext<Static<Q>, Static<A>, I>) => JsonValue | Promise<JsonValue>;
 }
+export interface PluginQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> extends QuestionDefinition<Q, A, PluginQuestionInput<Static<Q>>> {
+	availability?: never;
+	/** Optional filter for offering this additive registration. Already-posed questions stay answerable regardless. */
+	sessionKinds?: ChatKind[];
+	teachPresentation?: never;
+}
+export interface PluginSelectedQuestionTypeDefinition<Q extends TSchema = TSchema, A extends TSchema = TSchema> extends QuestionDefinition<Q, A, PluginSelectedQuestionInput<Static<Q>>> {
+	/** Offered only in teaching sessions whose kind explicitly selects this local id. */
+	availability: "selected";
+	sessionKinds?: never;
+	/** Effective only for a registered teach variant. Default: open. */
+	teachPresentation?: PluginQuestionTeachPresentation;
+}
+/** Host-only heterogeneous registry; validation and saved mode govern callback arguments. */
+type QuestionRegistration = Omit<QuestionDefinition<TSchema, TSchema, any>, "validateQuestion" | "validateAnswer" | "gradeAnswer"> & {
+	availability?: "selected";
+	sessionKinds?: ChatKind[];
+	teachPresentation?: PluginQuestionTeachPresentation;
+	validateQuestion?: (context: PluginQuestionValidationContext<any, any>) => undefined | string[];
+	validateAnswer?: (context: PluginQuestionAnswerValidationContext<any, any, any>) => undefined | string[];
+	gradeAnswer?: (context: PluginQuestionGradingContext<any, any, any>) => JsonValue | Promise<JsonValue>;
+};
 export type PluginQuestionAnswerState = { status: "empty" } | { status: "unready" | "ready"; value: JsonValue };
-export interface PluginQuestionMountContext<Q = JsonValue> {
-	readonly input: PluginQuestionInput<Q>;
+export interface PluginQuestionMountContext<Q = JsonValue, I = PluginQuestionInput<Q>> {
+	readonly input: I;
 	readonly chatId: string;
 	readonly questionId: string;
 	readonly contractVersion: number;
 	readonly variant: PluginQuestionVariant;
 	readonly signal: AbortSignal;
 }
-export interface PluginQuestionEditorProps<Q = JsonValue> extends PluginQuestionMountContext<Q> {
+export interface PluginQuestionEditorProps<Q = JsonValue, I = PluginQuestionInput<Q>> extends PluginQuestionMountContext<Q, I> {
 	readonly active: boolean;
 	readonly answer: PluginQuestionAnswerState;
 	/** Synchronous publication; stale mount publications are ignored by the host. */
@@ -73,16 +99,22 @@ export interface PluginQuestionEditorHandle {
 	getPreferredContentWidth?(): number | undefined | Promise<number | undefined>;
 	dispose(): void;
 }
-export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> {
+interface QuestionRenderer<Q, A, I> {
 	id: string;
 	supportedContractVersions: number[];
-	mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q>): void | PluginCleanup | Promise<void | PluginCleanup>;
-	mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
+	mountQuestion?(container: HTMLElement, context: PluginQuestionMountContext<Q, I>): void | PluginCleanup | Promise<void | PluginCleanup>;
+	mountAnswerEditor(container: HTMLElement, context: PluginQuestionEditorProps<Q, I>): PluginQuestionEditorHandle | Promise<PluginQuestionEditorHandle>;
 	/** Synchronous badge for saved grading, called with a detached, deeply frozen
 	 * outcome before `mountAnswered` (if present). A valid descriptor replaces only
 	 * the legacy `headerContainer`; returning undefined leaves that slot unchanged. */
 	formatGradingBadge?(grading: Readonly<PluginQuestionGradingOutcome>): PluginBadgeProps | undefined;
-	mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q> & { readonly answer: A; readonly grading?: PluginQuestionGradingOutcome; readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement }): void | PluginCleanup | Promise<void | PluginCleanup>;
+	mountAnswered?(container: HTMLElement, context: PluginQuestionMountContext<Q, I> & { readonly answer: A; readonly grading?: PluginQuestionGradingOutcome; readonly headerContainer?: HTMLElement; readonly footerContainer?: HTMLElement }): void | PluginCleanup | Promise<void | PluginCleanup>;
+}
+export interface PluginQuestionRenderer<Q = JsonValue, A = JsonValue> extends QuestionRenderer<Q, A, PluginQuestionInput<Q>> {
+	availability?: never;
+}
+export interface PluginSelectedQuestionRenderer<Q = JsonValue, A = JsonValue> extends QuestionRenderer<Q, A, PluginSelectedQuestionInput<Q>> {
+	availability: "selected";
 }
 export interface PluginQuestionOccurrence {
 	messageId: string;
@@ -90,27 +122,41 @@ export interface PluginQuestionOccurrence {
 	toolCallId: string;
 	toolName: string;
 }
-/** Visibility only: an unsuccessful attempt never grants pending authority. */
-export interface PluginQuestionAttempt {
-	protocolVersion: 1 | 2;
-	/** Protocol v2 freezes grading at pose time; historical v1 omits this field. */
+interface QuestionAttemptFields {
+	/** Present for poses that require grading, never present in historical v1. */
 	requiresGrading?: true;
 	pluginId: string;
 	typeId: string;
 	label: string;
 	variant: PluginQuestionVariant;
 }
-export interface PluginQuestionSnapshot extends PluginQuestionAttempt {
+/** Visibility only: an unsuccessful attempt never grants pending authority. */
+export interface PluginQuestionAttempt extends QuestionAttemptFields {
+	protocolVersion: 1 | 2;
+}
+export interface PluginSelectedQuestionAttempt extends QuestionAttemptFields {
+	protocolVersion: 3;
+}
+export type PluginSavedQuestionAttempt = PluginQuestionAttempt | PluginSelectedQuestionAttempt;
+interface QuestionSnapshotFields {
 	questionId: string;
 	occurrence: PluginQuestionOccurrence;
 	contractVersion: number;
-	input: PluginQuestionInput;
 	questionSchema: TSchema;
 	answerSchema: TSchema;
 	showThinking: boolean;
 	requiresAnswerRefinement: boolean;
 }
-export type PluginQuestionOccurrenceMap = Record<string, PluginQuestionAttempt | PluginQuestionSnapshot>;
+export interface PluginQuestionSnapshot extends PluginQuestionAttempt, QuestionSnapshotFields {
+	input: PluginQuestionInput;
+}
+export interface PluginSelectedQuestionSnapshot extends PluginSelectedQuestionAttempt, QuestionSnapshotFields {
+	input: PluginSelectedQuestionInput;
+	/** Frozen at pose time on the teacher variant, never a model argument. */
+	teachPresentation?: PluginQuestionTeachPresentation;
+}
+export type PluginSavedQuestionSnapshot = PluginQuestionSnapshot | PluginSelectedQuestionSnapshot;
+export type PluginQuestionOccurrenceMap = Record<string, PluginSavedQuestionAttempt | PluginSavedQuestionSnapshot>;
 export interface PluginQuestionAnswer {
 	kind: "plugin-question";
 	questionId: string;
@@ -127,8 +173,8 @@ export interface PluginQuestionAnswer {
 /** Unreadable annotations remain classified as questions: never expose raw input. */
 export type PluginQuestionAnnotationRead =
 	| { status: "absent" }
-	| { status: "attempt"; attempt: PluginQuestionAttempt }
-	| { status: "posed"; snapshot: PluginQuestionSnapshot }
+	| { status: "attempt"; attempt: PluginSavedQuestionAttempt }
+	| { status: "posed"; snapshot: PluginSavedQuestionSnapshot }
 	| { status: "unreadable";
 		identity?: { questionId: string; occurrence: PluginQuestionOccurrence; pluginId: string; typeId: string; contractVersion: number };
 		/** Only available after matching a supplied canonical native occurrence. */
@@ -149,16 +195,24 @@ export function pluginQuestionCancellationText(reason: PluginQuestionCancellatio
 		: "The host cancelled this question because its saved host protocol is unreadable.";
 }
 
-export function preparePluginQuestionType<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): PluginQuestionTypeDefinition<Q, A> {
+export function pluginQuestionNeedsReveal(snapshot: PluginSavedQuestionSnapshot): boolean {
+	return snapshot.variant === "teach" && (snapshot.protocolVersion === 3 ? snapshot.teachPresentation === "reveal" : snapshot.input.type === "check");
+}
+export function matchesPluginQuestionAvailability(snapshot: PluginSavedQuestionSnapshot, registration: { availability?: "selected" }): boolean {
+	return (snapshot.protocolVersion === 3) === (registration.availability === "selected");
+}
+export function preparePluginQuestionType<D extends QuestionRegistration>(definition: D): D {
 	return prepareDefinition(definition);
 }
-export function createPluginQuestionParameters(definition: PluginQuestionTypeDefinition, variant: PluginQuestionVariant): TSchema {
+export function createPluginQuestionParameters(definition: QuestionRegistration, variant: PluginQuestionVariant): TSchema {
 	return parametersFor(definition, variant);
 }
-export function validatePluginQuestionInput(definition: PluginQuestionTypeDefinition, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginQuestionInput> {
+export function validatePluginQuestionInput(definition: PluginQuestionTypeDefinition, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginQuestionInput>;
+export function validatePluginQuestionInput(definition: QuestionRegistration, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginSavedQuestionSnapshot["input"]>;
+export function validatePluginQuestionInput(definition: QuestionRegistration, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginSavedQuestionSnapshot["input"]> {
 	return validateInput(definition, context);
 }
-export function validatePluginQuestionAnswer(snapshot: PluginQuestionSnapshot, context: { chatId: string; answer: unknown }, definition?: PluginQuestionTypeDefinition): PluginQuestionValidationResult<JsonValue> {
+export function validatePluginQuestionAnswer(snapshot: PluginSavedQuestionSnapshot, context: { chatId: string; answer: unknown }, definition?: QuestionRegistration): PluginQuestionValidationResult<JsonValue> {
 	return validateAnswer(snapshot, context, definition);
 }
 const annotations = new ImmutableReadCache<PluginQuestionAnnotationRead>();
@@ -179,14 +233,14 @@ export function readPluginQuestionAnnotation(value: unknown, expectedOccurrence?
 export function readPluginQuestionMessageAnnotation(message: unknown, contentIndex: number): PluginQuestionAnnotationRead {
 	try { return messageAnnotations.read(message, contentIndex, () => readMessageAnnotation(message, contentIndex)); } catch { return { status: "unreadable" }; }
 }
-export function readPluginQuestionSnapshot(value: unknown, expectedOccurrence?: PluginQuestionOccurrence): PluginQuestionSnapshot | null {
+export function readPluginQuestionSnapshot(value: unknown, expectedOccurrence?: PluginQuestionOccurrence): PluginSavedQuestionSnapshot | null {
 	const result = readPluginQuestionAnnotation(value, expectedOccurrence);
 	return result.status === "posed" ? result.snapshot : null;
 }
-export function readPluginQuestionAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQuestionAnswer | null {
+export function readPluginQuestionAnswer(value: unknown, snapshot?: PluginSavedQuestionSnapshot): PluginQuestionAnswer | null {
 	return answers.read(value, snapshot, () => readAnswer(value, snapshot));
 }
-export function readPluginQuestionCancellation(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQuestionCancellation | null {
+export function readPluginQuestionCancellation(value: unknown, snapshot?: PluginSavedQuestionSnapshot): PluginQuestionCancellation | null {
 	return cancellations.read(value, snapshot, () => readCancellation(value, snapshot));
 }
 export function pluginQuestionOccurrenceKey(occurrence: PluginQuestionOccurrence): string {
@@ -342,10 +396,20 @@ function prepareSchema(schema: unknown): TSchema {
 	return prepared;
 }
 
-function prepareDefinition<Q extends TSchema, A extends TSchema>(definition: PluginQuestionTypeDefinition<Q, A>): PluginQuestionTypeDefinition<Q, A> {
+/** A contribution's optional session-kind filter: a nonempty list of native
+ *  or well-formed plugin kind ids (registration need not exist yet). */
+export function prepareSessionKindFilter(value: unknown): ChatKind[] {
+	if (!Array.isArray(value) || !value.length || !value.every(isSessionKindId)) throw new Error("Plugin sessionKinds must be a nonempty list of \"teach\", \"practice\" or \"<pluginId>:<kindId>\" ids");
+	return [...new Set(value as ChatKind[])];
+}
+function prepareDefinition<D extends QuestionRegistration>(definition: D): D {
 	if (!record(definition) || typeof definition.id !== "string" || !localId.test(definition.id)) throw new Error("Invalid plugin question type id");
 	if (!text(definition.label) || !version(definition.contractVersion) || typeof definition.showThinking !== "boolean") throw new Error("Invalid plugin question label, contractVersion or showThinking");
 	if (!definition.probe && !definition.teach) throw new Error("Plugin question requires a probe or teach variant");
+	const { availability, teachPresentation } = definition;
+	if (availability !== undefined && availability !== "selected") throw new Error("Invalid plugin question availability");
+	if (availability === "selected" && definition.sessionKinds !== undefined) throw new Error("A selected plugin question cannot declare sessionKinds");
+	if (teachPresentation !== undefined && (availability !== "selected" || !definition.teach || !presentationOf(teachPresentation))) throw new Error("teachPresentation must be open or reveal on a selected teach variant");
 	const variants: Pick<PluginQuestionTypeDefinition, "probe" | "teach"> = {};
 	for (const variant of ["probe", "teach"] as const) {
 		const tool = definition[variant];
@@ -360,25 +424,31 @@ function prepareDefinition<Q extends TSchema, A extends TSchema>(definition: Plu
 		if (callback !== undefined && (typeof callback !== "function" || ["[object AsyncFunction]", "[object GeneratorFunction]", "[object AsyncGeneratorFunction]"].includes(Object.prototype.toString.call(callback)))) throw new Error(`Plugin question ${key} must be synchronous`);
 	}
 	if (definition.gradeAnswer !== undefined && typeof definition.gradeAnswer !== "function") throw new Error("Plugin question gradeAnswer must be a function");
+	const sessionKinds = definition.sessionKinds === undefined ? undefined : prepareSessionKindFilter(definition.sessionKinds);
 	return freezePluginQuestionValue({
 		id: definition.id, label: definition.label, contractVersion: definition.contractVersion,
 		showThinking: definition.showThinking,
-		questionSchema: preparePluginQuestionSchema(definition.questionSchema) as Q,
-		answerSchema: preparePluginQuestionSchema(definition.answerSchema) as A,
+		questionSchema: preparePluginQuestionSchema(definition.questionSchema),
+		answerSchema: preparePluginQuestionSchema(definition.answerSchema),
 		...variants,
+		...(availability === "selected" ? { availability } : {}),
+		...(teachPresentation !== undefined ? { teachPresentation } : {}),
 		...(incompatible !== undefined ? { incompatibleContractVersions: [...new Set(incompatible)] } : {}),
+		...(sessionKinds !== undefined ? { sessionKinds } : {}),
 		...(definition.validateQuestion ? { validateQuestion: definition.validateQuestion } : {}),
 		...(definition.validateAnswer ? { validateAnswer: definition.validateAnswer } : {}),
 		...(definition.gradeAnswer ? { gradeAnswer: definition.gradeAnswer } : {}),
-	});
+	}) as D;
 }
+function presentationOf(value: unknown): value is PluginQuestionTeachPresentation { return value === "open" || value === "reveal"; }
 const parameterSchemas = { probe: new ImmutableReadCache<TSchema>(), teach: new ImmutableReadCache<TSchema>() };
-function parametersFor(definition: PluginQuestionTypeDefinition, variant: PluginQuestionVariant): TSchema {
+function parametersFor(definition: QuestionRegistration, variant: PluginQuestionVariant): TSchema {
 	if (!variantOf(variant) || !definition[variant]) throw new Error("Plugin question variant is not registered");
 	const schema = preparePluginQuestionSchema(definition.questionSchema);
-	return parameterSchemas[variant].read(schema, undefined, () => buildParameters(schema, variant));
+	const typed = variant === "teach" && definition.availability !== "selected";
+	return parameterSchemas[variant].read(schema, typed, () => buildParameters(schema, variant, typed));
 }
-function buildParameters(schema: TSchema, variant: PluginQuestionVariant): TSchema {
+function buildParameters(schema: TSchema, variant: PluginQuestionVariant, typed: boolean): TSchema {
 	const payload = clonePluginQuestionJson(schema);
 	walkSchema(payload, node => {
 		if (own(node, "$ref")) node.$ref = `#/properties/payload${(node.$ref as string).slice(1)}`;
@@ -387,9 +457,10 @@ function buildParameters(schema: TSchema, variant: PluginQuestionVariant): TSche
 		type: "object", additionalProperties: false,
 		properties: {
 			question: { type: "string", pattern: "\\S" }, payload,
-			...(variant === "teach" ? { type: { type: "string", enum: ["predict", "check"] }, nodeId: { type: "string", pattern: "\\S" } } : {}),
+			...(typed ? { type: { type: "string", enum: ["predict", "check"] } } : {}),
+			...(variant === "teach" ? { nodeId: { type: "string", pattern: "\\S" } } : {}),
 		},
-		required: variant === "teach" ? ["type", "nodeId", "question", "payload"] : ["question", "payload"],
+		required: [...(typed ? ["type"] : []), ...(variant === "teach" ? ["nodeId"] : []), "question", "payload"],
 	};
 	const prepared = copyImmutableData(parameters) as TSchema;
 	preparePluginSchema(prepared);
@@ -413,22 +484,22 @@ function refinement(callback: ((context: never) => unknown) | undefined, context
 		return ["Plugin question validation must synchronously return a list of readable problems or undefined."];
 	} catch { return ["Plugin question validation failed."]; }
 }
-function validateInput(definition: PluginQuestionTypeDefinition, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginQuestionInput> {
+function validateInput(definition: QuestionRegistration, context: { chatId: string; variant: PluginQuestionVariant; input: unknown }): PluginQuestionValidationResult<PluginSavedQuestionSnapshot["input"]> {
 	try {
 		const input = clonePluginQuestionJson(context.input);
 		if (!variantOf(context.variant) || !definition[context.variant] || !checkPluginSchema(parametersFor(definition, context.variant), input)) return problems("Question does not satisfy its saved input contract.");
-		const accepted = freezePluginQuestionValue(input) as PluginQuestionInput;
+		const accepted = freezePluginQuestionValue(input) as PluginSavedQuestionSnapshot["input"];
 		const errors = refinement(definition.validateQuestion, { chatId: context.chatId, variant: context.variant, contractVersion: definition.contractVersion, input: accepted });
 		return errors.length ? { ok: false, problems: errors } : { ok: true, value: accepted };
 	} catch { return problems("Question must be finite JSON satisfying its input contract."); }
 }
-function validateAnswer(snapshot: PluginQuestionSnapshot, context: { chatId: string; answer: unknown }, definition?: PluginQuestionTypeDefinition): PluginQuestionValidationResult<JsonValue> {
+function validateAnswer(snapshot: PluginSavedQuestionSnapshot, context: { chatId: string; answer: unknown }, definition?: QuestionRegistration): PluginQuestionValidationResult<JsonValue> {
 	try {
 		const saved = readPluginQuestionSnapshot(snapshot);
 		if (!saved) return problems("Question contract is unreadable.");
 		const answer = clonePluginQuestionJson(context.answer);
 		if (!schemaAccepts(saved.answerSchema, answer)) return problems("Answer does not satisfy the saved answer contract.");
-		if (saved.requiresAnswerRefinement && (!definition || definition.id !== saved.typeId || definition.contractVersion !== saved.contractVersion || !definition.validateAnswer)) return problems("The required question validation implementation is unavailable.");
+		if (saved.requiresAnswerRefinement && (!definition || !matchesPluginQuestionAvailability(saved, definition) || definition.id !== saved.typeId || definition.contractVersion !== saved.contractVersion || !definition.validateAnswer)) return problems("The required question validation implementation is unavailable.");
 		const accepted = freezePluginQuestionValue(answer);
 		const errors = saved.requiresAnswerRefinement ? refinement(definition!.validateAnswer, { chatId: context.chatId, questionId: saved.questionId, variant: saved.variant, contractVersion: saved.contractVersion, input: saved.input, answer: accepted }) : [];
 		return errors.length ? { ok: false, problems: errors } : { ok: true, value: accepted };
@@ -445,7 +516,7 @@ function identityOf(value: unknown, expected?: PluginQuestionOccurrence): Extrac
 	if (!occurrence || (expected && !samePluginQuestionOccurrence(occurrence, expected))) return undefined;
 	return freezePluginQuestionValue({ questionId: value.questionId, occurrence, pluginId: value.pluginId, typeId: value.typeId, contractVersion: value.contractVersion });
 }
-const snapshotFields = ["questionId", "occurrence", "contractVersion", "input", "questionSchema", "answerSchema", "showThinking", "requiresAnswerRefinement"];
+const snapshotFields = ["questionId", "occurrence", "contractVersion", "input", "questionSchema", "answerSchema", "showThinking", "requiresAnswerRefinement", "teachPresentation"];
 function readAnnotation(value: unknown, expected?: PluginQuestionOccurrence): PluginQuestionAnnotationRead {
 	if (value === undefined) return { status: "absent" };
 	const identity = identityOf(value, expected);
@@ -460,22 +531,29 @@ function readAnnotation(value: unknown, expected?: PluginQuestionOccurrence): Pl
 			for (const key of ["questionSchema", "answerSchema"]) if (own(value, key)) walkSchema(value[key], node => { brandingNodes.add(node); });
 		}
 		const saved = cloneJson(value, brandingNodes);
-		if (!record(saved) || (saved.protocolVersion !== 1 && saved.protocolVersion !== 2) || typeof saved.pluginId !== "string" || !pluginId.test(saved.pluginId) || typeof saved.typeId !== "string" || !localId.test(saved.typeId) || !text(saved.label) || !variantOf(saved.variant)) return unreadable();
-		if (saved.protocolVersion === 2 ? saved.requiresGrading !== true : own(saved, "requiresGrading")) return unreadable();
-		const attempt: PluginQuestionAttempt = { protocolVersion: saved.protocolVersion, ...(saved.protocolVersion === 2 ? { requiresGrading: true as const } : {}), pluginId: saved.pluginId, typeId: saved.typeId, label: saved.label, variant: saved.variant };
+		if (!record(saved) || (saved.protocolVersion !== 1 && saved.protocolVersion !== 2 && saved.protocolVersion !== 3) || typeof saved.pluginId !== "string" || !pluginId.test(saved.pluginId) || typeof saved.typeId !== "string" || !localId.test(saved.typeId) || !text(saved.label) || !variantOf(saved.variant)) return unreadable();
+		if (saved.protocolVersion === 2 ? saved.requiresGrading !== true : own(saved, "requiresGrading") && (saved.protocolVersion !== 3 || saved.requiresGrading !== true)) return unreadable();
+		const attempt: PluginSavedQuestionAttempt = { protocolVersion: saved.protocolVersion, ...(saved.requiresGrading === true ? { requiresGrading: true as const } : {}), pluginId: saved.pluginId, typeId: saved.typeId, label: saved.label, variant: saved.variant };
 		if (!snapshotFields.some(key => own(saved, key))) return { status: "attempt", attempt: freezePluginQuestionValue(attempt) };
 		if (!identity || typeof saved.showThinking !== "boolean" || typeof saved.requiresAnswerRefinement !== "boolean") return unreadable();
+		const teachPresentation = saved.protocolVersion === 3 && saved.variant === "teach" && presentationOf(saved.teachPresentation) ? saved.teachPresentation : undefined;
+		if (saved.protocolVersion === 3 && saved.variant === "teach" ? !teachPresentation : own(saved, "teachPresentation")) return unreadable();
 		const questionSchema = preparePluginQuestionSchema(saved.questionSchema);
 		const answerSchema = preparePluginQuestionSchema(saved.answerSchema);
 		// Read historical schemas only; no current callbacks or tool-name lookup.
-		const historicalDefinition: PluginQuestionTypeDefinition = {
+		const historicalDefinition: QuestionRegistration = {
+			...(attempt.protocolVersion === 3 ? { availability: "selected" } : {}),
 			id: attempt.typeId, label: attempt.label, contractVersion: identity.contractVersion,
 			questionSchema, answerSchema, showThinking: saved.showThinking,
 			[attempt.variant]: { toolName: identity.occurrence.toolName, description: attempt.label },
 		};
 		const input = validateInput(historicalDefinition, { chatId: "", variant: attempt.variant, input: saved.input });
 		if (!input.ok) return unreadable();
-		return { status: "posed", snapshot: copyImmutableData({ ...attempt, ...identity, input: input.value, questionSchema, answerSchema, showThinking: saved.showThinking, requiresAnswerRefinement: saved.requiresAnswerRefinement }) };
+		const snapshot = { ...attempt, ...identity, input: input.value, questionSchema, answerSchema, showThinking: saved.showThinking, requiresAnswerRefinement: saved.requiresAnswerRefinement };
+		// The historical schema just validated the input for this exact mode.
+		return { status: "posed", snapshot: copyImmutableData(attempt.protocolVersion === 3
+			? { ...snapshot, protocolVersion: 3, input: input.value as PluginSelectedQuestionInput, ...(teachPresentation ? { teachPresentation } : {}) }
+			: { ...snapshot, protocolVersion: attempt.protocolVersion, input: input.value as PluginQuestionInput }) };
 	} catch { return unreadable(); }
 }
 function readMessageAnnotation(message: unknown, contentIndex: number): PluginQuestionAnnotationRead {
@@ -489,7 +567,14 @@ function readMessageAnnotation(message: unknown, contentIndex: number): PluginQu
 	const result = readPluginQuestionAnnotation(map[String(contentIndex)], { messageId: message.id, contentIndex, toolCallId: call.id, toolName: call.name });
 	return result.status === "absent" ? { status: "unreadable" } : result;
 }
-function readAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQuestionAnswer | null {
+/** Omit the unshipped host field from an answer projection, without touching raw history or the plugin's nested answer. */
+export function omitLegacyPluginAnswerConfidence(value: unknown): unknown {
+	if (!record(value) || value.kind !== "plugin-question" || !own(value, "confidence")) return value;
+	const { confidence: _confidence, ...answer } = value;
+	return answer;
+}
+
+function readAnswer(value: unknown, snapshot?: PluginSavedQuestionSnapshot): PluginQuestionAnswer | null {
 	try {
 		const saved = clonePluginQuestionJson(value);
 		if (!record(saved) || saved.kind !== "plugin-question" || !text(saved.questionId) || typeof saved.pluginId !== "string" || !pluginId.test(saved.pluginId) || typeof saved.typeId !== "string" || !localId.test(saved.typeId) || !version(saved.contractVersion) || !own(saved, "answer") || !text(saved.answeredAt) || !Number.isFinite(Date.parse(saved.answeredAt))) return null;
@@ -498,7 +583,7 @@ function readAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQu
 		const canonical = snapshot ? readPluginQuestionSnapshot(snapshot) : undefined;
 		if (snapshot && !canonical) return null;
 		// Historical answers stay ungraded in projections, without mutating saved data.
-		if (canonical?.protocolVersion === 1) delete saved.grading;
+		if (canonical && !canonical.requiresGrading) delete saved.grading;
 		else {
 			if (canonical?.requiresGrading && !own(saved, "grading")) return null;
 			if (own(saved, "grading") && (!record(saved.grading) || Object.keys(saved.grading).length !== 1 ||
@@ -507,16 +592,16 @@ function readAnswer(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQu
 		if (canonical) {
 			if (saved.questionId !== canonical.questionId || saved.pluginId !== canonical.pluginId || saved.typeId !== canonical.typeId || saved.contractVersion !== canonical.contractVersion) return null;
 			if (own(saved, "thinking") && !canonical.showThinking) return null;
-			if (own(saved, "readingThinking") && (canonical.variant !== "teach" || canonical.input.type !== "check")) return null;
+			if (own(saved, "readingThinking") && !pluginQuestionNeedsReveal(canonical)) return null;
 			if (images?.thinking?.length && !canonical.showThinking) return null;
-			if (images?.readingThinking?.length && (canonical.variant !== "teach" || canonical.input.type !== "check")) return null;
+			if (images?.readingThinking?.length && !pluginQuestionNeedsReveal(canonical)) return null;
 			if (!schemaAccepts(canonical.answerSchema, saved.answer as JsonValue)) return null;
 		}
 		const { images: _images, ...fields } = saved;
-		return freezePluginQuestionValue({ ...fields, ...(images && Object.keys(images).length ? { images } : {}) }) as unknown as PluginQuestionAnswer;
+		return freezePluginQuestionValue(omitLegacyPluginAnswerConfidence({ ...fields, ...(images && Object.keys(images).length ? { images } : {}) })) as PluginQuestionAnswer;
 	} catch { return null; }
 }
-function readCancellation(value: unknown, snapshot?: PluginQuestionSnapshot): PluginQuestionCancellation | null {
+function readCancellation(value: unknown, snapshot?: PluginSavedQuestionSnapshot): PluginQuestionCancellation | null {
 	try {
 		const saved = clonePluginQuestionJson(value);
 		if (!record(saved) || saved.kind !== "plugin-question-cancelled" || !["dismissed", "incompatible", "unreadable-protocol"].includes(saved.reason as string)) return null;

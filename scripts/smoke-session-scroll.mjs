@@ -451,6 +451,76 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.close();
 			}
 		});
+		await t.test("a page opened mid-turn keeps Thinking mounted after loading saved grep output", async child => {
+			const id = "chat_seed_during_turn";
+			const endpoint = `/api/chats/${id}`;
+			const at = new Date().toISOString();
+			// Grep can cut an emoji at its 500-unit per-line limit. Flight
+			// uses raw UTF-8 for the combined result; the saved JSON does not.
+			const grep = Array.from({ length: 3 }, (_, i) => `lesson.txt:${i + 1}:${"x".repeat(499)}\ud83d… [truncated]`).join("\n");
+			const history = [user("before", "Try an example."), assistant("grep", [{ type: "toolCall", id: "grep-call", name: "grep", arguments: { pattern: "x" } }], "toolUse"),
+				{ id: "grep-result", role: "toolResult", toolCallId: "grep-call", toolName: "grep", content: [{ type: "text", text: grep }], details: grep, isError: false, timestamp: 3 }, reply("prior", 1)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Mid-turn seed", createdAt: at, updatedAt: at, messages: history }));
+			const page = await browser.newPage();
+			replyStart = undefined;
+			replyDone = Promise.withResolvers();
+			withReasoning = true;
+			const disclosure = '[data-slot="collapsible-trigger"]';
+			const trigger = `${columnSelector} ${disclosure}:has([aria-label="Thinking"])`;
+			let checkpoint = "starting the turn";
+			let failed = false;
+			const onExit = (code, signal) => child.diagnostic(`Chrome exited: ${JSON.stringify({ code, signal, checkpoint })}`);
+			const chrome = browser.process();
+			chrome?.once("exit", onExit);
+			try {
+				await request(base, "/api/chat", "POST", { chatId: id, input: { type: "text", text: "Explain the example." } });
+				const [, running] = await request(base, endpoint);
+				assert.equal(running.turnInFlight, true, "the turn is running before page load");
+				assert.deepEqual(running.messages.slice(0, history.length), history);
+				checkpoint = "opening and attaching to the page";
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const [response, attach] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { timeout: 45_000, waitUntil: "domcontentloaded" }),
+					page.waitForRequest(`${base}${endpoint}/stream`, { timeout: 45_000 }),
+				]);
+				assert.equal(response?.status(), 200);
+				assert.equal(attach.method(), "GET");
+				checkpoint = "loading fonts and opening the live Thinking row";
+				await assertAppFonts(page, child);
+				await page.waitForSelector(trigger, { visible: true });
+				await page.focus(trigger);
+				await page.keyboard.press("Space");
+				const original = await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent.includes(text), {}, columnSelector, thoughtToken);
+				checkpoint = "settling the open Thinking row";
+				replyDone.resolve();
+				await page.waitForSelector(composerButton("Send"), { visible: true });
+				const [, settled] = await request(base, endpoint);
+				assert.equal(settled.turnInFlight, false);
+				assert.deepEqual(settled.messages.slice(0, -1), running.messages, "the write-ahead and saved prefix are unchanged");
+				const savedStep = settled.messages.at(-1);
+				assert.ok(savedStep?.role === "assistant" && savedStep.content.some(part => part.thinking === thoughtToken));
+				await page.waitForFunction(id => document.getElementById(`message-${id}`), {}, savedStep.id);
+				// The live spinner is gone at settlement. Find the disclosure in
+				// the saved reply's group, not by its former streaming label.
+				assert.deepEqual(await page.evaluate((node, id, selector) => {
+					const saved = document.getElementById(`message-${id}`)?.closest(".lh-transcript-assistant")?.querySelector(selector);
+					return { same: node === saved, open: saved?.getAttribute("aria-expanded"), focused: saved === document.activeElement };
+				}, original, savedStep.id, disclosure), { same: true, open: "true", focused: true }, "settlement keeps the original open, focused Thinking mount");
+			} catch (error) {
+				failed = true;
+				if (error.name !== "AssertionError") child.diagnostic(`${checkpoint}; Chrome child ${chrome?.pid}; connected=${browser.connected}\n${serverOutput.slice(-5000)}`);
+				throw error;
+			} finally {
+				replyDone.resolve();
+				withReasoning = false;
+				try { await page.close(); } catch (error) {
+					if (!failed) throw error;
+					child.diagnostic(`Closing the failed page: ${error.message}`);
+				} finally { chrome?.off("exit", onExit); }
+			}
+		});
 		await t.test("reading size scales transcript gaps without moving side actions off their entries", async child => {
 			const id = "chat_transcript_rhythm";
 			const step = (id, names) => [assistant(id, names.map(name => ({ type: "toolCall", id: `c_call_${name}`, name, arguments: {} })), "toolUse"),
@@ -635,7 +705,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(trigger);
 				await verifyRailFrames('direct', 'menu');
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
-				await page.keyboard.press("Enter");
+				// The app placed this focus, so Space presses it and Enter does not.
+				await page.keyboard.press("Space");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 				await page.keyboard.press("Escape");
@@ -998,11 +1069,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
 					}, { timeout: 3000 }, selector, wasOpen);
 				};
+				// The script places focus on these rows, so Space presses them: Enter
+				// presses a control only when the keyboard put focus on it.
 				for (const selector of selectors) {
 					await page.hover(selector);
 					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 				}
 				const dismissed = '[data-testid="dismissed-question-card"]';
@@ -1024,7 +1097,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.hover(dismissedTrigger);
 				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				await page.waitForSelector(prompt, { visible: true });
 				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
 				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
@@ -1033,14 +1106,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await toggle(why, "Space");
 				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
 				const learnerAnswer = '[data-testid="your-answer"]';
 				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
 				assert.equal(await page.$(`${learnerAnswer} button`), null);
 
 				await keyboardFocus(selectors[3]);
-				await toggle(selectors[3], "Enter");
+				await toggle(selectors[3], "Space");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
 				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
 					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
@@ -1055,7 +1128,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check);
 				const read = selectors[1];
 				await keyboardFocus(read);
-				await toggle(read, "Enter");
+				await toggle(read, "Space");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
 				const assertImeUnclaimed = async (selector, key) => {
 					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
@@ -1077,6 +1150,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
 				await page.keyboard.press("ArrowLeft");
+				// The arrow keys brought focus back to the summary, so Enter presses it.
+				await toggle(read, "Enter");
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "Enter on a keyboard-focused summary should not reveal a waiting check");
 				await page.click(read);
 				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
 				assert.equal(await isOpen(read), false);
@@ -1086,7 +1163,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 
 				const worker = '[data-testid="plugin-worker-result"] > summary';
 				await keyboardFocus(worker);
-				await toggle(worker, "Enter");
+				await toggle(worker, "Space");
 				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
@@ -1094,7 +1171,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
 					await page.waitForSelector(selector, { visible: true });
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
 				}

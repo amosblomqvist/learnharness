@@ -6,7 +6,7 @@ import { useSettingsDialog } from "@/components/settings/settings-dialog";
 import { Hint } from "@/components/ui/hint";
 import { DICTATION_SAMPLE_RATE } from "@/src/core";
 import { useDictationLanguage } from "@/components/dictation-preference";
-import { setDictationActive } from "@/components/dictation-state";
+import { publishRecording, setDictationActive } from "@/components/dictation-state";
 import { dispatchFocusedPluginShortcut } from "@/components/plugin-input-focus";
 import { DICTATION_KEYLESS, DictationSetupError, DictationTransportError, startDictationSession, warmDeepgram, type DictationSession } from "@/components/dictation-engines";
 export { isDictationActive } from "@/components/dictation-state";
@@ -125,6 +125,8 @@ export type Dictation = {
 	finish: () => Promise<void>;
 	cancel: () => void;
 	clearError: () => void;
+	/** For the recording's own Stop button, so a sign knows when it is out of sight. */
+	controlRef?: (node: HTMLElement | null) => void | (() => void);
 };
 
 export function useDictation({ append, destination = "primary", disabled = false }: {
@@ -335,13 +337,24 @@ export function useDictation({ append, destination = "primary", disabled = false
 	}, [start, stop]);
 	const toggle = useCallback(() => toggleFor(), [toggleFor]);
 	useEffect(() => () => cleanup("", undefined, false), [cleanup]);
+	const controls = useRef(new Set<HTMLElement>()).current;
+	const controlRef = useCallback((node: HTMLElement | null) => {
+		if (!node) return;
+		controls.add(node);
+		return () => { controls.delete(node); };
+	}, [controls]);
+	const kind = !primary ? "plugin" : destinationId === "main" ? "composer" : "side-question";
+	useEffect(() => {
+		if (phase === "idle") return;
+		return publishRecording({ kind, stopping: phase === "stopping", stop, controls });
+	}, [phase, kind, stop, controls]);
 	useEffect(() => registerController(owner, { primary, toggle, cancel }), [owner, primary, toggle, cancel]);
-	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); } };
+	return { phase, destinationId, toggleFor, finishFor, error, setupRow, levelRef, active: phase !== "idle", toggle, stop, finish, cancel, clearError: () => { setError(null); setSetupRow(null); }, controlRef };
 }
 
 /** The meter is the only live recording feedback. */
 export function DictationBar({ dictation, disabled = false }: { dictation: Dictation; disabled?: boolean }) {
-	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow } = dictation;
+	const { phase, error, levelRef, toggle, active, clearError, blocked, setupRow, controlRef } = dictation;
 	const { open: openSettings } = useSettingsDialog();
 	const row = setupRow ?? (error === DICTATION_KEYLESS ? "dictation" : null);
 	const [levels, setLevels] = useState<number[]>(() => new Array(METER_CELLS).fill(0));
@@ -379,7 +392,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	}
 	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
 		<Hint label="Stop dictation (Esc)" side="top">
-			<button type="button" onClick={toggle} disabled={phase === "stopping"} aria-label="Stop dictation" data-testid="dictation-toggle"
+			<button ref={controlRef} type="button" onClick={toggle} disabled={phase === "stopping"} aria-label="Stop dictation" data-testid="dictation-toggle"
 				className="lh-dictation-stop flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
 				{phase === "stopping" ? <Loader2Icon aria-hidden className="size-3.5 animate-spin" /> : <>
 					<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />

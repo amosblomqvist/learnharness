@@ -5,7 +5,7 @@
 [API index](README.md) · [Data access and host boundaries](../plugin-authoring.md#backend-and-data)
 
 - [CallUsage](#callusage) — supporting declaration
-- [ChatKind](#chatkind) — supporting declaration
+- [ChatKind](#chatkind)
 - [ChatListItem](#chatlistitem)
 - [ChatRecord](#chatrecord)
 - [ChatSettings](#chatsettings) — supporting declaration
@@ -13,6 +13,7 @@
 - [ExtractionRunUsage](#extractionrunusage) — supporting declaration
 - [ExtractionStageUsage](#extractionstageusage) — supporting declaration
 - [ImageSnapshot](#imagesnapshot) — supporting declaration
+- [PluginSessionKindId](#pluginsessionkindid)
 - [SideChatAnchor](#sidechatanchor) — supporting declaration
 - [SideChatMessage](#sidechatmessage) — supporting declaration
 - [SideChatThread](#sidechatthread) — supporting declaration
@@ -94,15 +95,19 @@ reasoningTokens: number | undefined;
 
 ## ChatKind
 
-Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+Public SDK type, exported as `ChatKind`. Import with `import type`; the SDK has no runtime exports.
 
-Session kind: teach is the default when a saved record omits kind.
-Practice uses the adaptive-practice agent without teaching extraction or
-graph writes. Reading an absent kind does not require a record migration.
+Session kind ID. A saved record that omits `kind` reads as `teach`,
+without migration. Native `practice` uses the adaptive-practice agent
+without teaching extraction or graph writes. A plugin kind declares its
+teaching, practice, or free shape, prompts, and optional record. The suffix
+of the ID does not determine its shape.
 
 ```ts
-export type ChatKind = "teach" | "practice";
+export type ChatKind = "teach" | "practice" | PluginSessionKindId;
 ```
+
+**Related types:** [PluginSessionKindId](contracts-chat.md#pluginsessionkindid).
 
 ## ChatListItem
 
@@ -279,9 +284,9 @@ sideChats?: SideChatThread[];
 
 ### ChatRecord version
 
-Schema version. Absence denotes version 1; writes stamp the current
-supported version. Reads refuse records stamped newer than this build
-so a downgraded app cannot rewrite an unsupported record.
+Schema version. Absence denotes version 1. Native writes stamp 2;
+newly bound plugin chats stamp 3 and keep that stamp. Reads refuse
+records stamped newer than this build.
 
 ```ts
 version?: number;
@@ -366,6 +371,7 @@ export interface ChatSummary {
     phase: Phase3;
     pendingQuestion: boolean;
     pendingProblem: boolean;
+    hasRecord?: false;
     settings?: ChatSettings;
 }
 ```
@@ -383,6 +389,7 @@ export interface ChatSummary {
 - [phase](#chatsummary-phase)
 - [pendingQuestion](#chatsummary-pendingquestion)
 - [pendingProblem](#chatsummary-pendingproblem)
+- [hasRecord](#chatsummary-hasrecord)
 - [settings](#chatsummary-settings)
 
 ### ChatSummary id
@@ -446,6 +453,14 @@ A practice problem is posed but not concluded. False on teaching sessions.
 
 ```ts
 pendingProblem: boolean;
+```
+
+### ChatSummary hasRecord
+
+The saved plugin binding explicitly selects no record; omitted for older or record-bound sessions.
+
+```ts
+hasRecord?: false;
 ```
 
 ### ChatSummary settings
@@ -623,6 +638,17 @@ width: number;
 
 ```ts
 height: number;
+```
+
+## PluginSessionKindId
+
+Public SDK type, exported as `PluginSessionKindId`. Import with `import type`; the SDK has no runtime exports.
+
+A plugin-declared session kind's full id, "<pluginId>:<localId>"
+(bare names are reserved for native kinds).
+
+```ts
+export type PluginSessionKindId = `${string}:${string}`;
 ```
 
 ## SideChatAnchor

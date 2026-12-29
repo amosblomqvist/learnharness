@@ -17,7 +17,7 @@
  *
  * Two modes (owner-locked semantics):
  *
- *   preserve-graph  the chat's extraction bookkeeping dies — its coverage
+ *   preserve        the chat's extraction bookkeeping dies — its coverage
  *                   rows and its legacy checkpoint lines — and NOTHING else:
  *                   nodes and chains stay byte-identical.
  *                   The graph keeps the session's contributions; the
@@ -25,7 +25,7 @@
  *                   a title (nodeSessions filters unknown ids at read
  *                   time — no UI ghosting).
  *
- *   delete-nodes    "this session never happened": every trace of the
+ *   purge           "this session never happened": every trace of the
  *                   chat leaves the ledgers — its provenance points on
  *                   every node and chain line, its link lines (their
  *                   phrasings die with them), its coverage/checkpoint
@@ -55,17 +55,18 @@
  */
 
 import type {
-	CoverageEntry,
 	GraphChain,
 	GraphNode,
 	SessionCheckpoint,
 } from "./contracts.ts";
 import type { GraphStore } from "./ports.ts";
+import type { GraphLedgers } from "./graph.ts";
 
-/** The two deletion modes (owner-locked 2026-09-22). Machine-checkable on
+/** The two deletion modes (owner-locked 2026-09-22; renamed preserve|purge when
+ *  plugin records gained the same choice, stage C 2026-11-19). Machine-checkable on
  *  the API as the required `mode` query param — no default, so no
  *  accidental destructive choice. */
-export type ChatDeleteMode = "preserve-graph" | "delete-nodes";
+export type ChatDeleteMode = "preserve" | "purge";
 
 /** What one deletion removed from the ledgers (the DELETE response's
  *  stats; the UI can show "3 topics, 2 links removed" from this). */
@@ -92,37 +93,46 @@ const EMPTY_STATS: ChatDeletionStats = {
  * (the atomicity argument above); idempotent (a second run finds nothing
  * and returns zero stats).
  */
-export function deleteChatTraces(graphStore: GraphStore, chatId: string, mode: ChatDeleteMode): ChatDeletionStats {
-	return deleteSourcesTraces(graphStore, new Set([chatId]), mode);
+export function deleteChatTraces(ledgers: GraphLedgers, chatId: string, mode: ChatDeleteMode): ChatDeletionStats {
+	return deleteSourcesTraces(ledgers, new Set([chatId]), mode);
 }
 
 /** The same provenance rules for a selected batch, with one ledger rewrite
- * rather than reparsing/rewriting the whole graph once per imported file. */
-export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlySet<string>, mode: ChatDeleteMode): ChatDeletionStats {
-	if (mode !== "preserve-graph" && mode !== "delete-nodes") {
+ * rather than reparsing/rewriting the whole graph once per imported file.
+ * `ledgers` is the graph store plus the graph record's coverage ledger
+ * (host-owned since 2026-11-16; the deletion still purges both). */
+export function deleteSourcesTraces(ledgers: GraphLedgers, sourceIds: ReadonlySet<string>, mode: ChatDeleteMode, preserveIds?: ReadonlySet<string>): ChatDeletionStats {
+	if (mode !== "preserve" && mode !== "purge") {
 		throw new Error(`Unknown deletion mode: ${mode as string}`);
 	}
+	const { graphStore, coverage: coverageLedger } = ledgers;
 
 	// The bookkeeping rows die in BOTH modes — coverage and checkpoints
 	// are extraction state, not graph content (owner semantics: even
-	// preserve-graph deletes "the chat's coverage rows").
+	// preserve deletes "the chat's coverage rows").
 	if (sourceIds.size === 0) return { ...EMPTY_STATS };
-	const coverage = graphStore.readCoverage().filter((row) => !sourceIds.has(row.chatId));
+	const coverage = coverageLedger.read().filter((row) => !sourceIds.has(row.chatId));
 	const checkpoints = graphStore.readCheckpoints().filter((row) => !sourceIds.has(row.chatId));
 	const stats: ChatDeletionStats = {
 		...EMPTY_STATS,
-		coverageRemoved: graphStore.readCoverage().length - coverage.length,
+		coverageRemoved: coverageLedger.read().length - coverage.length,
 		checkpointsRemoved: graphStore.readCheckpoints().length - checkpoints.length,
 	};
 
-	if (mode === "preserve-graph") {
-		if (stats.coverageRemoved > 0 || stats.checkpointsRemoved > 0) {
-			graphStore.rewriteLedgers({ coverage, checkpoints });
-		}
+	// Bookkeeping-only rewrite: both files replaced whenever either lost
+	// rows (the pre-extraction rewriteLedgers wrote both keys together).
+	const rewriteBookkeeping = (): void => {
+		graphStore.rewriteLedgers({ checkpoints });
+		coverageLedger.rewrite(coverage);
+	};
+
+	if (mode === "preserve") {
+		if (stats.coverageRemoved > 0 || stats.checkpointsRemoved > 0) rewriteBookkeeping();
 		return stats;
 	}
 
-	// ── delete-nodes: the full purge ──────────────────────────────────────
+	// Mixed sets can remove bookkeeping without purging some sources' content.
+	const purged = (sourceId: string) => sourceIds.has(sourceId) && !preserveIds?.has(sourceId);
 	const nodeLines = graphStore.readNodes();
 	const chainLines = graphStore.readChains();
 
@@ -131,12 +141,10 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	// mtimes stable so the graph revision only moves when something really
 	// changed.)
 	const touched =
-		nodeLines.some((line) => line.provenance.some((pt) => sourceIds.has(pt.chatId))) ||
-		chainLines.some((line) => line.provenance.some((pt) => sourceIds.has(pt.chatId)));
+		nodeLines.some((line) => line.provenance.some((pt) => purged(pt.chatId))) ||
+		chainLines.some((line) => line.provenance.some((pt) => purged(pt.chatId)));
 	if (!touched) {
-		if (stats.coverageRemoved > 0 || stats.checkpointsRemoved > 0) {
-			graphStore.rewriteLedgers({ coverage, checkpoints });
-		}
+		if (stats.coverageRemoved > 0 || stats.checkpointsRemoved > 0) rewriteBookkeeping();
 		return stats;
 	}
 
@@ -148,8 +156,8 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	//    and counting it would keep nodes alive whose lines we would then
 	//    drop, dangling the chain.)
 	const survives = (points: ReadonlyArray<{ chatId: string }>): boolean =>
-		points.some((pt) => !sourceIds.has(pt.chatId));
-	const touchedNodes = new Set(nodeLines.filter((line) => line.provenance.some((pt) => sourceIds.has(pt.chatId))).map((line) => line.id));
+		points.some((pt) => !purged(pt.chatId));
+	const touchedNodes = new Set(nodeLines.filter((line) => line.provenance.some((pt) => purged(pt.chatId))).map((line) => line.id));
 	const live = new Set<string>();
 	for (const line of nodeLines) {
 		// Unrelated provenance-free legacy nodes are outside this deletion's
@@ -172,7 +180,7 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 		if (!live.has(line.id)) continue; // the whole node dies
 		const first = !seenIds.has(line.id);
 		seenIds.add(line.id);
-		const points = line.provenance.filter((pt) => !sourceIds.has(pt.chatId));
+		const points = line.provenance.filter((pt) => !purged(pt.chatId));
 		if (points.length === line.provenance.length) {
 			outNodes.push(line); // untouched by this chat
 			continue;
@@ -201,7 +209,7 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	const outChains: GraphChain[] = [];
 	for (const line of chainLines) {
 		if (deadNodes.has(line.conclusion) || line.premises.some((premise) => deadNodes.has(premise))) continue;
-		const points = line.provenance.filter((pt) => !sourceIds.has(pt.chatId));
+		const points = line.provenance.filter((pt) => !purged(pt.chatId));
 		// An assertion dies when THIS deletion empties its provenance — a
 		// line that already had no points is foreign/legacy data, not this
 		// chat's trace; it rides untouched.
@@ -215,9 +223,9 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 	graphStore.rewriteLedgers({
 		nodes: outNodes,
 		chains: outChains,
-		coverage,
 		checkpoints,
 	});
+	coverageLedger.rewrite(coverage);
 
 	// 4. Positions: prune dead nodes AND dead chains (an argument's derived
 	//    implication node carries the chain's arg_ id — stale resting spots
@@ -248,7 +256,7 @@ export function deleteSourcesTraces(graphStore: GraphStore, sourceIds: ReadonlyS
 /**
  * FULL DEATH for one node, by id (owner ruling 2026-09-23): the user
  * pointing at the node IS the intent — references from other sessions do
- * NOT preserve it. The remedy for undeletable nodes (preserve-graph
+ * NOT preserve it. The remedy for undeletable nodes (preserve
  * orphans from session deletion; notes-import nodes with no chat behind
  * them), and the deliberate inverse of the chat cascade above: that one
  * deletes a SESSION and lets nodes survive on foreign references; this
