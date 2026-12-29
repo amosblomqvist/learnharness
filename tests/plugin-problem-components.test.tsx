@@ -5,6 +5,7 @@ import { parseHTML } from "linkedom";
 import { PluginProblemDockContent } from "../components/plugin-problem-dock.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
+import { managedSlotPlugin } from "./helpers/plugin-slot-editor.ts";
 import { PluginProblemSubmittedContent } from "../components/plugin-problem-submitted.tsx";
 import { PluginSubmissionRunner } from "../components/plugin-submission-runner.ts";
 import { capturePluginQuestionKey } from "../components/plugin-question-keys.ts";
@@ -30,7 +31,7 @@ async function dom() {
 	};
   parsed.window.HTMLElement.prototype.blur = function () { if (active === this) active = parsed.document.body; };
   const previous = new Map<string, PropertyDescriptor | undefined>();
-  for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, HTMLElement: parsed.window.HTMLElement,
+  for (const [key, value] of Object.entries({ React, window: parsed.window, document: parsed.document, Node: parsed.window.Node, MutationObserver: parsed.window.MutationObserver, HTMLElement: parsed.window.HTMLElement,
     CustomEvent: parsed.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, navigator: { userAgent: "", platform: "" }, ResizeObserver: class { observe() {} disconnect() {} },
     fetch: async () => Response.json({ settings: { version: 1 } }),
   })) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -347,4 +348,15 @@ test("a plugin control beside practice Submit belongs to the editor", async () =
   f.state.available = false; await f.render();
   assert.equal(slot.isConnected, false); assert.equal(document.querySelector("[data-plugin-submit-slot]")!.hasAttribute("hidden"), true);
   clearFocusFlash();
+});
+
+test("a real plugin can bind Tab in the place beside practice Submit for as long as its editor lives", async () => {
+  const f = await fixture({ missing: true }), plugin = await managedSlotPlugin();
+  try {
+    f.replaceRegistration(plugin.problem()); await f.render();
+    assert.equal(plugin.mounts.length, 1); plugin.assertBound(0);
+    f.replaceRegistration({ ...plugin.problem() }); await f.render();
+    assert.equal(plugin.mounts.length, 2); plugin.assertRetired(0); plugin.assertBound(1);
+    f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
+  } finally { await plugin.manager.dispose(); }
 });

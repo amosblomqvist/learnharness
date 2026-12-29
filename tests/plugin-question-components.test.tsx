@@ -9,6 +9,7 @@ import { createInteractionLayers } from "../components/interaction-layers.tsx";
 import { PluginQuestionDockContent } from "../components/plugin-question-dock.tsx";
 import { createPluginUiStore, PluginUiHost } from "../components/plugin-ui-host.tsx";
 import { mountChoiceEditor } from "./helpers/plugin-choice-editor.ts";
+import { managedSlotPlugin } from "./helpers/plugin-slot-editor.ts";
 import type { PreparePluginQuestionSubmission } from "../components/plugin-submission-adapters.ts";
 import { ReadingThinkingField } from "../components/reading-thinking.tsx";
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
@@ -45,7 +46,7 @@ async function fixture(options: { prepareSubmission?: PreparePluginQuestionSubmi
 	};
 	dom.window.HTMLElement.prototype.blur = function () { if (active === this) active = dom.document.body; };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
-	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
+	for (const [key, value] of Object.entries({ React, window: dom.window, document: dom.document, Node: dom.window.Node, MutationObserver: dom.window.MutationObserver, HTMLElement: dom.window.HTMLElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: class { observe() {} disconnect() {} },
 		navigator: { userAgent: "", platform: "", mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } }, WebSocket: Socket, AudioContext: AudioGraph, AudioWorkletNode: Worklet,
 		fetch: async (url: string) => { if (url === "/api/stt/token") return Response.json({ token: "fake" }); assert.equal(url, "/api/settings"); return Response.json({ settings: { version: 1, dictation: { language: "en" } }, dictationEngine: "deepgram" }); },
 	})) { previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key)); Object.defineProperty(globalThis, key, { configurable: true, writable: true, value }); }
@@ -289,6 +290,18 @@ test("the place beside Submit follows its editor: hidden with it, replaced with 
 	assert.equal(document.querySelector("[data-plugin-submit-slot]")!.hasAttribute("hidden"), true, "a failed editor takes its control out of sight");
 	f.replaceRegistration(undefined); await f.render();
 	assert.equal(second.isConnected, false); assert.equal(document.getElementById("submit-control"), null);
+});
+
+test("a real plugin can bind Tab in the place beside Submit for as long as its editor lives", async () => {
+	const f = await fixture({ missing: true }), plugin = await managedSlotPlugin();
+	try {
+		f.replaceRegistration(plugin.question()); await f.render();
+		assert.equal(plugin.mounts.length, 1); plugin.assertBound(0);
+		assert.ok(plugin.mounts[0]!.fields[1]!.closest("[data-plugin-submit-slot]"));
+		f.replaceRegistration({ ...plugin.question() }); await f.render();
+		assert.equal(plugin.mounts.length, 2); plugin.assertRetired(0); plugin.assertBound(1);
+		f.replaceRegistration(undefined); await f.render(); plugin.assertRetired(1);
+	} finally { await plugin.manager.dispose(); }
 });
 
 test("native plugin question editor uses controlled option UI without bypassing capture, field cycle or host submission", async () => {
