@@ -468,12 +468,10 @@ export function Home({
 			</div>
 			<RightPanelRegion regionRef={panelRef} />
 
-			{/* First-run setup (unconfigured): the CTA's target and the send
-			    interception's landing surface — stage 1 is the self-contained
-			    first-key screen (zero-keys wave); Save never sends — the
-			    draft stays for the learner to send (owner 2026-10-09). */}
+			{/* Save never sends; the learner keeps the composer draft. */}
 			<SetupDialog
 				open={setupOpen}
+				returnFocusFallback={topicInputRef.current ?? undefined}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
 					setSetupOpen(false);
