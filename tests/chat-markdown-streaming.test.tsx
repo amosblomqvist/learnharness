@@ -8,12 +8,12 @@ import { readSourceText, sourceElements } from "../components/selection-text.ts"
 import type { LhMessage, PluginFrontendModule, PluginTranscriptEntryActionRegistration } from "../src/core/index.ts";
 import { mountPluginChrome } from "./helpers/plugin-chrome.tsx";
 
-async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object) => Promise<void>) => Promise<void>,
-	frontend: PluginFrontendModule = { activate() {} }, state: { compacting?: boolean; inFlight?: boolean } = {}) {
+async function withStreamingTranscript(messages: LhMessage[], check: (document: Document, emit: (event: object | "[DONE]") => Promise<void>) => Promise<void>,
+	frontend: PluginFrontendModule = { activate() {} }, state: { compacting?: boolean; inFlight?: boolean; readRecord?: () => LhMessage[] } = {}) {
 	let writer!: ReadableStreamDefaultController<Uint8Array>;
 	const stream = new ReadableStream<Uint8Array>({ start(controller) { writer = controller; } });
-	const emit = async (event: object) => {
-		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)); });
+	const emit = async (event: object | "[DONE]") => {
+		await act(async () => { writer.enqueue(new TextEncoder().encode(`data: ${event === "[DONE]" ? event : JSON.stringify(event)}\n\n`)); });
 	};
 	const savedObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
 	Object.assign(globalThis, { ResizeObserver: class { observe() {} unobserve() {} disconnect() {} } });
@@ -37,7 +37,7 @@ async function withStreamingTranscript(messages: LhMessage[], check: (document: 
 				const url = String(input);
 				if (url === "/api/models") return Response.json({ providers: [], models: [], slots: {} });
 				if (url === "/api/settings") return Response.json({});
-				if (url === "/api/chats/one") return Response.json({ id: "one", messages });
+				if (url === "/api/chats/one") return Response.json({ id: "one", messages: state.readRecord?.() ?? messages });
 				if (url === "/api/chats/one/side-chats") return Response.json({ threads: [] });
 				if (url === "/api/jobs?chatId=one") return Response.json({ jobs: [], turnInFlight: state.inFlight ?? true });
 				if (url === "/api/chats/one/stream") return new Response(stream);
@@ -350,6 +350,31 @@ test("an open Thinking row stays mounted when the first token commits a prose ru
 		await emit({ type: "message_end", message: next });
 		assert.deepEqual([...document.querySelectorAll('[data-testid="transcript-prose-rule"]')], [rule]);
 	});
+});
+
+for (const [label, before] of [["a learner message", { id: "learner", role: "user", content: "Why?", timestamp: 1 }],
+	["tutor prose", earlierProse[0]!]] as const) test(`an open, focused Thinking row survives canonical adoption after ${label}`, async () => {
+	let record: LhMessage[] = [before];
+	await withStreamingTranscript(record, async (document, emit) => {
+		const triggerSelector = '[data-session-find-root] [data-slot="collapsible-trigger"]';
+		const thought = fauxAssistantMessage([fauxThinking("One live thought")]);
+		await emit({ type: "message_start", message: { ...thought, content: [] } });
+		await emit({ type: "message_update", message: thought });
+		const trigger = document.querySelector<HTMLElement>(triggerSelector)!;
+		assert.ok(trigger);
+		await act(async () => { trigger.focus(); trigger.click(); });
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+		assert.equal(document.activeElement, trigger);
+		await emit({ type: "message_end", message: thought });
+		record = [before, { ...thought, id: "saved-thought" }];
+		await emit("[DONE]");
+		assert.ok(document.getElementById("message-saved-thought"), "the server-stamped step is now in the transcript");
+		const settled = document.querySelector(triggerSelector);
+		assert.equal(settled?.textContent, "AGENT’S THINKING");
+		assert.ok(settled === trigger, "adopting the saved reply keeps the same Thinking trigger");
+		assert.equal(settled.getAttribute("aria-expanded"), "true");
+		assert.equal(document.activeElement, settled);
+	}, undefined, { readRecord: () => record });
 });
 
 test("admitting and refreshing a Thinking action leaves the open disclosure and entry in place", async () => {
