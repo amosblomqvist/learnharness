@@ -1,32 +1,65 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { escapeSequenceSemicolons, renderMermaid } from "../components/mermaid-render.ts";
+import { parseHTML } from "linkedom";
+import { PeleError, render } from "pele";
+import { renderMermaid } from "../components/mermaid-render.ts";
 
-const HEAD = "sequenceDiagram\n  participant K as kubelet\n  participant A as API\n";
+const REPORT = "sequenceDiagram\n  K->>K: containerd: pull the image; CNI: assign an IP";
+const LABEL = "containerd: pull the image; CNI: assign an IP";
 
-test("a semicolon in message, note or block text renders as text", () => {
-	for (const body of [
-		"  K->>K: containerd: скачать образ, запустить; CNI: выдать IP",
-		"  Note over K: раз; два",
-		"  alt раз; два\n  K->>A: x\n  end",
-	]) {
-		const { svg, error } = renderMermaid(HEAD + body);
-		assert.equal(error, null, body);
-		assert.match(svg!, /;/);
-	}
-	assert.match(renderMermaid(`${HEAD}  K->>K: запустить; CNI: выдать IP`).svg!, /выдать IP/);
+function svgFor(chart: string) {
+	const result = renderMermaid(chart);
+	assert.ok(result.svg !== null, result.error ?? undefined);
+	return result.svg;
+}
+
+function readSvg(svg: string) {
+	const { document } = parseHTML(`<html><body>${svg}</body></html>`);
+	return {
+		title: document.querySelector(".pele-title")?.textContent,
+		messages: Array.from(document.querySelectorAll(".pele-edge-label"), node => node.textContent),
+	};
+}
+
+function assertOriginalError(chart: string) {
+	assert.throws(() => render(chart), (error: unknown) => {
+		assert.ok(error instanceof PeleError);
+		assert.deepEqual(renderMermaid(chart), { svg: null, error: error.message });
+		return true;
+	});
+}
+
+test("recovers the exact Kubernetes self-message with its literal semicolon", () => {
+	assert.throws(() => render(REPORT), PeleError);
+	const recovered = svgFor(REPORT);
+	assert.deepEqual(readSvg(recovered).messages, [LABEL]);
+	assert.equal(recovered, svgFor(REPORT.replace("; CNI", "#59; CNI")));
 });
 
-test("real separators and entities survive beside an escaped semicolon", () => {
-	assert.equal(
-		escapeSequenceSemicolons(`${HEAD}  K->>A: один; A->>K: два\n  K->>A: a #lt; b;\n  K->>K: раз; два`),
-		`${HEAD}  K->>A: один; A->>K: два\n  K->>A: a #lt; b;\n  K->>K: раз#59; два`,
-	);
+test("a recovery preserves adjacent statements, the chart title, and an existing entity", () => {
+	const chart = [
+		"sequenceDiagram",
+		"  K->>A: start; title Overview",
+		`  K->>K: ${LABEL}; A-->>K: registered #lt; 2`,
+	].join("\n");
+	const recovered = svgFor(chart);
+	assert.deepEqual(readSvg(recovered), {
+		title: "Overview",
+		messages: ["start", LABEL, "registered < 2"],
+	});
+	assert.equal(recovered, svgFor(chart.replace("; CNI", "#59; CNI")));
 });
 
-test("charts without such a semicolon keep their original error", () => {
-	assert.equal(escapeSequenceSemicolons('flowchart LR\n  A["a; b"] --> B'), null);
-	const broken = `${HEAD}  K->>K: раз; два\n  K ??? A`;
-	assert.match(renderMermaid(broken).error!, /line 4/);
-	assert.equal(renderMermaid(broken).svg, null);
+test("an already valid sequence renders with its original separators and escaped punctuation", () => {
+	const first = "  K->>A: start#59; check";
+	const second = "A-->>K: ready";
+	const svg = svgFor(`sequenceDiagram\n${first}; ${second}`);
+	assert.deepEqual(readSvg(svg).messages, ["start; check", "ready"]);
+	assert.equal(svg, svgFor(`sequenceDiagram\n${first}\n  ${second}`));
+});
+
+test("keeps the original error for ambiguous text or an unsuccessful retry", () => {
+	assertOriginalError("sequenceDiagram\n  K->>A: one; more text");
+	assertOriginalError("sequenceDiagram\n  Note over K: one; CNI: two");
+	assertOriginalError(`${REPORT}\n  K ??? A`);
 });

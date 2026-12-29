@@ -29,7 +29,7 @@
  * - Invalid or untrusted TeX falls back cleanly to literal `$$...$$` text.
  */
 
-import { render, type MathMarkup, type TextMeasurer } from "pele";
+import { PeleError, render, type MathMarkup, type TextMeasurer } from "pele";
 import temml from "temml";
 
 /** The chart's base font size (px) — pele sizes text relative to this, so
@@ -130,42 +130,49 @@ export function resolvedChartFont(el?: Element | null): string | undefined {
 	return family;
 }
 
-/** Sequence-diagram lines that carry free text: a message or note (its text
- *  follows the first colon) and block labels (`alt some label`). */
-const SEQUENCE_TEXT = /^(\s*(?:[^:]*:|(?:alt|else|opt|loop|par|and|critical|option|break|title)\b))(.*)$/i;
-/** What follows a `;` that really separates two statements. */
-const SEQUENCE_STATEMENT = /^\s*(?:$|%%|[^:;]*?--?(?:>>?|[x)])|(?:end|activate|deactivate|note|participant|actor|create|destroy|alt|else|opt|loop|par|and|critical|option|break|rect|autonumber)\b)/i;
+/** Recover `A->>B: text; Name: more text` when Pele has taken Name for an
+ *  actor and points at its colon, expecting an arrow. Change only that one
+ *  delimiter, not other statements on the line or elsewhere in the chart. */
+function escapeSequenceMessageSemicolon(chart: string, error: unknown): string | null {
+	if (!(error instanceof PeleError) || error.code !== "syntax" || error.type !== "sequence") return null;
+	const diagnostic = error.message.slice(error.message.lastIndexOf("\n") + 1);
+	if (!diagnostic.startsWith("Expecting 'SOLID_OPEN_ARROW', ") || !diagnostic.endsWith(", got 'TXT'")) return null;
 
-/** Mermaid ends a sequence-diagram statement at `;`, so a semicolon inside
- *  message text cuts the message and fails the parse. Write such semicolons
- *  as the `#59;` entity; existing entities and real separators stay. Returns
- *  null when there is nothing to change. */
-export function escapeSequenceSemicolons(chart: string): string | null {
-	if (!/^\s*sequenceDiagram\b/m.test(chart)) return null;
-	const fixed = chart.split("\n").map((line) => {
-		if (/^\s*%%/.test(line)) return line;
-		const match = SEQUENCE_TEXT.exec(line);
-		if (!match) return line;
-		const text = match[2]!.replace(/(#\w+)?;/g, (hit, entity: string | undefined, at: number, all: string) =>
-			entity || SEQUENCE_STATEMENT.test(all.slice(at + 1)) ? hit : "#59;");
-		return match[1]! + text;
-	}).join("\n");
-	return fixed === chart ? null : fixed;
+	const lines = chart.split("\n");
+	const index = error.line - 1;
+	const line = lines[index];
+	const colon = error.column - 1;
+	if (line === undefined || !/^:[ \t]+[^\s;]/.test(line.slice(colon))) return null;
+	const boundary = /;[ \t]+[A-Za-z]\w*$/.exec(line.slice(0, colon));
+	if (!boundary) return null;
+
+	// Require a simple message from the start of the line to the reported
+	// break. With an earlier raw separator we cannot assume that this is
+	// still the same message. Existing Mermaid entities are not separators.
+	const message = line.slice(0, boundary.index);
+	if (!/^[ \t]*\w+[ \t]*--?>>[ \t]*\w+[ \t]*:[ \t]*\S/.test(message) || message.replace(/#\w+;/g, "").includes(";")) return null;
+	lines[index] = message + "#59;" + line.slice(boundary.index + 1);
+	return lines.join("\n");
 }
 
-/** Synchronously render one Mermaid-syntax chart source to an SVG string. A
- *  sequence diagram that fails to parse is tried once more with the semicolons
- *  in its text escaped; if that fails too, the original error is reported. */
+/** Render the authored source first; retry only the recognized sequence error. */
 export function renderMermaid(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
-	const first = renderChart(chart, fontFamily, idPrefix);
-	if (first.error === null) return first;
-	const escaped = escapeSequenceSemicolons(chart);
-	if (escaped === null) return first;
-	const second = renderChart(escaped, fontFamily, idPrefix);
-	return second.error === null ? second : first;
+	try {
+		return { svg: renderChart(chart, fontFamily, idPrefix), error: null };
+	} catch (error) {
+		const escaped = escapeSequenceMessageSemicolon(chart, error);
+		if (escaped !== null) {
+			try {
+				return { svg: renderChart(escaped, fontFamily, idPrefix), error: null };
+			} catch {
+				// Report the error against the authored source, not the retry.
+			}
+		}
+		return { svg: null, error: error instanceof Error ? error.message : String(error) };
+	}
 }
 
-function renderChart(chart: string, fontFamily?: string, idPrefix?: string): DiagramRenderResult {
+function renderChart(chart: string, fontFamily?: string, idPrefix?: string): string {
 	let probe: HTMLDivElement | null = null;
 	try {
 		const canMeasure = Boolean(fontFamily) && typeof document !== "undefined" && Boolean(document.body);
@@ -195,10 +202,7 @@ function renderChart(chart: string, fontFamily?: string, idPrefix?: string): Dia
 		const options = fontFamily
 			? { ...PELE_RENDER_OPTIONS, fontFamily, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) }
 			: { ...PELE_RENDER_OPTIONS, measurer: SSR_MEASURER, math, ...(safePrefix ? { idPrefix: safePrefix } : {}) };
-		const { svg } = render(chart, options);
-		return { svg, error: null };
-	} catch (error) {
-		return { svg: null, error: error instanceof Error ? error.message : String(error) };
+		return render(chart, options).svg;
 	} finally {
 		(probe as HTMLDivElement | null)?.remove();
 	}
