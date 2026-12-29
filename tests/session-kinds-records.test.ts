@@ -194,6 +194,7 @@ describe("C1 — summaries carry what the chrome needs; record views are owner-s
 			assert.throws(() => contexts[0]!.registerRecordView({ recordKind: "notebook", mount() {} }), /Duplicate/);
 			assert.throws(() => contexts[0]!.registerRecordView({ recordKind: "two:notebook", mount() {} }), /recordKind/);
 			assert.throws(() => contexts[0]!.registerRecordView({ recordKind: "other" } as never), /mount/);
+			assert.throws(() => contexts[0]!.registerRecordView({ recordKind: "other", mount() {}, mountTopBar: "bar" } as never), /mountTopBar must be a function/);
 			manager.reconcile([info("two")]);
 			assert.deepEqual(manager.getSnapshot().recordViews!.map((view) => view.recordKindId), ["two:notebook"]);
 		} finally { manager.dispose(); }

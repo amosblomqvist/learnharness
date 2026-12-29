@@ -1059,11 +1059,11 @@ blockquote[data-streamdown="blockquote"] { padding-left: var(--lh-md-quote-inset
    inside a drag band, every NATIVE interactive element is automatically
    a no-drag island — "draggable anywhere that is not a clickable
    element" becomes structural, not per-child discipline. TopBar
-   contents can differ arbitrarily; buttons/inputs/links always stay
+   contents can differ arbitrarily; buttons/inputs/labels/links stay
    clickable with zero opt-out bookkeeping. Manual .lh-no-drag remains
    only for clickable NON-native elements (spans/divs with onClick —
    e.g. the graph chrome's control column). */
-.lh-electron .lh-drag :is(button, input, textarea, select, a, summary, [contenteditable]) {
+.lh-electron .lh-drag :is(button, input, textarea, select, label, a, summary, [contenteditable]) {
 	-webkit-app-region: no-drag;
 }
 /* 92px = measured lights' right edge (~75pt) + the lights' own 16px

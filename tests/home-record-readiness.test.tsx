@@ -235,3 +235,79 @@ test("a record view's tail follows its content, and the composer dock's height i
 		if (saved) Object.defineProperty(globalThis, "ResizeObserver", saved); else Reflect.deleteProperty(globalThis, "ResizeObserver");
 	}
 });
+
+test("mountTopBar puts plugin controls in the app's bar, with its own lifetime beside the body's", async () => {
+	const events: string[] = [];
+	let live = 0;
+	const mounted = (name: string, fill: (root: HTMLElement) => void) => (root: HTMLElement, signal: AbortSignal) => {
+		live++;
+		events.push(`${name} mounted, ${live} live`);
+		signal.addEventListener("abort", () => { live--; events.push(`${name} aborted`); });
+		fill(root);
+	};
+	const body = mounted("body", (root) => { root.textContent = "Notebook body"; });
+	const bar = mounted("bar", (root) => { root.append(Object.assign(document.createElement("input"), { type: "search" })); });
+	const f = await fixture({ hydrate: false, stored: "graph", frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook", mount: body, mountTopBar: bar });
+		else ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Other body"; } });
+	} } });
+	const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+	const pick = async (id: string) => {
+		await act(async () => find('[data-testid="home-record-switcher"]')!.click());
+		await act(async () => find(`[data-testid="home-record-${id}"]`)!.click());
+	};
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo, otherInfo])));
+		const page = find("[data-page-main-body]")!;
+		const floating = find('[data-testid="home-record-switcher"]')!.closest("header")!.className;
+		assert.doesNotMatch(floating, /\bh-15\b/); assert.match(page.className, /\binset-0\b/);
+		assert.equal(find('[data-testid="home-record-top-bar"]'), null); assert.deepEqual(events, []);
+
+		await pick(notebook);
+		const slot = find('[data-testid="home-record-top-bar"]')!, header = slot.closest("header")!;
+		assert.match(header.className, /\blh-drag\b.*\bh-15\b/, "the app's own top bar");
+		assert.equal(document.querySelectorAll('[data-testid="home-record-switcher"]').length, 1);
+		const trigger = header.querySelector<HTMLElement>('[data-testid="home-record-switcher"]')!;
+		assert.deepEqual([...header.querySelectorAll('[aria-label="Open sidebar"], [data-testid^="home-record-"], [data-right-panel-reveal]')]
+			.map((node) => node.getAttribute("data-testid") ?? node.getAttribute("aria-label")), ["Open sidebar", "home-record-switcher", "home-record-top-bar", "Show right panel"]);
+		assert.equal(document.activeElement, trigger, "a pick leaves the focus on the switcher, which is a new one in the bar");
+		assert.equal(find("[data-page-main-body]"), page, "the page's surface stays the same element");
+		assert.match(page.className, /\btop-15\b/, "and starts below the bar");
+		assert.doesNotMatch(find('[data-testid="home-record-view"]')!.className, /\bpt-13\b/);
+		const search = slot.querySelector("input")!;
+		assert.match(search.parentElement!.className, /\bflex\b.*\bitems-center\b/, "the plugin gets a row");
+		assert.deepEqual(events.splice(0).sort(), ["bar mounted, 2 live", "body mounted, 1 live"]);
+
+		find('[data-testid="home-record-view"] [data-plugin-mount]')!.firstElementChild!.textContent = "Redrawn";
+		assert.equal(slot.querySelector("input"), search); assert.deepEqual(events, []);
+
+		await pick("other:notebook");
+		assert.equal(find('[data-testid="home-record-top-bar"]'), null);
+		assert.equal(find('[data-testid="home-record-switcher"]')!.closest("header")!.className, floating, "a view without the option keeps today's header");
+		assert.equal(document.activeElement, find('[data-testid="home-record-switcher"]'));
+		assert.match(find('[data-testid="home-record-view"]')!.className, /\bpt-13\b/); assert.match(page.className, /\binset-0\b/);
+		assert.deepEqual(events.splice(0).sort(), ["bar aborted", "body aborted"]);
+
+		await pick(notebook); events.length = 0;
+		await act(async () => { f.owner.manager.reconcile([{ ...fixtureInfo, revision: "next" }, otherInfo]); });
+		assert.deepEqual(events.slice(0, 2).sort(), ["bar aborted", "body aborted"], "a reload ends the old pair first");
+		assert.deepEqual(events.slice(2).sort(), ["bar mounted, 2 live", "body mounted, 1 live"]);
+		await f.render(null);
+		assert.equal(live, 0);
+	} finally { await f.close(); }
+});
+
+for (const broken of ["bar", "body"] as const) test(`a record view whose ${broken} fails keeps the other`, async () => {
+	const fail = () => { throw new Error("Synthetic mount failure"); };
+	const f = await fixture({ hydrate: false, stored: notebook, frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook",
+			mount: broken === "body" ? fail : (root) => { root.textContent = "Notebook body"; },
+			mountTopBar: broken === "bar" ? fail : (root) => { root.textContent = "Controls"; } });
+	} } });
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		const bar = document.querySelector('[data-testid="home-record-top-bar"]')!, body = document.querySelector('[data-testid="home-record-view"]')!;
+		assert.equal((broken === "bar" ? body : bar).textContent, broken === "bar" ? "Notebook body" : "Controls");
+		assert.match((broken === "bar" ? bar : body).querySelector('[role="alert"]')!.textContent!, /Synthetic mount failure/);
+	} finally { await f.close(); }
+});

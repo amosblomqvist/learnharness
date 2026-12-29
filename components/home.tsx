@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
@@ -16,6 +16,8 @@ import { useInteractionLayers, useOptionalInteractionLayers } from "./interactio
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle, SidebarToggleSpacer } from "@/components/sidebar";
 import { StatsBar } from "@/components/stats-bar";
+import { TopBar } from "@/components/top-bar";
+import { TopBarRecordingSign } from "@/components/recording-sign";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
 import { Composer } from "@/components/composer";
 import { SessionStarter } from "@/components/start-session";
@@ -50,9 +52,15 @@ function RecordSwitcherLabel({ label }: { label: string }) {
  * header next to the sidebar toggle. Rendered by Home only when a plugin
  * record view exists besides the graph — never a one-entry dropdown.
  */
-function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRecord[]; current: HomeRecord; onPick: (id: string) => void }) {
+function RecordSwitcher({ records, current, onPick, refocus }: { records: readonly HomeRecord[]; current: HomeRecord; onPick: (id: string) => void;
+	/** Set by a pick. The next record's bar can hold another switcher, which takes the focus. */
+	refocus: RefObject<boolean> }) {
 	const [open, setOpen] = useState(false);
 	const triggerRef = useRef<HTMLButtonElement>(null);
+	useLayoutEffect(() => {
+		if (refocus.current) triggerRef.current?.focus();
+		refocus.current = false;
+	}, [refocus, current.id]);
 	const interactions = useInteractionLayers();
 	useEffect(() => {
 		if (!open) return;
@@ -93,7 +101,7 @@ function RecordSwitcher({ records, current, onPick }: { records: readonly HomeRe
 					type="button"
 					aria-pressed={record.id === current.id}
 					data-testid={`home-record-${record.id}`}
-					onClick={() => { onPick(record.id); setOpen(false); triggerRef.current?.focus(); }}
+					onClick={() => { refocus.current = record.id !== current.id; onPick(record.id); setOpen(false); triggerRef.current?.focus(); }}
 					className={"flex items-center rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-accent " + (record.id === current.id ? "bg-accent text-foreground" : "text-foreground")}
 				>
 					<span className="min-w-0 truncate">{record.label}</span>
@@ -265,6 +273,8 @@ export function Home({
 	const ownerLoading = !!listed && snapshot.plugins.some((plugin) => plugin.info.id === listed.pluginId && plugin.phase === "loading");
 	const recordPending = storedRecord === undefined || (!selected && (!kindsCatalog.ready || ownerLoading));
 	const onGraph = record.id === GRAPH_RECORD_ID;
+	const refocusSwitcher = useRef(false);
+	const recordBar = !recordPending && "mountTopBar" in record ? record : undefined;
 	const kinds = useMemo(() => kindsForRecord(kindsCatalog, record.id), [kindsCatalog, record.id]);
 	const mode: ChatKind = kinds.some((kind) => kind.id === chosenMode) ? chosenMode : kinds[0]?.id ?? "teach";
 	const shape = kinds.find((kind) => kind.id === mode)?.shape;
@@ -361,13 +371,13 @@ export function Home({
 			    MINIMAL HOME — a quiet knowledge-base summary + the graph
 			    chrome's survivors; data, extraction, and the pick flow are
 			    untouched, and the chain table stays behind its button. */}
-			<div ref={bodyRef} data-page-main-body="" className="absolute inset-0 flex">
+			<div ref={bodyRef} data-page-main-body="" className={recordBar ? "absolute inset-x-0 top-15 bottom-0 flex" : "absolute inset-0 flex"}>
 			<div className="relative min-w-0 flex-1">
 			{/* A plugin record's view (stage C, owner C1): the body is the
 			    plugin's; the host frames it below the header, scrolling
 			    clear of the floating composer. */}
 			{recordPending ? null : !onGraph && "mount" in record ? (
-				<main className="absolute inset-0 flex flex-col pt-13" data-testid="home-record-view">
+				<main className={`absolute inset-0 flex flex-col ${recordBar ? "" : "pt-13"}`} data-testid="home-record-view">
 					<div key={record.id} ref={followRecordEnd} data-plugin-view-scroll="" className="lh-home-record-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
 						<PluginMountPoint pluginId={record.pluginId} mount={record.mount} label={record.label} />
 						<div className="lh-home-record-tail" aria-hidden="true" />
@@ -503,17 +513,31 @@ export function Home({
 			{/* Floating host chrome stays outside page-content coverage, after
 			    the region at the same owned-surface rank. The drag mask remains
 			    first so later controls retain their Electron no-drag carve-outs. */}
-			<header style={chromeStyle} className={TOP_ROW}>
+			{recordBar?.mountTopBar ? (
+				<div className="absolute inset-x-0 top-0">
+					<TopBar companionReveal={<RightPanelRevealButton target={surfaceTarget} />}>
+						{/* -ml-1: the bar's wider gap would move the switcher sideways
+						    from where the floating header has it. */}
+						<div className={`${RECORD_SLOT} -ml-1`}>
+							<RecordSwitcher records={homeRecords} current={record} onPick={pickRecord} refocus={refocusSwitcher} />
+						</div>
+						<div key={record.id} data-testid="home-record-top-bar" className="flex min-w-0 flex-1 items-center gap-3 [&>[role=alert]]:truncate">
+							<PluginMountPoint pluginId={recordBar.pluginId} mount={recordBar.mountTopBar} label={`${record.label} controls`} />
+						</div>
+						<TopBarRecordingSign />
+					</TopBar>
+				</div>
+			) : <header style={chromeStyle} className={TOP_ROW}>
 				<div className="pointer-events-auto contents">
 					<SidebarToggle />
 				</div>
 				{homeRecords.length > 1 && (
 					<div className={`${RECORD_SLOT} pointer-events-auto`}>
-						<RecordSwitcher records={homeRecords} current={record} onPick={pickRecord} />
+						<RecordSwitcher records={homeRecords} current={record} onPick={pickRecord} refocus={refocusSwitcher} />
 					</div>
 				)}
 				<RightPanelRevealButton target={surfaceTarget} floating />
-			</header>
+			</header>}
 			</div>
 			<RightPanelRegion regionRef={panelRef} />
 
