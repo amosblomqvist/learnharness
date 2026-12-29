@@ -2046,9 +2046,7 @@ export function Chat({
 				// Pending/streaming questions live in the dock.
 				if (part.state !== "output-available") return questionAnchor();
 				const answer = part.output as QuestionAnswerData;
-				// Native records omit a blank channel; plugin records distinguish
-				// a defined empty channel from an absent one.
-				const reading = answer.dismissed ? null : readingThinkingEntry(key, answer.readingThinking || undefined, answer.images?.readingThinking);
+				const reading = answer.dismissed ? null : readingThinkingEntry(key, answer.readingThinking, answer.images?.readingThinking);
 				return entry(<AnsweredCard answer={answer} input={part.input} toolCallId={part.toolCallId} toolName={part.type.slice(5)} />, "block", "question", reading);
 			}
 			default: {

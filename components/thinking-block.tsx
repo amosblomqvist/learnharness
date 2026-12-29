@@ -10,13 +10,20 @@ import { SubmittedImages } from "./submitted-images";
 import { PathText } from "@/components/file-path-chip";
 import type { TranscriptEntry } from "./transcript-flow";
 
+/** What the learner wrote in a saved thinking channel, or "" when that is nothing.
+ *  Built-in answers are saved tool details nobody validated, so check the type. */
+export function writtenThinking(saved: unknown): string {
+	return typeof saved === "string" && saved.trim() ? saved : "";
+}
+
 /** Saved before the question was opened, so this is a learner entry in its
  * own right. The transcript places it before the card and owns both seams. */
-export function readingThinkingEntry(key: TranscriptEntry["key"], text?: string, images?: readonly Readonly<ImageContent>[]): TranscriptEntry | null {
-	if (text === undefined && !images?.length) return null;
+export function readingThinkingEntry(key: TranscriptEntry["key"], saved: unknown, images?: readonly Readonly<ImageContent>[]): TranscriptEntry | null {
+	const text = writtenThinking(saved);
+	if (!text && !images?.length) return null;
 	return {
 		key: `reading:${key}`, kind: "learner",
-		node: <ThinkingBlock testId="reading-thinking-block" text={text ?? ""} images={images} />,
+		node: <ThinkingBlock testId="reading-thinking-block" text={text} images={images} />,
 	};
 }
 
