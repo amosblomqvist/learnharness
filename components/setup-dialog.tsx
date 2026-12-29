@@ -150,6 +150,12 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 	const canContinue = !failed && hasConnectedModels(catalog, claudeReady);
 	const title = stage === "providers" ? "Set up your providers" : "Set up your models";
 
+	function closeMenu(restoreFocus: boolean) {
+		const trigger = controller.getTopLayer()?.anchorRef?.current ?? null;
+		setOpenMenu(null);
+		if (restoreFocus && controller.isPopupOrigin(trigger)) trigger!.focus();
+	}
+
 	// Keep setup's existing outside-pointer policy; MenuShell and HostDialog
 	// own leaf-first Escape, including while a connection dialog covers setup.
 	useEffect(() => {
@@ -157,11 +163,11 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 			if (!(e.target instanceof Element)) return;
 			const t = e.target;
 			if (openMenu === null) return;
-			const menuTestid = openMenu.kind === "model" ? `setup-menu-${openMenu.slot}` : `setup-thinking-menu-${openMenu.slot}`;
-			if (!controller.isElementEligible(document.querySelector(`[data-testid="${menuTestid}"]`))) return;
-			const triggerTestid =
-				openMenu.kind === "model" ? `setup-trigger-${openMenu.slot}` : `setup-thinking-${openMenu.slot}`;
-			if (t.closest("[data-lh-menu]") || t.closest(`[data-testid="${triggerTestid}"]`)) return;
+			const popup = controller.getTopLayer();
+			const trigger = popup?.anchorRef?.current;
+			const triggerTestid = openMenu.kind === "model" ? `setup-trigger-${openMenu.slot}` : `setup-thinking-${openMenu.slot}`;
+			if (!popup || trigger?.dataset.testid !== triggerTestid || !controller.isElementEligible(popup.rootRef.current)) return;
+			if (popup.rootRef.current?.contains(t) || trigger.contains(t)) return;
 			setOpenMenu(null);
 		};
 		document.addEventListener("pointerdown", onPointerDown);
@@ -269,10 +275,10 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 												<MenuShell
 													anchorTestid={`setup-trigger-${slot}`}
 													testid={`setup-menu-${slot}`}
-													onClose={() => { setOpenMenu(null); return "closed"; }}
-													preferredSide="down"
-													align="left"
-													menuClass="flex w-[22rem] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+													onClose={reason => { closeMenu(reason === "escape"); return "closed"; }}
+													onTab={() => closeMenu(true)}
+													preferredSide="down" align="left" fitViewport
+													menuClass="flex w-[22rem] max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 												>
 													<ModelMenuList
 														models={slotCatalog}
@@ -290,7 +296,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 																...prev,
 																[slot]: populateLevel(prev[slot], m.supportedLevels),
 															}));
-															setOpenMenu(null);
+															closeMenu(true);
 														}}
 														footer={slotCatalog && slotCatalog.length === 0 && slot === "vision" ? "No image-capable models. Add a provider key with access to a vision model." : undefined}
 													/>
@@ -320,10 +326,10 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 												<MenuShell
 													anchorTestid={`setup-thinking-${slot}`}
 													testid={`setup-thinking-menu-${slot}`}
-													onClose={() => { setOpenMenu(null); return "closed"; }}
-													preferredSide="down"
-													align="left"
-													menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+													onClose={reason => { closeMenu(reason === "escape"); return "closed"; }}
+													onTab={() => closeMenu(true)}
+													preferredSide="down" align="right" fitViewport
+													menuClass="flex w-44 max-w-[calc(100vw-1rem)] flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 												>
 													<ThinkingMenuList
 														levels={levelsForEntry.map(String)}
@@ -331,7 +337,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 														onPick={(lv) => {
 															editedSlots.current.add(slot);
 															setLevels((prev) => ({ ...prev, [slot]: lv as ThinkingLevel }));
-															setOpenMenu(null);
+															closeMenu(true);
 														}}
 													/>
 												</MenuShell>

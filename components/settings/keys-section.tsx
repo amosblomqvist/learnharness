@@ -138,25 +138,30 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 	const testid = search ? "add-search-provider" : "add-provider";
 	const menuTestid = `${testid}-menu`;
 	const [open, setOpen] = useState(false);
-	const anchorRef = useRef<HTMLDivElement>(null);
+	const anchorRef = useRef<HTMLButtonElement>(null);
 	const interactions = useInteractionLayers();
+	function close(restoreFocus: boolean) {
+		setOpen(false);
+		if (restoreFocus && interactions.isPopupOrigin(anchorRef.current)) anchorRef.current!.focus();
+	}
 
 	useEffect(() => {
 		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {
-			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${menuTestid}"]`))) return;
+			const popup = interactions.getTopLayer();
+			if (!popup || popup.anchorRef?.current !== anchorRef.current || !interactions.isElementEligible(popup.rootRef.current)) return;
 			const target = e.target as Node;
 			if (anchorRef.current?.contains(target)) return;
-			if (target instanceof Element && target.closest("[data-lh-menu]")) return;
+			if (popup.rootRef.current?.contains(target)) return;
 			if (target instanceof Element && target.closest('[role="dialog"]')) setOpen(false);
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [open, interactions, menuTestid]);
+	}, [open, interactions]);
 
 	return (
-		<div ref={anchorRef} className="relative self-start">
-			<Button type="button" size="xs" variant="outline" aria-expanded={open} data-testid={testid}
+		<div className="relative self-start">
+			<Button ref={anchorRef} type="button" size="xs" variant="outline" aria-expanded={open} data-testid={testid}
 				onClick={() => setOpen(v => !v)} className="font-ui">
 				{search ? "+ Add a search provider" : "+ Add a provider"}
 			</Button>
@@ -164,9 +169,10 @@ function AddProviderMenu({ addable, onPick, search = false }: {
 				<MenuShell
 					anchorRef={anchorRef}
 					testid={menuTestid}
-					onClose={() => { setOpen(false); return "closed"; }}
-					preferredSide="down"
-					menuClass="flex w-72 flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+					onClose={reason => { close(reason === "escape"); return "closed"; }}
+					onTab={() => close(true)}
+					preferredSide="down" align="left" fitViewport
+					menuClass="flex w-72 max-w-[calc(100vw-1rem)] flex-col rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
 				>
 					{/* Close on pick (owner, fix wave): a chosen provider ends
 					    the dropdown — the paste row is the next step. */}
@@ -206,6 +212,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	const [openRow, setOpenRow] = useState<string | null>(null);
 	const [pendingProviders, setPendingProviders] = useState<ProviderKeyInfo[]>([]);
 	const [custom, setCustom] = useState<CustomStatus | null>(null);
+	const [customFailed, setCustomFailed] = useState(false);
 	const [customEditorMounted, setCustomEditorMounted] = useState(false);
 	const editorScopeRef = useRef<HTMLDivElement>(null);
 	const returnTo = useRef<string[] | null>(null);
@@ -222,8 +229,12 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		 (!setup && searchRows.some(row => row.id === openRow))) &&
 		!keys.keys.some(status => status.id === openKeyId && status.source === "env"));
 
+	function focusWasLost() {
+		const active = document.activeElement;
+		return active === document.body || active === interactions.getActiveModal()?.rootRef.current;
+	}
 	function foldRow(row: string) {
-		if (row === openRow && (document.activeElement === document.body || editorScopeRef.current?.contains(document.activeElement))) {
+		if (row === openRow && (focusWasLost() || editorScopeRef.current?.contains(document.activeElement))) {
 			returnTo.current = row === CUSTOM_ROW ? ["custom-endpoint-row-btn", "add-provider"]
 				: isDictationEditor(row) ? [dictationEditorTrigger(row)]
 				: [`${keyTestid(row)}-field`, searchRows.some(key => key.id === row) ? "add-search-provider" : "add-provider"];
@@ -238,7 +249,10 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		if (openRow !== null || !returnTo.current) return;
 		const targets = returnTo.current;
 		returnTo.current = null;
-		if (document.activeElement !== document.body) return;
+		// Radix may fall back to the modal root before a removed row's write
+		// finishes. Never move focus away from a control the learner chose.
+		const active = document.activeElement;
+		if (active !== document.body && active !== interactions.getActiveModal()?.rootRef.current) return;
 		for (const testid of targets) {
 			const target = editorScopeRef.current?.querySelector<HTMLElement>(`[data-testid="${testid}"]`);
 			if (isInteractionScopeEligible(target ?? null, interactions)) { target!.focus(); break; }
@@ -257,8 +271,8 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 		}).catch(() => { if (request === readSequence.current) setLoadFailed(true); });
 		// An unavailable custom endpoint status cannot blank the other rows.
 		const customStatus = readCustomStatus().then(status => {
-			if (request === readSequence.current) setCustom(status);
-		}).catch(() => {});
+			if (request === readSequence.current) { setCustom(status); setCustomFailed(false); }
+		}).catch(() => { if (request === readSequence.current) setCustomFailed(true); });
 		await Promise.all([credentials, customStatus]);
 	}, []);
 	useEffect(() => { void reload(); return () => { readSequence.current++; }; }, [reload]);
@@ -316,13 +330,17 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 			{custom?.baseUrl && <CustomEndpointRow status={custom} expanded={customOpen}
 				onToggle={() => { setCustomEditorMounted(true); if (customOpen) foldRow(CUSTOM_ROW); else setOpenRow(CUSTOM_ROW); }} />}
 			{customEditorMounted && <div hidden={!customOpen} inert={!customOpen} className={customOpen ? undefined : "hidden"}>
-				<CustomEndpointEditor active={customOpen} revision0={custom?.revision ?? ""} authMode0={custom?.authMode ?? "keyless"}
-					keySource0={custom?.keySource ?? "none"} keyReuseRequired0={custom?.keyReuseRequired ?? false}
-					baseUrl0={custom?.baseUrl ?? ""} keyPresent={custom?.keyPresent ?? false} models={custom?.models ?? []}
-					overrides={custom?.overrides ?? {}} manualModels0={custom?.manualModels ?? []}
+				{custom ? <CustomEndpointEditor active={customOpen} revision0={custom.revision} authMode0={custom.authMode}
+					keySource0={custom.keySource} keyReuseRequired0={custom.keyReuseRequired}
+					baseUrl0={custom.baseUrl} keyPresent={custom.keyPresent} models={custom.models}
+					overrides={custom.overrides} manualModels0={custom.manualModels}
 					onReload={async () => { await reload(); discardCustomEditor(); }}
 					onSaved={async () => { await refreshCustom(); discardCustomEditor(); }} onPinsSaved={refreshCustom}
-					onDelete={disconnectCustom} onCancel={discardCustomEditor} />
+					onDelete={disconnectCustom} onCancel={discardCustomEditor} /> : <div className="flex flex-wrap gap-2 text-xs">
+					{customFailed ? <p role="alert">Could not load custom configuration. <button type="button" className="underline" onClick={() => void reload()}>Retry</button></p>
+						: <p role="status">Loading custom configuration…</p>}
+					<button type="button" className="underline" onClick={discardCustomEditor}>Cancel</button>
+				</div>}
 			</div>}
 			{keys?.providers && <AddProviderMenu addable={custom?.baseUrl ? addable : [...addable, CUSTOM_PROVIDER_INFO]} onPick={provider => {
 				if (provider.id === CUSTOM_PROVIDER.id) { setCustomEditorMounted(true); setOpenRow(CUSTOM_ROW); }

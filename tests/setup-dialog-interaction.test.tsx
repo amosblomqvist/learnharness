@@ -6,6 +6,8 @@ import { afterEach, describe, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { SetupDialog } from "../components/setup-dialog.tsx";
+import { HostDialog } from "../components/host-dialog.tsx";
+import { ProviderSections } from "../components/settings/keys-section.tsx";
 import { useModelCatalog } from "../components/model-catalog.ts";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { installModalDom } from "./modal-dom.ts";
@@ -67,14 +69,23 @@ async function mount({ keyed = false, catalogFails = false } = {}) {
 	host = document.createElement("div");
 	document.body.appendChild(host);
 	root = createRoot(host);
+	let openSettings: () => void = () => { throw new Error("Harness has not mounted"); };
 	function Harness() {
 		const { catalog } = useModelCatalog();
 		const [open, setOpen] = React.useState(true);
 		// If this case starts connected, wait for its own fixture rather
 		// than opening on the previous case's cached disconnected catalog.
-		return <SetupDialog open={open && (!keyed || catalog?.providers[0]?.keyPresent === true)} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />;
+		const [settings, setSettings] = React.useState(false);
+		openSettings = () => setSettings(true);
+		return <>
+			<SetupDialog open={open && (!keyed || catalog?.providers[0]?.keyPresent === true)} onClose={() => { closed++; setOpen(false); }} onDone={() => { completed++; }} />
+			<HostDialog open={settings} onClose={() => { setSettings(false); return "closed"; }} aria-label="Settings" frame={<div data-testid="settings-frame" />}>
+				<h2>Settings</h2><ProviderSections />
+			</HostDialog>
+		</>;
 	}
 	await act(async () => { root!.render(<InteractionLayersProvider><Harness /></InteractionLayersProvider>); });
+	return openSettings;
 }
 
 function element(selector: string): HTMLElement {
@@ -123,6 +134,19 @@ describe("setup polish interactions", () => {
 		assert.equal(document.querySelector('[data-testid="add-provider-menu"]'), null);
 		assert.ok(document.querySelector('[data-testid="setup-dialog"]'));
 		assert.equal(closed, 0);
+	});
+
+	it("Settings dismisses its Add menu even when a covered setup still has one open", async () => {
+		const openSettings = await mount();
+		await click(element('[data-testid="setup-dialog"] [data-testid="add-provider"]'));
+		await act(async () => openSettings());
+		const settings = '[role="dialog"][aria-label="Settings"]';
+		const menu = '[data-testid="add-provider-menu"]';
+		await click(element(`${settings} [data-testid="add-provider"]`));
+		assert.equal(document.querySelectorAll(menu).length, 2);
+		await click(element(`${settings} h2`));
+		assert.equal(document.querySelector(`${settings} ${menu}`), null);
+		assert.equal(document.querySelectorAll(menu).length, 1, "the covered setup menu was not the outside click's owner");
 	});
 
 	it("provider trigger still toggles and picking an option opens the key field", async () => {
