@@ -236,7 +236,7 @@ test("Settings offers a model review after a new provider connects, and names th
 	both.providers.push({ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true });
 	both.models.push({ ...b, provider: CLAUDE_CODE_PROVIDER });
 	await reload(both);
-	assert.match(notice()!, /^Claude Code is connected\. Strong, Cheap and Vision still use /);
+	assert.match(notice()!, /^Claude Code is turned on\. Strong, Cheap and Vision still use /);
 	await click("provider-model-keep");
 	assert.equal(notice(), undefined);
 	await reload({ ...both, models: both.models.slice(-1), providers: both.providers.slice(-1) });

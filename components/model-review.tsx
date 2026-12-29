@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MODEL_SLOTS, modelProviderLabel, type ModelCatalogHttpResponse, type ModelsSettings } from "@/src/core";
+import { CLAUDE_CODE_PROVIDER, MODEL_SLOTS, modelProviderLabel, type ModelCatalogHttpResponse, type ModelsSettings } from "@/src/core";
 import { useModelCatalog } from "@/components/model-catalog";
 import { savedSlotsConfigured } from "@/components/setup-cta";
 import { SetupDialog } from "@/components/setup-dialog";
@@ -22,6 +22,15 @@ function slotUse(slots: ModelCatalogHttpResponse["slots"], include: (provider: s
 		`${list(names)} ${still ? "still " : ""}${names.length === 1 ? "uses" : "use"} ${modelProviderLabel(provider)}`);
 }
 
+/** Claude Code is only known to be on and installed, not signed in. */
+function addedText(added: readonly string[]): string {
+	const connected = added.filter((id) => id !== CLAUDE_CODE_PROVIDER);
+	return [
+		...(connected.length ? [`${list(connected.map(modelProviderLabel))} ${connected.length === 1 ? "is" : "are"} connected`] : []),
+		...(connected.length < added.length ? ["Claude Code is turned on"] : []),
+	].join(" and ");
+}
+
 /** Settings → Providers: connecting or losing a provider never changes the
  * saved models, so say what they use now and offer to go through them. */
 export function ProviderModelReview({ onSave }: { onSave: (models: ModelsSettings) => Promise<boolean> }) {
@@ -36,7 +45,7 @@ export function ProviderModelReview({ onSave }: { onSave: (models: ModelsSetting
 	const lost = known && !known.antigravityDiscoveryNeeded ? slotUse(known.slots, (id) => !connected(id)) : [];
 	const text = !known || !savedSlotsConfigured(known.slots) ? undefined
 		: lost.length ? `${lost.join(", and ")}, which ${lost.length === 1 ? "isn't" : "aren't"} connected.`
-		: added.length ? `${list(added.map(modelProviderLabel))} ${added.length === 1 ? "is" : "are"} connected. ${slotUse(known.slots, () => true, true).join(", and ")}.`
+		: added.length ? `${addedText(added)}. ${slotUse(known.slots, () => true, true).join(", and ")}.`
 		: undefined;
 	const canReview = !!known?.models.some((m) => connected(m.provider));
 	return (
