@@ -305,11 +305,8 @@ test("Keys custom and ordinary row drafts survive editor-first Escape even with 
 		await click('[data-testid="custom-endpoint-row-btn"]');
 		await type("custom-baseurl-input", "http://draft.invalid/v1");
 		await type("custom-models-input", "draft-model");
-		await act(async () => {
-			const select = byTest("custom-auth-mode");
-			Object.defineProperty(select, "value", { configurable: true, value: "apiKey" });
-			select.dispatchEvent(new window.Event("change", { bubbles: true }));
-		});
+		await click('[data-testid="custom-auth-mode"]');
+		await click('[data-testid="custom-auth-mode-menu"] [value="apiKey"]');
 		await type("custom-key-input", "unsaved-custom-key");
 		const customInput = byTest("custom-baseurl-input");
 		await key(controller(), document.querySelector('[data-testid="group-search"]')!, "Escape");

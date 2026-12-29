@@ -10,6 +10,7 @@ import { createPluginAgentService, type PluginAgentServiceDeps } from "../src/ag
 import { createPluginAgentRecordStore } from "../src/store/plugin-agent-records.ts";
 import type { PluginAgentDefinition, PluginAgentRecord, PluginAgentService, PluginAgentSnapshot, PluginCallPurpose } from "../src/core/plugin-agents.ts";
 import type { PiEngine } from "../src/agent/models.ts";
+import { ANTIGRAVITY_PROVIDER } from "../src/core/contracts/antigravity.ts";
 
 const usage = { input: 2, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 3, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const spec = { provider: "fixture", id: "fixture-model" };
@@ -324,6 +325,146 @@ test("run retries existing persisted user input, but never invents a task", asyn
 	const users = next.contexts[0]!.messages.filter((m) => m.role === "user");
 	assert.equal(users.length, 1);
 	assert.equal(users[0]?.content, "Persisted task before crash");
+});
+
+test("ordinary managed saves use the loaded session through disk drift without rereads", async (t) => {
+	const entered = deferred();
+	const reply = deferred();
+	const f = fixture(t, [
+		async () => { entered.resolve(); await reply.promise; return output([call("side", "side"), call("ask", "ask")], "toolUse"); },
+		output(), output(),
+	]);
+	let reads = 0;
+	let effects = 0;
+	const retryEngine = deferred<PiEngine>();
+	const service = createPluginAgentService({ ...f.deps,
+		store: { ...f.store, get(id) { reads++; return f.store.get(id); } },
+		engineFor: (model, purpose) => purpose === "user" ? f.deps.engineFor(model, purpose) : retryEngine.promise,
+	});
+	t.after(() => service.dispose().catch(() => {}));
+	const unregister = service.register({ ...f.definition, tools: [
+		{ name: "ask", kind: "input", description: "Ask", parameters: Type.Object({}), resultSchema: Type.String() },
+		{ name: "side", description: "Side effect", parameters: Type.Object({}), execute: async () => { effects++; return result; } },
+	] });
+	const initial = service.create("helper");
+	const { id } = initial;
+	const file = join(f.directory, "agents", `${id}.json`);
+	const observed: string[] = [];
+	const unsubscribe = service.subscribe(id, s => observed.push(s.status));
+	assert.deepEqual(service.list(), [initial]);
+
+	f.store.save({ ...initial, acceptedInputs: ["disk-only"] });
+	assert.equal((await service.send(id, "Start", { requestId: "start" })).status, "running");
+	await entered.promise;
+	writeFileSync(file, "{truncated");
+	reply.resolve();
+	const waiting = await settled(service, id);
+	assert.equal(waiting.status, "waiting", waiting.error);
+	assert.deepEqual(waiting.acceptedInputs, ["start"]);
+	assert.equal(effects, 1);
+	assert.equal(f.store.get(id)?.messages.at(-1)?.role, "toolResult");
+
+	rmSync(file);
+	assert.equal((await service.answer(id, "ask", "Answer", { requestId: "answer" })).status, "running");
+	assert.equal((await settled(service, id)).status, "idle");
+
+	await service.send(id, "Retryable task", { requestId: "task", purpose: "background" });
+	writeFileSync(file, "{truncated");
+	service.abort(id);
+	assert.equal(service.get(id).status, "interrupted");
+	retryEngine.resolve(f.engine);
+	await tick();
+	rmSync(file);
+	assert.equal((await service.run(id, { requestId: "retry" })).status, "running");
+	const final = await settled(service, id);
+	assert.equal(final.status, "idle", final.error);
+	assert.deepEqual(f.contexts[2]?.messages.filter(m => m.role === "user").map(m => m.content), ["Start", "Retryable task"]);
+	assert.deepEqual(f.store.get(id)?.acceptedInputs, ["start", "answer", "task", "retry"]);
+	assert.ok(observed.includes("waiting"));
+	unsubscribe();
+	unregister();
+	await service.dispose();
+	assert.equal(reads, 0, "ordinary acceptance, checkpoints, and cancellation do not check disk state");
+});
+
+test("ref-free old native history does not guard ordinary restart or save", async (t) => {
+	const f = fixture(t, [output()]);
+	f.service.register(f.definition);
+	const initial = f.service.create("helper");
+	const { id } = initial;
+	await f.service.dispose();
+	const history = [{ role: "user" as const, content: "Old task", timestamp: 1 }, { ...output(), provider: ANTIGRAVITY_PROVIDER }];
+	f.store.save({ ...initial, status: "running", messages: history });
+	const file = join(f.directory, "agents", `${id}.json`);
+	let reads = 0;
+	const service = createPluginAgentService({ ...f.deps, store: { ...f.store,
+		list() {
+			const loaded = f.store.list();
+			writeFileSync(file, "{truncated");
+			return loaded;
+		},
+		get(id) { reads++; return f.store.get(id); },
+	} });
+	t.after(() => service.dispose().catch(() => {}));
+	service.register(f.definition);
+	assert.equal(service.get(id).status, "interrupted");
+	rmSync(file);
+	await service.send(id, "New ordinary task", { requestId: "new" });
+	const final = await settled(service, id);
+	assert.equal(final.status, "idle", final.error);
+	assert.deepEqual(final.messages.slice(0, history.length), history);
+	assert.deepEqual(f.store.get(id)?.acceptedInputs, ["new"]);
+	assert.equal(reads, 0);
+});
+
+test("direct ordinary save atomically replaces truncated old JSON", (t) => {
+	const f = fixture(t, []);
+	f.service.register(f.definition);
+	const initial = f.service.create("helper");
+	const directory = join(f.directory, "agents");
+	const name = `${initial.id}.json`;
+	writeFileSync(join(directory, name), "{truncated");
+	f.store.save({ ...initial, status: "interrupted" });
+	assert.deepEqual(f.store.list(), [{ ...initial, status: "interrupted" }]);
+	assert.deepEqual(readdirSync(directory), [name]);
+});
+
+test("unregister still guards a ref-free native run before its engine resolves", async (t) => {
+	const gate = deferred<PiEngine>();
+	const f = fixture(t, [], { engineFor: () => gate.promise });
+	const unregister = f.service.register({ ...f.definition, model: { ...spec, provider: ANTIGRAVITY_PROVIDER } });
+	const { id } = f.service.create("helper");
+	await f.service.send(id, "Native task", { requestId: "native" });
+	const running = f.store.get(id)!;
+	assert.equal(running.antigravityResume, undefined);
+	const changed = { ...running, acceptedInputs: ["disk-only"] };
+	f.store.save(changed);
+	assert.throws(unregister, /persistence failed: .*record changed or was removed/);
+	gate.resolve(f.engine);
+	await tick();
+	assert.deepEqual(f.store.get(id), changed);
+	assert.equal(f.service.get(id).status, "error");
+	assert.deepEqual(f.contexts, []);
+});
+
+test("ordinary admission still protects a carried native reference", async (t) => {
+	const f = fixture(t, []);
+	f.service.register(f.definition);
+	const initial = f.service.create("helper");
+	const { id } = initial;
+	await f.service.dispose();
+	const stored = { ...initial, messages: [{ role: "user" as const, content: "Old task", timestamp: 1 }],
+		antigravityResume: { sessionId: "fixture", messageCount: 1, fingerprint: "a".repeat(64) },
+	};
+	f.store.save(stored);
+	const service = createPluginAgentService(f.deps);
+	t.after(() => service.dispose().catch(() => {}));
+	service.register(f.definition);
+	const changed = { ...stored, acceptedInputs: ["disk-only"] };
+	f.store.save(changed);
+	await assert.rejects(service.send(id, "New ordinary task", { requestId: "new" }), /persistence failed: .*record changed or was removed/);
+	assert.deepEqual(f.store.get(id), changed);
+	assert.deepEqual(f.contexts, []);
 });
 
 test("stream observation stores one current partial, coalesces updates, and reattaches snapshot-first", async (t) => {

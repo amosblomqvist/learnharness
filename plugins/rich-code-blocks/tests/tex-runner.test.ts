@@ -26,9 +26,11 @@ function fixture(timeout = 1_000) {
 
 test("TeX is lazy and serial, ignores stale identities, and reuses one worker on success", async () => {
   const host = fixture(); assert.equal(host.workers.length, 0);
-  const first = host.render("one"), second = host.render("two");
+  const bare = String.raw`\begin{tikzpicture}\draw (0,0)--(1,1);\end{tikzpicture}`;
+  const first = host.render(bare), second = host.render("two");
   const worker = host.workers[0]!;
   assert.equal(worker.messages.length, 1); assert.equal(worker.messages[0]!.resourcesUrl, "http://local/assets/tex/");
+  assert.equal(worker.messages[0]!.source, bare, "Only the Worker’s compilation copy gets wrapped.");
   worker.reply({ id: 0, svg: "stale" }); assert.equal(worker.messages.length, 1);
   worker.reply({ svg: "first" }); assert.equal(await first, "first");
   assert.equal(worker.messages.length, 2); worker.reply({ svg: "second" }); assert.equal(await second, "second");

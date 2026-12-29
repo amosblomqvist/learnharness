@@ -4,13 +4,14 @@ import type {
   PluginThinkingPickerProps as ThinkingProps, PluginButtonProps,
 } from "learnharness-plugin-api";
 import { Scope, button, element, example, family, note, readout, row } from "./dom.ts";
-import { mountOverlayExamples, openPageSurfaceDemo } from "./surfaces.ts";
+import { mountOverlayExamples, openPageSurfaceDemo, openTemporaryPanelDemo, type ShowcasePanels } from "./surfaces.ts";
 import { mountTreeDemo } from "./tree.ts";
+import { mountControls, mountChoices } from "./controls.ts";
 
 type Thinking = PluginThinkingPickerProps["value"];
-export const FAMILY_IDS = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"] as const;
+export const FAMILY_IDS = ["pickers", "composer", "dictation", "standard-composer", "buttons", "settings", "controls", "choices", "markdown", "tree", "worker-results", "menus", "dialogs", "surfaces"] as const;
 
-export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext, signal: AbortSignal): () => void {
+export function mountGallery(container: HTMLElement, ctx: Pick<PluginFrontendContext, "ui">, signal: AbortSignal, panels: ShowcasePanels): () => void {
   const scope = new Scope(signal);
   if (signal.aborted) return scope.dispose;
   const root = element("div", undefined, "ui-showcase");
@@ -171,6 +172,9 @@ export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext,
     render();
   });
 
+  family(ui, root, scope, "controls", "Standalone controls", (body, life) => mountControls(ui, body, life));
+  family(ui, root, scope, "choices", "Options and confidence", (body, life) => mountChoices(ui, body, life));
+
   family(ui, root, scope, "markdown", "Markdown", (body, life) => {
     note(body, "Static host rendering: prose, code, table, math and Mermaid. No images, remote resources or model calls.");
     life.widget(ui.mountMarkdown(example(body, "markdown"), { text: MARKDOWN }, { signal: life.signal }));
@@ -194,6 +198,10 @@ export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext,
 
   family(ui, root, scope, "menus", "Menus", (body, life) => mountOverlayExamples(ui, body, life, "menus"));
   family(ui, root, scope, "dialogs", "Dialogs", (body, life) => mountOverlayExamples(ui, body, life, "dialogs"));
+  // Reset explicitly closes openings made by this family. Gallery teardown only
+  // drops our handles; the host retires mounts without forgetting the layout.
+  const panelOpenings = new Map<keyof ShowcasePanels, { dispose(): void }>();
+  scope.own(() => panelOpenings.clear());
   family(ui, root, scope, "surfaces", "Surfaces", (body, life) => {
     note(body, "Open a nonmodal host surface over the current page body. Its page top bar or floating sidebar control stays outside; the sidebar and global dialogs remain available. Navigating away closes the surface.");
     note(body, "The same demo is also available from a native teaching or practice session's UI Showcase surface top-bar action. Both include background presets, retained text, nested surfaces, and menus/dialogs above the surface. Escape and focus remain entirely host-owned.");
@@ -208,7 +216,21 @@ export function mountGallery(container: HTMLElement, ctx: PluginFrontendContext,
         closed++; lastCallback = "surface.onClose"; render();
       }));
     } });
+    note(body, "Right panels sit beside the page instead of covering it. Reader and Notes are remembered for this view, but their drafts reset when you leave. The temporary example does not reopen.");
+    for (const [id, exampleId, label] of [
+      ["reader", "open-panel", "Open reader panel"], ["notes", "open-second-panel", "Open notes panel"],
+    ] as const) {
+      button(ui, body, life, exampleId, { label, variant: "outline", onClick() {
+        if (!life.signal.aborted) panelOpenings.set(id, panels[id].open());
+      } });
+    }
+    button(ui, body, life, "open-temporary-panel", { label: "Open temporary panel", variant: "outline", onClick() {
+      if (!life.signal.aborted) life.widget(openTemporaryPanelDemo(ui, life.signal));
+    } });
     render();
+  }, () => {
+    for (const opening of panelOpenings.values()) opening.dispose();
+    panelOpenings.clear();
   });
   return scope.dispose;
 }

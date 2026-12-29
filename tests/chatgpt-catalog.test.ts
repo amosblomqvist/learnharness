@@ -87,10 +87,11 @@ test("account-offered GPT-6.1 Terra resolves from the bundled Responses catalog"
  }]);
 });
 
-test("bundled GPT-6.2 Sol and Astra are selectable only when the ChatGPT account offers them", async () => {
+test("bundled GPT-6.2 Sol/Astra and GPT-6.3 Astra are selectable only when the ChatGPT account offers them", async () => {
  const offers = [
   { id: "gpt-6.2-sol", name: "GPT-6.2 Sol (account)" },
   { id: "gpt-6.2-astra", name: "GPT-6.2 Astra (account)" },
+  { id: "gpt-6.3-astra", name: "GPT-6.3 Astra (account)" },
  ];
  const unknown = { id: "gpt-6.2-unknown", name: "Unknown GPT-6.2 offer" };
  const builtin = getBuiltinModels("openai");

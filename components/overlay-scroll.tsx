@@ -11,8 +11,8 @@ const MIN_THUMB = 24;
  * A scroller whose bar OVERLAYS its content instead of reserving a gutter
  * (owner, sidebar polish round): rows, rules and highlights run to the right
  * edge. The bar is thin and draggable, shown only while scrolling or while
- * the pointer is over the area, then fades. Native wheel/keyboard/touch
- * scrolling are untouched; only the native bar is hidden.
+ * the pointer is over the area or the viewport has keyboard focus, then
+ * fades. Native wheel/keyboard/touch scrolling are untouched.
  */
 export function OverlayScrollArea({ scrollRef, areaClassName, className, children, ...props }: HTMLAttributes<HTMLDivElement> & {
 	scrollRef?: RefObject<HTMLDivElement | null>;
@@ -22,7 +22,6 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 	const ownRef = useRef<HTMLDivElement | null>(null);
 	const ref = scrollRef ?? ownRef;
 	const [thumb, setThumb] = useState<{ top: number; height: number } | null>(null);
-	const [hovered, setHovered] = useState(false);
 	const [scrolling, setScrolling] = useState(false);
 	const [dragging, setDragging] = useState(false);
 	const linger = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,17 +84,16 @@ export function OverlayScrollArea({ scrollRef, areaClassName, className, childre
 		setDragging(false);
 	};
 
-	const visible = thumb !== null && (hovered || scrolling || dragging);
 	return (
-		<div className={cn("relative flex min-h-0 flex-1 flex-col", areaClassName)} onPointerEnter={() => { measure(); setHovered(true); }} onPointerLeave={() => setHovered(false)}>
+		<div className={cn("lh-overlay-scroll-area relative flex min-h-0 flex-1 flex-col", areaClassName)}>
 			<div {...props} ref={ref} onScroll={onScroll} className={cn("lh-overlay-scroll min-h-0 flex-1 overflow-y-auto", className)}>
 				{children}
 			</div>
 			{thumb && (
-				<div aria-hidden="true" data-testid="overlay-scroll-thumb" data-visible={visible}
+				<div aria-hidden="true" data-testid="overlay-scroll-thumb" data-active={scrolling || dragging}
 					onPointerDown={onThumbDown} onPointerMove={onThumbMove} onPointerUp={onThumbUp} onPointerCancel={onThumbUp}
-					className={cn("absolute right-0.5 z-10 w-1.5 rounded-full bg-border transition-opacity duration-300 hover:bg-muted-foreground",
-						dragging && "bg-muted-foreground", visible ? "opacity-100" : "pointer-events-none opacity-0")}
+					className={cn("lh-overlay-scroll-thumb absolute right-0.5 z-10 w-1.5 rounded-full bg-border transition-opacity duration-300 hover:bg-muted-foreground",
+						dragging && "bg-muted-foreground")}
 					style={{ top: thumb.top, height: thumb.height }} />
 			)}
 		</div>

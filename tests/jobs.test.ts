@@ -56,6 +56,7 @@ import {
 	noteSteersDurable,
 	discardChatDeliveries,
 	reconcileUserSteers,
+	readDispatchJobStatuses,
 	recoverStaleJobs,
 	registerLiveAgent,
 	setJobRespawn,
@@ -280,6 +281,22 @@ describe("job store", () => {
 		const byTool = jobStore.findJobByToolCallId("chat_storetest", "call-store");
 		assert.equal(byTool?.id, job.id);
 		assert.equal(jobStore.findJobByToolCallId("chat_storetest", "call-missing"), null);
+	});
+
+	it("seeds dispatch status for one chat without including worker payloads", () => {
+		const chatId = "chat_dispatch_seed";
+		const job = jobStore.createJob({
+			kind: "plugin", chatId, toolCallId: "call-seed", input: { prompt: "worker input" },
+			plugin: { pluginId: "fixture", workerId: "worker", requestId: "request", toolName: "check", label: "Source checker", input: { prompt: "plugin input" } },
+		});
+		trackJob(job.id);
+		jobStore.updateJob(job.id, { status: "done", activity: "complete", result: { text: "worker result" }, delivery: { kind: "result", status: "pending" } });
+		assert.deepEqual(readDispatchJobStatuses(chatId), [{
+			id: job.id, kind: "plugin", toolCallId: "call-seed", status: "done", activity: "complete", createdAt: job.createdAt,
+			error: undefined, plugin: { toolName: "check", label: "Source checker" },
+		}]);
+		assert.deepEqual(readDispatchJobStatuses("other_chat"), []);
+		assert.equal(jobStore.getJob(job.id)?.delivery?.status, "pending");
 	});
 
 	// ── push-architecture S4 (2026-10-02): every WRITE announces on the
