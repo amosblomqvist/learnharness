@@ -45,18 +45,18 @@ const normal = {
 
 // The fixture has 306px of non-question chrome: fade (44), toolbar (60),
 // borders (2), and answer controls (200). Choose the column at a boundary.
-const columnForQuestion = (question: number) => Math.ceil((306 + question) * 3 / 2);
+const columnForQuestion = (question: number) => Math.ceil((306 + question) * 6 / 5);
 
 describe("dockHeightBudget — whole dock, not just its question", () => {
-	it("fits the fade, controls, toolbar and borders in two thirds of the chat column", () => {
+	it("fits the fade, controls, toolbar and borders in five sixths of the chat column", () => {
 		assert.deepEqual(dockHeightBudget(normal), {
-			available: 556, fade: 44, viewportMaxHeight: 496, shellMaxHeight: 496, questionMaxHeight: 294, scrollWholeContent: false, scrollWholeDock: false,
+			available: 706, fade: 44, viewportMaxHeight: 646, shellMaxHeight: 646, questionMaxHeight: 444, scrollWholeContent: false, scrollWholeDock: false,
 		});
 	});
 	it("accounts for growing answer fields and the separate reading draft", () => {
 		const result = dockHeightBudget({ ...normal, beforeShellHeight: 170, contentHeight: 880 });
-		assert.equal(result.questionMaxHeight, 44);
-		assert.equal(result.shellMaxHeight, 326);
+		assert.equal(result.questionMaxHeight, 194);
+		assert.equal(result.shellMaxHeight, 476);
 	});
 	it("preserves a computed zero and deliberately selects whole-content scrolling", () => {
 		const result = dockHeightBudget({ ...normal, columnHeight: columnForQuestion(0) });
@@ -135,7 +135,7 @@ describe("dockHeightBudget — whole dock, not just its question", () => {
 	});
 	it("collapsed bars use their visible height, and a tall reading draft can still scroll", () => {
 		assert.equal(dockHeightBudget({ ...normal, questionHeight: null, contentHeight: 42 }).scrollWholeContent, false);
-		assert.equal(dockHeightBudget({ ...normal, questionHeight: null, contentHeight: 42, beforeShellHeight: 650 }).scrollWholeContent, true);
+		assert.equal(dockHeightBudget({ ...normal, questionHeight: null, contentHeight: 42, beforeShellHeight: 800 }).scrollWholeContent, true);
 	});
 });
 
@@ -197,7 +197,7 @@ const part = (host: HTMLElement, name: string) => host.querySelector<HTMLElement
 describe("measured question/practice DOM and observer lifecycle", () => {
 	it("applies constraints before the morph layout effect and handles classic scrollbar insets", async () => {
 		await withFixture(async (host, render) => {
-			await render({ inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "294px") });
+			await render({ inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "444px") });
 			assert.equal(part(host, "block").dataset.inset, "10");
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
 			assert.ok(!part(host, "viewport").contains(host.querySelector('[data-testid="toolbar"]')));
@@ -208,7 +208,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			await render();
 			Object.assign(sizes, { block: 160, viewport: 100, body: 100, shell: 100 });
 			await act(async () => observers.at(-1)!.callback());
-			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "294px");
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "444px");
 		});
 	});
 	it("ignores the still-mounted hidden teaching form and sizes it synchronously on reveal", async () => {
@@ -219,7 +219,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h") || "", "");
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
 			resetSizes();
-			await render({ expanded: true, inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "294px") });
+			await render({ expanded: true, inspected: block => assert.equal(block.style.getPropertyValue("--dock-max-h"), "444px") });
 		});
 	});
 	it("reconnects to practice's newly mounted question after collapsing and revealing", async () => {
@@ -232,21 +232,24 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			await render({ practice: true, expanded: true });
 			assert.equal(collapsedObserver.disconnected, true);
 			assert.ok(observers.at(-1)!.elements.has(host.querySelector('[data-dock-scroll-area]')!));
-			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "294px");
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "444px");
 		});
 	});
 	it("intentionally uncaps the question for a short window, then restores the measured cap on growth", async () => {
 		await withFixture(async (host, render) => {
-			sizes.column = 456;
+			sizes.column = 365;
 			await render();
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "none");
 			assert.equal(part(host, "viewport").style.overflowY, "auto");
 			assert.equal(part(host, "viewport").style.maxHeight, "200px");
+			assert.equal(part(host, "viewport").style.overscrollBehaviorY, "contain");
+			assert.equal(part(host, "block").hasAttribute("data-dock-contained-questions"), false);
 			assert.equal(part(host, "shell").style.maxHeight, "none");
 			sizes.column = 900;
 			await act(async () => observers.at(-1)!.callback());
-			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "294px");
+			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h"), "444px");
 			assert.equal(part(host, "viewport").style.overflowY, "visible");
+			assert.equal(part(host, "block").hasAttribute("data-dock-contained-questions"), true);
 		});
 	});
 	it("bounds a composer without a question region, while a short composer fits without scrolling", async () => {
@@ -255,7 +258,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			await render();
 			await render({ composer: true });
 			assert.equal(part(host, "block").style.getPropertyValue("--dock-max-h") || "", "");
-			assert.equal(part(host, "viewport").style.maxHeight, "496px");
+			assert.equal(part(host, "viewport").style.maxHeight, "646px");
 			assert.equal(part(host, "viewport").getAttribute("tabindex"), "0");
 			assert.equal(part(host, "viewport").style.overflowY, "auto");
 			assert.equal(part(host, "shell").style.maxHeight, "none");
@@ -268,10 +271,11 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 	});
 	it("scrolls the full dock when even the toolbar would displace its editor", async () => {
 		await withFixture(async (host, render) => {
-			sizes.column = 120;
+			sizes.column = 96;
 			await render({ composer: true });
 			const block = part(host, "block");
 			assert.equal(block.style.maxHeight, "44px");
+			assert.equal(block.style.overscrollBehaviorY, "contain");
 			assert.equal(block.style.overflowY, "auto");
 			assert.equal(block.getAttribute("tabindex"), "0", "the only scroller is keyboard accessible");
 			assert.equal(part(host, "viewport").style.maxHeight, "none");
@@ -315,7 +319,7 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 			try {
 				// Late editor/preparation DOM changes: no Fixture/parent render.
 				sizes.content = sizes.content! + 150;
-				sizes.column = 768;
+				sizes.column = 615;
 				await act(async () => observers.at(-1)!.callback());
 				assert.equal(measuredCaps.length, before + 1);
 				assert.equal(measuredCaps.at(-1), "408px", "constraints precede the opening retarget notification");
@@ -441,22 +445,25 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		for (const el of [viewport, question]) { el.dataset.scrollHeight = "400"; el.dataset.clientHeight = "100"; el.scrollTop = 50; }
 		const wheel = (deltaY: number, deltaMode = 0) => {
 			let prevented = false;
-			forwardDockWheel({ target: question.firstElementChild, deltaX: 0, deltaY, deltaMode, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
+			forwardDockWheel({ target: question.firstElementChild, deltaX: 0, deltaY, deltaMode, cancelable: true, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
 			return prevented;
 		};
 		assert.equal(wheel(-20), false, "question can scroll up");
 		question.scrollTop = 0;
 		assert.equal(wheel(-20), false, "whole content can scroll up when question is at its edge");
 		viewport.scrollTop = 0;
-		assert.equal(wheel(-20), true);
-		assert.equal(transcript.scrollTop, 80);
+		assert.equal(wheel(-20), false, "inner and whole-content top remain owned by the dock");
+		assert.equal(transcript.scrollTop, 100);
 		question.scrollTop = viewport.scrollTop = 300;
-		assert.equal(wheel(1, 1), true);
-		assert.equal(transcript.scrollTop, 96, "line-mode wheel is normalized");
+		assert.equal(wheel(1, 1), false, "bottom also belongs to the dock scrollport");
+		assert.equal(transcript.scrollTop, 100);
 		viewport.style.overflowY = "visible"; viewport.scrollTop = 50;
 		assert.equal(wheel(-20), false, "question still consumes upward movement");
 		question.style.overflowY = "hidden";
 		assert.equal(wheel(-20), true, "hidden and visible boxes are not scroll containers");
+		assert.equal(transcript.scrollTop, 80);
+		assert.equal(wheel(1, 1), true);
+		assert.equal(transcript.scrollTop, 96, "line-mode wheel is normalized on non-scrollable chrome");
 		assert.equal(wheel(0), false);
 	});
 	it("preserves nested text scrolling, plugin-handled events and non-vertical gestures", () => {
@@ -470,16 +477,20 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		const wheel = (extra: Partial<WheelEvent> = {}) => {
 			let prevented = false;
 			const forwarded = forwardDockWheel({ target: child.firstChild, deltaX: 0, deltaY: 20,
-				deltaMode: 0, defaultPrevented: false, preventDefault() { prevented = true; }, ...extra } as WheelEvent, root, transcript);
+				deltaMode: 0, cancelable: true, defaultPrevented: false, preventDefault() { prevented = true; }, ...extra } as WheelEvent, root, transcript);
 			return { forwarded, prevented };
 		};
 		assert.deepEqual(wheel(), { forwarded: false, prevented: false }, "text-node targets keep their containing scroller");
 		child.scrollTop = 300;
+		assert.deepEqual(wheel({ cancelable: false }), { forwarded: false, prevented: false }, "uncancelable inner tail cannot become a manual transcript scroll");
 		for (const gesture of [{ defaultPrevented: true }, { ctrlKey: true }, { shiftKey: true }, { deltaX: 40 }, { deltaX: 20 }]) {
 			assert.deepEqual(wheel(gesture), { forwarded: false, prevented: false }, JSON.stringify(gesture));
 		}
 		assert.equal(transcript.scrollTop, 0);
-		assert.deepEqual(wheel(), { forwarded: true, prevented: true });
+		assert.deepEqual(wheel(), { forwarded: false, prevented: false }, "an overflowing text region owns wheel at its edge");
+		assert.equal(transcript.scrollTop, 0);
+		child.dataset.scrollHeight = "100";
+		assert.deepEqual(wheel(), { forwarded: true, prevented: true }, "non-overflowing chrome still forwards");
 		assert.equal(transcript.scrollTop, 20);
 	});
 });

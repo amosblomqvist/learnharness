@@ -39,7 +39,8 @@ function dockFade(total: number) { return Math.min(DOCK_FADE_PX, Math.max(0, tot
 
 export function dockHeightBudget(m: DockHeightMeasurements) {
 	// Include the fade and the fixed toolbar in the total, not just the prose.
-	const total = Math.max(0, Math.floor(m.columnHeight * 2 / 3));
+	// The learner requested 25% more room than the previous two-thirds cap.
+	const total = Math.max(0, Math.floor(m.columnHeight * 5 / 6));
 	const fade = dockFade(total);
 	const available = total - fade;
 	const viewportMaxHeight = Math.max(available - m.outsideHeight, 0);
@@ -151,11 +152,14 @@ export function syncDockHeight(elements: DockHeightElements, expanded: boolean) 
 	if (fade instanceof HTMLElement && fade.hasAttribute("data-dock-fade")) fade.style.height = `${budget.fade}px`;
 	block.style.maxHeight = scrollWholeDock ? `${budget.available}px` : "";
 	block.style.overflowY = scrollWholeDock ? "auto" : "";
+	block.style.overscrollBehaviorY = scrollWholeDock ? "contain" : "";
+	block.toggleAttribute("data-dock-contained-questions", !!question && !scrollWholeContent && !scrollWholeDock);
 	block.style.pointerEvents = scrollWholeDock ? "auto" : "";
 	if (budget.questionMaxHeight === null) block.style.removeProperty("--dock-max-h");
 	else block.style.setProperty("--dock-max-h", scrollWholeContent || scrollWholeDock ? "none" : `${budget.questionMaxHeight}px`);
 	viewport.style.maxHeight = scrollWholeDock ? "none" : `${budget.viewportMaxHeight}px`;
 	viewport.style.overflowY = !scrollWholeDock && scrollWholeContent ? "auto" : "visible";
+	viewport.style.overscrollBehaviorY = !scrollWholeDock && scrollWholeContent ? "contain" : "";
 	// Keep the stats toolbar fixed when room permits; avoid a nested scroller
 	// and keep all controls keyboard reachable when the entire dock scrolls.
 	for (const el of [block, viewport]) {
@@ -303,14 +307,24 @@ export function dockTouchGesture() {
 /** Overlay and transcript are siblings. Keep native scrolling in an actual
  * scroll container (including the short-window viewport), then forward only
  * at its edge. overflow:hidden/visible boxes cannot consume the wheel. */
-export function canScrollInside(target: EventTarget | null, boundary: HTMLElement | null, deltaY: number) {
+function* scrollContainers(target: EventTarget | null, boundary: HTMLElement | null) {
 	const element = target instanceof Element ? target : target && "parentElement" in target ? target.parentElement as Element | null : null;
 	for (let n = element; n && n !== boundary; n = parentThroughShadow(n)) {
 		if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
 		if (n.scrollHeight - n.clientHeight < 2) continue;
+		yield n;
+	}
+}
+
+export function canScrollInside(target: EventTarget | null, boundary: HTMLElement | null, deltaY: number) {
+	for (const n of scrollContainers(target, boundary)) {
 		if (deltaY < 0 ? n.scrollTop > 0 : n.scrollTop < n.scrollHeight - n.clientHeight - 0.5) return true;
 	}
 	return false;
+}
+
+export function isInsideScrollContainer(target: EventTarget | null, boundary: HTMLElement | null) {
+	return !scrollContainers(target, boundary).next().done;
 }
 
 export function dockWheelPixels(event: WheelEvent, pageHeight: number) {
@@ -318,7 +332,7 @@ export function dockWheelPixels(event: WheelEvent, pageHeight: number) {
 }
 
 export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcript: HTMLElement) {
-	if (!verticalDockWheel(event) || canScrollInside(dockEventTarget(event), root.parentElement, event.deltaY)) return false;
+	if (!event.cancelable || !verticalDockWheel(event) || isInsideScrollContainer(dockEventTarget(event), root.parentElement)) return false;
 	event.preventDefault();
 	transcript.scrollTop += dockWheelPixels(event, transcript.clientHeight);
 	return true;

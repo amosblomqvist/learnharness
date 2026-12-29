@@ -38,6 +38,7 @@ export function createDockResistance(preview: (offset: number) => void) {
 			if (source === "wheel") timer = setTimeout(reset, DOCK_WHEEL_IDLE_MS);
 			return null;
 		},
+		active: () => origin !== null,
 		reset: () => reset(),
 	};
 }
@@ -47,4 +48,24 @@ export function createDockResistance(preview: (offset: number) => void) {
 export function dockScrollStep(remaining: number, elapsedMs: number, reducedMotion: boolean): number {
 	if (remaining <= 1 || reducedMotion) return remaining;
 	return remaining * (1 - Math.exp(-Math.max(0, Math.min(32, elapsedMs)) / 65));
+}
+
+/** An internally scrolling dock owns the rest of the same directional wheel
+ * burst, including inertia after it reaches an edge. A fresh burst at the
+ * edge may pull the dock, but cannot reuse any inner-scroll pixels. */
+export function createDockInnerWheel() {
+	let direction = 0;
+	let last = -Infinity;
+	const reset = () => { direction = 0; last = -Infinity; };
+	return {
+		owns(delta: number, canScroll: boolean, now: number) {
+			const sign = Math.sign(delta);
+			if (!sign) return false;
+			const owned = canScroll || (direction === sign && now - last < DOCK_WHEEL_IDLE_MS);
+			if (owned) { direction = sign; last = now; }
+			else reset();
+			return owned;
+		},
+		reset,
+	};
 }

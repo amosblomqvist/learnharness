@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createDockResistance, DOCK_WHEEL_RESISTANCE, DOCK_TOUCH_RESISTANCE, DOCK_WHEEL_IDLE_MS, MAX_DOCK_PULL_PX, dockScrollStep } from "../components/dock-resistance.ts";
+import { createDockInnerWheel, createDockResistance, DOCK_WHEEL_RESISTANCE, DOCK_TOUCH_RESISTANCE, DOCK_WHEEL_IDLE_MS, MAX_DOCK_PULL_PX, dockScrollStep } from "../components/dock-resistance.ts";
 
 test("ordinary wheel notches hold and idle releases the gesture budget", t => {
 	t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -45,4 +45,17 @@ test("scroll surplus drains monotonically and exactly instead of jumping", () =>
 	}
 	assert.equal(remaining, 0);
 	assert.equal(dockScrollStep(200, 16, true), 200);
+});
+
+test("inner scroll owns a continuing wheel burst through its edge", () => {
+	const gesture = createDockInnerWheel();
+	assert.equal(gesture.owns(-120, true, 0), true);
+	assert.equal(gesture.owns(-120, false, 16), true);
+	assert.equal(gesture.owns(-120, false, 170), true, "momentum renews inner ownership");
+	assert.equal(gesture.owns(-120, false, 170 + DOCK_WHEEL_IDLE_MS), false, "fresh intent uses its full resistance");
+	assert.equal(gesture.owns(-60, true, 400), true);
+	assert.equal(gesture.owns(30, true, 416), true, "reverse movement stays native while the region can scroll");
+	assert.equal(gesture.owns(30, false, 430), true);
+	gesture.reset();
+	assert.equal(gesture.owns(30, false, 431), false);
 });

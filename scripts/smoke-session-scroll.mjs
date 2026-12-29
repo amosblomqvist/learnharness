@@ -125,7 +125,7 @@ async function startTrace(page, foldedSelector) {
 		const visible = scroll.getBoundingClientRect();
 		const anchor = foldedSelector && [...column.querySelectorAll("p")].find(p => {
 			const r = p.getBoundingClientRect();
-			return r.top >= visible.top && r.bottom <= visible.top + visible.height / 3;
+			return r.top >= visible.top && r.bottom <= visible.top + visible.height / 6;
 		});
 		let frame;
 		const record = () => {
@@ -260,8 +260,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await bottom(page);
 					await delay(450); // Let mount/resize and keyboard-focus scroll settle.
 					const open = await geometry();
-					assert.ok(open.dock <= Math.floor(open.column * 2 / 3) + 2, JSON.stringify(open));
-					assert.ok(open.dock > open.column / 2, "long content should use its available space");
+					assert.ok(open.dock <= Math.floor(open.column * 5 / 6) + 2, JSON.stringify(open));
+					assert.ok(open.dock > open.column * 2 / 3, "long content should use its available space");
 					const form = `[data-testid="${card}"]`;
 					const controls = await page.$eval(form, node => {
 						const box = node.closest("[data-dock-viewport]").getBoundingClientRect();
@@ -335,7 +335,18 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						await page.waitForFunction((selector, top) => document.querySelector(selector).scrollTop < top - 20, {}, region, nested.top);
 						assert.equal(await page.$(`${overlay}[data-dock-pulling]`), null);
 					});
+					await heldTrace("an inner wheel burst reaching the top never moves the transcript", async () => {
+						await page.$eval(region, el => { el.scrollTop = 20; });
+						await page.mouse.move(nested.x, nested.y);
+						for (const deltaY of [-120, -100, -90, -70, -50, -30, -10]) await page.mouse.wheel({ deltaY });
+						await page.waitForFunction(selector => document.querySelector(selector).scrollTop === 0, {}, region);
+						assert.equal(await page.$(bar), null);
+						assert.equal(await page.$(`${overlay}[data-dock-pulling]`), null);
+						await page.$eval(region, el => el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: false })));
+						await delay(250);
+					});
 					await page.$eval(region, el => { el.scrollTop = 0; });
+					await delay(250); // a separate gesture, not the inner wheel's inertia
 					await heldTrace("a wheel at the dock edge shares the resistance", async () => {
 						await page.mouse.wheel({ deltaY: -24 });
 						await page.waitForSelector(`${overlay}[data-dock-pulling]`);
@@ -626,7 +637,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						// viewport budget; additional draft lines scroll within it.
 						await page.waitForFunction(({ field, spacer, column, reserveBefore, fieldBefore }) => {
 							const scroll = document.querySelector(column).parentElement.parentElement;
-							const maximum = Math.floor(scroll.clientHeight * 2 / 3);
+							const maximum = Math.floor(scroll.clientHeight * 5 / 6);
 							return document.querySelector(field).scrollHeight > fieldBefore + 100
 								&& document.querySelector(spacer).offsetHeight >= Math.min(reserveBefore + 101, maximum) - 1;
 						}, {}, { field: selector, spacer: spacerSelector, column: columnSelector, reserveBefore, fieldBefore });
