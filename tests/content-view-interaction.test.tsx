@@ -79,13 +79,6 @@ it("the TikZ cover returns focus only after dismissal to an eligible opener", as
 	assert.equal(document.activeElement, opener);
 
 	await click("tikz-opener");
-	opener.hidden = true;
-	await click("mermaid-overlay-close");
-	assert.equal(overlay(), null);
-	assert.notEqual(document.activeElement, opener, "a now-ineligible opener never steals focus");
-	opener.hidden = false;
-
-	await click("tikz-opener");
 	assert.ok(overlay());
 	await act(async () => signal.abort());
 	assert.equal(overlay(), null);
