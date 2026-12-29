@@ -272,6 +272,26 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					const folded = await geometry();
 					assert.ok(open.spacer - folded.spacer > 100 && Math.abs(folded.spacer - folded.dock) <= 2, JSON.stringify({ open, folded }));
 					assert.ok(folded.toEnd <= 2, "this case reaches the real bottom from reserve shrink alone");
+					// Events in the visible transcript must not reopen an already
+					// folded dock merely because its reserve reached the bottom.
+					await page.$eval(columnSelector, column => {
+						const probe = document.createElement("div");
+						probe.innerHTML = '<div role="tab" tabindex="0">Tab</div><div contenteditable="plaintext-only">Editor</div><details><summary>Disclosure</summary></details>';
+						probe.style.cssText = "position:absolute;top:0;height:0;overflow:hidden";
+						column.append(probe);
+						for (const [selector, key] of [["[role=tab]", "ArrowDown"], ["[contenteditable]", "End"], ["summary", " "]]) {
+							probe.querySelector(selector).dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+						}
+						for (const wheel of [{ deltaX: 50, deltaY: 10 }, { shiftKey: true, deltaY: 50 }]) {
+							probe.dispatchEvent(new WheelEvent("wheel", { ...wheel, bubbles: true, cancelable: true }));
+						}
+						const claimed = new WheelEvent("wheel", { deltaY: 60, bubbles: true, cancelable: true });
+						claimed.preventDefault();
+						probe.dispatchEvent(claimed);
+						probe.remove();
+					});
+					await delay(250);
+					assert.ok(await page.$(bar), "non-scroll controls and plugin-owned wheel events leave the dock folded");
 					await wheelTranscriptPadding(page, 180, "return to dock");
 					await page.waitForSelector(`[data-testid="${card}"] [data-dock-scroll-area]`, { visible: true });
 					assert.equal(await page.$(bar), null);
@@ -279,6 +299,42 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				} finally { await page.close(); }
 			});
 		}
+		if (process.env.LH_SCROLL_SMOKE_CASE !== "narrow-composer") {
+			await t.test("the scroll-down button stays reachable when the entire dock scrolls", async () => {
+				const id = "chat_tiny_dock";
+				const at = new Date().toISOString();
+				await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Synthetic tiny dock",
+					createdAt: at, updatedAt: at, messages: [user("u1", "Synthetic lesson"), reply("a1", 36)] }));
+				const page = await browser.newPage();
+				const button = '[aria-label="Scroll to bottom"]';
+				try {
+					await page.setViewport({ width: 1180, height: 880 });
+					await page.setRequestInterception(true);
+					page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+					assert.equal((await page.goto(`${base}/chat/${id}`, { timeout: 60_000, waitUntil: "domcontentloaded" }))?.status(), 200);
+					await page.waitForSelector(inputSelector("composer"));
+					await page.evaluate(() => document.fonts.ready.then(() => undefined));
+					await bottom(page);
+					await delay(450);
+					await wheelTranscriptPadding(page, -1500, "park the transcript");
+					await delay(450);
+					await wheelTranscriptPadding(page, -400, "continue reading");
+					await page.waitForSelector(button);
+					await delay(400);
+					await page.setViewport({ width: 1180, height: 230 });
+					await page.waitForFunction(() => getComputedStyle(document.querySelector(".lh-chat-dock-overlay").lastElementChild).overflowY === "auto");
+					await delay(250);
+					const hit = await page.$eval(button, node => {
+						const r = node.getBoundingClientRect();
+						return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+					});
+					assert.ok(hit, "scroll button must be clickable even when its former parent scrolls");
+					await page.click(button);
+					await page.waitForSelector(button, { hidden: true });
+				} finally { await page.close(); }
+			});
+		}
+
 		if (process.env.LH_SCROLL_SMOKE_CASE === "dock-budget") return;
 		await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }

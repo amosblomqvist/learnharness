@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, type RefObject } from "react";
+import { closestThroughShadow, parentThroughShadow } from "@/components/focus-origin";
+import { focusKeepsKey } from "@/src/core";
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
@@ -233,11 +235,54 @@ export function useDockHeight({
 	}, [measure, mode, expanded, scrollRef, blockRef, viewportRef, bodyRef, contentRef]);
 }
 
+/** Include text-node targets and the real control inside an open plugin shadow root. */
+export function dockEventTarget(event: Event): Element | null {
+	const target = event.composedPath?.()[0] ?? event.target;
+	return target instanceof Element ? target : target && "parentElement" in target ? target.parentElement as Element | null : null;
+}
+
+export function verticalDockWheel(event: WheelEvent): boolean {
+	return !event.defaultPrevented && !event.ctrlKey && !event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX ?? 0);
+}
+
+/** A control's own navigation must not accidentally open the dock. */
+export function isDockScrollKey(event: KeyboardEvent): boolean {
+	if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return false;
+	if (!["ArrowDown", "PageDown", "End", " "].includes(event.key) || focusKeepsKey(event)) return false;
+	const target = dockEventTarget(event);
+	return !!target && !closestThroughShadow(target, "button, a, input, textarea, select, summary, [contenteditable]:not([contenteditable=false]), [role=button], [role=checkbox], [role=radio], [role=switch], [role=slider], [role=spinbutton], [role=textbox], [role=combobox], [role=listbox], [role=option], [role=tab], [role=treeitem], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]");
+}
+
+/** Only a single continuing finger moving mainly up indicates scrolling down.
+ * In particular, lifting one finger after a pinch must not arm a new gesture. */
+export function dockTouchGesture() {
+	let start: { identifier: number; x: number; y: number } | null = null;
+	const reset = () => { start = null; };
+	return {
+		start(event: TouchEvent) {
+			const touch = event.touches[0];
+			start = !event.defaultPrevented && event.touches.length === 1 && touch
+				? { identifier: touch.identifier, x: touch.clientX, y: touch.clientY } : null;
+		},
+		towardBottom(event: TouchEvent) {
+			const touch = event.touches[0];
+			if (event.defaultPrevented || event.touches.length !== 1 || !touch || touch.identifier !== start?.identifier) {
+				reset();
+				return false;
+			}
+			const dy = start.y - touch.clientY;
+			return dy > 8 && dy > Math.abs(start.x - touch.clientX);
+		},
+		reset,
+	};
+}
+
 /** Overlay and transcript are siblings. Keep native scrolling in an actual
  * scroll container (including the short-window viewport), then forward only
  * at its edge. overflow:hidden/visible boxes cannot consume the wheel. */
 export function canScrollInside(target: EventTarget | null, boundary: HTMLElement | null, deltaY: number) {
-	for (let n = target instanceof Element ? target : null; n && n !== boundary; n = n.parentElement) {
+	const element = target instanceof Element ? target : target && "parentElement" in target ? target.parentElement as Element | null : null;
+	for (let n = element; n && n !== boundary; n = parentThroughShadow(n)) {
 		if (!(n instanceof HTMLElement) || !/^(auto|scroll)$/.test(getComputedStyle(n).overflowY)) continue;
 		if (n.scrollHeight - n.clientHeight < 2) continue;
 		if (deltaY < 0 ? n.scrollTop > 0 : n.scrollTop < n.scrollHeight - n.clientHeight - 0.5) return true;
@@ -246,7 +291,7 @@ export function canScrollInside(target: EventTarget | null, boundary: HTMLElemen
 }
 
 export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcript: HTMLElement) {
-	if (event.deltaY === 0 || canScrollInside(event.target, root.parentElement, event.deltaY)) return false;
+	if (!verticalDockWheel(event) || canScrollInside(dockEventTarget(event), root.parentElement, event.deltaY)) return false;
 	event.preventDefault();
 	transcript.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? transcript.clientHeight : 1);
 	return true;

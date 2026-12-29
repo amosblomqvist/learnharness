@@ -35,7 +35,7 @@ Object.assign(globalThis, {
 // dock import would select the hook's SSR effect before this setup ever runs.
 const { QuestionDock } = await import("../components/question-dock.tsx");
 const { PracticeDock } = await import("../components/practice-dock.tsx");
-const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel } = await import("../components/dock-height.ts");
+const { dockHeightBudget, minContentHeight, regionChrome, syncDockHeight, useDockHeight, forwardDockWheel, isDockScrollKey, dockTouchGesture } = await import("../components/dock-height.ts");
 
 const normal = {
 	columnHeight: 900, outsideHeight: 60, beforeShellHeight: 0,
@@ -379,6 +379,40 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 	});
 });
 
+describe("intent to return to the dock", () => {
+	it("does not claim key presses from native, editable or ARIA controls", () => {
+		const host = document.createElement("div");
+		host.innerHTML = '<div>Plain text</div><details><summary>Summary</summary></details><div contenteditable="">Editable</div><div contenteditable="plaintext-only">Plain editable</div><div role="slider" tabindex="0">Range</div><div role="tab" tabindex="0">Tab</div><div role="textbox" tabindex="0"><span>Text editor</span></div>';
+		const key = (target: EventTarget | null, value = "ArrowDown", extra: Partial<KeyboardEvent> = {}) =>
+			isDockScrollKey({ target, key: value, ...extra } as KeyboardEvent);
+		for (const selector of ["summary", "[contenteditable='']", "[contenteditable='plaintext-only']", "[role=slider]", "[role=tab]", "[role=textbox] span"]) {
+			assert.equal(key(host.querySelector(selector)), false, selector);
+		}
+		assert.equal(key(host.querySelector("summary"), " "), false);
+		for (const value of ["ArrowDown", "PageDown", "End", " "]) assert.equal(key(host.firstElementChild, value), true);
+		assert.equal(key(host.firstElementChild, "End", { defaultPrevented: true }), false);
+		assert.equal(key(host.firstElementChild, "ArrowDown", { shiftKey: true }), false);
+	});
+	it("requires an ongoing single-finger vertical gesture, not a pinch or horizontal swipe", () => {
+		const gesture = dockTouchGesture();
+		const touch = (identifier: number, x: number, y: number) => ({ identifier, clientX: x, clientY: y });
+		const event = (...touches: ReturnType<typeof touch>[]) => ({ touches, defaultPrevented: false }) as unknown as TouchEvent;
+		gesture.start(event(touch(1, 100, 100)));
+		assert.equal(gesture.towardBottom(event(touch(1, 200, 80))), false);
+		assert.equal(gesture.towardBottom(event(touch(1, 104, 85))), true);
+		gesture.start(event(touch(1, 100, 100), touch(2, 200, 200)));
+		assert.equal(gesture.towardBottom(event(touch(2, 200, 80))), false);
+		gesture.start(event(touch(1, 100, 100)));
+		assert.equal(gesture.towardBottom(event(touch(2, 100, 50))), false);
+		gesture.start(event(touch(1, 100, 100)));
+		gesture.reset();
+		assert.equal(gesture.towardBottom(event(touch(1, 100, 50))), false);
+		gesture.start(event(touch(1, 100, 100)));
+		assert.equal(gesture.towardBottom({ ...event(touch(1, 100, 50)), defaultPrevented: true }), false);
+		assert.equal(gesture.towardBottom(event(touch(1, 100, 50))), false, "canceled plugin gesture is not revived");
+	});
+});
+
 describe("wheel routing — question, short-window content, then transcript", () => {
 	it("keeps native wheel input in the question and then the whole-content viewport", () => {
 		const root = document.createElement("div");
@@ -389,7 +423,7 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		for (const el of [viewport, question]) { el.dataset.scrollHeight = "400"; el.dataset.clientHeight = "100"; el.scrollTop = 50; }
 		const wheel = (deltaY: number, deltaMode = 0) => {
 			let prevented = false;
-			forwardDockWheel({ target: question.firstElementChild, deltaY, deltaMode, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
+			forwardDockWheel({ target: question.firstElementChild, deltaX: 0, deltaY, deltaMode, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
 			return prevented;
 		};
 		assert.equal(wheel(-20), false, "question can scroll up");
@@ -406,5 +440,28 @@ describe("wheel routing — question, short-window content, then transcript", ()
 		question.style.overflowY = "hidden";
 		assert.equal(wheel(-20), true, "hidden and visible boxes are not scroll containers");
 		assert.equal(wheel(0), false);
+	});
+	it("preserves nested text scrolling, plugin-handled events and non-vertical gestures", () => {
+		const root = document.createElement("div");
+		root.innerHTML = '<div style="overflow-y:auto">Scrollable text</div>';
+		const child = root.firstElementChild as HTMLElement;
+		const transcript = document.createElement("div"); transcript.scrollTop = 0;
+		child.dataset.scrollHeight = "400";
+		child.dataset.clientHeight = "100";
+		child.scrollTop = 100;
+		const wheel = (extra: Partial<WheelEvent> = {}) => {
+			let prevented = false;
+			const forwarded = forwardDockWheel({ target: child.firstChild, deltaX: 0, deltaY: 20,
+				deltaMode: 0, defaultPrevented: false, preventDefault() { prevented = true; }, ...extra } as WheelEvent, root, transcript);
+			return { forwarded, prevented };
+		};
+		assert.deepEqual(wheel(), { forwarded: false, prevented: false }, "text-node targets keep their containing scroller");
+		child.scrollTop = 300;
+		for (const gesture of [{ defaultPrevented: true }, { ctrlKey: true }, { shiftKey: true }, { deltaX: 40 }, { deltaX: 20 }]) {
+			assert.deepEqual(wheel(gesture), { forwarded: false, prevented: false }, JSON.stringify(gesture));
+		}
+		assert.equal(transcript.scrollTop, 0);
+		assert.deepEqual(wheel(), { forwarded: true, prevented: true });
+		assert.equal(transcript.scrollTop, 20);
 	});
 });

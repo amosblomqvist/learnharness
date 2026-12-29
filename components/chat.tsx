@@ -45,7 +45,7 @@ import { useEnterSubmits } from "@/components/enter-submits";
 import { blurAfterPointerClick } from "@/components/focus-hygiene";
 import { dockStateKey } from "@/components/dock-state-key";
 import { clearOpeningPrompt, readOpeningPromptEntry, stashOpeningPrompt, updateOpeningPromptAfterImageRemoval, OPENING_IMAGES_LOST, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { canScrollInside, DOCK_FADE_PX, forwardDockWheel, useDockHeight } from "@/components/dock-height";
+import { canScrollInside, DOCK_FADE_PX, dockEventTarget, dockTouchGesture, forwardDockWheel, isDockScrollKey, useDockHeight, verticalDockWheel } from "@/components/dock-height";
 import { createDockMorph, createDockWidthMorph } from "@/components/dock-morph";
 import { useAppearance } from "@/components/settings/appearance";
 import { dockContainerMax, layoutFontKey, questionCardGeometry, rootRem, type QuestionLayout } from "@/components/question-layout";
@@ -3277,30 +3277,28 @@ export function DockOverlay({
 		// next downward gesture produces no scroll event. Honor it without
 		// stealing a wheel event from a nested editor or scrollable card.
 		const onWheel = (event: WheelEvent) => {
-			if (!expandedRef.current && !event.ctrlKey && event.deltaY > 0 && !canScrollInside(event.target, el, event.deltaY)) reopenAtEdge();
+			if (!expandedRef.current && verticalDockWheel(event) && event.deltaY > 0 && !canScrollInside(dockEventTarget(event), el, event.deltaY)) reopenAtEdge();
 		};
 		const onDockWheel = (event: WheelEvent) => {
-			if (!event.ctrlKey && forwardDockWheel(event, root, el) && event.deltaY > 0) reopenAtEdge();
+			if (forwardDockWheel(event, root, el) && event.deltaY > 0) reopenAtEdge();
 		};
 		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
-			if (!(event.target instanceof Element) || event.target.closest("button, a, input, textarea, select, [contenteditable=true], [role=button]")) return;
-			if (["ArrowDown", "PageDown", "End", " "].includes(event.key) && !canScrollInside(event.target, el, 1)) reopenAtEdge();
+			if (isDockScrollKey(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
 		};
-		let touchY = 0;
-		const onTouchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? 0; };
+		const touchGesture = dockTouchGesture();
 		const onTouchMove = (event: TouchEvent) => {
-			const touch = event.touches.item(0);
-			if (touch && event.touches.length === 1 && touchY - touch.clientY > 8 && !canScrollInside(event.target, el, 1)) reopenAtEdge();
+			if (touchGesture.towardBottom(event) && !canScrollInside(dockEventTarget(event), el, 1)) reopenAtEdge();
 		};
 		const listeners = new AbortController();
 		const passive = { passive: true, signal: listeners.signal };
 		el.addEventListener("scroll", onScroll, passive);
 		el.addEventListener("wheel", onWheel, passive);
 		el.addEventListener("keydown", onKey, passive);
-		el.addEventListener("touchstart", onTouchStart, passive);
+		el.addEventListener("touchstart", touchGesture.start, passive);
 		el.addEventListener("touchmove", onTouchMove, passive);
-		root.addEventListener("wheel", onDockWheel, { passive: false, signal: listeners.signal });
+		el.addEventListener("touchend", touchGesture.reset, passive);
+		el.addEventListener("touchcancel", touchGesture.reset, passive);
+		root.parentElement?.addEventListener("wheel", onDockWheel, { passive: false, signal: listeners.signal });
 		return () => listeners.abort();
 	}, [scrollRef]);
 
@@ -3352,7 +3350,11 @@ export function DockOverlay({
 
 	return (
 		<div className="lh-chat-dock-overlay pointer-events-none absolute bottom-0" style={{ "--lh-dock-scrollbar-inset": `${sbInset}px` } as CSSProperties}>
-			<div data-dock-fade="" style={{ height: DOCK_FADE_PX }} className="bg-gradient-to-t from-background via-background/85 to-transparent" />
+			<div data-dock-fade="" style={{ height: DOCK_FADE_PX }} className="relative bg-gradient-to-t from-background via-background/85 to-transparent">
+				{/* Ride the block's live top edge without being clipped by the
+				    whole-dock scroll viewport in a very short window. */}
+				<ConversationScrollButton className="pointer-events-auto bottom-0 mb-2" />
+			</div>
 			<div ref={blockRef} className="relative bg-background pb-5">
 				<div data-dictation-scope="" ref={dockRef} data-dock-width={adaptedW ?? undefined} className={DOCK} style={adaptedW ? { maxWidth: adaptedW } : undefined}>
 					<div ref={viewportRef} data-dock-viewport="" className="pointer-events-auto">
@@ -3467,18 +3469,7 @@ export function DockOverlay({
 						chatId={chatId}
 						onModelChange={onModelChange}
 					/>
-					{/* The scroll-down disc (moved here from the Conversation,
-					    owner refinement round 2026-09-24): anchored to the BLOCK's
-					    top edge — above the composer shell AND the stats row, in
-					    the gradient's transparent band — so it never overlaps
-					    any dock element. Because the anchor is the block itself
-					    (not the scroller's bottom), it rides every height change
-					    LIVE: typing growth, a pending question expanding the
-					    band, the 180ms fold morph. pointer-events-auto: the
-					    overlay is none by default. The isAtBottom/scrollToBottom
-					    context still reaches it — DockOverlay is a Conversation
-					    child. */}
-					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
+
 				</div>
 				{/* The plan marginalia (owner, plan-placement round): the bare
 				    diagram in the band's right flank — boundaless, meet-fitted, part
