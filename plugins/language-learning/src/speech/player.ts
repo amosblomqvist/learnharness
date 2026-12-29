@@ -177,12 +177,12 @@ export function createSpeechPlayer(deps: {
    * itself. Playback stops when the take is asked for, but the old clip stays loaded until the
    * new take is ready: a failed or superseded regenerate leaves it in place (not an audio
    * error), so Play replays it with no load. */
-  async function regenerate(): Promise<RegenerateOutcome> {
+  async function regenerate(join?: Promise<LoadedAudio>): Promise<RegenerateOutcome> {
     if (disposed || regenerating) return { outcome: "superseded" };
     stop();
     regenerating = true;
     try {
-      const loaded = await deps.load({ regenerate: true });
+      const loaded = await (join ?? deps.load({ regenerate: true }));
       if (disposed) return { outcome: "superseded" };
       swap(loaded);
       return { outcome: "ready" };
@@ -289,7 +289,7 @@ export function createSpeechPlayer(deps: {
     }
   }
   /** Plays the whole clip, or one line when `lineNumber` is given. */
-  async function play(rate: PlaybackRate = 1, lineNumber?: number) {
+  async function play(rate: PlaybackRate = 1, lineNumber?: number, join?: Promise<LoadedAudio>) {
     // While a new take is being made, nothing plays the old one.
     if (disposed || regenerating) return;
     requestedRate = rate;
@@ -305,19 +305,19 @@ export function createSpeechPlayer(deps: {
     stopWatching();
     media?.pause();
     const current = ++token;
+    if (join && (media || fresh)) { fresh = undefined; release(); }
     if (media) { await begin(current, rate, true); return; }
     autoplay = true;
     update({ phase: "loading", rate });
-    await fetchClip(current);
+    await fetchClip(current, join);
   }
   /** Loads the clip for `current`; plays it when someone is waiting for it, else leaves it ready. A failure nobody
    * waited for (a preload) is quiet: the player goes back to idle and the next Play asks again. */
-  async function fetchClip(current: number) {
+  async function fetchClip(current: number, join?: Promise<LoadedAudio>) {
     const reference = previewDigest;
     try {
-      // A new take was reported when it became ready.
       const take = fresh;
-      const loaded = take ?? await deps.load();
+      const loaded = take ?? await (join ?? deps.load());
       if (disposed || current !== token) return;
       if (reference && seekOnPlay !== undefined && requestedLine === undefined) {
         const expected = await reference;
@@ -357,12 +357,12 @@ export function createSpeechPlayer(deps: {
   }
   /** Loads the clip ahead of the first Play, without playing it or claiming the slot. Only from an idle player
    * that has nothing loaded; while it runs, Play waits for it instead of asking again. */
-  async function preload() {
+  async function preload(join?: Promise<LoadedAudio>) {
     if (disposed || regenerating || media || fresh || state.phase !== "idle") return;
     const current = ++token;
     autoplay = false;
     update({ phase: "loading", rate: requestedRate, preload: true });
-    await fetchClip(current);
+    await fetchClip(current, join);
   }
   /** Puts a new take in place of whatever is loaded or loading, which must not count as heard; it never plays by
    * itself. */
@@ -376,8 +376,7 @@ export function createSpeechPlayer(deps: {
     deps.loaded?.(take);
     update({ phase: "ready", ...(take.warning ? { message: take.warning } : {}) });
   }
-  /** A new take that another player asked for: the card was closed and shown again while it was made. The player
-   * that asked swaps it in itself. */
+  /** Replace the clip with a take requested by another player, without playing it. */
   function replaced(take: LoadedAudio) {
     if (disposed || regenerating) return;
     stop();
@@ -428,8 +427,10 @@ export function createSpeechPlayer(deps: {
   }
   return {
     play, preview, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
+    /** Includes a replacement waiting for its first Play, which does not have a position yet. */
+    hasClip: () => !!(clip || fresh),
     state: () => state,
-    dispose() { stop(); disposed = true; release(); deps.slot.releasePlayback(stop); },
+    dispose() { stop(); disposed = true; fresh = undefined; release(); deps.slot.releasePlayback(stop); },
   };
 }
 export type SpeechPlayer = ReturnType<typeof createSpeechPlayer>;

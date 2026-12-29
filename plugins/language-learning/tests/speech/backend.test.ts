@@ -458,6 +458,35 @@ test("synthesize returns base64 audio, caches it and reports readable errors onl
   h.cleanup();
 });
 
+for (const field of ["provider", "modelId", "voiceId"] as const) {
+  test(`speech row 31: stale ${field} is fenced before looking up or generating audio`, async t => {
+    const stored = { audio: new Uint8Array([0xff, 0xfb, 42]), mimeType: "audio/mpeg" };
+    let reads = 0;
+    const h = await harness(t, undefined, undefined, { cache: {
+      get: async () => { reads++; return stored; },
+      put: async () => {},
+    } });
+    t.after(h.cleanup);
+    await makeReady(h);
+    await h.call("set-language-voice", { language: "es", voiceId: diego.voiceId });
+    const current = { provider: "elevenlabs", modelId: flash.id, voiceId: diego.voiceId };
+    const input = { text: "hola", language: "es-MX", expectedSettings: { ...current, [field]: "old" } };
+    const changed = { message: "The audio settings just changed. Try again." };
+    await assert.rejects(h.call("synthesize", input), changed);
+    await assert.rejects(h.call("synthesize", { ...input, regenerate: true }), changed);
+    assert.equal(await h.call("get-saved-speech", input), null);
+    assert.equal(reads, 0, "even an existing cache entry was not read");
+    assert.equal(h.syntheses.length, 0);
+
+    const matched = { ...input, expectedSettings: current };
+    assert.equal((await h.call<{ cache: string }>("synthesize", matched)).cache, "hit");
+    assert.ok(await h.call("get-saved-speech", matched));
+    const scene = { ...input, voiceId: lucia.voiceId, expectedSettings: { ...current, voiceId: lucia.voiceId } };
+    await h.call("synthesize", { ...scene, regenerate: true });
+    assert.equal((h.syntheses[0] as { voiceId: string }).voiceId, lucia.voiceId, "the fence compares with the scene's explicit voice when supplied");
+  });
+}
+
 test("saved-only speech and dialogue lookups return a quiet miss without generating or writing cache files", async t => {
   const h = await harness(t, undefined, undefined, { cache: undefined });
   h.models.push(v4);

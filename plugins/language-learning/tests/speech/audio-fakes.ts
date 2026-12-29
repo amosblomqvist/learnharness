@@ -46,6 +46,7 @@ export const parts = (root: HTMLElement) => ({
   wave: root.querySelector(".lh-player__wave") as HTMLElement,
   time: root.querySelector(".lh-player__time")!.textContent,
   status: root.querySelector(".lh-player__status [role=status]")!.textContent,
+  hint: root.querySelector(".lh-player__hint:not([data-reserved])")?.textContent ?? "",
   tone: root.querySelector(".lh-player__status [role=status]")!.getAttribute("data-tone"),
   lit: root.querySelectorAll(".lh-player__wave i[data-on=true]").length,
   bars: root.querySelectorAll(".lh-player__wave i").length,

@@ -3,7 +3,7 @@
  * card's id; once answered, a plain replay. The dictogloss card has a player of its own; the lesson summary uses the
  * plain control. */
 import { mountAudioControl, type AudioControlOptions, type LineControls, type PlayerEnvironment } from "./audio-control.ts";
-import { cardLoader, failed, finished, regenerated, speedMemory, startedAt, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
+import { cardLoader, failed, finished, speedMemory, startedAt, type PlaybackRecord, type PlaybackStore } from "./playback-state.ts";
 import type { LoadedAudio, LoadOptions } from "./player.ts";
 import type { PlaybackRate } from "./engine/limits.ts";
 
@@ -41,8 +41,7 @@ function pendingGate(store: PlaybackStore, id: string, load: (options?: LoadOpti
     onStarted: rate => store.update(id, record => startedAt(record, rate)),
     onEnded: () => store.update(id, finished),
     onFailed: () => store.update(id, failed),
-    onRegenerated: () => store.update(id, regenerated),
-    newTake: listener => store.onNewTake(id, listener),
+    work: store.audioWork("card", id),
     continueAnotherWay: {
       available: () => store.get(id).failures >= 2,
       run: () => store.update(id, record => ({ ...record, audioUnavailable: true })),
@@ -81,6 +80,9 @@ export function mountGatedAudio(container: HTMLElement, audio: GatedAudio, mode:
     ...(audio.lockedText ? { lockedText: audio.lockedText } : {}),
     ...(audio.lines ? { lines: audio.lines } : {}),
   };
-  if (mode === "replay") return mountAudioControl(container, { load, signal, slot: store, mode, subject, ...common, ...(audio.loadCached ? { loadCached: audio.loadCached } : {}) });
+  if (mode === "replay") {
+    const work = store.audioWork("card", id);
+    return mountAudioControl(container, { load: (options, knownSaved) => work.load(load, options, knownSaved), work, signal, slot: store, mode, subject, ...common, ...(audio.loadCached ? { loadCached: audio.loadCached } : {}) });
+  }
   return mountAudioControl(container, { ...pendingGate(store, id, load, audio.kind, audio.whenOpen), signal, slot: store, mode, subject, ...common });
 }

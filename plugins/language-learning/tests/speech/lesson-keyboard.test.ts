@@ -64,7 +64,7 @@ async function card(typeId: string, payload: object, showQuestions: "start" | "a
   return { stops, text, duplicate, left };
 }
 
-const player = ["listening-play", "listening-rate-normal", "listening-slow"];
+const player = ["listening-play", "listening-rate-normal", "listening-slow", "listening-regenerate"];
 const listening = { audio: { text: "Una casa grande.", language: "es" }, correctAnswer: "A big house" };
 const dialogue = { language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }], lines: [{ speaker: "A", text: "¿Té?" }, { speaker: "B", text: "Sí." }],
   questions: [{ format: "choice", prompt: "What is offered?", options: [{ label: "Tea" }, { label: "Coffee" }], correctAnswer: "Tea" }, { format: "recall", prompt: "The reply?", correctAnswer: "Yes" }] };
@@ -146,7 +146,7 @@ test("after Continue another way locks every answer, the keyboard still comes ba
   const { editor, handle, close } = await open("listening-dialogue", dialogue, { status: "empty" }, "fails");
   for (let i = 0; i < 2; i++) { click(editor, ""); await flush(); }
   click(editor, "Continue another way");
-  assert.deepEqual(cameBack(handle), player);
+  assert.deepEqual(cameBack(handle), player.slice(0, -1), "Regenerate is not a stop once audio was given up");
   close();
 });
 

@@ -10,6 +10,7 @@ export interface WaveformDeps {
   decode(blob: Blob): Promise<PcmAudio | undefined>;
   /** Calls `tick` often while audio plays; returns a cancel function. */
   watch(tick: () => void): () => void;
+  observeWidth?(element: HTMLElement, resized: (width: number) => void): () => void;
   /** Where playback is in the loaded clip, in seconds of audio. */
   position(): { time: number; duration: number | undefined } | undefined;
   /** The speed the time is counted at. */
@@ -20,26 +21,31 @@ export interface WaveformDeps {
   progress?(fraction: number): void;
 }
 
-const EMPTY_BARS = Array<number>(WAVEFORM_BARS).fill(0.35);
+// One nominal 2px bar and 2px gap. Keep a small peak envelope so resizing does not re-decode or retain PCM.
+const ENVELOPE_BARS = 1024;
+const barsForWidth = (width: number) => Math.max(1, Math.floor((width + 2) / 4));
 
 export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLElement, deps: WaveformDeps) {
   /** The last requested blob, weakly held to deduplicate decodes without keeping saved audio alive. */
   let latest: WeakRef<Blob> | undefined;
   /** Keep the last drawn waveform visible while its replacement decodes. */
-  let shape: { bars?: number[]; duration?: number; failed?: boolean } | undefined;
+  let shape: { envelope?: Float32Array; duration?: number; failed?: boolean } | undefined;
+  let count = wave.clientWidth > 0 ? barsForWidth(wave.clientWidth) : WAVEFORM_BARS;
   let drawn: "empty" | "bars" | "line" | undefined;
   let fills: HTMLElement[] = [];
   let unwatch: (() => void) | undefined;
   let disposed = false;
 
   const drawWave = () => {
-    const mode = shape?.bars ? "bars" : shape?.failed ? "line" : "empty";
+    const envelope = shape?.envelope;
+    const mode = envelope ? "bars" : shape?.failed ? "line" : "empty";
     if (mode === drawn) return;
     drawn = mode;
     wave.dataset.mode = mode;
     fills = [];
     if (mode !== "line") {
-      wave.replaceChildren(...(shape?.bars ?? EMPTY_BARS).map(value => {
+      const bars = envelope ? waveformBars({ channels: [envelope], sampleRate: 1 }, count) : Array<number>(count).fill(0.35);
+      wave.replaceChildren(...bars.map(value => {
         const bar = document.createElement("i");
         bar.style.height = `${Math.max(8, Math.round(value * 100))}%`;
         fills.push(bar);
@@ -77,6 +83,16 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
     drawProgress();
   };
   if (deps.seek) wave.addEventListener("click", click);
+  const unobserve = deps.observeWidth?.(wave, width => {
+    if (disposed || !Number.isFinite(width) || width <= 0) return;
+    const next = barsForWidth(width);
+    if (next === count) return;
+    count = next;
+    if (!drawn || drawn === "line") return;
+    drawn = undefined;
+    drawWave();
+    drawProgress();
+  });
 
   return {
     /** A saved preview or playable clip arrived: decode it unless it is the one already requested. */
@@ -86,7 +102,7 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
       const settle = (pcm: PcmAudio | undefined) => {
         if (disposed || latest !== request) return;
         shape = pcm && pcm.channels.length && (pcm.channels[0]?.length ?? 0) > 0
-          ? { bars: waveformBars(pcm), duration: pcmDuration(pcm) } : { failed: true };
+          ? { envelope: Float32Array.from(waveformBars(pcm, ENVELOPE_BARS)), duration: pcmDuration(pcm) } : { failed: true };
         drawn = undefined; // The bars can change even when their display mode stays the same.
         drawWave();
         drawProgress();
@@ -102,6 +118,6 @@ export function mountWaveform(document: Document, wave: HTMLElement, time: HTMLE
       else if (!playing && unwatch) { unwatch(); unwatch = undefined; }
     },
     /** Stops following; a decode that settles later draws nothing. */
-    dispose() { disposed = true; wave.removeEventListener("click", click); unwatch?.(); unwatch = undefined; },
+    dispose() { disposed = true; wave.removeEventListener("click", click); unobserve?.(); unwatch?.(); unwatch = undefined; },
   };
 }

@@ -17,6 +17,7 @@ import { createPlaybackStore, DIALOGUE_CLIPS, speedMemory, type SavedPlayback } 
 import { createReadAloud } from "./read-aloud.ts";
 import { LINE_PAUSE, readLinePause, SHOW_QUESTIONS, SHOW_SPEAKER_DEFAULT, type ShowQuestions } from "./settings-shape.ts";
 import type { LineTimings } from "./engine/provider.ts";
+import type { ExpectedSpeechSettings } from "./engine/identity.ts";
 import { mountAnswered, mountQuestion } from "./views.ts";
 import { TYPED_TYPE_ID, type TypedAnswer, type TypedPayload } from "../repository/questions/typed-task.ts";
 import { CHOICE_TYPE_ID, type LessonChoiceAnswer, type LessonChoicePayload } from "../repository/questions/lesson-choice.ts";
@@ -82,9 +83,9 @@ export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | 
 /** What the speech part shares with the repository part's word page: the same loader, the one playback slot and
  * the "can speak this language" check the lesson summary card uses. */
 export interface SharedSound {
-  load(text: string, language: string, options?: LoadOptions): Promise<LoadedAudio>;
+  load(text: string, language: string, options?: LoadOptions, expectedSettings?: ExpectedSpeechSettings): Promise<LoadedAudio>;
+  loadCached(text: string, language: string, expectedSettings?: ExpectedSpeechSettings): Promise<LoadedAudio | undefined>;
   store: ReturnType<typeof createPlaybackStore>;
-  speaks(language: string): Promise<boolean>;
 }
 
 export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound) => void): () => void {
@@ -98,9 +99,10 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
   const display = createDisplaySettings(ctx, () => store.forgetClips(DIALOGUE_CLIPS));
   // The key stays in the backend; audio comes back as base64 over the JSON bridge.
   const flag = (options?: LoadOptions) => options?.regenerate ? { regenerate: true } : {};
-  const load = async (text: string, language: string, options?: LoadOptions) => decodeAudio(await ctx.call("synthesize", { text, language, ...flag(options) }));
-  const loadCached = async (text: string, language: string) => {
-    const result = await ctx.call("get-saved-speech", { text, language });
+  const load = async (text: string, language: string, options?: LoadOptions, expectedSettings?: ExpectedSpeechSettings) =>
+    decodeAudio(await ctx.call("synthesize", { text, language, ...flag(options), ...(expectedSettings ? { expectedSettings } : {}) }));
+  const loadCached = async (text: string, language: string, expectedSettings?: ExpectedSpeechSettings) => {
+    const result = await ctx.call("get-saved-speech", { text, language, ...(expectedSettings ? { expectedSettings } : {}) });
     return result == null ? undefined : decodeAudio(result);
   };
   const decodeDialogue = async (result: unknown, lineCount: number) => {
@@ -179,7 +181,7 @@ export function activate(ctx: PluginFrontendContext, share?: (sound: SharedSound
     const languages = Array.isArray(status?.model?.languages) ? status.model.languages : [];
     return status?.ready === true && languages.includes(baseLanguage(language));
   };
-  share?.({ load, store, speaks });
+  share?.({ load, loadCached, store });
   const unregisterSummary = ctx.registerToolRenderer({ toolName: SUMMARY_TOOL, mount: (container, tool) => mountSummary(container, tool, { load, store, speaks }) });
   // Every practice problem's editor and submitted card: the drill, story relay, hinge reading (which asks the backend
   // for its answered questions and the repository's meanings) and dictogloss (which spends each listen in the

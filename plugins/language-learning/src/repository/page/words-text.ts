@@ -184,14 +184,8 @@ export const manyDone = (saved: number, total: number) => `Done. ${saved} of ${t
 
 /** Sound on the page. */
 export const playLabel = (text: string) => `Play ${text}`;
+export const stopLabel = (text: string) => `Stop ${text}`;
 export const SET_UP_SPEECH = "Set up speech";
-/** The word page's heading: the icon Play and its Slower beside the word, and Regenerate under the heading once played. */
-export const pauseLabel = (text: string) => `Pause ${text}`;
-export const resumeLabel = (text: string) => `Resume ${text}`;
-export const SLOW_PLAY = "Slower";
-export const SLOW_PLAY_TITLE = "0.75 times normal speed";
-export const slowLabel = (text: string) => `Play ${text} at 0.75 times normal speed`;
-export const REGENERATE_AUDIO = "Regenerate audio";
 
 /** The status line and the "Process now" button. */
 export const STATUS = {
