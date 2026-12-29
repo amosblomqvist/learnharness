@@ -4,112 +4,122 @@ import { sideQuestionIcon } from './icon.js';
 
 const message = error => error instanceof Error ? error.message : String(error);
 
+/** One card's side conversation. It owns everything about its questions, so a
+ * window can close and open again at any moment, even while one is being sent. */
+function createConversation({ ctx, signal, card, editCard, rephraseCard }) {
+  const listeners = new Set();
+  let id = null, draft = '', view = { messages: [], answering: false };
+  let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
+  let generating = null, cardRequests = {}, created = null, rephrased = null, opening = false;
+  const changed = () => { for (const listener of listeners) listener(); };
+  const halt = () => ctx.call('stop-side-question', { conversationId: id });
+  // Resolves only once the view is as new as this call.
+  function refresh() {
+    if (!id || signal.aborted) return Promise.resolve();
+    if (refreshing) { refreshAgain = true; return refreshing; }
+    const load = async () => {
+      do {
+        refreshAgain = false;
+        try { view = await ctx.call('get-side-question', { conversationId: id }); loadError = ''; }
+        catch (cause) { loadError = message(cause); }
+        changed();
+      } while (refreshAgain && !signal.aborted);
+      refreshing = null;
+    };
+    return refreshing = load();
+  }
+  async function stop() {
+    // Before the question is accepted there is no reply to stop yet.
+    if (sending) { stopRequested = true; return; }
+    try { await halt(); askError = ''; } catch (cause) { askError = message(cause); changed(); }
+    await refresh();
+  }
+  async function ask(text) {
+    const question = text.trim();
+    if (!question || sending || view.answering) return false;
+    // The same text after a failed request is a retry, not a second question.
+    if (request?.question !== question) request = { question, requestId: uuid() };
+    sending = true; stopRequested = false; askError = ''; changed();
+    try {
+      ({ conversationId: id } = await ctx.call('ask-side-question', {
+        ...(id ? { conversationId: id } : { propositionId: card.propositionId, cueId: card.cueId }), ...request,
+      }));
+      // A further question asks for its own card, even if an earlier one got lost.
+      request = null; cardRequests = {}; rephrased = null;
+      // The window that would clear its input may be gone by now.
+      if (draft.trim() === question) draft = '';
+      if (signal.aborted || stopRequested) await halt().catch(cause => { askError = message(cause); });
+      await refresh();
+      return true;
+    } catch (cause) { askError = message(cause); return false; }
+    finally { sending = false; changed(); }
+  }
+  // One generation at a time, so neither saves over the other.
+  async function generate(operation, onResult) {
+    if (generating) return;
+    generating = operation; askError = ''; changed();
+    // An unanswered request may have been accepted; repeating it starts no second one.
+    const messageCount = view.messages.length, requests = cardRequests, requestId = requests[operation] ??= uuid();
+    try {
+      const { error, ...result } = await ctx.call(operation, { conversationId: id, propositionId: card.propositionId, cueId: card.cueId, requestId });
+      delete requests[operation];
+      if (error) askError = error; else onResult({ ...result, messageCount });
+    } catch (cause) { askError = message(cause); }
+    finally { generating = null; changed(); }
+  }
+  // The dialog opens after a request; a second click must not open a second one.
+  async function openDialog(open) {
+    if (opening) return;
+    opening = true; askError = ''; changed();
+    try { await open(); } catch (cause) { askError = message(cause); }
+    finally { opening = false; changed(); }
+  }
+  // One card and one suggestion per clarification: a further answer offers new ones.
+  function actions(windowSignal, onRephrased) {
+    const answered = !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
+    const offered = (operation, result) => generating === operation || (answered && result?.messageCount !== view.messages.length);
+    // Nothing changes until the learner saves, so a dismissed suggestion stays available.
+    const compare = () => openDialog(() => rephraseCard(card, rephrased.card, windowSignal, saved => { rephrased = null; onRephrased(saved); changed(); }));
+    const list = [];
+    if (offered('rephrase-side-question-card', rephrased)) list.push({ key: 'rephrase', label: generating === 'rephrase-side-question-card' ? 'Rephrasing flashcard…' : 'Rephrase flashcard',
+      title: 'Suggest a clearer wording of this card from this side question',
+      onSelect: () => generate('rephrase-side-question-card', result => { rephrased = result; if (!windowSignal.aborted) void compare(); }) });
+    if (rephrased) list.push({ key: 'compare', label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: compare });
+    if (offered('create-side-question-card', created)) list.push({ key: 'create', label: generating === 'create-side-question-card' ? 'Creating flashcard…' : 'Create flashcard',
+      title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', result => { created = result; }) });
+    if (created) list.push({ key: 'edit', label: 'Edit new flashcard', title: 'Added to the same target as this card',
+      onSelect: () => openDialog(() => editCard({ propositionId: created.propositionId, cueId: created.cueId }, windowSignal)) });
+    return list.map(action => ({ ...action, disabled: !!generating || opening }));
+  }
+  // Nobody can read a reply that finishes after its review has closed.
+  signal.addEventListener('abort', () => { if (id) void halt().catch(() => {}); }, { once: true });
+  return {
+    get started() { return !!id; },
+    subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
+    refresh,
+    props: (windowSignal, onRephrased) => ({
+      messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
+      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(windowSignal, onRephrased),
+    }),
+  };
+}
+
 /** One review's conversations, keyed by cue. They stay reachable while that
  * review is open, including when the same cue comes back, and end with it. */
 export function createSideQuestions({ ctx, signal, button, editCard, rephraseCard }) {
   const conversations = new Map();
-  const stop = conversation => ctx.call('stop-side-question', { conversationId: conversation.id });
-  // Nobody can read a reply that finishes after its review has closed.
-  signal.addEventListener('abort', () => {
-    for (const conversation of conversations.values()) if (conversation.id) void stop(conversation).catch(() => {});
-  }, { once: true });
 
-  // The result belongs to its conversation, so it survives closing the window.
-  async function generate(operation, card, conversation, onResult) {
-    if (conversation.generating) return;
-    conversation.generating = operation; conversation.cardError = ''; conversation.changed();
-    const messageCount = conversation.view.messages.length, requests = conversation.cardRequests;
-    // An unanswered request may have been accepted; repeating it starts no second one.
-    requests[operation] ??= uuid();
-    try {
-      const { error, ...result } = await ctx.call(operation, { conversationId: conversation.id, propositionId: card.propositionId, cueId: card.cueId, requestId: requests[operation] });
-      delete requests[operation];
-      if (error) conversation.cardError = error; else onResult(result, messageCount);
-    } catch (cause) { conversation.cardError = message(cause); }
-    finally { conversation.generating = null; conversation.changed(); }
-  }
-
-  function openWindow(anchor, card, conversation, cardSignal, onStarted, onRephrased) {
+  function openWindow(anchor, conversation, cardSignal, onRephrased) {
     const scope = new AbortController();
     const close = () => scope.abort();
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
-    let view = conversation.view, askError = '', loadError = '', sending = false, stopRequested = false, refreshing = false, refreshAgain = false;
-    // One card per clarification: a further answer offers a new one.
-    const createAction = () => {
-      if (conversation.generating === 'create-side-question-card') return { label: 'Creating flashcard…', disabled: true, onSelect() {} };
-      if (conversation.created?.messageCount === view.messages.length) return { label: 'Edit new flashcard', title: 'Added to the same target as this card', onSelect: guarded(() => editCard(conversation.created, cardSignal)) };
-      if (!answered()) return null;
-      return { label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', card, conversation, ({ propositionId, cueId }, messageCount) => { conversation.created = { propositionId, cueId, messageCount }; }) };
-    };
-    // Nothing changes until the learner saves, so a dismissed suggestion stays available.
-    const showRephrased = guarded(() => rephraseCard(card, conversation.rephrased.card, cardSignal, saved => {
-      conversation.rephrased = null; onRephrased(saved); conversation.changed();
-    }));
-    const rephraseAction = () => {
-      if (conversation.generating === 'rephrase-side-question-card') return { label: 'Rephrasing flashcard…', disabled: true, onSelect() {} };
-      if (conversation.rephrased?.messageCount === view.messages.length) return { label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: showRephrased };
-      if (!answered()) return null;
-      return { label: 'Rephrase flashcard', title: 'Suggest a clearer wording of this card from this side question', onSelect: async () => {
-        await generate('rephrase-side-question-card', card, conversation, (result, messageCount) => { conversation.rephrased = { card: result.card, messageCount }; });
-        if (!scope.signal.aborted && conversation.rephrased) await showRephrased();
-      } };
-    };
-    const answered = () => !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
-    function guarded(action) {
-      return async () => { try { await action(); } catch (cause) { conversation.cardError = message(cause); update(); } };
-    }
-    // One generation at a time, so neither saves over the other.
-    const cardActions = () => [rephraseAction(), createAction()].filter(Boolean).map(action => ({ ...action, disabled: !!conversation.generating }));
-    const props = () => ({
-      messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error || conversation.cardError,
-      draft: conversation.draft,
-      onDraftChange: text => { conversation.draft = text; update(); },
-      onAsk: ask,
-      // Before the question is accepted there is no reply to stop yet.
-      onStop: async () => { if (conversation.request) stopRequested = true; else { await stop(conversation); await refresh(); } },
-      actions: cardActions(),
-      onClose: close,
-    });
+    const props = () => ({ ...conversation.props(scope.signal, onRephrased), onClose: close });
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });
-    const update = () => { if (!scope.signal.aborted) handle.update(props()); };
-    conversation.changed = update;
-    async function refresh() {
-      if (!conversation.id || scope.signal.aborted) return;
-      if (refreshing) { refreshAgain = true; return; }
-      refreshing = true;
-      try {
-        do {
-          refreshAgain = false;
-          view = conversation.view = await ctx.call('get-side-question', { conversationId: conversation.id });
-          loadError = '';
-          update();
-        } while (refreshAgain && !scope.signal.aborted);
-      } catch (cause) { loadError = message(cause); update(); }
-      finally { refreshing = false; }
-    }
-    async function ask(text) {
-      const question = text.trim();
-      if (!question || sending || view.answering) return false;
-      // The same text after a failed request is a retry, not a second question.
-      if (conversation.request?.question !== question) conversation.request = { question, requestId: uuid() };
-      sending = true; stopRequested = false; askError = conversation.cardError = ''; update();
-      try {
-        const { conversationId } = await ctx.call('ask-side-question', {
-          ...(conversation.id ? { conversationId: conversation.id } : { propositionId: card.propositionId, cueId: card.cueId }),
-          ...conversation.request,
-        });
-        conversation.id = conversationId; conversation.request = null;
-        onStarted();
-        if (signal.aborted || stopRequested) await stop(conversation).catch(cause => { askError = message(cause); });
-        await refresh();
-        return true;
-      } catch (cause) { askError = message(cause); return false; }
-      finally { sending = false; update(); }
-    }
-    const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void refresh(); });
-    const offResync = ctx.onResync(() => void refresh());
+    conversation.subscribe(() => handle.update(props()), scope.signal);
+    const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void conversation.refresh(); });
+    const offResync = ctx.onResync(() => void conversation.refresh());
     scope.signal.addEventListener('abort', () => { offNotification(); offResync(); }, { once: true });
-    void refresh();
+    void conversation.refresh();
     return scope.signal;
   }
 
@@ -118,19 +128,20 @@ export function createSideQuestions({ ctx, signal, button, editCard, rephraseCar
      * answer is visible, so asking never replaces recall. */
     mountAction(parent, card, cardSignal, onRephrased) {
       let conversation = conversations.get(card.cueId);
-      if (!conversation) conversations.set(card.cueId, conversation = { id: null, draft: '', request: null, generating: null, cardRequests: {}, cardError: '', created: null, rephrased: null, changed() {}, view: { messages: [], answering: false } });
+      if (!conversation) conversations.set(card.cueId, conversation = createConversation({ ctx, signal, card, editCard, rephraseCard }));
       const slot = document.createElement('div');
       slot.className = 'fc-side-action'; parent.append(slot);
+      let started = conversation.started, opened = null;
       const props = () => {
-        const label = conversation.id ? 'Open side conversation' : 'Ask a side question';
-        return { label, title: label, icon: sideQuestionIcon(!!conversation.id), variant: conversation.id ? 'outline' : 'ghost' };
+        const label = started ? 'Open side conversation' : 'Ask a side question';
+        return { label, title: label, icon: sideQuestionIcon(started), variant: started ? 'outline' : 'ghost' };
       };
-      let opened = null;
       const { label, ...options } = props();
       const action = button(slot, label, () => {
         if (opened && !opened.aborted) return;
-        opened = openWindow(slot, card, conversation, cardSignal, () => { if (!cardSignal.aborted) action.update(props()); }, onRephrased);
+        opened = openWindow(slot, conversation, cardSignal, onRephrased);
       }, cardSignal, { ...options, iconOnly: true, size: 'icon-xs' });
+      conversation.subscribe(() => { if (started !== conversation.started) { started = conversation.started; action.update(props()); } }, cardSignal);
     },
   };
 }

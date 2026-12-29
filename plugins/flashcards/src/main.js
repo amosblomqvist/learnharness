@@ -36,7 +36,7 @@ function parseSteps(text) {
 }
 
 export function activate(ctx) {
-  for (const capability of ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu']) {
+  for (const capability of ['mountMarkdown', 'mountKnowledgePicker', 'mountTree', 'openSurface', 'openMenu', 'openSideQuestion']) {
     if (typeof ctx.ui?.[capability] !== 'function') throw new Error(`Flashcards requires a newer LearnHarness host with ctx.ui.${capability}. Please update LearnHarness.`);
   }
   let snapshot = null, refreshing = null, refreshAgain = false;
@@ -156,8 +156,9 @@ export function activate(ctx) {
   }
   // A review edits the saved card, not the copy it is showing.
   async function savedCue({ propositionId, cueId }, signal) {
-    await refresh();
+    const state = await ctx.call('get-state');
     if (signal.aborted) return null;
+    publish(state);
     const proposition = snapshot?.propositions.find(p => p.id === propositionId), cue = proposition?.cues.find(c => c.id === cueId && !c.deleted);
     if (!cue) throw new Error('This flashcard no longer exists.');
     return { proposition, cue };

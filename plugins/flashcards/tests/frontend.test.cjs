@@ -1357,7 +1357,7 @@ test('Rephrase flashcard shows the current and the rephrased card, previews edit
     click(h, 'Ask a side question', surfaceRoot(h));
     const panel = h.handles.findLast(handle => handle.kind === 'side-question');
     await panel.props.onAsk('Why?'); await flush();
-    const rephrase = async () => { await panel.props.actions[0].onSelect(); await flush(); return h.handles.findLast(handle => handle.kind === 'dialog').container; };
+    const rephrase = async () => { await panel.props.actions.find(action => /^(Rephrase|Show)/.test(action.label)).onSelect(); await flush(); return h.handles.findLast(handle => handle.kind === 'dialog').container; };
     let dialog = await rephrase();
     assert.equal(dialog.getAttribute('aria-label'), 'Rephrase flashcard');
     const cards = () => [...dialog.querySelectorAll('.fc-compare')].map(node => node.textContent);

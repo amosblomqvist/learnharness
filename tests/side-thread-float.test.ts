@@ -14,6 +14,13 @@ describe("placeBesideControl", () => {
 		assert.deepEqual(small.style, { left: viewport.width - SIDE_THREAD_WIDTH - 8, width: SIDE_THREAD_WIDTH, bottom: 208 });
 		assert.deepEqual(placeBesideControl({ rect: tight, viewport, contentHeight: 2000 }), small);
 	});
+	it("stays usable and inside the page for a control at or beyond an edge", () => {
+		for (const rect of [{ left: 1100, right: 1124, top: 4, bottom: 28 }, { left: 1100, right: 1124, top: -300, bottom: -276 }, { left: 20, right: 44, top: 890, bottom: 1200 }, { left: -300, right: -276, top: 400, bottom: 424 }]) {
+			const { style, maxHeight } = placeBesideControl({ rect, viewport, contentHeight: 300 });
+			assert.ok(maxHeight >= SIDE_THREAD_MIN_HEIGHT); assert.ok(style.left >= 8 && style.left + style.width <= viewport.width - 8);
+			assert.ok(style.bottom! >= 8 && style.bottom! + maxHeight <= viewport.height - 8);
+		}
+	});
 });
 
 describe("placeSideThread", () => {

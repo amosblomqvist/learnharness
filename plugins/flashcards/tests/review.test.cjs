@@ -433,6 +433,18 @@ test('keyboard ratings are root-local, ignore outside ancestors and filter inter
   } finally { h.dispose(); }
 });
 
+test('the focused side-question icon keeps its own Space and leaves number ratings working', async () => {
+  const h = await setup();
+  try {
+    h.controller.open({}); await flush(); h.key(h.stage, ' '); await flush();
+    const icon = h.card.querySelector('[aria-label="Ask a side question"]'); icon.focus();
+    assert.equal(h.key(icon, ' ').defaultPrevented, false);
+    assert.equal(h.calls.some(([operation]) => operation === 'rate-review'), false);
+    h.key(icon, '2'); await flush();
+    assert.equal(h.calls.find(([operation]) => operation === 'rate-review')[1].rating, 2);
+  } finally { h.dispose(); }
+});
+
 test('scheduled revealed Space suppresses root and focused rating-button activation, including repeat, but preserves Enter and clicks', async () => {
   const h = await setup();
   try {

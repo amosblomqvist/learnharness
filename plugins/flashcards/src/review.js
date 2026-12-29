@@ -54,6 +54,8 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
     const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
+    // A rephrased card changes this copy, never the caller's snapshot.
+    const cards = practiceCards?.map(cue => ({ ...cue }));
     let handle, closed = false;
     const close = () => {
       if (closed) return;
@@ -111,6 +113,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         const reveal = text => {
           const shownAnswer = markdown(answer, text, cs);
           sideQuestions.mountAction(card, ticket, cs, saved => {
+            Object.assign(ticket, saved);
             shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
           });
         };
@@ -126,9 +129,9 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         if (content.signal.aborted) return;
         // Capture this presentation's cue so an overlapping stale control cannot
         // reveal consumed material or advance the shared queue a second time.
-        const cs = reset(), index = practiceIndex, cue = practiceCards[index];
+        const cs = reset(), index = practiceIndex, cue = cards[index];
         if (!cue) { footer.append(el("p", "fc-review-meta", "Practice complete.")); return; }
-        const remaining = practiceCards.length - index - 1;
+        const remaining = cards.length - index - 1;
         const { reveal, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
         let revealButton;
         revealAction = () => {
@@ -232,13 +235,15 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         const target = event.target;
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || target?.closest?.("input,textarea,select,a,[contenteditable]:not([contenteditable=false])")) return;
         const space = event.code === "Space" || event.key === " ";
+        // The side-question icon is an ordinary button, also in a scheduled review.
+        if (space && target?.closest?.(".fc-side-action")) return;
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
         if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }
-        if (event.repeat || target?.closest?.("button")) return;
+        if (event.repeat || (target?.closest?.("button") && !target.closest(".fc-side-action"))) return;
         if (space) {
           event.preventDefault();
           if (!revealed) void revealAction?.();

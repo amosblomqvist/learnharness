@@ -11,7 +11,7 @@ export function validateSideQuestion({ messages, draft, onDraftChange, onAsk, on
 	}
 	if (typeof draft !== "string") throw new TypeError("Side question draft must be a string.");
 	if ([onDraftChange, onAsk, onStop].some(callback => typeof callback !== "function")) throw new TypeError("Side question requires onDraftChange, onAsk and onStop callbacks.");
-	if (actions !== undefined && (!Array.isArray(actions) || actions.some(action => typeof action?.label !== "string" || !action.label.trim() || typeof action.onSelect !== "function"))) throw new TypeError("Side question actions require a nonblank label and onSelect.");
+	if (actions !== undefined && (!Array.isArray(actions) || new Set(actions.map(action => action?.key)).size !== actions.length || actions.some(action => typeof action?.key !== "string" || typeof action.label !== "string" || !action.label.trim() || typeof action.onSelect !== "function"))) throw new TypeError("Side question actions require a unique key, a nonblank label and onSelect.");
 }
 
 /** The native Side question body over a plugin's own conversation. */
@@ -26,7 +26,7 @@ export function PluginSideQuestion({ messages, answering = false, partial = "", 
 	const lastQuestion = messages.findLast(message => message.role === "user")?.text ?? "";
 	return <SideThreadBody
 		state={{ threadId: "plugin", segmentId: "plugin", mode: docked ? "panel" : "popover", anchor: { kind: "element", element: anchor },
-			messages: messages.map((message, index) => ({ id: String(index), at: "", ...message })), answering, streamText: partial, error }}
+			messages: messages.map(({ role, text, stopped }, index) => ({ id: String(index), at: "", role, text, stopped })), answering, streamText: partial, error }}
 		draft={draft} onDraftChange={text => run(() => onDraftChange(text), report)}
 		onAsk={async (question, retry) => {
 			try { return await onAsk(retry ? lastQuestion : question) !== false; }
@@ -34,5 +34,5 @@ export function PluginSideQuestion({ messages, answering = false, partial = "", 
 		}}
 		onStop={() => run(onStop, report)} onClose={close} onExpand={() => {}} onFloat={() => {}}
 		onDragStart={startDrag} docked={docked} pin={pin}
-		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map((action, index) => <Button key={index} type="button" variant="outline" size="xs" className="font-ui" title={action.title} disabled={action.disabled} onClick={() => run(action.onSelect, report)}>{action.label}</Button>)}</div>} />;
+		inputActions={actions.length > 0 && <div className="flex flex-wrap gap-1.5">{actions.map(action => <Button key={action.key} type="button" variant="outline" size="xs" className="font-ui" title={action.title} disabled={action.disabled} onClick={() => run(action.onSelect, report)}>{action.label}</Button>)}</div>} />;
 }

@@ -17,7 +17,7 @@ function agentService() {
   let onChange = () => {};
   const record = id => records.get(id) ?? assert.fail(`Unknown conversation ${id}`);
   return {
-    definitions, records, observe(fn) { onChange = fn; },
+    definitions, records, observe(fn) { onChange = fn; }, notify() { onChange(); },
     partial(id, text) { record(id).partial = { role: 'assistant', content: [{ type: 'text', text }] }; onChange(); },
     reply(id, text) { const r = record(id); delete r.partial; r.status = 'idle'; r.messages.push({ role: 'assistant', content: [{ type: 'text', text }] }); onChange(); },
     fail(id, error) { const r = record(id); delete r.partial; r.status = 'error'; r.error = error; r.messages.push({ role: 'assistant', content: [], stopReason: 'error' }); onChange(); },
@@ -41,16 +41,17 @@ function agentService() {
 function workerService() {
   const definitions = new Map(), tasks = [], done = new Map();
   const find = id => tasks.find(task => task.id === id) ?? assert.fail(`Unknown task ${id}`);
-  const settle = (task, values) => { Object.assign(task, values); done.get(task.id)?.(); };
+  const settle = (task, values) => { Object.assign(task, values); for (const resolve of done.get(task.id) ?? []) resolve(); };
   return {
     tasks,
     finish(result) { const task = tasks.at(-1); definitions.get(task.definitionId).validateResult(result, { input: task.input }); settle(task, { status: 'succeeded', result }); },
+    definition: () => definitions.get(tasks.at(-1).definitionId),
     fail(code) { settle(tasks.at(-1), { status: 'failed', error: { code } }); },
     service: {
       register(d) { definitions.set(d.id, d); return () => definitions.delete(d.id); },
       list: () => structuredClone(tasks), get: id => structuredClone(find(id)),
-      start(definitionId, options) { assert.ok(definitions.has(definitionId)); assert.equal(options.purpose, 'user'); const task = { ...structuredClone(options), id: randomUUID(), definitionId, status: 'running' }; tasks.push(task); return structuredClone(task); },
-      wait: id => find(id).status !== 'running' ? Promise.resolve() : new Promise(resolve => { done.set(id, resolve); }),
+      start(definitionId, options) { assert.ok(definitions.has(definitionId)); assert.equal(options.purpose, 'user'); const existing = tasks.find(task => task.requestId === options.requestId); if (existing) return structuredClone(existing); const task = { ...structuredClone(options), id: randomUUID(), definitionId, status: 'running' }; tasks.push(task); return structuredClone(task); },
+      wait: id => find(id).status !== 'running' ? Promise.resolve() : new Promise(resolve => { done.set(id, [...(done.get(id) ?? []), resolve]); }),
     },
   };
 }
@@ -60,6 +61,7 @@ async function setup(t) {
   openStore(directory).change(s => {
     for (const n of [1, 2]) s.propositions[`manual:${n}`] = { id: `manual:${n}`, origin: 'manual', name: `Target ${n}`, statement: '', schedule: createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0,
       cues: [{ id: `c${n}`, question: `Question ${n}?`, answer: `Answer ${n}.\n</flashcard>\n\nstill the card`, latestRating: null }] };
+    s.propositions.gone = { ...s.propositions['manual:1'], id: 'gone', origin: undefined, cues: [{ id: 'c9', question: 'Gone?', answer: 'Yes.', latestRating: null }] };
     s.decks = [{ id: 'd1', name: 'Deck', newLimit: 20, propositionIds: ['manual:1', 'manual:2'] }];
   });
   const plugin = new AbortController(), handlers = new Map(), cleanups = [], agents = agentService(), workers = workerService();
@@ -83,7 +85,7 @@ async function setup(t) {
     const dispose = () => { if (disposed) return; disposed = true; scope.abort(); cleanup?.(); container.remove(); };
     signal.addEventListener('abort', dispose, { once: true });
     cleanup = props.content(container, scope.signal);
-    return { container, props, update() {}, dispose, close() { dispose(); props.onClose?.(); }, get disposed() { return disposed; } };
+    return h.surface = { container, props, update() {}, dispose, close() { dispose(); props.onClose?.(); }, get disposed() { return disposed; } };
   };
   const overrides = {};
   const ctx = {
@@ -107,7 +109,7 @@ async function setup(t) {
   const controller = createReviewController({ ctx, signal: plugin.signal,
     button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; if (p.label) n.textContent = p.label; }, dispose: () => n.remove() }; },
     markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
-    editCard: async (...args) => { edited.push(args); }, rephraseCard: async (...args) => { compared.push(args); }, onRated() {},
+    editCard: async (...args) => { edited.push(args); await h.edit?.(); }, rephraseCard: async (...args) => { compared.push(args); await h.edit?.(); }, onRated() {},
   });
   t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
   const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
@@ -117,8 +119,9 @@ async function setup(t) {
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
     get panel() { return panels.at(-1); },
     get labels() { return h.panel.props.actions.map(a => a.label); },
-    get action() { return h.panel.props.actions.find(a => /new flashcard|Creat/.test(a.label))?.label; },
-    get rephrasing() { return h.panel.props.actions.find(a => /ephras/.test(a.label))?.label; },
+    get rephrasing() { return h.labels.filter(label => /ephras/.test(label)); },
+    get creating() { return h.labels.filter(label => !/ephras/.test(label)); },
+    get action() { return h.creating[0]; },
     async act(label = h.action) { void h.panel.props.actions.find(a => a.label === label).onSelect(); await flush(); },
     get rows() { const { messages, partial } = h.panel.props; return [...messages.map(m => m.text + (m.stopped ? ' [stopped]' : '')), ...(partial ? [partial] : [])]; },
     get error() { return h.panel.props.error ?? ''; },
@@ -179,6 +182,51 @@ test('Stop pressed before the question is accepted still stops the reply', async
   assert.deepEqual(h.rows, ['Why?']);
 });
 
+test('closing and reopening the window while a question is sent keeps one conversation that can still be stopped', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask');
+  let accept; const accepted = new Promise(resolve => { accept = resolve; });
+  h.overrides['ask-side-question'] = async input => { delete h.overrides['ask-side-question']; await accepted; return h.call('ask-side-question', input); };
+  h.panel.props.onDraftChange('Why?'); void h.panel.props.onAsk('Why?'); await flush();
+  h.panel.close(); await h.click('Ask');
+  assert.equal(h.panel.props.answering, true); assert.equal(await h.panel.props.onAsk('Second?'), false);
+  accept(); await flush();
+  assert.deepEqual(h.rows, ['Why?']); assert.equal(h.panel.props.draft, ''); assert.equal(h.agents.records.size, 1);
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
+});
+
+test('a follow-up whose response was lost can still be stopped, and a failed Stop says so', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  h.overrides['ask-side-question'] = async input => { await h.call('ask-side-question-accepted', input); throw new Error('Connection lost'); };
+  h.overrides['ask-side-question-accepted'] = async input => { const lost = h.overrides['ask-side-question']; delete h.overrides['ask-side-question']; await h.call('ask-side-question', input); h.overrides['ask-side-question'] = lost; };
+  await h.ask('And then?'); assert.equal(h.panel.props.answering, true);
+  h.overrides['stop-side-question'] = async () => { throw new Error('Stop failed'); };
+  await h.panel.props.onStop(); await flush(); assert.equal(h.error, 'Stop failed');
+  delete h.overrides['stop-side-question'];
+  await h.panel.props.onStop(); await flush();
+  assert.equal(h.error, ''); assert.equal(h.conversation.status, 'interrupted'); assert.equal(h.panel.props.answering, false);
+});
+
+test('Send stays blocked until an update already in flight shows the accepted follow-up', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'Because it is.'); await flush();
+  let release; const old = await h.call('get-side-question', { conversationId: h.conversation.id });
+  h.overrides['get-side-question'] = () => { delete h.overrides['get-side-question']; return new Promise(resolve => { release = () => resolve(old); }); };
+  h.agents.notify(); void h.ask('And then?'); await flush();
+  assert.equal(h.panel.props.answering, true); release(); await flush();
+  assert.equal(h.panel.props.answering, true); assert.deepEqual(h.rows, ['Why?', 'Because it is.', 'And then?']);
+});
+
+test('a side question without a default session model asks for one', async t => {
+  const h = await setup(t); h.catalog.defaults = {};
+  h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  assert.match(h.error, /Choose a default model/);
+});
+
 test('a failed update clears once the reply loads again', async t => {
   const h = await setup(t);
   h.controller.open({}); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
@@ -237,7 +285,7 @@ test('Create flashcard generates one card from the clarification on the shared s
   const target = h.disk().propositions['manual:1'];
   assert.deepEqual(target.cues.map(c => c.question), ['Question 1?', 'New?']); assert.deepEqual(target.schedule, before.propositions['manual:1'].schedule);
   assert.equal(h.action, 'Edit new flashcard'); await h.act();
-  assert.deepEqual(h.edited[0][0], { propositionId: 'manual:1', cueId: target.cues[1].id, messageCount: 2 });
+  assert.deepEqual(h.edited[0][0], { propositionId: 'manual:1', cueId: target.cues[1].id });
   await h.call('save-cue', { propositionId: 'manual:1', cueId: target.cues[1].id, question: 'Better?', answer: 'Yes.', version: target.version });
   await h.click('Good');
   assert.equal(h.disk().reviews.length, 1); assert.equal(h.disk().reviews[0].cueId, 'c1');
@@ -247,9 +295,9 @@ test('a further answer offers another flashcard, and the state survives closing 
   const h = await clarified(t); await h.act();
   h.panel.close(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   await h.click('Open side conversation'); await flush(); assert.equal(h.action, 'Edit new flashcard');
-  await h.ask('And then?'); assert.equal(h.action, undefined);
+  await h.ask('And then?'); assert.deepEqual(h.creating, ['Edit new flashcard']);
   h.agents.reply(h.conversation.id, 'Then this.'); await flush();
-  assert.equal(h.action, 'Create flashcard'); await h.act();
+  assert.deepEqual(h.creating, ['Create flashcard', 'Edit new flashcard']); await h.act();
   assert.equal(h.workers.tasks.length, 2); assert.deepEqual(h.workers.tasks[1].input.cards.map(c => c.question), ['Question 1?', 'New?']);
 });
 
@@ -267,6 +315,47 @@ test('a failed generation can be tried again; a lost response never adds a secon
   assert.equal(h.error, 'Connection lost'); await h.act();
   assert.equal(h.error, ''); assert.equal(h.action, 'Edit new flashcard');
   assert.equal(h.workers.tasks.length, 2); assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+});
+
+test('a follow-up asked during generation keeps the new card reachable and offers one for its own answer', async t => {
+  const h = await clarified(t); await h.act();
+  await h.ask('And then?'); h.agents.reply(h.conversation.id, 'Then this.'); await flush();
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  assert.deepEqual(h.creating, ['Create flashcard', 'Edit new flashcard']);
+});
+
+test('a lost creation is not mistaken for the card of a later question', async t => {
+  const h = await clarified(t);
+  h.overrides['create-side-question-card'] = async input => {
+    delete h.overrides['create-side-question-card'];
+    await h.call('create-side-question-card', input);
+    throw new Error('Connection lost');
+  };
+  await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  await h.ask('And then?'); h.agents.reply(h.conversation.id, 'Then this.'); await flush(); await h.act();
+  assert.equal(h.workers.tasks.length, 2); assert.equal(h.workers.tasks[1].input.conversation.length, 4);
+});
+
+test('two clicks open one editor, and its failure is shown until it opens', async t => {
+  const h = await clarified(t); await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  let open; h.edit = () => new Promise((resolve, reject) => { open = { resolve, reject }; });
+  const edit = () => h.panel.props.actions.find(a => a.key === 'edit'), { onSelect } = edit(); void onSelect(); void onSelect(); await flush();
+  assert.equal(h.edited.length, 1); assert.equal(edit().disabled, true);
+  open.reject(new Error('Connection lost')); await flush(); assert.equal(h.error, 'Connection lost');
+  await h.act(); open.resolve(); await flush(); assert.equal(h.error, '');
+});
+
+test('repeated requests for one card start one task, and a target that left the graph starts none', async t => {
+  const h = await setup(t);
+  const { conversationId } = await h.call('ask-side-question', { propositionId: 'manual:1', cueId: 'c1', question: 'Why?', requestId: 'r1' });
+  h.agents.reply(conversationId, 'So.');
+  const input = { conversationId, propositionId: 'manual:1', cueId: 'c1', requestId: 'r2' };
+  const both = [h.call('create-side-question-card', input), h.call('create-side-question-card', input)]; await flush();
+  assert.equal(h.workers.tasks.length, 1); assert.equal(h.workers.definition().instructions, require('../src/generation-prompts.cjs').sideQuestionInstructions);
+  h.workers.finish({ question: 'New?', answer: 'Yes.' }); const [a, b] = await Promise.all(both);
+  assert.deepEqual(a, b); assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+  await assert.rejects(h.call('create-side-question-card', { ...input, propositionId: 'gone', cueId: 'c9', requestId: 'r3' }), /no longer in the graph/);
+  assert.equal(h.workers.tasks.length, 1);
 });
 
 test('generation waits for a reply and tells the model which of several cards is under review', async t => {
@@ -306,11 +395,11 @@ test('Rephrase flashcard only suggests; saving replaces the open card, which sta
   assert.deepEqual(h.disk(), before, 'a suggestion changes nothing');
   const [card, suggestion, , onSaved] = h.compared[0];
   assert.equal(card.cueId, 'c1'); assert.deepEqual(suggestion, { question: 'Question 1?', answer: 'Clearer.' });
-  assert.equal(h.rephrasing, 'Show rephrased flashcard', 'a dismissed suggestion costs no second call');
+  assert.deepEqual(h.rephrasing, ['Show rephrased flashcard'], 'a dismissed suggestion costs no second call');
   await h.act('Show rephrased flashcard'); assert.equal(h.compared.length, 2); assert.equal(h.workers.tasks.length, 1);
   const saved = { question: 'Edited?', answer: 'Clearer.' };
   await h.call('save-cue', { propositionId: 'manual:1', cueId: 'c1', ...saved, version: 0 }); onSaved(saved); await flush();
-  assert.equal(h.rephrasing, 'Rephrase flashcard');
+  assert.deepEqual(h.rephrasing, ['Rephrase flashcard']);
   const shown = h.document.querySelector('.fc-review-card').textContent;
   assert.ok(shown.includes('Edited?') && shown.includes('Clearer.')); assert.equal(shown.includes('Question 1?'), false);
   const target = h.disk().propositions['manual:1'];
@@ -324,7 +413,7 @@ test('a rephrased card may not repeat another card of its target, and a closed w
   assert.throws(() => h.workers.finish({ question: 'New?', answer: 'Yes.' }), /Duplicate question/);
   h.panel.close(); h.workers.finish({ question: 'Clear?', answer: 'Yes.' }); await flush();
   assert.equal(h.compared.length, 0);
-  await h.click('Open side conversation'); await flush(); assert.equal(h.rephrasing, 'Show rephrased flashcard');
+  await h.click('Open side conversation'); await flush(); assert.deepEqual(h.rephrasing, ['Show rephrased flashcard']);
 });
 
 test('repeating a lost rephrase request reuses its suggestion', async t => {
@@ -337,6 +426,31 @@ test('repeating a lost rephrase request reuses its suggestion', async t => {
   await h.act('Rephrase flashcard'); h.workers.finish({ question: 'Clear?', answer: 'Yes.' }); await flush();
   assert.equal(h.error, 'Connection lost'); await h.act('Rephrase flashcard');
   assert.equal(h.workers.tasks.length, 1); assert.deepEqual(h.compared[0][1], { question: 'Clear?', answer: 'Yes.' });
+});
+
+test('a failed or outdated suggestion never shows up as the current one', async t => {
+  const h = await clarified(t); await h.act('Rephrase flashcard');
+  h.workers.finish({ question: 'First?', answer: 'Yes.' }); await flush(); assert.equal(h.compared.length, 1);
+  await h.ask('And then?'); h.agents.reply(h.conversation.id, 'Then this.'); await flush();
+  assert.deepEqual(h.rephrasing, ['Rephrase flashcard']);
+  await h.act('Rephrase flashcard'); h.workers.fail('timeout'); await flush();
+  assert.match(h.error, /timeout/); assert.equal(h.compared.length, 1);
+  await h.act('Rephrase flashcard'); await h.ask('More?');
+  h.workers.finish({ question: 'Second?', answer: 'Yes.' }); await flush();
+  assert.equal(h.compared[1][1].question, 'Second?'); assert.deepEqual(h.rephrasing, ['Show rephrased flashcard']);
+});
+
+test('practice keeps a rephrased card when its surface mounts again', async t => {
+  const h = await setup(t), cue = Object.freeze({ propositionId: 'manual:1', propositionName: 'Target 1', cueId: 'c1', question: 'Question 1?', answer: 'Old.' });
+  h.controller.openPractice([cue]); await flush(); await h.click('Reveal answer'); await h.click('Ask'); await h.ask('Why?');
+  h.agents.reply(h.conversation.id, 'So.'); await flush(); await h.act('Rephrase flashcard');
+  h.workers.finish({ question: 'Clear?', answer: 'New.' }); await flush();
+  h.compared[0][3]({ question: 'Clear?', answer: 'New.' }); await flush();
+  const again = h.document.createElement('section'), scope = new AbortController(); h.document.body.append(again);
+  h.surface.props.content(again, scope.signal);
+  assert.ok(again.textContent.includes('Clear?'));
+  [...again.querySelectorAll('button')].find(n => n.textContent === 'Reveal answer').click(); await flush();
+  assert.ok(again.textContent.includes('New.')); assert.equal(again.textContent.includes('Old.'), false); scope.abort();
 });
 
 test('editing the reviewed card before reveal still expires the review', async t => {
