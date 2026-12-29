@@ -143,9 +143,9 @@ export function activate(ctx) {
     root.classList.add('fc-cue-dialog');
     const card = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
     root.append(card);
-    const question = markdownField(card, 'Question (Markdown)', cue.question, signal);
+    const question = markdownField(card, 'Question', cue.question, signal);
     card.append(answer);
-    return { question, answer: markdownField(answer, 'Answer (Markdown)', cue.answer, signal) };
+    return { question, answer: markdownField(answer, 'Answer', cue.answer, signal) };
   }
   function createCard(deck, proposition, signal, onCreated) {
     const requestId = uuid();

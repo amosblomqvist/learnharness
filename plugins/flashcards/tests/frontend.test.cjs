@@ -124,8 +124,8 @@ test('deck plus creates a named target and first cue together using the existing
   try {
     click(h, 'Create card', rowNode(h, 'deck:d2'));
     const dialog = document.querySelector('[role=dialog]'); assert.equal(dialog.getAttribute('aria-label'), 'Create card');
-    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Name', 'Question (Markdown)', 'Answer (Markdown)']);
-    assert.deepEqual([...dialog.querySelectorAll('.fc-editor textarea')].map(node => node.getAttribute('aria-label')), ['Question (Markdown)', 'Answer (Markdown)']); assert.ok(!dialog.querySelector('select'));
+    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Name', 'Question', 'Answer']);
+    assert.deepEqual([...dialog.querySelectorAll('.fc-editor textarea')].map(node => node.getAttribute('aria-label')), ['Question', 'Answer']); assert.ok(!dialog.querySelector('select'));
     const [name, question, answer] = cardFields(dialog);
     change(name, 'My handwritten target'); change(question, 'A **question**?'); change(answer, '$x=1$');
     assert.equal(operationCalls(h, 'create-card').length, 0);
@@ -151,7 +151,7 @@ test('target plus adds only a question and answer, preserving the target and sho
     const before = structuredClone(h.state.propositions[0]);
     click(h, 'Add cue', rowNode(h, 'deck:d2:p:p1'));
     const dialog = document.querySelector('[role=dialog]'); assert.equal(dialog.getAttribute('aria-label'), 'Add cue');
-    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Question (Markdown)', 'Answer (Markdown)']);
+    assert.deepEqual([...dialog.querySelectorAll('.fc-label')].map(node => node.textContent), ['Question', 'Answer']);
     const [question, answer] = dialog.querySelectorAll('textarea'); change(question, 'Another question'); change(answer, 'Another answer');
     click(h, 'Save', dialog); await flush();
     const input = operationCalls(h, 'create-cue')[0][1]; assert.equal(input.propositionId, 'p1'); assert.equal(input.name, undefined); assert.ok(input.requestId);
