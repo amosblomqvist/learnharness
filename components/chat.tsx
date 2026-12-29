@@ -113,7 +113,7 @@ import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, problemRendererMatches, type PluginProblemDockProps } from "./plugin-problem-dock";
-import { nextProblemReady, practiceFollowsNext } from "@/components/practice-pause";
+import { isPracticeRevealWheel, nextProblemReady, practiceFollowsNext } from "@/components/practice-pause";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { PluginPracticeConclusion } from "./plugin-practice-conclusion";
@@ -2960,16 +2960,20 @@ export function DockOverlay({
 	// paint the previous expanded state on the new occurrence, and don't
 	// let the stream's bottom-follow or a layout clamp reopen the bar.
 	// Mounting a saved/fresh practice problem keeps the existing behavior.
-	const practiceId = practice ? pluginPractice ? pluginQuestionOccurrenceKey(pluginPractice.occurrence) : practiceDraftKey ?? practice.toolCallId : null;
+	// Match the existing practice mode key: a plugin's saved problemId
+	// survives adoption of its assistant's canonical message ID.
+	const practiceId = practice ? pluginPractice?.snapshot.problemId ?? practiceDraftKey ?? practice.toolCallId : null;
 	const practiceOwnsDock = !!practice && !pending && !pluginQuestion && !unreadablePlugin;
 	const practiceOwnsDockRef = useRef(practiceOwnsDock);
 	const prevPracticeId = useRef(practiceId);
-	const practiceNextRevealRef = useRef(false);
+	const practiceNextRevealRef = useRef({ awaiting: false, scrollAllowed: false });
 	if (prevPracticeId.current !== practiceId) {
 		prevPracticeId.current = practiceId;
-		practiceNextRevealRef.current = practiceId !== null && practiceAfterNext;
-		if (practiceOwnsDock && practiceNextRevealRef.current) setExpanded(false);
-	} else if (practiceOwnsDock && !practiceOwnsDockRef.current && practiceNextRevealRef.current) setExpanded(false);
+		practiceNextRevealRef.current = { awaiting: practiceId !== null && practiceAfterNext, scrollAllowed: false };
+		// A separate non-Next exercise must not inherit the previous
+		// exercise's folded state (e.g. discard, then ask for another).
+		if (practiceOwnsDock) setExpanded(!practiceNextRevealRef.current.awaiting && probeArrivalExpanded(atBottomRef.current));
+	} else if (practiceOwnsDock && !practiceOwnsDockRef.current && practiceNextRevealRef.current.awaiting) setExpanded(false);
 	practiceOwnsDockRef.current = practiceOwnsDock;
 
 	// New question MID-SESSION (flicker round): the open/closed state itself
@@ -3229,11 +3233,19 @@ export function DockOverlay({
 	// overflow, the model menus — keep native scrolling, including their
 	// own edge chaining; only when nothing under the cursor can take the
 	// delta do we forward it to the transcript.
+	const practiceNextWheelRef = useRef<(event: WheelEvent) => void>(() => {});
 	useEffect(() => {
 		const root = blockRef.current;
 		const el = scrollRef.current;
 		if (!root || !el) return;
-		const onWheel = (e: WheelEvent) => forwardDockWheel(e, root, el);
+		const onWheel = (e: WheelEvent) => {
+			const alreadyHandled = e.defaultPrevented;
+			forwardDockWheel(e, root, el);
+			// The sibling may forward to the transcript without dispatching
+			// a wheel event there, including a downward wheel on the bar at
+			// the bottom. Only forwarded, unconsumed gestures count.
+			if (!alreadyHandled && e.defaultPrevented) practiceNextWheelRef.current(e);
+		};
 		root.addEventListener("wheel", onWheel, { passive: false });
 		return () => root.removeEventListener("wheel", onWheel);
 	}, [scrollRef]);
@@ -3266,12 +3278,18 @@ export function DockOverlay({
 		void suppressFoldDuringReveal();
 	};
 	const expandPractice = () => {
-		practiceNextRevealRef.current = false;
+		practiceNextRevealRef.current = { awaiting: false, scrollAllowed: false };
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
 	const expandPracticeRef = useRef(expandPractice);
 	expandPracticeRef.current = expandPractice;
+	practiceNextWheelRef.current = event => {
+		if (!practiceOwnsDockRef.current || !practiceNextRevealRef.current.awaiting || !isPracticeRevealWheel(event)) return;
+		practiceNextRevealRef.current.scrollAllowed = true;
+		const el = scrollRef.current;
+		if (el && el.scrollHeight - el.clientHeight - el.scrollTop < EXPAND_DIST) expandPracticeRef.current();
+	};
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
@@ -3279,12 +3297,16 @@ export function DockOverlay({
 	// invitation or collapsed by scroll — Enter is never dead. Any live
 	// dictation FINISHES FIRST (the flush lands in the reading-thinking
 	// field, its live claim — the nothing-gets-lost law), then the check
-	// opens. The reading-thinking field opens from inside.
+	// opens. The reading-thinking field opens from inside. Next's deliberate
+	// fold has the same Open rank, ahead of the practice submit lane.
 	useEnterSubmits(() => {
+		const nextPractice = practiceOwnsDockRef.current && practiceNextRevealRef.current.awaiting;
+		const id = prevPracticeId.current;
 		void finishDictation().then(() => {
-			expandAndRevealRef.current();
+			if (!nextPractice) expandAndRevealRef.current();
+			else if (practiceOwnsDockRef.current && prevPracticeId.current === id && practiceNextRevealRef.current.awaiting) expandPracticeRef.current();
 		}, () => {});
-	}, blockRef, { rank: "open", modified: true, enabled: (!!pending || !!pluginQuestion || unreadablePlugin) && !expanded });
+	}, blockRef, { rank: "open", modified: true, enabled: !expanded && (!!pending || !!pluginQuestion || unreadablePlugin || (practiceOwnsDock && practiceNextRevealRef.current.awaiting)) });
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -3306,28 +3328,30 @@ export function DockOverlay({
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
-			} else if (practiceOwnsDockRef.current && practiceNextRevealRef.current) {
+			} else if (practiceOwnsDockRef.current && practiceNextRevealRef.current.awaiting && !practiceNextRevealRef.current.scrollAllowed) {
 				// An actual departure from the bottom re-arms ordinary scroll
 				// reveal. The library's own follow animation or a resize does
 				// not count as leaving. Explicit downward wheel or the jump
 				// button also works if Next landed already at the bottom.
-				if (d > COLLAPSE_DIST && scrollState.escapedFromLock && !scrollState.animation && !scrollState.resizeDifference) practiceNextRevealRef.current = false;
+				if (d > COLLAPSE_DIST && scrollState.escapedFromLock && !scrollState.animation && !scrollState.resizeDifference) practiceNextRevealRef.current.scrollAllowed = true;
 			} else if (d < EXPAND_DIST) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
 				if (requiresRevealRef.current && !revealedRef.current) return;
-				setExpanded(true);
-				void scrollToBottom();
+				if (practiceOwnsDockRef.current && practiceNextRevealRef.current.awaiting) expandPracticeRef.current();
+				else {
+					setExpanded(true);
+					void scrollToBottom();
+				}
 			}
 		};
 		const onWheel = (event: WheelEvent) => {
-			if (!practiceOwnsDockRef.current || !practiceNextRevealRef.current || event.deltaY <= 0 || event.ctrlKey) return;
+			if (!practiceOwnsDockRef.current || !practiceNextRevealRef.current.awaiting || !isPracticeRevealWheel(event)) return;
 			// Reading a long nested card is not a request to reveal the dock.
 			for (let node = event.target as HTMLElement | null; node && node !== el; node = node.parentElement) {
 				if (node instanceof HTMLElement && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY) && node.scrollHeight - node.clientHeight - node.scrollTop > 1) return;
 			}
-			practiceNextRevealRef.current = false;
-			if (el.scrollHeight - el.clientHeight - el.scrollTop < EXPAND_DIST) expandPracticeRef.current();
+			practiceNextWheelRef.current(event);
 		};
 		el.addEventListener("scroll", onScroll, { passive: true });
 		el.addEventListener("wheel", onWheel, { passive: true });
@@ -3509,7 +3533,7 @@ export function DockOverlay({
 					    context still reaches it — DockOverlay is a Conversation
 					    child. */}
 					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" onClick={() => {
-						if (practiceOwnsDockRef.current && practiceNextRevealRef.current) expandPractice();
+						if (practiceOwnsDockRef.current && practiceNextRevealRef.current.awaiting) expandPractice();
 						else void scrollToBottom();
 					}} />
 				</div>

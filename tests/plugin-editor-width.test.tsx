@@ -23,7 +23,7 @@ type WidthHint = () => number | undefined | Promise<number | undefined>;
 // Linkedom exercises the real registered mount, lease and dock renderer; a
 // browser separately exercises layout and scrolling with CodeMirror.
 async function fixture(kind: "question" | "practice" | "native-practice", initialHint?: WidthHint, { adaptive = true, reveal = false, deferMount = false, dismissOnly = false } = {}) {
-	const state = { key: occurrence, available: true, requiresReveal: reveal, chatId: "width-fixture", active: true, practiceAfterNext: false };
+	const state = { key: occurrence, available: true, requiresReveal: reveal, chatId: "width-fixture", active: true, practiceAfterNext: false, problemId: problem.problemId };
 	const calls = { mounts: 0, hints: 0, dismissals: 0, micAvailable: false };
 	let changeAppearance!: ReturnType<typeof useAppearance>["onAppearanceChange"], context!: PluginFrontendContext;
 	let changeDraft!: (value: { status: "ready"; value: string }) => void, unregister = noop;
@@ -52,7 +52,7 @@ async function fixture(kind: "question" | "practice" | "native-practice", initia
 			pluginQuestion={kind === "question" ? { ...question, occurrence: state.key, ...(state.requiresReveal ? { variant: "teach" as const,
 				input: { ...question.input, type: "check" as const, nodeId: "node" } } : {}) } : undefined}
 			pluginDraft={pluginDraft}
-			pluginPractice={kind === "practice" && state.active ? { snapshot: problem, occurrence: state.key, chatId: state.chatId,
+			pluginPractice={kind === "practice" && state.active ? { snapshot: { ...problem, problemId: state.problemId }, occurrence: state.key, chatId: state.chatId,
 				draft: practiceDraft, available: state.available, ready: true, reconciliation: "ready", send: refuse } : undefined}
 			chatId={state.chatId} pluginAvailable={state.available && !dismissOnly} pluginDismissOnly={dismissOnly} pluginReady unreadablePlugin={false} reconciliation="ready"
 			onPluginMicAvailable={(available) => { calls.micAvailable = available; }} onPluginSend={refuse} onPluginDismiss={async () => { calls.dismissals++; }} onRetrySync={noop}
@@ -218,6 +218,7 @@ for (const kind of ["practice", "native-practice"] as const) test(`${kind}: host
 		f.state.active = true;
 		f.state.practiceAfterNext = true;
 		f.state.key = { ...occurrence, messageId: "second-pose", toolCallId: "second-call" };
+		f.state.problemId = "second-problem";
 		await f.refresh();
 		assert.ok(bar(), "the new occurrence is folded before the first paint");
 		assert.equal(field()?.closest("[hidden]") !== null || !field(), true, "no visible form");
@@ -228,5 +229,12 @@ for (const kind of ["practice", "native-practice"] as const) test(`${kind}: host
 		assert.equal(bar(), null);
 		await f.refresh();
 		assert.equal(bar(), null, "the already revealed occurrence is not folded by later hints");
+		if (kind === "practice") {
+			// v1 problemId is minted by the host and stays stable while the
+			// streamed assistant's local message ID becomes canonical.
+			f.state.key = { ...f.state.key, messageId: "saved-second-pose" };
+			await f.refresh();
+			assert.equal(bar(), null, "canonical message adoption must not re-fold an already revealed plugin problem");
+		}
 	} finally { await f.close(); }
 });

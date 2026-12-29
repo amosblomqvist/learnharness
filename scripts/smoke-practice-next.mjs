@@ -79,6 +79,8 @@ test("explicit practice Next arrives folded and can still be opened (real Chromi
 		await seed("chat_next_fresh", previous);
 		await seed("chat_next_click", between);
 		await seed("chat_next_enter", between);
+		await seed("chat_next_dock_wheel", between);
+		await seed("chat_next_discard", between);
 		server = spawn("npm", ["run", "dev", "--", "--hostname", loopback, "--port", String(port)], { cwd: path.resolve(import.meta.dirname, ".."), env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 		for (const stream of [server.stdout, server.stderr]) stream.on("data", chunk => { output += chunk; });
 		const deadline = Date.now() + 60_000;
@@ -102,7 +104,7 @@ test("explicit practice Next arrives folded and can still be opened (real Chromi
 		};
 		await load("chat_next_fresh");
 		await page.waitForSelector(form, { visible: true });
-		for (const [id, submit] of [["chat_next_click", "click"], ["chat_next_enter", "enter"]]) {
+		for (const [id, submit, reveal] of [["chat_next_click", "click", "keyboard"], ["chat_next_enter", "enter", "transcript-wheel"], ["chat_next_dock_wheel", "click", "dock-wheel"], ["chat_next_discard", "click", "discard"]]) {
 			await load(id);
 			await page.waitForSelector(next, { visible: true });
 			await page.evaluate(selector => {
@@ -125,19 +127,48 @@ test("explicit practice Next arrives folded and can still be opened (real Chromi
 			const [, record] = await request(base, `/api/chats/${id}`);
 			assert.equal(record.turnInFlight, false);
 			assert.ok(record.messages.some(m => m.customType === "practice-next"));
-			if (submit === "click") { await page.focus(bar); await page.keyboard.press("Space"); }
-			else {
-				// Real downward wheel input, rather than a synthetic scrollTop
-				// change, is an explicit return to the pending exercise.
-				const coords = await page.$eval(column, el => { const r = el.parentElement.parentElement.getBoundingClientRect(); return { x: Math.round(r.right - 20), y: Math.round(r.top + 50) }; });
-				await page.mouse.move(coords.x, coords.y); await page.mouse.wheel({ deltaY: 50000 });
+			if (reveal === "keyboard") {
+				assert.equal(await page.$eval(bar, el => el !== document.activeElement), true, "do not focus the bar artificially");
+				await page.keyboard.press("Enter"); // the ordinary global Open action
+			} else if (reveal === "discard") {
+				await page.keyboard.press("Escape");
+				await page.waitForSelector('[data-testid="abort-turn-confirm"]', { visible: true });
+				const [dismissed] = await Promise.all([
+					page.waitForResponse(response => response.url() === `${base}/api/chats/${id}/dismiss` && response.request().method() === "POST"),
+					page.click('[data-testid="abort-turn-confirm"]'),
+				]);
+				assert.ok(dismissed.ok(), "discard was accepted by the server, not just shown optimistically");
+				// The route may park the dismissal while the previous turn's
+				// owner settles. Do not start a new turn before it was saved.
+				await page.waitForFunction(async id => {
+					const saved = await (await fetch(`/api/chats/${id}`)).json();
+					return !saved.turnInFlight && saved.messages.some(message => message.customType === "problem-dismissed");
+				}, { polling: 250, timeout: 20_000 }, id);
+				const composer = '[data-testid="composer"] [contenteditable=true]';
+				await page.waitForSelector(composer, { visible: true });
+				await page.focus(composer);
+				await page.keyboard.type("Please pose a different exercise.");
+				await page.keyboard.press("Enter");
+			} else {
+				// Real downward wheel input, not a synthetic scrollTop change.
+				const coords = reveal === "dock-wheel"
+					? await page.$eval(bar, el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })
+					: await page.$eval(column, el => { const r = el.parentElement.parentElement.getBoundingClientRect(); return { x: Math.round(r.right - 20), y: Math.round(r.top + 50) }; });
+				await page.mouse.move(coords.x, coords.y);
+				await page.mouse.wheel({ deltaX: 500, deltaY: 1 });
+				await page.keyboard.down("Shift");
+				await page.mouse.wheel({ deltaY: 300 });
+				await page.keyboard.up("Shift");
+				await delay(400);
+				assert.equal(await page.$(form), null, "horizontal and Shift+wheel gestures must not reveal");
+				await page.mouse.wheel({ deltaY: 50000 });
 			}
 			await page.waitForSelector(form, { visible: true });
 			assert.match(await page.$eval('[data-testid="practice-dock"]', el => el.textContent), /Synthetic second problem/);
 			assert.equal(await page.$eval(`${form} [contenteditable=true]`, el => el.textContent.trim()), "");
-			t.diagnostic(`${submit}: folded after Next; intentional ${submit === "click" ? "focused bar Space" : "wheel"} opened the new empty form`);
+			t.diagnostic(`${submit}: folded after Next; ${reveal} opened the new empty form`);
 		}
-		assert.equal(calls, 2);
+		assert.equal(calls, 5);
 	} catch (error) { t.diagnostic(output.slice(-8000)); throw error; }
 	finally {
 		await browser?.close();
