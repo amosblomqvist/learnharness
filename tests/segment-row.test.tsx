@@ -121,6 +121,17 @@ describe("SegmentRow", () => {
 		assert.deepEqual(["all", "teach", "practice"].map((id) => row.find(`segment-${id}`)!.getAttribute("aria-pressed")), ["true", "false", "false"]);
 	});
 
+	it("draws a segment's icon before its label, and only compact rows are shorter", async () => {
+		const row = await mount(base, "all"), plain = row.find("segment-all")!.className;
+		assert.match(plain, /\bpy-1\b/);
+		await act(async () => root!.render(<SegmentRow compact segments={[{ id: "a", label: "Lesson", icon: <svg /> }, { id: "b", label: "Teach" }]} selected="a" testId="row" segmentTestId={(id) => `segment-${id}`} onSelect={() => {}} />));
+		const [withIcon, without] = [row.find("segment-a")!, row.find("segment-b")!];
+		assert.equal(withIcon.firstElementChild?.tagName.toLowerCase(), "svg");
+		assert.equal(withIcon.textContent, "Lesson");
+		assert.equal(without.children.length, 0);
+		assert.match(without.className, /\bpy-0\.5\b/);
+	});
+
 	it("opens at the selected segment, also when plugins arrive after the first render", async () => {
 		const loaded = await mount(withPlugin, "lang");
 		assert.deepEqual(loaded.scrolls, [{ left: 100, behavior: "instant" }]);

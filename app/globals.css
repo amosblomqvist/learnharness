@@ -274,6 +274,15 @@ body {
 	--lh-composer-tight-gap: calc(0.125rem + var(--lh-composer-room) * 0.05);
 }
 
+/* The Home switch scrolls inside this width. 150px shows Teach and Practice
+   whole; 19rem fits a language's lesson and practice. In between it gives way
+   before the mic lane does (the actions' basis is in stats-bar.tsx). */
+.lh-composer-leading {
+	flex: 0 1000 auto;
+	min-width: 9.375rem;
+	max-width: 19rem;
+}
+
 .lh-composer-actions {
 	display: flex;
 	flex: 1;
@@ -334,8 +343,7 @@ body {
 
 @container lh-composer-layout style(--lh-composer-leading: above) {
 	.lh-composer-toolbar { flex-wrap: wrap; }
-	.lh-composer-leading { flex-basis: 100%; }
-	.lh-composer-leading > div { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+	.lh-composer-leading { flex-basis: 100%; min-width: 0; max-width: none; }
 }
 
 @container lh-composer-layout style(--lh-composer-layout: stacked) {

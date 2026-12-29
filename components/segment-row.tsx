@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { rootRem } from "./question-layout";
@@ -57,19 +57,21 @@ function readRow(row: HTMLElement): { view: RowView; spans: RowSpan[] } {
 }
 
 function scrollRow(row: HTMLElement, left: number, smooth: boolean) {
-	if (Math.abs(left - row.scrollLeft) < EDGE) return;
+	if (!(Math.abs(left - row.scrollLeft) >= EDGE)) return; // or not laid out
 	const still = !smooth || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 	row.scrollTo({ left, behavior: still ? "instant" : "smooth" });
 }
 
 /** One row of choices, each as wide as its label. When they don't fit, the row
  *  scrolls sideways, and an arrow sits over each side that has more. */
-export function SegmentRow<Id extends string>({ segments, selected, onSelect, testId, segmentTestId }: {
-	segments: readonly { id: Id; label: string }[];
+export function SegmentRow<Id extends string>({ segments, selected, onSelect, testId, segmentTestId, compact = false }: {
+	segments: readonly { id: Id; label: string; icon?: ReactNode }[];
 	selected: Id;
 	onSelect: (id: Id) => void;
 	testId: string;
 	segmentTestId: (id: Id) => string;
+	/** Shorter, to sit in a row of 28px controls. */
+	compact?: boolean;
 }) {
 	const rowRef = useRef<HTMLDivElement>(null);
 	const [more, setMore] = useState({ left: false, right: false });
@@ -121,7 +123,7 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 	return (
 		<div className="relative w-fit max-w-full overflow-hidden rounded-md border border-border/60 bg-background">
 			<div ref={rowRef} data-testid={testId} onScroll={measure} className="lh-overlay-scroll flex items-center gap-0.5 overflow-x-auto overscroll-x-contain p-0.5">
-				{segments.map(({ id, label }, i) => (
+				{segments.map(({ id, label, icon }, i) => (
 					<button
 						key={id}
 						type="button"
@@ -136,10 +138,13 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 							reveal(i, true);
 						}}
 						className={cn(
-							"shrink-0 whitespace-nowrap rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
+							"shrink-0 whitespace-nowrap rounded-sm px-2 text-[11px] uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
+							compact ? "py-0.5" : "py-1",
+							icon && "flex items-center gap-1",
 							id === selected ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
 						)}
 					>
+						{icon}
 						{label}
 					</button>
 				))}
