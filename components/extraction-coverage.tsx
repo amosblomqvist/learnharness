@@ -80,8 +80,8 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
-	/** graph.rendering — also read by the sidebar logo's label (#1076). */
-	rendering: boolean;
+	/** Null if the settings file couldn't be read; used by the sidebar logo. */
+	rendering: boolean | null;
 	chunkTokens: number;
 }
 
@@ -91,9 +91,12 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
 		const res = await fetch("/api/settings");
 		if (!res.ok) return null;
-		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
+		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0]; fileAccessError?: string };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		return { enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens };
+		// A null record with a diagnostic isn't first boot. Keep the ring's
+		// existing fallback, but don't promise the graph in the logo label.
+		const unreadable = body.settings == null && Boolean(body.fileAccessError);
+		return { enabled: graph.enabled, rendering: unreadable ? null : graph.rendering, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
