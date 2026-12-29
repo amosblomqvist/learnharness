@@ -14,6 +14,7 @@ dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 let focused: Element | null = null;
 Object.defineProperty(dom.document, "activeElement", { configurable: true, get: () => focused ?? dom.document.body });
 Object.defineProperty(dom.window.HTMLElement.prototype, "focus", { configurable: true, writable: true, value(this: Element) { focused = this; } });
+Object.defineProperty(dom.window.HTMLElement.prototype, "blur", { configurable: true, writable: true, value(this: Element) { if (focused === this) focused = null; } });
 
 async function exercise(toolName: "quiz" | "ask_user_question", multiSelect: boolean, run: (host: HTMLElement, key: (key: string, target?: HTMLElement, extra?: object) => Promise<Event>, submissions: QuestionAnswerData[]) => Promise<void>) {
 	const host = document.createElement("div"); document.body.append(host);
@@ -59,17 +60,32 @@ test("number keys toggle multi-select rows and Other without visible hints", asy
 	});
 });
 
-test("Other keeps line breaks: Shift+Enter is left to the editor, Enter submits", async () => {
+test("Other soft wrap keeps single-line paste, Escape and Enter submission", async () => {
 	await exercise("ask_user_question", false, async (host, key, submissions) => {
-		const editor = host.querySelector<HTMLElement>('[data-testid="other-option"] [role="textbox"]')!;
+		const other = host.querySelector<HTMLElement>('[data-testid="other-option"]')!;
+		const editor = other.querySelector<HTMLElement>('[role="textbox"]')!;
 		Object.defineProperty(editor, "isContentEditable", { value: true });
-		await act(async () => { editor.textContent = "First line\nSecond line"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
-		assert.equal((await key("Enter", editor, { shiftKey: true })).defaultPrevented, false);
+		assert.equal(editor.getAttribute("aria-multiline"), "false");
+		editor.focus();
+		const word = "A".repeat(200);
+		const value = `My answer ${word} ends here`;
+		const paste = new dom.window.Event("paste", { bubbles: true, cancelable: true });
+		Object.assign(paste, { clipboardData: { getData: (type: string) => type === "text/plain" ? `My answer\r\n ${word}\n ends here` : "" } });
+		await act(async () => editor.dispatchEvent(paste));
+		assert.equal(editor.textContent, value, "paste strips line breaks but preserves the long answer");
+		assert.equal(other.getAttribute("aria-checked"), "true");
+		assert.equal((await key("Escape", editor)).defaultPrevented, true);
+		assert.notEqual(document.activeElement, editor);
+		assert.equal(other.getAttribute("aria-checked"), "true", "Escape leaves Other selected");
 		assert.equal(submissions.length, 0);
-		await key("Enter", editor);
-		assert.deepEqual(submissions.map(answer => answer.other), ["First line\nSecond line"]);
-		await key("Enter", editor, { shiftKey: true, metaKey: true });
-		assert.equal(submissions.length, 2, "Mod+Enter submits too");
+		editor.focus();
+		for (const modifiers of [{}, { shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+			const before = submissions.length;
+			assert.equal((await key("Enter", editor, modifiers)).defaultPrevented, true);
+			assert.equal(submissions.length, before + 1);
+			assert.equal(submissions.at(-1)?.other, value);
+			assert.deepEqual(submissions.at(-1)?.answers, []);
+		}
 	});
 });
 

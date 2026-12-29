@@ -203,15 +203,17 @@ precedence; focused fields and the right panel retain their own bindings.
 
 ## Enter and submission
 
-- In the **chat composer**, **question answer/thinking fields** (including
-  **Other…**), and **practice thinking field**, **Enter submits**;
-  **Shift+Enter** inserts a newline; **Mod+Enter** also submits. Select questions still need a valid selection,
+- In the **chat composer**, **question answer/thinking fields**, and **practice
+  thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
+  **Mod+Enter** also submits. Select questions still need a valid selection,
   Other answer or I don't know, as applicable. Chat and opening messages,
   text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.
+- **Other…** wraps long text but doesn't take newlines. **Enter**, including
+  **Shift+Enter**, submits.
 - Search and menu fields keep their Enter.
 
 ### Enter from elsewhere on the page
