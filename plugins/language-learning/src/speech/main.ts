@@ -53,9 +53,11 @@ export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | 
   let pauseSeconds: number = LINE_PAUSE.default;
   let showSpeaker: boolean = SHOW_SPEAKER_DEFAULT;
   const listeners = new Set<() => void>();
-  const adopt = (status: unknown) => {
+  const dialogueOf = (status: unknown): Record<string, unknown> => {
     const dialogue = status && typeof status === "object" ? (status as Record<string, unknown>).dialogue : undefined;
-    const record = dialogue && typeof dialogue === "object" ? dialogue as Record<string, unknown> : {};
+    return dialogue && typeof dialogue === "object" ? dialogue as Record<string, unknown> : {};
+  };
+  const adopt = (record: Record<string, unknown>) => {
     // The pause applies the next time a dialogue's audio loads; no card needs to re-render. Clips spaced with the old
     // pause are let go (`onPauseChanged`), so that next load happens.
     const pause = readLinePause(record.pauseSeconds);
@@ -67,9 +69,17 @@ export function createDisplaySettings(ctx: Pick<PluginFrontendContext, "call" | 
     if (!changed) return;
     for (const listener of [...listeners]) listener();
   };
-  const unsubscribe = ctx.onNotification(event => { if (event.topic === "status-changed") adopt(event.data); });
+  /** What was published while the first read was on its way. That read can be older, so these values win over it. */
+  let published: Record<string, unknown> = {};
+  const unsubscribe = ctx.onNotification(event => {
+    if (event.topic !== "status-changed") return;
+    const record = dialogueOf(event.data);
+    if (!settled) published = { ...published, ...record };
+    adopt(record);
+  });
   // Settles once the saved settings are known (or couldn't be read: then the defaults apply).
-  const loaded = ctx.call("get-status").then(adopt, () => adopt({ dialogue: { showQuestions: "start" } })).finally(() => { settled = true; });
+  const loaded = ctx.call("get-status").then(dialogueOf, () => ({ showQuestions: "start" }))
+    .then(read => adopt({ ...read, ...published })).finally(() => { settled = true; });
   return {
     showQuestions: () => showQuestions,
     showSpeaker: () => showSpeaker,
