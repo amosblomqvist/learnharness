@@ -483,8 +483,9 @@ describe("desktop release workflow", () => {
 			"node scripts/build-server.mjs",
 			"node scripts/smoke-server.mjs --electron",
 		];
+		const steps = standalone.steps;
 		for (const command of requiredOnArm) {
-			const step = standalone.steps.find(candidate => candidate.run === command);
+			const step = steps.find(candidate => candidate.run === command);
 			assert.ok(step, command);
 			assert.equal(step.if, undefined, `${command} must also run on ARM`);
 		}
