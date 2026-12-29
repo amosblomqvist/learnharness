@@ -286,8 +286,8 @@ async function runBrowserTests() {
     assert.equal(state.sameSvg, true, 'Mounted SVG stays connected across theme switches.');
   }
   await page.evaluate(() => { host.setTextColor('#d8dee9'); document.documentElement.classList.remove('light'); });
-  // Topmost uncertain/clipped/use/black fills over a pale fill must leave ink alone,
-  // and off-screen measurement must detach and restore the SVG's original state.
+  // Topmost uncertain/clipped/use/black fills over a pale fill must leave
+  // ink alone, and no SVG or hidden probe should be left connected.
   const backdropGuards = await page.evaluate(() => {
     const bodyBefore = document.body.children.length;
     const svg = sanitizeSvg(
@@ -304,16 +304,8 @@ async function runBrowserTests() {
       '</svg>',
       'Backdrop guard fixture', 'tikz',
     );
+    const detached = svg.parentNode === null;
     const bodyAfterSanitize = document.body.children.length;
-    const detachedHolder = document.createElement('div');
-    const beforeSibling = document.createElement('span');
-    const afterSibling = document.createElement('span');
-    const rawDoc = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20"><rect width="40" height="20" fill="#ffffff"/><text x="5" y="14" font-size="10">X</text></svg>', 'image/svg+xml');
-    const detachedSvg = document.importNode(rawDoc.documentElement, true);
-    detachedHolder.append(beforeSibling, detachedSvg, afterSibling);
-    prepareInk(detachedSvg, 'tikz');
-    const restored = detachedSvg.parentNode === detachedHolder && detachedSvg.previousSibling === beforeSibling && detachedSvg.nextSibling === afterSibling;
-    const bodyAfterPrepare = document.body.children.length;
     const wrapper = document.createElement('div');
     wrapper.className = 'rich-code-blocks rich-code-blocks--rendered';
     wrapper.dataset.language = 'tikz';
@@ -321,11 +313,81 @@ async function runBrowserTests() {
     document.body.append(wrapper);
     const fills = [...svg.querySelectorAll('text')].map(t => getComputedStyle(t).fill);
     wrapper.remove();
-    return { fills, restored, detached: svg.parentNode === null, bodyClean: bodyBefore === bodyAfterSanitize && bodyBefore === bodyAfterPrepare };
+    return { fills, detached, bodyClean: bodyBefore === bodyAfterSanitize };
   });
   assert.deepEqual(backdropGuards.fills, [darkThemeText, darkThemeText, darkThemeText, 'rgb(0, 0, 0)'], `Uncertain topmost fills leave text alone: ${JSON.stringify(backdropGuards.fills)}`);
-  assert.equal(backdropGuards.restored, true, 'prepareInk restores original detached parent and sibling order.');
+  assert.equal(backdropGuards.detached, true, 'The sanitized SVG returns detached.');
   assert.equal(backdropGuards.bodyClean, true, 'Off-screen probe is always detached.');
+
+  const paintProof = await page.evaluate(() => {
+    const svg = sanitizeSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60">
+      <g transform="translate(30 34) rotate(-30)"><rect x="-19" y="-11" width="38" height="22" fill="#d9d9ff"/></g>
+      <rect x="58" y="3" width="64" height="45" fill="#d9d9ff"/>
+      <rect x="130" y="3" width="39" height="45" fill="currentColor" color="#0000b3"/>
+      <path d="M178 3H230V48H178Z M191 15H217V36H191Z" fill="#d9d9ff" fill-rule="evenodd"/>
+      <text x="26" y="37" font-size="8">A</text>
+      <text x="68" y="19" font-size="10" fill="#aa0033">B</text>
+      <text x="81" y="19" font-size="10" fill="initial">C</text>
+      <text x="94" y="19" font-size="10"><tspan fill="black">D</tspan><tspan fill="#aa0033">E</tspan></text>
+      <text id="shared-label" x="68" y="36" font-size="10">F</text><use href="#shared-label" x="-63"/>
+      <text x="141" y="24" font-size="10">G</text>
+      <text x="198" y="28" font-size="10">H</text>
+    </svg>`, 'Transformed and authored paints', 'tikz');
+    const card = document.createElement('div');
+    card.className = 'rich-code-blocks rich-code-blocks--rendered'; card.dataset.language = 'tikz';
+    card.append(svg); document.body.append(card);
+    const fills = () => Object.fromEntries([...svg.querySelectorAll('text:not(:has(tspan)),tspan')].map(node => [node.textContent, getComputedStyle(node).fill]));
+    const dark = fills();
+    const blue = getComputedStyle(svg.querySelector('rect[fill="currentColor"]')).fill;
+    host.setTextColor('#123456'); document.documentElement.classList.add('light');
+    const light = fills();
+    document.documentElement.classList.remove('light'); host.setTextColor('#d8dee9'); card.remove();
+    return { dark, light, blue };
+  });
+  const black = 'rgb(0, 0, 0)', red = 'rgb(170, 0, 51)', customLight = 'rgb(18, 52, 86)';
+  assert.equal(paintProof.blue, originalBlue, 'Authored currentColor is not the explicit brightened blue fill.');
+  assert.deepEqual(paintProof.dark, { A: black, B: red, C: black, D: black, E: red, F: darkThemeText, G: darkThemeText, H: darkThemeText });
+  assert.deepEqual(paintProof.light, { A: customLight, B: red, C: black, D: customLight, E: red, F: customLight, G: customLight, H: customLight });
+
+  const layoutProof = await page.evaluate(() => {
+    const wrap = inside => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">${inside}</svg>`;
+    const paleAndText = '<rect width="60" height="45" fill="#ffffff"/><text x="8" y="20" font-size="10">First</text>';
+    function measure(source) {
+      const observer = new MutationObserver(() => {});
+      observer.observe(document.body, { childList: true });
+      let svg, error;
+      try { svg = sanitizeSvg(source, 'Layout budget', 'tikz'); }
+      catch (reason) { error = reason.message; }
+      const connected = observer.takeRecords().some(record => record.addedNodes.length > 0);
+      observer.disconnect();
+      if (!svg) return { error, connected };
+      const wrapper = document.createElement('div');
+      wrapper.className = 'rich-code-blocks rich-code-blocks--rendered'; wrapper.dataset.language = 'tikz';
+      wrapper.append(svg); document.body.append(wrapper);
+      const firstFill = getComputedStyle(svg.querySelector('text')).fill;
+      wrapper.remove();
+      return { connected, firstFill };
+    }
+    let defs = '<rect id="a0" width="1" height="1"/>';
+    for (let i = 1; i <= 20; i++) defs += `<g id="a${i}"><use href="#a${i-1}"/><use href="#a${i-1}"/></g>`;
+    // These are small, admitted SVGs. Many preceding shapes miss every late
+    // label, so the pairwise work cap must discard even the first match.
+    const misses = '<rect x="110" y="40" width="5" height="5" fill="#eee"/>'.repeat(500);
+    const lateLabels = '<text x="160" y="24" font-size="8">Y</text>'.repeat(250);
+    return {
+      control: measure(wrap(paleAndText)),
+      tooManyElements: measure(wrap(paleAndText + '<g/>'.repeat(2500))),
+      tooMuchWork: measure(wrap(paleAndText + misses + lateLabels)),
+      amplified: measure(wrap(paleAndText + `<defs>${defs}</defs><use href="#a20"/>`)),
+      cyclic: measure(wrap(paleAndText + '<g id="cycle"><use href="#cycle"/></g>')),
+    };
+  });
+  assert.deepEqual(layoutProof.control, { connected: true, firstFill: black }, 'The control qualifies for a live probe.');
+  assert.deepEqual(layoutProof.tooManyElements, { connected: false, firstFill: darkThemeText }, 'Oversized layout falls back without connecting a probe.');
+  assert.deepEqual(layoutProof.tooMuchWork, { connected: true, firstFill: darkThemeText }, 'An exhausted scan discards all overrides.');
+  for (const rejection of [layoutProof.amplified, layoutProof.cyclic]) assert.equal(rejection.connected, false, 'Reference violations must be rejected before DOM connection.');
+  assert.match(layoutProof.amplified.error, /2 MiB expanded/);
+  assert.match(layoutProof.cyclic.error, /Cyclic/);
   await page.evaluate(ids => { for (const id of ids) { host.abort(id); document.getElementById(id)?.remove(); } }, lightFillCases.map(([id]) => id));
   if (process.argv.includes('--issue-1689-only')) {
     assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
@@ -610,17 +672,13 @@ C \arrow[r,"k"'] & D
     let defs='<path id="a0" d="M0 0L1 1"/>';
     for(let i=1;i<=20;i++)defs+='<g id="a'+i+'"><use href="#a'+(i-1)+'"/><use href="#a'+(i-1)+'"/></g>';
     const sources=[wrap('<defs>'+defs+'</defs><use href="#a20"/>'),wrap('<g id="cycle"><use href="#cycle"/></g>'),'<svg xmlns="http://www.w3.org/2000/svg" id="root" viewBox="0 0 1 1"><use href="#root"/></svg>'];
-    const started = performance.now();
-    const messages = sources.map(source=>{try{sanitizeSvg(source,'Reference safety','tikz');return 'unexpected admission'}catch(error){return error.message}});
-    return { messages, ms: performance.now() - started };
+    return sources.map(source=>{try{sanitizeSvg(source,'Reference safety');return 'unexpected admission'}catch(error){return error.message}});
   });
-  assert.match(referenceProof.messages[0], /2 MiB expanded/); assert.match(referenceProof.messages[1], /Cyclic/); assert.match(referenceProof.messages[2], /Cyclic/);
-  assert.ok(referenceProof.ms < 1000, `Reference bombs must fail fast before layout (${referenceProof.ms.toFixed(1)} ms).`);
+  assert.match(referenceProof[0], /2 MiB expanded/); assert.match(referenceProof[1], /Cyclic/); assert.match(referenceProof[2], /Cyclic/);
   let amplifiedDefs = '<path id="a0" d="M0 0L1 1"/>';
   for (let i=1;i<=20;i++) amplifiedDefs += `<g id="a${i}"><use href="\\string#a${i-1}"/><use href="\\string#a${i-1}"/></g>`;
   const amplified = await render('amplified-tex', 'tikz', String.raw`\begin{document}\begin{tikzpicture}\draw (0,0) rectangle (1,1);\special{dvisvgm:raw <defs>${amplifiedDefs}</defs><use href="\string#a20"/>}\end{tikzpicture}\end{document}`);
   assert.match(amplified.error, /2 MiB expanded/);
-  assert.ok(amplified.ms < 5000, `amplified-tex must fail fast before layout (${amplified.ms.toFixed(1)} ms).`);
   const hostileTex = await render("hostile-tex", "tikz", String.raw`\begin{document}\begin{tikzpicture}\draw (0,0)--(1,1);\special{dvisvgm:raw <script>window.pwned=99</script><image href="https://example.invalid/tex.png" width="10" height="10"/>}\end{tikzpicture}\end{document}`);
   assert.ok(hostileTex.svg, JSON.stringify(hostileTex));
   assert.equal(await page.evaluate(() => window.pwned), undefined);

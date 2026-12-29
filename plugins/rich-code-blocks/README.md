@@ -26,11 +26,12 @@ color overrides, in all three families. This includes the chemistry renderer's
 neutral carbon/hydrogen ink. There is no separate Ink color setting.
 Colored atoms and explicitly colored diagram elements retain their colors, except
 visible TikZ `blue!70!black` (`#0000b3` fill/stroke), which becomes `#82baff` in dark
-themes for legibility and keeps its original blue in light themes. Neutral black
-TikZ text and stroke-less filled shapes (such as fraction bars) positioned over
-opaque light fills stay dark (`#000000`) in dark themes and follow theme **Text**
-in light themes. Intentional
-white fills, authored gradients/patterns and functional masks are preserved, not
+themes for legibility and keeps its original blue in light themes. Theme-colored
+TikZ labels and fraction rules stay dark (`#000000`) in dark themes when their
+sampled points lie on the same opaque light fill. The check is approximate and
+keeps ordinary theme **Text** when the backdrop is uncertain or the diagram
+exceeds the measurement limits. Light themes use the same ink as before.
+Intentional white fills, authored gradients/patterns and functional masks are preserved, not
 blanket-erased or inverted. A background deliberately drawn inside a TikZ diagram
 is still part of that diagram; the plugin does not guess which shapes to delete.
 No blend modes or inversion filters are used.
@@ -243,9 +244,12 @@ to **2 KiB UTF-8**; normal Worker deadlines and output checks still apply.
 - Rendered drawings are transparent with theme-inherited neutral ink,
   preserving aspect ratio. Chemistry/music fit available width; wide TikZ scrolls
   to retain math-size labels. Plugin-owned paint variables
-  are applied only after sanitization and before the final expanded-output budget
-  check. Mask luminance and intentional colors/fills are retained. No raw generated
-  tree or interaction listener is mounted. Abort/disposal fences late results.
+  are applied only after sanitization. TikZ contrast measurement may briefly
+  connect a rebuilt, reference-checked SVG in a hidden, inert container; large
+  diagrams and too many geometry checks fall back to ordinary theme ink. The
+  expanded-output budget is checked again after any contrast changes. Mask
+  luminance and intentional colors/fills are retained. No raw generated tree or
+  interaction listener is mounted. Abort/disposal fences late results.
 - Settings are versioned, validated and atomically written in plugin-owned
   `data/settings.json`. Only a changed family toggle is sent to the backend; unrelated
   concurrent-window changes are retained. Accepted revisions synchronize live and
@@ -273,7 +277,8 @@ or a supported default path), built `dist/` files and the project's test depende
 It starts a disposable loopback fixture and temporary Chrome profile to exercise
 actual libraries, SVG admission, timeout/cancellation, font sizing, live/cached theme
 changes, authored colors and rasterized mask alpha. Run just the TikZ blue contrast
-and protected-paint regression with `npm run test:browser -- --tikz-blue-only`.
+and protected-paint regression with `npm run test:browser -- --tikz-blue-only`,
+or the light-fill contrast regression with `npm run test:browser -- --issue-1689-only`.
 A development-only KaTeX dependency
 supplies reference math; its code/fonts are not shipped in the plugin build.
 
