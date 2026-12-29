@@ -34,7 +34,7 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 		<DictationEngineSetting focusRef={engineFocus} />
 		{statuses && KEY_ROWS.map(item => {
 			const status = statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
-			return <KeyTableRow key={item.row} visible={engine === item.engine}
+			return <KeyTableRow key={item.row} visible={engine === item.engine} escapeFolds={setup}
 				label={status.info?.label ?? item.label} docsUrl={status.info?.docsUrl} status={status}
 				expanded={openRow === item.row} onToggle={() => toggleEditor(item.row)}
 				onSave={async value => { const err = await saveKey(item.id, value); if (!err) foldEditor(item.row); return err; }}

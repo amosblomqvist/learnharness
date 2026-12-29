@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useOptionalInteractionLayers } from "@/components/interaction-layers";
+import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import type { AuthKeyStatus } from "@/src/core";
 
 /** A successful response commits the key; callers refresh their masked rows. */
@@ -35,6 +37,7 @@ export function KeyTableRow({
 	hint,
 	status,
 	visible = true,
+	escapeFolds = false,
 	expanded,
 	onToggle,
 	onSave,
@@ -49,6 +52,8 @@ export function KeyTableRow({
 	status: AuthKeyStatus;
 	/** Keep the owner mounted while its dictation engine is not selected. */
 	visible?: boolean;
+	/** Setup has no enclosing Settings editor layer. Fold only this leaf. */
+	escapeFolds?: boolean;
 	expanded: boolean;
 	onToggle: () => void;
 	onSave: (value: string) => Promise<string | null>;
@@ -62,6 +67,14 @@ export function KeyTableRow({
 	const [value, setValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const layers = useOptionalInteractionLayers();
+	const triggerRef = useRef<HTMLButtonElement>(null);
+	const returnFromEscape = useRef(false);
+	useLayoutEffect(() => {
+		if (expanded || !returnFromEscape.current) return;
+		returnFromEscape.current = false;
+		if (isInteractionScopeEligible(triggerRef.current, layers)) triggerRef.current!.focus();
+	}, [expanded, layers]);
 
 	async function save() {
 		if (!value.trim() || busy) return;
@@ -91,7 +104,13 @@ export function KeyTableRow({
 	// right — instead of a second line beneath the row.
 	if (expanded && !envOwned) {
 		return (
-			<div data-testid={testid}>
+			<div data-testid={testid} onKeyDown={event => {
+				if (!escapeFolds || event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+				event.preventDefault();
+				event.stopPropagation();
+				returnFromEscape.current = true;
+				onCancel();
+			}}>
 				<div className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`${testid}-editor`}>
 					<span className="shrink-0 font-ui text-xs text-foreground">{label}</span>
 					<input
@@ -151,6 +170,7 @@ export function KeyTableRow({
 	return (
 		<div data-testid={testid} className={envOwned ? "opacity-40" : undefined}>
 			<button
+				ref={triggerRef}
 				type="button"
 				aria-expanded={expanded}
 				data-testid={`${testid}-row`}

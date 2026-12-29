@@ -19,7 +19,7 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	onClose: () => void;
 }) {
 	const preference = useDictationLanguage();
-	const engine = preference.selectedEngine;
+	const { selectedEngine: engine, loadConfig, saving, error } = preference;
 	const engineFocus = useRef<HTMLButtonElement>(null);
 	const active = useDictationActive();
 	const [openRow, setOpenRow] = useState<string | null>(null);
@@ -32,6 +32,11 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 	useEffect(() => {
 		setOpenRow(row => row === dictationRowForEngine(engine) ? row : null);
 	}, [engine]);
+	useEffect(() => {
+		// Selecting Deepgram in this dialog is a settings write; the write
+		// envelope is not a fresh observation of the effective credential.
+		if (engine === "deepgram" && !saving && !error) void loadConfig(true).catch(() => {});
+	}, [engine, loadConfig, saving, error]);
 	useEffect(() => {
 		if (!keyEngine || !engine) return;
 		const requestedEngine = engine;
@@ -65,8 +70,10 @@ export function DictationSetupDialog({ ownerId, returnFocusTarget, onClose }: {
 			return error;
 		} finally { setWritingKey(false); }
 	}
-	const ready = !active && !preference.saving && !preference.error && !writingKey &&
-		dictationSetupReady(engine, preference.section, keys.pending || keys.failed || keys.engine !== engine ? null : keys.statuses, localReady);
+	const engineReady = engine === "deepgram"
+		? preference.deepgramKeyPresent === true
+		: dictationSetupReady(engine, preference.section, keys.pending || keys.failed || keys.engine !== engine ? null : keys.statuses, localReady);
+	const ready = !active && !preference.saving && !preference.error && !writingKey && engineReady;
 
 	return <SetupDialogFrame title="Set up dictation" testid="dictation-setup-dialog" ownerId={ownerId} onClose={onClose}
 		initialFocusRef={engineFocus} returnFocusTarget={returnFocusTarget} cycleControls>

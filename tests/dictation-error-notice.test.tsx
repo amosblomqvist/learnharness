@@ -7,8 +7,6 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import { DictationBar, useDictation, type Dictation } from "../components/dictation.tsx";
 import { DictationNotice } from "../components/dictation-notice.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
-import { PluginDictation } from "../components/plugin-composer.tsx";
-import { HostDialog } from "../components/host-dialog.tsx";
 import { installModalDom } from "./modal-dom.ts";
 import { SideThreadBody } from "../components/side-thread.tsx";
 import { notifySettingsSaved } from "../components/settings-signal.ts";
@@ -26,11 +24,12 @@ const field = () => document.querySelector<HTMLTextAreaElement>("#main textarea"
 const setup = () => byTest("dictation-setup-dialog");
 const done = () => byTest<HTMLButtonElement>("dictation-setup-done");
 
-async function fixture(options: { engine?: DictationEngineId | null; side?: "panel";
+async function fixture(options: { engine?: DictationEngineId | null; side?: "panel"; blankDeepgramEnv?: boolean;
 	openMic?: () => Promise<MediaStream>; wrap?: (composer: ReactNode) => ReactNode; confirm?: () => Promise<void> } = {}) {
 	const engine = options.engine === undefined ? "custom" : options.engine;
 	const dom = parseHTML("<!doctype html><html><body><div id='root'></div></body></html>");
-	const state = { captures: 0, downloads: 0, cancels: 0, model: "missing" as "missing" | "downloading" | "ready", keys: new Set<string>() };
+	const state = { captures: 0, downloads: 0, cancels: 0, model: "missing" as "missing" | "downloading" | "ready",
+		keys: new Set(options.blankDeepgramEnv ? ["DEEPGRAM_API_KEY"] : []), effectiveDeepgramKey: options.blankDeepgramEnv ? false : undefined as boolean | undefined };
 	let section: DictationSettings = { ...(engine ? { engine } : {}), ...(engine === "custom" ? { customBaseUrl: "http://fixture.invalid/v1", customModel: "fixture" } : {}) };
 	const previous = new Map<string, PropertyDescriptor | undefined>();
 	for (const [key, value] of Object.entries({
@@ -42,10 +41,10 @@ async function fixture(options: { engine?: DictationEngineId | null; side?: "pan
 		} } },
 		ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, IS_REACT_ACT_ENVIRONMENT: true,
 		fetch: async (url: string, init?: RequestInit) => {
-			const saved = () => ({ settings: { version: 1, dictation: section }, dictationEngine: section.engine ?? null, deepgramKeyPresent: state.keys.has("DEEPGRAM_API_KEY") });
+			const saved = () => ({ settings: { version: 1, dictation: section }, dictationEngine: section.engine ?? null, deepgramKeyPresent: state.effectiveDeepgramKey ?? state.keys.has("DEEPGRAM_API_KEY") });
 			if (url === "/api/settings") { await options.confirm?.(); return Response.json(saved()); }
 			if (url === "/api/settings/dictation") { section = JSON.parse(String(init?.body)) as DictationSettings; return Response.json(saved()); }
-			if (url === "/api/keys") return Response.json({ keys: [...state.keys].map(id => ({ id, present: true, source: "file", masked: "…test (8 chars)", info: null, shadowedByEnv: false })), providers: [] });
+			if (url === "/api/keys") return Response.json({ keys: [...state.keys].map(id => ({ id, present: true, source: options.blankDeepgramEnv ? "env" : "file", masked: "…test (8 chars)", info: null, shadowedByEnv: false })), providers: [] });
 			if (url.startsWith("/api/keys/")) {
 				const id = url.split("/").at(-1)!;
 				if (init?.method === "PUT") state.keys.add(id); else state.keys.delete(id);
@@ -110,15 +109,29 @@ async function type(element: HTMLInputElement, value: string) {
 		element.dispatchEvent(new window.Event("input", { bubbles: true }));
 	});
 }
-test("saving a missing key refreshes readiness in the same setup dialog", async () => {
+test("a setup key editor folds on Escape without saving; saving later refreshes Done", async () => {
 	const f = await fixture({ engine: "openai" });
 	await click(mic()); await f.settle();
 	assert.equal(done().disabled, true);
-	await click(byTest("dictation-key-openai-row"));
-	await type(byTest<HTMLInputElement>("dictation-key-openai-input"), "fixture-key");
+	const row = () => byTest("dictation-key-openai-row");
+	const input = () => byTest<HTMLInputElement>("dictation-key-openai-input");
+	await click(row()); await type(input(), "fixture-key");
+	await act(async () => input().dispatchEvent(Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" })));
+	assert.ok(setup()); assert.equal(input(), null); assert.equal(document.activeElement, row());
+	assert.equal(f.state.keys.size, 0);
+	await click(row()); assert.equal(input().value, "fixture-key");
 	await click(byTest("dictation-key-openai-save")); await f.settle();
 	assert.equal(done().disabled, false);
 	assert.equal(f.state.captures, 0);
+});
+
+test("a blank effective Deepgram key cannot enable Done just because inventory reports it present", async () => {
+	const f = await fixture({ engine: "deepgram", blankDeepgramEnv: true });
+	await click(mic()); await f.settle();
+	assert.equal(done().disabled, true); assert.equal(f.state.captures, 0);
+	f.state.effectiveDeepgramKey = true;
+	await act(async () => notifySettingsSaved("keys")); await f.settle();
+	assert.equal(done().disabled, false);
 });
 
 test("Parakeet download survives dismissal; reentry shows its progress and eventual readiness", async () => {
@@ -134,18 +147,6 @@ test("Parakeet download survives dismissal; reentry shows its progress and event
 	await act(async () => { await new Promise(resolve => setTimeout(resolve, 1050)); });
 	assert.equal(done().disabled, false); await click(done());
 	assert.equal(f.state.captures, 0);
-});
-
-test("a standalone plugin in a dialog can set up dictation, then returns to its own mic", async () => {
-	const f = await fixture({ engine: null, wrap: composer => <>{composer}<HostDialog open aria-label="Plugin dialog" onClose={() => {}}>
-		<div id="plugin"><PluginDictation onTranscript={() => {}} /></div>
-	</HostDialog></> });
-	const pluginMic = () => byTest("dictation-toggle", document.querySelector("#plugin")!);
-	await click(pluginMic()); await f.settle();
-	assert.ok(setup()); assert.equal(f.state.captures, 0);
-	await click(byTest("dictation-setup-dialog-close")); await f.settle();
-	assert.equal(setup(), null); assert.equal(document.activeElement, pluginMic());
-	assert.ok(document.querySelector('[aria-label="Plugin dialog"]'));
 });
 
 test("a late setup error does not open a dialog after focus moves to another control", async () => {

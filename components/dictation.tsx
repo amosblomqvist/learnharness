@@ -378,29 +378,32 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 		const ro = new ResizeObserver(fit); ro.observe(el);
 		return () => ro.disconnect();
 	}, [active]);
-	if (!active) {
-		return <Hint label="Dictate" action="toggle-dictation" side="top">
-			<button type="button" onClick={toggle} disabled={disabled || blocked} aria-label="Dictate" data-testid="dictation-toggle"
-				className="flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground">
-				<MicIcon aria-hidden className="size-3.5 shrink-0" />
-				<span className="lh-dictate-label max-w-full truncate">Dictate</span>
-			</button>
-		</Hint>;
-	}
-	return <div className="flex w-full min-w-0 items-center gap-2" data-testid="dictation-bar">
-		<Hint label="Stop dictation (Esc)" side="top">
-			<button ref={controlRef} type="button" onClick={toggle} disabled={phase === "stopping"} aria-label="Stop dictation" data-testid="dictation-toggle"
-				className="lh-dictation-stop flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20">
-				{phase === "stopping" ? <Loader2Icon aria-hidden className="size-3.5 animate-spin" /> : <>
-					<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />
-					<SquareIcon aria-hidden className="lh-dictation-stop-square hidden size-3.5" fill="currentColor" />
+	// Keep the invoking button mounted while connecting. A modal FocusScope
+	// would otherwise replace lost focus, revoking the setup start's ticket.
+	return <div className={active ? "flex w-full min-w-0 items-center gap-2" : "contents"} data-testid={active ? "dictation-bar" : undefined}>
+		<Hint label={active ? "Stop dictation (Esc)" : "Dictate"} action={active ? undefined : "toggle-dictation"} side="top">
+			<button ref={active ? controlRef : undefined} type="button" onClick={toggle}
+				disabled={active ? phase === "stopping" : disabled || blocked} aria-label={active ? "Stop dictation" : "Dictate"} data-testid="dictation-toggle"
+				className={active
+					? "lh-dictation-stop flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-destructive/10 px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/20"
+					: "flex h-7 w-full items-center justify-center gap-1.5 rounded-md border border-border/50 bg-card/50 text-xs text-muted-foreground/70 shadow-lg backdrop-blur transition-colors hover:border-border hover:text-muted-foreground"}>
+				{active ? <>
+					{phase === "stopping" ? <Loader2Icon aria-hidden className="size-3.5 animate-spin" /> : <>
+						<MicIcon aria-hidden className="lh-dictation-stop-mic size-3.5" />
+						<SquareIcon aria-hidden className="lh-dictation-stop-square hidden size-3.5" fill="currentColor" />
+					</>}
+					<span className="lh-dictation-stop-label">Stop</span>
+				</> : <>
+					<MicIcon aria-hidden className="size-3.5 shrink-0" />
+					<span className="lh-dictate-label max-w-full truncate">Dictate</span>
 				</>}
-				<span className="lh-dictation-stop-label">Stop</span>
 			</button>
 		</Hint>
-		<span className="lh-dictation-recording-dot size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
-		<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
-			{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}
-		</div>
+		{active && <>
+			<span className="lh-dictation-recording-dot size-1.5 shrink-0 animate-pulse rounded-full bg-destructive" aria-hidden />
+			<div ref={meterRef} className="flex h-4 min-w-0 flex-1 items-center gap-[2px]" data-testid="dictation-meter">
+				{levels.slice(-cellCount).map((v, i) => <span key={i} className="min-w-0 flex-1 rounded-full bg-foreground/40" style={{ height: `${2 + Math.round(v * 14)}px` }} />)}
+			</div>
+		</>}
 	</div>;
 }
