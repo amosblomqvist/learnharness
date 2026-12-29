@@ -190,6 +190,8 @@
 .lr-words-group__count { font-size: 11px; font-weight: 400; color: var(--muted-foreground); }
 .lr-words-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); gap: 10px; }
 @container lr-word-results (max-width: 440px) { .lr-words-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } }
+/* Two tiles narrower than 96px can't hold a track's name, its steps and the miss mark side by side. */
+@container lr-word-results (width < 200px) { .lr-words-grid { grid-template-columns: minmax(0, 1fr); } }
 .lr-words-tile { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--card); transition: border-color 150ms; }
 .lr-words-tile:hover { border-color: var(--ring); }
 .lr-words-tile[data-open="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
@@ -239,6 +241,8 @@
 }
 .lr-words-panel__top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 16px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); background: var(--background); }
 .lr-words-panel__nav { display: flex; align-items: center; gap: 6px; }
+/* Below 142px the three buttons no longer fit with their gaps, and Close would sit outside the panel. */
+@container lr-word-panel (width < 142px) { .lr-words-panel__top { gap: 0; padding-inline: 2px; } .lr-words-panel__nav { gap: 0; } }
 .lr-words-more:focus-visible, .lr-words-session:focus-visible, .lr-words-regenerate:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-panel:focus, .lr-words-results:focus { outline: none; }
 .lr-words-panel__body { min-width: 0; padding: 12px 18px 32px; }
@@ -331,6 +335,7 @@
 .lr-words-button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 100%; padding: 2px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--foreground); font: inherit; font-size: 12px; text-align: left; white-space: normal; cursor: pointer; }
 .lr-words-button:hover { background: var(--accent); }
 .lr-words-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+@container lr-word-panel (width < 160px) { .lr-words-button { padding-inline: 6px; overflow-wrap: anywhere; } }
 .lr-words-pbox__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .lr-words-pbox__row:first-child { margin-top: 0; }
 .lr-words-pbox__row > * { min-width: 0; }
