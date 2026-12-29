@@ -38,6 +38,7 @@ import { ClaudeCodeError } from "../src/agent/claude-code/constants.ts";
 import { rejectedSendToUserReason } from "../src/agent/claude-code/rejected-output.ts";
 import { LIVE_PROCESS_IDLE_TIMEOUT_MS, liveProcessIdleTimeoutMs } from "../src/agent/claude-code/live-processes.ts";
 import { CLAUDE_CODE_MODELS, createClaudeCodeProvider } from "../src/agent/claude-code/provider.ts";
+import { asAgentMessages, cliModelField, toLlmMessages } from "../src/core/native-messages.ts";
 import { authEnvRecord } from "../src/core/auth-env.ts";
 import { ClaudeLaunchError } from "../src/agent/claude-code/launch.ts";
 import { createClaudeCodeStreamFunction, toClaudeArgs, toEffort, type RunClaude } from "../src/agent/claude-code/stream.ts";
@@ -1895,6 +1896,29 @@ test("a mismatched MCP identity cannot admit a streamed call", async (t) => {
 	assert.equal(events.some((event) => event.type === "toolcall_end"), false);
 	assert.match(getErrorMessage(events) ?? "", /does not match its streamed tool intent/);
 	await assertCleanedUp(getOnlyCall(calls));
+});
+
+test("a refreshed CLI model list keeps a held process, and records the version that replied", async (t) => {
+	const read: ToolUse = { id: "toolu_refreshed_list", name: "read", arguments: { path: "a" } };
+	const { runClaude, calls } = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), ...readFixtureLines("text.jsonl")]);
+	const stream = createClaudeCodeStreamFunction(runClaude);
+	const message = await runTurn(stream, [HI]);
+	const refreshed = { ...getModel(), name: "Claude Opus 5.6", thinkingLevelMap: { ...getModel().thinkingLevelMap, xhigh: null } };
+	const done = getLastEvent(await collectEvents(stream(refreshed, normalizeContext({
+		systemPrompt: "You are a tutor.", messages: [HI, message, toToolResult(read, "A")], tools: [READ_TOOL],
+	}), { sessionId: SESSION_ID })));
+	assert.ok(done.type === "done");
+	await assertCleanedUp(getOnlyCall(calls));
+	assert.equal(done.message.model, getModel().id, "the alias stays the selection");
+	assert.deepEqual(cliModelField([done.message]), { cliModel: "claude-haiku-5-5" });
+	assert(!("cliModel" in toLlmMessages(asAgentMessages([{ ...done.message, id: "saved" }]))[0]!), "never sent back to a model");
+});
+
+test("a model without thinking levels runs without --effort", async (t) => {
+	const { runClaude, calls } = createFakeRun(t, readFixtureLines("text.jsonl"));
+	const model = { ...getModel(), thinkingLevelMap: { off: null, minimal: null, low: null, medium: null, high: null, xhigh: null, max: null } };
+	await collectEvents(createClaudeCodeStreamFunction(runClaude)(model, normalizeContext({ messages: [HI], tools: [] })));
+	assert.equal(getOnlyCall(calls).args.includes("--effort"), false);
 });
 
 for (const change of ["model", "effort", "system prompt", "tool schema", "tool description", "history", "authentication environment", "routing environment"] as const) {

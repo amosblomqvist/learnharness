@@ -78,6 +78,7 @@ import { COMPACTION_RESERVE_TOKENS } from "../core/compaction.ts";
 import { catalogContextLimits, refreshConnectionCatalog } from "./model-catalog.ts";
 import { emit } from "../core/events.ts";
 import { asAgentMessages, type LhMessage } from "../core/native-messages.ts";
+import { cliModelField } from "../core/native-messages.ts";
 import { QUERY_SESSIONS_TOOL, QUESTION_TOOLS } from "../core/pending.ts";
 import {
 	ChatInputError,
@@ -1129,7 +1130,7 @@ export async function handleChatInput(
 				if (saved && steps.length) stores.chatStore.appendTurnUsage(chatId, {
 					id: turnUsageId,
 					messageId: stamped.find(message => message.role === "assistant")?.id ?? turnUsageId,
-					at: new Date().toISOString(), model: modelId, steps,
+					at: new Date().toISOString(), model: modelId, ...cliModelField(stamped), steps,
 				}, writeOptions);
 			} catch (error) { console.error(`[chat ${chatId}] native cancellation settlement failed`, error); }
 			finally {
@@ -1250,6 +1251,7 @@ export async function handleChatInput(
 						messageId: response.id,
 						at: new Date().toISOString(),
 						model: modelId,
+						...cliModelField(stamped),
 						steps,
 					}, writeOptions);
 				}

@@ -52,7 +52,7 @@ import { CacheRetentionMenu, cacheRetentionLabel } from "./cache-retention-menu.
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
-import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
+import { populateLevel, shownLevel } from "@/components/thinking-default";
 import { RefreshCw } from "lucide-react";
 import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import { Hint } from "@/components/ui/hint";
@@ -75,7 +75,7 @@ import {
 	type SearchEngineId,
 } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { prettyModel } from "@/components/usage-format";
+import { modelHint, modelLabel } from "@/components/usage-format";
 import { cn } from "@/lib/utils";
 import { SettingsGroup, SettingsRow, SettingsMenuTrigger, SettingsSegmentedControl, Toggle, CommitInput } from "./controls.tsx";
 import { ModelMenuList, ThinkingMenuList } from "./model-menu";
@@ -633,8 +633,8 @@ export function AgentSection({
 							>
 								{slot !== "strong" && <><ChatGPTBackgroundAccess provider={coord?.provider} /><NativeSubscriptionBackgroundAccess provider={coord?.provider} /></>}
 								<MenuTrigger
-									value={modelId ? prettyModel(modelId) : ""}
-									hint={modelId ? `${provider}:${modelId}` : undefined}
+									value={modelId ? modelLabel(modelId, chosen) : ""}
+									hint={modelId ? modelHint(provider, modelId, chosen) : undefined}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} model`}
 									testid={`slot-model-${slot}`}
@@ -646,7 +646,7 @@ export function AgentSection({
 									// Legacy display (chunk 2 item 4): no stored level + a known
 									// model → the RESOLVED level (the ordering's first supported —
 									// what the engine build runs). Display-only until a pick writes.
-									value={thinking || (chosen ? defaultOrderLevel(levels) : "")}
+									value={shownLevel(thinking || undefined, chosen?.supportedLevels) ?? ""}
 									emptyLabel="—"
 									ariaLabel={`${SLOT_META[slot].label} thinking`}
 									testid={`slot-thinking-${slot}`}
@@ -694,7 +694,7 @@ export function AgentSection({
 												// fresh pick writes a level — the stored one rides as-is
 												// (the write clamps server-side), else the ordering's level.
 												const next = populateLevel(thinking || undefined, entry.supportedLevels);
-												onModelsChange(composeSlotModel(models, slot, entry.provider, entry.id, next));
+												onModelsChange(composeSlotModel(models, slot, entry.provider, entry.id, next ?? ""));
 												setOpenMenu(null);
 											}}
 											footer={
@@ -717,7 +717,7 @@ export function AgentSection({
 											levels={levels.map(String)}
 											// The ✓ sits on the RESOLVED level for legacy unset records —
 											// the same one the trigger shows.
-											effectiveLevel={thinking || (chosen ? defaultOrderLevel(levels) : undefined)}
+											effectiveLevel={shownLevel(thinking || undefined, chosen?.supportedLevels)}
 											onPick={(level) => {
 												onModelsChange(composeSlotModel(models, slot, provider, modelId, level));
 												setOpenMenu(null);

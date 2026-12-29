@@ -28,6 +28,7 @@ import type { SettingsValidation } from "../src/server/model-catalog.ts";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { DEFAULT_THINKING_ORDER } from "../src/core/settings.ts";
 const { piEngineForSpec, piModels } = await import("../src/agent/models.ts");
+const { setClaudeModels } = await import("../src/agent/claude-code/model-info.ts");
 import { BACKGROUND_MODEL_ROLES } from "../src/core/settings.ts";
 import { resolveSettings } from "../src/core/settings-resolution.ts";
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
@@ -467,6 +468,25 @@ describe("the claude-code provider (native CLI authentication, no LearnHarness k
 		const engine = piEngineForSpec({ provider: "claude-code", id: "sonnet" });
 		assert.equal(engine.model.provider, "claude-code");
 		assert.equal(engine.model.id, "sonnet");
+	});
+
+	it("accepts a new pick only when the CLI lists it, and keeps a saved one", () => {
+		const slot = (id: string, thinkingLevel?: "high") => ({ strong: { model: { provider: "claude-code", id }, ...(thinkingLevel ? { thinkingLevel } : {}) } });
+		setClaudeModels([
+			{ id: "opus", resolvedModel: "claude-opus-5-6", label: "Opus 5.6", older: false },
+			{ id: "claude-haiku-4-5-20251001", resolvedModel: "claude-haiku-4-5-20251001", label: "Haiku 4.5", levels: [], older: true },
+		]);
+		try {
+			withClaudeInstalled(true, () => {
+				assert.equal(validateModelsSettings(slot("claude-haiku-4-5-20251001")).ok, true);
+				const retired = slot("claude-3-opus-20240229");
+				assert.equal(validateModelsSettings(retired).ok, false);
+				assert.equal(validateChatSettings({ model: retired.strong.model }).ok, false);
+				assert.equal(validateModelsSettings(retired, retired).ok, true, "an unchanged saved pick never blocks other settings");
+				assert.deepEqual(clampModelsLevels(slot("claude-haiku-4-5-20251001", "high")), slot("claude-haiku-4-5-20251001", "high"), "the level waits for a model that has levels");
+				assert.equal(firstComposerModel(slot("opus")).shortName, "Opus 5.6", "the first paint already has the version");
+			});
+		} finally { setClaudeModels([]); }
 	});
 
 	it('providerKeyPresent("claude-code") requires both explicit opt-in and executable presence', () => {

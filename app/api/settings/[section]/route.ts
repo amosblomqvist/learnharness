@@ -48,6 +48,8 @@ import {
 	writeSettingsRecord,
 	type SettingsBodyResult,
 } from "@/src/server";
+import { CLAUDE_CODE_PROVIDER } from "@/src/core";
+import { refreshConnectionCatalog } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +70,8 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	if (!parsed.ok) {
 		return Response.json({ error: parsed.error }, { status: 400 });
 	}
+	// The first check after a restart needs the CLI's model list.
+	if (section === "chat" || section === "models") await refreshConnectionCatalog(CLAUDE_CODE_PROVIDER);
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };
 	let agentHealed: AgentSettings | undefined;

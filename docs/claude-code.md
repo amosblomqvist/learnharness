@@ -7,11 +7,20 @@ LearnHarness can use an externally installed **Claude Code CLI** as a model prov
 1. [Install and authenticate Claude Code](https://code.claude.com/docs/en/setup) outside LearnHarness, on **the machine running the LearnHarness server**, under its OS user. No always-running CLI process is needed.
 2. Make the executable discoverable in that server's `PATH` or a common user/native installation location. On Windows, a directly runnable `claude.exe` is required; `claude.cmd` alone does not qualify. LearnHarness also checks WinGet Links (`%LOCALAPPDATA%\Microsoft\WinGet\Links`, with `~\AppData\Local` as the default root), Scoop shims (`%SCOOP%\shims` or `~\scoop\shims`), and the native executable inside a global npm install (`<npm prefix>\node_modules\@anthropic-ai\claude-code\bin`), which the `claude.cmd` shim launches. Desktop launch environments may differ from terminals.
 3. Enable **Settings → Providers → External CLI → Claude Code**. This app-wide opt-in is **off by default**. Use **Check again** to refresh installation status.
-4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions.
+4. Select a Claude Code model: `opus`, `sonnet`, `haiku`, or `fable`. These are CLI aliases, not pinned underlying versions. See [Model names and versions](#model-names-and-versions).
 
 The minimum version is **2.1.259** ([contract](../src/core/contracts/claude-code.ts)). The check runs only `--version`, not authentication or inference. Version output such as `2.1.310 (Claude Code)` or `claude 2.1.330.1781` is accepted; the optional fourth numeric build component is ignored for display and minimum-version comparison. Settings and fresh model processes both check candidates in discovery order (PATH first, then known installation locations) and select the first executable meeting the minimum version, skipping old or unverifiable candidates. If none qualifies, model launch is refused. Passing proves neither account access, quota, billing method, nor complete protocol compatibility.
 
 Install, update, sign in, and change CLI accounts externally. LearnHarness has no CLI account-status or reauthentication control. Disabling the opt-in blocks future requests without rewriting model selections or signing out the CLI; it does not interrupt an already admitted turn. Use normal cancellation for running work.
+
+### Model names and versions
+
+LearnHarness asks the installed CLI for its model list and shows the CLI's version, such as **Opus 5.6** for `opus`. Hovering shows the full ID. The menu also lists other models the CLI reports, with older versions at the end. Picking an alias follows Claude's updates, while picking a full ID such as `claude-opus-5-5` keeps that version.
+
+- The request sends only `initialize`, so no model runs. LearnHarness keeps the answer for ten minutes. If the CLI doesn't answer within five seconds, the last list stays, or the four aliases if there is none.
+- Each model offers only the thinking levels the CLI lists for it. A model without levels, such as Haiku 4.5, shows a dash and runs without `--effort`.
+- A new pick must be one of the four aliases or in the CLI's list. An already saved model still runs when it isn't listed, and the CLI decides whether it is available. The list doesn't prove your account can use a model.
+- **Session stats → Turns** shows the version the CLI reported for each turn. If it changed during a turn, the last one is shown. Turns saved before this was recorded, and background jobs, show the alias.
 
 ## What goes through the CLI
 

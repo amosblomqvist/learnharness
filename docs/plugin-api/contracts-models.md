@@ -130,6 +130,9 @@ export interface ModelCatalogEntry {
     } | null;
     contextWindow: number | null;
     maxTokens: number | null;
+    shortName?: string;
+    resolvedModel?: string;
+    older?: boolean;
 }
 ```
 
@@ -148,6 +151,9 @@ export interface ModelCatalogEntry {
 - [cost.cacheWrite](#modelcatalogentry-costcachewrite)
 - [contextWindow](#modelcatalogentry-contextwindow)
 - [maxTokens](#modelcatalogentry-maxtokens)
+- [shortName](#modelcatalogentry-shortname)
+- [resolvedModel](#modelcatalogentry-resolvedmodel)
+- [older](#modelcatalogentry-older)
 
 ### ModelCatalogEntry id
 
@@ -182,6 +188,7 @@ input: ("text" | "image")[];
 ### ModelCatalogEntry supportedLevels
 
 Thinking levels accepted by this model, as reported by the host catalog.
+Empty when the model has no levels to choose from.
 
 ```ts
 supportedLevels: ThinkingLevel[];
@@ -236,6 +243,31 @@ contextWindow: number | null;
 
 ```ts
 maxTokens: number | null;
+```
+
+### ModelCatalogEntry shortName
+
+Claude Code only: short name with its version, such as "Opus 5.6".
+Absent until the installed CLI reports the model.
+
+```ts
+shortName?: string;
+```
+
+### ModelCatalogEntry resolvedModel
+
+Claude Code aliases only: the full model ID the alias uses now.
+
+```ts
+resolvedModel?: string;
+```
+
+### ModelCatalogEntry older
+
+Claude Code only: an earlier version, listed after other models.
+
+```ts
+older?: boolean;
 ```
 
 ## ModelCatalogResponse

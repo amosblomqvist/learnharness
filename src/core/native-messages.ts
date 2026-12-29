@@ -123,6 +123,9 @@ export type LhMessage = (UserMessage | AssistantMessage | ToolResultMessage | Lh
 	/** Antigravity ACP usage_update.used: actual context occupancy, separate
 	 * from cumulative prompt usage. App-only metadata; not model input. */
 	cliContextUsed?: number;
+	/** The full model ID Claude Code reported for this response. App-only
+	 * metadata, never sent back to a model. */
+	cliModel?: string;
 	/** Host-owned occurrence annotations, never model input. */
 	lhQuestions?: PluginQuestionOccurrenceMap;
 	/** Exact binding for genuine plugin-question results (details stays public envelope). */
@@ -150,6 +153,13 @@ export function cliContextWindowOf(messages: readonly LhMessage[]): { model: str
 			? { model: `${message.provider}:${message.model}`, tokens } : null;
 	}
 	return null;
+}
+
+/** The `cliModel` field for a usage entry, from the last of its replies that has one. */
+export function cliModelField(messages: readonly object[]): { cliModel?: string } {
+	const cliModel = messages.findLast((message): message is { cliModel: string } =>
+		"cliModel" in message && typeof message.cliModel === "string" && message.cliModel !== "")?.cliModel;
+	return cliModel ? { cliModel } : {};
 }
 
 /** A record message list is assignable to the agent's context — that IS
@@ -980,7 +990,7 @@ export function toLlmMessages(messages: readonly AgentMessage[]): Message[] {
 			continue;
 		}
 		// Strip app-only id/CLI context metadata: the wire carries the native shape only.
-		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, lhPracticeTarget: _lhPracticeTarget, lhPracticePose: _lhPracticePose, lhPracticeClose: _lhPracticeClose,
+		const { id: _id, cliContextWindow: _cliContextWindow, cliContextUsed: _cliContextUsed, cliModel: _cliModel, lhQuestions: _lhQuestions, lhQuestionOccurrence: _lhQuestionOccurrence, lhPracticeTarget: _lhPracticeTarget, lhPracticePose: _lhPracticePose, lhPracticeClose: _lhPracticeClose,
 			lhPracticeAttempt: _lhPracticeAttempt, lhPracticePoseAttempts: _lhPracticePoseAttempts, lhPracticeCloseAttempts: _lhPracticeCloseAttempts, ...native } = m as LhMessage;
 		// Learner citations are links in the record; the wire carries them
 		// expanded (core/citations.ts) — the one model-facing rewrite.

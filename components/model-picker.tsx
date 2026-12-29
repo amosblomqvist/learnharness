@@ -3,7 +3,7 @@
 import { createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { ChatSettings, ModelCatalogEntry, ModelCatalogResponse, ModelsSettings, UserSettings } from "@/src/core";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { prettyModel } from "@/components/usage-format";
+import { modelHint, modelLabel } from "@/components/usage-format";
 import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-menu";
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
@@ -14,18 +14,18 @@ import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
 import { useModelCatalog } from "@/components/model-catalog";
 export { useModelCatalog } from "@/components/model-catalog";
-import { defaultOrderLevel, populateLevel, THINKING_LABEL } from "@/components/thinking-default";
+import { populateLevel, shownLevel, THINKING_LABEL } from "@/components/thinking-default";
 
 /** A server-read display seed, not the record which authorizes sends/picks. */
-type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[] };
+type ModelDisplaySeed = ChatSettings & { levels?: readonly ThinkingLevel[]; shortName?: string };
 export const ComposerModelSeed = createContext<ModelDisplaySeed | undefined>(undefined);
 
 export function ComposerModelDisplay({ seed, children }: { seed: ModelDisplaySeed; children: ReactNode }) {
 	return <ComposerModelSeed.Provider value={seed}>{children}</ComposerModelSeed.Provider>;
 }
 
-export function composerModelLabel(id?: string) {
-	return id ? prettyModel(id) : "—";
+export function composerModelLabel(id?: string, entry?: { shortName?: string }) {
+	return id ? modelLabel(id, entry) : "—";
 }
 
 /** The UI uses a monospace font. For an id that needs font fallback, budget
@@ -137,26 +137,26 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// stored level shows the RESOLVED level — the ordering's first supported
 	// — because that is exactly what the engine build would run. Display-
 	// only: the record stays unset until a fresh pick populates it.
-	const effectiveLevel = storedLevel ?? (entry ? defaultOrderLevel(levels) : undefined);
+	const effectiveLevel = shownLevel(storedLevel, entry?.supportedLevels);
 
 	// Catalog validation and shortcuts still use the live record above. Seed
 	// the paint and row budget together so even the pre-hydration toolbar has
 	// the right height. Learning a ladder from GET /api/models must not restack
-	// it; a different model is the only thing that starts a different budget.
+	// it; only a different model, or a longer name for it, starts a new budget.
 	const recordReady = chatId
 		? !!(session && (models !== undefined || (session.settings?.model && session.settings.thinkingLevel !== undefined)))
 		: models !== undefined;
 	const displayModel = recordReady ? override?.model : seed?.model;
 	const displayId = displayModel?.id;
 	const displayProvider = displayModel?.provider;
-	const seededLevel = seed?.levels && displayId === seed.model?.id && displayProvider === seed.model?.provider
-		? defaultOrderLevel(seed.levels) : undefined;
-	const displayLevel = (recordReady ? effectiveLevel : seed?.thinkingLevel) ?? seededLevel;
-	const displayLabel = composerModelLabel(displayId);
+	const seeded = displayId === seed?.model?.id && displayProvider === seed?.model?.provider ? seed : undefined;
+	const displayLevel = shownLevel(recordReady ? storedLevel : seed?.thinkingLevel, entry?.supportedLevels ?? seeded?.levels);
+	const displayEntry = displayId === effectiveId && displayProvider === effectiveProvider ? entry : undefined;
+	const displayLabel = composerModelLabel(displayId, displayEntry ?? seeded);
 	const thinkingLabel = displayLevel === undefined ? "—" : (THINKING_LABEL[displayLevel] ?? displayLevel);
-	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}` : undefined);
+	const fitIdentity = useRef(seed?.model ? `${seed.model.provider}:${seed.model.id}:${composerModelLabel(seed.model.id, seed)}` : undefined);
 	useLayoutEffect(() => {
-		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}` : undefined;
+		const identity = displayProvider && displayId ? `${displayProvider}:${displayId}:${displayLabel}` : undefined;
 		if (fitIdentity.current === identity) return;
 		fitIdentity.current = identity;
 		onFit?.(modelLabelCells(displayLabel), longestThinkingLabel(entry?.supportedLevels, displayLevel));
@@ -322,7 +322,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 		<div ref={containerRef} className="lh-composer-model relative flex items-center gap-1.5" data-testid="model-control"
 			style={{ "--lh-thinking-label-width": `${modelLabelCells(thinkingLabel)}ch` } as CSSProperties}>
 			<Hint
-				label={displayId ? `${displayProvider ? `${displayProvider}:` : ""}${displayId}` : "Model selector"}
+				label={displayId ? displayProvider ? modelHint(displayProvider, displayId, displayEntry) : displayId : "Model selector"}
 				action="open-model-picker"
 				side="bottom"
 			>
@@ -388,7 +388,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 						levels={catalog ? levels : []}
 						effectiveLevel={effectiveLevel}
 						onPick={(level) => apply(effectiveProvider ?? "", effectiveId ?? "", level as ThinkingLevel)}
-						empty={catalog ? (effectiveId ? `${prettyModel(effectiveId)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
+						empty={catalog ? (effectiveId ? `${modelLabel(effectiveId, entry)} has no thinking levels.` : "Pick a model first.") : "Loading…"}
 					/>
 					{error && <div className="mt-1 text-destructive">{error}</div>}
 				</MenuShell>

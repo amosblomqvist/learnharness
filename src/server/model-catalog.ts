@@ -31,6 +31,7 @@ export async function refreshConnectionCatalog(provider?: string, { notifyCatalo
 		// The subscription bridge still trusts only the bundled OpenAI catalog.
 		!provider || provider === "chatgpt" ? refreshChatGPTModels(getBuiltinModels("openai").filter((m): m is Model<"openai-responses"> => m.api === "openai-responses"), notifyCatalogReaders) : Promise.resolve(),
 		!provider || nativeSubscriptionId(provider) ? refreshSubscriptionModels() : Promise.resolve(),
+		!provider || provider === CLAUDE_CODE_PROVIDER ? refreshClaudeCodeModels() : Promise.resolve(),
 		// AGY discovery can cold-start slowly. Only an explicit native admission
 		// or its dedicated status route waits for it, never the shared picker.
 		provider === ANTIGRAVITY_PROVIDER ? refreshAntigravityCatalog() : Promise.resolve(),
@@ -59,6 +60,8 @@ import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolut
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
+import { claudeModels } from "../agent/claude-code/model-info.ts";
+import { refreshClaudeCodeModels } from "./claude-code-models.ts";
 import { antigravityAvailable, antigravityCatalogError, antigravityDiscoveryNeeded, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { antigravityModel, antigravityModels } from "../agent/antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
@@ -77,7 +80,8 @@ export function firstComposerModel(models: ModelsSettings | undefined, session?:
 	const model = session?.model ?? models?.strong?.model;
 	const thinkingLevel = session?.thinkingLevel ?? models?.strong?.thinkingLevel;
 	const entry = model && connectionModel(model.provider, model.id);
-	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined };
+	const shortName = entry ? toModelDto(entry).shortName : undefined;
+	return { model, thinkingLevel, levels: entry ? getSupportedThinkingLevels(entry) : undefined, ...(shortName ? { shortName } : {}) };
 }
 
 /** The picker's client-safe model entry (contract: core/contracts/models.ts). */
@@ -193,9 +197,10 @@ function keyedProviderIds(): Set<string> {
 
 /** Project one catalog model to the client DTO. */
 export function toModelDto(model: Model<Api>): ModelDto {
+	const claude = model.provider === CLAUDE_CODE_PROVIDER ? claudeModels().find((info) => info.id === model.id) : undefined;
 	return {
 		id: model.id,
-		name: model.name,
+		name: claude ? `Claude ${claude.label}` : model.name,
 		provider: model.provider,
 		reasoning: model.reasoning,
 		input: [...model.input],
@@ -208,6 +213,9 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		},
 		contextWindow: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.contextWindow,
 		maxTokens: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER ? null : model.maxTokens,
+		...(claude ? { shortName: claude.label } : {}),
+		...(claude && claude.resolvedModel !== model.id ? { resolvedModel: claude.resolvedModel } : {}),
+		...(claude?.older ? { older: true } : {}),
 	};
 }
 
@@ -343,10 +351,11 @@ function validateSlotSpec(name: ModelSlotName, slot: { model?: { provider: strin
 // server is the truth: the record shows the clamped level after write.
 
 /** Clamp one level against one model. Preserve the preference when metadata
- *  is unavailable for an unchanged saved pin; runtime clamps after reconnect. */
+ *  is unavailable for an unchanged saved pin; runtime clamps after reconnect.
+ *  A model without levels keeps it too, for the next model that has them. */
 function clampLevelFor(provider: string, id: string, level: ThinkingLevel): ThinkingLevel {
 	const model = connectionModel(provider, id);
-	return model ? clampThinkingLevel(model, level) : level;
+	return model && getSupportedThinkingLevels(model).length ? clampThinkingLevel(model, level) : level;
 }
 
 /** The models-section write's level translation: every slot's pinned

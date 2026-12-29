@@ -3,7 +3,7 @@
 import { useCallback, useContext, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ANTIGRAVITY_PROVIDER, CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
-import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
+import { formatTokens, formatUsd, planCostLabel, turnModelLabel } from "@/components/usage-format";
 import { ComposerModelSeed, ModelControl, catalogLimits, composerModelLabel, longestThinkingLabel, modelLabelCells, useModelCatalog } from "@/components/model-picker";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -82,7 +82,7 @@ export function StatsBar({
 	const [selectedModel, setSelectedModel] = useState<string | undefined>();
 	const seed = useContext(ComposerModelSeed);
 	const [{ modelCells, thinkingCells }, setFit] = useState(() => ({
-		modelCells: modelLabelCells(composerModelLabel(seed?.model?.id)),
+		modelCells: modelLabelCells(composerModelLabel(seed?.model?.id, seed)),
 		thinkingCells: longestThinkingLabel(seed?.levels, seed?.thinkingLevel),
 	}));
 	const updateFit = useCallback((modelCells: number, thinkingCells: number) => setFit({ modelCells, thinkingCells }), []);
@@ -231,7 +231,7 @@ export function StatsBar({
 										return (
 											<li key={`${turn.messageId}-${i}`} className="flex items-center justify-between gap-2">
 												<span className="truncate text-muted-foreground">
-													#{i + 1} · {prettyModel(turn.model, true)}
+													#{i + 1} · {turnModelLabel(turn)}
 												</span>
 												<span className="flex shrink-0 items-center gap-2 tabular-nums text-card-foreground">
 													<span className="text-muted-foreground">{turn.steps.length} steps</span>

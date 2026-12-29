@@ -46,10 +46,22 @@ export function defaultOrderLevel(supported: readonly ThinkingLevel[]): Thinking
  *  now just works), and the cross-surface signal re-reads so the clamped
  *  truth displays. The ordering only assigns FIRST: when no explicit
  *  level exists, a fresh model pick populates the ordering's level for
- *  that model (chunk 2: the unset state can never re-enter). */
+ *  that model (chunk 2: the unset state can never re-enter). A model
+ *  without levels assigns none. */
 export function populateLevel(
 	explicit: ThinkingLevel | undefined,
 	supported: readonly ThinkingLevel[],
-): ThinkingLevel {
-	return explicit ?? defaultOrderLevel(supported);
+): ThinkingLevel | undefined {
+	return explicit ?? (supported.length ? defaultOrderLevel(supported) : undefined);
+}
+
+/** The level a trigger shows: the stored one, else the model's default.
+ *  Undefined for a model without levels, even when a level is still stored
+ *  for the next model that has them. */
+export function shownLevel(
+	stored: ThinkingLevel | undefined,
+	supported: readonly ThinkingLevel[] | undefined,
+): ThinkingLevel | undefined {
+	if (!supported) return stored;
+	return supported.length ? stored ?? defaultOrderLevel(supported) : undefined;
 }

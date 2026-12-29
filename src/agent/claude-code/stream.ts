@@ -21,6 +21,7 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { AnthropicEffort } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { parseStreamingJson, parseToolCallArguments } from "@earendil-works/pi-ai/utils/json-parse";
 
@@ -86,9 +87,14 @@ export function toEffort(level: ThinkingLevel | undefined): AnthropicEffort {
 	return level ? EFFORTS[level] : "medium";
 }
 
+/** No effort for a model the CLI reports without levels, such as Haiku 4.5. */
+function effortFor(model: Model<Api>, level: ThinkingLevel | undefined): AnthropicEffort | undefined {
+	return getSupportedThinkingLevels(model).length ? toEffort(level) : undefined;
+}
+
 type ClaudeArgsInput = {
 	model: string;
-	effort: AnthropicEffort;
+	effort: AnthropicEffort | undefined;
 	systemPromptFile: string;
 	mcpConfigFile: string;
 	allowedTools: string[];
@@ -105,8 +111,7 @@ export function toClaudeArgs(input: ClaudeArgsInput): string[] {
 		"--include-partial-messages",
 		"--model",
 		input.model,
-		"--effort",
-		input.effort,
+		...(input.effort ? ["--effort", input.effort] : []),
 		"--system-prompt-file",
 		input.systemPromptFile,
 		"--tools",
@@ -188,7 +193,7 @@ function switchedQuizToolNames(declared: ReadonlySet<string>): ReadonlySet<strin
 }
 
 class ClaudeTurn {
-	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow">;
+	private readonly output: AssistantMessage & Pick<LhMessage, "cliContextWindow" | "cliModel">;
 	private readonly contentIndexes = new Map<number, number>();
 	private readonly partialJson = new Map<number, string>();
 	private readonly toolBlocks = new Map<number, ToolCall>();
@@ -246,6 +251,7 @@ class ClaudeTurn {
 					content: this.output.content.length, intents: this.intents.length,
 					stopReason: this.output.stopReason, rejectedSendToUser: this.rejectedSendToUser,
 				};
+				if (event.model) this.output.cliModel = event.model;
 				this.updateUsage(event.usage);
 				this.start();
 				return;
@@ -893,7 +899,7 @@ async function startProcess(
 	try {
 		const args = toClaudeArgs({
 			model: model.id,
-			effort: toEffort(options?.reasoning),
+			effort: effortFor(model, options?.reasoning),
 			systemPromptFile: files.systemPromptFile,
 			mcpConfigFile: files.mcpConfigFile,
 			allowedTools: bridge.allowedTools,
@@ -923,7 +929,7 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 
 		const env = toClaudeEnv();
 		// An existing child must not retain stale authentication/routing after env changes.
-		const configuration = { request: configurationForReuse(model, context, toEffort(options?.reasoning)), env };
+		const configuration = { request: configurationForReuse(model, context, effortFor(model, options?.reasoning)), env };
 		if (!savedWorkAvailable(options?.assertDispatch)) { turn.fail(ABORT_MESSAGE, "aborted"); return stream; }
 		if (continueLiveProcess(turn, owner, configuration, context.messages, options)) return stream;
 

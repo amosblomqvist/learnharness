@@ -19,9 +19,12 @@ export function conversationForReuse(messages: Message[]): unknown[] {
 	});
 }
 
-export function configurationForReuse(model: Model<Api>, context: TranscriptContext, effort: string): unknown {
+export function configurationForReuse(model: Model<Api>, context: TranscriptContext, effort: string | undefined): unknown {
 	const systemPrompt = getCurrentSystemPrompt(context.messages);
 	const tools = getCurrentTools(context.messages);
+	// A refreshed CLI model list can change these labels and menu levels. The
+	// child only received the model ID and effort, so it is still reusable.
+	const { name: _name, thinkingLevelMap: _thinkingLevelMap, ...identity } = model;
 	// The wire is JSON: TypeBox's schema symbols are not CLI configuration.
-	return JSON.parse(JSON.stringify({ model, effort, systemPrompt, tools })) as unknown;
+	return JSON.parse(JSON.stringify({ model: identity, effort, systemPrompt, tools })) as unknown;
 }
