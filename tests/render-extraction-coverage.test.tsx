@@ -45,7 +45,7 @@ function coverage(over: Partial<SessionCoverage> = {}): SessionCoverage {
 }
 
 describe("ringBasis — follow the session's record", () => {
-	const graph = { enabled: true, chunkTokens: 4096 };
+	const graph = { enabled: true, rendering: true, chunkTokens: 4096 };
 	const record = { id: "fixture:notebook", label: "Notebook", chunkTokens: 500, available: true };
 	it("uses the plugin budget even when graph extraction is off", () => {
 		assert.deepEqual(ringBasis(coverage({ record }), { ...graph, enabled: false }), { status: "ready", chunkTokens: 500 });
@@ -89,18 +89,11 @@ describe("fetchGraphRead — one truth with the extraction trigger (2026-10-02)"
 		assert.equal(read?.chunkTokens, 4096, "the record lacks the key: factory, not a stale constant");
 	});
 
-	it("first boot confirms factory rendering; an unreadable record only uses the ring fallback", async () => {
-		for (const [payload, rendering] of [
-			[{ settings: null }, true],
-			[{ settings: null, fileAccessError: "Settings could not be read" }, null],
-		] as const) {
-			const restore = stub(payload);
-			try {
-				assert.deepEqual(await fetchGraphRead(), { enabled: true, rendering, chunkTokens: 4096 });
-			} finally {
-				restore();
-			}
-		}
+	it("first boot (settings null) resolves factory — the ring shows, at the true budget", async () => {
+		const restore = stub({ settings: null });
+		const read = await fetchGraphRead();
+		restore();
+		assert.deepEqual(read, { enabled: true, rendering: true, chunkTokens: 4096 });
 	});
 
 	it("a custom budget rides through verbatim", async () => {

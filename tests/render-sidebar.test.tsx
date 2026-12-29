@@ -191,14 +191,14 @@ it("a plugin practice session still shows its kind icon and practice status", ()
 describe("SidebarLogo (#1076)", () => {
 	const nativeCatalog = { ready: true, recordKinds: [] };
 
-	it("names the graph when it is on and the only Home destination", () => {
+	it("names the graph while graph rendering is on: home IS the graph view", () => {
 		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={nativeCatalog} />);
 		assert.match(html, /href="\/"/);
 		assert.match(html, /aria-label="Knowledge graph"/);
 		assert.doesNotMatch(html, /aria-label="Home"/);
 	});
 
-	it("stays Home while rendering is off", () => {
+	it("stays Home while rendering is off: home is the chains view", () => {
 		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} catalog={nativeCatalog} />);
 		assert.match(html, /aria-label="Home"/);
 		assert.doesNotMatch(html, /Knowledge graph/);

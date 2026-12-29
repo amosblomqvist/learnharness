@@ -50,7 +50,7 @@ export interface SessionCoverage {
  *  plugin is disabled or missing (q65) — the ring stays, inert. Null = no
  *  ring (switch off, or no honest read yet). */
 export type RingBasis = { status: "ready"; chunkTokens: number } | { status: "unavailable" } | null;
-export function ringBasis(coverage: SessionCoverage | null, graph: Pick<GraphRead, "enabled" | "chunkTokens"> | null): RingBasis {
+export function ringBasis(coverage: SessionCoverage | null, graph: GraphRead | null): RingBasis {
 	if (coverage === null) return null;
 	const record = coverage.record;
 	if (record && !record.available) return { status: "unavailable" };
@@ -80,8 +80,8 @@ async function fetchCoverage(chatId: string): Promise<SessionCoverage | null> {
  *  failure → no ring. */
 export interface GraphRead {
 	enabled: boolean;
-	/** Null if the settings file couldn't be read; used by the sidebar logo. */
-	rendering: boolean | null;
+	/** graph.rendering — also read by the sidebar logo's label (#1076). */
+	rendering: boolean;
 	chunkTokens: number;
 }
 
@@ -91,12 +91,9 @@ export async function fetchGraphRead(): Promise<GraphRead | null> {
 	try {
 		const res = await fetch("/api/settings");
 		if (!res.ok) return null;
-		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0]; fileAccessError?: string };
+		const body = (await res.json()) as { settings?: Parameters<typeof resolveSettings>[0] };
 		const graph = resolveSettings(body.settings ?? null).graph;
-		// A null record with a diagnostic isn't first boot. Keep the ring's
-		// existing fallback, but don't promise the graph in the logo label.
-		const unreadable = body.settings == null && Boolean(body.fileAccessError);
-		return { enabled: graph.enabled, rendering: unreadable ? null : graph.rendering, chunkTokens: graph.extractionChunkTokens };
+		return { enabled: graph.enabled, rendering: graph.rendering, chunkTokens: graph.extractionChunkTokens };
 	} catch {
 		return null;
 	}
