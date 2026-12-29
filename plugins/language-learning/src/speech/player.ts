@@ -289,7 +289,7 @@ export function createSpeechPlayer(deps: {
     }
   }
   /** Plays the whole clip, or one line when `lineNumber` is given. */
-  async function play(rate: PlaybackRate = 1, lineNumber?: number, join?: Promise<LoadedAudio>, retainClip = false) {
+  async function play(rate: PlaybackRate = 1, lineNumber?: number, join?: Promise<LoadedAudio>) {
     // While a new take is being made, nothing plays the old one.
     if (disposed || regenerating) return;
     requestedRate = rate;
@@ -305,19 +305,18 @@ export function createSpeechPlayer(deps: {
     stopWatching();
     media?.pause();
     const current = ++token;
-    if (join && !retainClip && (media || fresh)) { fresh = undefined; release(); }
-    if (media && !join) { await begin(current, rate, true); return; }
+    if (join && (media || fresh)) { fresh = undefined; release(); }
+    if (media) { await begin(current, rate, true); return; }
     autoplay = true;
     update({ phase: "loading", rate });
-    await fetchClip(current, join, retainClip);
+    await fetchClip(current, join);
   }
   /** Loads the clip for `current`; plays it when someone is waiting for it, else leaves it ready. A failure nobody
    * waited for (a preload) is quiet: the player goes back to idle and the next Play asks again. */
-  async function fetchClip(current: number, join?: Promise<LoadedAudio>, retainClip = false) {
+  async function fetchClip(current: number, join?: Promise<LoadedAudio>) {
     const reference = previewDigest;
     try {
-      // A directly joined request takes precedence over any clip already held by this player.
-      const take = join ? undefined : fresh;
+      const take = fresh;
       const loaded = take ?? await (join ?? deps.load());
       if (disposed || current !== token) return;
       if (reference && seekOnPlay !== undefined && requestedLine === undefined) {
@@ -327,7 +326,6 @@ export function createSpeechPlayer(deps: {
         if (disposed || current !== token) return;
         if (!expected || actual !== expected) seekOnPlay = undefined;
       }
-      if (retainClip && (media || fresh)) { fresh = undefined; release(); }
       previewDigest = undefined;
       clip = loaded;
       url = deps.createURL(loaded.blob);
@@ -429,8 +427,6 @@ export function createSpeechPlayer(deps: {
   }
   return {
     play, preview, preload, pause, resume, stop, regenerate, replaced, setRate, position, canSeek, seek,
-    /** A tile's explicit Play can wait for the panel's request without losing an earlier clip on failure. */
-    playJoined: (request: Promise<LoadedAudio>) => play(1, undefined, request, true),
     /** Includes a replacement waiting for its first Play, which does not have a position yet. */
     hasClip: () => !!(clip || fresh),
     state: () => state,

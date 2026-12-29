@@ -184,6 +184,7 @@ export const manyDone = (saved: number, total: number) => `Done. ${saved} of ${t
 
 /** Sound on the page. */
 export const playLabel = (text: string) => `Play ${text}`;
+export const stopLabel = (text: string) => `Stop ${text}`;
 export const SET_UP_SPEECH = "Set up speech";
 
 /** The status line and the "Process now" button. */

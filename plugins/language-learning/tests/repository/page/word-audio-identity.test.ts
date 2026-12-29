@@ -181,7 +181,7 @@ test("rows 1 and 23: with All languages shown, German status updates leave a foc
 });
 
 for (const action of ["normal", "take"] as const) {
-  test(`rows 2–3: an unchanged identity shares a held ${action}; only the last explicit press plays`, async t => {
+  test(action === "normal" ? "row 2: the last press joins a held normal load" : "row 3: Play is disabled while a new take is in flight", async t => {
     const page = await rig(t);
     const panel = await page.open(), start = page.holdCall();
     (action === "take" ? take(panel) : play(panel)).click();
@@ -202,6 +202,10 @@ for (const action of ["normal", "take"] as const) {
     assert.deepEqual(page.heard, []);
     start.release();
     await flush();
+    if (action === "take") {
+      assert.deepEqual(page.heard, [], "a disabled Play press didn't queue anything");
+      page.tilePlay().click(); await flush();
+    }
     assert.deepEqual(page.heard, page.paid);
   });
   for (const close of ["panel", "page", "page during event"] as const) {
@@ -305,7 +309,7 @@ for (const action of ["normal", "take"] as const) {
       assert.equal(page.paid.length, 2);
     });
   }
-  test(`row 8: voice A's held ${action} can be joined again after switching to B and back`, async t => {
+  test(`row 8: voice A's held ${action} is still available after switching to B and back`, async t => {
     const page = await rig(t);
     const panel = await page.open(), a = page.holdCall();
     (action === "take" ? take(panel) : play(panel)).click();
@@ -321,6 +325,10 @@ for (const action of ["normal", "take"] as const) {
     await flush();
     a.release();
     await flush();
+    if (action === "take") {
+      assert.deepEqual(page.heard, [page.paid[1]], "returning to A didn't queue a Play");
+      page.tilePlay().click(); await flush();
+    }
     assert.deepEqual(page.heard, [page.paid[1], page.paid[0]]);
     assert.equal(page.paid.length, 2);
   });
@@ -335,8 +343,168 @@ test("row 8: switching away and back without generating B keeps the one outstand
   page.tilePlay().click(); await flush();
   assert.equal(page.paid.length, 1);
   pending.release(); await flush();
+  assert.deepEqual(page.heard, []);
+  page.tilePlay().click(); await flush();
   assert.deepEqual(page.heard, page.paid);
 });
+
+for (const heldClip of ["empty", "played", "unplayed"] as const) {
+  for (const presses of [0, 1, 2]) {
+    for (const outcome of ["succeeds", "fails"] as const) {
+      const repro = heldClip === "unplayed" && presses === 2 && outcome === "succeeds"
+        ? "review repro: two presses with an unplayed replacement do not queue a Play" : `row 3/15: tile ${heldClip}, ${presses} busy presses, regenerate ${outcome}`;
+      test(repro, async t => {
+        const page = await rig(t);
+        const panel = await page.open(), tile = page.tilePlay();
+        page.unsaved();
+        if (heldClip !== "empty") {
+          tile.click(); await flush(); tile.click();
+          if (heldClip === "unplayed") { take(panel).click(); await flush(); }
+        }
+        const prior = page.paid.at(-1), heard = [...page.heard], count = page.paid.length;
+        const next = page.holdCall();
+        take(panel).click(); await flush();
+        const fresh = page.paid.at(-1), disabled = tile.getAttribute("aria-disabled");
+        for (let n = 0; n < presses; n++) tile.click();
+        if (outcome === "succeeds") next.release(); else next.fail(new Error("New take failed."));
+        await flush();
+        assert.deepEqual(page.heard, heard, "a press during Regenerate queued nothing");
+        assert.equal(tile.getAttribute("aria-busy"), null);
+        assert.equal(tile.getAttribute("aria-disabled"), null);
+        assert.equal(tile.title, "", "only the panel reports a failed take");
+        if (outcome === "fails") assert.equal(live(panel), "New take failed.");
+        assert.equal(page.paid.length, count + 1);
+        if (outcome === "succeeds" || prior !== undefined) {
+          tile.click(); await flush();
+          assert.deepEqual(page.heard, [...heard, outcome === "succeeds" ? fresh : prior]);
+          assert.equal(page.paid.length, count + 1, "the take wasn't saved, so this must come from memory");
+        }
+        assert.equal(disabled, "true", "there is no waiting Play action while Regenerate is in flight");
+      });
+    }
+  }
+}
+
+test("review repro: a busy tile ignores Play while another tile plays, then adopts the new take without interrupting it", async t => {
+  const page = await rig(t);
+  const panel = await page.open(), tile = page.tilePlay(), other = page.tilePlay(page.wordId("买单"));
+  page.unsaved();
+  tile.click(); await flush(); tile.click();
+  const pending = page.holdCall(); take(panel).click(); await flush();
+  tile.click(); other.click(); await flush();
+  const otherMedia = page.media.at(-1)!, pauses = otherMedia.pauses;
+  pending.release(); await flush();
+  assert.equal(other.dataset.state, "playing");
+  assert.equal(otherMedia.pauses, pauses);
+  assert.deepEqual(page.heard, [page.paid[0], page.paid[2]]);
+  tile.click(); await flush();
+  assert.deepEqual(page.heard, [page.paid[0], page.paid[2], page.paid[1]]);
+  assert.equal(page.paid.length, 3);
+});
+
+for (const finish of ["pressed Stop", "reached the end"] as const) {
+  test(`row 3: a focused tile during Regenerate is disabled only after it ${finish}`, async t => {
+    const page = await rig(t);
+    const panel = await page.open(), tile = page.tilePlay();
+    page.unsaved();
+    tile.focus(); tile.click(); await flush();
+    const attrs = () => [tile.getAttribute("aria-label"), tile.getAttribute("aria-busy"), tile.getAttribute("aria-disabled")];
+    assert.deepEqual(attrs(), ["Stop 刷卡", null, null]);
+    const next = page.holdCall(); take(panel).click(); await flush();
+    assert.deepEqual(attrs(), ["Stop 刷卡", "true", null]);
+    assert.ok(page.focus() === tile);
+    if (finish === "pressed Stop") tile.click();
+    else {
+      const media = page.media.at(-1)!;
+      media.onended!.call(media as unknown as HTMLAudioElement, new Event("ended"));
+    }
+    assert.deepEqual(attrs(), ["Play 刷卡", "true", "true"]);
+    tile.click();
+    next.release(); await flush();
+    assert.deepEqual(attrs(), ["Play 刷卡", null, null]);
+    assert.ok(page.focus() === tile);
+    assert.deepEqual(page.heard, [page.paid[0]]);
+    tile.click(); await flush();
+    assert.deepEqual(page.heard, page.paid);
+  });
+}
+
+test("row 4: a tile mounted during an unsaved Regenerate keeps the result for its next press", async t => {
+  const page = await rig(t);
+  page.unsaved();
+  const panel = await page.open(), pending = page.holdCall();
+  take(panel).click(); await flush();
+  page.hide(); await page.show();
+  const tile = page.tilePlay();
+  assert.equal(tile.getAttribute("aria-busy"), "true");
+  assert.equal(tile.getAttribute("aria-disabled"), "true");
+  pending.release(); await flush();
+  assert.deepEqual(page.heard, []);
+  tile.click(); await flush();
+  assert.deepEqual(page.heard, page.paid);
+  assert.equal(page.paid.length, 1);
+});
+
+for (const change of ["tile removed", "voice replaced"] as const) {
+  test(`row 7: no playback or takeover for a tile ${change} while a take runs`, async t => {
+    const data = overview();
+    const page = await rig(t, { data });
+    page.unsaved();
+    const panel = await page.open(), tile = page.tilePlay(), pending = page.holdCall();
+    take(panel).click(); await flush();
+    tile.click();
+    if (change === "voice replaced") page.set({ voiceId: "B" });
+    else page.setData({ ...data, items: data.items.filter(word => word.form !== "刷卡") });
+    await flush();
+    assert.ok(!page.root.contains(tile));
+    pending.release(); await flush();
+    assert.deepEqual(page.heard, []);
+    assert.equal(page.media.length, 0);
+    assert.equal(page.paid.length, 1);
+    if (change === "voice replaced") {
+      page.tilePlay().click(); await flush();
+      assert.equal(page.paid.length, 2);
+      assert.deepEqual(page.heard, [page.paid[1]]);
+    }
+  });
+}
+
+for (const outcome of ["same identity", "different identity", "request fails"] as const) {
+  test(`row 16: two tile presses during an unsaved normal load, ${outcome}`, async t => {
+    const data = overview({ recentLanguage: null });
+    const first = data.items.find(word => word.form === "刷卡")!;
+    const second = { ...first, id: first.id + 100, language: "zh-CN", form: "  刷卡  " };
+    const page = await rig(t, { data: { ...data, items: [...data.items, second] } });
+    const panel = await page.open(first.id), tile = page.tilePlay(first.id);
+    const other = page.tilePlay(outcome === "different identity" ? page.wordId("买单") : second.id);
+    page.unsaved();
+    const pending = page.holdCall();
+    play(panel).click(); await flush();
+    tile.click(); await flush();
+    other.click(); await flush();
+    const different = outcome === "different identity";
+    assert.equal(page.paid.length, different ? 2 : 1);
+    assert.deepEqual(page.heard, different ? [page.paid[1]] : []);
+    const pauses = different ? page.media.at(-1)!.pauses : 0;
+    if (outcome === "request fails") {
+      pending.fail(new Error("Play failed.")); await flush();
+      assert.deepEqual(page.heard, []);
+      assert.equal(other.title, "Play failed.");
+      tile.click(); await flush();
+      assert.deepEqual(page.heard, [page.paid[1]]);
+      assert.equal(page.paid.length, 2);
+    } else {
+      pending.release(); await flush();
+      assert.deepEqual(page.heard, [page.paid[different ? 1 : 0]]);
+      assert.equal(tile.dataset.state, "ready");
+      assert.equal(other.dataset.state, "playing");
+      if (different) assert.equal(page.media.at(-1)!.pauses, pauses);
+      tile.click(); await flush();
+      assert.deepEqual(page.heard, [page.paid[different ? 1 : 0], page.paid[0]]);
+      assert.equal(page.paid.length, different ? 2 : 1);
+    }
+  });
+}
 
 test("row 9: returning to a saved voice finds its latest take without another generation", async t => {
   const page = await rig(t);

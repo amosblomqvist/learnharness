@@ -192,7 +192,7 @@ test("row 13: the word panel keeps the same focused player and outstanding take 
 });
 
 for (const action of ["regenerate", "play"]) {
-  test(`on a cache miss the tile's Play joins the panel's ${action} request`, async t => {
+  test(`on a cache miss the tile shares the panel's ${action} without buying another clip`, async t => {
     const page = await mounted(true);
     t.after(page.unmount);
     const panel = await page.open("刷卡");
@@ -203,7 +203,12 @@ for (const action of ["regenerate", "play"]) {
     assert.deepEqual(page.fake.loads, action === "play" ? [["刷卡", "zh"]] : [], "tile did not start a second request");
     page.fake.release();
     await flush();
-    assert.equal(page.tile("刷卡").querySelector<HTMLElement>(".lr-words-play")!.dataset.state, "playing");
+    const tile = page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!;
+    if (action === "regenerate") {
+      assert.equal(tile.dataset.state, "ready", "the busy press didn't queue playback");
+      tile.click(); await flush();
+    }
+    assert.equal(tile.dataset.state, "playing");
   });
 }
 
@@ -310,9 +315,13 @@ for (const action of ["play", "regenerate"] as const) {
       const tilePlay = page.tile("刷卡").querySelector<HTMLButtonElement>(".lr-words-play")!;
       tilePlay.click();
       await flush();
-      assert.equal(calls(), 2, "the tile joins the new word request; the old result cannot clear it");
+      assert.equal(calls(), 2, "the tile cannot buy a second clip while the new request runs");
       releaseNew();
       await flush();
+      if (action === "regenerate") {
+        assert.deepEqual(page.fake.played, [], "a disabled tile never queues a Play");
+        tilePlay.click(); await flush();
+      }
       assert.deepEqual(page.fake.played, [`voice 2: ${action === "play" ? "normal" : "take 2"}`]);
       if (first === "new") { releaseOld(); await flush(); }
       tilePlay.click();
@@ -363,9 +372,13 @@ test("quotes from right answers get the same small icon Play, and only those", a
   // newest first: hear_type right, helped right, wrong, a right pick, unnatural (the 买单 fixture rebuilt)
   assert.deepEqual(playable, [true, true, false, true, false]);
   assert.equal(panel.querySelector('[data-section="met"] [data-testid="listening-audio"]'), null);
-  (entries[0]!.querySelector(".lr-words-play") as HTMLButtonElement).click();
-  await flush();
+  const quote = entries[0]!.querySelector<HTMLButtonElement>(".lr-words-play")!;
+  assert.equal(quote.getAttribute("aria-label"), "Play 我来买单。");
+  quote.click(); await flush();
   assert.deepEqual(page.fake.loads.at(-1), ["我来买单。", "zh"], "a quote speaks its sentence");
+  assert.equal(quote.getAttribute("aria-label"), "Stop 我来买单。");
+  quote.click();
+  assert.equal(quote.getAttribute("aria-label"), "Play 我来买单。");
   assert.equal(panel.querySelector(".lr-words-setup"), null);
   assert.equal(panel.querySelector('[data-section="ladders"]')!.textContent!.includes(HEARING_NEEDS_SPEECH), false);
 });
