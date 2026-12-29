@@ -6,7 +6,7 @@ import { freezePluginQuestionValue, clonePluginQuestionJson, pluginQuestionOccur
 import type { PluginCleanup } from "@/src/core";
 import type { QuestionRendererRegistration } from "./plugin-manager";
 import { ToolContentResponse } from "./ai-elements/message";
-import { ThinkingBlock } from "./thinking-block";
+import { ThinkingBlock, writtenThinking } from "./thinking-block";
 import { StatusBadge } from "./ui/status-badge";
 import { readOutcomeBadge } from "./plugin-badge";
 
@@ -106,8 +106,8 @@ export function PluginQuestionAnswered({ snapshot, answer, chatId, registration 
 	return <div data-testid="plugin-question-answered" data-plugin-mount="" className="rounded-2xl border bg-card px-4 py-3">
 		<div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">{snapshot.label}<span ref={headerRoot} className="inline-flex items-center" /></div>
 		<PluginQuestionPresentation snapshot={snapshot} answer={answer} chatId={chatId} registration={registration} headerRoot={headerRoot} footerRoot={footerRoot} />
-		{(!!answer.thinking?.trim() || !!answer.images?.thinking?.length) && <ThinkingBlock
-			testId="your-thinking" label="YOUR THINKING" text={answer.thinking ?? ""} images={answer.images?.thinking} inCard
+		{(!!writtenThinking(answer.thinking) || !!answer.images?.thinking?.length) && <ThinkingBlock
+			testId="your-thinking" label="YOUR THINKING" text={writtenThinking(answer.thinking)} images={answer.images?.thinking} inCard
 		/>}
 		<div ref={footerRoot} />
 	</div>;

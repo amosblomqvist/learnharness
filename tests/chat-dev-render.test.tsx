@@ -248,6 +248,23 @@ describe("chat server render (React development build)", () => {
 		assert.ok(cardRow.querySelector('[data-side-segment-id="question"]'), "the card, not the reading row, owns the segment action");
 	});
 
+	for (const saved of [undefined, "", " \n", 3, {}]) it(`shows no thinking row for a native answer that saved ${JSON.stringify(saved)}, but keeps its images`, () => {
+		const rows = '[data-testid="reading-thinking-block"], [data-testid="your-thinking"]';
+		const image = [{ type: "image", data: "aGk=", mimeType: "image/png" }];
+		const render = (images?: object) => {
+			const result = newAnswerResult("call", "ask_user_question", { kind: "ask", questionText: "Why?", text: "My answer", answers: [], dontKnow: false, answeredAt: "fixture" });
+			// Saved details reach Chat as they are on disk.
+			Object.assign(result.details as object, { readingThinking: saved, thinking: saved, images });
+			return parseHTML(renderChat([assistant("question", [{ type: "toolCall", id: "call", name: "ask_user_question", arguments: { question: "Why?" } }], "toolUse"), result])).document;
+		};
+		const blank = render();
+		assert.match(blank.querySelector('[data-testid="answered-card"]')!.textContent, /My answer/);
+		assert.equal(blank.querySelectorAll(rows).length, 0);
+		const pictured = render({ readingThinking: image, thinking: image });
+		assert.equal(pictured.querySelectorAll(rows).length, 2);
+		assert.equal(pictured.querySelectorAll(`:is(${rows}) img`).length, 2);
+	});
+
 	it("keeps a READ between thinking disclosures even across provider steps", () => {
 		const thought = (id: string) => assistant(id, [{ type: "thinking", thinking: `Thought ${id}` }]);
 		const html = renderChat([thought("a"), thought("b"), ...toolStep("read"), thought("c"), thought("d")]);

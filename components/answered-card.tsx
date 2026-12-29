@@ -5,7 +5,7 @@ import { ConfidenceReadout } from "@/components/confidence-rail";
 import { AnsweredOptionRow, ANSWERED_OPTION_LIST } from "@/components/question-option-presentation";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
-import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
+import { LearnerAnswer, ThinkingBlock, writtenThinking } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
 import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
 import { PathText } from "@/components/file-path-chip";
@@ -232,7 +232,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 			</div>
 			</div>
 
-			{((answer.thinking ?? answer.note) || answer.images?.thinking?.length) && (
+			{(!!writtenThinking(answer.thinking ?? answer.note) || !!answer.images?.thinking?.length) && (
 				/* The SAME unified row (owner round, 2026-10-05): the quiz answer's
 				    thinking is the identical collapsible ThinkingBlock — one
 				    geometry, but NO band on the card (owner round five, 2026-10-07:
@@ -240,7 +240,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				<ThinkingBlock
 					testId="your-thinking"
 					label="YOUR THINKING"
-					text={answer.thinking ?? answer.note ?? ""}
+					text={writtenThinking(answer.thinking ?? answer.note)}
 					images={answer.images?.thinking}
 					inCard
 				/>
