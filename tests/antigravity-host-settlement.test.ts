@@ -32,7 +32,7 @@ const {randomUUID} = require('node:crypto');
 const record = s => fs.appendFileSync(${JSON.stringify(log)}, s+'\\n');
 if (process.argv.includes('--version')) { record('--version'); console.log('1.5.28'); process.exit(); }
 const rl = require('node:readline').createInterface({input:process.stdin});
-let server, sessionId, stoppingQuestion;
+let server, sessionId, stoppingQuestion, permissionReply;
 const send = obj => process.stdout.write(JSON.stringify(obj)+'\\n');
 const update = update => send({jsonrpc:'2.0',method:'session/update',params:{sessionId,update}});
 const announceQuestion = (toolCallId, rawInput) => update({sessionUpdate:'tool_call',toolCallId,name:'mcp_learnharness_ask_user_question',status:'pending',rawInput});
@@ -47,7 +47,11 @@ const finishStoppingQuestion = () => {
  finish();
 };
 rl.on('line', async line => {
- const {id,method,params} = JSON.parse(line);
+ const {id,method,params,result} = JSON.parse(line);
+ if (!method && id === 'original-question-permission') {
+   permissionReply?.(result?.outcome?.optionId === 'allow');
+   return;
+ }
  record(method === 'session/new' && !params.mcpServers?.length ? 'catalog session/new' : method);
  const reply = result => send({jsonrpc:'2.0',id,result});
  if (method === 'initialize') reply({protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.5.28'},agentCapabilities:{promptCapabilities:{image:true},mcpCapabilities:{http:true},sessionCapabilities:{resume:{},close:{}}}});
@@ -83,6 +87,17 @@ rl.on('line', async line => {
    if (prompt.includes(${JSON.stringify(latePoseText)})) {
      stoppingQuestion = {args};
      announceQuestion('original-acp-call', args);
+     // Await the permission reply on stdio before the HTTP execution. A
+     // stdout write alone doesn't prove the host read the original announcement.
+     const permitted = await new Promise(resolve => {
+       permissionReply = resolve;
+       send({jsonrpc:'2.0',id:'original-question-permission',method:'session/request_permission',params:{
+         sessionId,toolCall:{toolCallId:'original-acp-call',name:'mcp_learnharness_ask_user_question'},
+         options:[{kind:'allow_once',optionId:'allow'}]
+       }});
+     });
+     permissionReply = undefined;
+     if (!permitted) return reply({stopReason:'refusal'});
    }
    const response = await fetch(server.url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:server.headers[0].value},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'ask_user_question',arguments:args}})});
    const tool = (await response.json()).result;
@@ -480,7 +495,7 @@ for (const oversized of [false, true]) test(oversized
    assert(old.antigravityResume, "begin from a verified older native session");
    const beforePose = readFileSync(log, "utf8").length;
    const wire = await pose(chat.id, oversized ? `${latePoseText}: ${oversizedPoseText}` : latePoseText);
-   assert.doesNotMatch(wire, /unsynchronized|could not be saved/);
+   assert.equal(wire.match(/unsynchronized|not synchronized|could not be saved/)?.[0], undefined, "the local question settles before answer admission");
    const poseMethods = readFileSync(log, "utf8").slice(beforePose).split("\n")
      .filter(method => ["session/new", "session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"].includes(method));
    assert.deepEqual(poseMethods, ["session/resume", "session/prompt", "session/cancel", "fixture late second tool_call", "session/close"]);
