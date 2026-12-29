@@ -164,6 +164,40 @@ test("a slot interruption discards a pending listen; ready cannot seek before an
   dispose();
 });
 
+test("a restarted Play can't jump to what only the interrupted one reached", async () => {
+  const { env, medias, end } = environment();
+  const store = createPlaybackStore();
+  const container = document.createElement("div");
+  const dispose = mountQuestion(container, mountProps(), { ui, load: counted().load, store, environment: env });
+  await flush();
+  const { wave, play } = parts(container);
+  click(play);
+  await flush();
+  const audio = medias[0]!;
+  audio.currentTime = 1;
+  store.claimPlayback(() => false);
+  click(play);
+  await flush();
+  assert.equal(audio.currentTime, 0);
+  seekAt(wave, 0.5);
+  assert.equal(audio.currentTime, 0, "nothing of this play has been heard yet");
+  audio.currentTime = 0.5;
+  seekAt(wave, 0.9);
+  assert.equal(audio.currentTime, 0.5, "only this play's own prefix can be sought");
+  click(play); // Pause, go back, and resume: still the same play.
+  seekAt(wave, 0.1);
+  assert.equal(audio.currentTime, 0.2);
+  click(play);
+  await flush();
+  seekAt(wave, 0.9);
+  assert.equal(audio.currentTime, 0.5, "resuming keeps the prefix heard before the pause");
+  assert.equal(store.get("q1").completed, false);
+  audio.currentTime = audio.duration;
+  end();
+  assert.equal(store.get("q1").completed, true);
+  dispose();
+});
+
 function offscreenReplay() {
   const { env, medias } = environment();
   const container = document.createElement("div");

@@ -125,7 +125,8 @@ export function createSpeechPlayer(deps: {
   /** The load in flight should play when it arrives: a Play started it, or was pressed during a preload. */
   let autoplay = false;
   let media: PlayerMedia | undefined, url: string | undefined;
-  /** The contiguous prefix heard in whole-clip play. A seek never extends it, nor does playing a single line. */
+  /** The contiguous prefix heard in the current whole-clip play; every new play starts it again, a resumed one keeps
+   * it. A seek never extends it, nor does playing a single line. */
   let heardThrough = 0;
   /** A waveform click before an unrestricted play sets the starting position of the next whole play. */
   let seekOnPlay: number | undefined;
@@ -215,6 +216,7 @@ export function createSpeechPlayer(deps: {
         line = { line: requestedLine, range };
       }
       target.currentTime = line ? line.range.start : seekOnPlay ?? 0;
+      heardThrough = 0;
       seekOnPlay = undefined;
     }
     const playing = line;
