@@ -115,21 +115,24 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 		return () => observer.disconnect();
 	}, [selected, index, signature, measure, reveal]);
 
-	// Chromium sometimes sent the row a sideways wheel and didn't scroll it. The
-	// cause isn't known (crbug.com/598261008 looks similar, no more), so the row
-	// scrolls itself. Cancelled at the ends too, where a swipe could go back a page.
-	// On the frame, so that a wheel over an arrow counts as well.
+	// Chromium sometimes sent the row a sideways wheel that couldn't be cancelled,
+	// and didn't scroll it. The cause isn't known (crbug.com/598261008 looks similar,
+	// no more), so the row is overflow-hidden and all its wheel scrolling is here.
+	// Cancelled at the ends too, where a swipe could go back a page. On the frame,
+	// so that a wheel over an arrow counts as well.
 	useEffect(() => {
 		const frame = frameRef.current, row = rowRef.current;
 		if (!frame || !row) return;
 		const onWheel = (event: WheelEvent) => {
-			// A wheel that can't be cancelled is one the browser is scrolling with.
-			// One counted in lines or pages (deltaMode) is left to it as well.
-			if (!event.cancelable || event.ctrlKey || event.deltaMode !== 0 || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+			// Shift turns an ordinary mouse's wheel sideways. Only macOS says so in deltaX.
+			const shifted = event.shiftKey && event.deltaX === 0;
+			if (event.ctrlKey || (!shifted && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return;
 			const last = row.scrollWidth - row.clientWidth;
 			if (!(last > EDGE)) return;
-			event.preventDefault();
-			row.scrollTo({ left: Math.max(0, Math.min(row.scrollLeft + event.deltaX, last)), behavior: "instant" });
+			if (event.cancelable) event.preventDefault();
+			const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? row.clientWidth : 1; // lines, pages, pixels
+			const by = (shifted ? event.deltaY : event.deltaX) * unit;
+			row.scrollTo({ left: Math.max(0, Math.min(row.scrollLeft + by, last)), behavior: "instant" });
 		};
 		frame.addEventListener("wheel", onWheel, { passive: false }); // React's onWheel can't cancel
 		return () => frame.removeEventListener("wheel", onWheel);
@@ -143,7 +146,7 @@ export function SegmentRow<Id extends string>({ segments, selected, onSelect, te
 	};
 	return (
 		<div ref={frameRef} className="relative w-fit max-w-full overflow-hidden rounded-md border border-border/60 bg-background">
-			<div ref={rowRef} data-testid={testId} onScroll={measure} className="lh-overlay-scroll flex items-center gap-0.5 overflow-x-auto overscroll-x-contain p-0.5">
+			<div ref={rowRef} data-testid={testId} onScroll={measure} className="flex items-center gap-0.5 overflow-hidden overscroll-x-contain p-0.5">
 				{segments.map(({ id, label, icon }, i) => (
 					<button
 						key={id}

@@ -188,24 +188,28 @@ describe("SegmentRow", () => {
 		assert.equal(row.position(), 0);
 	});
 
-	it("scrolls and cancels a sideways wheel, and leaves every other wheel to the browser", async () => {
-		const row = await mount(withPlugin, "all");
-		const wheel = async (deltaX: number, deltaY = 0, more = {}, over = "segment-practice") => {
-			const event = Object.assign(new window.Event("wheel", { bubbles: true, cancelable: true }), { deltaX, deltaY, deltaMode: 0, ctrlKey: false, ...more });
+	it("does all of its sideways wheel scrolling, and leaves every other wheel to the browser", async () => {
+		const row = await mount(withPlugin, "all"); // 100 to scroll, 260 wide
+		const wheel = async (init: object, over = "segment-practice") => {
+			const { cancelable = true, ...rest } = init as { cancelable?: boolean };
+			const event = Object.assign(new window.Event("wheel", { bubbles: true, cancelable }), { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, shiftKey: false, ...rest });
 			await act(async () => { row.find(over)!.dispatchEvent(event); });
-			return event.defaultPrevented;
+			return [event.defaultPrevented, row.position()];
 		};
-		assert.deepEqual([await wheel(0, 40), await wheel(10, 40), await wheel(40, 0, { ctrlKey: true }), await wheel(3, 0, { deltaMode: 1 }), await wheel(1, 0, { deltaMode: 2 })], [false, false, false, false, false]);
+		assert.match(row.find("row")!.className, /\boverflow-hidden\b/, "the browser doesn't scroll it too");
+		for (const other of [{ deltaY: 40 }, { deltaX: 10, deltaY: 40 }, { deltaX: 40, ctrlKey: true }, { deltaY: 40, shiftKey: true, ctrlKey: true }]) assert.deepEqual(await wheel(other), [false, 0]);
 		assert.deepEqual(row.scrolls, []);
-		assert.equal(await wheel(40, 10), true);
+		assert.deepEqual(await wheel({ deltaX: 40, deltaY: 10 }), [true, 40]);
 		assert.deepEqual(row.scrolls, [{ left: 40, behavior: "instant" }]);
-		assert.equal(await wheel(20, 0, {}, "segment-row-right"), true, "over an arrow as well");
-		assert.equal(row.position(), 60);
-		assert.equal(await wheel(500), true);
-		assert.equal(row.position(), 100);
-		assert.equal(await wheel(40), true, "cancelled at the end as well");
-		assert.equal(row.position(), 100);
+		assert.deepEqual(await wheel({ deltaX: 20 }, "segment-row-right"), [true, 60], "over an arrow");
+		assert.deepEqual(await wheel({ deltaX: -20, cancelable: false }), [false, 40], "one that can't be cancelled");
+		assert.deepEqual(await wheel({ deltaY: 10, shiftKey: true }), [true, 50], "Shift and an ordinary wheel");
+		assert.deepEqual(await wheel({ deltaX: -10, shiftKey: true }), [true, 40], "the same on macOS");
+		assert.deepEqual(await wheel({ deltaX: -2, deltaMode: 1 }), [true, 8], "lines");
+		assert.deepEqual(await wheel({ deltaX: 1, deltaMode: 2 }), [true, 100], "a page");
+		assert.deepEqual(await wheel({ deltaX: 40 }), [true, 100], "cancelled at the end as well");
 		await row.render(base, "all"); // everything fits
-		assert.equal(await wheel(40), false);
+		assert.equal((await wheel({ deltaX: 40 }))[0], false);
 	});
+
 });
