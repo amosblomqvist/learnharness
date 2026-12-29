@@ -109,6 +109,7 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 	const [onProviderScreen, setOnProviderScreen] = useState(false);
 	const [lastConfigured, setLastConfigured] = useState(() => savedSlotsConfigured(catalog?.slots));
 	const [claudeReady, setClaudeReady] = useState(false);
+	const handledClaudeCheck = useRef(false);
 	const [picked, setPicked] = useState(() => prefillFromSlots(catalog?.models ?? [], catalog?.slots));
 	const [levels, setLevels] = useState(() => prefillLevels(catalog));
 	const editedSlots = useRef(new Set<ModelSlotName>());
@@ -138,6 +139,15 @@ function OpenSetupDialog({ onClose, onDone, returnFocusFallback }: SetupDialogPr
 			return next;
 		});
 	}, [catalog]);
+
+	useEffect(() => {
+		if (!claudeReady) { handledClaudeCheck.current = false; return; }
+		if (!catalog || handledClaudeCheck.current) return;
+		// Check again can find an installation the last catalog read missed.
+		// Handle each passing check only once, even if the refresh still omits it.
+		handledClaudeCheck.current = true;
+		if (!catalog.providers.some(provider => provider.id === CLAUDE_CODE_PROVIDER && provider.keyPresent)) refresh();
+	}, [catalog, claudeReady, refresh]);
 
 	const hasModels = hasConnectedModels(catalog, true);
 	const needProvider = !!catalog && !catalog.antigravityDiscoveryNeeded && !hasModels;

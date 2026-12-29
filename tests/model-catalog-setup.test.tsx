@@ -242,6 +242,42 @@ test("Claude Code aliases do not enable Next before the version check passes", a
 	assert.ok(element("setup-stage-keys"));
 });
 
+test("Check again refreshes a missing Claude Code catalog once per successful check", async () => {
+	installFetch();
+	const priorFetch = globalThis.fetch;
+	const checks: ReturnType<typeof deferred<Response>>[] = [];
+	globalThis.fetch = async (input, init) => {
+		if (input === "/api/settings") return Response.json({ settings: { claudeCode: { enabled: true } } });
+		if (input === "/api/claude-code") {
+			const check = deferred<Response>(); checks.push(check); return check.promise;
+		}
+		return priorFetch(input, init);
+	};
+	const disconnected = catalog(false); disconnected.slots = { strong: null, cheap: null, vision: null };
+	await render(setup());
+	await answer(0, disconnected);
+	const notFound = { state: "not-found", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: null };
+	const installed = { state: "meets-minimum", minimumVersion: CLAUDE_CODE_MINIMUM_VERSION, version: CLAUDE_CODE_MINIMUM_VERSION };
+	await act(async () => checks[0]!.resolve(Response.json(notFound)));
+	assert.match(element("claude-code-installation").textContent ?? "", /Not found/);
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+
+	await click("claude-code-check-again");
+	await act(async () => checks[1]!.resolve(Response.json(installed)));
+	assert.equal(requests.length, 2, "passing Check again must re-read the previously disconnected catalog");
+	await answer(1, disconnected);
+	assert.equal(requests.length, 2, "a still-disconnected result must not trigger a retry loop");
+	assert.equal(element("setup-next").hasAttribute("disabled"), true);
+
+	await click("claude-code-check-again");
+	await act(async () => checks[2]!.resolve(Response.json(installed)));
+	assert.equal(requests.length, 3, "a later explicit check can try again");
+	await answer(2, { ...disconnected, models: [{ ...a, provider: CLAUDE_CODE_PROVIDER }],
+		providers: [{ id: CLAUDE_CODE_PROVIDER, envVar: "", keyPresent: true }] });
+	assert.equal(element("setup-next").hasAttribute("disabled"), false);
+	assert.ok(element("setup-stage-keys"));
+});
+
 test("cold saved disconnected pins still enter the provider stage, without any model-selector frame", async () => {
 	installFetch(); await warm();
 	await act(async () => notifySettingsSaved("keys"));
