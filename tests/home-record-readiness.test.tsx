@@ -163,3 +163,151 @@ for (const outcome of ["absent", "disabled", "listing failed", "activation faile
 		assert.equal(window.localStorage.getItem(KEY), notebook);
 	} finally { await f.close(); settle.resolve(); other.resolve(); }
 });
+
+test("a record view's tail follows its content, and the composer dock's height is published while it is there", async () => {
+	const saved = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+	const watching = new Map<Element, () => void>();
+	let height = 120;
+	Object.assign(globalThis, { ResizeObserver: class {
+		seen: Element[] = [];
+		constructor(readonly report: () => void) {}
+		observe(element: Element) { this.seen.push(element); watching.set(element, this.report); }
+		unobserve() {}
+		disconnect() { for (const element of this.seen) if (watching.get(element) === this.report) watching.delete(element); }
+	} });
+	const f = await fixture({ hydrate: false, stored: notebook, frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Notebook body"; } });
+	} } });
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		const dock = document.querySelector<HTMLElement>('[data-testid="home-dock"]')!, home = dock.parentElement!;
+		const mount = home.querySelector<HTMLElement>(".lh-home-record-scroll > [data-plugin-mount]")!, tail = mount.nextElementSibling as HTMLElement;
+		assert.equal(tail.className, "lh-home-record-tail", "outside the plugin's own container");
+		let content = 900, overflowY = "visible";
+		Object.defineProperties(mount, { clientHeight: { configurable: true, get: () => 600 }, scrollHeight: { configurable: true, get: () => content } });
+		const style = globalThis.getComputedStyle;
+		Object.assign(globalThis, { getComputedStyle: (element: Element) => element === mount ? { overflowY } : style(element) });
+		try {
+			const top = () => { watching.get(mount)!(); return tail.style.top; };
+			assert.equal(top(), "300px");
+			content = 600;
+			assert.equal(top(), "0px");
+			content = 900; overflowY = "auto";
+			assert.equal(top(), "0px", "a mount that scrolls by itself has no overflow to follow");
+			overflowY = "visible"; content = 1000;
+			mount.parentElement!.dispatchEvent(new window.Event("scroll"));
+			assert.equal(tail.style.top, "400px", "scrolling catches growth no size reported");
+			const settled = () => new Promise((resolve) => setTimeout(resolve, 60));
+			const nested = document.createElement("p"), child = document.createElement("div");
+			const root = mount.firstElementChild!;
+			assert.equal(root.textContent, "Notebook body", "the plugin draws one level inside the mount");
+			root.append(child);
+			await settled();
+			assert.ok(watching.has(child), "the size of the plugin's own new element is watched");
+			content = 620;
+			watching.get(child)!();
+			assert.equal(tail.style.top, "20px", "growth that only its size reports is followed");
+			content = 640;
+			child.append(nested);
+			await settled();
+			assert.equal(tail.style.top, "40px", "nested growth is followed without a resize or a scroll");
+			content = 600;
+			nested.remove();
+			await settled();
+			assert.equal(tail.style.top, "0px", "and so is shrinking");
+			content = 700;
+			child.setAttribute("style", "height: 700px");
+			await settled();
+			assert.equal(tail.style.top, "100px", "and a style change");
+		} finally { Object.assign(globalThis, { getComputedStyle: style }); }
+		Object.defineProperty(dock, "offsetHeight", { configurable: true, get: () => height });
+		const told = () => home.style.getPropertyValue("--lh-home-dock-height");
+		watching.get(dock)!();
+		assert.equal(told(), "120px");
+		height = 196;
+		watching.get(dock)!();
+		assert.equal(told(), "196px");
+		await f.render(null);
+		assert.equal(watching.has(dock), false);
+		assert.ok(!told());
+	} finally {
+		await f.close();
+		if (saved) Object.defineProperty(globalThis, "ResizeObserver", saved); else Reflect.deleteProperty(globalThis, "ResizeObserver");
+	}
+});
+
+test("mountTopBar puts plugin controls in the app's bar, with its own lifetime beside the body's", async () => {
+	const events: string[] = [];
+	let live = 0;
+	const mounted = (name: string, fill: (root: HTMLElement) => void) => (root: HTMLElement, signal: AbortSignal) => {
+		live++;
+		events.push(`${name} mounted, ${live} live`);
+		signal.addEventListener("abort", () => { live--; events.push(`${name} aborted`); });
+		fill(root);
+	};
+	const body = mounted("body", (root) => { root.textContent = "Notebook body"; });
+	const bar = mounted("bar", (root) => { root.append(Object.assign(document.createElement("input"), { type: "search" })); });
+	const f = await fixture({ hydrate: false, stored: "graph", frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook", mount: body, mountTopBar: bar });
+		else ctx.registerRecordView({ recordKind: "notebook", mount(root) { root.textContent = "Other body"; } });
+	} } });
+	const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+	const pick = async (id: string) => {
+		await act(async () => find('[data-testid="home-record-switcher"]')!.click());
+		await act(async () => find(`[data-testid="home-record-${id}"]`)!.click());
+	};
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo, otherInfo])));
+		const page = find("[data-page-main-body]")!;
+		const floating = find('[data-testid="home-record-switcher"]')!.closest("header")!.className;
+		assert.doesNotMatch(floating, /\bh-15\b/); assert.match(page.className, /\binset-0\b/);
+		assert.equal(find('[data-testid="home-record-top-bar"]'), null); assert.deepEqual(events, []);
+
+		await pick(notebook);
+		const slot = find('[data-testid="home-record-top-bar"]')!, header = slot.closest("header")!;
+		assert.match(header.className, /\blh-drag\b.*\bh-15\b/, "the app's own top bar");
+		assert.equal(document.querySelectorAll('[data-testid="home-record-switcher"]').length, 1);
+		const trigger = header.querySelector<HTMLElement>('[data-testid="home-record-switcher"]')!;
+		assert.deepEqual([...header.querySelectorAll('[aria-label="Open sidebar"], [data-testid^="home-record-"], [data-right-panel-reveal]')]
+			.map((node) => node.getAttribute("data-testid") ?? node.getAttribute("aria-label")), ["Open sidebar", "home-record-switcher", "home-record-top-bar", "Show right panel"]);
+		assert.equal(document.activeElement, trigger, "a pick leaves the focus on the switcher, which is a new one in the bar");
+		assert.equal(find("[data-page-main-body]"), page, "the page's surface stays the same element");
+		assert.match(page.className, /\btop-15\b/, "and starts below the bar");
+		assert.doesNotMatch(find('[data-testid="home-record-view"]')!.className, /\bpt-13\b/);
+		const search = slot.querySelector("input")!;
+		assert.match(search.parentElement!.className, /\bflex\b.*\bitems-center\b/, "the plugin gets a row");
+		assert.deepEqual(events.splice(0).sort(), ["bar mounted, 2 live", "body mounted, 1 live"]);
+
+		find('[data-testid="home-record-view"] [data-plugin-mount]')!.firstElementChild!.textContent = "Redrawn";
+		assert.equal(slot.querySelector("input"), search); assert.deepEqual(events, []);
+
+		await pick("other:notebook");
+		assert.equal(find('[data-testid="home-record-top-bar"]'), null);
+		assert.equal(find('[data-testid="home-record-switcher"]')!.closest("header")!.className, floating, "a view without the option keeps today's header");
+		assert.equal(document.activeElement, find('[data-testid="home-record-switcher"]'));
+		assert.match(find('[data-testid="home-record-view"]')!.className, /\bpt-13\b/); assert.match(page.className, /\binset-0\b/);
+		assert.deepEqual(events.splice(0).sort(), ["bar aborted", "body aborted"]);
+
+		await pick(notebook); events.length = 0;
+		await act(async () => { f.owner.manager.reconcile([{ ...fixtureInfo, revision: "next" }, otherInfo]); });
+		assert.deepEqual(events.slice(0, 2).sort(), ["bar aborted", "body aborted"], "a reload ends the old pair first");
+		assert.deepEqual(events.slice(2).sort(), ["bar mounted, 2 live", "body mounted, 1 live"]);
+		await f.render(null);
+		assert.equal(live, 0);
+	} finally { await f.close(); }
+});
+
+for (const broken of ["bar", "body"] as const) test(`a record view whose ${broken} fails keeps the other`, async () => {
+	const fail = () => { throw new Error("Synthetic mount failure"); };
+	const f = await fixture({ hydrate: false, stored: notebook, frontend: { activate(ctx) {
+		if (ctx.manifest.id === "fixture") ctx.registerRecordView({ recordKind: "notebook",
+			mount: broken === "body" ? fail : (root) => { root.textContent = "Notebook body"; },
+			mountTopBar: broken === "bar" ? fail : (root) => { root.textContent = "Controls"; } });
+	} } });
+	try {
+		await act(async () => f.catalog.resolve(listing([fixtureInfo])));
+		const bar = document.querySelector('[data-testid="home-record-top-bar"]')!, body = document.querySelector('[data-testid="home-record-view"]')!;
+		assert.equal((broken === "bar" ? body : bar).textContent, broken === "bar" ? "Notebook body" : "Controls");
+		assert.match((broken === "bar" ? bar : body).querySelector('[role="alert"]')!.textContent!, /Synthetic mount failure/);
+	} finally { await f.close(); }
+});

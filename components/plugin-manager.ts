@@ -45,6 +45,7 @@ export interface RecordViewRegistration {
 	readonly pluginId: string;
 	readonly recordKindId: string;
 	readonly mount: PluginMount;
+	readonly mountTopBar?: PluginMount;
 }
 export interface SelectionActionRegistration {
 	readonly key: string;
@@ -559,8 +560,14 @@ export class PluginFrontendManager {
 				if (!this.current(life)) return () => {};
 				if (!view || typeof view.recordKind !== "string" || !PLUGIN_KIND_LOCAL_ID_PATTERN.test(view.recordKind)) throw new Error("Plugin record view recordKind must be one of this plugin's record kind ids");
 				if (typeof view.mount !== "function") throw new Error("Plugin record view mount must be a function");
+				const { mountTopBar } = view;
+				if (mountTopBar !== undefined && typeof mountTopBar !== "function") throw new Error("Plugin record view mountTopBar must be a function");
 				if (life.recordViews.has(view.recordKind)) throw new Error(`Duplicate plugin record view: ${view.recordKind}`);
-				const registration: RecordViewRegistration = Object.freeze({ pluginId: life.id, recordKindId: `${life.id}:${view.recordKind}`, mount: view.mount.bind(view) });
+				const registration: RecordViewRegistration = Object.freeze({ pluginId: life.id, recordKindId: `${life.id}:${view.recordKind}`, mount: view.mount.bind(view),
+					...(mountTopBar && { mountTopBar: (container: HTMLElement, signal: AbortSignal) => {
+						container.className = "flex min-w-0 flex-1 items-center gap-3";
+						return mountTopBar.call(view, container, signal);
+					} }) });
 				life.recordViews.set(view.recordKind, registration); this.publish();
 				return () => { if (life.recordViews.get(view.recordKind) === registration) { life.recordViews.delete(view.recordKind); this.publish(); } };
 			},

@@ -27,7 +27,7 @@ export interface CatalogRecordKind extends PluginRecordKindSummary {
 /** A record home can show: the graph (native body) or a plugin record view. */
 export type HomeRecord =
 	| { id: typeof GRAPH_RECORD_ID; label: string }
-	| { id: string; label: string; pluginId: string; mount: PluginMount };
+	| { id: string; label: string; pluginId: string; mount: PluginMount; mountTopBar?: PluginMount };
 /** One entry of home's mode switch / the draft's kind. */
 export interface HomeKind {
 	id: ChatKind;
@@ -59,7 +59,7 @@ export function kindCatalog(snapshot: Pick<PluginSnapshot, "plugins" | "recordVi
 	const homeRecords: HomeRecord[] = [{ id: GRAPH_RECORD_ID, label: GRAPH_RECORD_LABEL }];
 	for (const view of snapshot.recordViews ?? []) {
 		const record = recordKinds.find((kind) => kind.id === view.recordKindId && kind.pluginId === view.pluginId);
-		if (record) homeRecords.push({ id: record.id, label: record.label, pluginId: record.pluginId, mount: view.mount });
+		if (record) homeRecords.push({ id: record.id, label: record.label, pluginId: record.pluginId, mount: view.mount, ...(view.mountTopBar && { mountTopBar: view.mountTopBar }) });
 	}
 	return { ready: snapshot.loading !== true, sessionKinds, recordKinds, homeRecords };
 }

@@ -1619,7 +1619,7 @@ those hooks hold the record's queue, so the host refuses the call there. Work a 
 schedules for later runs normally once the hook has returned. An invalid chat id throws.
 
 A frontend shows a record on the home screen with
-`ctx.registerRecordView({ recordKind, mount(container, signal) })`, where `recordKind` is
+`ctx.registerRecordView({ recordKind, mount(container, signal), mountTopBar? })`, where `recordKind` is
 one of the plugin's own local record kind ids. The body is entirely the plugin's; the host
 owns the frame around it: the home header, a record dropdown next to the sidebar toggle
 (only rendered when at least one plugin record view exists besides the graph), and the
@@ -1627,6 +1627,25 @@ composer, whose mode switch lists the session kinds that record into the shown r
 On the graph those are Teach, Practice and any kind with `record: "graph"`. A record kind
 without a view is still extracted into, just not offered on home. Node picks stay with
 the graph.
+
+`mountTopBar(container, signal)` is optional. It puts your controls in the app's own top
+bar, between the record switcher and the right-panel button, and the body then starts
+below the bar, so `position: sticky; top: 0` in the body sits right under it. Without it
+the page is unchanged.
+
+- **Layout:** `container` is a flex row with the width that is left, and it shrinks with
+  the window. Let your own controls shrink too (`min-width: 0`).
+- **Window dragging:** empty bar space drags the window in the desktop app. Native
+  buttons, inputs, selects, labels and links take clicks. Don't make anything else in the
+  bar clickable.
+- **Menus:** open them with `ctx.ui.openMenu` or `ctx.ui.openPopover`, or use a native
+  select. The bar can cut off an element of your own that hangs below it.
+- **Lifetime:** the bar and the body are two mounts, each with its own signal and cleanup.
+  Redrawing the body leaves the bar alone, so a search field keeps its focus. They mount
+  in no guaranteed order, so keep what they share outside both. At most one pair per
+  record view is live in a page, and both of its signals have aborted before either
+  function runs again. If one fails, the other stays.
+- **Older apps** ignore `mountTopBar`, so a view that needs it must set `minAppVersion`.
 
 A new plugin session saves the kind's declared shape and, if present, its
 record ID. A saved no-record binding does not fall back to the graph.
