@@ -1545,51 +1545,68 @@ test("a successful app stop tool requires a confirmed allowed native terminal re
 	}
 });
 
-test("a question stays answerable when AGY announces its tool call after the turn has stopped", { timeout: 10_000 }, async () => {
-	const own = "mcp_learnharness_ask_user_question";
-	const call = (toolCallId: string, name?: string) => ({ sessionUpdate: "tool_call", toolCallId, ...(name ? { name } : {}), status: "in_progress" });
-	const cases: Array<{ name: string; permit?: boolean; early?: object[]; late?: object[]; afterResponse?: object[]; accepted: boolean }> = [
-		{ name: "named", late: [call("native-1", own)], accepted: true },
-		{ name: "after-prompt-response", afterResponse: [call("native-1", own)], accepted: true },
-		{ name: "unnamed-but-permitted", permit: true, late: [call("native-1")], accepted: true },
-		{ name: "unnamed", late: [call("native-1")], accepted: false },
-		{ name: "native-tool", late: [call("native-2", "run_command")], accepted: false },
-		{ name: "other-app-tool", late: [call("native-2", "mcp_learnharness_read")], accepted: false },
-		{ name: "already-announced", early: [call("native-1", own)], late: [call("native-2", own)], accepted: false },
-		{ name: "second-late-call", late: [call("native-1", own), call("native-2", own)], accepted: false },
-	];
-	for (const item of cases) {
-		let promptId: number | undefined;
-		const fixture = fakeAgy(async (message, respond, update, requestPermission) => {
-			if (message.method === "session/cancel") {
-				for (const late of item.late ?? []) update(late);
-				respond({ stopReason: "cancelled" }, promptId);
-				for (const late of item.afterResponse ?? []) update(late);
-				return;
-			}
-			if (message.method !== "session/prompt") return;
+for (const scenario of ["wrong same-name call", "after prompt response", "host not opted in", "second late call", "late text", "late thought", "overlapping steer", "close failure", "retirement failure"] as const) test(`late ACP call after a local question: ${scenario}`, { timeout: 8000 }, async () => {
+	const initial = Promise.withResolvers<void>();
+	const args = { question: "A durable question" };
+	const call = (toolCallId: string) => ({ sessionUpdate: "tool_call", toolCallId, name: "mcp_learnharness_ask_user_question", rawInput: args, status: "in_progress" });
+	let promptId: number | undefined;
+	let replacedId: number | undefined;
+	const fixture = fakeAgy(async (message, respond, update) => {
+		if (message.method === "session/cancel") {
+			if (replacedId !== undefined) respond({ stopReason: "cancelled" }, replacedId);
+			if (scenario !== "after prompt response") update(call("different-call"));
+			if (scenario === "second late call") update(call("different-call-2"));
+			if (scenario === "late text") update(text("late native prose"));
+			if (scenario === "late thought") update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "late native thought" } });
+			respond({ stopReason: scenario === "after prompt response" ? "end_turn" : "cancelled" }, promptId);
+			if (scenario === "after prompt response") update({ sessionUpdate: "tool_call", toolCallId: "unidentified-call", title: "Action", status: "in_progress" });
+			return;
+		}
+		if (message.method !== "session/prompt") return;
+		if (scenario === "overlapping steer" && promptId === undefined) {
 			promptId = message.id;
-			for (const early of item.early ?? []) update(early);
-			if (item.permit) await requestPermission({ toolCallId: "native-1", name: own });
-			const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
-			await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: { question: "A durable question" } } }) });
+			initial.resolve();
+			return;
+		}
+		replacedId = promptId;
+		promptId = message.id;
+		// The actual invocation was already announced. The same-name, same-args
+		// impostor at stop is not used as evidence for the local question.
+		update(call("actual-call"));
+		const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
+		const response = await fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask_user_question", arguments: args } }) });
+		await response.json();
+	}, "native-session", true, undefined, true, undefined, { closeFault: scenario === "close failure" ? "error" : undefined, stubborn: scenario === "retirement failure" });
+	const chatId = `runtime-late-announcement-${scenario}`;
+	let proof: Parameters<NonNullable<AcpFrontendOptions["onColdQuestion"]>>[0] | undefined;
+	try {
+		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), {
+			chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: 0 },
+			...(scenario !== "host not opted in" ? { onColdQuestion(value) { proof = value; } } : {}),
 		});
-		const chatId = `runtime-late-announcement-${item.name}`;
-		try {
-			const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool, readTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), { chatId, runAcp: fixture.run });
-			await wrapped.prompt("Ask a question");
-			const messages = transcript(wrapped.state.messages);
-			const final = messages.at(-1);
-			const resume = commitLiveAcpSession(chatId, messages.filter(message => message.role !== "toolResult"));
-			if (item.accepted) {
-				assert.equal(final?.role, "toolResult", `${item.name}: the posed question ends the turn`);
-				assert.ok(resume, `${item.name}: the answer can resume the native session`);
-			} else {
-				assert.ok(final?.role === "assistant" && final.stopReason === "error", `${item.name}: unknown work still fails the turn`);
-				assert.match(final.errorMessage ?? "", /unsynchronized native session/, item.name);
-				assert.equal(resume, undefined, item.name);
-			}
-		} finally { await closeLiveAcpSession(chatId); }
+		const running = wrapped.prompt("Ask a question");
+		if (scenario === "overlapping steer") { await initial.promise; wrapped.steer(user("Learner steer")); }
+		await running;
+		const messages = transcript(wrapped.state.messages);
+		const final = messages.at(-1);
+		const saved = messages.filter(message => message.role !== "toolResult");
+		assert.equal(prompts(fixture).length, scenario === "overlapping steer" ? 2 : 1);
+		assert.equal(commitLiveAcpSession(chatId, saved), undefined, "unknown activity never allows native resume");
+		if (scenario === "wrong same-name call" || scenario === "after prompt response") {
+			assert(final?.role === "toolResult" && !final.isError);
+			assert.equal(proof?.toolCallId, final.toolCallId);
+			assert.equal(proof?.matchesSaved(saved), true);
+			assert.equal(proof?.matchesSaved(saved.slice(0, -1)), false);
+			assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+		} else {
+			assert.equal(proof, undefined);
+			assert(final?.role === "assistant" && final.stopReason === "error");
+			const error = scenario === "close failure" ? /did not acknowledge native session close/ : scenario === "retirement failure" ? /retirement could not be confirmed/ : /unsynchronized native session/;
+			assert.match(final.errorMessage ?? "", error);
+		}
+	} finally {
+		await closeLiveAcpSession(chatId);
+		if (scenario === "retirement failure") await Promise.all(fixture.workdirs.map(path => rm(path, { recursive: true, force: true })));
 	}
 });
 
