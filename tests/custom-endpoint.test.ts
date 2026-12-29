@@ -288,29 +288,49 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		assert.equal(piModels().getProvider(CUSTOM_PROVIDER.id), undefined, "provider removed");
 	});
 
-	// #227: Qwen-style chat templates (Groq, llama.cpp, LM Studio) reject the
-	// `developer` role with "Unexpected message role." pi-ai sends it only to
-	// api.openai.com since 1.7.0 (#1027); this pins that for reasoning models.
+	// Related to #227: Groq Qwen rejected `developer` (Pi #10741). Pi made
+	// `system` the default for non-OpenAI Chat Completions (Pi #12134);
+	// LearnHarness picked up that change with Pi 1.7.0 (#1027).
 	it("sends a reasoning model's instructions as system, not developer", async () => {
 		const models = piModels();
-		const context = normalizeContext({ systemPrompt: "Extract notes.", messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
-		const firstRole = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
-			let payload: { messages: { role: string }[] } | undefined;
+		const systemPrompt = "Extract notes.";
+		const context = normalizeContext({ systemPrompt, messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
+		const assertSystemInstruction = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
+			const label = `${model.provider}/${model.id}`;
+			assert.equal(model.api, "openai-completions", label);
+			assert.equal(model.reasoning, true, label);
+			let payload: unknown;
+			let fetchAttempted = false;
 			const reply = await models.streamSimple(model, context, {
-				reasoning: "high", apiKey: "test", onPayload: (value) => { payload = value as typeof payload; throw new Error("CLOSED: payload captured"); },
+				reasoning: "high",
+				apiKey: "test",
+				maxRetries: 0,
+				fetch: async () => {
+					fetchAttempted = true;
+					throw new Error("CLOSED: unexpected inference fetch");
+				},
+				onPayload: (value) => {
+					payload = value;
+					throw new Error("CLOSED: payload captured");
+				},
 			}).result();
-			assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
-			return payload!.messages[0]!.role;
+			assert.equal(fetchAttempted, false, `${label}: payload capture must stop before transport`);
+			assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/, label);
+			const instruction = (payload as { messages?: { role: string; content: unknown }[] } | undefined)?.messages?.[0];
+			assert.equal(instruction?.role, "system", label);
+			assert.equal(instruction?.content, systemPrompt, label);
 		};
 		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://localhost:8080/v1", models: [{ id: "qwen3", reasoning: true }] }));
 		try {
-			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3")!;
-			assert.equal(custom.reasoning, true);
-			assert.equal(await firstRole(custom), "system");
-		} finally { models.deleteProvider(CUSTOM_PROVIDER.id); }
+			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3");
+			assert.ok(custom, "the registered custom Qwen model is available");
+			await assertSystemInstruction(custom);
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
 		const groq = models.getModel("groq", "qwen/qwen3.8-27b");
-		assert.ok(groq?.reasoning, "the Groq Qwen model from the report is a reasoning model");
-		assert.equal(await firstRole(groq), "system");
+		assert.ok(groq, "the built-in Groq Qwen model from Pi #10741 is available");
+		await assertSystemInstruction(groq);
 	});
 });
 
