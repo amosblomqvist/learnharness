@@ -36,6 +36,8 @@
 - [PluginModelValue](#pluginmodelvalue)
 - [PluginOptionListProps](#pluginoptionlistprops)
 - [PluginPopoverProps](#pluginpopoverprops)
+- [PluginScrollAreaHandle](#pluginscrollareahandle)
+- [PluginScrollAreaProps](#pluginscrollareaprops)
 - [PluginSelectOption](#pluginselectoption)
 - [PluginSelectProps](#pluginselectprops)
 - [PluginSettingsRow](#pluginsettingsrow)
@@ -1467,6 +1469,72 @@ onClose?: () => void | Promise<void>;
 
 **Returns:** `void \| Promise<void>`.
 
+## PluginScrollAreaHandle
+
+Public SDK type, exported as `PluginScrollAreaHandle`. Import with `import type`; the SDK has no runtime exports.
+
+```ts
+export interface PluginScrollAreaHandle extends PluginWidgetHandle<PluginScrollAreaProps> {
+    scrollTop: number;
+}
+```
+
+**Related types:** [PluginScrollAreaProps](plugin-ui.md#pluginscrollareaprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [scrollTop](#pluginscrollareahandle-scrolltop)
+
+### PluginScrollAreaHandle scrollTop
+
+Scroll position in pixels from the top. Reads and writes the live position,
+limited to the content's current height. A value set before the content is on
+the page is kept and applied when it is. After disposal it reads 0 and
+ignores writes.
+
+```ts
+scrollTop: number;
+```
+
+## PluginScrollAreaProps
+
+Public SDK type, exported as `PluginScrollAreaProps`. Import with `import type`; the SDK has no runtime exports.
+
+A vertical scroller with the app's own bar, shown over the content only while
+scrolling or hovering. It never takes width from the content.
+
+```ts
+export interface PluginScrollAreaProps {
+    content: PluginUiContent;
+    label?: string;
+}
+```
+
+**Related types:** [PluginUiContent](plugin-ui.md#pluginuicontent).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [content](#pluginscrollareaprops-content)
+- [label](#pluginscrollareaprops-label)
+
+### PluginScrollAreaProps content
+
+Replacing this remounts the content and starts it at the top. To keep the
+position, keep one element here and change what is inside it.
+
+```ts
+content: PluginUiContent;
+```
+
+### PluginScrollAreaProps label
+
+Accessible name. Makes the area a named region; omit it when the element
+around it already has a name.
+
+```ts
+label?: string;
+```
+
 ## PluginSelectOption
 
 Public SDK type, exported as `PluginSelectOption`. Import with `import type`; the SDK has no runtime exports.
@@ -2229,6 +2297,7 @@ export interface PluginUi {
     mountSettingsRows(container: HTMLElement, props: PluginSettingsSchema, options: PluginWidgetOptions): PluginWidgetHandle<PluginSettingsSchema>;
     mountMarkdown(container: HTMLElement, props: PluginMarkdownProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMarkdownProps>;
     highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Promise<PluginHighlightCodeResult>;
+    mountScrollArea(container: HTMLElement, props: PluginScrollAreaProps, options: PluginWidgetOptions): PluginScrollAreaHandle;
     mountTree(container: HTMLElement, tree: PluginTreeProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginTreeProps>;
     mountWorkerResult(container: HTMLElement, props: PluginWorkerResultProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginWorkerResultProps>;
     openMenu(anchor: HTMLElement, props: PluginMenuProps, options: PluginWidgetOptions): PluginWidgetHandle<PluginMenuProps>;
@@ -2243,7 +2312,7 @@ export interface PluginUi {
 }
 ```
 
-**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
+**Related types:** [PluginAnsweredOptionsProps](plugin-ui.md#pluginansweredoptionsprops), [PluginBadgeProps](plugin-ui.md#pluginbadgeprops), [PluginButtonProps](plugin-ui.md#pluginbuttonprops), [PluginCheckboxProps](plugin-ui.md#plugincheckboxprops), [PluginComposerProps](plugin-ui.md#plugincomposerprops), [PluginConfidencePickerProps](plugin-ui.md#pluginconfidencepickerprops), [PluginConfidenceReadoutProps](plugin-ui.md#pluginconfidencereadoutprops), [PluginDialogProps](plugin-ui.md#plugindialogprops), [PluginDictationHandle](plugin-ui.md#plugindictationhandle), [PluginDictationProps](plugin-ui.md#plugindictationprops), [PluginDisclosureProps](plugin-ui.md#plugindisclosureprops), [PluginDockableWidgetOptions](plugin-ui.md#plugindockablewidgetoptions), [PluginFloatingWindowProps](plugin-ui.md#pluginfloatingwindowprops), [PluginFocusableWidgetHandle](plugin-ui.md#pluginfocusablewidgethandle), [PluginHighlightCodeProps](plugin-ui.md#pluginhighlightcodeprops), [PluginHighlightCodeResult](plugin-ui.md#pluginhighlightcoderesult), [PluginInputProps](plugin-ui.md#plugininputprops), [PluginKnowledgePickerProps](plugin-ui.md#pluginknowledgepickerprops), [PluginMarkdownProps](plugin-ui.md#pluginmarkdownprops), [PluginMenuProps](plugin-ui.md#pluginmenuprops), [PluginModelPickerProps](plugin-ui.md#pluginmodelpickerprops), [PluginOptionListProps](plugin-ui.md#pluginoptionlistprops), [PluginPopoverProps](plugin-ui.md#pluginpopoverprops), [PluginScrollAreaHandle](plugin-ui.md#pluginscrollareahandle), [PluginScrollAreaProps](plugin-ui.md#pluginscrollareaprops), [PluginSelectProps](plugin-ui.md#pluginselectprops), [PluginSettingsSchema](plugin-ui.md#pluginsettingsschema), [PluginSidePanelProps](plugin-ui.md#pluginsidepanelprops), [PluginSliderProps](plugin-ui.md#pluginsliderprops), [PluginStandardComposerProps](plugin-ui.md#pluginstandardcomposerprops), [PluginSurfaceProps](plugin-ui.md#pluginsurfaceprops), [PluginSurfaceTarget](plugin-ui.md#pluginsurfacetarget), [PluginTextareaProps](plugin-ui.md#plugintextareaprops), [PluginThinkingPickerProps](plugin-ui.md#pluginthinkingpickerprops), [PluginToggleProps](plugin-ui.md#plugintoggleprops), [PluginTreeProps](plugin-tree.md#plugintreeprops), [PluginWidgetHandle](plugin-ui.md#pluginwidgethandle), [PluginWidgetOptions](plugin-ui.md#pluginwidgetoptions), [PluginWorkerResultProps](plugin-ui.md#pluginworkerresultprops).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -2272,6 +2341,7 @@ export interface PluginUi {
 - [mountSettingsRows](#pluginui-mountsettingsrows)
 - [mountMarkdown](#pluginui-mountmarkdown)
 - [highlightCode](#pluginui-highlightcode)
+- [mountScrollArea](#pluginui-mountscrollarea)
 - [mountTree](#pluginui-mounttree)
 - [mountWorkerResult](#pluginui-mountworkerresult)
 - [openMenu](#pluginui-openmenu)
@@ -2695,6 +2765,25 @@ highlightCode(props: PluginHighlightCodeProps, options: PluginWidgetOptions): Pr
 | `options` | `PluginWidgetOptions` |
 
 **Returns:** `Promise<PluginHighlightCodeResult>`.
+
+### PluginUi mountScrollArea
+
+Mount content in the app's scroller. The container must be a column flex box
+with a height or max-height: the area fills what its other children leave, or
+is as short as its content under a max-height. Scrolling past an end doesn't
+scroll the page behind it. Feature-detect on older hosts.
+
+```ts
+mountScrollArea(container: HTMLElement, props: PluginScrollAreaProps, options: PluginWidgetOptions): PluginScrollAreaHandle;
+```
+
+| Parameter | Type |
+| --- | --- |
+| `container` | `HTMLElement` |
+| `props` | `PluginScrollAreaProps` |
+| `options` | `PluginWidgetOptions` |
+
+**Returns:** `PluginScrollAreaHandle`.
 
 ### PluginUi mountTree
 

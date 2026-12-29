@@ -2,7 +2,7 @@
 
 import { Component, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
+import type { PluginButtonProps, PluginDialogProps, PluginDockableWidgetOptions, PluginFloatingWindowProps, PluginMenuProps, PluginPopoverProps, PluginScrollAreaProps, PluginSidePanelProps, PluginSurfaceProps, PluginSurfaceTarget, PluginUi, PluginUiContent, PluginFocusableWidgetHandle, PluginWidgetHandle, PluginWidgetOptions } from "@/src/core";
 import { PluginToggle, PluginSelect, PluginSlider, PluginSegmentedControl, PluginCheckbox, PluginInput, PluginTextarea, PluginDisclosure,
 	PluginOptionList, PluginAnsweredOptions, PluginConfidencePicker, PluginConfidenceReadout, PluginWidgetFocus,
 	validateToggle, validateSelect, validateSlider, validateCheckbox, validateInput, validateTextarea, validateDisclosure,
@@ -20,6 +20,7 @@ import { HostMarkdown } from "@/components/host-markdown";
 import { highlightPluginCode } from "@/components/code-highlighting";
 import { PluginTree, validatePluginTree } from "@/components/plugin-tree";
 import { MenuShell } from "@/components/menu-shell";
+import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { AnchoredPopover } from "./anchored-popover";
 import { anchorContentScope, bindPluginContentScope } from "./plugin-content-scope";
 import { registerEditorTabHandler } from "./plugin-editor-tab";
@@ -126,6 +127,11 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 	if (preferredSide !== undefined && preferredSide !== "up" && preferredSide !== "down") throw new TypeError('Popover preferred side must be "up" or "down".');
 	if (align !== undefined && align !== "left" && align !== "right") throw new TypeError('Popover alignment must be "left" or "right".');
 	if (onClose !== undefined && typeof onClose !== "function") throw new TypeError("Popover onClose must be a callback.");
+}
+
+function validateScrollArea({ content, label }: PluginScrollAreaProps) {
+	if (typeof content !== "function" && content?.nodeType !== 1) throw new TypeError("Scroll area content must be an HTMLElement or mount callback.");
+	if (label !== undefined && (typeof label !== "string" || !label.trim())) throw new TypeError("Scroll area label must be nonblank.");
 }
 
 const SPACE_KEYS = [" "];
@@ -392,6 +398,31 @@ export function createPluginUiStore() {
 				mountSettingsRows: (target, props, options) => mount(target, props, options, (schema, runtime) => <PluginSettingsRows schema={schema} onError={runtime.report} />),
 				mountMarkdown: (target, props, options) => mount(target, props, options, props => <HostMarkdown text={props.text} />),
 				highlightCode: (props, options) => highlightPluginCode(props, options, lifetime),
+				mountScrollArea: (target, props, options) => {
+					const position: ScrollAreaPosition = { element: null, shown: undefined, start: { content: props.content, top: 0 } };
+					let current = () => props, live = false;
+					const handle = mount(target, props, options, (props, runtime) => <PluginScrollArea {...props} position={position} runtime={runtime} />,
+						undefined, false, validateScrollArea, [], (runtime, getCurrent) => {
+							current = getCurrent; live = true;
+							runtime.target.className = "flex min-h-0 min-w-0 flex-1 flex-col";
+							runtime.signal.addEventListener("abort", () => { live = false; }, { once: true });
+						});
+					// Accepted content may not be on the page yet; its position waits with it.
+					const shown = () => position.shown === current().content ? position.element : null;
+					return { ...handle,
+						get scrollTop() {
+							if (!live) return 0;
+							return shown()?.scrollTop ?? (position.start.content === current().content ? position.start.top : 0);
+						},
+						set scrollTop(top) {
+							if (typeof top !== "number" || !Number.isFinite(top)) throw new TypeError("Scroll position must be a finite number.");
+							if (!live) return;
+							const element = shown();
+							if (element) element.scrollTop = top;
+							else position.start = { content: current().content, top: Math.max(0, top) };
+						},
+					};
+				},
 				mountTree: (target, tree, options) => mount(target, tree, options, (tree, runtime) => <PluginTree {...tree} signal={runtime.signal} onError={runtime.report}
 					renderContent={content => <PluginContent content={content} runtime={runtime} />} />, undefined, false, validatePluginTree, ["cells"]),
 				mountWorkerResult: (target, props, options) => mount(target, props, options, (props, runtime) => <PluginWorkerResultSurface label={props.label} status={props.status} text={props.text} presentation={props.presentation}>
@@ -565,6 +596,29 @@ function PluginContent({ content, runtime, className }: Pick<PluginDialogProps, 
 		return () => { runtime.signal.removeEventListener("abort", dispose); dispose(); };
 	}, [content, runtime]);
 	return <div ref={root} className={className} />;
+}
+
+interface ScrollAreaPosition {
+	element: HTMLDivElement | null;
+	/** The content on the page, which can lag the accepted props. */
+	shown: PluginUiContent | undefined;
+	/** Where that content starts when it mounts. */
+	start: { content: PluginUiContent; top: number };
+}
+
+function PluginScrollArea({ content, label, position, runtime }: PluginScrollAreaProps & { position: ScrollAreaPosition; runtime: Runtime }) {
+	const scroller = useRef<HTMLDivElement>(null);
+	// Runs after PluginContent's own layout effect, so the content is in place.
+	useLayoutEffect(() => {
+		if (position.start.content !== content) position.start = { content, top: 0 };
+		position.element = scroller.current;
+		position.shown = content;
+		scroller.current!.scrollTop = position.start.top;
+		return () => { position.element = null; position.shown = undefined; };
+	}, [content, position]);
+	return <OverlayScrollArea scrollRef={scroller} role={label ? "region" : undefined} aria-label={label} tabIndex={-1} className="overscroll-contain outline-none">
+		<PluginContent content={content} runtime={runtime} />
+	</OverlayScrollArea>;
 }
 
 function PluginDialog({ title, content, onClose, runtime, opener }: PluginDialogProps & { runtime: Runtime; opener: HTMLElement | null }) {

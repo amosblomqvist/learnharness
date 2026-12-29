@@ -34,6 +34,13 @@ frontend.ui.mountMarkdown(container, { text: 123 }, { signal: frontend.signal })
 frontend.ui.mountMarkdown(container, markdownProps);
 // @ts-expect-error Static rendering exposes no streaming or interactive-control options.
 markdown.update({ streaming: true });
+const area = frontend.ui.mountScrollArea(container, { content: container }, { signal: frontend.signal });
+area.scrollTop = area.scrollTop + 10;
+area.update({ label: "Details" });
+// @ts-expect-error The position is a number, not an element or an option object.
+area.scrollTop = { top: 10 };
+// @ts-expect-error Bar and overscroll behavior are host-owned.
+area.update({ overscroll: "auto" });
 const code: PluginHighlightCodeProps = { text: "const x = 1", language: "js" };
 const highlighting: PluginHighlightCodeResult = await frontend.ui.highlightCode(code, { signal: frontend.signal });
 if (highlighting.status === "highlighted") {
