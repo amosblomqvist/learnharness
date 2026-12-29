@@ -113,7 +113,7 @@ import { useNativeFloatingSideThread } from "./native-floating-side-thread";
 import { useRouter } from "next/navigation";
 import { PracticeDock } from "@/components/practice-dock";
 import { PluginProblemDockContent, problemRendererMatches, type PluginProblemDockProps } from "./plugin-problem-dock";
-import { nextProblemReady } from "@/components/practice-pause";
+import { nextProblemReady, practiceFollowsNext } from "@/components/practice-pause";
 import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { PluginPracticeConclusion } from "./plugin-practice-conclusion";
@@ -2425,6 +2425,7 @@ export function Chat({
 					onPrepareBuiltin={prepareBuiltin}
 					answerImageDraft={pending ? questionImageDraft(pending.key) : undefined}
 					practiceDraftKey={activeProblemOccurrence ? nativeSubmissionDraftKey(nativeMessages, activeProblemOccurrence) : undefined}
+					practiceAfterNext={!!activeProblemOccurrence && practiceFollowsNext(nativeMessages, activeProblemOccurrence)}
 					onBuiltinPendingInput={question => { const target = builtinTarget(question); return !!target && !!pluginManager?.hasPendingSubmissionInput(target); }}
 					onPrepareThinking={prepareThinking}
 					pendingThinkingInput={pendingThinkingInput}
@@ -2787,7 +2788,7 @@ export function DockOverlay({
 	viewReader, viewTargets, unavailableOccurrence, statsPortalHostRef,
 	pending,
 	onPrepareBuiltin, onBuiltinPendingInput, onPrepareThinking, pendingThinkingInput, onPreparePluginQuestion, preparing, preparationStatus,
-	answerImageDraft, practiceDraftKey,
+	answerImageDraft, practiceDraftKey, practiceAfterNext = false,
 	pluginQuestion, pluginDraft, pluginAvailable, pluginDismissOnly, pluginReadOnly, pluginReady, onPluginMicAvailable, onPluginSend, onPluginDismiss, unreadablePlugin, reconciliation, onRetrySync,
 	initialQuestionDraft,
 	onSaveQuestionDraft,
@@ -2826,6 +2827,7 @@ export function DockOverlay({
 	onPrepareBuiltin: PrepareBuiltinSubmission;
 	answerImageDraft?: ClipboardImageDraft;
 	practiceDraftKey?: string;
+	practiceAfterNext?: boolean;
 	onBuiltinPendingInput: (question: QuestionData) => boolean;
 	onPrepareThinking: PrepareThinkingSubmission;
 	pendingThinkingInput: boolean;
@@ -2901,7 +2903,7 @@ export function DockOverlay({
 	setupCta?: React.ReactNode;
 }) {
 	const controller = useOptionalInteractionLayers();
-	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
+	const { isAtBottom, scrollToBottom, scrollRef, state: scrollState } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
 	// it DURING RENDER — the same value the after-paint effect used to read a
 	// frame too late. Assigned per render like the other refs below.
@@ -2953,6 +2955,22 @@ export function DockOverlay({
 			setExpanded(probeArrivalExpanded(atBottomRef.current));
 		}
 	}
+
+	// Next is a deliberate move to a new exercise, not a reveal. Do not
+	// paint the previous expanded state on the new occurrence, and don't
+	// let the stream's bottom-follow or a layout clamp reopen the bar.
+	// Mounting a saved/fresh practice problem keeps the existing behavior.
+	const practiceId = practice ? pluginPractice ? pluginQuestionOccurrenceKey(pluginPractice.occurrence) : practiceDraftKey ?? practice.toolCallId : null;
+	const practiceOwnsDock = !!practice && !pending && !pluginQuestion && !unreadablePlugin;
+	const practiceOwnsDockRef = useRef(practiceOwnsDock);
+	const prevPracticeId = useRef(practiceId);
+	const practiceNextRevealRef = useRef(false);
+	if (prevPracticeId.current !== practiceId) {
+		prevPracticeId.current = practiceId;
+		practiceNextRevealRef.current = practiceId !== null && practiceAfterNext;
+		if (practiceOwnsDock && practiceNextRevealRef.current) setExpanded(false);
+	} else if (practiceOwnsDock && !practiceOwnsDockRef.current && practiceNextRevealRef.current) setExpanded(false);
+	practiceOwnsDockRef.current = practiceOwnsDock;
 
 	// New question MID-SESSION (flicker round): the open/closed state itself
 	// is decided DURING RENDER above; this effect only owns the reveal
@@ -3247,6 +3265,13 @@ export function DockOverlay({
 		setExpanded(true);
 		void suppressFoldDuringReveal();
 	};
+	const expandPractice = () => {
+		practiceNextRevealRef.current = false;
+		setExpanded(true);
+		void suppressFoldDuringReveal();
+	};
+	const expandPracticeRef = useRef(expandPractice);
+	expandPracticeRef.current = expandPractice;
 	const expandAndRevealRef = useRef(expandAndReveal);
 	expandAndRevealRef.current = expandAndReveal;
 	// ENTER OPENS THE WAITING CHECK (owner, keyboard round 2026-10-06):
@@ -3281,6 +3306,12 @@ export function DockOverlay({
 				// needs the distance AND stick-to-bottom agreeing the learner
 				// left the bottom.
 				if (d > COLLAPSE_DIST && !expandIntentRef.current && !atBottomRef.current) setExpanded(false);
+			} else if (practiceOwnsDockRef.current && practiceNextRevealRef.current) {
+				// An actual departure from the bottom re-arms ordinary scroll
+				// reveal. The library's own follow animation or a resize does
+				// not count as leaving. Explicit downward wheel or the jump
+				// button also works if Next landed already at the bottom.
+				if (d > COLLAPSE_DIST && scrollState.escapedFromLock && !scrollState.animation && !scrollState.resizeDifference) practiceNextRevealRef.current = false;
 			} else if (d < EXPAND_DIST) {
 				// Teach checks stay collapsed until the learner opens them (W5): the
 				// at-bottom auto-expand would pop the form over the teaching.
@@ -3289,9 +3320,22 @@ export function DockOverlay({
 				void scrollToBottom();
 			}
 		};
+		const onWheel = (event: WheelEvent) => {
+			if (!practiceOwnsDockRef.current || !practiceNextRevealRef.current || event.deltaY <= 0 || event.ctrlKey) return;
+			// Reading a long nested card is not a request to reveal the dock.
+			for (let node = event.target as HTMLElement | null; node && node !== el; node = node.parentElement) {
+				if (node instanceof HTMLElement && /^(auto|scroll)$/.test(getComputedStyle(node).overflowY) && node.scrollHeight - node.clientHeight - node.scrollTop > 1) return;
+			}
+			practiceNextRevealRef.current = false;
+			if (el.scrollHeight - el.clientHeight - el.scrollTop < EXPAND_DIST) expandPracticeRef.current();
+		};
 		el.addEventListener("scroll", onScroll, { passive: true });
-		return () => el.removeEventListener("scroll", onScroll);
-	}, [scrollRef, scrollToBottom]);
+		el.addEventListener("wheel", onWheel, { passive: true });
+		return () => {
+			el.removeEventListener("scroll", onScroll);
+			el.removeEventListener("wheel", onWheel);
+		};
+	}, [scrollRef, scrollToBottom, scrollState]);
 
 	// The settled block height (gradient excluded), offered to the spacer.
 	// Only ever called with NATURAL heights — never the animated mid-morph
@@ -3418,17 +3462,14 @@ export function DockOverlay({
 									onLayout={setQuestionLayout}
 								/>
 							) : pluginPractice ? (
-								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={() => { setExpanded(true); void suppressFoldDuringReveal(); }} />
+								<PluginProblemDockContent {...pluginPractice} viewReader={customViewReader} widthPreference={widthPreference} registration={problemRegistration} expanded={expanded} onExpand={expandPractice} />
 							) : practice ? (
 								<PracticeDock
 									viewReader={practiceViewReader}
 									problemCallId={practice.toolCallId}
 									input={practice.input as { statement: string }}
 									expanded={expanded}
-									onExpand={() => {
-										setExpanded(true);
-										void suppressFoldDuringReveal();
-									}}
+									onExpand={expandPractice}
 									onSubmit={onSubmitThinking}
 									onPrepareSubmission={onPrepareThinking}
 									hasPendingInput={pendingThinkingInput}
@@ -3467,7 +3508,10 @@ export function DockOverlay({
 					    overlay is none by default. The isAtBottom/scrollToBottom
 					    context still reaches it — DockOverlay is a Conversation
 					    child. */}
-					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" />
+					<ConversationScrollButton className="pointer-events-auto bottom-full mb-2" onClick={() => {
+						if (practiceOwnsDockRef.current && practiceNextRevealRef.current) expandPractice();
+						else void scrollToBottom();
+					}} />
 				</div>
 				{/* The plan marginalia (owner, plan-placement round): the bare
 				    diagram in the band's right flank — boundaless, meet-fitted, part
