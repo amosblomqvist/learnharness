@@ -6,7 +6,7 @@ const message = error => error instanceof Error ? error.message : String(error);
 
 /** One review's conversations, keyed by cue. They stay reachable while that
  * review is open, including when the same cue comes back, and end with it. */
-export function createSideQuestions({ ctx, signal, button, editCard }) {
+export function createSideQuestions({ ctx, signal, button, editCard, rephraseCard }) {
   const conversations = new Map();
   const stop = conversation => ctx.call('stop-side-question', { conversationId: conversation.id });
   // Nobody can read a reply that finishes after its review has closed.
@@ -14,36 +14,52 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
     for (const conversation of conversations.values()) if (conversation.id) void stop(conversation).catch(() => {});
   }, { once: true });
 
-  // The card belongs to its conversation, so it survives closing the window.
-  async function createCard(card, conversation) {
-    if (conversation.creating) return;
-    conversation.creating = true; conversation.cardError = ''; conversation.changed();
-    const messageCount = conversation.view.messages.length;
-    // An unanswered request may have been accepted; repeating it adds no second card.
-    conversation.cardRequest ??= uuid();
+  // The result belongs to its conversation, so it survives closing the window.
+  async function generate(operation, card, conversation, onResult) {
+    if (conversation.generating) return;
+    conversation.generating = operation; conversation.cardError = ''; conversation.changed();
+    const messageCount = conversation.view.messages.length, requests = conversation.cardRequests;
+    // An unanswered request may have been accepted; repeating it starts no second one.
+    requests[operation] ??= uuid();
     try {
-      const result = await ctx.call('create-side-question-card', { conversationId: conversation.id, propositionId: card.propositionId, cueId: card.cueId, requestId: conversation.cardRequest });
-      conversation.cardRequest = null;
-      if (result.error) conversation.cardError = result.error;
-      else conversation.created = { propositionId: result.propositionId, cueId: result.cueId, messageCount };
+      const { error, ...result } = await ctx.call(operation, { conversationId: conversation.id, propositionId: card.propositionId, cueId: card.cueId, requestId: requests[operation] });
+      delete requests[operation];
+      if (error) conversation.cardError = error; else onResult(result, messageCount);
     } catch (cause) { conversation.cardError = message(cause); }
-    finally { conversation.creating = false; conversation.changed(); }
+    finally { conversation.generating = null; conversation.changed(); }
   }
 
-  function openWindow(anchor, card, conversation, cardSignal, onStarted) {
+  function openWindow(anchor, card, conversation, cardSignal, onStarted, onRephrased) {
     const scope = new AbortController();
     const close = () => scope.abort();
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
     let view = conversation.view, askError = '', loadError = '', sending = false, stopRequested = false, refreshing = false, refreshAgain = false;
     // One card per clarification: a further answer offers a new one.
-    const cardActions = () => {
-      if (conversation.creating) return [{ label: 'Creating flashcard…', disabled: true, onSelect() {} }];
-      if (conversation.created?.messageCount === view.messages.length) return [{ label: 'Edit new flashcard', title: 'Added to the same target as this card', onSelect: async () => {
-        try { await editCard(conversation.created, cardSignal); } catch (cause) { conversation.cardError = message(cause); update(); }
-      } }];
-      if (sending || view.answering || view.messages.at(-1)?.role !== 'assistant') return [];
-      return [{ label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: () => createCard(card, conversation) }];
+    const createAction = () => {
+      if (conversation.generating === 'create-side-question-card') return { label: 'Creating flashcard…', disabled: true, onSelect() {} };
+      if (conversation.created?.messageCount === view.messages.length) return { label: 'Edit new flashcard', title: 'Added to the same target as this card', onSelect: guarded(() => editCard(conversation.created, cardSignal)) };
+      if (!answered()) return null;
+      return { label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: () => generate('create-side-question-card', card, conversation, ({ propositionId, cueId }, messageCount) => { conversation.created = { propositionId, cueId, messageCount }; }) };
     };
+    // Nothing changes until the learner saves, so a dismissed suggestion stays available.
+    const showRephrased = guarded(() => rephraseCard(card, conversation.rephrased.card, cardSignal, saved => {
+      conversation.rephrased = null; onRephrased(saved); conversation.changed();
+    }));
+    const rephraseAction = () => {
+      if (conversation.generating === 'rephrase-side-question-card') return { label: 'Rephrasing flashcard…', disabled: true, onSelect() {} };
+      if (conversation.rephrased?.messageCount === view.messages.length) return { label: 'Show rephrased flashcard', title: 'Compare it with this card', onSelect: showRephrased };
+      if (!answered()) return null;
+      return { label: 'Rephrase flashcard', title: 'Suggest a clearer wording of this card from this side question', onSelect: async () => {
+        await generate('rephrase-side-question-card', card, conversation, (result, messageCount) => { conversation.rephrased = { card: result.card, messageCount }; });
+        if (!scope.signal.aborted && conversation.rephrased) await showRephrased();
+      } };
+    };
+    const answered = () => !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
+    function guarded(action) {
+      return async () => { try { await action(); } catch (cause) { conversation.cardError = message(cause); update(); } };
+    }
+    // One generation at a time, so neither saves over the other.
+    const cardActions = () => [rephraseAction(), createAction()].filter(Boolean).map(action => ({ ...action, disabled: !!conversation.generating }));
     const props = () => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error || conversation.cardError,
       draft: conversation.draft,
@@ -100,9 +116,9 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
   return {
     /** The app's side-question icon in the card's corner. Mount it only once the
      * answer is visible, so asking never replaces recall. */
-    mountAction(parent, card, cardSignal) {
+    mountAction(parent, card, cardSignal, onRephrased) {
       let conversation = conversations.get(card.cueId);
-      if (!conversation) conversations.set(card.cueId, conversation = { id: null, draft: '', request: null, creating: false, cardRequest: null, cardError: '', created: null, changed() {}, view: { messages: [], answering: false } });
+      if (!conversation) conversations.set(card.cueId, conversation = { id: null, draft: '', request: null, generating: null, cardRequests: {}, cardError: '', created: null, rephrased: null, changed() {}, view: { messages: [], answering: false } });
       const slot = document.createElement('div');
       slot.className = 'fc-side-action'; parent.append(slot);
       const props = () => {
@@ -113,7 +129,7 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
       const { label, ...options } = props();
       const action = button(slot, label, () => {
         if (opened && !opened.aborted) return;
-        opened = openWindow(slot, card, conversation, cardSignal, () => { if (!cardSignal.aborted) action.update(props()); });
+        opened = openWindow(slot, card, conversation, cardSignal, () => { if (!cardSignal.aborted) action.update(props()); }, onRephrased);
       }, cardSignal, { ...options, iconOnly: true, size: 'icon-xs' });
     },
   };

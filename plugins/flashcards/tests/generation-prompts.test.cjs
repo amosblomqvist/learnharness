@@ -10,7 +10,7 @@ const occurrences = (text, section) => text.split(section).length - 1;
 test('all workers use the canonical prompt compositions with each shared section exactly once', () => {
   assert.equal(backend.instructions, prompts.graphInstructions);
   assert.equal(files.instructions, prompts.fileInstructions);
-  for (const instructions of [backend.instructions, files.instructions, prompts.sideQuestionInstructions]) {
+  for (const instructions of [backend.instructions, files.instructions, prompts.sideQuestionInstructions, prompts.rephraseInstructions]) {
     for (const section of [prompts.cardWriting, prompts.inputSafety, prompts.outputProtocol]) {
       assert.ok(section.trim()); assert.equal(occurrences(instructions, section), 1);
     }

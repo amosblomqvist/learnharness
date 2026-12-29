@@ -154,12 +154,41 @@ export function activate(ctx) {
       button(actions, 'Save', run(async () => { if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, question: question.value, answer: answer.value, version: proposition.version }, ds)) close(); }), ds, { variant: 'default' });
     });
   }
-  async function editCueById({ propositionId, cueId }, signal) {
+  // A review edits the saved card, not the copy it is showing.
+  async function savedCue({ propositionId, cueId }, signal) {
     await refresh();
-    if (signal.aborted) return;
+    if (signal.aborted) return null;
     const proposition = snapshot?.propositions.find(p => p.id === propositionId), cue = proposition?.cues.find(c => c.id === cueId && !c.deleted);
     if (!cue) throw new Error('This flashcard no longer exists.');
-    editCue(proposition, cue, signal);
+    return { proposition, cue };
+  }
+  async function editCueById(ids, signal) {
+    const saved = await savedCue(ids, signal);
+    if (saved) editCue(saved.proposition, saved.cue, signal);
+  }
+  async function rephraseCue(ids, rephrased, signal, onSaved) {
+    const saved = await savedCue(ids, signal);
+    if (!saved) return;
+    const { proposition, cue } = saved;
+    dialog('Rephrase flashcard', signal, ({ root, actions, signal: ds, run, close }) => {
+      const preview = (label, card) => {
+        const section = el('section', 'fc-compare'), box = el('div', 'fc-compare-card'), answer = el('div', 'fc-answer');
+        section.append(el('h3', 'fc-label', label), box); root.append(section);
+        const question = markdown(box, card.question, ds); box.append(answer);
+        return { question, answer: markdown(answer, card.answer, ds) };
+      };
+      preview('Current card', cue);
+      const shown = preview('Rephrased card', rephrased), inputs = {};
+      for (const [key, label] of [['question', 'Question'], ['answer', 'Answer']]) {
+        const input = inputs[key] = field(root, label, rephrased[key], 'textarea');
+        input.classList.add('fc-compare-input');
+        input.addEventListener('input', () => shown[key].update({ text: input.value }));
+      }
+      button(actions, 'Replace card', run(async () => {
+        const next = { question: inputs.question.value, answer: inputs.answer.value };
+        if (await mutate('save-cue', { propositionId: proposition.id, cueId: cue.id, ...next, version: proposition.version }, ds)) { close(); onSaved(next); }
+      }), ds, { variant: 'default' });
+    });
   }
   function deleteContents(scope, signal) {
     const state = snapshot;
@@ -239,7 +268,7 @@ export function activate(ctx) {
     error.setAttribute('role', 'alert');
     const showError = text => { if (!signal.aborted) error.textContent = text; };
     const guarded = action => async () => { try { await action(); } catch (cause) { showError(message(cause)); } };
-    const review = createReviewController({ ctx, signal, button, markdown, editCard: editCueById, onRated: () => { void refresh(); } });
+    const review = createReviewController({ ctx, signal, button, markdown, editCard: editCueById, rephraseCard: rephraseCue, onRated: () => { void refresh(); } });
     const practice = scope => review.openPractice(buildPracticeCards(snapshot, scope));
     const pickerSlot = el('div', 'fc-picker'), fileInput = el('input'), fileStatus = el('p', 'fc-muted fc-file-status');
     const canConvertFiles = typeof ctx.documents?.toMarkdown === 'function';

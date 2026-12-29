@@ -40,7 +40,7 @@ function lifetime(...parents) {
   return controller;
 }
 
-export function createReviewController({ ctx, signal, button, markdown, editCard, onRated }) {
+export function createReviewController({ ctx, signal, button, markdown, editCard, rephraseCard, onRated }) {
   const owner = lifetime(signal, ctx.signal);
   let active = null;
   const dispose = () => { owner.abort(); active?.close(); };
@@ -51,7 +51,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard });
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     let handle, closed = false;
@@ -102,12 +102,20 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
       }
       function question(ticket, cs, count) {
         card.hidden = false;
-        markdown(card, ticket.question, cs);
+        const shownQuestion = markdown(card, ticket.question, cs);
         const answer = el("div", "fc-answer"), actions = el("div", "fc-actions"), error = el("p", "fc-error");
         error.setAttribute("role", "alert");
         card.append(answer); footer.append(actions, error);
         if (count !== undefined) bottom.append(el("p", "fc-review-remaining", count));
-        return { answer, actions, error };
+        // A rephrased card replaces the revealed one in place, still unrated.
+        const reveal = text => {
+          const shownAnswer = markdown(answer, text, cs);
+          sideQuestions.mountAction(card, ticket, cs, saved => {
+            ticket.question = saved.question;
+            shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
+          });
+        };
+        return { reveal, actions, error };
       }
       function control(parent, label, action, cs, hint, options = {}) {
         const wrapper = el("div", "fc-rating"); parent.append(wrapper);
@@ -122,20 +130,19 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         const cs = reset(), index = practiceIndex, cue = practiceCards[index];
         if (!cue) { footer.append(el("p", "fc-review-meta", "Practice complete.")); return; }
         const remaining = practiceCards.length - index - 1;
-        const { answer, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
+        const { reveal, actions } = question(cue, cs, `${remaining} ${remaining === 1 ? 'card' : 'cards'} remaining`);
         let revealButton;
         revealAction = () => {
           if (revealed || cs.aborted || index !== practiceIndex) return;
           focusOwned(); revealed = true;
           title.textContent = cue.propositionName; title.hidden = false;
-          markdown(answer, cue.answer, cs);
+          reveal(cue.answer);
           revealButton.dispose(); actions.replaceChildren();
           advanceAction = () => {
             if (cs.aborted || !revealed || index !== practiceIndex) return;
             focusOwned(); practiceIndex++; nextPractice();
           };
           control(actions, "Next", () => advanceAction?.(), cs, "Space", { variant: "outline" });
-          sideQuestions.mountAction(card, cue, cs);
         };
         revealButton = control(actions, "Reveal answer", () => revealAction?.(), cs, "Space", { variant: "outline" });
       }
@@ -161,7 +168,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
             return;
           }
           const ticket = result.ticket;
-          const { answer, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
+          const { reveal, actions, error } = question(ticket, cs, result.remaining === undefined ? undefined : `${result.remaining} ready`);
           let revealButton, retryButton, revealBusy = false, ratingBusy = false;
           const requests = new Map();
           const failed = cause => {
@@ -178,7 +185,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
               if (cs.aborted) return;
               revealed = true; error.textContent = "";
               title.textContent = ticket.propositionName; title.hidden = false;
-              markdown(answer, result.answer, cs);
+              reveal(result.answer);
               focusOwned();
               revealButton.dispose(); actions.replaceChildren();
               const ratingButtons = [];
@@ -206,7 +213,6 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                 if (!cs.aborted) await nextReview();
               };
               ratings.forEach((label, index) => ratingButtons.push(control(actions, `${label} · ${interval(result.intervals[index + 1])}`, () => rateAction?.(index + 1), cs, String(index + 1), ratingOptions(label))));
-              sideQuestions.mountAction(card, ticket, cs);
             } catch (cause) { failed(cause); }
             finally {
               revealBusy = false;

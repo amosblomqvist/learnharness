@@ -7,7 +7,7 @@ const { statistics } = require('./statistics.cjs');
 const { createSideQuestions } = require('./side-question.cjs');
 const fileGeneration = require('./file-generation.cjs');
 
-const { graphInstructions: instructions, graphPromptFor: promptFor, sideQuestionInstructions, sideQuestionPromptFor } = require('./generation-prompts.cjs');
+const { graphInstructions: instructions, graphPromptFor: promptFor, sideQuestionInstructions, sideQuestionPromptFor, rephraseInstructions, rephrasePromptFor } = require('./generation-prompts.cjs');
 const resultSchema = {
   type: 'object', additionalProperties: false, required: ['propositions'], properties: {
     propositions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['propositionId', 'cards'], properties: {
@@ -60,6 +60,9 @@ function validateResult(result, context) {
 function validateSideQuestionCard(card, { input }) {
   requiredText(card?.question, 'Question'); requiredText(card.answer, 'Answer');
   if (input.cards.some(c => c.question.trim() === card.question.trim())) fail('Duplicate question for this target; ask something its active cards do not.');
+}
+function validateRephrasedCard(card, { input }) {
+  validateSideQuestionCard(card, { input: { cards: input.cards.slice(1) } });
 }
 function pack(graph, ids, state) {
   const nodes = new Map(graph.propositions.map(n => [n.id, n]));
@@ -230,6 +233,7 @@ function activate(ctx) {
   ctx.cleanup(ctx.workers.register({ id: 'generate-cues-v1', instructions, resultSchema, validateResult }));
   ctx.cleanup(ctx.workers.register({ id: 'generate-file-facts-v1', instructions: fileGeneration.instructions, resultSchema: fileGeneration.resultSchema, validateResult: fileGeneration.validateResult }));
   ctx.cleanup(ctx.workers.register({ id: 'generate-side-question-card-v1', instructions: sideQuestionInstructions, resultSchema: cardSchema, validateResult: validateSideQuestionCard }));
+  ctx.cleanup(ctx.workers.register({ id: 'rephrase-side-question-card-v1', instructions: rephraseInstructions, resultSchema: cardSchema, validateResult: validateRephrasedCard }));
   reconcile();
 
   async function resolveModel(settings) {
@@ -251,9 +255,10 @@ function activate(ctx) {
   register('save-settings', patch => { change(s => { s.settings = validateSettings(patch, s.settings); }); return view(); });
   register('create-deck', ({ name }) => { change(s => s.decks.push({ id: randomUUID(), name: requiredText(name, 'Deck name').trim(), newLimit: 20, propositionIds: [] })); return view(); });
   // Adding or editing another cue leaves an open review's question, answer and
-  // schedule unchanged, so it must not expire that review.
+  // schedule unchanged, so it must not expire that review. Neither must editing
+  // the reviewed cue once its answer is revealed: the recall being rated is done.
   function keepReviews({ propositionId, cueId, version }) {
-    for (const t of tickets.values()) if (t.propositionId === propositionId && t.cueId !== cueId && t.version === version - 1) t.version = version;
+    for (const t of tickets.values()) if (t.propositionId === propositionId && (t.cueId !== cueId || t.revealed) && t.version === version - 1) t.version = version;
   }
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
@@ -594,15 +599,12 @@ function activate(ctx) {
   });
   register('get-side-question', ({ conversationId }) => sideQuestions.get(requiredText(conversationId, 'Conversation ID')));
   register('stop-side-question', ({ conversationId }) => { sideQuestions.stop(requiredText(conversationId, 'Conversation ID')); return { ok: true }; });
-  // Accepted work finishes and saves even if the review closes meanwhile.
-  register('create-side-question-card', async ({ conversationId, propositionId, cueId, requestId }) => {
-    requiredText(requestId, 'Request ID');
-    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
-    if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
+  /** One generated card about the reviewed cue, or why there is none. */
+  async function cardFromSideQuestion(definitionId, promptFor, { conversationId, propositionId, cueId, requestId }) {
     let task = ctx.workers.list().find(t => t.requestId === requestId);
     if (!task) {
       const { messages, answering } = sideQuestions.get(requiredText(conversationId, 'Conversation ID'));
-      if (answering || !messages.some(m => m.role === 'assistant')) fail('Wait for a reply before creating a flashcard from it.');
+      if (answering || !messages.some(m => m.role === 'assistant')) fail('Wait for a reply before generating a flashcard from it.');
       const model = (await resolveModel(store.get().settings)).spec;
       const p = prop(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
       const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
@@ -611,14 +613,28 @@ function activate(ctx) {
         cards: [reviewed, ...active.filter(c => c !== reviewed)].map(({ question, answer }) => ({ question, answer })),
         conversation: messages.map(({ role, text, stopped }) => ({ role: role === 'user' ? 'learner' : 'assistant', text, ...(stopped ? { stopped } : {}) })),
       };
-      task = ctx.workers.start('generate-side-question-card-v1', { requestId, input, prompt: sideQuestionPromptFor(input), model, purpose: 'user', options: workerOptions });
+      task = ctx.workers.start(definitionId, { requestId, input, prompt: promptFor(input), model, purpose: 'user', options: workerOptions });
     }
     await ctx.workers.wait(task.id, ctx.signal); alive();
     const { status, result, error } = ctx.workers.get(task.id);
     // A finished failure stays with this request; the next attempt needs a new one.
-    if (status !== 'succeeded') return { error: `No flashcard was created (${error?.code || status}). Check Background agents for details.` };
-    const created = createManualCard({ propositionId, ...result, requestId }, false);
+    if (status !== 'succeeded') return { error: `No flashcard was generated (${error?.code || status}). Check Background agents for details.` };
+    return { card: result };
+  }
+  // Accepted work finishes and saves even if the review closes meanwhile.
+  register('create-side-question-card', async input => {
+    const { propositionId } = input, requestId = requiredText(input.requestId, 'Request ID');
+    const prior = store.get().creationReceipts?.find(r => r.requestId === requestId);
+    if (prior) return { propositionId: prior.propositionId, cueId: prior.cueId };
+    const { card, error } = await cardFromSideQuestion('generate-side-question-card-v1', sideQuestionPromptFor, input);
+    if (error) return { error };
+    const created = createManualCard({ propositionId, ...card, requestId }, false);
     return { propositionId: created.propositionId, cueId: created.cueId };
+  });
+  // Only a suggestion: the learner compares and edits it before save-cue.
+  register('rephrase-side-question-card', async input => {
+    requiredText(input.requestId, 'Request ID');
+    return cardFromSideQuestion('rephrase-side-question-card-v1', rephrasePromptFor, input);
   });
   const cleanup = () => { disposed = true; for (const stop of observers.values()) stop(); observers.clear(); preflights.clear(); tickets.clear(); };
   ctx.cleanup(cleanup);

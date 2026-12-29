@@ -90,6 +90,10 @@
 .fc-root .fc-preview-card { text-align: center; }
 .fc-root .fc-review-card table { margin-inline: auto; }
 .fc-root .fc-answer:not(:empty) { padding-top: 24px; margin-top: 24px; border-top: 1px solid var(--border, #8885); }
+.fc-root .fc-compare { margin: 0 0 14px; }
+.fc-root .fc-compare-card { padding: 16px; border: 1px solid var(--border, #8885); border-radius: 10px; font-size: 15px; text-align: center; }
+.fc-root .fc-compare-card .fc-answer:not(:empty) { padding-top: 12px; margin-top: 12px; }
+.fc-root textarea.fc-compare-input { min-height: 64px; }
 .fc-root .fc-side-action { position: absolute; right: 6px; bottom: 6px; color: var(--muted-foreground, #888); }
 .fc-dialog { min-width: 0; }
 .fc-dialog .fc-dialog-heading { font-size: 16px; font-weight: 600; margin: 0 0 18px; }

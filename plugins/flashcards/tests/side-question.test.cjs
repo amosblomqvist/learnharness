@@ -75,7 +75,7 @@ async function setup(t) {
   const { document, window } = parseHTML('<html><body></body></html>');
   global.document = document; if (!global.crypto) global.crypto = webcrypto;
   const { createReviewController } = await import('../src/review.js');
-  const listeners = new Set(), panels = [], calls = [], edited = [];
+  const listeners = new Set(), panels = [], calls = [], edited = [], compared = [];
   agents.observe(() => { for (const fn of listeners) fn({ topic: 'agents-changed' }); });
   const overlay = (props, { signal }) => {
     const container = document.createElement('section'), scope = new AbortController(); document.body.append(container);
@@ -107,17 +107,19 @@ async function setup(t) {
   const controller = createReviewController({ ctx, signal: plugin.signal,
     button(parent, label, action, signal) { const n = node(parent, 'button', label, signal); n.addEventListener('click', () => { if (!n.disabled) void action(); }); return { update(p) { if ('disabled' in p) n.disabled = p.disabled; if (p.label) n.textContent = p.label; }, dispose: () => n.remove() }; },
     markdown(parent, text, signal) { const n = node(parent, 'div', text, signal); return { update: p => { n.textContent = p.text; }, dispose: () => n.remove() }; },
-    editCard: async (...args) => { edited.push(args); }, onRated() {},
+    editCard: async (...args) => { edited.push(args); }, rephraseCard: async (...args) => { compared.push(args); }, onRated() {},
   });
   t.after(() => { for (const fn of cleanups) fn(); controller.dispose(); plugin.abort(); fs.rmSync(directory, { recursive: true, force: true }); });
   const find = label => [...document.querySelectorAll('button')].find(n => n.textContent.startsWith(label));
-  const h = { agents, workers, edited, calls, panels, controller, overrides, document, catalog,
+  const h = { agents, workers, edited, compared, calls, panels, controller, overrides, document, catalog,
     call: (name, input) => ctx.call(name, input), find,
     async click(label) { const n = find(label); assert.ok(n, `Missing button: ${label}`); n.click(); await flush(); },
     async ask(text) { h.panel.props.onDraftChange(text); if (await h.panel.props.onAsk(text) !== false) h.panel.props.onDraftChange(''); await flush(); },
     get panel() { return panels.at(-1); },
-    get action() { return h.panel.props.actions[0]?.label; },
-    async act() { void h.panel.props.actions[0].onSelect(); await flush(); },
+    get labels() { return h.panel.props.actions.map(a => a.label); },
+    get action() { return h.panel.props.actions.find(a => /new flashcard|Creat/.test(a.label))?.label; },
+    get rephrasing() { return h.panel.props.actions.find(a => /ephras/.test(a.label))?.label; },
+    async act(label = h.action) { void h.panel.props.actions.find(a => a.label === label).onSelect(); await flush(); },
     get rows() { const { messages, partial } = h.panel.props; return [...messages.map(m => m.text + (m.stopped ? ' [stopped]' : '')), ...(partial ? [partial] : [])]; },
     get error() { return h.panel.props.error ?? ''; },
     get conversation() { return [...agents.records.values()].at(-1); },
@@ -221,7 +223,7 @@ async function clarified(t) {
 test('Create flashcard generates one card from the clarification on the shared schedule and leaves the review ratable', async t => {
   const h = await clarified(t), before = h.disk();
   assert.equal(h.action, 'Create flashcard'); await h.act();
-  assert.equal(h.action, 'Creating flashcard…'); assert.equal(h.panel.props.actions[0].disabled, true);
+  assert.equal(h.action, 'Creating flashcard…'); assert.equal(h.panel.props.actions.every(a => a.disabled), true);
   const [task] = h.workers.tasks;
   assert.deepEqual(task.model, { provider: 'mock', id: 'cheap' }, 'the same model as generated flashcards');
   assert.deepEqual(task.input.target, { name: 'Target 1', statement: '' });
@@ -254,7 +256,7 @@ test('a further answer offers another flashcard, and the state survives closing 
 test('a failed generation can be tried again; a lost response never adds a second card', async t => {
   const h = await clarified(t); await h.act();
   h.workers.fail('timeout'); await flush();
-  assert.match(h.error, /No flashcard was created \(timeout\)/); assert.equal(h.action, 'Create flashcard');
+  assert.match(h.error, /No flashcard was generated \(timeout\)/); assert.equal(h.action, 'Create flashcard');
   h.overrides['create-side-question-card'] = async input => {
     delete h.overrides['create-side-question-card'];
     await h.call('create-side-question-card', input);
@@ -271,6 +273,46 @@ test('accepted generation still saves its card after the review closes', async t
   const h = await clarified(t); await h.act();
   h.controller.dispose(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+});
+
+test('Rephrase flashcard only suggests; saving replaces the open card, which stays ratable', async t => {
+  const h = await clarified(t), before = h.disk();
+  assert.deepEqual(h.labels, ['Rephrase flashcard', 'Create flashcard']); await h.act('Rephrase flashcard');
+  assert.deepEqual(h.labels, ['Rephrasing flashcard…', 'Create flashcard']); assert.ok(h.panel.props.actions.every(a => a.disabled));
+  const [task] = h.workers.tasks;
+  assert.equal(task.definitionId, 'rephrase-side-question-card-v1'); assert.deepEqual(task.model, { provider: 'mock', id: 'cheap' });
+  assert.equal(task.input.cards[0].question, 'Question 1?'); assert.equal(task.input.conversation.length, 2);
+  h.workers.finish({ question: 'Question 1?', answer: 'Clearer.' }); await flush();
+  assert.deepEqual(h.disk(), before, 'a suggestion changes nothing');
+  const [card, suggestion, , onSaved] = h.compared[0];
+  assert.equal(card.cueId, 'c1'); assert.deepEqual(suggestion, { question: 'Question 1?', answer: 'Clearer.' });
+  assert.equal(h.rephrasing, 'Show rephrased flashcard', 'a dismissed suggestion costs no second call');
+  await h.act('Show rephrased flashcard'); assert.equal(h.compared.length, 2); assert.equal(h.workers.tasks.length, 1);
+  const saved = { question: 'Edited?', answer: 'Clearer.' };
+  await h.call('save-cue', { propositionId: 'manual:1', cueId: 'c1', ...saved, version: 0 }); onSaved(saved); await flush();
+  assert.equal(h.rephrasing, 'Rephrase flashcard');
+  const shown = h.document.querySelector('.fc-review-card').textContent;
+  assert.ok(shown.includes('Edited?') && shown.includes('Clearer.')); assert.equal(shown.includes('Question 1?'), false);
+  const target = h.disk().propositions['manual:1'];
+  assert.equal(target.cues.length, 1); assert.deepEqual(target.schedule, before.propositions['manual:1'].schedule);
+  await h.click('Good'); assert.equal(h.disk().reviews.length, 1);
+});
+
+test('a rephrased card may not repeat another card of its target, and a closed window opens no comparison', async t => {
+  const h = await clarified(t); await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
+  await h.act('Rephrase flashcard');
+  assert.throws(() => h.workers.finish({ question: 'New?', answer: 'Yes.' }), /Duplicate question/);
+  h.panel.close(); h.workers.finish({ question: 'Clear?', answer: 'Yes.' }); await flush();
+  assert.equal(h.compared.length, 0);
+  await h.click('Open side conversation'); await flush(); assert.equal(h.rephrasing, 'Show rephrased flashcard');
+});
+
+test('editing the reviewed card before reveal still expires the review', async t => {
+  const h = await setup(t);
+  h.controller.open({}); await flush();
+  await h.call('save-cue', { propositionId: 'manual:1', cueId: 'c1', question: 'Edited?', answer: 'Yes.', version: 0 });
+  await h.click('Reveal answer');
+  assert.match(h.document.querySelector('.fc-error').textContent, /changed elsewhere/);
 });
 
 test('the panel closes with its card; the conversation returns with the card until the review closes', async t => {

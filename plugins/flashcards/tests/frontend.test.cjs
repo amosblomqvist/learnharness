@@ -1343,3 +1343,33 @@ if (process.env.FLASHCARDS_BROWSER_FIXTURE) {
   const html = '<!doctype html><html><head><meta charset="utf-8"><style>' + fs.readFileSync(path.join(__dirname, '../src/styles.css'), 'utf8') + '</style></head><body><script type="module">' + source + '\nwindow.h = (' + fixture.toString() + ')(document); activate(window.h.ctx); window.h.mount();</script></body></html>';
   fs.writeFileSync(process.env.FLASHCARDS_BROWSER_FIXTURE, html);
 }
+
+test('Rephrase flashcard shows the current and the rephrased card, previews edits and saves them to the reviewed card', async () => {
+  const h = await setup(h => {
+    Object.assign(h.overrides, {
+      'ask-side-question': () => ({ conversationId: 's1' }),
+      'get-side-question': () => ({ messages: [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'So.' }], answering: false }),
+      'rephrase-side-question-card': () => ({ card: { question: 'Clearer?', answer: 'Yes.' } }),
+    });
+  });
+  try {
+    click(h, 'Review', rowNode(h, 'deck:d1')); await flush(); click(h, 'Reveal answer', surfaceRoot(h)); await flush();
+    click(h, 'Ask a side question', surfaceRoot(h));
+    const panel = h.handles.findLast(handle => handle.kind === 'side-question');
+    await panel.props.onAsk('Why?'); await flush();
+    const rephrase = async () => { await panel.props.actions[0].onSelect(); await flush(); return h.handles.findLast(handle => handle.kind === 'dialog').container; };
+    let dialog = await rephrase();
+    assert.equal(dialog.getAttribute('aria-label'), 'Rephrase flashcard');
+    const cards = () => [...dialog.querySelectorAll('.fc-compare')].map(node => node.textContent);
+    assert.deepEqual(cards(), ['Current cardQuestion **one**?SECRET ANSWER', 'Rephrased cardClearer?Yes.']);
+    click(h, 'Cancel', dialog); assert.equal(operationCalls(h, 'save-cue').length, 0);
+    dialog = await rephrase(); assert.equal(operationCalls(h, 'rephrase-side-question-card').length, 1);
+    change(dialog.querySelectorAll('textarea')[1], 'Yes, always.');
+    assert.deepEqual(cards()[1], 'Rephrased cardClearer?Yes, always.');
+    click(h, 'Replace card', dialog); await flush();
+    assert.deepEqual(operationCalls(h, 'save-cue')[0][1], { propositionId: 'p1', cueId: 'c1', question: 'Clearer?', answer: 'Yes, always.', version: 1 });
+    assert.equal(dialog.isConnected, false);
+    const card = surfaceRoot(h).querySelector('.fc-review-card').textContent;
+    assert.ok(card.includes('Clearer?') && card.includes('Yes, always.')); assert.equal(card.includes('SECRET ANSWER'), false);
+  } finally { h.dispose(); }
+});
