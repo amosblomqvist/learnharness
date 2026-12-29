@@ -107,8 +107,9 @@ export function recordOfKind(catalog: KindCatalog, kind: ChatKind | undefined, h
 }
 
 /** Sidebar filter segments: Teaching / Practice / one per plugin with active
- *  session kinds / All. A plugin's segment covers all of its kinds. Sessions of
- *  inactive kinds show under All only. `<pluginId>:*` can't be a kind id. */
+ *  session kinds / All. A plugin's segment covers every session saved under its
+ *  id, including kinds it no longer registers. Sessions of a plugin without a
+ *  segment show under All only. `<pluginId>:*` can't be a kind id. */
 export type SessionFilter = "teach" | "practice" | "all" | `${string}:*`;
 export function sessionFilters(catalog: KindCatalog): { id: SessionFilter; label: string }[] {
 	const plugins = new Map(catalog.sessionKinds.map((kind) => [kind.pluginId, kind.pluginName]));
@@ -120,8 +121,10 @@ export function sessionFilters(catalog: KindCatalog): { id: SessionFilter; label
 	];
 }
 export function matchesSessionFilter(kind: ChatKind | undefined, filter: SessionFilter): boolean {
-	const pluginId = parsePluginKindId(kind)?.pluginId;
-	return filter === "all" || (pluginId ? `${pluginId}:*` : kind ?? "teach") === filter;
+	if (filter === "all") return true;
+	if (filter === "teach" || filter === "practice") return (kind ?? "teach") === filter;
+	const owner = parsePluginKindId(kind);
+	return owner !== null && `${owner.pluginId}:*` === filter;
 }
 /** Reads a saved filter. One saved for a single plugin kind becomes its plugin's. */
 export function savedSessionFilter(saved: string | null): SessionFilter {

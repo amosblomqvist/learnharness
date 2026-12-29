@@ -1048,7 +1048,7 @@ function SessionsSidebar() {
 							data-testid={`kind-filter-${id}`}
 							onClick={() => setFilter(id)}
 							className={cn(
-								"min-w-fit flex-1 rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
+								"min-w-fit flex-1 wrap-anywhere rounded-sm px-2 py-1 text-[11px] uppercase tracking-wider transition-colors",
 								kindFilter === id
 									? "bg-accent text-foreground"
 									: "text-muted-foreground hover:text-foreground",

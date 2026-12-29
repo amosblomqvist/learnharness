@@ -233,7 +233,9 @@ describe("C2/C3 — the client catalog", () => {
 		assert.deepEqual(sessionFilters(catalog), [{ id: "teach", label: "Teaching" }, { id: "practice", label: "Practice" }, { id: "lang:*", label: "lang name" }, { id: "all", label: "All" }]);
 		assert.equal(matchesSessionFilter("lang:lesson", "lang:*"), true);
 		assert.equal(matchesSessionFilter("lang:review", "lang:*"), true);
+		assert.equal(matchesSessionFilter("lang:retired", "lang:*"), true, "a kind the plugin no longer registers");
 		assert.equal(matchesSessionFilter("language:lesson", "lang:*"), false);
+		for (const malformed of ["lang:*", "lang:", "lang", "Lang:lesson"]) assert.equal(matchesSessionFilter(malformed as never, "lang:*"), false, malformed);
 		assert.equal(matchesSessionFilter("practice", "lang:*"), false);
 		assert.equal(matchesSessionFilter("lang:lesson", "teach"), false);
 		assert.equal(matchesSessionFilter(undefined, "teach"), true);
