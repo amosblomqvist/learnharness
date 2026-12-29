@@ -91,11 +91,15 @@ Packaged apps support updates under **Settings → General**. Development builds
 
 ## Linux display problems
 
-If the desktop window flickers, shows blank or shifted bands, or stops redrawing, the GPU or compositor path is the likely cause, especially on Wayland. Start LearnHarness from a terminal with hardware acceleration turned off:
+If the desktop window flickers, shows blank or shifted bands, or stops redrawing, try launching with hardware acceleration off. This may help with GPU or compositor problems, but it is not a confirmed fix. Quit LearnHarness completely before each attempt: a second launch just focuses the existing window.
+
+From a terminal, run one of these commands. For AppImage, replace the example path with the path to your downloaded file.
 
 ```sh
-LH_DISABLE_GPU=1 ./LearnHarness-<version>-x86_64.AppImage
+LH_DISABLE_GPU=1 "/path/to/LearnHarness.AppImage"
 LH_DISABLE_GPU=1 learnharness  # .deb install
 ```
 
-In a Wayland session the app runs as a native Wayland client. If the problem remains, add `--ozone-platform=x11` to the same command to run it under XWayland. Other Chromium switches, such as `--disable-gpu`, are also accepted on the command line. Turning off hardware acceleration can make the graph and scrolling slower. `LH_DISABLE_GPU=1` works the same way on macOS and Windows.
+Without setting `LH_DISABLE_GPU`, you can also pass Chromium's `--disable-gpu` after the executable name (for example, `learnharness --disable-gpu`). In a Wayland session with XWayland available, separately try `--ozone-platform=x11` to use XWayland instead of native Wayland. Either launcher accepts these switches.
+
+Turning off hardware acceleration can make the graph and scrolling slower. `LH_DISABLE_GPU=1` also works for desktop launches on macOS and Windows; it does not change any saved settings.

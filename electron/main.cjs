@@ -134,10 +134,9 @@ if (process.argv.includes("--browser-service")) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
-	// Opt-out for GPU/compositor rendering faults (flicker, torn or blank
-	// bands — mostly Linux Wayland, #191/#552). Must run before app-ready.
-	// Only the visible window: the hidden helper above inherits the variable
-	// through the server's env but keeps its GPU for demo rendering.
+	// Startup-only opt-out for suspected GPU/compositor faults (#191/#552).
+	// Electron requires this before app-ready. The separate browser-service
+	// instance above ignores the variable, preserving its demo GPU policy.
 	if (process.env.LH_DISABLE_GPU === "1") {
 		app.disableHardwareAcceleration();
 	}

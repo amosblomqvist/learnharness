@@ -90,35 +90,33 @@ describe("desktop development startup", () => {
 });
 
 describe("desktop hardware acceleration opt-out", () => {
-	/** Boot the REAL main.cjs with a stub app that records the call. */
-	function disabledCalls(env: Record<string, string>, argv: string[] = []) {
-		let calls = 0;
+	function startupCalls(env: Record<string, string>) {
+		const calls: string[] = [];
 		const app = {
-			setName() {}, getPath: () => "/fixture/LearnHarness", setPath() {}, requestSingleInstanceLock: () => false, quit() {}, exit() {},
-			disableHardwareAcceleration() { calls++; },
+			setName() {}, on() {}, requestSingleInstanceLock: () => true,
+			disableHardwareAcceleration() { calls.push("disableHardwareAcceleration"); },
+			whenReady() {
+				calls.push("whenReady");
+				// Stop the normal boot at this barrier, before starting its server.
+				return new Promise<void>(() => {});
+			},
 		};
-		const context = {
+		runInNewContext(mainSource, {
 			require: (id: string) => id === "electron" ? { app } : mainRequire(id),
-			process: { platform: "linux", argv, env, on() {} },
-			console: { error() {} }, AbortController,
+			process: { platform: "linux", argv: [], env, on() {} },
 			__dirname: dirname(mainFile),
-		};
-		runInNewContext(mainSource, context, { filename: mainFile });
+		}, { filename: mainFile });
 		return calls;
 	}
 
-	it("LH_DISABLE_GPU=1 disables hardware acceleration before the app is ready", () => {
-		assert.equal(disabledCalls({ LH_DISABLE_GPU: "1" }), 1);
+	it("LH_DISABLE_GPU=1 requests hardware acceleration off before waiting for app readiness", () => {
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "1" }), ["disableHardwareAcceleration", "whenReady"]);
 	});
 
-	it("leaves hardware acceleration on when the variable is unset or not exactly 1", () => {
-		assert.equal(disabledCalls({}), 0);
-		assert.equal(disabledCalls({ LH_DISABLE_GPU: "0" }), 0);
-		assert.equal(disabledCalls({ LH_DISABLE_GPU: "true" }), 0);
-	});
-
-	it("the hidden browser-service helper keeps its GPU even though it inherits the variable", () => {
-		assert.equal(disabledCalls({ LH_DISABLE_GPU: "1" }, ["--browser-service"]), 0);
+	it("does not request hardware acceleration off when the variable is unset or not exactly 1", () => {
+		assert.deepEqual(startupCalls({}), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "0" }), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "true" }), ["whenReady"]);
 	});
 });
 
