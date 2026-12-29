@@ -242,6 +242,13 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	await act(async () => { buttons.find(button => button.textContent === "Retry answer")!.click(); });
 	assert.deepEqual(asked, ["Why?", "Why?"]);
 
+	field.focus();
+	let dialog!: { dispose(): void };
+	await act(async () => { dialog = f.ui.openDialog({ title: "Compare", content(root) { root.append(document.createElement("input")); } }, { signal: caller.signal }); });
+	assert.notEqual(document.activeElement, field);
+	await act(async () => { dialog.dispose(); await new Promise(resolve => setTimeout(resolve, 10)); });
+	assert.equal(document.activeElement, field, "a dialog returns focus to the window that opened it");
+
 	const newer = await f.open("Newer cover");
 	assert.ok(box()!.closest("[inert]"), "a later cover still wins");
 	await act(async () => newer.dispose());
