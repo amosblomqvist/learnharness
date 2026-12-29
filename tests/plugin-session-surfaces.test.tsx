@@ -245,10 +245,12 @@ it("a side question opened from a surface stays in front of it, keeps it active 
 	await act(async () => { buttons.find(button => button.textContent === "Retry answer")!.click(); });
 	await act(async () => { buttons.find(button => button.textContent === "Save it")!.click(); });
 	assert.deepEqual(asked, ["Why?", "Why?"]); assert.equal(actions, 1);
-	await act(async () => handle.update({ actions: [{ label: "Saving…", disabled: true, onSelect() {} }, { label: "Discard", onSelect() {} }] }));
-	assert.ok([...box()!.querySelectorAll("button")].find(button => button.textContent === "Saving…")!.disabled);
+	await act(async () => handle.update({ actions: [{ key: "save", label: "Saving…", disabled: true, onSelect: () => { actions++; } }, { key: "discard", label: "Discard", onSelect() {} }] }));
+	const saving = [...box()!.querySelectorAll("button")].find(button => button.textContent === "Saving…")!;
+	await act(async () => { saving.click(); });
+	assert.equal(saving.getAttribute("aria-disabled"), "true"); assert.equal(saving.disabled, false, "a disabled native button would lose focus"); assert.equal(actions, 1);
 	assert.deepEqual([...box()!.querySelectorAll("button")].map(button => button.textContent).filter(label => label === "Saving…" || label === "Discard"), ["Saving…", "Discard"]);
-	assert.throws(() => handle.update({ actions: [{ label: " ", onSelect() {} }] }), /nonblank label/);
+	assert.throws(() => handle.update({ actions: [{ key: "save", label: " ", onSelect() {} }] }), /nonblank label/);
 
 	field.focus();
 	let dialog!: { dispose(): void };
