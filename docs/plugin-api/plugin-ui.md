@@ -1842,6 +1842,7 @@ export interface PluginSideQuestionProps {
     onAsk: (question: string) => boolean | Promise<boolean>;
     onStop: () => void | Promise<void>;
     actions?: readonly {
+        key: string;
         label: string;
         title?: string;
         disabled?: boolean;
@@ -1934,10 +1935,11 @@ onStop: () => void | Promise<void>;
 
 ### PluginSideQuestionProps actions
 
-Quiet buttons above the input, in order.
+Quiet buttons above the input, in order. A key stays with one action.
 
 ```ts
 actions?: readonly {
+    key: string;
     label: string;
     title?: string;
     disabled?: boolean;

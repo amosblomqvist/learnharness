@@ -255,6 +255,11 @@ function activate(ctx) {
   function keepReviews({ propositionId, cueId, version }) {
     for (const t of tickets.values()) if (t.propositionId === propositionId && t.cueId !== cueId && t.version === version - 1) t.version = version;
   }
+  function cueTarget(s, propositionId) {
+    const p = prop(s, propositionId);
+    if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
+    return p;
+  }
   function createManualCard(input, newTarget) {
     const requestId = requiredText(input.requestId, 'Request ID');
     const question = requiredText(input.question, 'Question'), answer = requiredText(input.answer, 'Answer');
@@ -274,8 +279,7 @@ function activate(ctx) {
         p = { id: `manual:${randomUUID()}`, origin: 'manual', name: destination.name, statement: '', cues: [], schedule: scheduler.createSchedule(), firstReviewedAt: null, learningCueId: null, version: 0 };
         s.propositions[p.id] = p; d.propositionIds.push(p.id);
       } else {
-        p = prop(s, destination.propositionId);
-        if (!isLocal(p) && !graphNow().propositions.some(node => node.id === p.id)) fail('The target is no longer in the graph.');
+        p = cueTarget(s, destination.propositionId);
       }
       const cue = { id: randomUUID(), question, answer, latestRating: null };
       p.cues.push(cue); p.version++;
@@ -584,6 +588,7 @@ function activate(ctx) {
   // New sessions' default model, not the cheap slot that generates cards.
   const sideQuestions = createSideQuestions({ agents: ctx.agents, cleanup: ctx.cleanup, resolveModel: async () => {
     const catalog = await ctx.inference.catalog(); alive();
+    if (!catalog.defaults?.model) fail('Choose a default model for new sessions first.');
     return modelFrom(catalog, catalog.defaults).spec;
   } });
   register('ask-side-question', ({ conversationId, propositionId, cueId, question, requestId }) => {
@@ -602,9 +607,9 @@ function activate(ctx) {
     let task = ctx.workers.list().find(t => t.requestId === requestId);
     if (!task) {
       const { messages, answering } = sideQuestions.get(requiredText(conversationId, 'Conversation ID'));
-      if (answering || !messages.some(m => m.role === 'assistant')) fail('Wait for a reply before creating a flashcard from it.');
+      if (answering || messages.at(-1)?.role !== 'assistant') fail('Wait for a reply before creating a flashcard from it.');
       const model = (await resolveModel(store.get().settings)).spec;
-      const p = prop(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
+      const p = cueTarget(store.get(), propositionId), active = p.cues.filter(c => !c.deleted);
       const reviewed = active.find(c => c.id === cueId) ?? fail('Card not found.');
       const input = {
         target: { name: p.name, statement: p.statement },

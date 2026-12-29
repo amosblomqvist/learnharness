@@ -227,13 +227,15 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
         const target = event.target;
         if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || target?.closest?.("input,textarea,select,a,[contenteditable]:not([contenteditable=false])")) return;
         const space = event.code === "Space" || event.key === " ";
+        // The side-question icon is an ordinary button, also in a scheduled review.
+        if (space && target?.closest?.(".fc-side-action")) return;
         // No Space chord may activate our scheduled rating controls, including
         // modified or repeated events. Editors and IME retain their own keys.
         if (!practice && revealed && space && target?.closest?.(".fc-rating")) { event.preventDefault(); return; }
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
         // Unmodified scheduled Space reveals only, never rates.
         if (!practice && revealed && space) { event.preventDefault(); return; }
-        if (event.repeat || target?.closest?.("button")) return;
+        if (event.repeat || (target?.closest?.("button") && !target.closest(".fc-side-action"))) return;
         if (space) {
           event.preventDefault();
           if (!revealed) void revealAction?.();

@@ -278,7 +278,7 @@ export function createPluginUiStore() {
 				const boundary = registered?.boundary ?? requireSurfaceBoundary(explicitOptions ? targetOrProps as PluginSurfaceTarget : findCurrentSurfaceBoundary(document)?.target);
 				const original = kind === "cover" || (anchor && boundary.stack!.contains(anchor)) ? boundary.stack!.querySelector<HTMLElement>("[data-session-surface-mounts]")! : boundary.body;
 				const focused = original.ownerDocument.activeElement;
-				const opener = anchor ?? (!registered?.passive && focused instanceof HTMLElement ? focused : null);
+				const opener = anchor && !anchor.contains(focused) ? anchor : !registered?.passive && focused instanceof HTMLElement ? focused : null;
 				const beforeDispose = {};
 				const anchorScope = anchor && anchorContentScope(anchor);
 				let frame = registered?.frame;

@@ -23,9 +23,11 @@ function clearTrafficLights(placement: FloatingPlacement, contentHeight: number,
 export function placeBesideControl({ rect, viewport, contentHeight }: { rect: Rect; viewport: FloatingViewport; contentHeight: number }): FloatingPlacement {
 	const width = Math.min(WIDTH, viewport.width - 2 * EDGE);
 	const rightmost = viewport.width - width - EDGE;
-	const besideLeft = rect.right + 2 * GAP;
+	const besideLeft = Math.max(EDGE, rect.right + 2 * GAP);
 	const beside = besideLeft <= rightmost;
-	const bottom = beside ? rect.bottom : rect.top - GAP;
+	// A control near or beyond an edge must not squeeze the window or push it out.
+	const lowest = viewport.height - EDGE;
+	const bottom = Math.min(lowest, Math.max(EDGE + MIN_HEIGHT, beside ? rect.bottom : rect.top - GAP));
 	return clearTrafficLights({
 		style: { left: beside ? besideLeft : rightmost, width, bottom: viewport.height - bottom },
 		maxHeight: Math.min(CAP_VH * viewport.height, bottom - EDGE),
