@@ -189,15 +189,26 @@ it("a plugin practice session still shows its kind icon and practice status", ()
 });
 
 describe("SidebarLogo (#1076)", () => {
-	it("names the graph while graph rendering is on: home IS the graph view", () => {
-		const html = renderToStaticMarkup(<SidebarLogo graphRendering />);
+	const nativeCatalog = { ready: true, recordKinds: [] };
+
+	it("names the graph when it is on and the only Home destination", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={nativeCatalog} />);
 		assert.match(html, /href="\/"/);
 		assert.match(html, /aria-label="Knowledge graph"/);
 		assert.doesNotMatch(html, /aria-label="Home"/);
 	});
 
-	it("stays Home while rendering is off: home is the chains view", () => {
-		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} />);
+	it("stays Home while rendering is off", () => {
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering={false} catalog={nativeCatalog} />);
+		assert.match(html, /aria-label="Home"/);
+		assert.doesNotMatch(html, /Knowledge graph/);
+	});
+
+	it("stays Home when a plugin record could be the destination, even with rendering on", () => {
+		const catalog = { ready: true, recordKinds: [
+			{ id: "lh:notebook", label: "Notebook", chunkTokens: 500, purge: false, pluginId: "lh", pluginName: "LH" },
+		] };
+		const html = renderToStaticMarkup(<SidebarLogo graphRendering catalog={catalog} />);
 		assert.match(html, /aria-label="Home"/);
 		assert.doesNotMatch(html, /Knowledge graph/);
 	});

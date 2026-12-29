@@ -8,7 +8,7 @@ import { SessionFolderPicker } from "@/components/session-folder-picker";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import { SessionKindIcon, useKindCatalog } from "@/components/session-kind-icon";
 import { isPluginSessionKindId } from "@/src/core";
-import { matchesSessionFilter, recordOfKind, sessionFilters, sessionKindOf, type CatalogSessionKind, type SessionFilter } from "@/components/session-kind-catalog";
+import { GRAPH_RECORD_LABEL, matchesSessionFilter, recordOfKind, sessionFilters, sessionKindOf, type CatalogSessionKind, type KindCatalog, type SessionFilter } from "@/components/session-kind-catalog";
 import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
 import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
@@ -32,7 +32,7 @@ import { OverlayScrollArea } from "@/components/overlay-scroll";
 import { useServerEvent, useServerResync } from "@/components/server-events";
 import type { ChatListItem } from "@/src/core";
 import { kbdEventForAction } from "@/src/core";
-import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
+import { notifySettingsSaved, onSettingsSaved } from "@/components/settings-signal";
 import { PluginWidgets } from "@/components/plugins";
 import { PluginSidebarActions } from "@/components/plugin-chrome";
 import { HostContentRootContext, HostRouteLifetimeProvider } from "@/components/host-content-root";
@@ -452,22 +452,15 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 export type SessionKindFilter = SessionFilter;
 const KIND_FILTER_KEY = "lh:session-kind-filter";
 
-/** The sidebar's logo: the link home, named for what home shows (#1076).
- *  With graph rendering on, "/" IS the knowledge graph, so the hint and
- *  the accessible name say so; with it off, "/" is the chains view and
- *  the logo stays "Home". Exported for the render pin. */
-export function SidebarLogo({ graphRendering }: { graphRendering: boolean }) {
-	const label = graphRendering ? "Knowledge graph" : "Home";
+export function SidebarLogo({ graphRendering, catalog }: {
+	graphRendering: boolean | null;
+	catalog: Pick<KindCatalog, "ready" | "recordKinds">;
+}) {
+	// Home can remember a plugin record even before its frontend mounts a view.
+	const label = graphRendering === true && catalog.ready && catalog.recordKinds.length === 0
+		? GRAPH_RECORD_LABEL : "Home";
 	return (
-		<Hint
-			// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
-			// of the logo, carrying its real shortcut: ⌘G jumps to
-			// the graph view (keyboard-shortcuts routes it to "/",
-			// the same destination as this logo).
-			label={label}
-			action="jump-graph"
-			side="right"
-		>
+		<Hint label={label} action="jump-graph" side="right">
 			<Link
 				href="/"
 				aria-label={label}
@@ -502,18 +495,24 @@ function SessionsSidebar() {
 	const pathname = usePathname();
 	const router = useRouter();
 	const { open: openSettings } = useSettingsDialog();
-	// graph.rendering decides the logo's label. Factory default (on) until
-	// the read lands; re-read when the graph section is saved.
-	const [graphRendering, setGraphRendering] = useState(true);
-	const [graphReadNonce, setGraphReadNonce] = useState(0);
-	useSettingsSaved((section) => {
-		if (section === "graph") setGraphReadNonce((n) => n + 1);
-	});
+	// Stay with the neutral label until the saved rendering setting is known.
+	const [graphRendering, setGraphRendering] = useState<boolean | null>(null);
 	useEffect(() => {
-		let alive = true;
-		void fetchGraphRead().then((g) => { if (alive && g) setGraphRendering(g.rendering); });
-		return () => { alive = false; };
-	}, [graphReadNonce]);
+		let generation = 0;
+		function readGraph() {
+			const request = ++generation;
+			void fetchGraphRead().then((read) => {
+				if (request === generation) setGraphRendering(read?.rendering ?? null);
+			});
+		}
+		const unsubscribe = onSettingsSaved((section) => {
+			if (section !== "graph") return;
+			setGraphRendering(null);
+			readGraph();
+		});
+		readGraph();
+		return () => { generation++; unsubscribe(); };
+	}, []);
 
 	/* New session (owner, 2026-09-13): NO POST — the button opens the
 	   sessionless draft view; the session is created only when the first
@@ -1012,7 +1011,7 @@ function SessionsSidebar() {
 					    with the lights' own edge-inset as the gap. */}
 					{/* Hover mirrors the ghost toggle buttons (owner ask, 2026-09-17):
 					    same size-9 chip geometry, same hover:bg-accent treatment. */}
-					<SidebarLogo graphRendering={graphRendering} />
+					<SidebarLogo graphRendering={graphRendering} catalog={catalog} />
 					<Hint label="Close sidebar" action="toggle-sidebar">
 						<Button
 							variant="ghost"
