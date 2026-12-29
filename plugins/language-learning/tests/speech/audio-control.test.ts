@@ -853,7 +853,8 @@ test("a new \"Pause between lines\" applies the next time an open dialogue's aud
 
 test("display settings published during the first read win over it, whether it succeeds or fails", async () => {
   const { createDisplaySettings } = await import("../../src/speech/main.ts");
-  for (const fails of [false, true]) {
+  for (const scenario of ["older snapshot", "read failed", "partial notification"]) {
+    const partial = scenario === "partial notification";
     let notify!: (event: { topic: string; data: unknown }) => void;
     let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
     const read = new Promise<unknown>((yes, no) => { resolve = yes; reject = no; });
@@ -862,44 +863,19 @@ test("display settings published during the first read win over it, whether it s
     display.subscribe(() => seen.push([display.showSpeaker(), display.showQuestions()]));
     let pause: number | undefined;
     void display.pauseSeconds().then(value => { pause = value; });
-    notify({ topic: "status-changed", data: { dialogue: { showQuestions: "after_playback", pauseSeconds: 1.2, showSpeaker: false } } });
+    notify({ topic: "status-changed", data: { dialogue: { pauseSeconds: 1.2, showSpeaker: false, ...(partial ? {} : { showQuestions: "after_playback" }) } } });
     await flush();
     assert.equal(pause, undefined, "loads still wait for the first read");
-    if (fails) reject(new Error("offline")); else resolve({ dialogue: { showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true } });
+    if (scenario === "read failed") reject(new Error("offline"));
+    else resolve({ dialogue: { showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true } });
     await flush();
     assert.equal(pause, 1.2);
-    assert.deepEqual(seen, [[false, "after_playback"]], "the older read changes nothing, not even for a moment");
+    assert.deepEqual(seen, partial ? [[false, undefined], [false, "start"]] : [[false, "after_playback"]],
+      "the first read only fills in settings absent from the newer notification");
     notify({ topic: "status-changed", data: { dialogue: { showQuestions: "start", pauseSeconds: 1.2, showSpeaker: true } } });
     assert.deepEqual(seen.at(-1), [true, "start"], "later changes still apply");
     display.dispose();
   }
-});
-
-test("an answered dialogue keeps the newer \"Show who's speaking\" when an older first read arrives after it", async () => {
-  const { createDisplaySettings } = await import("../../src/speech/main.ts");
-  const dialogue: DialoguePayload = { target: [], language: "es", speakers: [{ role: "A", voiceId: "v1" }, { role: "B", voiceId: "v2" }],
-    lines: [{ speaker: "A", text: "Hola" }, { speaker: "B", text: "Adiós" }], questions: [{ format: "recall", prompt: "Two?", correctAnswer: "z" }] };
-  let notify!: (event: { topic: string; data: unknown }) => void;
-  let resolve!: (value: unknown) => void;
-  const read = new Promise<unknown>(yes => { resolve = yes; });
-  const display = createDisplaySettings({ call: () => read, onNotification: (listener: typeof notify) => { notify = listener; return () => {}; } } as never);
-  const container = document.createElement("div");
-  const load = async () => ({ blob: new Blob(["x"], { type: "audio/wav" }), segments: [{ start: 0, end: 1 }, { start: 1, end: 2 }] });
-  const dispose = mountDialogueAnswered(container, {
-    ...mountProps("d1"), input: { question: "Listen.", payload: dialogue },
-    answer: { status: "answered", answers: [{ text: "z" }], playback: { playbackRates: [1], lineReplays: [] } },
-  }, { ui, load, store: createPlaybackStore(), display, environment: environment().env });
-  const marked = () => container.querySelector(".lh-listening-dialogue-speakers")?.getAttribute("data-marked");
-  notify({ topic: "status-changed", data: { dialogue: { showSpeaker: false } } });
-  assert.equal(marked(), "false");
-  resolve({ dialogue: { showQuestions: "start", pauseSeconds: 0.4, showSpeaker: true } });
-  await flush();
-  assert.equal(marked(), "false");
-  assert.equal(display.showQuestions(), "start", "what was not published still comes from the read");
-  notify({ topic: "status-changed", data: { dialogue: { showSpeaker: true } } });
-  assert.equal(marked(), "true");
-  dispose();
-  display.dispose();
 });
 
 test("first Play of an answered dialogue applies the current pause, and line replay uses the played clip's ranges", async () => {

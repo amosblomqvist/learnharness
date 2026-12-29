@@ -420,7 +420,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     const previous = iconButton(nav, "lr-words-panel__previous", PREVIOUS_WORD, ICONS.left, () => step(-1));
     const next = iconButton(nav, "lr-words-panel__next", NEXT_WORD, ICONS.right, () => step(1));
     const closeButton = iconButton(top, "lr-words-panel__close", CLOSE_PANEL, ICONS.close, close);
-    return { panel, area, body, head, audio, previous, next, closeButton };
+    return { panel, top, area, body, head, audio, previous, next, closeButton };
   }
   let frame: ReturnType<typeof makeFrame> | null = null;
   let closeFocus: MutationObserver | undefined;
@@ -529,6 +529,24 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     host.tileButton(next.id)?.scrollIntoView?.({ block: "nearest" });
   }
 
+  /** The fixed navigation row is outside the scroller, so its scroll keys need to be forwarded. */
+  function scrollFromHeader(key: string, origin: Element): boolean {
+    if (!frame || (origin !== frame.panel && !frame.top.contains(origin))) return false;
+    const { panel, top, area, body } = frame;
+    const line = 40;
+    const page = () => Math.max(line, panel.clientHeight - top.offsetHeight - line);
+    switch (key) {
+      case "ArrowUp": area.scrollTop -= line; break;
+      case "ArrowDown": area.scrollTop += line; break;
+      case "PageUp": area.scrollTop -= page(); break;
+      case "PageDown": area.scrollTop += page(); break;
+      case "Home": area.scrollTop = 0; break;
+      case "End": area.scrollTop = body.scrollHeight; break; // The app scroller clamps to its last visible page.
+      default: return false;
+    }
+    return true;
+  }
+
   function close(restoreFocus = true): void {
     if (!current) return;
     const id = current.word.id;
@@ -543,6 +561,7 @@ export function createWordPanel(slot: HTMLElement, host: PanelHost) {
     open,
     close,
     step,
+    scrollFromHeader,
     /** The page is gone: nothing still on its way draws into it. */
     dispose(): void { current = null; ticket++; render(); },
     openId: () => current?.word.id ?? null,

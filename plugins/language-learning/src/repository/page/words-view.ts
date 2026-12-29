@@ -406,8 +406,8 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
     problem.textContent = data.status.lastError ?? "";
     processButton.update(processProps(running));
   }
-  // Esc closes the panel; left and right arrows step through the tiles. Only for keys pressed in this view (the grid
-  // or the panel), not in another widget inside it, and not once someone else handled them: the host's keys stay its own.
+  // Esc closes, left and right arrows step, and scroll keys in the fixed panel row go to its scroller.
+  // Leave the host's keys and keys belonging to other widgets alone.
   const keys = (event: Event) => {
     if (panel.openId() === null || event.defaultPrevented) return;
     const { key, target, isComposing, altKey, ctrlKey, metaKey, shiftKey } = event as KeyboardEvent;
@@ -421,7 +421,7 @@ export function mountWordsView(container: HTMLElement, signal: AbortSignal, deps
       if (element.closest(".lr-words-panel__audio")) return;
       event.preventDefault();
       panel.step(key === "ArrowRight" ? 1 : -1);
-    }
+    } else if (panel.scrollFromHeader(key, element)) event.preventDefault();
   };
   document.addEventListener("keydown", keys);
   const offNote = deps.onNotification(event => {

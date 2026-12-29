@@ -5,7 +5,7 @@
  * question (taps live in the open card and go out with each answer). The submitted card keeps the text, folded and
  * read-only, before the question and its options, and adds the result and the question's word below. */
 import type { JsonValue, PluginProblemEditorHandle, PluginSelectedProblemEditorProps, PluginSelectedProblemRenderer, PluginProblemSubmissionState } from "learnharness-plugin-api";
-import { element, idOf } from "../../speech/dom.ts";
+import { element, idOf, newDomId } from "../../speech/dom.ts";
 import { choiceEntries, mountSingleChoice, type OptionUi } from "../../speech/editor.ts";
 import { hingeOptionSeed } from "../../option-order.ts";
 import { combine, mountBadge, mountOptionRecord, type ChoiceCardUi } from "../../speech/views.ts";
@@ -105,15 +105,16 @@ type Meanings = Record<string, { itemIds: number[]; meaning: string }>;
 /** The text card's parts: its pronunciation toggle and the text. In the editor `words` lists the
  * tappable words in order (a lit word leaves it later); `tokenButtons` finds a word token's button by sentence (from 1)
  * and token index, so a lit word can take its place; `places` gives each button's sentence (from 1) and token index. */
-function hingeText(document: Document, payload: HingePayload, textKey: string, readOnly = false) {
+function hingeText(document: Document, payload: HingePayload, problemId: string, readOnly = false) {
   const head = element(document, "div", "lh-hinge__head");
   const text = element(document, "div", "lh-hinge__text");
-  text.id = idOf("lh-hinge-text", textKey);
+  // Several answers to one reading can be mounted alongside its editor.
+  text.id = readOnly ? newDomId("lh-hinge-submitted-text") : idOf("lh-hinge-text", problemId);
   text.setAttribute("role", "group");
   if (readOnly) text.setAttribute("aria-label", HINGE_CARD_TEXT.heading);
   else {
     const heading = element(document, "h3", "lh-hinge__heading", HINGE_CARD_TEXT.heading);
-    heading.id = idOf("lh-hinge-heading", textKey);
+    heading.id = idOf("lh-hinge-heading", problemId);
     text.setAttribute("aria-labelledby", heading.id);
     head.append(heading);
   }
@@ -467,7 +468,7 @@ export function mountHingeSubmitted(container: HTMLElement, props: Parameters<No
     const body = element(document, "div", "lh-listening-answered lh-hinge-result");
     container.append(body);
     cleanups.push(() => body.remove());
-    const { head, text } = hingeText(document, payload, crypto.randomUUID(), true);
+    const { head, text } = hingeText(document, payload, props.problemId, true);
     const passage = element(document, "div", "lh-hinge__card");
     passage.append(head, text);
     cleanups.push(mountContextDisclosure(body, deps.ui, HINGE_CARD_TEXT.heading, passage, signal));

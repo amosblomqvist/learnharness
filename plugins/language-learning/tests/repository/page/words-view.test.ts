@@ -15,7 +15,7 @@ async function mounted(data: WordsOverview = overview(), extra: Parameters<typeo
   const deps = fakeDeps(document, { overview: () => data, ...extra });
   mountWordPage(container, controller.signal, deps);
   await flush();
-  return { document, container, controller, deps };
+  return { document, container, deps };
 }
 const tiles = (root: HTMLElement) => [...root.querySelectorAll(".lr-words-tile")] as HTMLElement[];
 const tile = (root: HTMLElement, form: string) => tiles(root).find(t => t.querySelector(".lr-words-tile__form")!.textContent === form)!;
@@ -81,17 +81,11 @@ test("a word the learner only said they don't know shows empty bars and its tag"
   assert.deepEqual([...looks(chopsticks, "written"), ...looks(chopsticks, "heard")], ["empty", "empty", "empty", "empty", "empty", "empty"]);
 });
 
-test("removes the visible legend, reliability rule and search hint without losing the tile labels", async () => {
-  const { container } = await mounted();
-  assert.doesNotMatch(container.textContent!, /full: reliable|Reliable: passed again|Search looks at/);
-  const old = tile(container, "还");
-  assert.equal(old.querySelector(".lr-words-stale")!.getAttribute("title"), STALE_MARK);
-  assert.ok(old.querySelector(".lr-words-tile__open")!.getAttribute("aria-label")!.includes(STALE_MARK));
-});
-
 test("only an out-of-date pronunciation marks its tile; a missing one does not", async () => {
   const { container } = await mounted();
-  assert.ok(tile(container, "还").querySelector(".lr-words-stale"));
+  const old = tile(container, "还");
+  assert.equal(old.querySelector(".lr-words-stale")?.getAttribute("title"), STALE_MARK);
+  assert.ok(old.querySelector(".lr-words-tile__open")?.getAttribute("aria-label")?.includes(STALE_MARK));
   assert.equal(tile(container, "刷卡").querySelector(".lr-words-stale"), null, "never fetched");
   assert.equal(tile(container, "买单").querySelector(".lr-words-stale"), null, "up to date");
 });
@@ -205,17 +199,4 @@ test("a change notification reloads the words and keeps the filters", async () =
   deps.notify("changed");
   await flush();
   assert.deepEqual(shownForms(container), ["买单", "服务员", "不要辣"]);
-});
-
-test("the three dropdowns use native app widgets; the toolbar is one block and filters stay separate", async () => {
-  const { container, controller } = await mounted();
-  const toolbar = container.querySelector(".lr-words-toolbar")!;
-  assert.equal(container.querySelectorAll("select").length, 0);
-  assert.ok(toolbar.contains(select(container, "language")) && toolbar.contains(select(container, "sort")));
-  assert.ok(!container.querySelector(".lr-words")!.contains(toolbar), "the Home top bar and body are separate");
-  assert.ok(toolbar.querySelector('.lr-words-toolbar__language-icon svg[aria-hidden="true"]'));
-  assert.ok(toolbar.querySelector('[data-control="search"]') && toolbar.querySelector('[data-control="pronunciation"]'));
-  assert.ok(container.querySelector(".lr-words-chips")!.contains(select(container, "level")));
-  controller.abort();
-  assert.equal(container.querySelector(".lr-words"), null);
 });

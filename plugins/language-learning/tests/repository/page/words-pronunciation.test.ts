@@ -38,12 +38,12 @@ async function mounted(handlers: Record<string, Handler> = {}, details: (word: W
   return { container, deps, open, pronunciation, button, close, openId, unmount: () => mount.abort(), calls: () => deps.calls.filter(c => c.method === "get-pronunciations").map(c => c.input) };
 }
 
-test("the pronunciation filter stays, but the grid offers no bulk button and starts no requests", async () => {
+test("the pronunciation filter shows missing and stale words without requesting pronunciations", async () => {
   const page = await mounted();
   const chip = page.container.querySelector<HTMLButtonElement>('[data-filter="pronunciation"]')!;
   chip.click();
-  assert.ok(page.container.querySelectorAll(".lr-words-tile").length > 0);
-  assert.doesNotMatch(text(page.container), /Get pronunciation for these|on screen.*no pronunciation/);
+  const visible = [...page.container.querySelectorAll(".lr-words-tile__form")].map(text).sort();
+  assert.deepEqual(visible, ["刷卡", "筷子", "菜单", "还"].sort());
   assert.deepEqual(page.calls(), []);
 });
 
@@ -57,7 +57,6 @@ test("Get pronunciation and its loading status are inline; returned rows get a d
   }; }) }, w => w.form === "刷卡" && fetched ? { pronunciations: fetched.pronunciations, pronunciationsFetchedAt: fetched.fetchedAt } : {});
   const box = await page.open("刷卡");
   assert.equal(box.closest('[data-section="pronunciation"]'), null);
-  assert.doesNotMatch(text(box), /One small model call/);
   page.button(PRONUNCIATION.get)!.click();
   await flush();
   assert.equal(box.closest('[data-section="pronunciation"]'), null);
@@ -84,13 +83,11 @@ test("a failed first request keeps its error and Try again inline", async () => 
   assert.deepEqual(page.calls(), Array(2).fill({ itemIds: [page.openId()] }));
 });
 
-test("an up-to-date word shows its rows and quiet Regenerate pronunciation, with no fetch date", async () => {
+test("Regenerate pronunciation and its retry bypass saved rows without discarding them on failure", async () => {
   const page = await mounted({ "get-pronunciations": () => ({ error: "call_failed", results: [], saved: 0, failed: 1 }) });
   const box = await page.open("买单");
   assert.ok(text(box).includes("mǎidān"));
   const regenerate = page.button("Regenerate pronunciation")!;
-  assert.ok(regenerate.classList.contains("lr-words-regenerate"));
-  assert.doesNotMatch(text(box), /Fetched|Wrong\? Get it again/);
   regenerate.click();
   await flush();
   assert.ok(text(page.pronunciation()).includes("mǎidān"), "old rows survive a failure");
@@ -110,7 +107,6 @@ test("an out-of-date word keeps its old rows, greyed, with Update pronunciation"
   assert.ok(text(box).includes(STALE_MARK));
   assert.equal(box.querySelector("table")!.getAttribute("data-old"), "true");
   assert.ok(page.button(PRONUNCIATION.update));
-  assert.doesNotMatch(text(box), /One paid call|fetched on/);
 });
 
 test("a failed call says so by the button with Try again; nothing is saved and the old rows stay", async () => {

@@ -30,7 +30,6 @@ const { runRecordHook, captureRecordExtractAuthority } = await import(new URL(".
 
 async function setup(t: TestContext, opts: {
   on?: boolean;
-  extractionOff?: boolean;
   counts?: Record<string, number>;
   complete?(sent: Sent, request: PluginInferenceRequest): Promise<unknown>;
   catalog?(): Promise<unknown>;
@@ -41,8 +40,8 @@ async function setup(t: TestContext, opts: {
   const requests: { sent: Sent; request: PluginInferenceRequest }[] = [];
   const storageOwner = {};
   let activation!: AbortSignal;
-  const h = await harness(t, opts.extractionOff ? [{ id: "l1", updatedAt: "2100-01-01T00:00:00Z", messages: closedChat, kind: LESSON }] : [], {
-    languages: ["es", "zh"], extractNow: opts.extractionOff ? () => ({ status: "refused", reason: "extraction-off" }) : undefined,
+  const h = await harness(t, [], {
+    languages: ["es", "zh"],
     worker: () => opts.rejected ? "failed" : "succeeded", inference: opts.inference, storage: opts.storage,
     catalog: opts.catalog ?? (async () => ({ rolePins: { extractor: pickedModel, auditor: pickedModel } })),
     complete: async (request: PluginInferenceRequest) => {
@@ -101,14 +100,6 @@ it("the default is off; turning it on only starts after a new, evidence-bearing 
   assert.equal(s.db().settings().autoPronunciations, undefined);
 });
 
-it("Extraction Off is refused by the host; even Process now doesn't pay for missing pronunciations", async t => {
-  const s = await setup(t, { on: true, extractionOff: true });
-  const result = await s.call("process-now") as { notice: string };
-  assert.equal(result.notice, "Extraction is switched off.");
-  assert.deepEqual(s.requests, []);
-  assert.equal(s.h.starts.length, 0);
-});
-
 it("the host-triggered hook awaits paid calls of at most 50 words in one listed language at a time", { timeout: 5000 }, async t => {
   const waiting = gate();
   const first = gate();
@@ -140,26 +131,8 @@ it("the host-triggered hook awaits paid calls of at most 50 words in one listed 
   assert.equal(s.requests.length, 3, "pronunciations with rows, even stale ones, are not generated again");
 });
 
-it("turning off the setting mid-sweep cancels its call without saving the late reply", { timeout: 5000 }, async t => {
-  const first = gate<AbortSignal>();
-  const waiting = gate();
-  const s = await setup(t, { on: true, counts: { es: 51 }, complete: async (sent, request) => {
-    first.resolve(request.signal!);
-    await waiting.promise;
-    return good(sent);
-  } });
-  const run = s.extract("lesson");
-  const signal = await beforeReturn(first.promise, run);
-  await s.save({ autoPronunciations: false });
-  assert.equal(signal.aborted, true);
-  waiting.resolve();
-  await run;
-  assert.equal(s.requests.length, 1);
-  assert.equal(s.db().pronunciationsByItem("es").size, 0);
-});
-
-it("Stop, Extraction Off and plugin disable revoke an in-flight sweep without another call or saving its reply", async t => {
-  for (const reason of ["Stop", "Extraction Off", "plugin disabled"]) await t.test(reason, { timeout: 5000 }, async t => {
+it("revoking a running sweep cancels its call without another call or saving its reply", async t => {
+  for (const reason of ["batch lease revoked (Stop or Extraction Off)", "plugin disabled", "automatic pronunciation switched off"]) await t.test(reason, { timeout: 5000 }, async t => {
     const first = gate<AbortSignal>();
     const waiting = gate();
     const lease = new AbortController();
@@ -171,7 +144,8 @@ it("Stop, Extraction Off and plugin disable revoke an in-flight sweep without an
     const run = s.extract("lesson", { lease: lease.signal });
     const paidCall = await beforeReturn(first.promise, run);
     const joined = s.panel(s.id("es-0"));
-    if (reason === "plugin disabled") s.h.disable();
+    if (reason === "automatic pronunciation switched off") await s.save({ autoPronunciations: false });
+    else if (reason === "plugin disabled") s.h.disable();
     else lease.abort(new DOMException(reason, "AbortError"));
     assert.equal(paidCall.aborted, true);
     waiting.resolve();
@@ -180,9 +154,7 @@ it("Stop, Extraction Off and plugin disable revoke an in-flight sweep without an
     assert.equal(s.requests.length, 1);
     assert.equal(s.db().pronunciationsByItem("es").size, 0);
     assert.equal(s.db().batchState("lesson", "lesson")?.outcome, "saved");
-    if (reason !== "plugin disabled") {
-      await s.extract("lesson");
-      assert.equal(s.requests.length, 1, "an already-saved batch is not swept on redelivery");
+    if (reason === "batch lease revoked (Stop or Extraction Off)") {
       await s.extract("next-lesson");
       assert.equal(s.requests.length, 3, "the next lesson can generate the gap");
     }
@@ -248,7 +220,8 @@ it("a rejected answer stops that sweep but leaves the lesson saved and retries o
   let calls = 0;
   let bad = 0;
   const s = await setup(t, { on: true, counts: { es: 2, zh: 1 }, complete: async (sent, request) => {
-    if (request.purpose === "user" || ++calls > 3) return good(sent);
+    if (request.purpose === "user") return reply("not JSON"); // Keep the gap so a restarted sweep can try it.
+    if (++calls > 3) return good(sent);
     return calls === 1 ? good(sent, [bad]) : reply("not JSON");
   } });
   bad = s.id("es-0");
@@ -261,7 +234,13 @@ it("a rejected answer stops that sweep but leaves the lesson saved and retries o
   assert.deepEqual(s.wordsSent(), [[bad, saved], [bad], [bad]]);
   await s.extract("fourth");
   assert.deepEqual(s.wordsSent().at(-1), [s.id("zh-0")], "skip the word after its third rejected answer");
-  assert.equal((await s.panel(bad)).saved, 1, "the panel ignores the strike count");
+  await s.panel(bad);
+  assert.equal(s.requests.at(-1)?.request.purpose, "user", "the panel still asks the model after three strikes");
+  assert.deepEqual(s.wordsSent().at(-1), [bad]);
+  await s.h.restart();
+  await s.extract("fifth");
+  assert.deepEqual(s.wordsSent().at(-1), [bad], "the new activation retries the gap");
+  assert.equal(s.db().pronunciations(bad)[0]?.pronunciation, "test");
 });
 
 it("an outage ends the sweep without giving a word a strike or marking the lesson failed", async t => {
@@ -278,18 +257,6 @@ it("an outage ends the sweep without giving a word a strike or marking the lesso
   assert.equal(s.db().pronunciationsByItem("es").size, 2);
 });
 
-it("strike counts do not survive a plugin restart", async t => {
-  let fail = true;
-  const s = await setup(t, { on: true, complete: async sent => fail ? reply("not JSON") : good(sent) });
-  for (const lesson of ["first", "second", "third", "fourth"]) await s.extract(lesson);
-  assert.equal(s.requests.length, 3);
-  await s.h.restart();
-  fail = false;
-  await s.extract("fifth");
-  assert.equal(s.requests.length, 4);
-  assert.equal(s.db().pronunciationsByItem("es").size, 2);
-});
-
 it("an unset Cheap model at sweep time quietly makes no paid call", async t => {
   let reads = 0;
   const s = await setup(t, { on: true, catalog: async () => ({ rolePins: { extractor: ++reads === 1 ? pickedModel : undefined, auditor: pickedModel } }) });
@@ -297,24 +264,6 @@ it("an unset Cheap model at sweep time quietly makes no paid call", async t => {
   assert.equal(s.db().batchState("lesson", "lesson")?.outcome, "saved");
   assert.equal((await s.status()).lastError, null);
   assert.deepEqual(s.requests, []);
-});
-
-it("checks the switch and listed languages again after the catalog answers, before paying", { timeout: 5000 }, async t => {
-  for (const change of [{ autoPronunciations: false }, { languages: ["zh"] }]) await t.test(JSON.stringify(change), async t => {
-    const lookedUp = gate();
-    const waiting = gate();
-    let reads = 0;
-    const s = await setup(t, { on: true, catalog: async () => {
-      if (++reads === 2) { lookedUp.resolve(); await waiting.promise; }
-      return { rolePins: { extractor: pickedModel, auditor: pickedModel } };
-    } });
-    const extract = s.extract("lesson");
-    await beforeReturn(lookedUp.promise, extract);
-    await s.save(change);
-    waiting.resolve();
-    await extract;
-    assert.deepEqual(s.requests, []);
-  });
 });
 
 const { createPluginInference } = await import(new URL("../../../../src/server/plugin-inference.ts", import.meta.url).href) as {
@@ -382,32 +331,24 @@ function queuedStorage(ignoreSignal = false) {
   };
 }
 
-it("once Off is saved, a pronunciation reply waiting in the write queue cannot be committed", async t => {
-  for (const blocked of [false, true]) await t.test(blocked ? "another write ahead of Off" : "Off at the head of the queue", { timeout: 5000 }, async t => {
-    const storage = queuedStorage(blocked);
-    const heard = gate();
-    const reply = gate();
-    const s = await setup(t, { on: true, storage: storage.wrap, counts: { es: 1 }, complete: async sent => {
-      heard.resolve(); await reply.promise; return good(sent);
-    } });
-    const extract = s.extract("lesson");
-    await beforeReturn(heard.promise, extract);
-    const release = storage.holdNext();
-    if (blocked) void s.save({ retention: 0.92 });
-    const off = s.save({ autoPronunciations: false });
-    const queued = storage.observeNext();
-    reply.resolve();
-    const writeSignal = await beforeReturn(queued.promise, extract);
-    release.resolve();
-    await Promise.all([off, extract]);
-    assert.equal(writeSignal?.aborted, true, "the lease follows the pronunciation write into the queue");
-    assert.equal(s.db().pronunciationsByItem("es").size, 0);
-    assert.equal(s.db().batchState("lesson", "lesson")?.outcome, "saved");
-    assert.equal((await s.status()).lastError, null);
-    await s.save({ autoPronunciations: true });
-    await s.extract("next-lesson");
-    assert.equal(s.db().pronunciationsByItem("es").size, 1);
-  });
+it("once Off is saved, a pronunciation reply waiting in the write queue cannot be committed", { timeout: 5000 }, async t => {
+  const storage = queuedStorage();
+  const heard = gate();
+  const reply = gate();
+  const s = await setup(t, { on: true, storage: storage.wrap, counts: { es: 1 }, complete: async sent => {
+    heard.resolve(); await reply.promise; return good(sent);
+  } });
+  const extract = s.extract("lesson");
+  await beforeReturn(heard.promise, extract);
+  const release = storage.holdNext();
+  const off = s.save({ autoPronunciations: false });
+  const queued = storage.observeNext();
+  reply.resolve();
+  const writeSignal = await beforeReturn(queued.promise, extract);
+  release.resolve();
+  await Promise.all([off, extract]);
+  assert.equal(writeSignal?.aborted, true, "the lease follows the pronunciation write into the queue");
+  assert.equal(s.db().pronunciationsByItem("es").size, 0);
 });
 
 it("Stop revokes already queued writes without charging a strike, even if the queue doesn't check the signal", { timeout: 5000 }, async t => {

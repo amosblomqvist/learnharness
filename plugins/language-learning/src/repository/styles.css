@@ -133,6 +133,7 @@
 .lr-words-toolbar__fields--popover { display: grid; justify-items: start; width: min(16rem, calc(100vw - 3rem)); }
 .lr-words-toolbar__fields > * { min-width: 0; max-width: 100%; }
 .lr-words-toolbar__language { display: flex; align-items: center; gap: 6px; }
+.lr-words-toolbar__fields:not(.lr-words-toolbar__fields--popover) .lr-words-toolbar__language { max-width: 142px; }
 .lr-words-toolbar__language-icon { flex: none; color: var(--muted-foreground); }
 .lr-words-toolbar__language-icon svg { width: 16px; height: 16px; }
 .lr-words-menu { min-width: 0; max-width: 100%; }
@@ -144,15 +145,16 @@
 .lr-words-search:focus-within { border-color: var(--ring); }
 .lr-words-search__input { flex: 1; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--foreground); font: inherit; }
 .lr-words-search__input:focus { outline: none; }
-.lr-words-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+.lr-words-switch { display: inline-flex; flex: none; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
 .lr-words-switch input { appearance: none; -webkit-appearance: none; position: relative; flex-shrink: 0; width: 28px; height: 16px; margin: 0; border: 1px solid var(--border); border-radius: 999px; background: var(--accent); cursor: pointer; }
 .lr-words-switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--muted-foreground); transition: left 150ms; }
 .lr-words-switch input:checked { background: var(--primary); border-color: var(--primary); }
 .lr-words-switch input:checked::after { left: 14px; background: var(--primary-foreground); }
 .lr-words-switch input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .lr-words-switch:has(input:checked) { color: var(--foreground); }
-/* At the compact end the four controls need 168px, including gaps. Below that the toolbar uses the app popover. */
-@container lr-word-controls (max-width: 360px) {
+/* At the app's 12px monospace size: 142px for language, 46px for search, 90px for sort, 164px for the
+   switch and 30px in gaps. Allow for rounding. The compact controls need 168px before the app popover takes over. */
+@container lr-word-controls (max-width: 480px) {
   .lr-words-toolbar__fields { gap: 6px; }
   .lr-words-toolbar__language { min-width: 48px; gap: 4px; }
   .lr-words-toolbar__language .lr-words-menu { min-width: 28px; }

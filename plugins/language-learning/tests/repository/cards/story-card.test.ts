@@ -241,12 +241,12 @@ it("the submitted card shows the unquoted sentence, the start badge when helped,
     const { ui: host, badges } = ui();
     mountStorySubmitted(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, headerContainer: header,
       input: { statement: "?", payload: { ...story, modelSolution: "x" } }, submission } as never, { ui: host as never });
-    return { text: container.textContent, badges };
+    return { text: container.querySelector("[data-test-learner-answer], .lh-skipped-answer")?.textContent,
+      result: container.querySelector(".lh-story-result")?.textContent, badges };
   };
-  const prompt = "The story so farContinue the story with one sentence of your own.Your sentence must use: 逛";
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: `${prompt}下午他去逛了公园。Checking…`, badges: [] }, "Checking… below the sentence");
-  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: `${prompt}下午他去逛了公园。Checking…`, badges: ["start given"] });
-  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: `${prompt}Answered “I don't know”.Didn't know`, badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: false }), { text: "下午他去逛了公园。", result: "Checking…", badges: [] });
+  assert.deepEqual(submitted({ status: "answered", text: "下午他去逛了公园。", startShown: true }), { text: "下午他去逛了公园。", result: "Checking…", badges: ["start given"] });
+  assert.deepEqual(submitted({ status: "answered", dontKnow: true, startShown: false }), { text: "Answered “I don't know”.", result: "Didn't know", badges: [] });
   const renderer = storyRenderer({ ui: ui().ui as never });
   assert.equal(renderer.id, "story_relay");
   assert.deepEqual(renderer.supportedContractVersions, [1]);

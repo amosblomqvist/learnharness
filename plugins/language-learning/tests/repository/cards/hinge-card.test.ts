@@ -389,6 +389,29 @@ it("keeps the full text folded above the question and result, and opening it doe
   card.dispose();
 });
 
+it("without randomUUID, two answers to the same reading each control their own expanded text", t => {
+  const previous = Object.getOwnPropertyDescriptor(crypto, "randomUUID");
+  Object.defineProperty(crypto, "randomUUID", { configurable: true, value: undefined });
+  t.after(() => {
+    if (previous) Object.defineProperty(crypto, "randomUUID", previous);
+    else Reflect.deleteProperty(crypto, "randomUUID");
+  });
+  const document = newDocument();
+  const answers = [1, 2].map(question => {
+    const container = document.createElement("div");
+    document.body.append(container);
+    t.after(mountHingeSubmitted(container, { chatId: "c1", problemId: "same-reading", contractVersion: 1, signal: new AbortController().signal,
+      input: { statement: "?", payload: { ...payload, modelSolution: "x" } }, submission: { status: "answered", question, dontKnow: true, tapped: [] },
+    } as never, { ui: { ...optionWidgets, mountDisclosure } as never, call: async () => ({}) }));
+    container.querySelector<HTMLButtonElement>(".host-disclosure")!.click();
+    return { text: container.querySelector(".lh-hinge__text")!, toggle: container.querySelector<HTMLButtonElement>(".lh-hinge__toggle")! };
+  });
+  assert.notEqual(answers[0]!.text.id, answers[1]!.text.id);
+  for (const { text, toggle } of answers) assert.ok(document.getElementById(toggle.getAttribute("aria-controls")!) === text);
+  answers[1]!.toggle.click();
+  assert.deepEqual(answers.map(({ text }) => text.getAttribute("data-pronunciation")), ["hidden", "shown"]);
+});
+
 it("the hinge options take their answered letters and order from the saved submission result", async () => {
   const options = payload.questions[0]!.options;
   const positions = options.map((_, i) => options.length - i);

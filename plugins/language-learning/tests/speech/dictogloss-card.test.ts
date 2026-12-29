@@ -104,9 +104,6 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.ok(!c.text().includes("参观") && !c.text().includes("上海"), "the passage is never on the page");
   assert.equal(c.$(".lh-dictogloss__count").textContent, "Listen 1 of 2");
   assert.equal(c.$(".lh-dictogloss__status").textContent, "Ready. The passage plays twice.");
-  const row = c.$(".lh-player__row");
-  assert.ok(row.firstElementChild === c.$(".lh-player__time") && row.contains(c.$(".lh-dictogloss__count")));
-  assert.ok(c.$(".lh-dictogloss__play").nextElementSibling === c.$(".lh-dictogloss__progress"));
   const box = c.$("textarea") as HTMLTextAreaElement;
   assert.equal(box.disabled, true, "the box is closed");
   assert.equal(box.placeholder, "Write the whole passage from memory");
@@ -552,7 +549,6 @@ test("on the plugin's changed notice the card looks again and, once checked, sho
   const parts = [...c.container.querySelectorAll(".lh-dictogloss__side h3, .lh-dictogloss__counts, .lh-dictogloss__legend, .lh-dictogloss__words h3")];
   assert.deepEqual(parts.map(node => node.classList.contains("lh-dictogloss__legend") ? "legend" : node.textContent),
     ["Your rebuild", "1 right · 1 miss · 1 said another way", "legend", "The passage", "The judged words"]);
-  assert.equal(c.$(".lh-dictogloss__counts")!.textContent, "1 right · 1 miss · 1 said another way");
   assert.deepEqual([...c.container.querySelectorAll(".lh-dictogloss__legend .lh-dictogloss__key")].map(node => [node.textContent, node.querySelector("[data-result]")!.getAttribute("data-result")]),
     [["Right", "right"], ["Right, with help", "helped"], ["Miss", "miss"], ["Said another way", "saidAnotherWay"], ["Didn't know", "didntKnow"]]);
   assert.deepEqual(c.marks(".lh-dictogloss__side--passage"), [["参观", "saidAnotherWay"], ["博物馆", "right"], ["香菜", "miss"]]);

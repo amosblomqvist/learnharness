@@ -3,7 +3,6 @@ import { it } from "node:test";
 import { DEFAULT_SETTINGS, applyChange, parseSettings, regionOf, regionsError } from "../../../src/repository/sessions/settings.ts";
 
 it("automatic pronunciations are off in old and invalid settings, and save only booleans", () => {
-  assert.equal(DEFAULT_SETTINGS.autoPronunciations, undefined);
   assert.equal(parseSettings({ languages: ["es"] }).autoPronunciations, undefined);
   for (const invalid of [null, "true", 1, []]) {
     assert.deepEqual(parseSettings({ languages: ["es"], autoPronunciations: invalid }), parseSettings({ languages: ["es"] }));

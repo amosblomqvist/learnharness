@@ -2,7 +2,7 @@
  * key that opens into a paste field with Save, Cancel and Delete. The settings page and the setup dialog both use it.
  * The field is only ever written: the saved key never comes back from the backend. */
 import type { ListeningStatus } from "./backend.ts";
-import { element } from "./dom.ts";
+import { element, newDomId } from "./dom.ts";
 
 const ELEVENLABS_KEYS = "https://elevenlabs.io/app/settings/api-keys";
 
@@ -52,7 +52,7 @@ export function mountKeyField(container: HTMLElement, options: KeyFieldOptions):
   const toggle = button("lh-key__toggle", "");
   const rowLink = link();
   const state = element(document, "span", "lh-key__status");
-  state.id = `lh-key-status-${crypto.randomUUID()}`;
+  state.id = newDomId("lh-key-status");
   toggle.setAttribute("aria-describedby", state.id);
   row.append(toggle, rowLink, state);
 
