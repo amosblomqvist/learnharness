@@ -290,3 +290,36 @@ test("Pi 1.7.0 compat flags validate cleanly for Google and Mistral feeds and re
 		delete process.env.MISTRAL_API_KEY;
 	}
 });
+
+test("Google thinking and tool-call flags import when Pi honors them and skip the model otherwise", async (t) => {
+	process.env.GEMINI_API_KEY = "synthetic-gemini-key";
+	try {
+		const model = {
+			...row, provider: "google", api: "google-generative-ai", baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+			thinkingLevelMap: { off: null, high: "high" },
+		};
+		const level = { ...model, id: "gemini-4-flags-test", compat: { thinkingConfig: "level", requiresToolCallId: true, supportsStrictMode: true } };
+		const budget = { ...model, id: "gemini-2.5-flags-test", compat: { thinkingConfig: "budget", requiresToolCallId: false, supportsStrictMode: false } };
+		// Pi infers both behaviors from the ID and would drive these incorrectly.
+		const wrongThinking = { ...model, id: "gemini-codename-thinking", compat: { thinkingConfig: "level" } };
+		const wrongToolCalls = { ...model, id: "gemini-codename-tools", compat: { requiresToolCallId: true } };
+		let shard: unknown[] = [wrongThinking, level, wrongToolCalls, budget];
+		t.mock.method(globalThis, "fetch", async () => Response.json(shard));
+
+		assert.equal(await refreshModelCatalog(), "updated");
+		for (const imported of [level, budget]) {
+			assert.deepEqual(piEngineForSpec({ provider: "google", id: imported.id }).model.compat, imported.compat);
+		}
+		for (const skipped of [wrongThinking, wrongToolCalls]) assert.equal(piModels().getModel("google", skipped.id), undefined);
+		assert.deepEqual(startupModels(scratch, [level, budget]).map((restored: typeof level) => restored.compat), [level.compat, budget.compat]);
+
+		const saved = fs.readFileSync(snapshot, "utf-8");
+		for (const compat of [{ thinkingConfig: "unknown" }, { requiresToolCallId: "true" }]) {
+			shard = [{ ...level, id: "gemini-4-bad-flags", compat }];
+			await assert.rejects(refreshModelCatalog());
+			assert.equal(fs.readFileSync(snapshot, "utf-8"), saved);
+		}
+	} finally {
+		delete process.env.GEMINI_API_KEY;
+	}
+});
