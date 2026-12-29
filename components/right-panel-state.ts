@@ -7,6 +7,8 @@ export interface RightPanelEntry {
 	root: HTMLElement;
 	opener: HTMLElement | null;
 	close(): void;
+	/** An entry may offer a keyboard route from its tab into its controls. */
+	focusContent?(): boolean;
 	/** Only a live pinned widget has a return presentation. */
 	unpin?(): void;
 	unpinLabel?: string;
