@@ -11,6 +11,7 @@ const RIGHT_PANEL_LAYOUT_KEY = "lh:right-panel-layout";
 // pages changed since its last save, each with all its tabs. So a missing tab was
 // closed, a page without tabs was closed, and a missing page is left alone.
 // A page the learner only looked at is sent as its key, which never changes it.
+// Only a page they opened something on may replace a layout this build can't read.
 const MAX_VIEWS = 256, MAX_INTENTS = 64, MAX_BYTES = 512 * 1024, MAX_SENT_BYTES = 8 * MAX_BYTES;
 const PREFIX = '{"version":1,"views":[', PAGE_WINDOWS_PREFIX = '{"version":2,"views":[', SUFFIX = ']}';
 const panelIdentityKey = id => JSON.stringify(id);
@@ -107,6 +108,7 @@ function savedView(key, layout) {
 	return { key, layout, raw: JSON.stringify({ key, layout }) };
 }
 function usedView(key) { return { key, raw: JSON.stringify({ key }) }; }
+function openedView(key, layout) { return { key, layout, raw: JSON.stringify({ key, layout, opened: true }) }; }
 function emptyLayout(layout) { return !layout.entries.length && !layout.floating?.length && layout.width === undefined; }
 function needsV2(layout) {
 	return !!layout.floating?.length || layout.entries.some(({ id }) => id[0] === "plugin-window" || id[0] === "native-plan" || id[0] === "native-demo" || id[0] === "native-structure");
@@ -135,7 +137,7 @@ function read(raw, sent) {
 			seen.add(id);
 			const key = parseViewKey(view.key);
 			const layout = key && parseLayout(view.layout, key, sent ? Infinity : MAX_INTENTS);
-			if (layout && (sent || !emptyLayout(layout))) views.set(id, savedView(key, layout));
+			if (layout && (sent || !emptyLayout(layout))) views.set(id, sent && view.opened === true ? openedView(key, layout) : savedView(key, layout));
 			else if (sent && key && view.layout === undefined) views.set(id, usedView(key));
 		}
 		return views;
@@ -216,12 +218,13 @@ function mergeViews(saved, next) {
 	const room = MAX_BYTES - bytes(JSON.stringify({ version: 1, views: [], ...extra }));
 	const before = saved.views.map(page);
 	let pages = before;
-	for (const { key, layout } of next.views) {
+	for (const { key, layout, opened } of next.views) {
 		const id = JSON.stringify(key), old = pages.find(page => page.id === id), changed = pages.filter(page => page !== old);
 		if (!layout) {
 			if (old) pages = [...changed, old];
 			continue;
 		}
+		if (old && !old.readable && !(opened && (layout.entries.length || layout.floating?.length))) continue;
 		try {
 			const merged = page({ key, layout: mergeLayout(old?.readable ? old.value.layout : EMPTY_LAYOUT, layout), ...(old && newerFields(old.value, ["key", "layout"])) });
 			if (merged.newer || !emptyLayout(merged.value.layout)) changed.push(merged);
@@ -238,5 +241,5 @@ function mergeViews(saved, next) {
 	const version = pages.some(({ newer }) => newer) ? Math.max(saved.version, next.version) : pages.some(({ value }) => needsV2(value.layout)) ? 2 : 1;
 	return { version, views: pages.map(({ value }) => value), ...extra };
 }
-module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, panelIdentityKey, isWidth, parseViewKey, parseLayout, emptyLayout, savedView, usedView,
+module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, panelIdentityKey, isWidth, parseViewKey, parseLayout, emptyLayout, savedView, usedView, openedView,
 	readViews, readSentViews, writeViews, mergeViews };

@@ -31,4 +31,6 @@ export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function readViews(raw: unknown): Views | undefined;
 /** A page to send that was used but not changed. */
 export function usedView(key: PanelViewKey): Omit<SavedView, "layout">;
+/** A page to send that the learner opened something on. */
+export function openedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function writeViews(views: ReadonlyMap<string, Omit<SavedView, "layout"> & { layout?: PanelLayout }>): string;

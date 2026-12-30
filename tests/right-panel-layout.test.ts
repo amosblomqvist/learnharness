@@ -296,7 +296,7 @@ test("a save sends only the pages used since the last one, so a long visit never
 	const backing = preference(), store = createPanelLayoutStore(backing);
 	for (let n = 0; n < 90; n++) store.update(["session", `chat_${n}`], () => full);
 	store.update(HOME, open(a));
-	assert.deepEqual(JSON.parse(backing.writes.at(-1)!).views, [view(HOME, layout([a]))]);
+	assert.deepEqual(JSON.parse(backing.writes.at(-1)!).views, [{ ...view(HOME, layout([a])), opened: true }]);
 	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([a]));
 	assert.deepEqual(store.get(["session", "chat_0"]), full, "still applies for this visit");
 });
@@ -338,6 +338,42 @@ test("desktop changes to several pages in one turn are all saved, and wait toget
 	await turn();
 	const saved = start();
 	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([a]), layout([b, c])]);
+});
+
+test("one turn's changes are all sent, in parts when they are too big for one save", async () => {
+	let raw: string | null = rawViews(view(HOME, layout([a])), view(TEACHING, layout([b])));
+	const sent: number[] = [];
+	const uiPreferences = { read: () => raw, async write(key: string, value: string) { sent.push(JSON.parse(value).views.length); raw = updatePreference(key, raw, value); } };
+	const store = rightPanelLayouts({ defaultView: { lh: { uiPreferences } } } as unknown as Document);
+	const huge = layout(Array.from({ length: 720 }, (_, n) => plugin("a".repeat(255), "z".repeat(124) + n)));
+	store.update(HOME, () => empty);
+	store.update(PRACTICE, () => huge);
+	store.update(SESSION, () => huge);
+	store.update(TEACHING, () => empty);
+	await new Promise(resolve => setImmediate(resolve));
+	assert.deepEqual(sent, [1, 1, 1, 1]);
+	assert.deepEqual(JSON.parse(raw!).views.map((page: { key: unknown; layout: PanelLayout }) => [page.key, page.layout.entries.length]), [[PRACTICE, 64], [SESSION, 64]]);
+});
+
+test("only opening something replaces a page that has become unreadable", () => {
+	const unreadable = { key: HOME, layout: { ...layout([a, b]), active: { newer: true } } };
+	const changes: ((store: ReturnType<typeof rightPanelLayouts>) => void)[] = [
+		store => store.prunePlugins(() => false),
+		store => store.prunePlugins((_, panel) => panel === "notes"),
+		store => store.update(HOME, () => empty),
+		store => store.update(HOME, old => ({ ...old, visible: false, width: 300 })),
+		store => store.update(HOME, open(a)),
+	];
+	for (const change of changes) {
+		const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a, b]))) });
+		const store = rightPanelLayouts(document()), home = () => JSON.parse(storage.getItem(KEY)!).views.find((page: { key: unknown[] }) => page.key[0] === "home");
+		storage.setItem(KEY, JSON.stringify({ version: 2, views: [unreadable] }));
+		change(store);
+		store.update(PRACTICE, open(c));
+		assert.deepEqual(home(), unreadable);
+		store.update(HOME, open(c));
+		assert.deepEqual(home().layout, JSON.parse(JSON.stringify(store.get(HOME))));
+	}
 });
 
 test("looking at a page counts as using it but never saves an old copy over it", () => {

@@ -13,6 +13,8 @@ export interface DesktopUIPreferences {
 export interface UIPreference {
 	read(): string | null | Promise<string | null>;
 	write(raw: string): void | Promise<void>;
+	/** Saves once for all changes of this turn, where a write is costly. */
+	batch?(save: () => void): void;
 }
 
 export function uiPreference(document: Document, key: UIPreferenceKey): UIPreference {
@@ -24,18 +26,10 @@ export function uiPreference(document: Document, key: UIPreferenceKey): UIPrefer
 		write: raw => win?.localStorage.setItem(key, updatePreference(key, win.localStorage.getItem(key), raw)),
 	};
 
-	let pending: Promise<void> | undefined;
-	let latest: string;
 	return {
 		read: () => desktop.read(key),
-		write(raw) {
-			latest = raw;
-			// Batch only within this turn (e.g. select then attach). Send before
-			// the next input/quit task, even if a prior IPC ack is outstanding.
-			return pending ??= Promise.resolve().then(() => {
-				pending = undefined;
-				return desktop.write(key, latest);
-			});
-		},
+		write: raw => desktop.write(key, raw),
+		// Still sent before the next input or quit task.
+		batch: save => queueMicrotask(save),
 	};
 }
