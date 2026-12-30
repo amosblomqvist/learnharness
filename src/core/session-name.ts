@@ -23,6 +23,15 @@ export const SESSION_NAME_PROMPT =
 	'No quotes, no ending punctuation, and no filler such as "Learning" or "Introduction to". ' +
 	"Don't copy and shorten the message.";
 
+/** Regenerate has the whole session and its current name to work from. */
+export const REGENERATE_NAME_PROMPT =
+	`${SESSION_NAME_PROMPT}\n\n` +
+	"Rename this session, now called CURRENT NAME. Name the main subject of the LEARNER messages: " +
+	"the broader subject when related topics built up, or the latest subject when the learner clearly moved to a different one. " +
+	"Side questions and single examples belong to the main subject. " +
+	"Use the TUTOR messages and topic lists to decode vague messages. " +
+	"Carry over whatever in CURRENT NAME is still accurate.";
+
 /** Keep the start and end of a long text. */
 function shorten(text: string, limit: number): string {
 	if (text.length <= limit) return text;

@@ -5,7 +5,7 @@
  */
 import type { Usage } from "@earendil-works/pi-ai";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseSessionName, SESSION_NAME_PROMPT, sessionNameContext } from "../core/session-name.ts";
+import { parseSessionName, REGENERATE_NAME_PROMPT, SESSION_NAME_PROMPT, sessionNameContext } from "../core/session-name.ts";
 import { emit } from "../core/events.ts";
 import type { CallUsage } from "../core/contracts.ts";
 import type { ChatStore } from "../core/ports.ts";
@@ -47,9 +47,9 @@ export function sessionNaming(chatId: string): boolean {
 	return running.has(chatId);
 }
 
-async function generateName(engine: PiEngine, prompt: string, signal: AbortSignal, onUsage: (usage: Usage) => void): Promise<string | null> {
+async function generateName(engine: PiEngine, systemPrompt: string, prompt: string, signal: AbortSignal, onUsage: (usage: Usage) => void): Promise<string | null> {
 	const { text, newMessages } = await runSubagent([], {
-		role: "sessionName", engine, prompt, systemPrompt: SESSION_NAME_PROMPT, maxTurns: 1, abortSignal: signal, onUsage,
+		role: "sessionName", engine, prompt, systemPrompt, maxTurns: 1, abortSignal: signal, onUsage,
 	});
 	const cutOff = newMessages.some((message) => message.role === "assistant" && message.stopReason === "length");
 	return cutOff ? null : parseSessionName(text);
@@ -65,6 +65,7 @@ export async function nameSession(deps: SessionNamerDeps, chatId: string, kind: 
 	if (!context) return { ok: false, error: "This session has no messages to name it from yet." };
 	const prompt = kind === "regenerate" ? `CURRENT NAME:\n${record.title}\n\n${context}` : context;
 
+	const systemPrompt = kind === "regenerate" ? REGENERATE_NAME_PROMPT : SESSION_NAME_PROMPT;
 	const { attempts, timeoutMs } = POLICY[kind];
 	const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(authority.signal ? [authority.signal] : [])]);
 	const steps: CallUsage[] = [];
@@ -75,7 +76,7 @@ export async function nameSession(deps: SessionNamerDeps, chatId: string, kind: 
 		engine = await deps.engine(authority);
 		for (let attempt = 1; ; attempt++) {
 			try {
-				const name = await (deps.generate ?? generateName)(engine, prompt, signal, (usage) => steps.push({
+				const name = await (deps.generate ?? generateName)(engine, systemPrompt, prompt, signal, (usage) => steps.push({
 					inputTokens: usage.input,
 					outputTokens: usage.output,
 					cacheReadTokens: usage.cacheRead,

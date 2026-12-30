@@ -63,7 +63,7 @@ describe("sessionNameContext", () => {
 describe("nameSession", () => {
 	it("saves the name and records the call apart from the turns", async () => {
 		const id = session();
-		const result = await nameSession(depsOf(async (_engine, prompt, _signal, onUsage) => {
+		const result = await nameSession(depsOf(async (_engine, _system, prompt, _signal, onUsage) => {
 			assert.equal(sessionNaming(id), true);
 			assert.match(prompt, /decorators/);
 			onUsage(usage);
