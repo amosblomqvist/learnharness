@@ -84,7 +84,7 @@ import { MenuShell } from "@/components/menu-shell.tsx";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { isInteractionScopeEligible } from "@/components/plugin-input-focus";
 import { DeleteNodeDialog } from "@/components/delete-node-dialog.tsx";
-import { ChainTableOverlay } from "@/components/chain-table.tsx";
+import { ChainTableOverlay, type SessionPicker } from "@/components/chain-table.tsx";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import { Hint } from "@/components/ui/hint";
 import {
@@ -954,8 +954,7 @@ export function observeNodeCardPosition(card: HTMLDivElement, container: HTMLDiv
 
 export function GraphView({
 	chainSelectOpen = false,
-	practiceSelection,
-	onPracticeSelectionChange,
+	sessionPicker,
 	onChainSelectClose,
 	folderFilterSlot,
 }: {
@@ -968,8 +967,7 @@ export function GraphView({
 	 *  reflects it live. chainSelectOpen still drives the picker mode
 	 *  (Done instead of Delete). */
 	chainSelectOpen?: boolean;
-	practiceSelection?: ReadonlySet<string>;
-	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
+	sessionPicker?: SessionPicker;
 	onChainSelectClose?: () => void;
 }) {
 	const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1727,7 +1725,7 @@ export function GraphView({
 			    covers. (DeleteNodeDialog is body-portaled — DOM-irrelevant
 			    here.) */}
 			<ChainTableOverlay
-				open={chainsOpen}
+				open={chainsOpen && (!chainSelectOpen || !!snapshot)}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
@@ -1737,18 +1735,7 @@ export function GraphView({
 					onChainSelectClose?.();
 				}}
 				selectMode={chainSelectOpen}
-				controlledSelection={practiceSelection}
-				onSelectionChange={(ids) => {
-					// Resolve ids → nodes against the live snapshot; the
-					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
-					const picked: { id: string; name: string; statement: string }[] = [];
-					for (const id of ids) {
-						const n = props.find((node) => node.id === id);
-						if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
-					}
-					onPracticeSelectionChange?.(picked);
-				}}
+				sessionPicker={sessionPicker}
 			/>		</div>
 	);
 }

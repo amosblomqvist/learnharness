@@ -959,8 +959,11 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 					requiredResults.add(message);
 				}
 				if (foundResults.size !== resultIds.size) return;
-				// A graph seed is part of the opening prompt, not a prior turn.
-				const bounded = handoff?.tutoringReplay && history.some(message => message.role !== "custom" || message.customType !== "graph-context");
+				// A graph seed is part of the opening prompt, not an optional
+				// history turn. Ordinary lesson replay keeps its byte budget.
+				const graphOpening = handoff?.tutoringReplay && history.length === 1 &&
+					history[0]?.role === "custom" && history[0].customType === "graph-context";
+				const bounded = handoff?.tutoringReplay && history.length > 0 && !graphOpening;
 				// Reserve all current input (including previously accepted parked
 				// steers), then budget the historical block in the same rendered
 				// text units, allowing a separator between history and current input.
@@ -968,6 +971,9 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 				const available = currentBlocks ? ANTIGRAVITY_MAX_PROMPT_BYTES - promptTextBytes(currentBlocks) : undefined;
 				if (available !== undefined && available < 0) throw new LessonReplayRefusal(REPLAY_TOO_LARGE);
 				const cargo = selectAcpHistoryHandoff(history, {
+					// Omitting the option would apply the default history cutoff
+					// and silently remove the entire selection on a large opening.
+					...(graphOpening ? { maxBytes: undefined } : {}),
 					...options,
 					...(available !== undefined ? { maxBytes: Math.max(0, available - (currentBlocks?.length ? 2 : 0)), byteMeasure: "rendered-text" } : {}),
 					requiredResults,
@@ -977,6 +983,7 @@ export function createAcpFrontendAgent(base: Agent, onUsageOrOpts?: ((usage: Ass
 						return occurrence && pastCalls.has(occurrence.toolCallId) ? [occurrence] : [];
 					})],
 				});
+				if (graphOpening && !cargo?.length) throw new LessonReplayRefusal("The selected graph could not be included. Start a session with fewer nodes.");
 				if (!cargo) {
 					// A bounded switch-back must not fall through to a fresh prompt
 					// that could omit a result required by the verified native prefix.

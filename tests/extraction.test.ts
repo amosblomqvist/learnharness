@@ -61,7 +61,8 @@ import {
 	EXTRACTOR_INSTRUCTIONS,
 	NOTES_EXTRACTOR_INSTRUCTIONS,
 } from "../src/agent/subagents/extraction.ts";
-import { getGraph, mergeFindings, simplifyChains, type GraphLedgers } from "../src/core/graph.ts";
+import { getGraph, graphSnapshot, mergeFindings, simplifyChains, type GraphLedgers } from "../src/core/graph.ts";
+import { deleteChatTraces } from "../src/core/graph-deletion.ts";
 import { ModelsNotConfiguredError, ProviderKeyMissingError, providerKeyMissing, type ModelSlotName } from "../src/core/settings.ts";
 import { coverageOf, coverageSlots, messageViewLines } from "../src/core/coverage.ts";
 import { chatStore } from "../src/store/chats.ts";
@@ -2425,7 +2426,7 @@ describe("digest-aware serialized extraction (the extractor is the assembler)", 
 	});
 });
 
-describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 evening)", () => {
+describe("chain simplification for the displayed graph", () => {
 	const chain = (id: string, premises: string[], conclusion: string, createdAt: string): GraphChain => ({
 		id,
 		premises,
@@ -2558,7 +2559,75 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		assert.deepEqual(coverage.read(), [first, second]);
 	});
 
-	it("the merge applies it live: a redundant arrival is skipped silently, stats count appends and drops", async () => {
+	it("does not use dangling arguments to hide a fully supported explanation", () => {
+		const deps = { chatStore, ...memoryLedgers() };
+		const createdAt = "2026-09-30T00:00:00.000Z";
+		for (const id of ["a", "b", "c"]) deps.graphStore.appendNode({ id, name: id, statement: id, aliases: [], createdAt, provenance: [] });
+		deps.graphStore.appendChain(chain("arg_ab", ["a", "b"], "c", createdAt));
+		deps.graphStore.appendChain(chain("arg_ghost", ["a", "b"], "missing", createdAt));
+		deps.graphStore.appendChain(chain("arg_short", ["missing"], "c", createdAt));
+		const snapshot = graphSnapshot(deps);
+		assert.deepEqual(snapshot.chains.map((c) => c.id), ["arg_ab"]);
+		assert.equal(snapshot.edges.length, 3);
+		assert.equal(deps.graphStore.readChains().length, 3);
+	});
+
+	it("simplifies deep graphs without recursive traversal", () => {
+		const at = "2026-09-30T00:00:00.000Z";
+		const path = Array.from({ length: 12_000 }, (_, i) => chain("arg_" + i, ["n" + i], "n" + (i + 1), at));
+		const final = chain("arg_final", ["n12000"], "end", at);
+		const shortcut = chain("arg_shortcut", ["n0", "n1"], "end", at);
+		const kept = simplifyChains([...path, final, shortcut]);
+		assert.equal(kept.length, path.length + 1);
+		assert.equal(kept.at(-1), final);
+	});
+
+	it("keeps independent routes through a shared ancestor and hides only the shortcut", () => {
+		const at = "2026-09-30T00:00:00.000Z";
+		const sources = Array.from({ length: 500 }, (_, i) => chain("source_" + i, ["root_" + i], "shared", at));
+		const branches = Array.from({ length: 300 }, (_, i) => [
+			chain("branch_" + i, ["shared"], "step_" + i, at),
+			chain("finish_" + i, ["step_" + i], "end", at),
+		]).flat();
+		const shortcut = chain("shortcut", ["root_1"], "end", "2026-09-30T00:01:00.000Z");
+		const routes = [...sources, ...branches];
+		assert.deepEqual(simplifyChains([shortcut, ...routes]), routes);
+	});
+
+	it("restores the original argument when a shorter explanation's source is purged", () => {
+		const deps = { chatStore, ...memoryLedgers() };
+		const foldedAt = "2026-09-30T00:00:00.000Z";
+		const props = ["a", "b", "c"].map((id) => ({ id, name: id, statement: id, aliases: [] }));
+		mergeFindings("src_original", {
+			propositions: props, chains: [{ premises: ["a", "b"], conclusion: "c" }],
+		}, { links: [] }, deps, { foldedAt });
+		const original = graphSnapshot(deps);
+		const [a, b, c] = original.propositions;
+		const shorter = {
+			propositions: [props[0]!, props[2]!], chains: [{ premises: ["a"], conclusion: "c" }],
+		};
+		const verdicts = { links: [{ id: "a", linkTo: a!.id }, { id: "c", linkTo: c!.id }] };
+		for (const source of ["src_short", "src_repeat"]) {
+			mergeFindings(source, shorter, verdicts, deps, { foldedAt });
+		}
+		const visible = graphSnapshot(deps);
+		assert.deepEqual(visible.chains.map((c) => c.premises), [[a!.id]]);
+		assert.deepEqual(visible.chains[0]!.provenance.map((p) => p.chatId), ["src_short", "src_repeat"]);
+		assert.equal(getGraph(deps.graphStore).chains.length, 2, "both distinct arguments are still stored");
+		assert.equal(deps.graphStore.readChains().length, 3, "all three sources retained");
+		deleteChatTraces(deps, "src_short", "purge");
+		assert.deepEqual(graphSnapshot(deps).chains[0]!.premises, [a!.id]);
+		// A settle while the argument was hidden saved only the three visible nodes.
+		const positions = { [a!.id]: { x: 0, y: 0 }, [b!.id]: { x: 10, y: 0 }, [c!.id]: { x: 5, y: 10 } };
+		deps.graphStore.writePositions(positions);
+		deleteChatTraces(deps, "src_repeat", "purge");
+		assert.deepEqual(graphSnapshot(deps).chains, original.chains, "original id, premises and source");
+		assert.deepEqual(graphSnapshot(deps).edges, original.edges, "including the two-premise implication node");
+		assert.deepEqual(graphSnapshot(deps).positions?.[original.chains[0]!.id], { x: 5, y: 5 });
+		assert.deepEqual(deps.graphStore.readPositions(), positions, "the preview does not rewrite positions");
+	});
+
+	it("keeps a redundant arrival on disk but hides it in the displayed graph", async () => {
 		const { chatId } = fixtureChat();
 		const ledgers = memoryLedgers();
 		// Seed [A,B]⇒X and [X,C]⇒Y as an earlier source's chains.
@@ -2595,9 +2664,10 @@ describe("chain simplification (the merger's maintenance pass, owner 2026-09-30 
 		});
 		const stats = await pipeline.runExtraction(chatId);
 		assert.equal(stats.chains, 1, "the append happened (stats count activity)");
-		assert.equal(stats.droppedChains, 1, "the simplification pass then removed it (maintenance)");
-		const stored = ledgers.graphStore.readChains();
-		assert.equal(stored.length, 2, "the ledger is back to the two lean chains");
+		assert.equal(stats.droppedChains, undefined);
+		assert.equal(ledgers.graphStore.readChains().length, 3);
+		assert.equal(graphSnapshot({ chatStore, ...ledgers }).chains.length, 2);
+		assert.equal(ledgers.graphStore.readChains().length, 3, "reading the map is non-destructive");
 	});
 });
 

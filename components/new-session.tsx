@@ -18,16 +18,16 @@ import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
 import { OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
-import { SessionStarter } from "@/components/start-session";
+import { GraphSelectionError, SessionStarter } from "@/components/start-session";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
-import type { ChatKind, ChatSettings, GraphSnapshot, PluginSessionKindId, PluginSessionShape } from "@/src/core";
-import { isPluginSessionKindId } from "@/src/core";
+import type { ChatKind, ChatSettings, GraphSnapshot, SessionGraphPick, PluginSessionKindId, PluginSessionShape } from "@/src/core";
+import { graphSelectionOverflow, isPluginSessionKindId } from "@/src/core";
 import { graphPicksFor, sessionKindOf } from "@/components/session-kind-catalog";
 import { useKindCatalog } from "@/components/session-kind-icon";
 
 /** The draft's pick set (owner round 10): the SAME shape the home pick
  *  bar lifts — resolved nodes as the learner SAW them at pick time. */
-export type DraftPick = { id: string; name: string; statement: string };
+export type DraftPick = SessionGraphPick;
 
 /**
  * The sessionless draft view at /chat/new (owner, 2026-09-13): "+ New
@@ -103,7 +103,7 @@ export function DraftShell({
 	text: string;
 	onChange: (v: string) => void;
 	onSend: (captureImages?: CaptureClipboardSubmission) => void;
-	startError?: boolean;
+	startError?: boolean | string;
 	/** Draft presentation follows the chosen kind's shape. */
 	mode?: "teach" | "practice" | "free";
 	/** Whether the draft offers knowledge-graph picks: native practice, and
@@ -156,6 +156,8 @@ export function DraftShell({
 	// buffer — Enter must reach the finish-first send, not be gated out by
 	// an empty textarea. Nothing said → the send no-ops.
 	const canSend = text.trim().length > 0 || dictation.active;
+	const overflow = graphPicks && graphSelectionOverflow(picks.length);
+	const warning = overflow || (startError === true ? OPENING_PROMPT_FAILURE : startError);
 	/* FINISH DICTATION FIRST (owner, 2026-10-01): stop the run, let the
 	 * last finals land through onChange, THEN call the parent's send —
 	 * which reads its REF mirror, so the post-await timing of React's
@@ -221,11 +223,11 @@ export function DraftShell({
 								<DictationNotice {...dictation} />
 								<ComposerActions
 									picker={(picks.length > 0 || graphPicks) && (
-										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
+										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} disabled={busy} />
 									)}
 									setup={setupCta}
 								/>
-								{startError && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{OPENING_PROMPT_FAILURE}</p>}
+								{warning && <p role="alert" className="pointer-events-auto mb-2 text-sm text-destructive">{warning}</p>}
 								{pluginKind && !pluginKind.available ? (
 									<p role="status" data-testid="session-kind-unavailable" className="pointer-events-auto rounded-sm border border-border bg-card px-4 py-3 font-ui text-sm text-muted-foreground">
 										This kind of session needs the &ldquo;{pluginKind.pluginName}&rdquo; plugin, which is disabled or not installed.
@@ -240,6 +242,7 @@ export function DraftShell({
 										onSend={handleSend}
 										onStop={() => {}}
 										canSend={canSend}
+										sendAllowed={!overflow}
 										inputRef={composerInputRef}
 										autoFocus
 										onEscape={dictation.active ? dictation.cancel : undefined}
@@ -311,33 +314,49 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	};
 	const [busy, setBusy] = useState(false);
 	const startingRef = useRef<AbortController | null>(null);
-	useLayoutEffect(() => () => startingRef.current?.abort(), []);
+	const graphRead = useRef<AbortController | null>(null);
+	useLayoutEffect(() => () => {
+		startingRef.current?.abort();
+		graphRead.current?.abort();
+	}, []);
 	const starterRef = useRef(new SessionStarter());
-	const [startError, setStartError] = useState(false);
+	const [startError, setStartError] = useState<string>();
 	// THE PICK BAR (owner round 10): the draft's lifted pick set + the
 	// snapshot the standalone chain-table picker reads. Lazy — the graph
 	// is fetched on FIRST open only, then reused.
 	const [picks, setPicks] = useState<DraftPick[]>([]);
 	const picksRef = useRef<DraftPick[]>([]);
 	const applyPicks = (next: DraftPick[]) => {
+		setStartError(undefined);
 		picksRef.current = next;
 		setPicks(next);
 	};
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const openPicker = () => {
+		if (startingRef.current || graphRead.current) return;
 		if (snapshot) {
 			setPickerOpen(true);
 			return;
 		}
-		void fetch("/api/graph")
-			.then((r) => r.json() as Promise<GraphSnapshot>)
+		const request = new AbortController();
+		graphRead.current = request;
+		void fetch("/api/graph", { signal: request.signal })
+			.then((r) => {
+				if (!r.ok) throw new Error("Graph unavailable");
+				return r.json() as Promise<GraphSnapshot>;
+			})
 			.then((snap) => {
+				if (request.signal.aborted) return;
+				if (!Array.isArray(snap?.propositions) || !Array.isArray(snap?.chains)) throw new Error("Graph unavailable");
 				setSnapshot(snap);
 				setPickerOpen(true);
 			})
 			.catch(() => {
-				/* an unreachable graph leaves the draft usable — pickless */
+				if (!request.signal.aborted) setStartError("Couldn’t load the graph. Your draft is still here. Reopen the picker to retry.");
+			})
+			.finally(() => {
+				if (graphRead.current === request) graphRead.current = null;
 			});
 	};
 
@@ -376,9 +395,11 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 			return; // The learner replaces it explicitly, then sends again.
 		}
 		const start = new AbortController();
+		graphRead.current?.abort();
+		graphRead.current = null;
 		startingRef.current = start;
 		setBusy(true);
-		setStartError(false);
+		setStartError(undefined);
 		void startDraftSession(draft, fetch, mode === "practice" || pluginKindId ? (pluginKindId ?? "practice") : undefined, graphPicks ? picksRef.current : undefined,
 			starterRef.current, JSON.stringify(catalog?.slots.strong), files, start.signal, graphPicks)
 			.then((target) => {
@@ -386,10 +407,15 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 				if (target) router.push(target);
 				else { startingRef.current = null; setBusy(false); }
 			})
-			.catch(() => {
+			.catch((error) => {
 				startingRef.current = null;
 				setBusy(false);
-				if (!start.signal.aborted) setStartError(true);
+				if (start.signal.aborted) return;
+				if (error instanceof GraphSelectionError) {
+					setPickerOpen(false);
+					setSnapshot(null);
+				}
+				setStartError(error instanceof GraphSelectionError ? error.message : OPENING_PROMPT_FAILURE);
 			});
 	}, [router, configured, zeroKeys, catalog, mode, pluginKindId, kindAvailable, graphPicks]);
 
@@ -413,23 +439,14 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					// container, the same confinement the graph view gives it;
 					// never over the sidebar or the traffic lights.
 					<ChainTableOverlay
-						open={pickerOpen}
+						open={pickerOpen && !!snapshot && !busy}
 						nodes={snapshot?.propositions ?? []}
 						chains={snapshot?.chains ?? []}
 						sessions={snapshot?.sessions ?? {}}
 						fileSources={snapshot?.fileSources ?? {}}
 						onClose={() => setPickerOpen(false)}
 						selectMode
-						controlledSelection={new Set(picks.map((p) => p.id))}
-						onSelectionChange={(ids) => {
-							const byId = new Map((snapshot?.propositions ?? []).map((n) => [n.id, n]));
-							const next: DraftPick[] = [];
-							for (const id of ids) {
-								const n = byId.get(id);
-								if (n) next.push({ id: n.id, name: n.name, statement: n.statement });
-							}
-							applyPicks(next);
-						}}
+						sessionPicker={{ picks, onChange: applyPicks }}
 					/>
 				}
 				inputRef={composerInputRef}

@@ -18,9 +18,9 @@
  * The practice pick flow mirrors GraphView's contract verbatim (home
  * lifts the pick set; the chip opens the overlay in select mode).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ListTreeIcon } from "lucide-react";
-import { ChainTableOverlay } from "@/components/chain-table.tsx";
+import { ChainTableOverlay, type SessionPicker } from "@/components/chain-table.tsx";
 import { GraphCostControl } from "@/components/graph-view.tsx";
 import { NotesImportControl, NotesImportErrors, NotesImportNotices, useNotesImport } from "@/components/notes-import.tsx";
 import { Hint } from "@/components/ui/hint";
@@ -83,34 +83,36 @@ export function KnowledgeSummary({
 
 export function MinimalHome({
 	chainSelectOpen = false,
-	practiceSelection,
-	onPracticeSelectionChange,
+	sessionPicker,
 	onChainSelectClose,
 }: {
 	/** The lifted pick set drives the overlay's select mode (Done instead
 	 * of the delete fence); the chip in home's composer reflects it. */
 	chainSelectOpen?: boolean;
-	practiceSelection?: ReadonlySet<string>;
-	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
+	sessionPicker?: SessionPicker;
 	onChainSelectClose?: () => void;
 }) {
 	const [snapshot, setSnapshot] = useState<GraphSnapshot | null>(null);
 	const [costs, setCosts] = useState<GraphCostSummary | null>(null);
 	const [chats, setChats] = useState<ChatSummary[]>([]);
 	const [chainsOpen, setChainsOpen] = useState(false);
+	const latestRead = useRef(0);
 
 	const readState = useCallback(() => {
+		const read = ++latestRead.current;
 		fetch("/api/graph")
-			.then((res) => res.json() as Promise<GraphSnapshot>)
-			.then(setSnapshot)
+			.then((res) => res.ok ? res.json() as Promise<GraphSnapshot> : null)
+			.then((next) => {
+				if (read === latestRead.current && Array.isArray(next?.propositions) && Array.isArray(next?.chains)) setSnapshot(next);
+			})
 			.catch(() => {});
 		fetch("/api/graph/costs")
 			.then((res) => res.json() as Promise<GraphCostSummary>)
-			.then(setCosts)
+			.then((next) => { if (read === latestRead.current) setCosts(next); })
 			.catch(() => {});
 		fetch("/api/chats")
 			.then((res) => res.json() as Promise<{ chats: ChatSummary[] }>)
-			.then((body) => setChats(body.chats))
+			.then((body) => { if (read === latestRead.current) setChats(body.chats); })
 			.catch(() => {});
 	}, []);
 	useEffect(() => {
@@ -182,7 +184,7 @@ export function MinimalHome({
 			    order, so a full-bleed surface covering the drag band must
 			    paint after everything it covers. */}
 			<ChainTableOverlay
-				open={chainsOpen}
+				open={chainsOpen && (!chainSelectOpen || !!snapshot)}
 				nodes={snapshot?.propositions ?? []}
 				chains={snapshot?.chains ?? []}
 				sessions={snapshot?.sessions ?? {}}
@@ -192,18 +194,7 @@ export function MinimalHome({
 					onChainSelectClose?.();
 				}}
 				selectMode={chainSelectOpen}
-				controlledSelection={practiceSelection}
-				onSelectionChange={(ids) => {
-					// Resolve ids → nodes against the live snapshot; the
-					// caller holds the pick set (count + seed).
-					const props = snapshot?.propositions ?? [];
-					const picked: { id: string; name: string; statement: string }[] = [];
-					for (const id of ids) {
-						const n = props.find((node) => node.id === id);
-						if (n) picked.push({ id: n.id, name: n.name, statement: n.statement });
-					}
-					onPracticeSelectionChange?.(picked);
-				}}
+				sessionPicker={sessionPicker}
 			/>
 		</div>
 	);

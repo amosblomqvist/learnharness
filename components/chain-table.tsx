@@ -65,7 +65,7 @@ import {
 	ListTreeIcon,
 	SearchIcon,
 } from "lucide-react";
-import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, sourceFileLabel } from "@/src/core";
+import { chainsForSelection, chainSourceDirectory, folderEntryCheck, toggleSourceEntries, formatChainLine, fuzzyScore, graphPickChanges, graphSelection, graphSelectionOverflow, previewGraphPicks, sourceFileLabel, type SessionGraphPick } from "@/src/core";
 import type { GraphChain, GraphNode, SourceDirectory, SourceEntry, SourceFolder, SourceEntrySelection } from "@/src/core";
 import { EditableSourceName, SourceDragRow, sourceNameMatches, SourceFolderTree, type OrganizationChange } from "./source-folder-tree";
 import { chainRow, useChainNavigation } from "./chain-navigation";
@@ -100,6 +100,13 @@ interface ClusterGroup {
 	newestCreatedAt: string;
 }
 
+/** General plugin pickers return ids and have their own limits. Session
+ *  pickers capture the actual preview the learner is about to submit. */
+export interface SessionPicker {
+	picks: readonly SessionGraphPick[];
+	onChange: (picks: SessionGraphPick[]) => void;
+}
+
 /** The table's pure body — exported for SSR pins (the render-suite
  *  discipline). All state (query, sort, selection, expansion) arrives
  *  via props; the overlay wrapper below owns it. */
@@ -122,6 +129,7 @@ export function ChainTableBody({
 	onDelete,
 	onClose,
 	selectMode,
+	sessionMode = false,
 	onSelect,
 	directory: fullDirectory,
 	onOrganizationChange,
@@ -167,6 +175,7 @@ export function ChainTableBody({
 	 *  "Practice these" — no delete fence; the caller owns what the
 	 *  selection becomes. */
 	selectMode?: boolean;
+	sessionMode?: boolean;
 	onSelect?: () => void;
 }) {
 	const [creatingFolder, setCreatingFolder] = useState(false);
@@ -303,8 +312,9 @@ export function ChainTableBody({
 	// The derived shape under the floating bar (the agents' ACTUAL input).
 	const derived = useMemo(() => {
 		const selectedNodes = [...selection].map((id) => byId.get(id)).filter((n): n is GraphNode => n !== undefined);
-		return chainsForSelection(selectedNodes, storedChains);
+		return graphSelection(selectedNodes, storedChains);
 	}, [selection, byId, storedChains]);
+	const overflow = sessionMode && graphSelectionOverflow(selection.size);
 
 	const fullySelectedFolders = directory ? new Set([...selectedFolders].filter((id) => folderEntryCheck(directory, id, { sources: selectedSources, folders: selectedFolders }).checked)) : selectedFolders;
 	const nameOf = (id: string) => byId.get(id)?.name ?? id;
@@ -585,11 +595,13 @@ export function ChainTableBody({
 				<div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center pb-4">
 					<div
 						data-testid="chain-selection-bar"
-						className="pointer-events-auto flex items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
+						className="pointer-events-auto mx-2 flex min-w-0 items-center gap-3 rounded-full border bg-card py-2 pl-4 pr-2 shadow-lg"
 					>
 						<span data-testid="chain-selected-summary" className="text-xs font-medium">
-							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.length} {derived.length === 1 ? "chain" : "chains"}</>
+							{selectMode ? <>{selection.size} {selection.size === 1 ? "node" : "nodes"} → {derived.chains.length} {derived.chains.length === 1 ? "chain" : "chains"}</>
 								: <>{selectedSources.size} {selectedSources.size === 1 ? "source" : "sources"}{fullySelectedFolders.size > 0 && ` · ${fullySelectedFolders.size} ${fullySelectedFolders.size === 1 ? "folder" : "folders"}`}</>}
+							{overflow ? <span role="alert" className="block text-destructive">{overflow}</span>
+								: sessionMode && derived.outside.size > 0 && <span role="status" className="block text-muted-foreground">Some premises outside selection</span>}
 						</span>
 						<button
 							type="button"
@@ -603,9 +615,10 @@ export function ChainTableBody({
 							<button
 								type="button"
 								data-testid="chain-practice-done"
+								disabled={!!overflow}
 								onClick={onSelect}
 								aria-label={`Done picking — ${selection.size} ${selection.size === 1 ? "proposition" : "propositions"} selected`}
-								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80"
+								className="flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
 							>
 								Done
 							</button>
@@ -683,6 +696,7 @@ export function ChainTableOverlay({
 	 *  only changes the floating bar: Done instead of the delete fence
 	 *  (deleting while picking is a footgun). */
 	selectMode,
+	sessionPicker,
 	controlledSelection,
 	onSelectionChange,
 	keyboardActive = true,
@@ -702,6 +716,7 @@ export function ChainTableOverlay({
 	fileSources: Record<string, string>;
 	onClose: () => void;
 	selectMode?: boolean;
+	sessionPicker?: SessionPicker;
 	controlledSelection?: ReadonlySet<string>;
 	onSelectionChange?: (next: ReadonlySet<string>) => void;
 }) {
@@ -786,9 +801,19 @@ export function ChainTableOverlay({
 
 	// Controlled when the caller lifts the selection (the practice pick
 	// set); internal (uncontrolled) otherwise — the delete flow's own.
-	const selection = controlledSelection ?? internalSelection;
+	const session = selectMode ? sessionPicker : undefined;
+	const picks = session?.picks;
+	const sessionIds = useMemo(() => picks && new Set(picks.map((p) => p.id)), [picks]);
+	const selection = sessionIds ?? controlledSelection ?? internalSelection;
+	const review = useMemo(() => {
+		if (!open || !picks?.length) return;
+		const live = previewGraphPicks(selection, nodes, storedChains).picks;
+		const changes = graphPickChanges(picks, live);
+		if (changes) return { ...changes, live };
+	}, [open, picks, selection, nodes, storedChains]);
 	const applySelection = (next: ReadonlySet<string>) => {
-		if (onSelectionChange) onSelectionChange(next);
+		if (session) session.onChange(previewGraphPicks(next, nodes, storedChains).picks);
+		else if (onSelectionChange) onSelectionChange(next);
 		else setInternalSelection(next);
 	};
 
@@ -821,7 +846,22 @@ export function ChainTableOverlay({
 			<PageSurfaceFrame ref={rootRef} data-testid="chain-table-overlay"
 				zIndex={registerInteraction ? layer.zIndex : undefined}>
 				{directoryFailure && <p role="alert" className="px-3 py-1 text-xs text-error">{directoryFailure}</p>}
-				<ChainTableBody
+				{review && session ? (
+					<div data-testid="graph-pick-review" className="mx-auto flex h-full max-w-lg flex-col justify-center gap-3 p-6 text-sm">
+						<h2 className="text-base font-medium">The graph changed since you picked these nodes</h2>
+						<div role="alert" className="space-y-2 overflow-auto break-words text-muted-foreground">
+							{review.removed.length > 0 && <p>Removed from the graph — {review.removed.join(", ")}</p>}
+							{review.changed.length > 0 && <p>Changed text or reasoning — {review.changed.join(", ")}</p>}
+						</div>
+						<p>Update to review the {review.live.length} available {review.live.length === 1 ? "node" : "nodes"} before sending.</p>
+						<div className="flex flex-wrap gap-2">
+							<button type="button" className="rounded-full bg-primary px-3 py-1.5 text-primary-foreground" data-testid="graph-pick-update"
+								onClick={() => session.onChange(review.live)}>Update selection</button>
+							<button type="button" className="rounded-full border px-3 py-1.5" onClick={onClose}>Cancel</button>
+						</div>
+					</div>
+				) : <ChainTableBody
+					sessionMode={!!session}
 					pickerChrome={pickerChrome}
 					keyboardActive={keyboardActive && !deleteOpen}
 					directory={directory}
@@ -860,7 +900,7 @@ export function ChainTableOverlay({
 					onClose={onClose}
 					selectMode={selectMode}
 					onSelect={onClose}
-				/>
+				/>}
 			</PageSurfaceFrame>
 			{!selectMode && <DeleteSourceDialog open={deleteOpen}
 				sources={deletion?.sources ?? []}

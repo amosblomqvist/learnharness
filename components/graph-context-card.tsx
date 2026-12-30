@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { graphContextLabels } from "@/src/core";
 
 /**
  * The graph-context card (owner, 2026-10-04): the session's map pick —
@@ -18,11 +19,13 @@ import { cn } from "@/lib/utils";
 export interface GraphContextData {
 	propositions: { id: string; name: string; statement: string }[];
 	chains: string[];
+	notes?: string[];
 }
 
 export function GraphContextCard({ data }: { data: GraphContextData }) {
 	const [open, setOpen] = useState(false);
-	const { propositions = [], chains = [] } = data ?? {};
+	const { propositions = [], chains = [], notes = [] } = data ?? {};
+	const labels = graphContextLabels(propositions);
 	const noun = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 	return (
 		<div data-testid="graph-context-card">
@@ -43,7 +46,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 				<div data-testid="graph-context-body" className="mt-1 space-y-1 rounded-lg border border-dashed border-border/70 px-4 py-3 text-xs">
 					{propositions.map((p) => (
 						<div key={p.id} data-testid={`graph-context-prop-${p.id}`} className="leading-relaxed">
-							<span className="font-medium text-foreground/80">{p.name}</span>
+							<span className="font-medium text-foreground/80">{labels[p.id]!.name}</span>
 							<span className="text-muted-foreground"> — {p.statement}</span>
 						</div>
 					))}
@@ -56,6 +59,7 @@ export function GraphContextCard({ data }: { data: GraphContextData }) {
 							))}
 						</div>
 					)}
+					{notes.map((note, i) => <p key={i} className="text-muted-foreground">{note}</p>)}
 				</div>
 			)}
 		</div>

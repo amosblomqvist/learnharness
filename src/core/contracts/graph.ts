@@ -56,9 +56,8 @@ export interface EmissionStats {
 	nodes: number;
 	/** New reasoning chains appended. */
 	chains?: number;
-	/** Chains removed by simplification during this merge, separate from new
-	 * appends counted in chains. Omitted when none are removed; records without
-	 * this field contribute zero removals. */
+	/** Historical extraction records may contain removals. Current merges
+	 * retain source arguments and simplify only when reading a view. */
 	droppedChains?: number;
 }
 
@@ -300,9 +299,8 @@ export interface GraphSnapshot {
 	/** Derived junction linkage for each live multi-premise chain. Layout uses
 	 * premise/conclusion rows to position its implication node between them. */
 	impLinks: Array<{ id: string; premises: string[]; conclusion: string }>;
-	/** The STORED reasoning chains (merged by (premises, conclusion) at
-	 *  read): the chain table's and the practice pipeline's input — they
-	 * read the truth, never the derived fan-out. */
+	/** Merged and simplified reasoning chains shared by the picker and
+	 *  lesson context. The source ledger retains all assertions. */
 	chains: GraphChain[];
 	/** chatId → title, for every chat that touched the graph. */
 	sessions: Record<string, string>;

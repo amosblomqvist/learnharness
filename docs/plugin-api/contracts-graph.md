@@ -157,9 +157,8 @@ chains?: number;
 
 ### EmissionStats droppedChains
 
-Chains removed by simplification during this merge, separate from new
-appends counted in chains. Omitted when none are removed; records without
-this field contribute zero removals.
+Historical extraction records may contain removals. Current merges
+retain source arguments and simplify only when reading a view.
 
 ```ts
 droppedChains?: number;
@@ -445,9 +444,8 @@ impLinks: Array<{
 
 ### GraphSnapshot chains
 
-The STORED reasoning chains (merged by (premises, conclusion) at
-read): the chain table's and the practice pipeline's input — they
-read the truth, never the derived fan-out.
+Merged and simplified reasoning chains shared by the picker and
+lesson context. The source ledger retains all assertions.
 
 ```ts
 chains: GraphChain[];

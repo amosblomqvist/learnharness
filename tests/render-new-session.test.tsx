@@ -119,6 +119,33 @@ describe("DraftShell — the sessionless surface", () => {
 		assert.match(html, /Ask anything…/);
 		assert.doesNotMatch(html, /The teacher will open|What do you want to practice|Pick nodes/);
 	});
+	it("keeps an oversized selection editable and refuses to start until it fits", async () => {
+		const picks = Array.from({ length: 65 }, (_, i) => ({ id: "n_" + i, name: "N" + i, statement: "S" + i }));
+		const draft = (count: number) => renderToStaticMarkup(<DraftShell busy={false} mode="practice" text="Keep this draft"
+			picks={picks.slice(0, count)} onChange={() => {}} onSend={() => {}} />);
+		const html = draft(65);
+		assert.match(html, /Remove 1 node.*64/);
+		assert.match(html, /<button type="submit"[^>]* disabled=""/);
+		assert.match(html, /65 nodes selected/);
+		const adjusted = draft(64);
+		assert.match(adjusted, /<button type="submit"/);
+		assert.doesNotMatch(adjusted, /Remove 1 node|<button type="submit"[^>]* disabled=""/);
+		let calls = 0;
+		const fetchLike = async () => { calls++; return Response.json({ id: "session" }); };
+		await assert.rejects(startDraftSession("Keep this draft", fetchLike, "practice", picks), /64/);
+		assert.equal(calls, 0);
+		assert.equal(await startDraftSession("Keep this draft", fetchLike, "practice", picks.slice(0, 64)), "/chat/session");
+		assert.equal(calls, 1);
+		assert.equal(readOpeningPrompt("session"), "Keep this draft");
+	});
+
+	it("locks the picker and Clear while a session creation is pending", () => {
+		const html = renderToStaticMarkup(<DraftShell busy mode="practice" text="Keep this draft"
+			picks={[{ id: "n_1", name: "One", statement: "Statement" }]} onChange={() => {}} onSend={() => {}} />);
+		assert.match(html, /data-testid="practice-props-chip"[^>]* disabled=""/);
+		assert.match(html, /data-testid="practice-props-clear"[^>]* disabled=""/);
+	});
+
 	it("storage failure leaves the full draft editable beside the approved error", () => {
 		const html = renderToStaticMarkup(<DraftShell busy={false} text="keep all my text" onChange={() => {}} onSend={() => {}} startError />);
 		assert.ok(html.includes('role="alert"'));

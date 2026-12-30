@@ -22,9 +22,8 @@
  *                      solely through identified equivalences). Never sees
  *                      the source; never drops; never sees chains — its
  *                      input is the fresh propositions only.
- *   merger (HERE)    → mergeFindings(): deterministic ledger appends
- *                      + the chain-simplification maintenance pass
- *                      (2026-09-30 evening — simplifyChains below).
+ *   merger (HERE)    → mergeFindings(): deterministic ledger appends.
+ *                      Only the visible graph simplifies arguments.
  *
  * The merger is deliberately the ONLY stage that touches the ledgers, and it
  * is pure code: the LLM supplies exactly the judgment calls (what the
@@ -267,18 +266,6 @@ export function mergeFindings(
 	};
 	for (const chain of findings.chains) emitChain(chain); // the extractor's chains — the one chain source (digest-aware, owner 2026-09-30)
 
-	// 2b. Simplification over the whole ledger, inside the serialized audit
-	//     section. Only drop a key if the ranked alternative works with the
-	//     premises and chains still available. Dropped keys take every
-	//     provenance line with them (the rewrite is atomic); chain counts
-	//     above count appends only.
-	const allChains = ledgers.readChains();
-	const keptChains = simplifyChains(allChains);
-	if (keptChains.length !== allChains.length) {
-		ledgers.rewriteLedgers({ chains: keptChains });
-		stats.droppedChains = allChains.length - keptChains.length;
-	}
-
 	// 3. Checkpoint — THE COVERAGE DISCIPLINE (vision-extraction-coverage.md):
 	//    only now, after every append succeeded, is the batch covered. The
 	//    chat path appends one CoverageEntry per message (per-batch atomic —
@@ -295,9 +282,8 @@ export function mergeFindings(
 
 /** The deterministic chain-simplification pass (owner, 2026-09-30
  *  evening): drops a candidate only if its premises can derive the
- *  premises of its ranked alternative for the same conclusion. Pure
- *  over the input list; the caller owns the ledger rewrite. Exported for
- *  tests.
+ *  premises of its ranked alternative for the same conclusion. The result
+ *  is a view. Never write it back over the source assertions.
  *
  *  Same (premises, conclusion) lines are ONE logical chain (read-time
  *  merge semantics) — a key is kept or dropped as a whole, every
@@ -316,30 +302,23 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 
 	// Ancestry over the FULL chain set: every node id reachable as a
 	// premise behind an id (A⟹X makes A an ancestor of X; [X,C]⟹Y makes
-	// both A and C ancestors of Y). This memoized, cycle-guarded walk ranks
-	// alternatives as before; ancestry does not prove that a chain can fire.
+	// both A and C ancestors of Y). Ancestry ranks alternatives. Only
+	// the forward proof below can establish that a chain can fire.
 	const premisesOf = new Map<string, string[][]>();
 	for (const line of lines) {
 		const bucket = premisesOf.get(line.conclusion);
 		if (bucket === undefined) premisesOf.set(line.conclusion, [line.premises]);
 		else bucket.push(line.premises);
 	}
-	const ancestryMemo = new Map<string, Set<string>>();
-	const ancestry = (id: string, visiting: Set<string>): Set<string> => {
-		const memo = ancestryMemo.get(id);
-		if (memo !== undefined) return memo;
-		const out = new Set<string>();
-		if (visiting.has(id)) return out;
-		visiting.add(id);
-		for (const premises of premisesOf.get(id) ?? []) {
-			for (const premise of premises) {
-				out.add(premise);
-				for (const ancestor of ancestry(premise, visiting)) out.add(ancestor);
+	const ancestryOf = (premises: string[]): Set<string> => {
+		const covered = new Set(premises);
+		// Set iteration visits each new ancestor once, even on a cycle.
+		for (const id of covered) {
+			for (const inputs of premisesOf.get(id) ?? []) {
+				for (const input of inputs) covered.add(input);
 			}
 		}
-		visiting.delete(id);
-		ancestryMemo.set(id, out);
-		return out;
+		return covered;
 	};
 
 	// Per conclusion: greedy in (premiseCount, createdAt, key).
@@ -397,28 +376,39 @@ export function simplifyChains(lines: GraphChain[]): GraphChain[] {
 		return false;
 	};
 	for (const [conclusion, candidates] of byConclusion) {
+		if (candidates.length < 2) continue;
 		candidates.sort(
 			(a, b) =>
 				a.premises.length - b.premises.length ||
 				a.createdAt.localeCompare(b.createdAt) ||
 				a.key.localeCompare(b.key),
 		);
-		const rankedKeepers: typeof candidates = [];
-		for (const candidate of candidates) {
-			const candidateSet = new Set(candidate.premises);
-			const alternative = rankedKeepers.find((k) => {
-				// The original ranking: strict subset, then ancestry-cover.
-				if (k.premises.every((p) => candidateSet.has(p))) return true;
-				const covered = new Set(k.premises);
-				for (const p of k.premises) {
-					for (const ancestor of ancestry(p, new Set())) covered.add(ancestor);
+		// Each ranked argument nominates itself for later rows that still
+		// need an alternative. This preserves first-match order while keeping
+		// only one ancestry set live, even when many routes share a deep tail.
+		const alternatives = new Array<string[] | undefined>(candidates.length);
+		const premiseSets = candidates.map((c) => new Set(c.premises));
+		const allSingle = candidates[0]!.premises.length === 1 && candidates.at(-1)!.premises.length === 1;
+		for (let i = 0; i < candidates.length; i++) {
+			const candidate = candidates[i]!;
+			const alternative = alternatives[i];
+			if (alternative) {
+				// Prove in rank order. A rescued row cannot displace later rows.
+				if (derivesPremises(premiseSets[i]!, alternative, conclusion)) droppedKeys.add(candidate.key);
+				continue;
+			}
+			// Distinct single-premise keys can only cover one another by ancestry.
+			if (allSingle && !premisesOf.has(candidate.premises[0]!)) continue;
+			let covered: Set<string> | undefined;
+			for (let j = i + 1; j < candidates.length; j++) {
+				if (alternatives[j]) continue;
+				if (candidate.premises.every((p) => premiseSets[j]!.has(p))) {
+					alternatives[j] = candidate.premises;
+					continue;
 				}
-				return candidate.premises.every((p) => covered.has(p));
-			});
-			// Keep the original ranking independent of the proof: rescuing a
-			// row must not let it displace other rows the old pass would keep.
-			if (alternative === undefined) rankedKeepers.push(candidate);
-			else if (derivesPremises(candidateSet, alternative.premises, conclusion)) droppedKeys.add(candidate.key);
+				covered ??= ancestryOf(candidate.premises);
+				if (candidates[j]!.premises.every((p) => covered!.has(p))) alternatives[j] = candidate.premises;
+			}
 		}
 	}
 	if (droppedKeys.size === 0) return lines;
@@ -482,6 +472,18 @@ export function getGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains"
 		}
 	}
 	return { nodes: [...byId.values()], chains };
+}
+
+/** One projection for the map, layout and lesson picker. Keep extraction
+ *  and deletion on the full history. A shorter argument can come from
+ *  another source, and purging that source must reveal the original. */
+export function getVisibleGraph(graphStore: Pick<GraphStore, "readNodes" | "readChains">): DerivedGraph {
+	const { nodes, chains } = getGraph(graphStore);
+	// A dangling intermediate cannot be used to prove a visible argument
+	// redundant. Keep the underlying source rows intact for recovery.
+	const live = new Set(nodes.map((n) => n.id));
+	const complete = chains.filter((c) => live.has(c.conclusion) && c.premises.every((p) => live.has(p)));
+	return { nodes, chains: simplifyChains(complete) };
 }
 
 /** The DERIVED view — what the canvas renders. A SINGLE-premise chain
@@ -551,11 +553,8 @@ export function deriveView(graph: DerivedGraph): {
 
 /** Everything the home graph view needs, in one fetch (shape: contracts). */
 export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<string, string>> = {}): GraphSnapshot {
-	const graph = getGraph(deps.graphStore);
-	// The canvas-facing lossy image: propositions + derived implication
-	// nodes, untyped arrows. `chains` (the stored truth) ride along for
-	// the chain table — it reads the truth, never the derived fan-out,
-	// never the derived fan-out.
+	const graph = getVisibleGraph(deps.graphStore);
+	// Both the chain table and the canvas use the same visible arguments.
 	const view = deriveView(graph);
 	const nodes = view.nodes;
 
@@ -632,7 +631,16 @@ export function graphSnapshot(deps: GraphDeps, sourceNames: Readonly<Record<stri
 	// Resting layout (Option A): the positions ledger, when the settle has
 	// ever run. Absent on a fresh graph — the view falls back to its own
 	// one-shot pass until the first merge writes the ledger.
-	const positions = deps.graphStore.readPositions();
+	const positions = { ...deps.graphStore.readPositions() };
+	// Deletion can reveal a hidden junction without running a new settle.
+	// Anchor it halfway between the premise centroid and conclusion until
+	// the next layout pass. Never move a saved point or rewrite on read.
+	for (const { id, premises, conclusion } of view.impLinks) {
+		const end = positions[conclusion];
+		if (positions[id] || !end || !premises.length || !premises.every((p) => positions[p])) continue;
+		const mean = (axis: "x" | "y") => premises.reduce((sum, p) => sum + positions[p]![axis], 0) / premises.length;
+		positions[id] = { x: (mean("x") + end.x) / 2, y: (mean("y") + end.y) / 2 };
+	}
 
 	return {
 		nodes,
