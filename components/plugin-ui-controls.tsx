@@ -17,7 +17,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./ui/collap
 import { HostMarkdown } from "./host-markdown";
 import { DisclosureLabel, DISCLOSURE_TEXT, QuestionDisclosureFrame } from "./question-transcript-presentation";
 import { LearnerAnswer } from "./thinking-block";
-import { blurAfterPointerClick } from "./focus-hygiene";
 import { TranscriptChevron, transcriptDisclosureTriggerClass } from "./transcript-entry";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible, claimPluginWidgetKeys } from "./plugin-input-focus";
@@ -182,7 +181,7 @@ export function PluginTextarea({ label, value, onChange, report, disabled, readO
 export function PluginDisclosure({ label, expanded, disabled, onChange, content, appearance, report, renderContent }: PluginDisclosureProps & { report: Report; renderContent: RenderContent }) {
 	return <Collapsible open={expanded} onOpenChange={next => request(onChange, next, report)} disabled={disabled}>
 		<CollapsibleTrigger asChild>{appearance === "text"
-			? <button data-plugin-disclosure-trigger="" type="button" disabled={disabled} onClick={blurAfterPointerClick} className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium disabled:cursor-default disabled:opacity-50")}>
+			? <button data-plugin-disclosure-trigger="" type="button" disabled={disabled} className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium disabled:cursor-default disabled:opacity-50")}>
 				{label}<TranscriptChevron />
 			</button>
 			: <Button data-plugin-disclosure-trigger="" type="button" variant="ghost" size="sm" disabled={disabled}>
