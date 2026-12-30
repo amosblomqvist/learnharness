@@ -58,6 +58,13 @@ export const QUESTION_TOOLS = [
 	"recall",
 ] as const;
 
+/** Tool pairs swapped one-for-one by the quizzing mechanic (`agent.tools.explain`):
+ *  teacher (`quiz` ↔ `explain`) and prober (`probe` ↔ `recall`). */
+export const QUIZ_MECHANIC_PAIRS = [
+	["quiz", "explain"],
+	["probe", "recall"],
+] as const;
+
 /** The tool→kind map (the dock's own fold, named once — the dismissal
  *  path and the dock must never disagree on what a tool is). The probe
  *  names fold onto their teach kinds — the dock is kind-driven. */
