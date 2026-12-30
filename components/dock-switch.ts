@@ -18,7 +18,7 @@ function view(scroller: HTMLElement) {
 
 /** Scroll `scroller` the least amount that shows `el` (its top first, if
  *  it cannot show all of it), keeping a small margin from the edges. */
-export function scrollNearest(scroller: HTMLElement, el: Element, margin = 8) {
+export function scrollNearest(scroller: HTMLElement, el: Pick<Element, "getBoundingClientRect">, margin = 8) {
 	if (scroller.scrollHeight <= scroller.clientHeight) return;
 	const v = view(scroller);
 	const e = el.getBoundingClientRect();
@@ -63,6 +63,50 @@ export function revealFocused(root: HTMLElement) {
 		if (p.matches(SCROLLER)) scrollNearest(p, focused);
 		if (p.hasAttribute("data-dock-viewport")) break;
 	}
+}
+
+/** Where the caret is inside `focused`, or null if it holds no text caret
+ *  the page can see (a button, a textarea). */
+function caretBox(focused: Element): DOMRect | null {
+	const doc = focused.ownerDocument;
+	const selection = doc.getSelection?.();
+	const node = selection?.focusNode;
+	if (!node || !focused.contains(node)) return null;
+	const range = doc.createRange();
+	range.setStart(node, selection.focusOffset);
+	const box = range.getClientRects()[0];
+	if (box?.height) return box;
+	// An empty line has no text to measure: use the line itself.
+	const line = node.nodeType === 1 ? node.childNodes[selection.focusOffset] ?? node : node.parentElement;
+	return line?.nodeType === 1 ? (line as Element).getBoundingClientRect() : null;
+}
+
+/** Bring the control a key just moved focus to into view, for a plugin's
+ *  editor that may focus itself without scrolling (CodeMirror does). First
+ *  its box, then its caret when the box is taller than the room. An editor
+ *  that scrolls inside itself counts only for the part it shows. */
+export function revealLanded(root: HTMLElement) {
+	const focused = root.ownerDocument.activeElement;
+	if (!focused || focused === root || !root.contains(focused)) return;
+	const show = (from: Element | null, measure: () => DOMRect | null) => {
+		const clips: HTMLElement[] = [];
+		for (let p = from as HTMLElement | null; p; p = p.parentElement) {
+			if (p.matches(SCROLLER)) scrollNearest(p, { getBoundingClientRect() {
+				const box = measure() ?? focused.getBoundingClientRect();
+				let { top, bottom } = box;
+				for (const clip of clips) {
+					const v = view(clip);
+					top = Math.min(Math.max(top, v.top), v.bottom);
+					bottom = Math.min(Math.max(bottom, v.top), v.bottom);
+				}
+				return { top, bottom } as DOMRect;
+			} });
+			if (p.hasAttribute("data-dock-viewport")) break;
+			if (/^(auto|scroll|hidden)$/.test(p.ownerDocument.defaultView?.getComputedStyle?.(p)?.overflowY ?? "")) clips.push(p);
+		}
+	};
+	show(focused.parentElement, () => focused.getBoundingClientRect());
+	if (caretBox(focused)) show(focused, () => caretBox(focused));
 }
 
 type Anchor = { section: HTMLElement; target: Range | Element; edge: "top" | "bottom"; inset: number };

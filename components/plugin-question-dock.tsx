@@ -19,6 +19,7 @@ import type { PreparePluginQuestionSubmission } from "./plugin-submission-adapte
 import { Button } from "./ui/button";
 import { cn } from "@/lib/utils";
 import { flashFocus } from "./arrival-flash";
+import { revealLanded } from "./dock-switch";
 import { createSubmitRowContainer, SubmitRow } from "./submit-row";
 
 const keyOf = (snapshot: PluginSavedQuestionSnapshot) => pluginQuestionOccurrenceKey(snapshot.occurrence);
@@ -135,6 +136,7 @@ export function PluginQuestionDockContent({ viewReader, widthPreference, snapsho
 			if (key === "Escape" && chain.length === 1) { if (active instanceof HTMLElement) active.blur(); return; }
 			const index = chain.findIndex(field => field.contains()); chain[(index + 1) % chain.length]!.focus();
 			const landed = document.activeElement;
+			if (root.current) revealLanded(root.current);
 			if (landed && landed !== document.body) flashFocus(landed, controller);
 		},
 	}), [controller, readingRef]);

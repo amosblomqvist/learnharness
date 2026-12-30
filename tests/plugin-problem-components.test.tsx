@@ -370,3 +370,22 @@ test("the plugin's editor scrolls with the problem, above a thinking field that 
   for (const pinned of ['[data-testid="practice-thinking-field"]', '[data-testid="practice-send"]', "#submit-control"])
     assert.equal(area.contains(document.querySelector(pinned)!), false, pinned);
 });
+
+test("Tab from the thinking field brings a scrolled-away editor into view before it flashes", async () => {
+  await fixture();
+  // An editor may focus itself without scrolling, as CodeMirror does. Here it sits 900 down a 300 area.
+  const area = document.querySelector<HTMLElement>("[data-dock-scroll-area]")!, editor = document.getElementById("code-editor")!;
+  let scrolled = 0, atFlash = -1;
+  Object.defineProperties(area, { clientHeight: { value: 300 }, scrollHeight: { value: 1200 }, clientTop: { value: 0 }, scrollTop: { get: () => scrolled, set: (value: number) => { scrolled = value; } } });
+  area.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  editor.getBoundingClientRect = () => ({ top: 900 - scrolled, bottom: 1000 - scrolled }) as DOMRect;
+  const box = editor.closest<HTMLElement>("[data-lh-flash-box]")!;
+  box.getBoundingClientRect = () => { atFlash = scrolled; return { left: 0, right: 50, top: 900 - scrolled, bottom: 1000 - scrolled } as DOMRect; };
+  const press = async () => { await act(async () => { capturePluginQuestionKey({ key: "Tab", target: document.activeElement, preventDefault() {} } as unknown as KeyboardEvent); }); };
+  document.querySelector<HTMLElement>('[data-testid="practice-thinking-field"] [data-file-path-input]')!.focus();
+  await press();
+  assert.equal(document.activeElement, editor); assert.equal(scrolled, 1000 - 292); assert.equal(atFlash, scrolled);
+  await press();
+  assert.equal(scrolled, 1000 - 292, "going back to the thinking field moves nothing");
+  clearFocusFlash();
+});
