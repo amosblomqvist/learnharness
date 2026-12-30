@@ -28,6 +28,8 @@ const USER_AGENT =
 const FETCH_TIMEOUT_MS = 60_000;
 /** PDFs run bigger than pages — arxiv papers routinely 5-20 MB. */
 const MAX_PDF_BYTES = 25 * 1024 * 1024;
+/** Keep search results model-sized; the reader uses the same 40-hit cap. */
+const MAX_PDF_SEARCH_HITS = 40;
 
 /** The pdf-reader doctrine's size classes, by page count. */
 function sizeClass(pageCount: number): "short" | "medium" | "long" {
@@ -211,7 +213,13 @@ export function createPdfReadTools(dir: string, assertCurrent?: () => void): Rec
 				try {
 					assertCurrent?.();
 					const { hits } = await pdfSearch(scoped, query, { literal: true });
-					return { hits };
+					const top = hits.slice(0, MAX_PDF_SEARCH_HITS);
+					return {
+						hits: top,
+						total_hits: hits.length,
+						truncated: hits.length > top.length,
+						...(hits.length > top.length ? { hint: "Narrow the query to see more hits." } : {}),
+					};
 				} catch (err) {
 					return `pdf_search failed: ${err instanceof Error ? err.message : String(err)}`;
 				}

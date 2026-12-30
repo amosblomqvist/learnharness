@@ -284,7 +284,11 @@ export async function pdfSearch(
 	query: string,
 	opts?: { contextLines?: number; literal?: boolean },
 ): Promise<{ hits: PdfSearchHit[]; pageTexts: Map<number, string> }> {
-	const contextLines = opts?.contextLines ?? 3;
+	if (!query.trim()) throw new Error("Search query must not be empty");
+	const requestedContextLines = opts?.contextLines ?? 3;
+	const contextLines = Number.isFinite(requestedContextLines)
+		? Math.max(0, Math.min(8, Math.trunc(requestedContextLines)))
+		: 3;
 	const { doc } = await openDocument(filePath);
 	let pattern: RegExp;
 	if (opts?.literal) {
