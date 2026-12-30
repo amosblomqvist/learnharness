@@ -5,6 +5,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
 import { resolveSourcePath } from "./fs-shared.ts";
 import { detectSupportedImageMimeTypeFromFile, processImage } from "../image-processing/index.ts";
+import { extractOfficeText, isZipContainer, officeKindOf, type OfficeText } from "./ooxml.ts";
 
 /**
  * The read tool — sources v0 (2026-09): a Node port of pi's read semantics
@@ -109,8 +110,59 @@ function readTextSlice(text: string, offset: number | undefined, limit: number |
  * guidance exactly) — the teaching doctrine moved to the shared prompt
  * fragment (prompts/shared/). Relative paths resolve against the
  * learner's home (fs-shared.ts), the harness's anchor.
+ *
+ * Sources v2 (2026-12): Office Open XML text. A `.docx`/`.pptx` used to be
+ * returned as container bytes, which taught the model nothing and pushed
+ * providers with native shell tools into workarounds this harness denies.
+ * Those documents are now read as their text; other binaries answer with a
+ * conversion note instead of mojibake.
  */
 export type ReadModel = Pick<Model<Api>, "input" | "inputLimits">;
+
+/** Binary sniffing is a NUL byte in the head: text never has one, every
+ * container/executable/archive does. Images are settled before this runs.
+ * UTF-16 text is decoded first so the sniff cannot reject a real note. */
+function looksBinary(buffer: Buffer): boolean {
+	const head = buffer.subarray(0, 8192);
+	return head.includes(0);
+}
+
+/** BOM-led UTF-16 (Windows notes, .reg, .srt) is text, not binary. */
+function utf16Text(buffer: Buffer): string | undefined {
+	if (buffer.length < 4) return undefined;
+	const bom = buffer.readUInt16LE(0);
+	const body = buffer.subarray(2, buffer.length % 2 === 0 ? undefined : buffer.length - 1);
+	if (bom === 0xfeff) return body.toString("utf16le");
+	if (bom === 0xfffe) {
+		const swapped = Buffer.from(body);
+		swapped.swap16();
+		return swapped.toString("utf16le");
+	}
+	return undefined;
+}
+
+/** Office containers that are unreadable (encrypted, damaged, pre-2007
+ * variants renamed) fall through to the note rather than a raw error. */
+function tryOfficeText(buffer: Buffer, kind: "docx" | "pptx"): OfficeText | undefined {
+	try { return extractOfficeText(buffer, kind); }
+	catch { return undefined; }
+}
+
+/** Why the bytes are not shown, chosen by the extension the learner used. */
+function binaryNote(filePath: string, bytes: number, office: "docx" | "pptx" | null): string {
+	const name = filePath.split(/[\\/]/).pop() ?? filePath;
+	const size = formatSize(bytes);
+	const hint = office
+		? `The ${office} container could not be opened (damaged, encrypted, or a renamed legacy file). Re-export it as ${office} or PDF.`
+		: /\.pdf$/i.test(filePath)
+			? "Use the pdf tool to read it."
+			: /\.(doc|ppt|xls)$/i.test(filePath)
+				? "Legacy binary Office files cannot be read here; convert to .docx/.pptx (or PDF) first."
+				: /\.xlsx$/i.test(filePath)
+					? "Spreadsheets are not extracted by read; export the sheet as CSV and read that."
+					: "Convert it to text or PDF first.";
+	return `${name} is a binary file (${size}); read returns text, images, and .docx/.pptx text only. ${hint}`;
+}
 
 /** One implementation for every learner-file reader. Bind the active model
  * per agent, rather than sharing mutable model state between conversations.
@@ -120,7 +172,7 @@ export function createReadTool(model?: ReadModel): AgentTool<typeof readInput> {
 	return {
 		name: "read",
 		label: "read",
-		description: `Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50.0KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. File access settings and protected-location denials apply; use ls without a path to discover allowed folders when restricted.`,
+		description: `Read the contents of a file. Supports text files, images (jpg, png, gif, webp, bmp), and the text of .docx/.pptx documents. Images are sent as attachments. For text files, output is truncated to 2000 lines or 50.0KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete. File access settings and protected-location denials apply; use ls without a path to discover allowed folders when restricted.`,
 		parameters: readInput,
 		execute: serverExecute("read", readInput, async ({ path: rawPath, offset, limit }, { signal }): Promise<string | ImageFileResult> => {
 			const absolute = resolveSourcePath(rawPath);
@@ -140,6 +192,15 @@ export function createReadTool(model?: ReadModel): AgentTool<typeof readInput> {
 					...(processed.ok ? { images: [{ data: processed.data, mimeType: processed.mimeType }] } : {}),
 				};
 			}
+			const office = officeKindOf(absolute);
+			if (office && isZipContainer(buffer)) {
+				const extracted = tryOfficeText(buffer, office);
+				if (extracted?.text) return readTextSlice(extracted.text, offset, limit);
+				if (extracted) return `The ${office} document contains no extractable text (it may hold images only).`;
+			}
+			const utf16 = utf16Text(buffer);
+			if (utf16 !== undefined) return readTextSlice(utf16, offset, limit);
+			if (looksBinary(buffer)) return binaryNote(absolute, buffer.length, office);
 			return readTextSlice(buffer.toString("utf-8"), offset, limit);
 		}),
 	};
