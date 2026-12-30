@@ -1,5 +1,6 @@
 import assert, { AssertionError } from "node:assert/strict";
 import { it } from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import "./helpers/short-element-diffs.mjs";
 
 // Stub nodes and small values only. If the helper breaks, a real page here could use up the machine's memory.
@@ -38,7 +39,7 @@ it("keeps large and cyclic values short", () => {
 
 it("leaves ordinary failures as Node reports them", () => {
 	const error = failure(() => assert.deepEqual({ a: 1 }, { a: 2 }));
-	assert.match(error.message, /^Expected values to be strictly deep-equal:[^]*\+ {3}a: 1/);
+	assert.match(stripVTControlCharacters(error.message), /^Expected values to be strictly deep-equal:[^]*\+ {3}a: 1/);
 	assert.deepEqual([error.actual, error.expected, error.operator, error.generatedMessage], [{ a: 1 }, { a: 2 }, "deepStrictEqual", true]);
 	assert.match(failure(() => assert.equal(1, 2, "why")).message, /^why/);
 });
