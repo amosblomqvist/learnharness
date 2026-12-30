@@ -242,8 +242,17 @@ test('mcpConfig is {"mcpServers":{"learnharness":{"type":"http","url":...,"heade
 	const server = getServerConfig(bridge);
 	assert.deepEqual(Object.keys(server).sort(), ["headers", "type", "url"]);
 	assert.equal(server.type, "http");
-	assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+	assert.match(server.url, /^http:\/\/127\.0\.0\.1:\d+\/bridge$/);
 	assert.match(server.headers.Authorization, /^Bearer [0-9a-f]{64}$/);
+});
+
+test("advertises a neutral path that endpoint MCP filters do not rewrite", async (t) => {
+	const bridge = await createToolBridge([READ_TOOL]);
+	t.after(() => bridge.close());
+
+	const { pathname } = new URL(getServerConfig(bridge).url);
+	assert.equal(pathname, "/bridge");
+	assert.doesNotMatch(pathname, /^\/(?:mcp|sse)(?:\/|$)/i);
 });
 
 test("missing and reused Claude tool IDs are rejected rather than matched by arguments", async (t) => {
