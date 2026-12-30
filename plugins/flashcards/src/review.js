@@ -68,6 +68,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
       // Its lifetime is narrower than the logical review session.
       if (closed || session.signal.aborted || hostSignal.aborted) return;
       const content = lifetime(session.signal, hostSignal);
+      sideQuestions.mountPresentation(content.signal);
       const root = el("div", `fc-root fc-review-surface${practice ? " fc-practice-surface" : ""}`);
       root.tabIndex = -1;
       const stage = el("div", "fc-review-stage"), title = el("h2", "fc-review-title");

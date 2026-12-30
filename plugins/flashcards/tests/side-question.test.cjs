@@ -282,7 +282,8 @@ test('Create flashcard generates one card from the clarification on the shared s
   h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   const target = h.disk().propositions['manual:1'];
   assert.deepEqual(target.cues.map(c => c.question), ['Question 1?', 'New?']); assert.deepEqual(target.schedule, before.propositions['manual:1'].schedule);
-  assert.equal(h.action, 'Edit new flashcard'); await h.act();
+  assert.equal(h.action, 'Edit new flashcard');
+  assert.equal(h.edited.length, 1, 'completion opens the editor without another click');
   assert.deepEqual(h.edited[0][0], { propositionId: 'manual:1', cueId: target.cues[1].id });
   await h.call('save-cue', { propositionId: 'manual:1', cueId: target.cues[1].id, question: 'Better?', answer: 'Yes.', version: target.version });
   await h.click('Good');
@@ -338,7 +339,7 @@ test('two clicks open one editor, and its failure is shown until it opens', asyn
   const h = await clarified(t); await h.act(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   let open; h.edit = () => new Promise((resolve, reject) => { open = { resolve, reject }; });
   const { onSelect } = h.panel.props.actions[0]; void onSelect(); void onSelect(); await flush();
-  assert.equal(h.edited.length, 1); assert.equal(h.panel.props.actions[0].disabled, true);
+  assert.equal(h.edited.length, 2, 'one automatic opening and one manual retry, not two'); assert.equal(h.panel.props.actions[0].disabled, true);
   open.reject(new Error('Connection lost')); await flush(); assert.equal(h.error, 'Connection lost');
   await h.act(); open.resolve(); await flush(); assert.equal(h.error, '');
 });
@@ -380,6 +381,7 @@ test('accepted generation still saves its card after the review closes', async t
   const h = await clarified(t); await h.act();
   h.controller.dispose(); h.workers.finish({ question: 'New?', answer: 'Yes.' }); await flush();
   assert.equal(h.disk().propositions['manual:1'].cues.length, 2);
+  assert.equal(h.edited.length, 0, 'a completed generation cannot open after the review closes');
 });
 
 test('the panel closes with its card; the conversation returns with the card until the review closes', async t => {

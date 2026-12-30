@@ -1,12 +1,13 @@
 // Side questions about a revealed card, using only the public plugin UI and RPC contracts.
 import { uuid } from './uuid.js';
 import { sideQuestionIcon } from './icon.js';
+import { createReviewEditors } from './review-editors.js';
 
 const message = error => error instanceof Error ? error.message : String(error);
 
 /** One card's side conversation. It owns everything about its questions, so a
  * window can close and open again at any moment, even while one is being sent. */
-function createConversation({ ctx, signal, card, editCard }) {
+function createConversation({ ctx, signal, card, editCard, openEditor }) {
   const listeners = new Set();
   let id = null, draft = '', view = { messages: [], answering: false };
   let request = null, sending = false, stopRequested = false, askError = '', loadError = '', refreshing = null, refreshAgain = false;
@@ -54,7 +55,7 @@ function createConversation({ ctx, signal, card, editCard }) {
     } catch (cause) { askError = message(cause); return false; }
     finally { sending = false; changed(); }
   }
-  async function createCard() {
+  async function createCard(wantsResult) {
     if (creating) return;
     creating = true; askError = ''; changed();
     // An unanswered request may have been accepted; repeating it adds no second card.
@@ -62,7 +63,11 @@ function createConversation({ ctx, signal, card, editCard }) {
     try {
       const { error, propositionId, cueId } = await ctx.call('create-side-question-card', { conversationId: id, propositionId: card.propositionId, cueId: card.cueId, requestId });
       if (cardRequest === requestId) cardRequest = null;
-      if (error) askError = error; else created = { propositionId, cueId, messageCount };
+      if (error) askError = error;
+      else {
+        created = { propositionId, cueId, messageCount };
+        void editCreated(created, wantsResult);
+      }
     } catch (cause) { askError = message(cause); }
     finally { creating = false; changed(); }
   }
@@ -73,14 +78,15 @@ function createConversation({ ctx, signal, card, editCard }) {
     try { await open(); } catch (cause) { askError = message(cause); }
     finally { opening = false; changed(); }
   }
+  const editCreated = (result, allowed = () => true) => openDialog(() => openEditor((until, closed) => editCard({ propositionId: result.propositionId, cueId: result.cueId }, until, undefined, closed), allowed));
   // One card per clarification: a further answer offers a new one.
-  function actions(windowSignal) {
+  function actions(wantsResult) {
     if (creating) return [{ key: 'create', label: 'Creating flashcard…', disabled: true, onSelect() {} }];
     const answered = !sending && !view.answering && view.messages.at(-1)?.role === 'assistant';
     const offered = answered && created?.messageCount !== view.messages.length;
     return [
-      ...(offered ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', onSelect: createCard }] : []),
-      ...(created ? [{ key: offered ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => openDialog(() => editCard({ propositionId: created.propositionId, cueId: created.cueId }, windowSignal)) }] : []),
+      ...(offered ? [{ key: 'create', label: 'Create flashcard', title: 'Generate a flashcard from this side question', disabled: opening, onSelect: () => createCard(wantsResult) }] : []),
+      ...(created ? [{ key: offered ? 'edit' : 'create', label: 'Edit new flashcard', title: 'Added to the same target as this card', disabled: opening, onSelect: () => editCreated(created, wantsResult) }] : []),
     ];
   }
   // Nobody can read a reply that finishes after its review has closed.
@@ -89,9 +95,9 @@ function createConversation({ ctx, signal, card, editCard }) {
     get started() { return !!id; },
     subscribe(listener, until) { listeners.add(listener); until.addEventListener('abort', () => listeners.delete(listener), { once: true }); },
     refresh,
-    props: windowSignal => ({
+    props: wantsResult => ({
       messages: view.messages, partial: view.partial, answering: sending || view.answering, error: askError || loadError || view.error, draft,
-      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(windowSignal),
+      onDraftChange: text => { draft = text; changed(); }, onAsk: ask, onStop: stop, actions: actions(wantsResult),
     }),
   };
 }
@@ -100,12 +106,17 @@ function createConversation({ ctx, signal, card, editCard }) {
  * review is open, including when the same cue comes back, and end with it. */
 export function createSideQuestions({ ctx, signal, button, editCard }) {
   const conversations = new Map();
+  const editors = createReviewEditors(signal);
+  let presentation;
+  const openEditor = (open, allowed) => editors(open, presentation, allowed);
 
   function openWindow(anchor, conversation, cardSignal) {
     const scope = new AbortController();
+    let dismissed = false;
     const close = () => scope.abort();
+    const wantsResult = () => !dismissed;
     cardSignal.addEventListener('abort', close, { once: true, signal: scope.signal });
-    const props = () => ({ ...conversation.props(scope.signal), onClose: close });
+    const props = () => ({ ...conversation.props(wantsResult), onClose: () => { dismissed = true; close(); } });
     const handle = ctx.ui.openSideQuestion(anchor, props(), { signal: scope.signal, dockable: true });
     conversation.subscribe(() => handle.update(props()), scope.signal);
     const offNotification = ctx.onNotification(event => { if (event.topic === 'agents-changed') void conversation.refresh(); });
@@ -116,11 +127,13 @@ export function createSideQuestions({ ctx, signal, button, editCard }) {
   }
 
   return {
+    mountPresentation(until) { presentation = until; },
+    openEditor,
     /** The app's side-question icon in the card's corner. Mount it only once the
      * answer is visible, so asking never replaces recall. */
     mountAction(parent, card, cardSignal) {
       let conversation = conversations.get(card.cueId);
-      if (!conversation) conversations.set(card.cueId, conversation = createConversation({ ctx, signal, card, editCard }));
+      if (!conversation) conversations.set(card.cueId, conversation = createConversation({ ctx, signal, card, editCard, openEditor }));
       const slot = document.createElement('div');
       slot.className = 'fc-side-action'; parent.append(slot);
       let started = conversation.started, opened = null;

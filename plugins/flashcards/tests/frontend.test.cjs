@@ -1358,8 +1358,182 @@ test('Edit new flashcard opens the created card, not the reviewed one', async ()
     const panel = h.handles.findLast(handle => handle.kind === 'side-question');
     await panel.props.onAsk('Why?'); await flush();
     const act = async label => { await panel.props.actions.find(action => action.label === label).onSelect(); await flush(); };
-    await act('Create flashcard'); await act('Edit new flashcard');
-    const dialog = h.handles.findLast(handle => handle.kind === 'dialog').container;
+    await act('Create flashcard');
+    let dialog = h.handles.findLast(handle => handle.kind === 'dialog' && !handle.disposed).container;
     assert.equal(dialog.getAttribute('aria-label'), 'Edit cue'); assert.equal(dialog.querySelector('textarea').value, 'New?');
+    assert.equal(h.handles.filter(handle => handle.kind === 'dialog' && !handle.disposed).length, 1);
+    click(h, 'Cancel', dialog); await flush();
+    await act('Edit new flashcard');
+    dialog = h.handles.findLast(handle => handle.kind === 'dialog' && !handle.disposed).container;
+    assert.equal(dialog.getAttribute('aria-label'), 'Edit cue'); assert.equal(dialog.querySelector('textarea').value, 'New?');
+    assert.equal(operationCalls(h, 'create-side-question-card').length, 1, 'reopening needs no new generation');
   } finally { h.dispose(); }
 });
+
+const pendingCardOperations = {
+  create: { label: 'Create flashcard', rpc: 'create-side-question-card', title: 'Edit cue', save: 'Save' },
+};
+const liveCardDialogs = h => h.handles.filter(handle => handle.kind === 'dialog' && !handle.disposed);
+
+// All tickets, cues and targets are distinct. The generic fixture's default
+// save-cue writes its first cue regardless of the requested IDs; override it
+// here so accidentally editing the current review card can never pass.
+async function pendingSideReview() {
+  const waiting = new Map(), letters = ['A', 'B', 'C', 'D'];
+  const h = await setup(h => {
+    h.state.propositions = letters.map(letter => ({
+      id: 'target-' + letter, name: 'Target ' + letter, statement: 'Statement ' + letter,
+      memberships: ['d1'], cues: [{ id: 'cue-' + letter, question: 'Question ' + letter + '?', answer: 'Answer ' + letter }],
+      schedule: { state: 2, due: '2026-01-01' }, archived: false, version: 1,
+    }));
+    h.state.decks[0].propositionIds = h.state.propositions.map(p => p.id);
+    h.state.decks[0].due = letters.length;
+    h.state.statistics.states.review = letters.length;
+    let index = 0;
+    const letterFromTicket = ticketId => ticketId.slice('ticket-'.length);
+    Object.assign(h.overrides, {
+      'next-review': () => {
+        const letter = letters[index++];
+        return { ticket: letter ? { id: 'ticket-' + letter, propositionId: 'target-' + letter, cueId: 'cue-' + letter,
+          question: 'Question ' + letter + '?', propositionName: 'Target ' + letter } : null,
+          remaining: Math.max(0, letters.length - index) };
+      },
+      'reveal-review': ({ ticketId }) => ({ answer: 'Answer ' + letterFromTicket(ticketId), intervals: { 1: 60000, 2: 300000, 3: 600000, 4: 86400000 } }),
+      'rate-review': ({ ticketId }) => {
+        const proposition = h.state.propositions.find(p => p.id === 'target-' + letterFromTicket(ticketId));
+        assert.ok(proposition, 'rating uses a known ticket'); proposition.version++; h.state.revision++;
+        return { ok: true };
+      },
+      'ask-side-question': ({ cueId }) => ({ conversationId: 'side-' + cueId }),
+      'get-side-question': () => ({ messages: [{ role: 'user', text: 'Why?' }, { role: 'assistant', text: 'Because.' }], answering: false }),
+      'save-cue': input => {
+        const p = h.state.propositions.find(p => p.id === input.propositionId);
+        assert.ok(p, 'save targets an existing proposition');
+        const cue = p.cues.find(c => c.id === input.cueId);
+        assert.ok(cue, 'save targets an existing cue on that proposition');
+        assert.equal(input.version, p.version, 'uses latest loaded proposition version');
+        Object.assign(cue, { question: input.question, answer: input.answer }); p.version++; h.state.revision++;
+        return structuredClone(h.state);
+      },
+      'create-side-question-card': async input => {
+        const job = deferred(); waiting.set('create:' + input.cueId, job);
+        await job.promise;
+        const { propositionId, cueId } = await h.ctx.call('create-cue', { propositionId: input.propositionId,
+          question: 'Generated from ' + input.cueId, answer: 'Generated answer', requestId: input.requestId });
+        return { propositionId, cueId };
+      },
+    });
+  });
+  const reveal = async () => { click(h, 'Reveal answer', surfaceRoot(h)); await flush(); };
+  const advance = async () => { click(h, 'Good · 10m', surfaceRoot(h)); await flush(); };
+  const begin = async (kind, letter) => {
+    const operation = pendingCardOperations[kind];
+    click(h, 'Ask a side question', surfaceRoot(h));
+    const panel = h.handles.findLast(handle => handle.kind === 'side-question' && !handle.disposed);
+    await panel.props.onAsk('Why?'); await flush();
+    const action = panel.props.actions.find(action => action.label === operation.label);
+    assert.ok(action && !action.disabled);
+    const running = Promise.resolve(action.onSelect()); await flush();
+    const job = waiting.get(kind + ':cue-' + letter);
+    assert.ok(job, 'generation was started on the expected cue before advancing');
+    const request = operationCalls(h, operation.rpc).at(-1)[1];
+    assert.deepEqual([request.propositionId, request.cueId], ['target-' + letter, 'cue-' + letter]);
+    return { panel, job, running };
+  };
+  click(h, 'Review', rowNode(h, 'deck:d1')); await flush(); await reveal();
+  return { h, reveal, advance, begin };
+}
+
+for (const kind of Object.keys(pendingCardOperations)) {
+  test(kind + ' completes on its original flashcard after three review advances', async () => {
+    const { h, reveal, advance, begin } = await pendingSideReview();
+    try {
+      const request = await begin(kind, 'A');
+      for (const letter of ['B', 'C', 'D']) {
+        await advance(); await reveal();
+        assert.match(surfaceRoot(h).querySelector('.fc-review-card').textContent, new RegExp('Question ' + letter + '\\?'));
+      }
+      assert.equal(request.panel.disposed, true, 'card advance closes only the old side window');
+      assert.deepEqual(operationCalls(h, 'rate-review').map(([, input]) => input.ticketId), ['ticket-A', 'ticket-B', 'ticket-C']);
+      assert.equal(operationCalls(h, 'next-review').length, 4);
+      assert.equal(liveCardDialogs(h).length, 0);
+      const review = surfaceRoot(h);
+      const current = review.querySelector('.fc-review-card').textContent;
+      const progress = review.querySelector('.fc-review-remaining').textContent;
+      const untouched = structuredClone(h.state.propositions.slice(1));
+      const schedule = structuredClone(h.state.propositions[0].schedule);
+      request.job.resolve(); await flush(); await flush();
+      const dialogs = liveCardDialogs(h);
+      assert.equal(dialogs.length, 1, 'completion opens one editor without navigating away');
+      const dialog = dialogs[0].container, operation = pendingCardOperations[kind];
+      assert.equal(dialog.getAttribute('aria-label'), operation.title);
+      const [question, answer] = dialog.querySelectorAll('textarea');
+      assert.equal(question.value, 'Generated from cue-A');
+      assert.ok(!dialog.textContent.includes('Question D?'), 'current review is not the dialog target');
+      const origin = h.state.propositions[0];
+      const cue = origin.cues.find(cue => cue.id !== 'cue-A');
+      assert.ok(cue);
+      const version = origin.version;
+      change(answer, 'Edited ' + kind + ' result');
+      click(h, operation.save, dialog); await flush(); await request.running; await flush();
+      assert.equal(liveCardDialogs(h).length, 0);
+      assert.deepEqual(operationCalls(h, 'save-cue').map(([, input]) => input), [{
+        propositionId: 'target-A', cueId: cue.id, question: question.value, answer: 'Edited ' + kind + ' result', version,
+      }]);
+      assert.equal(cue.answer, 'Edited ' + kind + ' result');
+      assert.deepEqual(origin.schedule, schedule);
+      assert.deepEqual(h.state.propositions.slice(1), untouched);
+      assert.equal(surfaceRoot(h), review, 'same review surface survives the editor');
+      assert.equal(review.querySelector('.fc-review-card').textContent, current);
+      assert.equal(review.querySelector('.fc-review-remaining').textContent, progress);
+      assert.equal(operationCalls(h, pendingCardOperations[kind].rpc).length, 1);
+      assert.equal(operationCalls(h, 'next-review').length, 4);
+      await advance();
+      assert.deepEqual(operationCalls(h, 'rate-review').map(([, input]) => input.ticketId), ['ticket-A', 'ticket-B', 'ticket-C', 'ticket-D']);
+      assert.equal(operationCalls(h, 'next-review').length, 5);
+    } finally { h.dispose(); }
+  });
+
+  test(kind + ' completion respects explicitly closing its side question before advancing', async () => {
+    const { h, reveal, advance, begin } = await pendingSideReview();
+    try {
+      const request = await begin(kind, 'A');
+      request.panel.props.onClose();
+      assert.equal(request.panel.disposed, true);
+      await advance(); await reveal();
+      request.job.resolve(); await request.running; await flush();
+      assert.equal(liveCardDialogs(h).length, 0, 'explicit close cancels the unsolicited popup, not accepted work');
+      assert.match(surfaceRoot(h).querySelector('.fc-review-card').textContent, /Question B\?/);
+      assert.equal(operationCalls(h, 'save-cue').length, 0);
+      assert.equal(h.state.propositions[0].cues.length, 2);
+    } finally { h.dispose(); }
+  });
+
+  test(kind + ' completion does not open into a replacement review', async () => {
+    const { h, reveal, advance, begin } = await pendingSideReview();
+    try {
+      const request = await begin(kind, 'A');
+      await advance(); closeSurface(h); await flush();
+      click(h, 'Review', rowNode(h, 'deck:d1')); await flush(); await reveal();
+      const current = surfaceRoot(h).querySelector('.fc-review-card').textContent;
+      request.job.resolve(); await request.running; await flush();
+      assert.equal(liveCardDialogs(h).length, 0);
+      assert.equal(surfaceRoot(h).querySelector('.fc-review-card').textContent, current);
+      assert.equal(operationCalls(h, 'save-cue').length, 0);
+    } finally { h.dispose(); }
+  });
+
+  test(kind + ' failure after advancing cannot open an editor or change review progress', async () => {
+    const { h, reveal, advance, begin } = await pendingSideReview();
+    try {
+      const request = await begin(kind, 'A');
+      await advance(); await reveal();
+      request.job.reject(new Error('Synthetic generation failed')); await request.running; await flush();
+      assert.equal(liveCardDialogs(h).length, 0);
+      assert.match(surfaceRoot(h).querySelector('.fc-review-card').textContent, /Question B\?/);
+      assert.deepEqual(operationCalls(h, 'rate-review').map(([, input]) => input.ticketId), ['ticket-A']);
+      assert.equal(operationCalls(h, 'save-cue').length, 0);
+      assert.equal(h.state.propositions[0].cues.length, 1);
+    } finally { h.dispose(); }
+  });
+}
