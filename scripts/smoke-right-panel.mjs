@@ -1455,6 +1455,39 @@ export function activate(ctx) {
 	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']], 'the split is remembered');
 	await checkSplit('Split after reload');
 	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
+	// Four panels, where there is only room for two: the last three are one.
+	const proof = n => `Proof ${n} — long reference title`, openBesideReading = async () => { await click('[aria-label="Saved reading draft"]'); await click('[aria-label="Panel proof"]'); await settleMotion(); };
+	await openBesideReading(); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'area');
+	await openBesideReading(); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'area');
+	for (let n = 3; n <= 5; n++) await openBesideReading();
+	const tail = ['Saved reading', proof(3), proof(4), proof(5)];
+	assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
+	const beside = 1600 - (await bounds()).body.width;
+	const wide = async () => { await page.setViewport({ width: 1600, height: 900 }); await delay(300); };
+	const roomForTwo = async () => { await page.setViewport({ width: Math.round(beside + 900), height: 900 }); await delay(300); };
+	const joinedMore = '[data-right-panel-last] [data-right-panel-more]', menuItem = '[data-testid="right-panel-more-menu"] [role="menuitem"]';
+	for (const from of ['menu', 'button']) {
+		await roomForTwo();
+		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2), 'Saved notes', ...tail]], 'the panels without room are joined');
+		if (from === 'menu') { await click(joinedMore); await visible(menuItem); await page.focus(menuItem); }
+		else await page.focus(joinedMore);
+		assert.ok(await page.evaluate(selector => document.activeElement?.matches(selector), from === 'menu' ? menuItem : joinedMore));
+		await wide();
+		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
+		assert.equal(await page.$('[data-testid="right-panel-more-menu"]'), null);
+		assert.equal(await page.evaluate(() => { const entry = document.activeElement?.closest('[data-right-panel-entry]'); return entry && !entry.hidden ? document.getElementById(entry.getAttribute('aria-labelledby'))?.textContent : document.activeElement?.outerHTML.slice(0, 200); }), proof(5), `focus on the More ${from} goes to the shown content`);
+	}
+	await roomForTwo();
+	const [, joined] = await splitLayout();
+	await page.mouse.move(...await tabPoint(proof(1))); await page.mouse.down(); await page.mouse.move(joined.right - 30, 500, { steps: 8 });
+	const preview = await page.$eval('[data-right-panel-drop="area"]', drop => { const { left, right } = drop.getBoundingClientRect(); return { left, right }; });
+	assert.ok(Math.abs(preview.left - joined.left) < 2 && Math.abs(preview.right - joined.right) < 2, `right of joined panels the preview covers all of them ${JSON.stringify({ preview, joined })}`);
+	await page.mouse.up(); await delay(150);
+	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes', ...tail, proof(1)]]);
+	assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), proof(1), 'a tab that joins them keeps focus');
+	await wide();
+	assert.deepEqual(await tabsByPanel(), [[proof(2)], ['Saved notes'], [...tail, proof(1)]], 'and they come back');
+	await checkSplit('Joined panels apart again');
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }
