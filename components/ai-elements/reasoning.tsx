@@ -93,15 +93,15 @@ export const Reasoning = memo(
 );
 
 export type ReasoningTriggerProps = ComponentProps<typeof CollapsibleTrigger> & {
-  /** Releases the transcript's bottom-follow lock before a jump. */
-  stopScroll?: () => void;
+  /** Return to this block before its pinned toggle collapses it. */
+  onPinnedCollapse?: (block: HTMLElement) => void;
 };
 
 export const ReasoningTrigger = memo(
   ({
     className,
     children,
-    stopScroll,
+    onPinnedCollapse,
     ...props
   }: ReasoningTriggerProps) => {
     const { isStreaming, isOpen } = useReasoning();
@@ -126,10 +126,11 @@ export const ReasoningTrigger = memo(
         onClick={(e) => {
           // Collapsing from the stuck position would leave the reader far
           // below the block: jump to its top before Radix collapses it.
-          const block = e.currentTarget.parentElement;
-          if (block && block.getBoundingClientRect().top < e.currentTarget.getBoundingClientRect().top) {
-            stopScroll?.();
-            block.scrollIntoView({ block: "start" });
+          if (isOpen && onPinnedCollapse) {
+            const block = e.currentTarget.parentElement;
+            if (block && block.getBoundingClientRect().top < e.currentTarget.getBoundingClientRect().top) {
+              onPinnedCollapse(block);
+            }
           }
           blurAfterPointerClick(e);
         }}

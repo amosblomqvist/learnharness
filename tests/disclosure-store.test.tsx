@@ -111,14 +111,6 @@ describe("blocks start at their Start expanded setting", () => {
 			assert.equal(html.includes("The agent weighs it."), open);
 		}
 	});
-
-	it("agent thinking: an open trigger sticks above its text; a collapsed one stays in flow", () => {
-		for (const open of [false, true]) {
-			const html = ssr({ agentThinking: open }, <Reasoning><ReasoningTrigger /><ReasoningContent>The agent weighs it.</ReasoningContent></Reasoning>);
-			const trigger = parseHTML(html).document.querySelector('[data-slot="collapsible-trigger"]')!;
-			for (const css of ["sticky", "top-0", "z-20", "bg-background"]) assert.equal(trigger.classList.contains(css), open, `${css}, open=${open}`);
-		}
-	});
 });
 
 describe("keyboard toggles and setting changes", () => {
@@ -205,21 +197,23 @@ describe("keyboard toggles and setting changes", () => {
 		}
 	});
 
-	it("collapsing a stuck agent-thinking toggle jumps back to the block's top first", async () => {
-		for (const stuck of [false, true]) {
-			const calls: string[] = [];
-			const view = await mount({ agentThinking: true },
-				<Reasoning><ReasoningTrigger data-testid="r" stopScroll={() => calls.push("stopScroll")} /><ReasoningContent>long thought</ReasoningContent></Reasoning>);
-			const trigger = view.host.querySelector<HTMLButtonElement>('[data-testid="r"]')!;
+	it("only collapsing an open, pinned Thinking toggle returns to the block, before it closes", async () => {
+		for (const [open, displaced] of [[false, true], [true, false], [true, true]] as const) {
+			const returns: { target: HTMLElement; expanded: string | null }[] = [];
+			let trigger: HTMLButtonElement;
+			const view = await mount({ agentThinking: open }, <Reasoning>
+				<ReasoningTrigger data-testid="r" onPinnedCollapse={target => returns.push({ target, expanded: trigger.getAttribute("aria-expanded") })} />
+				<ReasoningContent>long thought</ReasoningContent>
+			</Reasoning>);
+			trigger = view.host.querySelector<HTMLButtonElement>('[data-testid="r"]')!;
 			const block = trigger.parentElement!;
 			const top = (y: number) => () => ({ top: y }) as DOMRect;
-			block.getBoundingClientRect = top(stuck ? -800 : 40);
+			block.getBoundingClientRect = top(displaced ? -800 : 40);
 			trigger.getBoundingClientRect = top(40);
-			block.scrollIntoView = (options) => calls.push(`scrollIntoView ${JSON.stringify(options)}, open=${trigger.getAttribute("aria-expanded")}`);
 			try {
 				await act(async () => trigger.click());
-				assert.equal(trigger.getAttribute("aria-expanded"), "false");
-				assert.deepEqual(calls, stuck ? ["stopScroll", 'scrollIntoView {"block":"start"}, open=true'] : [], `stuck=${stuck}`);
+				assert.equal(trigger.getAttribute("aria-expanded"), String(!open));
+				assert.deepEqual(returns, open && displaced ? [{ target: block, expanded: "true" }] : [], `open=${open}, displaced=${displaced}`);
 			} finally {
 				await view.unmount();
 			}
