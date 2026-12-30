@@ -90,6 +90,8 @@ import {
 	retryDrops, hasPendingAcpLearnerWriteFailure,
 	type TurnInput,
 } from "../core/input-events.ts";
+import { tutorTextOf } from "../core/session-name.ts";
+import { nameSession, SessionNameError, type SessionNameAuthority, type SessionNameKind, type SessionNameResult } from "./session-name.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type { CallUsage, ChatRecord } from "../core/contracts.ts";
 
@@ -253,6 +255,38 @@ function resolveStageProvider(role: ModelRole): string | undefined {
 function resolveEngine(role: ModelRole, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy?: DispatchTransportPolicy): PiEngine | undefined {
 	const spec = resolveRoleSpec(role, stores.settingsStore.readSettings());
 	return spec ? piEngineForSpec(spec, true, undefined, retentionForSlot(ROLE_SLOT[role]), assertDispatch, sessionSignal, transportPolicy) : undefined;
+}
+
+/** Resolve the naming engine fresh, or say what the learner has to set up. */
+async function sessionNameEngine({ assertDispatch, signal }: SessionNameAuthority): Promise<PiEngine> {
+	const provider = resolveStageProvider("sessionName");
+	if (!provider) throw new SessionNameError("Choose a Cheap model in Settings to generate session names.");
+	if (!providerKeyPresent(provider)) throw new SessionNameError(providerKeyMissingEnvelope(provider, ["cheap"]).error);
+	if (!connectionBackgroundAllowed(provider)) throw new SessionNameError("Allow background use for the Cheap model's subscription in Settings to generate session names.");
+	if (isSubscriptionProvider(provider) || provider === ANTIGRAVITY_PROVIDER) await refreshConnectionCatalog(provider);
+	const engine = resolveEngine("sessionName", assertDispatch, signal);
+	if (!engine) throw new SessionNameError("Choose a Cheap model in Settings to generate session names.");
+	return engine;
+}
+
+function startNaming(chatId: string, kind: SessionNameKind, authority?: SessionNameAuthority): Promise<SessionNameResult> {
+	return nameSession({ chatStore: stores.chatStore, engine: sessionNameEngine }, chatId, kind, authority);
+}
+
+/** Regenerate name in the session menu. */
+export async function regenerateSessionName(chatId: string): Promise<Response> {
+	const saved = stores.chatStore.getChat(chatId);
+	if (!saved) return Response.json({ error: "Unknown chat" }, { status: 404 });
+	const sessionKind = await resolveChatSessionKind(saved);
+	if (sessionKind.status === "unavailable") return sessionKindUnavailableResponse(sessionKind);
+	if (chatDeletionReserved(chatId)) return deletionPendingResponse();
+	const result = await startNaming(chatId, "regenerate", sessionKind.status === "plugin" ? {
+		signal: sessionKind.signal,
+		assertDispatch: () => {
+			if (!sessionKindStillCurrent(sessionKind, saved, stores.chatStore.getChat(chatId))) throw new DOMException("The saved session binding is no longer available.", "AbortError");
+		},
+	} : undefined);
+	return result.ok ? Response.json({ title: result.title }) : Response.json({ error: result.error }, { status: 502 });
 }
 
 /** Slot policy is independent of model overrides. Read fresh per operation,
@@ -813,6 +847,14 @@ export async function handleChatInput(
 		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
 	}
 
+	// Name the session from its first message, alongside the reply. An
+	// image-only message has no text to go on, so it waits for the reply.
+	// Skipped under tests like compaction: scripted chats have no Cheap model.
+	const firstText = input.type === "text" && process.env.NODE_ENV !== "test" && !record.messages.some((message) => message.role === "user") ? input.text.trim() : undefined;
+	const nameAfterReply = firstText === "";
+	const nameNewSession = () => void startNaming(chatId, "initial", { assertDispatch: assertSessionDispatch, signal: sessionSignal });
+	if (firstText) nameNewSession();
+
 	// MONEY CHANNEL (wave 4): one collector per request, fed by the agent's
 	// message_end events. Every model call's usage lands in the chat record's
 	// append-only turns log at onFinish — idempotent per turn id.
@@ -1328,6 +1370,7 @@ export async function handleChatInput(
 				// ones stay parked for the chat's next run (the registry is the
 				// stranding safety net — the agent's undrained copy died above).
 				reconcileUserSteers(chatId, [...stamped, ...localFailure]);
+				if (nameAfterReply && !isAborted && stamped.some((message) => tutorTextOf(message))) nameNewSession();
 				// THE SETTLE KICK (owner round 14): the turn settled — if the
 				// projection is now over threshold, the summary starts in the
 				// background, INSIDE the learner's reading/answering pause

@@ -97,7 +97,7 @@ async function checkReadOnly(id: string, reason: RegExp, shape?: string) {
 	assert.equal(bytes(id), before, "refused work must never write the saved transcript or stamp");
 	assert.equal((await exportMarkdown(req(`/api/chats/${id}/markdown`), ctx(id))).status, 200);
 	assert.equal((await retitle(id)).status, 200);
-	assert.deepEqual(read(id), { ...JSON.parse(before), title: "Renamed history" });
+	assert.deepEqual(read(id), { ...JSON.parse(before), title: "Renamed history", titleRenamed: true });
 	assert.equal((await del(id, "preserve")).status, 200);
 	assert.equal(fs.existsSync(file(id)), false);
 }
@@ -118,7 +118,7 @@ test("native create and re-save round-trip stays v2; a bound plugin chat stays v
 		chatStore.saveMessages(id, messages);
 		assert.equal((await retitle(id)).status, 200);
 		const updated = read(id);
-		assert.deepEqual(updated, { ...saved, title: "Renamed history", messages, updatedAt: updated.updatedAt });
+		assert.deepEqual(updated, { ...saved, title: "Renamed history", titleRenamed: true, messages, updatedAt: updated.updatedAt });
 	}
 	const ids = fs.readdirSync(path.join(data, "chats"));
 	assert.equal((await createRoute(`${PLUGIN}:not-registered`)).status, 400);

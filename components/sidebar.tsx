@@ -15,6 +15,7 @@ import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, Pl
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock, fetchGraphRead } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
+import { Shimmer } from "@/components/ai-elements/shimmer";
 import { BrailleSpinner } from "@/components/braille-spinner";
 import { KeyboardShortcuts } from "@/components/keyboard-shortcuts";
 import { keepShortcutsAcrossLaunches } from "@/components/saved-shortcuts";
@@ -371,7 +372,9 @@ export function SessionRow({
 		>
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
-				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
+				<span className={cn("block truncate", sidebarNameFont(compact))}>
+					{chat.naming ? <Shimmer as="span">{chat.title}</Shimmer> : chat.title}
+				</span>
 				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, kind)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
@@ -397,6 +400,8 @@ export function SessionRow({
  *  The row retains the list's density mid-edit. */
 export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false }: { chat: ChatListItem; onCommit: (next: string) => void; onCancel: () => void; depth?: number; compact?: boolean }) {
 	const [draft, setDraft] = useState(chat.title);
+	// An untouched draft is not a rename, even if a generated name landed meanwhile.
+	const [initial] = useState(chat.title);
 	const interactions = useOptionalInteractionLayers();
 	const inputRef = useRef<HTMLInputElement | null>(null);
 	useEffect(() => {
@@ -425,7 +430,7 @@ export function RenameRow({ chat, onCommit, onCancel, depth = 0, compact = false
 					value={draft}
 					spellCheck={false}
 					onChange={(e) => setDraft(e.target.value)}
-					onBlur={() => onCommit(draft)}
+					onBlur={() => { if (draft.trim() === initial) onCancel(); else onCommit(draft); }}
 					onKeyDown={(e) => {
 						if (e.key === "Enter") e.currentTarget.blur();
 						if (e.key === "Escape") {
@@ -816,6 +821,21 @@ function SessionsSidebar() {
 		}
 	}, []);
 
+	// Regenerate name: the server's naming flag drives the shimmer. The result
+	// goes out as lh:chat-renamed like any rename; a failure uses the same
+	// notice line as the folder actions.
+	const regenerateName = async (id: string) => {
+		clearFolderFailure();
+		try {
+			const res = await fetch(`/api/chats/${id}/title`, { method: "POST" });
+			const body = (await res.json().catch(() => ({}))) as { title?: string; error?: string };
+			if (!res.ok || body.title === undefined) reportFolderFailure(`Could not regenerate the name. ${body.error ?? `The server answered ${res.status}.`}`);
+			else window.dispatchEvent(new CustomEvent("lh:chat-renamed", { detail: { id, title: body.title } }));
+		} catch {
+			reportFolderFailure("Could not regenerate the name. The server did not answer.");
+		}
+	};
+
 	// Delete success: patch the list instantly (the poll is the backstop),
 	// navigate home if the open session died (the chat view unmounts —
 	// drafts die with it, no orphan bubbles), and announce the graph
@@ -997,6 +1017,8 @@ function SessionsSidebar() {
 			</div>
 		);
 	});
+
+	const ctxNaming = chats?.some((c) => c.id === ctxChatId && c.naming) ?? false;
 
 	return (
 		<aside
@@ -1239,10 +1261,11 @@ function SessionsSidebar() {
 				</div>
 
 				{/* Owner-approved session management actions: Rename and Delete
-				    originally, Export as Markdown (2026-10-06), and Move to folder…
-				    (#1640, approved by Amos on 2026-12-29). No other additions
-				    without his approval. Keep Delete last, above the divider
-				    and the separate extraction coverage block. */}
+				    originally, Export as Markdown (2026-10-06), Move to folder…
+				    (#1640, approved by Amos on 2026-12-29), and Regenerate name
+				    (#305). No other additions without his approval. Keep Delete
+				    last, above the divider and the separate extraction
+				    coverage block. */}
 				{ctxChatId !== null && (
 					<MenuShell onClose={() => { setCtxChatId(null); return "closed"; }}
 						anchorRef={ctxAnchorRef}
@@ -1260,6 +1283,18 @@ function SessionsSidebar() {
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
 							Rename
+						</button>
+						<button
+							type="button"
+							data-testid="ctx-regenerate-name"
+							disabled={ctxNaming}
+							onClick={() => {
+								void regenerateName(ctxChatId);
+								setCtxChatId(null);
+							}}
+							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors enabled:hover:bg-accent disabled:text-muted-foreground"
+						>
+							{ctxNaming ? "Regenerating…" : "Regenerate name"}
 						</button>
 						{organization && organization.folders.length > 0 && (
 							<button
