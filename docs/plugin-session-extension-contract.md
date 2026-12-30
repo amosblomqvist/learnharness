@@ -362,8 +362,9 @@ and an expired registration does not close a replacement.
 
 The host reads historical right-panel preferences and still writes the same v1 format for
 panel-only layout. When new window placement is saved, the profile/origin uses v2 in the
-same preference. A downgraded older app cannot restore that preference and leaves its value
-untouched; returning to a version that understands v2 restores the saved layout.
+same preference. Versions before 0.9.3 cannot restore v2, and 0.9.3 and earlier cannot restore
+a layout saved with anything newer than they know; they leave the saved value untouched, and
+returning to a newer version restores it. Later versions use what they know and keep the rest.
 
 ## 9. Public right-panel contract
 
@@ -444,7 +445,22 @@ chrome overflows; the remaining controls can scroll horizontally. Plain browser 
 remain freely openable at narrow sizes. Switching tabs retains mounted content but hides
 and inactivates other entries. Closing/disposal removes only the exact entry; closing an
 inactive entry preserves selection, while closing the active entry selects the most recently
-active survivor. For ad hoc entries, user close invokes the latest `onClose` once;
+active survivor, in the same panel if it has one.
+
+The learner can drag tabs to reorder them, and onto the left or right of a panel's content
+to split the pane into panels side by side, each with its own tabs and shown entry. In the
+middle, a tab joins that panel, or if it is alone in its own, the two panels switch places.
+The places keep their widths then. A new entry opens in the panel used last. The new panel
+gets half of the one split, and a panel that loses its last tab leaves its width to the one
+beside it, so the main column keeps its width unless the panels need more room for their
+minimums. While none of a panel's tabs are available, the one beside it is shown in its
+place, with the space of both. Each panel keeps at least 240 CSS pixels beside a 320-pixel
+main column; without room for all, the last ones show as tabs of the one before them until
+there is room again. An entry never needs to handle this: its content stays mounted at the
+same place in the document, so frames don't reload, and it is only resized or hidden. More
+than one entry can therefore be visible at once.
+
+For ad hoc entries, user close invokes the latest `onClose` once;
 disposal, caller abort, plugin unload and owning-page departure do not synthesize it.
 Ad hoc entries do not reopen automatically; stale tokens cannot retarget.
 
@@ -465,7 +481,7 @@ DOM node is reused. On return, registered entries can reopen through a **fresh**
 factory and context. The host stores bounded layout intent for each view independently:
 Home, teaching draft, practice draft, session ID or plugin-owner/view-ID pair. It remembers
 opening identities (plugin owner/panel ID, not title), stable tab order, active/recent
-selection, explicit Hide/Show intent and preferred width. It does not store callbacks,
+selection, explicit Hide/Show intent, the split into panels and preferred widths. It does not store callbacks,
 DOM, tokens, panel contents, learner drafts or plugin state. Plugins reload their own
 state through their ordinary APIs. This private host layout preference can survive
 same-origin browser reloads or desktop app restarts on the same device profile when its
@@ -490,7 +506,7 @@ intent, while failed reads do not. Close/Unpin forgets the dock opening, not sav
 conversation history. Floating Side Questions are not restored by this layout preference.
 
 Width belongs to the learner, shared by tabs in a particular view. An actual resize
-remembers that view's preferred width; an unused view falls back to the previous global
+or split remembers that view's preferred width; an unused view falls back to the previous global
 browser width if valid, otherwise 22rem. The host temporarily clamps to available frame
 width; a narrower viewport/sidebar does not overwrite that preference. Native window
 controls can temporarily raise the minimum width so panel chrome remains reachable

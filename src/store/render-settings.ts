@@ -1,12 +1,9 @@
 /**
  * Server-side persistence for the graph render settings (the settings-panel
- * controls): data/render-settings.json — read-modify-write, NOT a ledger.
+ * controls): graph/render-settings.json under the data root — not a ledger.
  *
- * The shape, defaults, and sanitizer live in src/core/render-settings.ts
- * (pure, shared with the client); this module only moves bytes. Whatever
- * comes off disk is sanitized by the caller on load — and we sanitize on
- * write too, so the file can never hold an out-of-range value that would
- * silently shift a slider.
+ * Both reads and writes use the sanitizer in src/core/render-settings.ts,
+ * which preserves valid values for sliders whose bounds are UI-only.
  */
 
 import fs from "node:fs";
