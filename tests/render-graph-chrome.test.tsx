@@ -18,6 +18,7 @@ import { createElement } from "react";
 import { parseHTML } from "linkedom";
 import { renderWithInteractionLayers as renderToStaticMarkup } from "./interaction-layer-render.tsx";
 import { GraphChromeRow, GraphEmptyState, GraphView, NodeCardText, observeNodeCardPosition } from "../components/graph-view.tsx";
+import { MinimalHome } from "../components/minimal-home.tsx";
 import type { GraphRenderSettings } from "../components/graph-canvas.ts";
 import { ServerEventsProvider } from "../components/server-events.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
@@ -132,6 +133,87 @@ describe("GraphChromeRow — the empty-graph ruling (owner, 2026-09-25)", () => 
 		} finally {
 			await act(async () => root.unmount());
 			t.mock.restoreAll();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	});
+
+	it("Graph and quiet Home share one import queue through append, cancellation, completion and dismissal", async () => {
+		const dom = parseHTML("<html><body><div id='root'></div></body></html>");
+		const empty: GraphSnapshot = {
+			nodes: [], propositions: [], edges: [], logicalEdges: [], impLinks: [], chains: [],
+			sessions: {}, fileSources: {}, nodeSessions: {}, clusters: [],
+		};
+		const calls = new Map<string, (response: Response) => void>();
+		const sent: string[] = [], unexpected: string[] = [];
+		let quietReads = 0;
+		const globals = {
+			window: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement,
+			Element: dom.window.Element, IS_REACT_ACT_ENVIRONMENT: true,
+			fetch: async (input: unknown, init?: RequestInit) => {
+				switch (String(input)) {
+					case "/api/graph/import": {
+						const filePath = String((init?.body as FormData).get("paths"));
+						sent.push(filePath);
+						return new Promise<Response>(resolve => calls.set(filePath, resolve));
+					}
+					case "/api/graph": return Response.json(empty);
+					case "/api/graph/render-settings": return Response.json({});
+					case "/api/graph/status": return Response.json({ runs: [] });
+					case "/api/graph/costs": return Response.json(null);
+					case "/api/graph/sources": return new Response(null, { status: 503 });
+					case "/api/chats": quietReads++; return Response.json({ chats: [] });
+					default: unexpected.push(String(input)); return new Response(null, { status: 503 });
+				}
+			},
+		};
+		const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+		Object.assign(globalThis, globals);
+		const { createRoot } = await import("react-dom/client");
+		const host = document.getElementById("root")!;
+		const root = createRoot(host);
+		const connect = () => ({ close() {}, onOpen() {}, onEvent() {} });
+		const show = (quiet: boolean) => act(async () => root.render(
+			<InteractionLayersProvider><ServerEventsProvider connect={connect}>
+				<main data-lh-panel="main">{quiet ? <MinimalHome /> : <GraphView />}</main>
+			</ServerEventsProvider></InteractionLayersProvider>,
+		));
+		const pick = (paths: string[]) => act(async () => {
+			const input = host.querySelector<HTMLInputElement>('input[webkitdirectory]')!;
+			Object.defineProperty(input, "files", { configurable: true, value: paths.map(path => {
+				const file = new File([path], path.split("/").at(-1)!);
+				return Object.defineProperty(file, "webkitRelativePath", { value: path });
+			}) });
+			input.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+		});
+		const settle = (filePath: string, error?: string, notice?: string) => {
+			calls.get(filePath)!(Response.json({ results: [{ requestIndex: 0, filePath, ok: !error,
+				outcome: error ? "partial" : "completed", stats: { nodes: 1 }, error, notice }] }));
+		};
+		const queue = () => host.querySelector('[aria-label="Notes import queue"]');
+		const cancel = (path: string) => queue()?.querySelector<HTMLButtonElement>(`button[aria-label="Cancel ${path}"]`);
+		try {
+			await show(false);
+			await pick(["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/A/same.md", "Vault/B/same.md"]);
+			assert.ok(cancel("Vault/A/same.md"), "Graph renders its waiting actions");
+			await show(true);
+			await pick(["Vault/last.md"]);
+			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md"], "switching views and appending does not start a second uploader");
+			await act(async () => { cancel("Vault/A/same.md")!.click(); });
+			await act(async () => { settle("Vault/a.md", "Some chunks already saved"); settle("Vault/b.md"); });
+			assert.deepEqual(sent, ["Vault/a.md", "Vault/b.md", "Vault/c.md", "Vault/B/same.md", "Vault/last.md"]);
+			assert.equal(quietReads, 1, "cancellation and individual settlements do not refresh quiet Home");
+			await act(async () => { settle("Vault/c.md"); settle("Vault/B/same.md"); settle("Vault/last.md", undefined, "Synthetic notice"); });
+			assert.equal(quietReads, 2, "true completion refreshes the mounted quiet Home");
+			await act(async () => { queue()!.querySelector<HTMLButtonElement>('button[aria-label="Close import list"]')!.click(); });
+			assert.equal(queue(), null);
+			assert.equal(quietReads, 2, "dismissing the list does not refresh quiet Home");
+			assert.match(host.textContent!, /Some chunks already saved/);
+			assert.match(host.textContent!, /Synthetic notice/);
+			assert.deepEqual(unexpected, []);
+		} finally {
+			await act(async () => root.unmount());
 			for (const [key, descriptor] of saved) {
 				if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 			}

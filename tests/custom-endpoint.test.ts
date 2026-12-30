@@ -287,6 +287,49 @@ describe("buildOpenAiCompatibleProvider / syncCustomProvider", () => {
 		piModels().deleteProvider(CUSTOM_PROVIDER.id);
 		assert.equal(piModels().getProvider(CUSTOM_PROVIDER.id), undefined, "provider removed");
 	});
+
+	// Related to #227: Groq Qwen rejected `developer` (Pi #10741). Pi made
+	// `system` the default for non-OpenAI Chat Completions (Pi #12134);
+	// LearnHarness picked up that change with Pi 1.7.0 (#1027).
+	it("sends a reasoning model's instructions as system, not developer", async () => {
+		const models = piModels();
+		const systemPrompt = "Extract notes.";
+		const context = normalizeContext({ systemPrompt, messages: [{ role: "user", content: "Κεφάλαιο 3", timestamp: 1 }] });
+		const assertSystemInstruction = async (model: NonNullable<ReturnType<typeof models.getModel>>) => {
+			const label = `${model.provider}/${model.id}`;
+			let payload: unknown;
+			let fetchAttempted = false;
+			const reply = await models.streamSimple(model, context, {
+				reasoning: "high",
+				apiKey: "test",
+				maxRetries: 0,
+				fetch: async () => {
+					fetchAttempted = true;
+					throw new Error("CLOSED: unexpected inference fetch");
+				},
+				onPayload: (value) => {
+					payload = value;
+					throw new Error("CLOSED: payload captured");
+				},
+			}).result();
+			assert.equal(fetchAttempted, false, `${label}: payload capture must stop before transport`);
+			assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/, label);
+			const instruction = (payload as { messages?: { role: string; content: unknown }[] } | undefined)?.messages?.[0];
+			assert.equal(instruction?.role, "system", label);
+			assert.equal(instruction?.content, systemPrompt, label);
+		};
+		models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://localhost:8080/v1", models: [{ id: "qwen3", reasoning: true }] }));
+		try {
+			const custom = models.getModel(CUSTOM_PROVIDER.id, "qwen3")!;
+			assert.equal(custom.reasoning, true);
+			await assertSystemInstruction(custom);
+		} finally {
+			models.deleteProvider(CUSTOM_PROVIDER.id);
+		}
+		const groq = models.getModel("groq", "qwen/qwen3.8-27b");
+		assert.ok(groq?.reasoning, "the Groq Qwen model from Pi #10741 is a reasoning model");
+		await assertSystemInstruction(groq);
+	});
 });
 
 // ─── discovery (stubbed fetch) ───────────────────────────────────────────────
@@ -337,6 +380,7 @@ describe("discoverModels", () => {
 				data: [
 					{ id: "big", max_input_tokens: 196608, max_output_tokens: 393216 },
 					{ id: "ctx", context_length: 32768 },
+					{ id: "omlx", object: "model", owned_by: "omlx", max_model_len: 1048576 },
 					{ id: "plain" },
 				],
 			},
@@ -348,7 +392,29 @@ describe("discoverModels", () => {
 		assert.equal(byId["big"]!.maxTokens, 393216);
 		assert.equal(byId["ctx"]!.context, 32768);
 		assert.equal(byId["ctx"]!.maxTokens, undefined);
+		assert.deepEqual(byId["omlx"], { id: "omlx", context: 1048576 }, "vLLM/oMLX publish max_model_len as context, not output");
 		assert.equal(byId["plain"]!.context, undefined);
+	});
+	it("uses max_model_len only after valid existing context metadata", async () => {
+		const data = [
+			{ id: "input", max_input_tokens: 16384, max_model_len: 1048576 },
+			{ id: "flat", max_position_embeddings: 32768, max_model_len: 1048576 },
+			{ id: "runtime", meta: { n_ctx: 65536 }, max_model_len: 1048576 },
+			{ id: "nested", limit: { context: 131072, output: 8192 }, max_model_len: 1048576 },
+			{ id: "fallback", max_input_tokens: 0, context_window: "32768", meta: { n_ctx: -1 }, limit: { context: 1.5 }, max_model_len: 1048576, max_output_tokens: 2048 },
+			...[-1, 0, 1.5, "1048576", null, true].map((value, i) => ({ id: `invalid-${i}`, max_model_len: value })),
+		];
+		stubFetch(() => ({ status: 200, body: { data } }));
+		const result = await discoverModels("http://h/v1");
+		assert.ok(result.ok);
+		assert.deepEqual(result.models, [
+			{ id: "fallback", context: 1048576, maxTokens: 2048 },
+			{ id: "flat", context: 32768 },
+			{ id: "input", context: 16384 },
+			...Array.from({ length: 6 }, (_, i) => ({ id: `invalid-${i}` })),
+			{ id: "nested", context: 131072, maxTokens: 8192 },
+			{ id: "runtime", context: 65536 },
+		]);
 	});
 	it("reads nested token limits as independent fallbacks", async () => {
 		const limit = { context: 1050000, input: 922000, output: 128000 };
@@ -389,6 +455,33 @@ describe("discoverModels", () => {
 				}).result();
 				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
 				assert.equal((payload as { max_completion_tokens: number }).max_completion_tokens, expected);
+			}
+			assert.equal(fetched, false, "serialization stops before any provider request");
+		} finally { models.deleteProvider("custom"); }
+	});
+	it("max_model_len restores output room without raising the output cap or overriding pins", async () => {
+		const id = "omlx";
+		stubFetch(() => ({ status: 200, body: { data: [{ id, max_model_len: 1048576 }] } }));
+		const result = await discoverModels("http://h/v1");
+		assert.ok(result.ok);
+		const models = piModels();
+		const context = normalizeContext({ systemPrompt: "Offline", messages: [{ role: "user", content: "x".repeat(21861), timestamp: 1 }] });
+		let fetched = false;
+		globalThis.fetch = async () => { fetched = true; throw new Error("CLOSED: unexpected inference fetch"); };
+		try {
+			for (const [label, rows, pin, expected] of [
+				["no metadata", [{ id }], {}, 1],
+				["detected context", result.models, {}, CUSTOM_MODEL_DEFAULT_MAX_TOKENS],
+				["pinned context", result.models, { context: 8192 }, 1],
+				["pinned output", result.models, { maxTokens: 1024 }, 1024],
+			] as const) {
+				models.setProvider(buildOpenAiCompatibleProvider({ baseUrl: "http://h/v1", models: rows, overrides: { [id]: pin } }));
+				let payload: unknown;
+				const reply = await models.streamSimple(models.getModel("custom", id)!, context, {
+					onPayload: (value) => { payload = value; throw new Error("CLOSED: payload captured"); },
+				}).result();
+				assert.match(reply.errorMessage ?? "", /CLOSED: payload captured/);
+				assert.equal((payload as { max_completion_tokens: number }).max_completion_tokens, expected, label);
 			}
 			assert.equal(fetched, false, "serialization stops before any provider request");
 		} finally { models.deleteProvider("custom"); }
