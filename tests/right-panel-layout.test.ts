@@ -248,6 +248,45 @@ test("making room drops the oldest known pages and tabs, never what a newer buil
 	assert.deepEqual(JSON.parse(many.read()!).views, JSON.parse(JSON.stringify([view(HOME, layout([tabs[0]!, ...tabs.slice(2), b]))])));
 });
 
+test("a known tab or page that holds something newer is not dropped to make room, but can be closed", () => {
+	const marked = { ...a, newer: true } as PanelIntent;
+	const others = Array.from({ length: 63 }, (_, n) => plugin("owner", `panel-${n}`));
+	const tabs = preference(rawViews(view(HOME, layout([marked, ...others]))));
+	createPanelLayoutStore(tabs).update(HOME, open(b));
+	const saved = () => JSON.parse(tabs.read()!).views[0].layout;
+	assert.deepEqual(saved().entries, JSON.parse(JSON.stringify([marked, ...others.slice(1), b])));
+	createPanelLayoutStore(tabs).update(HOME, old => layout(old.entries.slice(1)));
+	assert.deepEqual(saved().entries, JSON.parse(JSON.stringify([...others.slice(1), b])));
+
+	const page = view(HOME, layout([marked]));
+	const pages = preference(rawViews(page, ...Array.from({ length: 255 }, (_, n) => view(["session", `chat_${n}`], layout([a])))));
+	const store = createPanelLayoutStore(pages);
+	store.update(PRACTICE, open(b));
+	const { views } = JSON.parse(pages.read()!);
+	assert.equal(views.length, 256);
+	assert.deepEqual(views[0], JSON.parse(JSON.stringify(page)));
+	assert.deepEqual(views[1].key, ["session", "chat_1"]);
+	store.update(HOME, () => empty);
+	assert.equal(JSON.parse(pages.read()!).views.some((saved: { key: unknown[] }) => saved.key[0] === "home"), false);
+});
+
+test("a tab of a newer kind stays the one used last only until the learner uses another", () => {
+	const newer = { id: ["native-newer", "thing_1"] } as unknown as PanelIntent;
+	const after = (saved: readonly PanelIntent[], change: (old: PanelLayout) => PanelLayout) => {
+		const backing = preference(rawViews(view(HOME, layout(saved))));
+		createPanelLayoutStore(backing).update(HOME, change);
+		return JSON.parse(backing.read()!).views[0].layout.recent;
+	};
+	const wide = (old: PanelLayout) => ({ ...old, width: 400 });
+	const close = (intent: PanelIntent) => (old: PanelLayout) => layout(old.entries.filter(entry => entry.id[2] !== intent.id[2]));
+	assert.deepEqual(after([a, newer, b], wide), [a.id, newer.id, b.id]);
+	assert.deepEqual(after([a, newer, b], open(a)), [newer.id, b.id, a.id]);
+	assert.deepEqual(after([a, b, newer], wide), [a.id, b.id, newer.id]);
+	assert.deepEqual(after([a, b, newer], close(b)), [a.id, newer.id]);
+	assert.deepEqual(after([a, b, newer], open(a)), [b.id, newer.id, a.id]);
+	assert.deepEqual(after([a, b, newer], open(c)), [a.id, b.id, newer.id, c.id]);
+});
+
 test("a newer version another tab saved in the meantime is left alone", () => {
 	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a]))) });
 	const store = rightPanelLayouts(document());
@@ -305,9 +344,9 @@ test("floating windows count towards the tab limit", () => {
 	const backing = preference();
 	const store = createPanelLayoutStore(backing);
 	store.update(SESSION, () => ({ ...layout(panels), floating: [floater] }));
-	assert.equal(store.get(SESSION).entries.length, 63);
-	assert.deepEqual(store.get(SESSION).floating, [floater]);
-	assert(readViews(backing.read()));
+	const saved = createPanelLayoutStore(backing).get(SESSION);
+	assert.deepEqual(saved.entries, panels.slice(1));
+	assert.deepEqual(saved.floating, [floater]);
 });
 
 test("denied storage is an in-memory preference, including read-only width fallback", async () => {
@@ -440,26 +479,23 @@ test("capacity evicts least-recently-used views, bounds intents by MRU and prese
 	store.get(key(0));
 	const writes = backing.writes.length;
 	store.update(key(256), open(b));
-	assert.deepEqual(store.get(key(1)), empty);
-	assert.deepEqual(store.get(key(0)), layout([a]));
 	assert.deepEqual(createPanelLayoutStore(backing).get(key(1)), empty);
+	assert.deepEqual(createPanelLayoutStore(backing).get(key(0)), layout([a]));
 	assert.equal(backing.writes.length, writes + 1);
 	const entries = Array.from({ length: 65 }, (_, i) => plugin("owner", `panel-${i}`));
 	const last = entries[0]!, recent = [...entries.slice(1).map(entry => entry.id), last.id];
 	store.update(key(256), () => layout(entries, recent));
-	assert.deepEqual(store.get(key(256)), layout(entries.filter((_, i) => i !== 1), recent.slice(1)));
-	assert.deepEqual(createPanelLayoutStore(backing).get(key(256)), store.get(key(256)));
+	assert.deepEqual(createPanelLayoutStore(backing).get(key(256)), layout(entries.filter((_, i) => i !== 1), recent.slice(1)));
+	assert.deepEqual(store.get(key(256)), layout(entries, recent), "open tabs stay until the page closes");
 });
 
-test("JSON byte cap limits both saved and in-memory view layouts", () => {
+test("JSON byte cap drops the oldest saved pages", () => {
 	const backing = preference(), store = createPanelLayoutStore(backing);
 	const entries = Array.from({ length: 64 }, (_, i) => plugin("a".repeat(255), "z".repeat(125) + i));
 	const initial = layout(entries);
 	const key = (i: number): PanelViewKey => ["session", `chat_long_${i}`];
 	for (let i = 0; i < 20; i++) store.update(key(i), () => initial);
-	assert(backing.writes.every(raw => Buffer.byteLength(raw) <= 512 * 1024));
-	assert.deepEqual(store.get(key(0)), empty);
-	assert.deepEqual(store.get(key(19)), initial);
+	assert(Buffer.byteLength(backing.read()!) <= 512 * 1024);
 	const restored = createPanelLayoutStore(backing);
 	assert.deepEqual(restored.get(key(0)), empty);
 	assert.deepEqual(restored.get(key(19)), initial);

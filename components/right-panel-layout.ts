@@ -1,8 +1,7 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, isWidth, MAX_BYTES, MAX_INTENTS, MAX_VIEWS, panelIdentityKey, parseLayout,
-	parseViewKey, PREFIX, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, SUFFIX, totalBytes, writeViews,
+	emptyLayout, isWidth, panelIdentityKey, parseLayout, parseViewKey, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
 import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
@@ -35,16 +34,6 @@ function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean)
 	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
 		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
 }
-const intentCount = (layout: PanelLayout) => layout.entries.length + (layout.floating?.length ?? 0);
-function keepRecent(layout: PanelLayout, count: number): PanelLayout {
-	// Keep the newest floating opening and selected panel ahead of older
-	// openings. Within either placement, discard least recent first.
-	const floating = layout.floating?.map(entry => entry.id) ?? [];
-	const ranked = [...layout.recent.slice(0, -1), ...floating, ...layout.recent.slice(-1)];
-	const keep = new Set(ranked.slice(ranked.length - count).map(panelIdentityKey));
-	return filterLayout(layout, id => keep.has(panelIdentityKey(id)));
-}
-
 export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {
 	let views: Views = new Map();
 	let ready = false, writable = true;
@@ -62,29 +51,15 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		views.delete(id);
 		views.set(id, view);
 	}
-	function boundViews() {
-		let size = totalBytes(views);
-		while (views.size > MAX_VIEWS || size > MAX_BYTES) {
-			const oldest = views.entries().next().value!;
-			views.delete(oldest[0]);
-			size -= oldest[1].size + (views.size ? 1 : 0);
-		}
-	}
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
 		const old = views.get(id);
-		let layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
+		const layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
 		if (!layout) return false;
-		if (intentCount(layout) > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
-		let next = savedView(key, layout);
-		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && intentCount(layout)) {
-			layout = keepRecent(layout, intentCount(layout) - 1);
-			next = savedView(key, layout);
-		}
-		if (emptyLayout(layout) || next.size + PREFIX.length + SUFFIX.length > MAX_BYTES) return views.delete(id);
+		if (emptyLayout(layout)) return views.delete(id);
+		const next = savedView(key, layout);
 		if (old?.raw === next.raw) { touch(id, old); return false; }
 		touch(id, next);
-		boundViews();
 		return true;
 	}
 	function prune(kind: "plugin" | "plugin-window", keep: (pluginId: string, id: string) => boolean): boolean {

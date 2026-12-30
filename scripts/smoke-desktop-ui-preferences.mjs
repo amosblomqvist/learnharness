@@ -161,8 +161,11 @@ try {
 	const tab = (id, width) => ({ entries: [{ id }], active: id, recent: [id], visible: false, width });
 	const reading = tab(["plugin", "scratch-plugin", "reading"], 418);
 	const untouched = tab(["plugin", "scratch-plugin", "notes"], 347);
-	await writeFile(profileFile, JSON.stringify({ version: 1, values: { [layoutKey]: { version: 1, views: [
-		{ key: ["session", "scratch-session"], layout: reading }, { key: ["draft", "practice"], layout: untouched },
+	// What a newer build would have added, at every level of the file.
+	const newer = { note: "from a newer build" }, newerPage = { key: ["inbox"], layout: { newer } };
+	const newerTab = { ...reading.entries[0], newer };
+	await writeFile(profileFile, JSON.stringify({ version: 1, newer, values: { "lh:newer-preference": newer, [layoutKey]: { version: 1, newer, views: [
+		newerPage, { key: ["session", "scratch-session"], newer, layout: { ...reading, entries: [newerTab], newer } }, { key: ["draft", "practice"], layout: untouched },
 	] } } }));
 	const native = { id: ["native-side-question"], nativeThread: { threadId: "side-a", segmentId: "earlier" } };
 	const expectedOpen = { entries: [...reading.entries, native], active: native.id, recent: [...reading.recent, native.id], visible: true, width: 441 };
@@ -186,10 +189,13 @@ try {
 	assert.deepEqual(open.shortcutsBefore, {});
 	for (const proof of [hide, close]) assert.deepEqual(proof.shortcutsBefore, chosen, "changed shortcuts survive restarts and origins");
 	assert.deepEqual(last.shortcutsBefore, {}, "a reset survives too, though this origin had held the shortcuts");
-	const views = JSON.parse(await readFile(profileFile, "utf8")).values[layoutKey].views;
-	assert.deepEqual(views.find(view => view.key[0] === "session").layout, close.after);
+	const file = JSON.parse(await readFile(profileFile, "utf8")), { views } = file.values[layoutKey];
+	const session = views.find(view => view.key[0] === "session");
+	assert.deepEqual(session, { key: session.key, layout: { ...close.after, entries: [newerTab], newer }, newer });
+	assert.deepEqual(views.find(view => view.key[0] === "inbox"), newerPage);
+	for (const kept of [file.newer, file.values["lh:newer-preference"], file.values[layoutKey].newer]) assert.deepEqual(kept, newer);
 	assert.deepEqual(views.find(view => view.key[0] === "draft").layout, untouched);
-	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived.");
+	console.log("Real Electron: cold synchronous open, hide and close survived immediate normal quit across origins; unrelated view unchanged; Structure filters survived per session; changed shortcuts and their reset survived; everything a newer build had added was kept.");
 } finally {
 	await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
 	await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
