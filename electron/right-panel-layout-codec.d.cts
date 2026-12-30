@@ -35,6 +35,8 @@ export function parseLayout(value: unknown, key: PanelViewKey, stored?: boolean)
 export function emptyLayout(layout: PanelLayout): boolean;
 export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function readViews(raw: unknown): Views | undefined;
+/** Reads what the desktop app sent its page. */
+export function readDesktopViews(raw: unknown): Views | undefined;
 /** A page to send that was used but not changed. */
 export function usedView(key: PanelViewKey): Omit<SavedView, "layout">;
 /** A page to send that the learner opened something on. */

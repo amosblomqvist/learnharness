@@ -1,7 +1,7 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, isWidth, MAX_BYTES, openedView, panelIdentityKey, parseLayout, parseViewKey, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
+	emptyLayout, isWidth, MAX_BYTES, openedView, panelIdentityKey, parseLayout, parseViewKey, readDesktopViews, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
 import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
@@ -138,7 +138,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		if (changed) { persist(); notify(); }
 	}
 	function loaded(raw?: string | null) {
-		const saved = raw === undefined ? undefined : readViews(raw);
+		const saved = raw === undefined ? undefined : preference.desktop ? readDesktopViews(raw) : readViews(raw);
 		let changed = false;
 		if (saved) {
 			views = saved;

@@ -13,6 +13,9 @@ const RIGHT_PANEL_LAYOUT_KEY = "lh:right-panel-layout";
 // A page the learner only looked at is sent as its key, which never changes it.
 // Only a page they opened something on may replace a layout this build can't read.
 const MAX_VIEWS = 256, MAX_INTENTS = 64, MAX_BYTES = 512 * 1024, MAX_SENT_BYTES = 8 * MAX_BYTES;
+// What the desktop app sends its page can be longer than what is stored: by up to
+// 18 bytes for each of a page's 64 tabs, and about 400 where another tab is active.
+const MAX_READ_BYTES = 2 * MAX_BYTES;
 const PREFIX = '{"version":1,"views":[', PAGE_WINDOWS_PREFIX = '{"version":2,"views":[', SUFFIX = ']}';
 const panelIdentityKey = id => JSON.stringify(id);
 const isPluginId = value => typeof value === "string" && value.length <= 255 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
@@ -138,8 +141,8 @@ function writeViews(views) {
 }
 
 /** What the desktop app sends its page. The page can't see tabs of newer kinds
- * there, so each panel that holds any has a stand-in, which `readViews` reads
- * like the tab itself. It can't be sent back to be saved. */
+ * there, so each panel that holds any has a stand-in, which `readDesktopViews`
+ * reads like the tab itself. It can't be sent back to be saved. */
 function writeReadViews(views) {
 	return writeViews(new Map([...views].map(([id, view]) => {
 		const { newerPanels, ...layout } = view.layout;
@@ -152,12 +155,13 @@ function writeReadViews(views) {
 
 /** A value that isn't this format, or has a newer version, is rejected in its
  * entirety. A page this build can't read just isn't there. */
-const readViews = raw => read(raw, false);
-const readSentViews = raw => read(raw, true);
-function read(raw, sent) {
+const readViews = raw => read(raw, MAX_BYTES);
+const readDesktopViews = raw => read(raw, MAX_READ_BYTES);
+const readSentViews = raw => read(raw, MAX_SENT_BYTES, true);
+function read(raw, limit, sent = false) {
 	const views = new Map();
 	if (raw === null) return views;
-	if (typeof raw !== "string" || bytes(raw) > (sent ? MAX_SENT_BYTES : MAX_BYTES)) return;
+	if (typeof raw !== "string" || bytes(raw) > limit) return;
 	try {
 		const data = JSON.parse(raw);
 		if (!isObject(data) || (data.version !== 1 && data.version !== 2) || !Array.isArray(data.views) || (!sent && data.views.length > MAX_VIEWS)) return;
@@ -281,4 +285,4 @@ function mergeViews(saved, next) {
 	return { version, views: pages.map(({ value }) => value), ...extra };
 }
 module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, panelIdentityKey, isWidth, parseViewKey, parseLayout, emptyLayout, savedView, usedView, openedView,
-	readViews, readSentViews, writeViews, writeReadViews, mergeViews };
+	readViews, readDesktopViews, readSentViews, writeViews, writeReadViews, mergeViews };
