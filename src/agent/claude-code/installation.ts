@@ -33,6 +33,7 @@ export async function resolveClaudeInstallation(
 	findBinaries: FindClaudeBinaries = getClaudeBinaryCandidates,
 	readVersion: ReadClaudeVersion = readClaudeVersion,
 	signal?: AbortSignal,
+	assertDispatch?: () => void,
 ): Promise<ClaudeInstallationResolution> {
 	const found = findBinaries();
 	const candidates = typeof found === "string" ? [found] : found ?? [];
@@ -43,6 +44,8 @@ export async function resolveClaudeInstallation(
 		if (signal?.aborted) break;
 		if (!binary || seen.has(binary)) continue;
 		seen.add(binary);
+		// Check each candidate, including fallback after an asynchronous probe.
+		assertDispatch?.();
 		let output: string;
 		try {
 			output = await readVersion(binary);

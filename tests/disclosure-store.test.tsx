@@ -221,8 +221,8 @@ describe("agent thinking after its stream ends", () => {
 		assert.equal(await streamed(true), true);
 	});
 
-	it("setting off: a block the learner opened still collapses", async () => {
-		assert.equal(await streamed(false), false);
+	it("setting off: a block the learner opened stays open after the stream ends", async () => {
+		assert.equal(await streamed(false), true);
 	});
 
 	it("setting off: a block opened by Toggle all agent thinking stays open", async () => {
