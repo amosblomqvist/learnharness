@@ -260,6 +260,27 @@ function decodeEscapedCodeFence(raw: string): string | null {
 	return tree.children.length === 1 && tree.children[0]?.type === "code" ? decoded : null;
 }
 
+/** Whether a document-escape match sits inside a path or URL token. Relative,
+ *  quoted, parenthesized, Markdown-link and TeX-wrapped targets all count. */
+function pathLikeEscape(part: string, offset: number, whole: string, name: string): boolean {
+	const matchEnd = offset + whole.length;
+	let start = offset;
+	let end = matchEnd;
+	while (start > 0 && !/\s/.test(part[start - 1]!)) start--;
+	while (end < part.length && !/\s/.test(part[end]!)) end++;
+	const token = part.slice(start, end);
+	const before = part.slice(start, offset);
+	const after = part.slice(matchEnd, end);
+	const target = token.replace(/^.*?\]\(/, "").replace(/^[("'`[{<]+/, "");
+	if (/^https?:\/\//i.test(target)) return true;
+	if (/(?:^|[^A-Za-z0-9_])[A-Za-z]:[\\/]/.test(token)) return true;
+	if (/^\\\\/.test(target)) return true;
+	if (before.includes("/") || after.includes("/")) return true;
+	if (/^n[a-z]/.test(name) && /\\[a-z]/.test(after) && !/\.\\/.test(after)) return true;
+	const bare = target.replace(/[)"'\]},.;:]+$/, "");
+	return /\.[A-Za-z0-9]{2,8}$/.test(bare);
+}
+
 /** Document escapes are not arbitrary string decoding. Complete known TeX
  * words win over the prefix `\\n`; native code is never rewritten. */
 export function recoverDocumentLayout(text: string): string {
@@ -283,8 +304,7 @@ export function recoverDocumentLayout(text: string): string {
 	if (!structural) return text;
 	const decode = (part: string) => part.replace(/(\\+)(n[A-Za-z]*)/g, (whole: string, slashes: string, name: string, offset: number) => {
 		if (slashes.length % 2 === 0 || knownN(name)) return whole;
-		const word = part.slice(0, offset).split(/\s/).at(-1) ?? "";
-		if (/^(?:[A-Za-z]:[\\/]|https?:\/\/|\/)/.test(word + whole)) return whole;
+		if (pathLikeEscape(part, offset, whole, name)) return whole;
 		return slashes.slice(0, -1) + "\n" + name.slice(1);
 	});
 	const projected = spans.map(span => ({
