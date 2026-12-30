@@ -21,9 +21,9 @@ function blockPosition(text: string, i: number): boolean {
 	return /^[ \t]*$/.test(text.slice(text.lastIndexOf("\n", i - 1) + 1, i));
 }
 
-/** micromark closes native single-dollar spans at escaped dollars too.
- * Replace an intended literal dollar with equivalent dollar-free TeX before
- * tokenization. Code, prose, unbalanced spans and display dollars stay raw. */
+/** Normalize escaped dollars inside balanced single-dollar math spans to
+ * dollar-free TeX before tokenization. Code, prose, unbalanced spans and
+ * display dollars stay raw. */
 function replaceEscapedDollars(content: string): string {
 	let out = "";
 	for (let i = 0; i < content.length; i++) {
@@ -75,7 +75,7 @@ export function restoreMathEscapes(text: string): string {
 		if (display) return restored;
 		return restored.replace(/\n([A-Za-z]+)/g, (whole, suffix: string) =>
 			knownTexCommand("n" + suffix) ? "\\n" + suffix : whole);
-	}));
+	}), { allowDebrisOpener: true });
 }
 
 const commandSymbol = /[,;:!|{}%]/;

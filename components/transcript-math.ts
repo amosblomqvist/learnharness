@@ -1,6 +1,8 @@
 import { createMathPlugin } from "@streamdown/math";
 import type { Element, Root } from "hast";
+import { mathFromMarkdown, mathToMarkdown } from "mdast-util-math";
 import type { Plugin, Transformer } from "unified";
+import { mathSyntax } from "@/src/core";
 
 const math = createMathPlugin({ singleDollarTextMath: true });
 type KatexOptions = { output?: "html"; errorColor?: string };
@@ -48,4 +50,15 @@ const htmlWithSource: Plugin<[], Root> = function () {
 	};
 };
 
-export const transcriptMath = { ...math, rehypePlugin: htmlWithSource };
+const remarkBoundedMath: Plugin = function remarkBoundedMath() {
+	const data = this.data() as {
+		micromarkExtensions?: unknown[];
+		fromMarkdownExtensions?: unknown[];
+		toMarkdownExtensions?: unknown[];
+	};
+	(data.micromarkExtensions ??= []).push(mathSyntax());
+	(data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
+	(data.toMarkdownExtensions ??= []).push(mathToMarkdown({ singleDollarTextMath: true }));
+};
+
+export const transcriptMath = { ...math, remarkPlugin: remarkBoundedMath, rehypePlugin: htmlWithSource };
