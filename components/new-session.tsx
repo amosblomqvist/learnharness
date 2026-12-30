@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { SurfaceRegion, usePageSurfaceBoundary, useSurfaceChromeStyle } from "./plugin-surfaces";
 import { RightPanelRegion, RightPanelRevealButton } from "./right-panel";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai-elements/conversation";
 import { Composer } from "@/components/composer";
 import { DictationBar, joinDictation, useDictation } from "@/components/dictation";
+import { DictationNotice } from "@/components/dictation-notice";
 import { useFieldCycle } from "@/components/field-cycle";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
@@ -89,6 +90,7 @@ export function DraftShell({
 	onSend,
 	startError = false,
 	setupCta,
+	inputRef,
 	mode = "teach",
 	picks = [],
 	onOpenPicker,
@@ -115,6 +117,7 @@ export function DraftShell({
 	 *  affordance home carries, rendered above the draft shell — passed by
 	 *  NewSession, which owns the configured state and the SetupDialog. */
 	setupCta?: ReactNode;
+	inputRef?: RefObject<HTMLDivElement | null>;
 	/** THE PICK BAR (owner round 10): the SAME pill the home screen
 	 *  carries above its composer — dashed "Pick nodes" when empty,
 	 *  count + Clear when picked. The draft screen has
@@ -159,24 +162,25 @@ export function DraftShell({
 	 * re-render cannot eat the dictated tail. */
 	const handleSend = (captureImages?: CaptureClipboardSubmission) => {
 		if (dictation.active) {
-			// Failed transcription stays visible in the dictation bar, with the draft intact.
+			// The notice keeps the failure visible, with the draft intact.
 			void dictation.finish().then(() => onSend(captureImages), () => {});
 			return;
 		}
 		onSend(captureImages);
 	};
 	/* Run end focuses the composer (owner, 2026-10-01): the hands are on
-	 * the keyboard from the stop — falling edge of `active` only. */
-	const composerInputRef = useRef<HTMLDivElement>(null);
+	 * the keyboard from the stop. An asynchronous failure leaves focus alone. */
+	const localInputRef = useRef<HTMLDivElement>(null);
+	const composerInputRef = inputRef ?? localInputRef;
 	const dictationWasActiveRef = useRef(false);
 	useEffect(() => {
 		if (dictation.active) {
 			dictationWasActiveRef.current = true;
 		} else if (dictationWasActiveRef.current) {
 			dictationWasActiveRef.current = false;
-			if (isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
+			if (!dictation.error && isInteractionScopeEligible(composerInputRef.current, controller)) composerInputRef.current!.focus();
 		}
-	}, [dictation.active, controller]);
+	}, [dictation.active, dictation.error, controller, composerInputRef]);
 	return (
 		/* CHROME-LESS CREATION SURFACE (owner round 11, 2026-10-05): the
 		 * drafts join home's register — no TopBar, no title (the serif title
@@ -213,7 +217,8 @@ export function DraftShell({
 						</Conversation>
 						<div className="h-24 bg-gradient-to-t from-background via-background/85 to-transparent" />
 						<div className="bg-background pb-4">
-							<div className={DOCK}>
+							<div data-dictation-scope="" className={DOCK}>
+								<DictationNotice {...dictation} />
 								<ComposerActions
 									picker={(picks.length > 0 || graphPicks) && (
 										<NodePickerControl count={picks.length} onOpen={onOpenPicker} onClear={onClearPicks} />
@@ -343,6 +348,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
+	const composerInputRef = useRef<HTMLDivElement>(null);
 
 	const kindAvailable = pluginKind?.available ?? true;
 	const send = useCallback((captureImages?: CaptureClipboardSubmission) => {
@@ -426,6 +432,7 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 						}}
 					/>
 				}
+				inputRef={composerInputRef}
 				setupCta={
 					zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
@@ -443,10 +450,9 @@ export function NewSession({ initialConfigured, mode = "teach", initialKind }: {
 					)
 				}
 			/>
-			{/* First-run setup: the send interception's landing surface — stage
-			    1 is the self-contained first-key screen (zero-keys wave). */}
 			<SetupDialog
 				open={setupOpen}
+				returnFocusFallback={composerInputRef.current ?? undefined}
 				onClose={() => setSetupOpen(false)}
 				onDone={() => {
 					setSetupOpen(false);
