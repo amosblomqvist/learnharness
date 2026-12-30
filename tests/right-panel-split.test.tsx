@@ -180,17 +180,68 @@ cases("dropping a tab goes between tabs, opens a panel on the near side, or join
 	} finally { await f.close(); }
 });
 
-cases("a tab opened right of joined panels gets its own panel, and they stay joined", async () => {
+cases("a tab dropped right of joined panels joins the last one, and the others come back", async () => {
 	const f = await fixture();
 	try {
 		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left"); await f.resize(800);
 		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
-		assert.equal(f.panel().splitResult(f.entry("alpha").id, f.column("beta"), "right"), "opens");
-		await f.split("alpha", "beta", "right");
-		assert.deepEqual(f.shown(), ["*beta gamma", "*alpha"]);
+		assert.equal(f.panel().splitResult(f.entry("alpha").id, f.column("beta"), "right"), "full");
+		const drop = tabDropAt(f.panel().region, f.panel(), f.entry("alpha").id, 1590, 400);
+		assert.deepEqual(drop?.box, { left: 1300, top: 60, width: 300, height: 740 }, "previews joining");
+		await act(async () => drop!.apply());
+		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
+		await f.resize(600); await f.resize(1600);
+		assert.deepEqual(f.shown(), ["*beta", "gamma *alpha"]);
+	} finally { await f.close(); }
+});
+
+cases("focus stays in the panel when separating joined panels removes the control that had it", async () => {
+	tabRoom = 210;
+	const f = await fixture(undefined, names);
+	try {
+		await f.split("gamma", "alpha", "right"); await f.resize(600);
+		assert.deepEqual(f.shown(), ["alpha beta delta *gamma"]);
+		const more = () => document.querySelector<HTMLElement>("[data-right-panel-more]")!;
+		await f.click(more());
+		await act(async () => { document.querySelector<HTMLElement>('[data-testid="right-panel-more-menu"] [role="menuitem"]')!.focus(); });
 		await f.resize(1600);
-		assert.deepEqual(f.shown(), ["*beta gamma", "*alpha"]);
-		assert.deepEqual(f.layout().entries.map(entry => entry.id), ["beta", "gamma", "alpha"].map(name => identity(name as Name)));
+		assert.equal(document.querySelector('[data-testid="right-panel-more-menu"]'), null);
+		assert.ok(document.activeElement === f.root("gamma"), "from the More menu");
+		await f.resize(600);
+		await act(async () => { more().focus(); });
+		await f.resize(1600);
+		assert.ok(document.activeElement === f.root("gamma"), "from the More button");
+	} finally { await f.close(); }
+});
+
+cases("focus on Unpin goes to the pinned content when its panel separates from joined ones", async () => {
+	const f = await fixture();
+	try {
+		await f.split("gamma", "alpha", "right");
+		const { region } = f.panel(), root = document.createElement("div");
+		root.tabIndex = -1; root.setAttribute("data-right-panel-entry", "");
+		region.querySelector("[data-right-panel-mounts]")!.append(root);
+		await act(async () => { f.panel().attachPin({ id: "pin", root, title: "pin", opener: null, close() {}, unpin() {} }, f.panel().getPageLifetime()!, () => true); });
+		await f.resize(600);
+		assert.deepEqual(f.shown(), ["alpha beta gamma *pin"]);
+		await act(async () => { document.querySelector<HTMLElement>("[data-right-panel-unpin]")!.focus(); });
+		await f.resize(1600);
+		assert.deepEqual(f.shown(), ["alpha *beta", "gamma *pin"]);
+		assert.ok(document.activeElement === root);
+	} finally { await f.close(); }
+});
+
+cases("a focused tab keeps focus when closing another panel separates it from joined ones", async () => {
+	const f = await fixture();
+	try {
+		await f.split("gamma", "alpha", "right"); await f.split("beta", "gamma", "left"); await f.resize(800);
+		assert.deepEqual(f.shown(), ["*alpha", "*beta gamma"]);
+		await act(async () => { f.panel().select(f.entry("gamma").id); });
+		const tab = () => document.querySelector<HTMLElement>(`[data-right-panel-tab="${f.entry("gamma").id}"]`)!;
+		await act(async () => { tab().focus(); });
+		await act(async () => { f.entry("alpha").close(); });
+		assert.deepEqual(f.shown(), ["*beta", "*gamma"]);
+		assert.ok(document.activeElement === tab());
 	} finally { await f.close(); }
 });
 
@@ -219,14 +270,14 @@ cases("a focused tab keeps focus when it changes panel", async () => {
 		const tab = (name: Name) => document.querySelector<HTMLElement>(`[data-right-panel-tab="${f.entry(name).id}"]`)!;
 		await act(async () => { tab("gamma").focus(); });
 		await f.split("gamma", "alpha", "right");
-		assert.equal(document.activeElement, tab("gamma"), "split");
+		assert.ok(document.activeElement === tab("gamma"), "split");
 		await f.move("gamma", "alpha", "alpha");
-		assert.equal(document.activeElement, tab("gamma"), "moved");
+		assert.ok(document.activeElement === tab("gamma"), "moved");
 		await f.split("gamma", "alpha", "right");
 		await f.resize(600);
-		assert.equal(document.activeElement, tab("gamma"), "joined for lack of room");
+		assert.ok(document.activeElement === tab("gamma"), "joined for lack of room");
 		await f.resize(1600);
-		assert.equal(document.activeElement, tab("gamma"), "and back");
+		assert.ok(document.activeElement === tab("gamma"), "and back");
 	} finally { await f.close(); }
 });
 

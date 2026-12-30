@@ -215,6 +215,8 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			if (hidden) entry.root.setAttribute("aria-hidden", "true");
 			else entry.root.removeAttribute("aria-hidden");
 		}
+		const focused = region.ownerDocument.activeElement, tab = focusedTab();
+		const from = region.contains(focused) && focused!.closest("[data-right-panel-header]") ? columnAt(focused) : undefined, kept = from && captureRetirement(undefined);
 		snapshot = { entries, columns, active, visible, preferredWidth };
 		// Publish eligibility synchronously, before dependent widget/menu listeners.
 		region.toggleAttribute("data-right-panel-retained", entries.length > 0);
@@ -223,6 +225,11 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		if (visible) region.removeAttribute("aria-hidden"); else region.setAttribute("aria-hidden", "true");
 		syncReveal();
 		for (const listener of listeners) listener();
+		if (!from || !kept || !visible) return;
+		// React replaces a tab that changes panel, and the Unpin of the tab shown
+		// there. The new tab gets the focus, or else the content does.
+		const now = columns.find(column => column.id === from.id);
+		if (tab ? columnOf(tab) && columnOf(tab) !== now : focused!.closest("[data-right-panel-native-pin], [data-right-panel-unpin]") && now?.active !== from.active) retire({ ...kept, moveFocus: true }, null, true, tab);
 	};
 	/** Whether an element is in the header of one of these panels. */
 	const inHeader = (element: Element | null, headers: ReadonlySet<number>) => region.contains(element) && headers.has(Number(element?.closest<HTMLElement>("[data-right-panel-header]")?.dataset.rightPanelIn));
@@ -503,7 +510,6 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		const last = next.findLastIndex(item => placement.get(item) === panel);
 		next.splice(before ? next.indexOf(entryKey(before)) : last < 0 ? next.length : last + 1, 0, key);
 		const target = snapshot.columns.find(column => column.panels.includes(panel)), hides = target && target.active !== entry.id ? entryOf(target.active) : undefined;
-		const focused = focusedTab() === entry.id;
 		order = next;
 		placement.set(key, panel);
 		recent = touch(recent, key);
@@ -512,15 +518,17 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 		savedMutation(arrange);
 		saveSelection(entry);
 		publish(snapshot.entries, entry.id);
-		retire(retirement, null, true, focused ? entry.id : undefined);
+		retire(retirement);
 	};
 	/** What giving a tab its own panel on that side of a shown one would do: open
-	 * it, nothing as the tab is already there, or need more room than there is. */
+	 * it, nothing as the tab is already there, or need more room than there is.
+	 * Right of panels joined for lack of room, it would be joined to them too. */
 	const splitResult = (id: string, column: number, side: "left" | "right"): "opens" | "same" | "full" => {
 		const from = snapshot.columns.findIndex(item => item.entries.some(entry => entry.id === id)), to = snapshot.columns.findIndex(item => item.id === column);
 		if (from < 0 || to < 0) return "same";
 		const alone = snapshot.columns[from]!.entries.length === 1;
 		if (alone && (from === to || from === to + (side === "left" ? -1 : 1))) return "same";
+		if (side === "right" && snapshot.columns[to]!.panels.length > 1) return "full";
 		return snapshot.columns.length + (alone ? 0 : 1) <= capacity ? "opens" : "full";
 	};
 	return {
@@ -673,13 +681,6 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			const entry = entryOf(id), target = snapshot.columns.find(item => item.id === column);
 			if (!entry || !target || splitResult(id, column, side) !== "opens") return;
 			const panel = 1 + Math.max(0, ...panelOrder, ...placement.values());
-			// Others joined to this panel for lack of room would take the new one in
-			// too, so opening it right of them makes them one panel for good.
-			if (side === "right" && target.panels.length > 1) {
-				const at = (key: string) => target.panels.indexOf(placement.get(key) ?? 0), joined = order.filter(key => at(key) >= 0).sort((a, b) => at(a) - at(b));
-				order = order.map(key => at(key) >= 0 ? joined.shift()! : key);
-				for (const [key, item] of placement) if (target.panels.includes(item)) placement.set(key, target.id);
-			}
 			const source = columnOf(id)!, width = widthOf(source.id);
 			if (source.entries.length === 1 && width !== undefined) panelWidths.set(panel, width);
 			panelOrder = panelOrder.flatMap(item => item !== (side === "left" ? target.panels[0] : target.panels.at(-1)) ? [item] : side === "left" ? [panel, item] : [item, panel]);
@@ -691,13 +692,12 @@ function createRightPanelState(region: HTMLElement, interaction: InteractionLaye
 			capacity = next;
 			const columns = columnsFor(snapshot.entries, snapshot.active);
 			if (columns.length === snapshot.columns.length) return;
-			// The tab used last stays shown, so only popups of the others close.
-			const headers = changedColumns(snapshot.entries, snapshot.active);
-			const hidden = snapshot.columns.filter(column => !columns.some(item => item.active === column.active)).map(column => captureRetirement(entryOf(column.active), { chromeChanges: true, headers }));
-			const tab = focusedTab(), kept = captureRetirement(undefined);
+			// Menus of the headers that change close, and popups of the tabs that
+			// become hidden. The tab used last stays shown.
+			const headers = changedColumns(snapshot.entries, snapshot.active), hidden = snapshot.columns.filter(column => !columns.some(item => item.active === column.active));
+			const retirements = [undefined, ...hidden.map(column => entryOf(column.active))].map(entry => captureRetirement(entry, { chromeChanges: true, headers }));
 			publish(snapshot.entries, snapshot.active);
-			for (const retirement of hidden) retire(retirement);
-			if (tab && tab === snapshot.active) retire(kept, null, true, tab);
+			for (const retirement of retirements) retire(retirement);
 		},
 		finishMotion,
 		completeTabFocus() { completeTabFocus?.(); },
