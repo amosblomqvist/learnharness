@@ -40,7 +40,7 @@ const model = modelFromAntigravityOffer({ id: "gemini-4-neon", name: "Gemini Neo
 const offer = { configOptions: [{ id: "model", type: "select", currentValue: model.id, options: [{ value: model.id, name: model.name }] }] };
 type Request = { id?: number; method: string; params?: Record<string, unknown> };
 type RequestPermission = (toolCall: object, sessionId?: string) => Promise<unknown>;
-function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void, requestPermission: RequestPermission) => void | Promise<void>, sessionId = "native-session", initialize: boolean | Promise<void> = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[]; confirmPrompt?: (confirm: () => void) => void } = {}) {
+function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: number) => void, update: (update: unknown, sessionId?: string) => void, requestPermission: RequestPermission) => void | Promise<void>, sessionId = "native-session", initialize: boolean | Promise<void> = true, capabilities: object = { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {}, close: {} } }, list = true, version = "1.5.28", faults: { earlyCall?: "valid" | "missing-id"; closeResponse?: unknown; closeFault?: "eof" | "timeout" | "error"; cancelFault?: "eof" | "error"; lateCloseUpdate?: boolean; beforeCloseAck?: () => Promise<void>; eofAfterPrompt?: boolean; stubborn?: boolean; initialConfigOptions?: readonly object[]; confirmPrompt?: (confirm: () => void) => void } = {}) {
 	const observed: Request[] = [];
 	const events = new EventEmitter();
 	let processes = 0;
@@ -107,6 +107,7 @@ function fakeAgy(handle: (message: Request, respond: (result: unknown, id?: numb
 				else if (message.method === "session/close") {
 					settlement.push("close-request");
 					if (faults.lateCloseUpdate) update(text("late during close"));
+					if (faults.beforeCloseAck) await faults.beforeCloseAck();
 					if (faults.closeFault === "eof") exit();
 					else if (faults.closeFault === "error") send({ jsonrpc: "2.0", id: message.id, error: { code: -32603 } });
 					else if (faults.closeFault !== "timeout") respond(Object.hasOwn(faults, "closeResponse") ? faults.closeResponse : {});
@@ -1542,6 +1543,95 @@ test("a successful app stop tool requires a confirmed allowed native terminal re
 				assert.equal(commitLiveAcpSession(chatId, canonical), undefined);
 			}
 		} finally { await closeLiveAcpSession(chatId); }
+	}
+});
+
+for (const scenario of ["wrong same-name call", "after prompt response", "host not opted in", "second late call", "late text", "late thought", "late permission", "late malformed MCP request", "late MCP call during close", "overlapping steer", "close failure", "retirement failure"] as const) test(`late ACP call after a local question: ${scenario}`, { timeout: 8000 }, async () => {
+	const initial = Promise.withResolvers<void>();
+	const args = { question: "A durable question" };
+	const call = (toolCallId: string) => ({ sessionUpdate: "tool_call", toolCallId, name: "mcp_learnharness_ask_user_question", rawInput: args, status: "in_progress" });
+	let promptId: number | undefined;
+	let replacedId: number | undefined;
+	const toolsCall = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "ask_user_question", arguments: args } });
+	const sendMcp = (body: string) => {
+		const server = (fixture.observed.find(request => request.method === "session/new")!.params!.mcpServers as Array<{ url: string; headers: Array<{ name: string; value: string }> }>)[0]!;
+		return fetch(server.url, { method: "POST", headers: { "Content-Type": "application/json", ...Object.fromEntries(server.headers.map(header => [header.name, header.value])) }, body });
+	};
+	const fixture = fakeAgy(async (message, respond, update, requestPermission) => {
+		if (message.method === "session/cancel") {
+			if (replacedId !== undefined) respond({ stopReason: "cancelled" }, replacedId);
+			if (scenario !== "after prompt response") update(call("different-call"));
+			if (scenario === "second late call") update(call("different-call-2"));
+			if (scenario === "late text") update(text("late native prose"));
+			if (scenario === "late thought") update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "late native thought" } });
+			if (scenario === "late permission") {
+				assert.deepEqual(await requestPermission({ toolCallId: "another-acp-call", name: "mcp_learnharness_ask_user_question" }), { outcome: { outcome: "selected", optionId: "deny" } });
+			}
+			if (scenario === "late malformed MCP request") {
+				const rejected = await sendMcp("{");
+				assert.equal(rejected.status, 400);
+				assert.equal((await rejected.json()).error.code, -32700);
+			}
+			if (scenario === "wrong same-name call") {
+				// Usage and valid MCP bookkeeping are not extra tool work.
+				update({ sessionUpdate: "usage_update", used: 40, size: 2000 });
+				assert.deepEqual((await (await sendMcp(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }))).json()).result, {});
+			}
+			respond({ stopReason: scenario === "after prompt response" ? "end_turn" : "cancelled" }, promptId);
+			if (scenario === "after prompt response") update({ sessionUpdate: "tool_call", toolCallId: "unidentified-call", title: "Action", status: "in_progress" });
+			return;
+		}
+		if (message.method !== "session/prompt") return;
+		if (scenario === "overlapping steer" && promptId === undefined) {
+			promptId = message.id;
+			initial.resolve();
+			return;
+		}
+		replacedId = promptId;
+		promptId = message.id;
+		// The actual invocation was already announced. The same-name, same-args
+		// impostor at stop is not used as evidence for the local question.
+		update(call("actual-call"));
+		await (await sendMcp(toolsCall(1))).json();
+	}, "native-session", true, undefined, true, undefined, {
+		closeFault: scenario === "close failure" ? "error" : undefined,
+		stubborn: scenario === "retirement failure",
+		beforeCloseAck: scenario === "late MCP call during close" ? async () => {
+			const rejected = await (await sendMcp(toolsCall(2))).json();
+			assert.equal(rejected.result?.isError, true);
+			assert.equal(rejected.result?.content[0]?.text, "No active LearnHarness turn");
+		} : undefined,
+	});
+	const chatId = `runtime-late-announcement-${scenario}`;
+	let proof: Parameters<NonNullable<AcpFrontendOptions["onColdQuestion"]>>[0] | undefined;
+	try {
+		const wrapped = createAcpFrontendAgent(new Agent({ initialState: { model, systemPrompt: "Tutor", tools: [askUserQuestionTool], thinkingLevel: "off" }, streamFn: rejectAntigravityStream }), {
+			chatId, runAcp: fixture.run, invalidateResume() {}, historyHandoff: { inputStart: 0 },
+			...(scenario !== "host not opted in" ? { onColdQuestion(value) { proof = value; } } : {}),
+		});
+		const running = wrapped.prompt("Ask a question");
+		if (scenario === "overlapping steer") { await initial.promise; wrapped.steer(user("Learner steer")); }
+		await running;
+		const messages = transcript(wrapped.state.messages);
+		const final = messages.at(-1);
+		const saved = messages.filter(message => message.role !== "toolResult");
+		assert.equal(prompts(fixture).length, scenario === "overlapping steer" ? 2 : 1);
+		assert.equal(commitLiveAcpSession(chatId, saved), undefined, "unknown activity never allows native resume");
+		if (scenario === "wrong same-name call" || scenario === "after prompt response") {
+			assert(final?.role === "toolResult" && !final.isError);
+			assert.equal(proof?.toolCallId, final.toolCallId);
+			assert.equal(proof?.matchesSaved(saved), true);
+			assert.equal(proof?.matchesSaved(saved.slice(0, -1)), false);
+			assert.deepEqual(fixture.settlement, ["close-request", "close-ack", "retire"]);
+		} else {
+			assert.equal(proof, undefined);
+			assert(final?.role === "assistant" && final.stopReason === "error");
+			const error = scenario === "close failure" ? /did not acknowledge native session close/ : scenario === "retirement failure" ? /retirement could not be confirmed/ : /unsynchronized native session/;
+			assert.match(final.errorMessage ?? "", error);
+		}
+	} finally {
+		await closeLiveAcpSession(chatId);
+		if (scenario === "retirement failure") await Promise.all(fixture.workdirs.map(path => rm(path, { recursive: true, force: true })));
 	}
 });
 
