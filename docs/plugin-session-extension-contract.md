@@ -362,8 +362,9 @@ and an expired registration does not close a replacement.
 
 The host reads historical right-panel preferences and still writes the same v1 format for
 panel-only layout. When new window placement is saved, the profile/origin uses v2 in the
-same preference. A downgraded older app cannot restore that preference and leaves its value
-untouched; returning to a version that understands v2 restores the saved layout.
+same preference. Versions before 0.9.3 cannot restore v2, and 0.9.3 and earlier cannot restore
+a layout saved with anything newer than they know; they leave the saved value untouched, and
+returning to a newer version restores it. Later versions use what they know and keep the rest.
 
 ## 9. Public right-panel contract
 

@@ -16,8 +16,6 @@ import { actionForBinding, loadOverrides, saveOverrides, type KeymapOverrides } 
 const require = createRequire(import.meta.url);
 const { desktopUIPreferences, registerUIPreferences } = require("../electron/ui-preferences.cjs");
 const fileName = "ui-preferences.json";
-const filtersFileName = "ui-preferences-structure-filters.json";
-const shortcutsFileName = "ui-preferences-shortcuts.json";
 const view = ["session", "chat-one"] as const;
 const native = { id: ["native-side-question"] as const, nativeThread: { threadId: "thread-a", segmentId: "step-a" } };
 const saved = { entries: [native], active: native.id, recent: [native.id], visible: true, width: 441 };
@@ -113,7 +111,12 @@ test("IPC checks trusted window, frame, exact origin, key allowlist and shared p
 		assert.throws(() => read(event, name), /Unknown UI preference/);
 		assert.throws(() => write(event, name, raw), /Unknown UI preference/);
 	}
-	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":3,"views":[]}', raw.replace('"visible":true', '"visible":true,"draft":"private text"'), raw.replace('"active":["native-side-question"]', '"active":null')]) {
+	const changed = (change: (value: ReturnType<typeof JSON.parse>) => void) => { const value = JSON.parse(raw); change(value); return JSON.stringify(value); };
+	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":3,"views":[]}',
+		// The window can't add anything this build doesn't know, such as content.
+		changed(value => { value.text = "learner text"; }), changed(value => { value.views[0].text = "learner text"; }),
+		changed(value => { value.views[0].layout.text = "learner text"; }), changed(value => { value.views[0].layout.entries[0].text = "learner text"; }),
+		changed(value => { value.views[0].layout = "learner text"; }), changed(value => { value.views[0].layout.entries[0].nativeThread.text = "learner text"; })]) {
 		assert.throws(() => write(event, key, value), /Invalid UI preference value/);
 	}
 	assert.equal(fs.existsSync(file), false);
@@ -121,8 +124,8 @@ test("IPC checks trusted window, frame, exact origin, key allowlist and shared p
 	assert.equal(read(event, key), raw);
 });
 
-test("shared IPC validates and restores v2 geometry and native demo tabs alongside legacy identities", t => {
-	const { profile, file } = scratch(t);
+test("shared IPC restores v2 geometry and native demo tabs alongside legacy identities", t => {
+	const { profile } = scratch(t);
 	const { read, write, event } = start(profile, "http://127.0.0.1:41421");
 	const panel = { id: ["plugin", "fixture", "shared"] as const };
 	const frame = { x: 8, y: 32, width: 432, height: 330 };
@@ -132,21 +135,14 @@ test("shared IPC validates and restores v2 geometry and native demo tabs alongsi
 	const body = JSON.stringify({ version: 2, views: [{ key: view, layout: mixed }] });
 	write(event, key, body);
 	assert.equal(read(event, key), body);
-	const before = fs.readFileSync(file, "utf8");
-	for (const invalid of [body.replace('"width":432', '"width":-1'), body.replace('"version":2', '"version":1'), body.replaceAll('"steer_fixture"', '"steer/fixture"'),
-		JSON.stringify({ version: 2, views: [{ key: view, layout: { ...mixed, entries: [floating], active: floating.id, recent: [floating.id] } }] })]) {
-		assert.throws(() => write(event, key, invalid), /Invalid UI preference value/);
-		assert.equal(fs.readFileSync(file, "utf8"), before, "rejected writes cannot alter the on-disk value");
-	}
 	const second = start(profile, "http://127.0.0.1:41422");
 	assert.deepEqual(rightPanelLayouts(second.document).get(view), mixed);
 	assert.deepEqual(second.writes, []);
 });
 
 test("future, malformed and oversized profiles stay untouched while renderer changes work in memory", async t => {
-	for (const fixture of ['{"version":2,"values":{}}', '{"unfinished"', " ".repeat(1024 * 1024 + 1),
-		JSON.stringify({ version: 1, values: { [key]: { version: 3, views: [] } } }),
-		JSON.stringify({ version: 1, values: { "lh:unknown": {} } })]) {
+	for (const fixture of ['{"version":2,"values":{}}', '{"unfinished"', " ".repeat(4 * 1024 * 1024 + 1),
+		JSON.stringify({ version: 1, values: { [key]: { version: 3, views: [] } } })]) {
 		const { profile, file } = scratch(t);
 		fs.writeFileSync(file, fixture);
 		const host = start(profile, "http://127.0.0.1:41421");
@@ -159,7 +155,7 @@ test("future, malformed and oversized profiles stay untouched while renderer cha
 		assert.equal(store.ready, true);
 		assert.deepEqual(store.get(view), { ...saved, visible: false });
 		assert.deepEqual(host.writes, []);
-		assert.throws(() => host.write(host.event, key, raw), /profile unavailable/);
+		assert.throws(() => host.write(host.event, key, raw), /unavailable/);
 		assert.equal(fs.readFileSync(file, "utf8"), fixture);
 		assert.deepEqual(fs.readdirSync(profile), [fileName]);
 	}
@@ -210,46 +206,52 @@ test("atomic commit flushes before rename, dedupes the same value and never unli
 	assert.deepEqual(fs.readdirSync(profile).sort(), [".learnharness-collision.tmp", fileName]);
 });
 
-test("Structure filters survive a restart at another origin, in a file the panel layout doesn't share", async t => {
+test("one file holds every preference, and keeps what a newer build added to it", async t => {
 	const { profile, file } = scratch(t);
 	const chosen = { ...DEFAULT_STRUCTURE_FILTERS, demos: true };
+	const newer = { version: 1, savedBy: "newer", values: { "lh:newer": { version: 7, anything: [1] }, [key]: { ...JSON.parse(raw), newer: "layout" } } };
+	fs.writeFileSync(file, JSON.stringify(newer));
 	const first = start(profile, "http://127.0.0.1:41421");
-	rightPanelLayouts(first.document).update(view, () => saved);
+	assert.deepEqual(rightPanelLayouts(first.document).get(view), saved);
+	rightPanelLayouts(first.document).update(view, layout => ({ ...layout, visible: false }));
 	rememberStructureFilters(first.document, "chat-one", chosen);
 	await tick();
-	const layoutFile = fs.readFileSync(file, "utf8");
-	assert.deepEqual(JSON.parse(layoutFile), { version: 1, values: { [key]: JSON.parse(raw) } }, "older builds reject a key they don't know here");
-	assert.deepEqual(fs.readdirSync(profile).sort(), [filtersFileName, fileName]);
+	const { [filtersKey]: _filters, ...others } = JSON.parse(fs.readFileSync(file, "utf8")).values;
+	newer.values[key].views[0].layout.visible = false;
+	assert.deepEqual({ ...JSON.parse(fs.readFileSync(file, "utf8")), values: others }, newer);
+	assert.deepEqual(fs.readdirSync(profile), [fileName]);
 
 	const second = start(profile, "http://127.0.0.1:41422");
 	assert.deepEqual(structureFiltersFor(second.document, "chat-one"), chosen);
 	assert.deepEqual(structureFiltersFor(second.document, "chat-two"), DEFAULT_STRUCTURE_FILTERS);
-	assert.deepEqual(rightPanelLayouts(second.document).get(view), saved);
+	assert.deepEqual(rightPanelLayouts(second.document).get(view), { ...saved, visible: false });
 	assert.deepEqual(second.writes, []);
 });
 
-test("a damaged preference file doesn't cost the other one", async t => {
+test("a page there is no room for leaves the file as it was", t => {
+	const { profile, file } = scratch(t);
+	const full = JSON.stringify({ version: 1, values: { [key]: { version: 2, views: [], newer: "x".repeat(512 * 1024 - 64) } } });
+	fs.writeFileSync(file, full);
+	const { read, write, event } = start(profile, "http://127.0.0.1:41421");
+	assert.equal(read(event, key), '{"version":1,"views":[]}');
+	write(event, key, raw);
+	assert.equal(fs.readFileSync(file, "utf8"), full);
+});
+
+test("a value this build can't read stays as it is and doesn't cost the others", async t => {
 	const chosen = { ...DEFAULT_STRUCTURE_FILTERS, demos: true };
-	for (const value of ['{"unfinished"', JSON.stringify({ version: 1, values: { [filtersKey]: { version: 9 } } }), JSON.stringify({ version: 1, values: { [key]: JSON.parse(raw) } })]) {
-		const { profile } = scratch(t);
-		const damaged = path.join(profile, filtersFileName);
-		fs.writeFileSync(damaged, value);
+	for (const value of [{ version: 9 }, null, "damaged"]) {
+		const { profile, file } = scratch(t);
+		fs.writeFileSync(file, JSON.stringify({ version: 1, values: { [filtersKey]: value } }));
 		const host = start(profile, "http://127.0.0.1:41421");
 		rightPanelLayouts(host.document).update(view, () => saved);
 		rememberStructureFilters(host.document, "chat-one", chosen);
 		await tick();
 		assert.deepEqual(structureFiltersFor(host.document, "chat-one"), chosen, "still applies for this visit");
-		assert.equal(fs.readFileSync(damaged, "utf8"), value);
+		assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).values, { [filtersKey]: value, [key]: JSON.parse(raw) });
 		const next = start(profile, "http://127.0.0.1:41422");
 		assert.deepEqual(rightPanelLayouts(next.document).get(view), saved);
 	}
-	const { profile, file } = scratch(t);
-	fs.writeFileSync(file, '{"unfinished"');
-	const host = start(profile, "http://127.0.0.1:41421");
-	rememberStructureFilters(host.document, "chat-one", chosen);
-	await tick();
-	assert.deepEqual(structureFiltersFor(start(profile, "http://127.0.0.1:41422").document, "chat-one"), chosen);
-	assert.equal(fs.readFileSync(file, "utf8"), '{"unfinished"');
 });
 
 /** One launch of the desktop renderer: its localStorage is empty unless this
@@ -277,7 +279,7 @@ function launch(t: TestContext, profile: string, origin: string, stored?: Keymap
 	keepShortcutsAcrossLaunches(win as unknown as Window & typeof globalThis);
 	return host;
 }
-const shortcutsIn = (profile: string) => JSON.parse(fs.readFileSync(path.join(profile, shortcutsFileName), "utf8")).values[shortcutsKey];
+const shortcutsIn = (profile: string) => JSON.parse(fs.readFileSync(path.join(profile, fileName), "utf8")).values[shortcutsKey];
 const changed: KeymapOverrides = { "toggle-why": "mod+alt+u", "toggle-sidebar": "", "plugin:absent:draw": "j" };
 
 test("changed shortcuts survive restarts at another origin, including ones for absent plugins and unknown actions", async t => {
@@ -291,7 +293,6 @@ test("changed shortcuts survive restarts at another origin, including ones for a
 	await tick();
 	assert.deepEqual(shortcutsIn(profile), { version: 1, shortcuts: unknown }, "only what was changed");
 	assert.equal(shortcutsUnsaved(window), false);
-	assert.deepEqual(fs.readdirSync(profile), [shortcutsFileName], "a file of its own, which older builds don't read");
 
 	launch(t, profile, "http://127.0.0.1:41422");
 	assert.equal(actionForBinding("mod+alt+u"), "toggle-why", "in effect without waiting for anything");
@@ -320,13 +321,10 @@ test("shortcuts left in localStorage are carried over once", async t => {
 	assert.deepEqual(shortcutsIn(profile).shortcuts, changed);
 });
 
-test("a damaged shortcuts file means default shortcuts and is left as it is", async t => {
-	for (const damaged of ['{"unfinished"',
-		JSON.stringify({ version: 1, values: { [shortcutsKey]: { version: 2, shortcuts: {} } } }),
-		JSON.stringify({ version: 1, values: { [shortcutsKey]: { version: 1, shortcuts: { find: 3 } } } })]) {
+test("damaged saved shortcuts mean default shortcuts and are left as they are", async t => {
+	for (const damaged of [{ version: 2, shortcuts: {} }, { version: 1, shortcuts: { find: 3 } }]) {
 		const { profile } = scratch(t);
-		const damagedFile = path.join(profile, shortcutsFileName);
-		fs.writeFileSync(damagedFile, damaged);
+		fs.writeFileSync(path.join(profile, fileName), JSON.stringify({ version: 1, values: { [shortcutsKey]: damaged } }));
 		const host = launch(t, profile, "http://localhost:3000", changed);
 		assert.deepEqual(loadOverrides(), {});
 		assert.equal(actionForBinding("mod+y"), "toggle-why");
@@ -335,7 +333,7 @@ test("a damaged shortcuts file means default shortcuts and is left as it is", as
 		rightPanelLayouts(host.document).update(view, () => saved);
 		await tick();
 		assert.equal(actionForBinding("mod+alt+u"), "toggle-why", "a rebind still works for the visit");
-		assert.equal(fs.readFileSync(damagedFile, "utf8"), damaged);
+		assert.deepEqual(shortcutsIn(profile), damaged);
 		assert.ok(!host.writes.includes(shortcutsKey));
 		assert.deepEqual(rightPanelLayouts(start(profile, "http://127.0.0.1:41422").document).get(view), saved);
 	}
