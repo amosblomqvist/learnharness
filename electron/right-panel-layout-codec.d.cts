@@ -19,17 +19,22 @@ export interface SavedView {
 	layout: PanelLayout;
 	raw: string;
 	size: number;
+	/** Fields of the saved view, beside its key and layout, from a newer build. */
+	other?: Readonly<Record<string, unknown>>;
+	/** Kept exactly as saved: this build can't read the page's layout. */
+	unread?: true;
 }
 export type Views = Map<string, SavedView>;
 export const RIGHT_PANEL_LAYOUT_KEY: "lh:right-panel-layout";
 export const MAX_BYTES: number, MAX_VIEWS: number, MAX_INTENTS: number;
 export const PREFIX: string, SUFFIX: string;
+export const INTENT_FIELDS: readonly string[];
 export function panelIdentityKey(id: PanelIdentity): string;
 export function isWidth(value: unknown): value is number;
 export function parseViewKey(value: unknown): PanelViewKey | undefined;
-export function parseLayout(value: unknown, key: PanelViewKey, limit: number, version?: 1 | 2): PanelLayout | undefined;
+export function parseLayout(value: unknown, key: PanelViewKey, limit: number): PanelLayout | undefined;
 export function emptyLayout(layout: PanelLayout): boolean;
-export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
+export function savedView(key: PanelViewKey, layout: PanelLayout, previous?: SavedView): SavedView;
 export function totalBytes(views: Views): number;
 export function readViews(raw: unknown): Views | undefined;
 export function writeViews(views: Views): string;

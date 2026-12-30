@@ -7,32 +7,34 @@ const { RIGHT_PANEL_LAYOUT_KEY, readViews, writeViews } = require("./right-panel
 const { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } = require("./structure-filters-codec.cjs");
 const { SHORTCUTS_KEY, readShortcuts, writeShortcuts } = require("./shortcuts-codec.cjs");
 
-const MAX_FILE_BYTES = 1024 * 1024;
-// One file per key. A build rejects a whole file holding a key it doesn't know
-// or a value it can't read, so a newer key or one damaged value mustn't share
-// the panel layout's file.
-function preference(file, read, write) {
-	return { file, codec(raw) {
-		const value = typeof raw === "string" && read(raw);
-		if (!value) throw new Error("Invalid UI preference value.");
-		return write(value);
-	} };
-}
-const preferences = new Map([
-	[RIGHT_PANEL_LAYOUT_KEY, preference("ui-preferences.json", readViews, writeViews)],
-	[STRUCTURE_FILTERS_KEY, preference("ui-preferences-structure-filters.json", readStructureFilters, writeStructureFilters)],
-	[SHORTCUTS_KEY, preference("ui-preferences-shortcuts.json", readShortcuts, writeShortcuts)],
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+// Preferences build up in this one file across versions. A build uses the keys
+// and fields it knows and writes the rest back unchanged. A value it can't read
+// stays as it is and doesn't affect the other keys. Only a new `version`, of
+// the file or of one value, keeps older builds from using it. (0.9.0–0.9.3 are
+// stricter: they ignore the whole file once it holds a key they don't know.)
+const FILE = "ui-preferences.json";
+const codecs = new Map([
+	[RIGHT_PANEL_LAYOUT_KEY, [readViews, writeViews]],
+	[STRUCTURE_FILTERS_KEY, [readStructureFilters, writeStructureFilters]],
+	[SHORTCUTS_KEY, [readShortcuts, writeShortcuts]],
 ]);
-function preferenceFor(key) {
-	const found = preferences.get(key);
-	if (!found) throw new Error("Unknown UI preference key.");
-	return found;
+function normalize(key, raw) {
+	const codec = codecs.get(key);
+	if (!codec) throw new Error("Unknown UI preference key.");
+	const [read, write] = codec;
+	const value = typeof raw === "string" && read(raw);
+	if (!value) throw new Error("Invalid UI preference value.");
+	return write(value);
 }
 
-function readProfile(file, key, io) {
+const isObject = value => !!value && typeof value === "object" && !Array.isArray(value);
+
+/** The parsed file, or undefined if there is none yet. */
+function readProfile(file, io) {
 	let stat;
 	try { stat = io.lstatSync(file); }
-	catch (error) { if (error?.code === "ENOENT") return new Map(); throw error; }
+	catch (error) { if (error?.code === "ENOENT") return; throw error; }
 	if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error("Invalid UI preference profile.");
 	const fd = io.openSync(file, io.constants.O_RDONLY | (io.constants.O_NOFOLLOW ?? 0) | (io.constants.O_NONBLOCK ?? 0));
 	try {
@@ -46,59 +48,55 @@ function readProfile(file, key, io) {
 			size += n;
 		}
 		if (size !== stat.size) throw new Error("UI preference profile changed during read.");
-		const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
-		if (value?.version !== 1 || Object.keys(value).some(key => key !== "version" && key !== "values") ||
-			!value.values || typeof value.values !== "object" || Array.isArray(value.values)) throw new Error("Invalid UI preference profile.");
-		return new Map(Object.entries(value.values).map(([name, data]) => {
-			if (name !== key) throw new Error("Unknown UI preference key.");
-			return [name, preferenceFor(name).codec(JSON.stringify(data))];
-		}));
+		const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
+		if (data?.version !== 1 || !isObject(data.values)) throw new Error("Invalid UI preference profile.");
+		return data;
 	} finally { io.closeSync(fd); }
 }
 
-function preferenceFile(profile, key, { io, uuid }) {
-	const file = path.join(profile, preferenceFor(key).file);
+function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
+	const file = path.join(profile, FILE);
 	// Missing is an empty store. A corrupt, future or unreadable file blocks
 	// all writes to it for this process, even if the learner changes a choice.
-	let values;
+	let data;
+	const read = new Map(); // By key: the value this build reads, or null if it can't.
 	function load() {
-		if (values === undefined) {
-			try { values = readProfile(file, key, io); }
-			catch { values = null; }
+		if (data === undefined) {
+			try { data = readProfile(file, io) ?? { version: 1, values: {} }; }
+			catch { data = null; }
+			if (data) for (const key of codecs.keys()) if (Object.hasOwn(data.values, key)) {
+				try { read.set(key, normalize(key, JSON.stringify(data.values[key]))); }
+				catch { read.set(key, null); }
+			}
 		}
-		if (!values) throw new Error("UI preference profile unavailable.");
-		return values;
+		if (!data) throw new Error("UI preference profile unavailable.");
+	}
+	function current(key) {
+		if (!codecs.has(key)) throw new Error("Unknown UI preference key.");
+		load();
+		const value = read.get(key);
+		if (value === null) throw new Error("Saved UI preference value unavailable.");
+		return value;
 	}
 	return {
-		load,
-		read: () => load().get(key) ?? null,
-		write(raw) {
-			const next = preferenceFor(key).codec(raw);
-			if (load().get(key) === next) return;
+		prime() { try { load(); } catch { /* Memory-only renderer. */ } },
+		read: key => current(key) ?? null,
+		write(key, raw) {
+			const next = normalize(key, raw);
+			if (current(key) === next) return;
 			// With two trusted windows, the last accepted complete value wins.
 			// There is no cross-window merge here.
-			const body = JSON.stringify({ version: 1, values: { [key]: JSON.parse(next) } }) + "\n";
+			const changed = { ...data, values: { ...data.values, [key]: { ...data.values[key], ...JSON.parse(next) } } };
+			const body = JSON.stringify(changed) + "\n";
 			if (Buffer.byteLength(body) > MAX_FILE_BYTES) throw new Error("UI preference profile too large.");
 			io.mkdirSync(profile, { recursive: true, mode: 0o700 });
 			replaceWithOwnedTemp(file, fd => {
 				io.writeFileSync(fd, body, "utf8");
 				io.fsyncSync(fd);
 			}, undefined, { io, uuid });
-			values = new Map([[key, next]]);
+			data = changed;
+			read.set(key, next);
 		},
-	};
-}
-
-function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
-	const files = new Map([...preferences.keys()].map(key => [key, preferenceFile(profile, key, { io, uuid })]));
-	function fileFor(key) {
-		preferenceFor(key);
-		return files.get(key);
-	}
-	return {
-		prime() { for (const file of files.values()) try { file.load(); } catch { /* Memory-only renderer. */ } },
-		read: key => fileFor(key).read(),
-		write: (key, raw) => fileFor(key).write(raw),
 	};
 }
 

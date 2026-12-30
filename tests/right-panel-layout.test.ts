@@ -120,43 +120,12 @@ test("forgetting and pruning plugin registrations removes identities globally, n
 	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), remaining);
 });
 
-test("only well-formed, bounded, layout-only preferences load; invalid or future formats are never clobbered", () => {
-	const valid = layout([a, b], [a.id, b.id], true, 320);
-	const bad = (value: unknown) => JSON.stringify({ version: 1, views: [{ key: HOME, layout: value }] });
-	const raw = rawViews(view(HOME, valid));
+test("a value that isn't this format, or a newer version of it, is never clobbered", () => {
+	const raw = rawViews(view(HOME, layout([a, b], [a.id, b.id], true, 320)));
 	const invalid: [string, string][] = [
 		["garbage", "{"], ["wrong version", raw.replace('"version":1', '"version":3')],
-		["unknown envelope data", raw.replace('"views":', '"content":"draft text","views":')],
-		["duplicate view keys", rawViews(view(HOME, valid), view(HOME, layout([c])))],
-		["unknown view", raw.replace('["home"]', '["inbox"]')],
-		["draft kind", raw.replace('["home"]', '["draft","other"]')],
-		["session ID too long", raw.replace('["home"]', JSON.stringify(["session", "z".repeat(257)]))],
-		["additional view-key component", raw.replace('["home"]', '["home","extra"]')],
-		["invalid width", bad({ ...valid, width: 0 })], ["null width", bad({ ...valid, width: null })],
-		["nonfinite width", raw.replace('"width":320', '"width":1e400')],
-		["unexpected layout fields", bad({ ...valid, title: "draft text" })],
-		["unexpected intent fields", bad({ ...valid, entries: [{ ...a, draft: "text" }, b] })],
-		["duplicate intent identity", bad(layout([a, a]))],
-		["unknown active", bad({ ...valid, active: c.id })],
-		["active not most recent", bad({ ...valid, active: a.id })],
-		["no active", bad({ ...valid, active: null })],
-		["missing recent", bad({ ...valid, recent: undefined })],
-		["incomplete recent", bad({ ...valid, recent: [b.id] })],
-		["duplicate recent", bad({ ...valid, recent: [b.id, b.id] })],
-		["foreign recent", bad({ ...valid, recent: [c.id, b.id] })],
-		["visible when empty", bad({ ...empty, visible: true })],
-		["empty with active", bad({ ...empty, active: a.id })],
-		["native on home", bad(layout([native]))],
-		["plugin carrying native refs", bad(layout([{ ...a, nativeThread: native.nativeThread }]))],
-		["native lacks refs", rawViews(view(SESSION, layout([{ id: native.id }])))],
-		["native extra data", JSON.stringify({ version: 1, views: [{ key: SESSION, layout: { ...layout([native]), entries: [{ ...native, nativeThread: { ...native.nativeThread, passage: "draft" } }] } }] })],
-		["native thread ID too long", rawViews(view(SESSION, layout([{ ...native, nativeThread: { threadId: "a".repeat(257), segmentId: "msg" } }])))],
-		["invalid owner ID", bad(layout([plugin("Bad Owner", "panel")]))],
-		["owner ID too long", bad(layout([plugin("a".repeat(256), "panel")]))],
-		["invalid registration ID", bad(layout([plugin("owner", "../route")]))],
-		["registration ID too long", bad(layout([plugin("owner", "a".repeat(129))]))],
+		["duplicate view keys", rawViews(view(HOME, layout([a])), view(HOME, layout([c])))],
 		["too many views", rawViews(...Array.from({ length: 257 }, (_, index) => view(["session", `chat_${index}`], layout([a]))))],
-		["too many intents", bad(layout(Array.from({ length: 65 }, (_, index) => plugin("owner", `panel-${index}`))))],
 		["oversized JSON", " ".repeat(512 * 1024) + raw],
 		["wrong UTF-8 byte size", JSON.stringify({ version: 1, views: [], extra: "π".repeat(300_000) })],
 	];
@@ -164,12 +133,80 @@ test("only well-formed, bounded, layout-only preferences load; invalid or future
 		const backing = preference(stored), store = createPanelLayoutStore(backing);
 		assert.equal(store.ready, true, label);
 		assert.deepEqual(store.get(HOME), empty, label);
-		assert.deepEqual(store.get(SESSION), empty, label);
 		store.update(HOME, open(c));
 		assert.deepEqual(store.get(HOME), layout([c]), label);
 		assert.equal(backing.read(), stored, label);
 		assert.equal(backing.writes.length, 0, label);
 	}
+});
+
+test("a page this build can't read has no tabs, stays saved as it was, and doesn't cost other pages", () => {
+	const valid = layout([a, b], [a.id, b.id], true, 320);
+	const frame = { x: 0, y: 8, width: 100, height: 100 };
+	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
+	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame };
+	const panels = Array.from({ length: 64 }, (_, index) => plugin("owner", `panel-${index}`));
+	const unreadable: [string, unknown, (readonly string[])?][] = [
+		["session ID too long", valid, ["session", "z".repeat(257)]],
+		["draft kind", valid, ["draft", "other"]],
+		["page kind from a newer build", valid, ["inbox"]],
+		["not a layout", "damaged"],
+		["invalid width", { ...valid, width: 0 }], ["null width", { ...valid, width: null }],
+		["duplicate intent identity", layout([a, a])],
+		["unknown active", { ...valid, active: c.id }],
+		["active not most recent", { ...valid, active: a.id }],
+		["no active", { ...valid, active: null }],
+		["missing recent", { ...valid, recent: undefined }],
+		["incomplete recent", { ...valid, recent: [b.id] }],
+		["duplicate recent", { ...valid, recent: [b.id, b.id] }],
+		["foreign recent", { ...valid, recent: [c.id, b.id] }],
+		["visible when empty", { ...empty, visible: true }],
+		["native on home", layout([native])],
+		["plugin carrying native refs", layout([{ ...a, nativeThread: native.nativeThread }])],
+		["native lacks refs", layout([{ id: native.id }]), SESSION],
+		["invalid owner ID", layout([plugin("Bad Owner", "panel")])],
+		["invalid registration ID", layout([plugin("owner", "../route")])],
+		["registration ID too long", layout([plugin("owner", "a".repeat(129))])],
+		["both docked and floating", { ...layout([dock]), floating: [dock] }],
+		["a plugin panel floating", { ...empty, floating: [a] }],
+		["Plan floating", { ...empty, floating: [{ id: ["native-plan"] }] }, SESSION],
+		["Structure floating", { ...empty, floating: [{ id: ["native-structure"] }] }, SESSION],
+		["Structure on home", layout([{ id: ["native-structure"] }])],
+		["demo on home", layout([{ id: ["native-demo", "steer_demo"] }])],
+		["demo ID", layout([{ id: ["native-demo", "invalid/id"] }]), SESSION],
+		["frame size", { ...empty, floating: [{ ...floater, frame: { ...frame, width: 0 } }] }],
+		["frame position", { ...empty, floating: [{ ...floater, frame: { ...frame, x: -1_000_001 } }] }],
+		["too many intents", { ...layout(panels), floating: [floater] }],
+	];
+	for (const [label, value, key = HOME] of unreadable) {
+		const page = { key, layout: value } as { key: PanelViewKey; layout: PanelLayout };
+		const backing = preference(rawViews(page, view(TEACHING, layout([a])))), store = createPanelLayoutStore(backing);
+		assert.deepEqual(store.get(page.key), empty, label);
+		assert.deepEqual(store.get(TEACHING), layout([a]), label);
+		store.update(page.key, old => ({ ...old, visible: false }));
+		store.update(TEACHING, open(b));
+		const views = JSON.parse(backing.read()!).views;
+		assert.deepEqual(views.find((saved: { key: unknown }) => JSON.stringify(saved.key) === JSON.stringify(key)), JSON.parse(JSON.stringify(page)), label);
+		assert.deepEqual(createPanelLayoutStore(backing).get(TEACHING), layout([a, b]), label);
+	}
+	const backing = preference(rawViews(view(HOME, { ...valid, width: 0 }))), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(c));
+	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([c]), "opening something replaces it");
+});
+
+test("what a newer build added survives this build using and saving the same page", () => {
+	const newerTab = { id: ["native-newer", "thing_1"], state: { open: true } } as unknown as PanelIntent;
+	const popup: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
+	const tab = { ...a, newer: "tab" }, float = { ...popup, frame: { ...popup.frame!, screen: 2 }, newer: "float" };
+	const saved = { ...layout([tab, newerTab, b], [b.id, a.id, newerTab.id]), floating: [float], split: [[0], [1, 2]] };
+	const { storage, document } = browserStorage({ [KEY]: JSON.stringify({ version: 2, newer: "value", views: [{ key: SESSION, newer: "view", layout: saved }] }) });
+	const store = rightPanelLayouts(document());
+	assert.deepEqual(store.get(SESSION), saved);
+	// As the panel saves it: a tab's own fields come from this build alone.
+	store.update(SESSION, old => ({ ...open(a)(old), entries: old.entries.map(entry => panelIdentityKey(entry.id) === panelIdentityKey(a.id) ? a : entry) }));
+	store.prunePlugins((_owner, id) => id !== "notes");
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)!), { version: 2, newer: "value", views: [{ key: SESSION, newer: "view",
+		layout: { ...layout([tab, newerTab], [newerTab.id, a.id]), floating: [float], split: [[0], [1, 2]] } }] });
 });
 
 test("mixed layout uses v2; panel-only layouts keep the exact historical wire bytes", () => {
@@ -190,23 +227,13 @@ test("mixed layout uses v2; panel-only layouts keep the exact historical wire by
 	assert.equal(back.read(), historical);
 });
 
-test("native demo layout is v2, session-only and stores only an exact steer ID", () => {
+test("native demo layout is v2 and stores only an exact steer ID", () => {
 	const demo: PanelIntent = { id: ["native-demo", "steer_demo:1"] };
-	const encoded = (key: PanelViewKey, value: PanelLayout, version = 2) => JSON.stringify({ version, views: [view(key, value)] });
 	const back = preference(), store = createPanelLayoutStore(back);
 	store.update(SESSION, open(demo));
-	assert.deepEqual(JSON.parse(back.read()!), JSON.parse(encoded(SESSION, layout([demo]))));
+	assert.deepEqual(JSON.parse(back.read()!), { version: 2, views: [view(SESSION, layout([demo]))] });
 	assert.equal(writeViews(readViews(back.read())!), back.read());
 	assert.deepEqual(createPanelLayoutStore(back).get(SESSION), layout([demo]));
-	for (const raw of [
-		encoded(SESSION, layout([demo]), 1),
-		encoded(HOME, layout([demo])),
-		encoded(SESSION, layout([{ id: ["native-demo", ""] }])),
-		encoded(SESSION, layout([{ id: ["native-demo", "invalid/id"] }])),
-		encoded(SESSION, layout([{ id: ["native-demo", "a".repeat(257)] }])),
-		encoded(SESSION, layout([{ ...demo, nativeThread: native.nativeThread }])),
-		encoded(SESSION, { ...empty, floating: [demo] }),
-	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
 });
 
 test("Structure layout restores only tab placement for the exact session", () => {
@@ -221,31 +248,11 @@ test("Structure layout restores only tab placement for the exact session", () =>
 	assert.equal(writeViews(readViews(raw)!), raw);
 	assert.deepEqual(createPanelLayoutStore(backing).get(SESSION), hidden);
 	assert.deepEqual(createPanelLayoutStore(backing).get(["session", "chat_other"]), empty);
-	const encoded = (key: PanelViewKey, value: PanelLayout) => JSON.stringify({ version: 2, views: [view(key, value)] });
-	assert.equal(readViews(encoded(HOME, layout([structure]))), undefined);
-	assert.equal(readViews(encoded(SESSION, { ...empty, floating: [structure] })), undefined);
-	assert.equal(readViews(encoded(SESSION, layout([{ ...structure, nativeThread: native.nativeThread }]))), undefined);
 });
 
-test("v2 rejects conflicting placement, non-layout fields and combined intent overflow", () => {
-	const dock: PanelIntent = { id: ["plugin-window", "owner-a", "outline"] };
+test("floating windows count towards the tab limit", () => {
 	const floater: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
-	const encoded = (data: unknown, version = 2) => JSON.stringify({ version, views: [{ key: SESSION, layout: data }] });
 	const panels = Array.from({ length: 64 }, (_, n) => plugin("owner", `panel-${n}`));
-	for (const raw of [
-		encoded({ ...layout([dock]), floating: [dock] }),
-		encoded({ ...layout([native]), floating: [native] }),
-		encoded({ ...empty, floating: [floater, floater] }),
-		encoded({ ...empty, floating: [a] }),
-		encoded({ ...empty, floating: [{ id: ["native-plan"] }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, width: 0 } }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, x: -1_000_001 } }] }),
-		encoded({ ...empty, floating: [{ ...floater, frame: { ...floater.frame, content: "never saved" } }] }),
-		encoded({ ...empty, floating: [floater] }, 1),
-		encoded(layout([dock]), 1),
-		encoded({ ...layout(panels), floating: [floater] }),
-		encoded({ ...layout([dock]), floating: [floater] }).padEnd(512 * 1024 + 1),
-	]) assert.equal(readViews(raw), undefined, raw.slice(0, 100));
 	const backing = preference();
 	const store = createPanelLayoutStore(backing);
 	store.update(SESSION, () => ({ ...layout(panels), floating: [floater] }));
@@ -409,11 +416,10 @@ test("JSON byte cap limits both saved and in-memory view layouts", () => {
 	assert.deepEqual(restored.get(key(19)), initial);
 });
 
-test("invalid mutations do not introduce extra fields or corrupt valid stored layout", () => {
+test("invalid mutations do not corrupt valid stored layout", () => {
 	const backing = preference(), store = createPanelLayoutStore(backing);
 	store.update(HOME, open(a));
 	const snapshot = store.get(HOME);
-	store.update(HOME, old => ({ ...old, draft: "private text" }));
 	store.update(HOME, () => layout([native]));
 	store.update(HOME, old => ({ ...old, active: ["plugin", "absent", "panel"] as PanelIdentity }));
 	assert.equal(store.get(HOME), snapshot);

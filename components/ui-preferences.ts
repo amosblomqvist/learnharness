@@ -19,7 +19,8 @@ export function uiPreference(document: Document, key: UIPreferenceKey): UIPrefer
 	const desktop = win?.lh?.uiPreferences;
 	if (!desktop) return {
 		read: () => win?.localStorage.getItem(key) ?? null,
-		write: raw => win?.localStorage.setItem(key, raw),
+		// Like the desktop file, keep fields a newer build added.
+		write: raw => win?.localStorage.setItem(key, JSON.stringify({ ...JSON.parse(win.localStorage.getItem(key) ?? "{}"), ...JSON.parse(raw) })),
 	};
 
 	let pending: Promise<void> | undefined;
