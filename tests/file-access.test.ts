@@ -45,7 +45,7 @@ await dirLink(outside, path.join(a, "escape"));
 await dirLink(a, path.join(root, "alias-a"));
 await dirLink(b, path.join(a, "other-root"));
 
-const { guardSourcePath, isWithin, resolvePolicy, setFileAccessPolicy } = await import("../src/agent/tools/file-access.ts");
+const { comparisonPath, guardSourcePath, isWithin, mapLocalAdminSharePath, resolvePolicy, setFileAccessPolicy } = await import("../src/agent/tools/file-access.ts");
 const { resolveSourcePath, sourceSearchRoots, walkFiles, WALK_TIMEOUT_MS } = await import("../src/agent/tools/fs-shared.ts");
 const { readTool, createReadTool } = await import("../src/agent/tools/read.ts");
 const { lsTool } = await import("../src/agent/tools/ls.ts");
@@ -130,6 +130,47 @@ describe("optional folder policy (finishing lickbot #157)", () => {
 		assert.ok(isWithin(path.join(a, "..notes", "notes"), a));
 		assert.ok(!isWithin(`${a}-old`, a));
 		assert.ok(!isWithin(path.dirname(a), a));
+	});
+});
+
+describe("Windows local admin-share normalization", () => {
+	const local = ["localhost", "127.0.0.1", "::1", "[::1]", "Studio-PC"];
+	it("maps local admin shares to drive paths and leaves remote hosts alone", () => {
+		for (const [input, expected] of [
+			["\\\\localhost\\C$\\Users\\Learner\\.ssh\\id_rsa", "C:\\Users\\Learner\\.ssh\\id_rsa"],
+			["\\\\LOCALHOST.\\c$\\Users\\Learner", "C:\\Users\\Learner"],
+			["\\\\127.0.0.1\\D$\\notes\\a.md", "D:\\notes\\a.md"],
+			["\\\\::1\\E$\\x", "E:\\x"],
+			["\\\\[::1]\\F$\\x", "F:\\x"],
+			["\\\\Studio-PC\\C$\\Users", "C:\\Users"],
+			["\\\\studio-pc.\\C$", "C:\\"],
+			["\\\\?\\UNC\\localhost\\C$\\Users\\Learner", "C:\\Users\\Learner"],
+			["\\\\?\\unc\\Studio-PC\\D$\\notes", "D:\\notes"],
+		] as const) assert.equal(mapLocalAdminSharePath(input, local), expected, input);
+		for (const unchanged of [
+			"\\\\server\\C$\\Users\\Learner\\.ssh\\id_rsa",
+			"\\\\fileserver\\D$\\notes",
+			"\\\\localhost.example\\C$\\Users\\Learner",
+			"\\\\Studio-PC-other\\C$\\Users",
+			"\\\\?\\UNC\\server\\C$\\Users",
+			"\\\\localhost\\share\\file",
+			"\\\\localhost\\C$extra\\file",
+			"\\\\localhost\\C\\Users",
+			"C:\\Users\\Learner\\.ssh\\id_rsa",
+		]) assert.equal(mapLocalAdminSharePath(unchanged, local), unchanged, unchanged);
+		assert.equal(mapLocalAdminSharePath("\\\\Studio-PC\\C$\\Users", ["other-host"]), "\\\\Studio-PC\\C$\\Users");
+	});
+	it("comparisonPath and containment treat local admin shares like their drive path", { skip: process.platform !== "win32" && "Windows UNC comparison semantics" }, () => {
+		const home = "C:\\Users\\Learner";
+		assert.equal(comparisonPath("\\\\localhost\\C$\\Users\\Learner\\.ssh\\id_rsa"), comparisonPath(path.join(home, ".ssh", "id_rsa")));
+		assert.equal(comparisonPath("\\\\?\\UNC\\127.0.0.1\\C$\\Users\\Learner"), comparisonPath(home));
+		assert.equal(comparisonPath(`\\\\${os.hostname()}\\C$\\Users\\Learner`), comparisonPath(home));
+		assert.equal(comparisonPath("\\\\server\\C$\\Users\\Learner"), "\\\\server\\C$\\Users\\Learner");
+		assert.ok(isWithin("\\\\localhost\\C$\\Users\\Learner\\.ssh\\id_rsa", path.join(home, ".ssh"), true));
+		assert.ok(isWithin(path.join(home, "notes", "a.md"), "\\\\localhost\\C$\\Users\\Learner\\notes"));
+		assert.ok(!isWithin("\\\\localhost\\C$\\Users\\Learner\\notes", "C:\\Users\\Learner\\.ssh", true));
+		assert.ok(isWithin("\\\\server\\share\\notes\\a.md", "\\\\server\\share\\notes"));
+		assert.ok(!isWithin("\\\\server\\C$\\Users\\Learner\\x", home));
 	});
 });
 
