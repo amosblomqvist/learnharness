@@ -50,7 +50,7 @@ function snapshot(tree: PlanTree, messages: readonly LhMessage[]): PlanBlockData
 }
 
 /** The record's plan-block markers, keyed by the plan_init call they
- *  present — the idempotency set for emission. */
+ *  present — the legacy idempotency set for emission. */
 export function emittedPlanBlockCalls(messages: readonly LhMessage[]): Set<string> {
 	const out = new Set<string>();
 	for (const m of messages) {
@@ -61,6 +61,88 @@ export function emittedPlanBlockCalls(messages: readonly LhMessage[]): Set<strin
 		}
 	}
 	return out;
+}
+
+/** A successful plan_init result's identity within the append-only record:
+ *  provider call ids can repeat (e.g. `call_0` per response), so the call id
+ *  alone cannot key idempotency. */
+function occurrenceKey(toolCallId: string, occurrence: number): string {
+	return `${toolCallId}\0${occurrence}`;
+}
+
+function successfulPlanInit(m: LhMessage): m is LhMessage & ToolResultMessage {
+	const result = m as LhMessage & ToolResultMessage;
+	return (
+		(m as { role?: string }).role === "toolResult" &&
+		result.toolName === "plan_init" &&
+		(result.details as { ok?: unknown } | undefined)?.ok === true
+	);
+}
+
+/** The ordinal of `target` among successful plan_init results carrying its
+ *  toolCallId, in the canonical transcript order. Matched by identity first
+ *  (all callers pass the same message objects), then by record message id. */
+function occurrenceIn(
+	transcript: readonly LhMessage[],
+	target: LhMessage,
+	toolCallId: string,
+): number | undefined {
+	let count = 0;
+	let byId: number | undefined;
+	const targetId = (target as { id?: unknown }).id;
+	for (const m of transcript) {
+		if (!successfulPlanInit(m) || m.toolCallId !== toolCallId) continue;
+		count++;
+		if (m === target) return count;
+		if (byId === undefined && typeof targetId === "string" && m.id === targetId) byId = count;
+	}
+	return byId;
+}
+
+interface EmittedPlanBlocks {
+	occurrences: Set<string>;
+	legacyCallIds: Set<string>;
+}
+
+/** Which plan_init result occurrences the record's markers already present.
+ *  New markers carry `planCallOccurrence`; legacy markers lack it, so their
+ *  occurrence is inferred from the successful result they follow. */
+function emittedPlanBlocks(messages: readonly LhMessage[]): EmittedPlanBlocks {
+	const occurrences = new Set<string>();
+	const legacyCallIds = new Set<string>();
+	const counts = new Map<string, number>();
+	const resultsByCall = new Map<string, Array<{ key: string; claimed: boolean }>>();
+	for (const m of messages) {
+		const role = (m as { role?: string }).role;
+		if (successfulPlanInit(m)) {
+			const occurrence = (counts.get(m.toolCallId) ?? 0) + 1;
+			counts.set(m.toolCallId, occurrence);
+			const list = resultsByCall.get(m.toolCallId) ?? [];
+			list.push({ key: occurrenceKey(m.toolCallId, occurrence), claimed: false });
+			resultsByCall.set(m.toolCallId, list);
+			continue;
+		}
+		if (role !== "custom") continue;
+		const marker = m as { customType?: string; details?: { planCallId?: unknown; planCallOccurrence?: unknown } };
+		if (marker.customType !== "plan-block" || typeof marker.details?.planCallId !== "string") continue;
+		const planCallId = marker.details.planCallId;
+		const occurrence = marker.details.planCallOccurrence;
+		if (typeof occurrence === "number" && Number.isInteger(occurrence) && occurrence > 0) {
+			const key = occurrenceKey(planCallId, occurrence);
+			occurrences.add(key);
+			const matched = resultsByCall.get(planCallId)?.find((entry) => entry.key === key);
+			if (matched) matched.claimed = true;
+			continue;
+		}
+		const entry = resultsByCall.get(planCallId)?.findLast((candidate) => !candidate.claimed);
+		if (entry) {
+			entry.claimed = true;
+			occurrences.add(entry.key);
+		} else {
+			legacyCallIds.add(planCallId);
+		}
+	}
+	return { occurrences, legacyCallIds };
 }
 
 /**
@@ -79,17 +161,26 @@ export function planBlocksFor(
 	transcript: readonly LhMessage[],
 ): LhMessage[] {
 	if (!tree || tree.nodes.length === 0) return [];
-	const emitted = emittedPlanBlockCalls(record);
-	let last: { toolCallId: string } | null = null;
+	const emitted = emittedPlanBlocks(record);
+	const transcriptCounts = new Map<string, number>();
+	for (const m of transcript) {
+		if (!successfulPlanInit(m)) continue;
+		transcriptCounts.set(m.toolCallId, (transcriptCounts.get(m.toolCallId) ?? 0) + 1);
+	}
+	const newCounts = new Map<string, number>();
+	let last: { toolCallId: string; occurrence: number } | null = null;
 	for (const m of newMessages) {
-		if ((m as { role?: string }).role !== "toolResult") continue;
-		const result = m as ToolResultMessage & { id: string };
-		if (result.toolName !== "plan_init") continue;
-		const ok = (result.details as { ok?: unknown } | undefined)?.ok;
-		if (ok !== true) continue;
-		if (emitted.has(result.toolCallId)) continue;
-		last = { toolCallId: result.toolCallId };
+		if (!successfulPlanInit(m)) continue;
+		const result = m;
+		const ordinal = (newCounts.get(result.toolCallId) ?? 0) + 1;
+		newCounts.set(result.toolCallId, ordinal);
+		const occurrence =
+			occurrenceIn(transcript, result, result.toolCallId) ??
+			(transcriptCounts.get(result.toolCallId) ?? 0) + ordinal;
+		if (emitted.occurrences.has(occurrenceKey(result.toolCallId, occurrence))) continue;
+		if (emitted.legacyCallIds.has(result.toolCallId)) continue;
+		last = { toolCallId: result.toolCallId, occurrence };
 	}
 	if (!last) return [];
-	return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript))];
+	return [newPlanBlockMessage(last.toolCallId, snapshot(tree, transcript), last.occurrence)];
 }
