@@ -29,4 +29,6 @@ export function parseLayout(value: unknown, key: PanelViewKey, limit: number): P
 export function emptyLayout(layout: PanelLayout): boolean;
 export function savedView(key: PanelViewKey, layout: PanelLayout): SavedView;
 export function readViews(raw: unknown): Views | undefined;
-export function writeViews(views: Views): string;
+/** A page to send that was used but not changed. */
+export function usedView(key: PanelViewKey): Omit<SavedView, "layout">;
+export function writeViews(views: ReadonlyMap<string, Omit<SavedView, "layout"> & { layout?: PanelLayout }>): string;

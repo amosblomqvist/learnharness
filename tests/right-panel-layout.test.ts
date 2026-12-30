@@ -314,6 +314,56 @@ test("pages from failed saves go with the next one", () => {
 	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([b]), layout([c])]);
 });
 
+test("desktop changes to several pages in one turn are all saved, and wait together if that fails", async () => {
+	let raw: string | null = null, writes = 0, full = false;
+	const uiPreferences = { read: () => raw, async write(key: string, value: string) { writes++; if (full) throw new Error("full"); raw = updatePreference(key, raw, value); } };
+	const start = () => rightPanelLayouts({ defaultView: { lh: { uiPreferences } } } as unknown as Document);
+	const store = start(), turn = () => new Promise(resolve => setImmediate(resolve));
+	store.update(TEACHING, open(c));
+	await turn();
+	store.update(HOME, open(a));
+	store.update(PRACTICE, open(b));
+	store.update(TEACHING, () => empty);
+	store.update(HOME, open(b));
+	await turn();
+	assert.equal(writes, 2);
+	assert.deepEqual(JSON.parse(raw!).views, JSON.parse(JSON.stringify([view(PRACTICE, layout([b])), view(HOME, layout([a, b]))])));
+
+	full = true;
+	store.update(HOME, () => empty);
+	store.update(TEACHING, open(a));
+	await turn();
+	full = false;
+	store.update(PRACTICE, open(c));
+	await turn();
+	const saved = start();
+	assert.deepEqual([HOME, TEACHING, PRACTICE].map(key => saved.get(key)), [empty, layout([a]), layout([b, c])]);
+});
+
+test("looking at a page counts as using it but never saves an old copy over it", () => {
+	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a, b])), view(TEACHING, layout([a]))) });
+	const stale = rightPanelLayouts(document());
+	rightPanelLayouts(document()).update(HOME, () => layout([b]));
+	stale.get(TEACHING);
+	stale.get(HOME);
+	stale.update(PRACTICE, open(c));
+	const views = () => JSON.parse(storage.getItem(KEY)!).views;
+	assert.deepEqual(views(), JSON.parse(JSON.stringify([view(TEACHING, layout([a])), view(HOME, layout([b])), view(PRACTICE, layout([c]))])));
+	rightPanelLayouts(document()).update(HOME, () => empty);
+	stale.get(HOME);
+	stale.update(PRACTICE, open(a));
+	assert.deepEqual(views().map((saved: { key: unknown }) => saved.key), [TEACHING, PRACTICE], "nor brings a closed one back");
+});
+
+test("a page there is no room for doesn't stop the others being saved", () => {
+	const crowded = view(HOME, layout(Array.from({ length: 64 }, (_, n) => ({ ...plugin("owner", `panel-${n}`), newer: true }) as PanelIntent)));
+	const backing = preference(rawViews(crowded)), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(a));
+	assert.equal(backing.read(), rawViews(crowded));
+	store.update(PRACTICE, open(b));
+	assert.deepEqual(JSON.parse(backing.read()!).views, JSON.parse(JSON.stringify([crowded, view(PRACTICE, layout([b]))])));
+});
+
 test("a newer version another tab saved in the meantime is left alone", () => {
 	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a]))) });
 	const store = rightPanelLayouts(document());

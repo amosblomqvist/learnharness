@@ -64,8 +64,8 @@ function desktopUIPreferences(profile, { io = fs, uuid } = {}) {
 		write(key, raw) {
 			const previous = saved(key), next = updatePreference(key, previous, raw);
 			if (next === previous) return;
-			// With two trusted windows, the last accepted complete value wins.
-			// There is no cross-window merge here.
+			// With two trusted windows, the last one to save a panel page, or a
+			// whole other preference, wins.
 			const changed = { ...data, values: { ...data.values, [key]: JSON.parse(next) } };
 			const body = JSON.stringify(changed) + "\n";
 			if (Buffer.byteLength(body) > MAX_FILE_BYTES) throw new Error("UI preference profile too large.");

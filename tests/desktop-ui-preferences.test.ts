@@ -228,13 +228,13 @@ test("one file holds every preference, and keeps what a newer build added to it"
 	assert.deepEqual(second.writes, []);
 });
 
-test("a save that would leave a value this build can't read back is refused", t => {
+test("a page there is no room for leaves the file as it was", t => {
 	const { profile, file } = scratch(t);
 	const full = JSON.stringify({ version: 1, values: { [key]: { version: 2, views: [], newer: "x".repeat(512 * 1024 - 64) } } });
 	fs.writeFileSync(file, full);
 	const { read, write, event } = start(profile, "http://127.0.0.1:41421");
 	assert.equal(read(event, key), '{"version":1,"views":[]}');
-	assert.throws(() => write(event, key, raw), /No room/);
+	write(event, key, raw);
 	assert.equal(fs.readFileSync(file, "utf8"), full);
 });
 

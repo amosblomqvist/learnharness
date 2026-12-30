@@ -1,7 +1,7 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, isWidth, MAX_BYTES, panelIdentityKey, parseLayout, parseViewKey, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, writeViews,
+	emptyLayout, isWidth, MAX_BYTES, panelIdentityKey, parseLayout, parseViewKey, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, usedView, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
 import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
@@ -37,43 +37,54 @@ function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean)
 export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: number): PanelLayoutStore {
 	let views: Views = new Map();
 	let ready = false, writable = true;
-	/** Pages used since the last save, the last one used last. */
-	let unsaved = new Set<string>();
+	/** Pages used since they were last stored, the last one used last, and
+	 * whether they changed. */
+	let unsaved = new Map<string, boolean>();
+	let latest: Views;
 	const startup: (() => boolean)[] = [];
 	const listeners = new Set<() => void>();
 	const notify = () => { for (const listener of listeners) listener(); };
-	/** Counts pages as used before the ones already waiting. */
-	const waitFirst = (ids: readonly string[]) => { unsaved = new Set([...ids.filter(id => !unsaved.has(id)), ...unsaved]); };
-	function use(id: string) {
-		unsaved.delete(id);
-		unsaved.add(id);
-	}
 	function persist() {
 		if (!ready || !writable) return;
 		// Failed saves can pile up. Send the latest that would fit in storage.
-		const sent: string[] = [];
+		const ids: string[] = [];
 		let size = 0;
-		for (const id of [...unsaved].reverse()) {
+		for (const id of [...unsaved.keys()].reverse()) {
 			const { length } = views.get(id)!.raw;
-			if (sent.length && size + length > MAX_BYTES) continue;
-			sent.unshift(id);
+			if (ids.length && size + length > MAX_BYTES) continue;
+			ids.unshift(id);
 			size += length;
 		}
-		for (const id of sent) unsaved.delete(id);
-		// A failed commit does not undo the live layout. The next change sends
-		// these pages again as they are then, without any timer.
-		const failed = () => waitFirst(sent);
-		try { void preference.write(writeViews(new Map(sent.map(id => [id, views.get(id)!]))))?.catch(failed); }
-		catch { failed(); }
+		const sent: Views = latest = new Map(ids.map(id => [id, views.get(id)!]));
+		// Until a save succeeds, every save sends these pages again, without any
+		// timer. So only the latest one, which may have replaced earlier ones in
+		// the same turn, says what was stored.
+		const stored = () => {
+			if (latest === sent) for (const [id, view] of sent) if (views.get(id) === view) unsaved.delete(id);
+		};
+		try {
+			const written = preference.write(writeViews(new Map(ids.map(id => {
+				const view = views.get(id)!;
+				return [id, unsaved.get(id) ? view : usedView(view.key)];
+			}))));
+			if (written) void written.then(stored, () => {});
+			else stored();
+		} catch { /* A failed save does not undo the live layout. */ }
+	}
+	function use(id: string, changed: boolean) {
+		const waiting = unsaved.get(id) ?? false;
+		unsaved.delete(id);
+		unsaved.set(id, waiting || changed);
 	}
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
 		const old = views.get(id) ?? savedView(key, EMPTY);
 		const layout = parseLayout(mutate(old.layout), key, Infinity);
 		if (!layout) return false;
-		const next = savedView(key, layout), changed = old.raw !== next.raw;
+		const next = savedView(key, layout);
+		const changed = old.raw !== next.raw;
 		if (changed) views.set(id, next);
-		if (views.has(id)) use(id);
+		if (views.has(id)) use(id, changed);
 		return changed;
 	}
 	function prune(kind: "plugin" | "plugin-window", keep: (pluginId: string, id: string) => boolean): boolean {
@@ -84,7 +95,10 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 			views.set(id, savedView(view.key, layout));
 			changed.push(id);
 		}
-		waitFirst(changed);
+		// Pruning isn't use, so these go before the pages already waiting.
+		const before = changed.filter(id => !unsaved.has(id));
+		for (const id of changed) if (unsaved.has(id)) unsaved.set(id, true);
+		unsaved = new Map([...before.map(id => [id, true] as const), ...unsaved]);
 		return changed.length > 0;
 	}
 	function apply(operation: () => boolean) {
@@ -116,7 +130,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 		get(key) {
 			const id = JSON.stringify(key), view = views.get(id);
 			if (!view) return EMPTY;
-			if (!emptyLayout(view.layout)) use(id); // The next save tells storage.
+			if (!emptyLayout(view.layout)) use(id, false); // The next save tells storage.
 			return view.layout;
 		},
 		update(key, mutate) {
