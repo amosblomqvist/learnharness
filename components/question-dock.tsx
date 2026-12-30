@@ -65,6 +65,7 @@ import {
 	type QuestionLayout,
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
+import { DOCK_CARD_AUTO_MAX_CSS, DockInputResizeHandle, useDockInputResize } from "@/components/dock-input-resize";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
@@ -651,6 +652,14 @@ function QuestionDockForm({
 	// that physical shortcut's repeats, not fresh typing in the newly focused field.
 	const otherFocusKey = useRef<string | null>(null);
 	const thinkingRef = useRef<HTMLDivElement>(null);
+	const inputResize = useDockInputResize({
+		rootRef,
+		inputRef: thinkingRef,
+		resetKey: `${toolCallId}:${qd.mode}`,
+		minHeightRem: qd.mode !== "text" && phase === "teach" ? 4.5 : 2.5,
+		autoMaxCss: DOCK_CARD_AUTO_MAX_CSS,
+		active: Boolean(active),
+	});
 	// One row past the options is the trailing row: quiz → don't-know,
 	// ask → Other (a question never has both). Text mode (ask/explain)
 	// has no rows — the composer IS the answer surface.
@@ -773,6 +782,7 @@ function QuestionDockForm({
 				// Focus follows the walk while the user is IN the rows, as ↑/↓ do.
 				if (!deselectsOther && t?.closest?.("[data-kbdrow]")) focusRow(idx);
 			} else if (e.key === "ArrowDown") {
+				if (e.defaultPrevented) return;
 				e.preventDefault();
 				const next = Math.min((kbdIdx ?? -1) + 1, rowCount - 1);
 				setKbdIdx(next);
@@ -780,6 +790,7 @@ function QuestionDockForm({
 				// put them there) so focused and walked never diverge.
 				if (t?.closest?.("[data-kbdrow]")) focusRow(next);
 			} else if (e.key === "ArrowUp") {
+				if (e.defaultPrevented) return;
 				e.preventDefault();
 				const next = Math.max((kbdIdx ?? rowCount) - 1, 0);
 				setKbdIdx(next);
@@ -1098,14 +1109,20 @@ function QuestionDockForm({
 				<div
 					data-testid={qd.mode === "text" ? "answer-field" : "thinking-field"}
 					data-lh-flash-box=""
-					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
+					className="relative rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
+					<DockInputResizeHandle
+						label={qd.mode === "text" ? "Resize your answer" : "Resize your thinking"}
+						testId="question-thinking-resize-handle"
+						{...inputResize.handleProps}
+					/>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
 						<PathInput
+							ref={thinkingRef}
 							onPasteImages={clipboard.onPasteImages}
 							value={text}
 							onValueChange={(value) => {
@@ -1132,7 +1149,8 @@ function QuestionDockForm({
 								}
 							}}
 							placeholder="Type your answer…"
-							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+							style={inputResize.style}
+							className="field-sizing-content lh-input min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
 						<PathInput
@@ -1164,8 +1182,9 @@ function QuestionDockForm({
 								}
 							}}
 							placeholder="Why this answer? Whatever comes to mind."
+							style={inputResize.style}
 							className={cn(
-								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
+								"field-sizing-content lh-input w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
 								// probing stays quick.
 								phase === "teach" ? "min-h-[4.5rem]" : "min-h-10",

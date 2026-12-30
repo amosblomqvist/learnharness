@@ -1,15 +1,18 @@
 "use client";
 
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { COMPOSER_AUTO_MAX_CSS, DockInputResizeHandle, useDockInputResize } from "./dock-input-resize";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { useEnterSubmits } from "./enter-submits";
 import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
 import type { CaptureClipboardSubmission } from "./plugin-submission-adapters";
+
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -173,16 +176,33 @@ export function Composer({
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
 	const images = clipboard === false ? undefined : clipboard ?? local;
 	const canSend = sendAllowed && (canSendWithoutImages || !!images?.images.length);
+	const ownInputRef = useRef<HTMLDivElement>(null);
+	const editorRef = inputRef ?? ownInputRef;
+	const formRef = useRef<HTMLFormElement>(null);
+	const inputResize = useDockInputResize({
+		rootRef: formRef,
+		inputRef: editorRef,
+		resetKey: "composer",
+		minHeightRem: 2.5,
+		autoMaxCss: COMPOSER_AUTO_MAX_CSS,
+		active: !starting,
+	});
+	const pendingSendReset = useRef(false);
+	useIsoLayoutEffect(() => {
+		if (pendingSendReset.current && value === "") {
+			pendingSendReset.current = false;
+			inputResize.reset();
+		}
+	}, [value, inputResize.reset]);
 	const act = () => {
 		if (starting) return;
 		const action = enterAction({ busy, canSend, nextProblem });
 		if (action === "stop") onStop();
-		else if (action === "send") onSend(images?.capture);
-		else if (action === "next") onNext?.();
+		else if (action === "send") {
+			pendingSendReset.current = true;
+			onSend(images?.capture);
+		} else if (action === "next") onNext?.();
 	};
-	const ownInputRef = useRef<HTMLDivElement>(null);
-	const editorRef = inputRef ?? ownInputRef;
-	const formRef = useRef<HTMLFormElement>(null);
 	// Enter from elsewhere does what Enter here would, but never presses Stop.
 	useEnterSubmits(() => {
 		const action = enterAction({ busy, canSend, nextProblem });
@@ -195,18 +215,27 @@ export function Composer({
 			data-testid="composer"
 			aria-busy={starting || undefined}
 			inert={starting || undefined}
-			className="flex flex-col gap-1.5 p-1.5"
+			className="relative flex flex-col gap-1.5 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
+			<DockInputResizeHandle
+				label="Resize message input"
+				testId="composer-resize-handle"
+				placement="inset"
+				{...inputResize.handleProps}
+			/>
 			{images && <LearnerImageStrip clipboard={images} />}
 			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
 				value={value}
-				onValueChange={onChange}
+				onValueChange={(next) => {
+					pendingSendReset.current = false;
+					onChange(next);
+				}}
 				onPasteImages={images?.onPasteImages}
 				defaultDropTarget={defaultDropTarget}
 				fileInsertion={fileInsertion}
@@ -233,7 +262,8 @@ export function Composer({
 				}}
 				placeholder={placeholder}
 				autoFocus={autoFocus}
-				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
+				style={inputResize.style}
+				className="field-sizing-content lh-input min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
 			<AttachFilesButton editorRef={editorRef} />
 			{/* The button follows the text (owner report 2026-10-03): while
