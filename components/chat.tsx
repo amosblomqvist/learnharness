@@ -3389,7 +3389,10 @@ export function DockOverlay({
 			touchDirection = 0;
 			returnIntent.endTouch(performance.now());
 		};
-		const resetInputGesture = () => { endTouch(); gate.reset(); innerWheel.reset(); returnIntent.reset(); nativeScrollAt = -Infinity; };
+		// A native pan can end with touchcancel. Drop its edge votes, but
+		// keep native-scroll ownership for the final alignment/inertial events.
+		const cancelTouch = () => { endTouch(); gate.reset(); innerWheel.reset(); returnIntent.reset(); };
+		const resetInputGesture = () => { cancelTouch(); nativeScrollAt = -Infinity; };
 		const resetGesture = () => { resetInputGesture(); cancelTransferForNavigation(); };
 		const onPointerDown = (event: PointerEvent) => {
 			// A second physical touch starts with pointerdown *before* touchstart.
@@ -3530,12 +3533,18 @@ export function DockOverlay({
 			const motion = touchGesture.move(event);
 			if (!motion || !contact) { resetInputGesture(); return; }
 			const delta = motion.deltaY;
+			const now = performance.now();
 			if (!motion.vertical || !delta) {
 				if (touchHeld && event.cancelable) event.preventDefault();
+				else if (boundary === el) {
+					// A sideways pan can still move the last pixel vertically.
+					// That native scroll is not a scrollbar reveal or an edge vote.
+					nativeScrollAt = now;
+					if (canReveal() && distance() > 0) returnIntent.touch(true, now);
+				}
 				return;
 			}
 			touchMoved = true;
-			const now = performance.now();
 			const direction = Math.sign(delta);
 			const up = direction < 0;
 			if (touchDirection && touchDirection !== direction) gate.disarm();
@@ -3586,7 +3595,7 @@ export function DockOverlay({
 			region.addEventListener("touchstart", onTouchStart, passive);
 			region.addEventListener("touchmove", region === el ? onTouchMove : onDockTouchMove, active);
 			region.addEventListener("touchend", endTouch, passive);
-			region.addEventListener("touchcancel", resetInputGesture, passive);
+			region.addEventListener("touchcancel", cancelTouch, passive);
 			region.addEventListener("pointerdown", onPointerDown, passive);
 		}
 		overlay.addEventListener("wheel", onDockWheel, active);

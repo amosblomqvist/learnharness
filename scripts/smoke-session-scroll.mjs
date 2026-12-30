@@ -397,6 +397,27 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 					await quiet();
 					assert.ok(await page.$(bar), "a lone pixel of mixed-axis return cannot reveal");
 					assert.equal((await geometry()).toEnd, 0, "native alignment reaches the exact end");
+					// Chromium can also finish a single pixel of native alignment
+					// during a sideways-dominant touch, even though no deliberate
+					// vertical gesture has been recognized by the dock.
+					await page.$eval(columnSelector, column => {
+						const scroll = column.parentElement.parentElement;
+						scroll.scrollTop = scroll.scrollHeight - scroll.clientHeight - 1;
+					});
+					await delay(450);
+					assert.ok((await geometry()).toEnd > 0 && (await geometry()).toEnd <= 2);
+					const diagonalMargin = await wheelTranscriptPadding(page, 0, "sideways touch at rounded bottom");
+					const touchY = diagonalMargin.y + 45;
+					assert.ok(await page.$eval(columnSelector, (node, x, y) => document.elementFromPoint(x, y) === node, diagonalMargin.x, touchY), "diagonal touch starts on transcript padding");
+					const diagonalFinger = await page.touchscreen.touchStart(diagonalMargin.x, touchY);
+					for (const [x, y] of [[11, -9], [23, -19], [34, -28]]) {
+						await diagonalFinger.move(diagonalMargin.x + x, touchY + y);
+						await delay(35);
+					}
+					await diagonalFinger.end();
+					await delay(450);
+					assert.ok(await page.$(bar), "sideways-dominant native touch arrival is not an opening gesture");
+					assert.equal((await geometry()).toEnd, 0, "native touch reaches the exact end");
 					await assertStill("first vertical opening gesture after diagonal-only arrival", async () => {
 						await page.mouse.wheel({ deltaX: 2, deltaY: 1 });
 						await wheelTranscriptPadding(page, 440, "first downward gesture");
