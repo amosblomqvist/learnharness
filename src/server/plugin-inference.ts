@@ -119,7 +119,9 @@ export function createPluginInference(
 		// Explicit projection: never serialize transport models, request content,
 		// account leases, arbitrary caller properties, or credentials.
 		const row = { timestamp: new Date().toISOString(), model: spec, usage: {
-			input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite, totalTokens: usage.totalTokens,
+			input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite,
+			...(typeof usage.cacheWrite1h === "number" && Number.isFinite(usage.cacheWrite1h) ? { cacheWrite1h: usage.cacheWrite1h } : {}),
+			totalTokens: usage.totalTokens,
 			cost: { input: usage.cost.input, output: usage.cost.output, cacheRead: usage.cost.cacheRead, cacheWrite: usage.cost.cacheWrite, total: usage.cost.total },
 		} };
 		fs.mkdirSync(directory, { recursive: true });

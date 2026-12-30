@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext } from "@earendil-works/pi-ai";
+import { normalizeContext, type AssistantMessage, type AssistantMessageEvent, type SimpleStreamOptions, type TranscriptContext, type Usage } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { Agent } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
@@ -108,6 +108,39 @@ test("complete preserves native tool calls/signatures and appends per-model plug
 	await f.adapter.inference.complete({ ...request(), purpose: "user" });
 	assert.equal(f.calls[1]?.background, false);
 	assert.equal(ledger(f.directory).length, 2);
+});
+
+test("usage ledger records finite cacheWrite1h (including 0), omits it when absent, and drops arbitrary properties", async (t) => {
+	let currentUsage: Usage = usage();
+	const f = fixture(t, {
+		produce: (stream, call) => {
+			const m: AssistantMessage = { ...output(call.model), usage: currentUsage };
+			stream.push({ type: "start", partial: m });
+			stream.push({ type: "done", reason: "toolUse", message: m });
+			stream.end();
+		},
+	});
+
+	// 1h cache write with an extra arbitrary property
+	currentUsage = { ...usage(), cacheWrite: 1102, cacheWrite1h: 1102, secret: "omit" } as Usage;
+	await f.adapter.inference.complete(request());
+
+	// 5m-only write with split explicitly reported as 0
+	currentUsage = { ...usage(), cacheWrite: 500, cacheWrite1h: 0 };
+	await f.adapter.inference.complete(request());
+
+	// Provider without cacheWrite1h split
+	currentUsage = usage();
+	await f.adapter.inference.complete(request());
+
+	const rows = ledger(f.directory);
+	assert.equal(rows.length, 3);
+	assert.equal(rows[0].usage.cacheWrite, 1102);
+	assert.equal(rows[0].usage.cacheWrite1h, 1102);
+	assert.equal("secret" in rows[0].usage, false);
+	assert.equal(rows[1].usage.cacheWrite, 500);
+	assert.equal(rows[1].usage.cacheWrite1h, 0);
+	assert.equal("cacheWrite1h" in rows[2].usage, false);
 });
 
 test("one-shot calls own distinct unsaved routing ids across stream/complete and user/background purposes", async (t) => {
