@@ -117,12 +117,30 @@ function toUnlabelledBlocks(content: string | (TextContent | ImageContent)[]): C
 	return content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : toImageBlock(block)));
 }
 
+// Keep a leading user message's original blocks and end a segment at each later projected user.
+// This preserves an earlier user-ending replay's blocks on append if its content and tool labels
+// still render the same. Tool names depend on the full history, and an open text tail can grow.
 function toUserContent(conversation: Message[], tools: Tool[]): ClaudeContentBlock[] {
 	const [first] = conversation;
-	if (conversation.length === 1 && first?.role === "user") return toUnlabelledBlocks(first.content);
-
+	const leadsWithUser = first?.role === "user";
+	const blocks: ClaudeContentBlock[] = leadsWithUser ? toUnlabelledBlocks(first.content) : [];
 	const names = getReplayToolNames(conversation, tools);
-	return toContentBlocks(conversation.flatMap((message, index) => getReplayParts(message, index, names)));
+	let pending: ReplayPart[] = [];
+
+	const flush = () => {
+		blocks.push(...toContentBlocks(pending));
+		pending = [];
+	};
+
+	for (const [index, message] of conversation.entries()) {
+		if (leadsWithUser && index === 0) continue;
+		pending.push(...getReplayParts(message, index, names));
+		if (message.role === "user") flush();
+	}
+
+	flush();
+
+	return blocks;
 }
 
 export function toClaudeInput(messages: Message[]): ClaudeInput {

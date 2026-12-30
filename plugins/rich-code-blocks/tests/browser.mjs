@@ -9,7 +9,15 @@ import puppeteer from "puppeteer-core";
 import katex from "katex";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const built = path.join(root, "dist");
+const built = path.resolve(process.env.LH_RICH_FIXTURE_DIST ?? path.join(root, "dist"));
+const baseline = process.env.LH_RICH_BASELINE_DIST && path.resolve(process.env.LH_RICH_BASELINE_DIST);
+const issue1689Only = process.argv.includes('--issue-1689-only');
+if (baseline) assert.ok(issue1689Only && baseline !== built, 'Compare two distinct bundles only in the #1689 fixture.');
+const requestedPort = process.env.LH_RICH_FIXTURE_PORT;
+const fixturePort = requestedPort === undefined ? 0 : Number(requestedPort);
+if (requestedPort !== undefined && (!/^[0-9]{1,5}$/.test(requestedPort) || fixturePort < 1 || fixturePort > 65535)) {
+  throw new Error("LH_RICH_FIXTURE_PORT must be a decimal port from 1 through 65535.");
+}
 // Test-only reference: the same pinned KaTeX version used by the app. None of
 // these reference assets are included in the plugin's distributable build.
 const katexAssets = path.dirname(fileURLToPath(import.meta.resolve("katex")));
@@ -21,12 +29,14 @@ if (!chrome) throw new Error("Set CHROME_PATH to a local Chrome/Chromium executa
 const evidence = fs.mkdtempSync(path.join(os.tmpdir(), "lh-rich-browser-"));
 console.log(`Disposable browser evidence: ${evidence}`);
 const helper = await build({ absWorkingDir: root, stdin: { contents: 'export {sanitizeSvg} from "./src/svg.ts"; export {prepareInk} from "./src/appearance.ts";', resolveDir: root }, bundle: true, format: "esm", platform: "browser", write: false });
-const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/reference-katex/katex.css"><style>
+const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="icon" href="data:,"><link rel="stylesheet" href="./styles.css"><link rel="stylesheet" href="./reference-katex/katex.css"><style>
 html{color-scheme:dark;--foreground:#d8dee9;--lh-ink-code:#ff00ff}html.light{color-scheme:light}body{background:#141414;color:var(--foreground);font:16px system-ui;margin:24px}#cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}article{min-width:0}h2{font-size:15px}pre{white-space:pre-wrap}html.light body{background:#f7f7f7}
 </style></head><body><h1>Rich code blocks — disposable fixture</h1><p id="reference-math">Chat LaTeX size: ${katex.renderToString("N+mg+R+x_1", { output: "html", throwOnError: true })}</p><div id="cards"></div><script type="module">
-import {activate} from '/main.js';
-import {sanitizeSvg,prepareInk} from '/test-utils.js';
-window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
+import {activate} from './main.js';
+if (location.pathname === '/') {
+ const {sanitizeSvg,prepareInk}=await import('/test-utils.js');
+ window.sanitizeSvg=sanitizeSvg;window.prepareInk=prepareInk;
+}
 const renders=new Map(), mounts=new Map(), notifications=new Set(), reconnects=new Set();
 let settings={version:1,revision:0,chemicalStructures:false,musicalNotation:false,technicalDiagrams:false,inkColor:'black'};let registration, ownedCleanup;
 window.host={settings, schema:null, renders, mounts, calls:[],
@@ -49,25 +59,107 @@ ownedCleanup=await activate({signal:new AbortController().signal,cleanup(fn){own
 });
 window.ready=true;
 </script></body></html>`;
-const requests = [];
+const requests = [], baselineRequests = [];
 const server = http.createServer((req, res) => {
   const pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);
-  requests.push(pathname);
-  if (pathname === "/") { res.setHeader("content-type", "text/html"); res.end(html); return; }
-  if (pathname === "/test-utils.js") { res.setHeader("content-type", "text/javascript"); res.end(helper.outputFiles[0].text); return; }
-  const directory = pathname.startsWith('/reference-katex/') ? katexAssets : built;
-  const assetPath = directory === katexAssets ? pathname.slice('/reference-katex'.length) : pathname;
+  const fromBaseline = baseline && pathname.startsWith('/baseline/');
+  const localPath = fromBaseline ? pathname.slice('/baseline'.length) : pathname;
+  (fromBaseline ? baselineRequests : requests).push(localPath);
+  if (localPath === "/") { res.setHeader("content-type", "text/html"); res.end(html); return; }
+  if (!fromBaseline && localPath === "/test-utils.js") { res.setHeader("content-type", "text/javascript"); res.end(helper.outputFiles[0].text); return; }
+  const reference = localPath.startsWith('/reference-katex/');
+  const directory = reference ? katexAssets : fromBaseline ? baseline : built;
+  const assetPath = reference ? localPath.slice('/reference-katex'.length) : localPath;
   const file = path.resolve(directory, "." + assetPath);
   if (!file.startsWith(directory + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
   const mime = { ".js": "text/javascript", ".css": "text/css", ".gz": "application/octet-stream", ".ttf": "font/ttf", ".woff2": "font/woff2", ".woff": "font/woff" };
   res.setHeader("content-type", mime[path.extname(file)] ?? "application/octet-stream");
   res.end(fs.readFileSync(file));
 });
-await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-const base = `http://127.0.0.1:${server.address().port}`;
+await new Promise((resolve, reject) => {
+  server.once("error", reject);
+  server.listen(fixturePort, "127.0.0.1", resolve);
+});
+const { address, port } = server.address();
+assert.equal(address, "127.0.0.1");
+if (fixturePort !== 0) assert.equal(port, fixturePort);
+const base = `http://${address}:${port}`;
+console.log(`Disposable browser fixture: ${base}`);
+const issueSource = String.raw`\usepackage{tikz}
+\begin{document}
+\begin{tikzpicture}
+    \draw[fill=blue!15] (0,0) rectangle (3,1);
+    \node at (1.5,0.5) {Process A};
+    \node at (1.5,2) {Physical memory};
+    \node[text=red] at (1.5,1.4) {Red};
+    \draw[->,thick,blue!70!black]
+        (1.5,-0.5) -- (1.5,-1.5);
+\end{tikzpicture}
+\end{document}`;
+const darkThemeText = 'rgb(216, 222, 233)';
+const explicitRed = 'rgb(255, 0, 0)';
+const customLightText = 'rgb(18, 52, 86)';
+async function readReportedIssue(page) {
+  return page.evaluate(() => {
+    const svg = document.getElementById('Issue 1689').querySelector('svg');
+    const fill = node => getComputedStyle(node).fill;
+    const box = [...svg.querySelectorAll('path')].find(p => fill(p) === 'rgb(217, 217, 255)');
+    const labels = [...svg.querySelectorAll('text')];
+    const inside = labels.filter(t => ['Pro', 'cess', 'A'].includes(t.textContent));
+    const outside = labels.filter(t => ['Ph', 'ysical', 'memory'].includes(t.textContent));
+    const red = labels.filter(t => !inside.includes(t) && !outside.includes(t));
+    function matrixProof(matrix) {
+      return { hasIs2D: 'is2D' in matrix, finite: ['a','b','c','d','e','f'].every(k => Number.isFinite(matrix[k])) };
+    }
+    const matrix = box.getScreenCTM();
+    return {
+      inside: inside.map(fill), outside: outside.map(fill),
+      red: { text: red.map(t => t.textContent).join(''), fills: red.map(fill) },
+      ctm: matrixProof(matrix), inverse: matrixProof(matrix.inverse()),
+    };
+  });
+}
+function assertLabels(sample, inside, outside) {
+  assert.deepEqual(sample.inside, Array(3).fill(inside));
+  assert.deepEqual(sample.outside, Array(3).fill(outside));
+  assert.equal(sample.red.text, 'Red');
+  assert.ok(sample.red.fills.length && sample.red.fills.every(fill => fill === explicitRed));
+}
+function assertBundledTex(requestPaths, variant) {
+  for (const asset of ['tex-worker.js', 'tex/tex.wasm.gz']) {
+    assert.ok(requestPaths.includes(`/assets/${asset}`), `No local ${variant} request for /assets/${asset}`);
+  }
+}
+async function checkBaseline() {
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    await page.setViewport({ width: 1200, height: 1000 });
+    const errors = [], network = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+    page.on('request', request => network.push(request.url()));
+    await page.goto(base + '/baseline/'); await page.waitForFunction(() => window.ready);
+    await page.evaluate(() => host.enable('technicalDiagrams'));
+    const rendered = await page.evaluate(source => host.render('Issue 1689', 'tikz', source), issueSource);
+    assert.ok(rendered.svg, `Baseline TeX render failed: ${JSON.stringify(rendered)}`);
+    const dark = await readReportedIssue(page);
+    await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
+    const light = await readReportedIssue(page);
+    assert.deepEqual(errors, [], 'A browser or worker error is not the expected old contrast failure.');
+    assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
+    assertBundledTex(baselineRequests, 'baseline');
+    assert.deepEqual(dark.ctm, { hasIs2D: false, finite: true });
+    assert.deepEqual(dark.inverse, dark.ctm);
+    assertLabels(dark, darkThemeText, darkThemeText);
+    assertLabels(light, customLightText, customLightText);
+    console.log(`Issue #1689 baseline reproduced (not an exception): ${JSON.stringify({dark, light})}`);
+  } finally { await context.close(); }
+}
 let browser;
 async function runBrowserTests() {
-  browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(evidence, "profile"), args: ["--no-sandbox"] });
+  if (baseline) await checkBaseline();
   const page = await browser.newPage(); await page.setViewport({ width: 1200, height: 1000 });
   const errors = [], network = [], consoleErrors = [];
   page.on("pageerror", error => errors.push(String(error)));
@@ -172,6 +264,227 @@ async function runBrowserTests() {
     assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
     assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
     console.log('TikZ blue contrast, live/cache switching and protected paint passed.');
+    return;
+  }
+  // Regression for #1689: neutral black TikZ text and stroke-less shapes over
+  // opaque light fills stay dark in dark mode and follow theme Text in light mode.
+  const lightFillCases = [
+    ['Issue 1689', issueSource],
+    ['Light fill node', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {Filled node};\end{tikzpicture}\end{document}`],
+    ['Light fill fraction', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\node[fill=blue!15,draw] {$\frac{a+b}{c}$};\end{tikzpicture}\end{document}`],
+    ['Light fill translucent', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\draw[fill=white,fill opacity=0.15] (0,0) rectangle (3,1);\node at (1.5,0.5) {Translucent};\end{tikzpicture}\end{document}`],
+    ['Light fill outside clip', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\begin{scope}\clip (0,0) rectangle (1,1);\fill[blue!15] (0,0) rectangle (3,1);\end{scope}\node at (2,0.5) {Outside};\end{tikzpicture}\end{document}`],
+    ['Light fill straddle', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\draw[fill=blue!15] (0,0) rectangle (3,1);\node at (3,0.5) {Straddle};\end{tikzpicture}\end{document}`],
+    ['Light fill nested dark', String.raw`\usepackage{tikz}\begin{document}\begin{tikzpicture}\fill[blue!15] (0,0) rectangle (4,2);\fill[blue!40!black] (1,0.3) rectangle (3,1.7);\node at (2,1) {Dark};\end{tikzpicture}\end{document}`],
+  ];
+  for (const [id, source] of lightFillCases) {
+    const rendered = await render(id, 'tikz', source);
+    assert.ok(rendered.svg, `${id}: ${JSON.stringify(rendered)}`);
+  }
+  await page.evaluate(() => { window.issue1689Svg = document.getElementById('Issue 1689').querySelector('svg'); });
+  const readLightFill = () => page.evaluate(() => {
+    const parseRgb = str => {
+      const m = /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/.exec(str);
+      return m ? { r: +m[1], g: +m[2], b: +m[3] } : null;
+    };
+    const lum = ({ r, g, b }) => {
+      const lin = [r, g, b].map(v => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+      return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    };
+    const wcag = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const bodyBg = parseRgb(getComputedStyle(document.body).backgroundColor);
+    const issueSvg = document.getElementById('Issue 1689').querySelector('svg');
+    const issueBox = [...issueSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const issueBoxFill = parseRgb(getComputedStyle(issueBox).fill);
+    const issueTexts = [...issueSvg.querySelectorAll('text')];
+    const inside = issueTexts.filter(t => ['Pro', 'cess', 'A'].includes(t.textContent)).map(t => ({
+      text: t.textContent, fill: getComputedStyle(t).fill, contrast: wcag(parseRgb(getComputedStyle(t).fill), issueBoxFill),
+    }));
+    const outside = issueTexts.filter(t => ['Ph', 'ysical', 'memory'].includes(t.textContent)).map(t => ({
+      text: t.textContent, fill: getComputedStyle(t).fill, contrast: wcag(parseRgb(getComputedStyle(t).fill), bodyBg),
+    }));
+    const arrow = [...issueSvg.querySelectorAll('path')].find(p => p.getAttribute('d')?.includes('-41.9691'));
+    const nodeSvg = document.getElementById('Light fill node').querySelector('svg');
+    const nodeBox = [...nodeSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const fracSvg = document.getElementById('Light fill fraction').querySelector('svg');
+    const fracBox = [...fracSvg.querySelectorAll('path')].find(p => getComputedStyle(p).fill === 'rgb(217, 217, 255)');
+    const textFills = id => [...document.getElementById(id).querySelectorAll('svg text')].map(t => getComputedStyle(t).fill);
+    return {
+      inside, outside,
+      boxStroke: getComputedStyle(issueBox).stroke,
+      arrowStroke: getComputedStyle(arrow).stroke,
+      arrowContrast: wcag(parseRgb(getComputedStyle(arrow).stroke), bodyBg),
+      nodeTexts: textFills('Light fill node'),
+      nodeStroke: getComputedStyle(nodeBox).stroke,
+      fracTexts: textFills('Light fill fraction'),
+      fracBars: [...fracSvg.querySelectorAll('rect')].map(r => getComputedStyle(r).fill),
+      fracStroke: getComputedStyle(fracBox).stroke,
+      translucent: textFills('Light fill translucent'),
+      outsideClip: textFills('Light fill outside clip'),
+      straddle: textFills('Light fill straddle'),
+      nestedDark: textFills('Light fill nested dark'),
+      sameSvg: window.issue1689Svg.isConnected,
+      posts: window.texPosts,
+      calls: host.calls.length,
+    };
+  });
+  const dark1689 = await readLightFill();
+  const reportedDark = await readReportedIssue(page);
+  assertLabels(reportedDark, 'rgb(0, 0, 0)', darkThemeText);
+  if (baseline) {
+    assert.deepEqual(reportedDark.ctm, { hasIs2D: false, finite: true });
+    assert.deepEqual(reportedDark.inverse, reportedDark.ctm);
+    assertBundledTex(requests, 'candidate');
+  }
+  assert.ok(dark1689.inside.length === 3 && dark1689.outside.length === 3);
+  for (const t of dark1689.inside) {
+    assert.ok(t.contrast >= 4.5, `#1689 dark text "${t.text}" on blue!15 must have >= 4.5:1 contrast, got ${t.contrast.toFixed(2)}:1 (${t.fill})`);
+    assert.equal(t.fill, 'rgb(0, 0, 0)', `"${t.text}" uses dark ink on light fill.`);
+  }
+  for (const t of dark1689.outside) {
+    assert.equal(t.fill, darkThemeText, `Outside text "${t.text}" keeps theme Text.`);
+    assert.ok(t.contrast >= 4.5);
+  }
+  assert.equal(dark1689.boxStroke, darkThemeText, 'Box border stroke keeps theme Text.');
+  assert.equal(dark1689.arrowStroke, darkBlue);
+  assert.ok(dark1689.arrowContrast >= 4.5);
+  assert.ok(dark1689.nodeTexts.length > 0 && dark1689.nodeTexts.every(f => f === 'rgb(0, 0, 0)'), `Filled node text turns dark: ${JSON.stringify(dark1689.nodeTexts)}`);
+  assert.equal(dark1689.nodeStroke, darkThemeText, 'Filled node border stroke keeps theme Text.');
+  assert.ok(dark1689.fracTexts.length === 4 && dark1689.fracTexts.every(f => f === 'rgb(0, 0, 0)'), `Fraction text turns dark: ${JSON.stringify(dark1689.fracTexts)}`);
+  assert.ok(dark1689.fracBars.length === 1 && dark1689.fracBars[0] === 'rgb(0, 0, 0)', `Fraction bar turns dark: ${JSON.stringify(dark1689.fracBars)}`);
+  assert.equal(dark1689.fracStroke, darkThemeText, 'Fraction box border stroke keeps theme Text.');
+  assert.ok(dark1689.translucent.length > 0 && dark1689.translucent.every(f => f === darkThemeText), 'White fill at 0.15 opacity keeps theme Text.');
+  assert.ok(dark1689.outsideClip.length > 0 && dark1689.outsideClip.every(f => f === darkThemeText), 'Text outside a clip keeps theme Text.');
+  assert.ok(dark1689.straddle.length > 0 && dark1689.straddle.every(f => f === darkThemeText), 'Label straddling a box edge keeps theme Text.');
+  assert.ok(dark1689.nestedDark.length > 0 && dark1689.nestedDark.every(f => f === darkThemeText), 'Dark opaque fill nested on pale fill keeps theme Text.');
+  // Custom text colour in dark mode still updates text outside boxes.
+  await page.evaluate(() => { host.setTextColor('#aabbcc'); });
+  const customDark1689 = await readLightFill();
+  for (const t of customDark1689.outside) assert.equal(t.fill, 'rgb(170, 187, 204)', 'Custom dark text color reaches outside text.');
+  for (const t of customDark1689.inside) assert.equal(t.fill, 'rgb(0, 0, 0)', 'Inside text stays dark on pale fill in dark mode.');
+  // Light mode and custom light text color match today's theme Text everywhere.
+  await page.evaluate(() => { host.setTextColor('#123456'); document.documentElement.classList.add('light'); });
+  const light1689 = await readLightFill();
+  const reportedLight = await readReportedIssue(page);
+  assertLabels(reportedLight, customLightText, customLightText);
+  if (baseline) console.log(`Issue #1689 candidate contrast: ${JSON.stringify({dark: reportedDark, light: reportedLight})}`);
+  for (const t of [...light1689.inside, ...light1689.outside]) assert.equal(t.fill, 'rgb(18, 52, 86)', 'Light mode text follows theme Text.');
+  assert.ok(light1689.nodeTexts.every(f => f === 'rgb(18, 52, 86)'));
+  assert.ok(light1689.fracTexts.every(f => f === 'rgb(18, 52, 86)') && light1689.fracBars[0] === 'rgb(18, 52, 86)');
+  assert.equal(light1689.arrowStroke, originalBlue);
+  for (const state of [customDark1689, light1689]) {
+    assert.equal(state.posts, dark1689.posts, 'Theme switching requires no TeX recompilation.');
+    assert.equal(state.calls, dark1689.calls, 'Theme switching requires no backend requests.');
+    assert.equal(state.sameSvg, true, 'Mounted SVG stays connected across theme switches.');
+  }
+  await page.evaluate(() => { host.setTextColor('#d8dee9'); document.documentElement.classList.remove('light'); });
+  // Topmost uncertain/clipped/use/black fills over a pale fill must leave
+  // ink alone, and no SVG or hidden probe should be left connected.
+  const backdropGuards = await page.evaluate(() => {
+    const bodyBefore = document.body.children.length;
+    const svg = sanitizeSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60" viewBox="0 0 200 60">' +
+        '<defs><clipPath id="cp"><rect x="0" y="0" width="50" height="60"/></clipPath><rect id="u" x="0" y="0" width="40" height="40" fill="#111111"/></defs>' +
+        '<rect x="0" y="0" width="200" height="60" fill="#d9d9ff"/>' +
+        '<g clip-path="url(#cp)"><rect x="0" y="0" width="50" height="60" fill="#d9d9ff"/></g>' +
+        '<use href="#u" x="60" y="10"/>' +
+        '<rect x="110" y="10" width="40" height="40" fill="#000000"/>' +
+        '<text id="t-clip" x="10" y="35" font-size="10">C</text>' +
+        '<text id="t-use" x="70" y="35" font-size="10">U</text>' +
+        '<text id="t-black" x="120" y="35" font-size="10">B</text>' +
+        '<text id="t-clear" x="165" y="35" font-size="10">L</text>' +
+      '</svg>',
+      'Backdrop guard fixture', 'tikz',
+    );
+    const detached = svg.parentNode === null;
+    const bodyAfterSanitize = document.body.children.length;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'rich-code-blocks rich-code-blocks--rendered';
+    wrapper.dataset.language = 'tikz';
+    wrapper.append(svg);
+    document.body.append(wrapper);
+    const fills = [...svg.querySelectorAll('text')].map(t => getComputedStyle(t).fill);
+    wrapper.remove();
+    return { fills, detached, bodyClean: bodyBefore === bodyAfterSanitize };
+  });
+  assert.deepEqual(backdropGuards.fills, [darkThemeText, darkThemeText, darkThemeText, 'rgb(0, 0, 0)'], `Uncertain topmost fills leave text alone: ${JSON.stringify(backdropGuards.fills)}`);
+  assert.equal(backdropGuards.detached, true, 'The sanitized SVG returns detached.');
+  assert.equal(backdropGuards.bodyClean, true, 'Off-screen probe is always detached.');
+
+  const paintProof = await page.evaluate(() => {
+    const svg = sanitizeSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60">
+      <g transform="translate(30 34) rotate(-30)"><rect x="-19" y="-11" width="38" height="22" fill="#d9d9ff"/></g>
+      <rect x="58" y="3" width="64" height="45" fill="#d9d9ff"/>
+      <rect x="130" y="3" width="39" height="45" fill="currentColor" color="#0000b3"/>
+      <path d="M178 3H230V48H178Z M191 15H217V36H191Z" fill="#d9d9ff" fill-rule="evenodd"/>
+      <text x="26" y="37" font-size="8">A</text>
+      <text x="68" y="19" font-size="10" fill="#aa0033">B</text>
+      <text x="81" y="19" font-size="10" fill="initial">C</text>
+      <text x="94" y="19" font-size="10"><tspan fill="black">D</tspan><tspan fill="#aa0033">E</tspan></text>
+      <text id="shared-label" x="68" y="36" font-size="10">F</text><use href="#shared-label" x="-63"/>
+      <text x="141" y="24" font-size="10">G</text>
+      <text x="198" y="28" font-size="10">H</text>
+    </svg>`, 'Transformed and authored paints', 'tikz');
+    const card = document.createElement('div');
+    card.className = 'rich-code-blocks rich-code-blocks--rendered'; card.dataset.language = 'tikz';
+    card.append(svg); document.body.append(card);
+    const fills = () => Object.fromEntries([...svg.querySelectorAll('text:not(:has(tspan)),tspan')].map(node => [node.textContent, getComputedStyle(node).fill]));
+    const dark = fills();
+    const blue = getComputedStyle(svg.querySelector('rect[fill="currentColor"]')).fill;
+    host.setTextColor('#123456'); document.documentElement.classList.add('light');
+    const light = fills();
+    document.documentElement.classList.remove('light'); host.setTextColor('#d8dee9'); card.remove();
+    return { dark, light, blue };
+  });
+  const black = 'rgb(0, 0, 0)', red = 'rgb(170, 0, 51)', customLight = 'rgb(18, 52, 86)';
+  assert.equal(paintProof.blue, originalBlue, 'Authored currentColor is not the explicit brightened blue fill.');
+  assert.deepEqual(paintProof.dark, { A: black, B: red, C: black, D: black, E: red, F: darkThemeText, G: darkThemeText, H: darkThemeText });
+  assert.deepEqual(paintProof.light, { A: customLight, B: red, C: black, D: customLight, E: red, F: customLight, G: customLight, H: customLight });
+
+  const layoutProof = await page.evaluate(() => {
+    const wrap = inside => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60">${inside}</svg>`;
+    const paleAndText = '<rect width="60" height="45" fill="#ffffff"/><text x="8" y="20" font-size="10">First</text>';
+    function measure(source) {
+      const observer = new MutationObserver(() => {});
+      observer.observe(document.body, { childList: true });
+      let svg, error;
+      try { svg = sanitizeSvg(source, 'Layout budget', 'tikz'); }
+      catch (reason) { error = reason.message; }
+      const connected = observer.takeRecords().some(record => record.addedNodes.length > 0);
+      observer.disconnect();
+      if (!svg) return { error, connected };
+      const wrapper = document.createElement('div');
+      wrapper.className = 'rich-code-blocks rich-code-blocks--rendered'; wrapper.dataset.language = 'tikz';
+      wrapper.append(svg); document.body.append(wrapper);
+      const firstFill = getComputedStyle(svg.querySelector('text')).fill;
+      wrapper.remove();
+      return { connected, firstFill };
+    }
+    let defs = '<rect id="a0" width="1" height="1"/>';
+    for (let i = 1; i <= 20; i++) defs += `<g id="a${i}"><use href="#a${i-1}"/><use href="#a${i-1}"/></g>`;
+    // These are small, admitted SVGs. Many preceding shapes miss every late
+    // label, so the pairwise work cap must discard even the first match.
+    const misses = '<rect x="110" y="40" width="5" height="5" fill="#eee"/>'.repeat(500);
+    const lateLabels = '<text x="160" y="24" font-size="8">Y</text>'.repeat(250);
+    return {
+      control: measure(wrap(paleAndText)),
+      tooManyElements: measure(wrap(paleAndText + '<g/>'.repeat(2500))),
+      tooMuchWork: measure(wrap(paleAndText + misses + lateLabels)),
+      amplified: measure(wrap(paleAndText + `<defs>${defs}</defs><use href="#a20"/>`)),
+      cyclic: measure(wrap(paleAndText + '<g id="cycle"><use href="#cycle"/></g>')),
+    };
+  });
+  assert.deepEqual(layoutProof.control, { connected: true, firstFill: black }, 'The control qualifies for a live probe.');
+  assert.deepEqual(layoutProof.tooManyElements, { connected: false, firstFill: darkThemeText }, 'Oversized layout falls back without connecting a probe.');
+  assert.deepEqual(layoutProof.tooMuchWork, { connected: true, firstFill: darkThemeText }, 'An exhausted scan discards all overrides.');
+  for (const rejection of [layoutProof.amplified, layoutProof.cyclic]) assert.equal(rejection.connected, false, 'Reference violations must be rejected before DOM connection.');
+  assert.match(layoutProof.amplified.error, /2 MiB expanded/);
+  assert.match(layoutProof.cyclic.error, /Cyclic/);
+  await page.evaluate(ids => { for (const id of ids) { host.abort(id); document.getElementById(id)?.remove(); } }, lightFillCases.map(([id]) => id));
+  if (issue1689Only) {
+    assert.deepEqual(errors, []); assert.deepEqual(consoleErrors, []);
+    assert.ok(network.every(url => url.startsWith(base + '/') || url.startsWith('data:')));
+    console.log('Issue #1689 light-fill contrast regression passed.');
     return;
   }
   const examples = {
