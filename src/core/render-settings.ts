@@ -262,6 +262,17 @@ export const DEFAULT_RENDER_SETTINGS: GraphRenderSettings = {
 	physics: DEFAULT_PHYSICS_TUNING,
 };
 
+/** An independent copy of the factory display settings — what the panel's
+ *  Restore defaults action applies. The nested sections are cloned too, so
+ *  a later slider edit can never mutate the shared factory object. */
+export function defaultRenderSettings(): GraphRenderSettings {
+	return {
+		...DEFAULT_RENDER_SETTINGS,
+		regions: { ...DEFAULT_RENDER_SETTINGS.regions },
+		physics: { ...DEFAULT_RENDER_SETTINGS.physics },
+	};
+}
+
 // ─── The slider ladders (2026-09-17) ─────────────────────────────────────────
 //
 // The 0–100 track steps by 10: five stops below the default at index 5

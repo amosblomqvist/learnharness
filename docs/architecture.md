@@ -180,7 +180,7 @@ Deleting sources removes their graph contributions while preserving knowledge su
 
 ### Read model and other writers
 
-[`graphSnapshot`](../src/core/graph.ts) derives the presentation without starting extraction. Single-premise arguments draw direct arrows; joint premises produce geometry junctions, not extra stored propositions. Clusters derive from birth-source provenance, not embeddings, Louvain, or LLM naming. Layout/render settings are server-persisted; camera state is device-local.
+[`graphSnapshot`](../src/core/graph.ts) derives the presentation without starting extraction. Single-premise arguments draw direct arrows; joint premises produce geometry junctions, not extra stored propositions. Clusters derive from birth-source provenance, not embeddings, Louvain, or LLM naming. Layout/render settings are server-persisted; camera state is device-local. **Restore defaults** in Graph display settings saves the built-in appearance and physics preferences without moving nodes, saving positions, or resetting pan and zoom. An in-progress drag or settle continues with its original tuning; the reset tuning applies to the next drag.
 
 Prober/practice graph tools require both graph and graph-tool switches; the teacher has no graph-reader registry. Explicit graph selections at session creation are a separate context path, not automatic semantic top-K injection.
 
