@@ -91,16 +91,17 @@ export function activate(ctx) {
     input.type = type;
     input.value = String(value ?? ''); wrapper.append(el('span', 'fc-label', label), input); parent.append(wrapper); return input;
   }
-  function dialog(title, parentSignal, build, closeLabel = 'Cancel') {
+  function dialog(title, parentSignal, build, closeLabel = 'Cancel', onClosed) {
     let handle;
-    handle = ctx.ui.openDialog({ title, content: (container, hostSignal) => {
+    const close = () => { handle?.dispose(); onClosed?.(); };
+    handle = ctx.ui.openDialog({ title, onClose: onClosed, content: (container, hostSignal) => {
       const scope = lifetime(parentSignal, hostSignal, ctx.signal), root = el('div', 'fc-root fc-dialog');
       const error = el('p', 'fc-error'); error.setAttribute('role', 'alert');
       root.append(el('h2', 'fc-dialog-heading', title)); container.append(root);
       const actions = el('div', 'fc-actions');
       const run = action => async () => { try { await action(); } catch (cause) { if (!scope.signal.aborted) error.textContent = message(cause); } };
-      build({ root, actions, signal: scope.signal, run, close: () => handle?.dispose() });
-      root.append(error, actions); button(actions, closeLabel, () => handle?.dispose(), scope.signal, { variant: 'ghost' });
+      build({ root, actions, signal: scope.signal, run, close });
+      root.append(error, actions); button(actions, closeLabel, close, scope.signal, { variant: 'ghost' });
       return () => { scope.abort(); root.remove(); };
     } }, { signal: parentSignal });
     return widget(handle, parentSignal);
@@ -162,10 +163,10 @@ export function activate(ctx) {
       }), ds, { variant: 'default' });
     });
   }
-  function editCue(proposition, cue, signal, onSaved) {
-    dialog('Edit cue', signal, controls => {
+  function editCue(proposition, cue, signal, onSaved, onClosed) {
+    return dialog('Edit cue', signal, controls => {
       cueEditor(controls, proposition, cue, cue, 'Save', onSaved);
-    });
+    }, 'Cancel', onClosed);
   }
   function cueEditor({ root, actions, signal, run, close }, proposition, cue, draft, saveLabel, onSaved) {
     const { question, answer } = cueFields(root, signal, draft);
@@ -183,22 +184,22 @@ export function activate(ctx) {
     if (!cue) throw new Error('This flashcard no longer exists.');
     return { proposition, cue };
   }
-  async function editCueById(ids, signal, onSaved) {
+  async function editCueById(ids, signal, onSaved, onClosed) {
     const saved = await savedCue(ids, signal);
-    if (saved) editCue(saved.proposition, saved.cue, signal, onSaved);
+    if (saved) return editCue(saved.proposition, saved.cue, signal, onSaved, onClosed);
   }
-  async function rephraseCue(ids, rephrased, signal, onSaved) {
+  async function rephraseCue(ids, rephrased, signal, onSaved, onClosed) {
     const saved = await savedCue(ids, signal);
     if (!saved) return;
     const { proposition, cue } = saved;
-    dialog('Rephrase flashcard', signal, controls => {
+    return dialog('Rephrase flashcard', signal, controls => {
       const { root, signal: ds } = controls, current = el('div', 'fc-review-card fc-cue-card'), answer = el('div', 'fc-answer');
       root.classList.add('fc-compare');
       root.append(el('h3', 'fc-label', 'Current card'), current);
       markdown(current, cue.question, ds); current.append(answer); markdown(answer, cue.answer, ds);
       root.append(el('h3', 'fc-label', 'Rephrased card'));
       cueEditor(controls, proposition, cue, rephrased, 'Replace card', onSaved);
-    });
+    }, 'Cancel', onClosed);
   }
   function deleteContents(scope, signal) {
     const state = snapshot;

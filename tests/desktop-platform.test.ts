@@ -89,6 +89,37 @@ describe("desktop development startup", () => {
 	});
 });
 
+describe("desktop hardware acceleration opt-out", () => {
+	function startupCalls(env: Record<string, string>) {
+		const calls: string[] = [];
+		const app = {
+			setName() {}, on() {}, requestSingleInstanceLock: () => true,
+			disableHardwareAcceleration() { calls.push("disableHardwareAcceleration"); },
+			whenReady() {
+				calls.push("whenReady");
+				// Stop the normal boot at this barrier, before starting its server.
+				return new Promise<void>(() => {});
+			},
+		};
+		runInNewContext(mainSource, {
+			require: (id: string) => id === "electron" ? { app } : mainRequire(id),
+			process: { platform: "linux", argv: [], env, on() {} },
+			__dirname: dirname(mainFile),
+		}, { filename: mainFile });
+		return calls;
+	}
+
+	it("LH_DISABLE_GPU=1 requests hardware acceleration off before waiting for app readiness", () => {
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "1" }), ["disableHardwareAcceleration", "whenReady"]);
+	});
+
+	it("does not request hardware acceleration off when the variable is unset or not exactly 1", () => {
+		assert.deepEqual(startupCalls({}), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "0" }), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "true" }), ["whenReady"]);
+	});
+});
+
 describe("desktop appearance boot and IPC", () => {
 	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
 		const origin = "http://127.0.0.1:9000";
@@ -287,16 +318,15 @@ describe("desktop packaging policy", () => {
 		await validateConfiguration(config, { isEnabled: false });
 	});
 
-	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
+	// we do not compare arch: a config arch would override each job's --x64/--arm64 flag.
+	it("ships Mac arm64, Windows NSIS x64, and both Linux channels for the job's arch", () => {
 		assert.deepEqual(config.mac.target, [
 			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
 		]);
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);
 		assert.equal(config.win.verifyUpdateCodeSignature, false);
-		assert.deepEqual(config.linux.target, [
-			{ target: "AppImage", arch: ["x64"] }, { target: "deb", arch: ["x64"] },
-		]);
+		assert.deepEqual(config.linux.target, [{ target: "AppImage" }, { target: "deb" }]);
 		assert.equal(config.linux.syncDesktopName, true);
 		assert.equal(config.publish[0].releaseType, "draft");
 	});
@@ -312,8 +342,8 @@ describe("desktop packaging policy", () => {
 
 describe("workflow action versions", () => {
 	type Step = { uses?: string; with?: Record<string, unknown> };
-	type Workflow = { jobs: Record<string, { steps: Step[] }> };
-	const yaml = require("js-yaml") as { load(source: string): Workflow };
+	type GitHubWorkflow = { jobs: Record<string, { steps: Step[] }> };
+	const yaml = require("js-yaml") as { load(source: string): GitHubWorkflow };
 
 	for (const filename of ["ci.yml", "release.yml"]) {
 		it(`${filename} uses supported Action runtimes without changing the app's Node 26`, () => {
@@ -347,14 +377,23 @@ describe("desktop release workflow", () => {
 		if?: string; run?: string; uses?: string; env?: Record<string, string>;
 		with?: { script?: string; "xcode-version"?: string };
 	};
-	type Workflow = {
-		concurrency: { group: string; "cancel-in-progress": boolean };
-		jobs: Record<string, {
-			needs?: string | string[]; steps: Step[]; "runs-on"?: string;
-			strategy?: { matrix: { include: { os: string; platform: string; builder_args?: string }[] } };
-		}>;
+	type PlatformBuild = {
+		os: string;
+		platform: string;
+		builder_args?: string;
+		linux_unpacked?: string;
 	};
-	const yaml = require("js-yaml") as { load(source: string): Workflow };
+	type GitHubJob = {
+		"runs-on"?: string;
+		needs?: string | string[];
+		steps: Step[];
+		strategy?: { matrix: { include: PlatformBuild[] } };
+	};
+	type GitHubWorkflow = {
+		concurrency: { group: string; "cancel-in-progress": boolean };
+		jobs: Record<string, GitHubJob>;
+	};
+	const yaml = require("js-yaml") as { load(source: string): GitHubWorkflow };
 	const workflow = yaml.load(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
 	const draft = workflow.jobs.draft;
 	const packaging = workflow.jobs.package;
@@ -406,6 +445,7 @@ describe("desktop release workflow", () => {
 			const native = steps.find(step => step.run?.includes("pdf-native-render.test.ts"));
 			assert.ok(native);
 			assert.ok(native.run?.startsWith("npx electron --import tsx --test "));
+			assert.equal(native.if, undefined, "every matrix job must run native renderer tests");
 			assert.equal(native.env?.ELECTRON_RUN_AS_NODE, "1");
 			assert.ok(steps.some(step => step.run === "node scripts/smoke-server.mjs --electron"));
 		}
@@ -427,6 +467,59 @@ describe("desktop release workflow", () => {
 		const ci = yaml.load(readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"));
 		const ciMac = ci.jobs.standalone?.strategy?.matrix.include.find(entry => entry.platform === "mac-arm64");
 		assert.equal(ciMac?.os, "macos-15", "ordinary CI keeps older macOS build/boot coverage");
+	});
+
+	const linuxJobs = [
+		{
+			platform: "linux-x64",
+			os: "ubuntu-24.04",
+			builderArgs: "--linux --x64",
+			unpacked: "dist/linux-unpacked",
+		},
+		{
+			platform: "linux-arm64",
+			os: "ubuntu-24.04-arm",
+			builderArgs: "--linux --arm64",
+			unpacked: "dist/linux-arm64-unpacked",
+		},
+	];
+
+	for (const expected of linuxJobs) {
+		it(`packages ${expected.platform} natively on ${expected.os}`, () => {
+			const job = packaging.strategy?.matrix.include
+				.find(entry => entry.platform === expected.platform);
+
+			assert.equal(job?.os, expected.os, "Next traces native binaries for the build host's arch");
+			assert.equal(job?.builder_args, expected.builderArgs);
+			assert.equal(job?.linux_unpacked, expected.unpacked);
+		});
+	}
+
+	it("builds and boots linux-arm64 natively in ordinary CI", () => {
+		const ciUrl = new URL("../.github/workflows/ci.yml", import.meta.url);
+		const ci = yaml.load(readFileSync(ciUrl, "utf8"));
+
+		const standalone = ci.jobs.standalone;
+		assert.ok(standalone);
+		const ciArm = standalone.strategy?.matrix.include.find(entry => entry.platform === "linux-arm64");
+		assert.equal(ciArm?.os, "ubuntu-24.04-arm", "Next traces native binaries for the build host's arch");
+
+		const labels = standalone.steps.find(step => step.run === "node scripts/smoke-plan-labels.mjs");
+		assert.ok(labels);
+		assert.equal(labels.if, "matrix.platform != 'linux-arm64'", "only ARM skips the Chrome-only smoke");
+
+		const requiredOnArm = [
+			"npm run build",
+			"node scripts/smoke-provider-runtime.mjs",
+			"node scripts/build-server.mjs",
+			"node scripts/smoke-server.mjs --electron",
+		];
+		const steps = standalone.steps;
+		for (const command of requiredOnArm) {
+			const step = steps.find(candidate => candidate.run === command);
+			assert.ok(step, command);
+			assert.equal(step.if, undefined, `${command} must also run on ARM`);
+		}
 	});
 
 	it("creates exactly one unpublished draft when none matches", async () => {

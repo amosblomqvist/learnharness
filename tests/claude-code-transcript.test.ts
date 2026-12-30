@@ -2,7 +2,7 @@
  * Claude Code transcript replay (src/agent/claude-code/transcript.ts).
  *
  * The CLI makes one model call per input user message, so earlier turns are
- * rendered as labelled text inside the single user message it receives.
+ * rendered as content blocks inside the single user message it receives.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -10,6 +10,7 @@ import test from "node:test";
 import type { AssistantMessage, Message, SystemMessage, Tool, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 
 import { toClaudeInput, toStreamJsonLine } from "../src/agent/claude-code/transcript.ts";
+import { toLlmMessages, type LhMarkerMessage } from "../src/core/native-messages.ts";
 
 const READ_TOOL: Tool = { name: "read", description: "Read a file", parameters: { type: "object", properties: {} } };
 const WRITE_TOOL: Tool = { name: "write", description: "Write a file", parameters: { type: "object", properties: {} } };
@@ -75,7 +76,7 @@ test("single user message passes through as text", () => {
 	assert.deepEqual(input.userContent, [{ type: "text", text: "what is a socket?" }]);
 });
 
-test("history renders user, assistant text, tool call name+JSON args and tool result text in order before the latest user message", () => {
+test("history renders a leading user message unlabelled, then closes a segment at each later user message", () => {
 	const messages: Message[] = [
 		system({ content: "p", toolsAdded: [READ_TOOL] }),
 		user([{ type: "text", text: "open notes.md" }]),
@@ -87,15 +88,14 @@ test("history renders user, assistant text, tool call name+JSON args and tool re
 		assistant([{ type: "text", text: "It has a heading." }]),
 		user("summarise it"),
 	];
-	const expected = [
-		"[user]\nopen notes.md",
+	const history = [
 		"[assistant]\nReading it.",
 		'[tool call mcp__learnharness__read] {"path":"notes.md"}',
 		"[tool result mcp__learnharness__read]\n# Notes",
 		"[assistant]\nIt has a heading.",
 		"[user]\nsummarise it",
 	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "open notes.md" }, { type: "text", text: history }]);
 });
 
 test("error tool results are marked as errors in the replay", () => {
@@ -106,13 +106,8 @@ test("error tool results are marked as errors in the replay", () => {
 		toolResult("read", [{ type: "text", text: "ENOENT" }], true),
 		user("why?"),
 	];
-	const expected = [
-		"[user]\nopen missing.md",
-		'[tool call mcp__learnharness__read] {"path":"missing.md"}',
-		"[tool result mcp__learnharness__read error]\nENOENT",
-		"[user]\nwhy?",
-	].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	const history = ['[tool call mcp__learnharness__read] {"path":"missing.md"}', "[tool result mcp__learnharness__read error]\nENOENT", "[user]\nwhy?"].join("\n\n");
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "open missing.md" }, { type: "text", text: history }]);
 });
 
 test("images in user and tool-result content become base64 image blocks", () => {
@@ -127,7 +122,7 @@ test("images in user and tool-result content become base64 image blocks", () => 
 		user("compare"),
 	];
 	assert.deepEqual(toClaudeInput(messages).userContent, [
-		{ type: "text", text: "[user]\nlook" },
+		{ type: "text", text: "look" },
 		{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
 		{ type: "text", text: "[tool call mcp__learnharness__screenshot] {}\n\n[tool result mcp__learnharness__screenshot]" },
 		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
@@ -142,8 +137,8 @@ test("transcript ending on a tool result renders as history with no trailing use
 		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]),
 		toolResult("read", [{ type: "text", text: "# Notes" }]),
 	];
-	const expected = ["[user]\nopen notes.md", '[tool call mcp__learnharness__read] {"path":"notes.md"}', "[tool result mcp__learnharness__read]\n# Notes"].join("\n\n");
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	const history = ['[tool call mcp__learnharness__read] {"path":"notes.md"}', "[tool result mcp__learnharness__read]\n# Notes"].join("\n\n");
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "open notes.md" }, { type: "text", text: history }]);
 });
 
 test("a same-name call from a different provider and its result retain their original labels", () => {
@@ -155,15 +150,14 @@ test("a same-name call from a different provider and its result retain their ori
 		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "b" } }]),
 		toolResult("read", [{ type: "text", text: "B" }]),
 	];
-	const expected = [
-		"[user]\ncompare notes",
+	const history = [
 		'[tool call read] {"path":"a"}',
 		"[tool result read]\nA",
 		'[tool call mcp__learnharness__read] {"path":"b"}',
 		"[tool result mcp__learnharness__read]\nB",
 	].join("\n\n");
 	const canonical = JSON.stringify(messages);
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "compare notes" }, { type: "text", text: history }]);
 	assert.equal(JSON.stringify(messages), canonical);
 });
 
@@ -240,15 +234,10 @@ test("a previously declared tool no longer exposed by the new child keeps its or
 		system({ toolsRemoved: [{ name: "read" }] }),
 		user("next"),
 	];
-	const expected = [
-		"[user]\nopen notes.md",
-		'[tool call read] {"path":"notes.md"}',
-		"[tool result read]\n# Notes",
-		"[user]\nnext",
-	].join("\n\n");
+	const history = ['[tool call read] {"path":"notes.md"}', "[tool result read]\n# Notes", "[user]\nnext"].join("\n\n");
 	const input = toClaudeInput(messages);
 	assert.deepEqual(input.tools, []);
-	assert.deepEqual(input.userContent, [{ type: "text", text: expected }]);
+	assert.deepEqual(input.userContent, [{ type: "text", text: "open notes.md" }, { type: "text", text: history }]);
 });
 
 test("thinking blocks are omitted from replay", () => {
@@ -260,7 +249,144 @@ test("thinking blocks are omitted from replay", () => {
 		]),
 		user("bye"),
 	];
-	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "[user]\nhi\n\n[assistant]\nHello.\n\n[user]\nbye" }]);
+	assert.deepEqual(toClaudeInput(messages).userContent, [{ type: "text", text: "hi" }, { type: "text", text: "[assistant]\nHello.\n\n[user]\nbye" }]);
+});
+
+test("replay closes a text block after each user message", () => {
+	const messages: Message[] = [
+		user("A"),
+		assistant([{ type: "text", text: "x" }]),
+		user("B"),
+		assistant([{ type: "toolCall", id: "t-1", name: "t", arguments: {} }]),
+		toolResult("t", [{ type: "text", text: "r" }]),
+		user("C"),
+	];
+	assert.deepEqual(toClaudeInput(messages).userContent, [
+		{ type: "text", text: "A" },
+		{ type: "text", text: "[assistant]\nx\n\n[user]\nB" },
+		{ type: "text", text: "[tool call t] {}\n\n[tool result t]\nr\n\n[user]\nC" },
+	]);
+});
+
+test("append-only replay preserves a user-ending prefix with unchanged tool labels", () => {
+	const turns: Message[][] = [
+		[user([{ type: "text", text: "Teach me TCP." }, { type: "image", data: "AAAA", mimeType: "image/png" }])],
+		[assistant([{ type: "text", text: "Lesson one." }, { type: "toolCall", id: "quiz-1", name: "quiz", arguments: { question: "Q1?" } }]), toolResult("quiz", [{ type: "text", text: "answer one" }])],
+		[assistant([{ type: "text", text: "Lesson two." }]), user("why does SYN use a sequence number?")],
+		[assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]), toolResult("read", [{ type: "text", text: "# Notes" }]), assistant([{ type: "text", text: "Because..." }]), user("next")],
+		[assistant([{ type: "text", text: "Lesson three." }]), user("thanks")],
+	];
+	let history: Message[] = [system({ toolsAdded: [READ_TOOL] })];
+	let previous: ReturnType<typeof toClaudeInput>["userContent"] | undefined;
+	for (const turn of turns) {
+		history = [...history, ...turn];
+		const current = toClaudeInput(history).userContent;
+		if (previous) assert.deepEqual(current.slice(0, previous.length), previous);
+		previous = history.at(-1)?.role === "user" ? current : undefined;
+	}
+});
+
+test("a leading user preserves interleaved text and images on replay", () => {
+	const leading = user([
+		{ type: "text", text: "Compare these diagrams." },
+		{ type: "image", data: "AAAA", mimeType: "image/png" },
+		{ type: "text", text: "The second shows the response." },
+		{ type: "image", data: "BBBB", mimeType: "image/jpeg" },
+	]);
+	const first = toClaudeInput([leading]).userContent;
+	assert.deepEqual(first, [
+		{ type: "text", text: "Compare these diagrams." },
+		{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+		{ type: "text", text: "The second shows the response." },
+		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
+	]);
+	assert.deepEqual(toClaudeInput([leading, assistant([{ type: "text", text: "They differ." }]), user("How?")]).userContent, [
+		...first,
+		{ type: "text", text: "[assistant]\nThey differ.\n\n[user]\nHow?" },
+	]);
+});
+
+test("a history starting with an assistant labels its first user and closes the segment", () => {
+	const messages = [assistant([{ type: "text", text: "Welcome." }]), user("Start here.")];
+	const first = toClaudeInput(messages).userContent;
+	assert.deepEqual(first, [{ type: "text", text: "[assistant]\nWelcome.\n\n[user]\nStart here." }]);
+	assert.deepEqual(toClaudeInput([...messages, assistant([{ type: "text", text: "Ready." }]), user("Next")]).userContent, [
+		...first,
+		{ type: "text", text: "[assistant]\nReady.\n\n[user]\nNext" },
+	]);
+});
+
+test("extension after a text tool result grows only the open tail segment", () => {
+	const history = [
+		system({ toolsAdded: [READ_TOOL] }),
+		user("Read the notes."),
+		assistant([{ type: "text", text: "Which file?" }]),
+		user("notes.md"),
+		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: { path: "notes.md" } }]),
+		toolResult("read", [{ type: "text", text: "# Notes" }]),
+	];
+	const closed = [{ type: "text", text: "Read the notes." }, { type: "text", text: "[assistant]\nWhich file?\n\n[user]\nnotes.md" }];
+	const tail = '[tool call mcp__learnharness__read] {"path":"notes.md"}\n\n[tool result mcp__learnharness__read]\n# Notes';
+	assert.deepEqual(toClaudeInput(history).userContent, [...closed, { type: "text", text: tail }]);
+	assert.deepEqual(toClaudeInput([...history, assistant([{ type: "text", text: "Found it." }]), user("Summarise it.")]).userContent, [
+		...closed,
+		{ type: "text", text: `${tail}\n\n[assistant]\nFound it.\n\n[user]\nSummarise it.` },
+	]);
+});
+
+test("extension after a tool result ending in an image preserves even the open segment's blocks", () => {
+	const history = [
+		system({ toolsAdded: [SCREENSHOT_TOOL] }),
+		user("Show the diagram."),
+		assistant([{ type: "toolCall", id: "screenshot-1", name: "screenshot", arguments: {} }]),
+		toolResult("screenshot", [{ type: "image", data: "BBBB", mimeType: "image/jpeg" }]),
+	];
+	const first = toClaudeInput(history).userContent;
+	assert.deepEqual(first, [
+		{ type: "text", text: "Show the diagram." },
+		{ type: "text", text: "[tool call mcp__learnharness__screenshot] {}\n\n[tool result mcp__learnharness__screenshot]" },
+		{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "BBBB" } },
+	]);
+	assert.deepEqual(toClaudeInput([...history, user("Explain it.")]).userContent, [
+		...first,
+		{ type: "text", text: "[user]\nExplain it." },
+	]);
+});
+
+test("a projected side-question reference closes a replay segment like a user message", () => {
+	const reference: LhMarkerMessage = {
+		id: "side-1", role: "custom", customType: "side-question", content: "[Side question] What does DNS do?", display: false, details: null, timestamp: 0,
+	};
+	const history = [user("Teach me networking."), assistant([{ type: "text", text: "Let's start with DNS." }]), reference];
+	const first = toClaudeInput(toLlmMessages(history)).userContent;
+	assert.deepEqual(first, [
+		{ type: "text", text: "Teach me networking." },
+		{ type: "text", text: "[assistant]\nLet's start with DNS.\n\n[user]\n[Side question] What does DNS do?" },
+	]);
+	assert.deepEqual(toClaudeInput(toLlmMessages([...history, assistant([{ type: "text", text: "It resolves names." }]), user("Next")])).userContent, [
+		...first,
+		{ type: "text", text: "[assistant]\nIt resolves names.\n\n[user]\nNext" },
+	]);
+});
+
+test("later ambiguous tools can change labels in an earlier closed segment", () => {
+	const mcpName = "mcp__learnharness__read";
+	const history = [
+		system({ toolsAdded: [READ_TOOL] }),
+		user("Open the notes."),
+		assistant([{ type: "toolCall", id: "read-1", name: "read", arguments: {} }]),
+		toolResult("read", [{ type: "text", text: "# Notes" }]),
+		user("Summarise the notes."),
+	];
+	const first = toClaudeInput(history);
+	const leading = { type: "text", text: "Open the notes." };
+	const closed = (name: string) => ({ type: "text", text: `[tool call ${name}] {}\n\n[tool result ${name}]\n# Notes\n\n[user]\nSummarise the notes.` });
+	assert.deepEqual(first.userContent, [leading, closed(mcpName)]);
+	for (const [reason, id, name] of [["duplicate call ID", "read-1", "read"], ["literal MCP label", "read-2", mcpName]] as const) {
+		const extended = toClaudeInput([...history, assistant([{ type: "toolCall", id, name, arguments: {} }]), user("Next")]);
+		assert.deepEqual(extended.tools, first.tools, reason);
+		assert.deepEqual(extended.userContent, [leading, closed("read"), { type: "text", text: `[tool call ${name}] {}\n\n[user]\nNext` }], reason);
+	}
 });
 
 test('toStreamJsonLine emits {"type":"user","message":{"role":"user","content":[...]}}', () => {

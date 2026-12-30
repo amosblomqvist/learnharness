@@ -122,7 +122,7 @@ test('Edit appears only after reveal, updates the displayed card in place, and l
     h.click('Reveal answer'); await flush();
     editButton().focus(); h.click('Edit');
     assert.equal(h.document.activeElement, h.root, 'the dialog returns focus to the review, not the Edit button');
-    assert.equal(h.edits[0].card.id, 't1'); await flush();
+    await flush(); assert.equal(h.edits[0].card.id, 't1');
     h.edits[0].onSaved({ question: 'NEW QUESTION', answer: 'NEW ANSWER' });
     assert.ok(h.card.textContent.includes('NEW QUESTION') && h.card.textContent.includes('NEW ANSWER'));
     assert.equal(h.card.textContent.includes('SECRET ANSWER'), false);

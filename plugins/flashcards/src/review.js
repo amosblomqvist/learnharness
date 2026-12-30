@@ -51,7 +51,13 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
     active?.close();
     if (owner.signal.aborted) return;
     const session = lifetime(owner.signal);
-    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard });
+    let updateRevealed = () => {};
+    const sameCue = (a, b) => a.propositionId === b.propositionId && a.cueId === b.cueId;
+    const onRephrased = (ids, saved) => {
+      for (const cue of cards ?? []) if (sameCue(cue, ids)) Object.assign(cue, saved);
+      updateRevealed(ids, saved);
+    };
+    const sideQuestions = createSideQuestions({ ctx, signal: session.signal, button, editCard, rephraseCard, onRephrased });
     // Progress belongs to the logical session, not a replayable presentation.
     let practiceIndex = 0;
     // A rephrased card changes this copy, never the caller's snapshot.
@@ -70,6 +76,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
       // Its lifetime is narrower than the logical review session.
       if (closed || session.signal.aborted || hostSignal.aborted) return;
       const content = lifetime(session.signal, hostSignal);
+      sideQuestions.mountPresentation(content.signal);
       const root = el("div", `fc-root fc-review-surface${practice ? " fc-practice-surface" : ""}`);
       root.tabIndex = -1;
       const stage = el("div", "fc-review-stage"), title = el("h2", "fc-review-title");
@@ -117,7 +124,8 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
             Object.assign(ticket, saved);
             shownQuestion.update({ text: saved.question }); shownAnswer.update({ text: saved.answer });
           };
-          sideQuestions.mountAction(card, ticket, cs, show);
+          updateRevealed = (ids, saved) => { if (!cs.aborted && sameCue(ticket, ids)) show(saved); };
+          sideQuestions.mountAction(card, ticket, cs);
           return show;
         };
         return { reveal, actions, error };
@@ -199,7 +207,7 @@ export function createReviewController({ ctx, signal, button, markdown, editCard
                 if (ratingBusy || cs.aborted) return;
                 // The dialog returns focus here, keeping the rating keys usable.
                 focusOwned(); error.textContent = "";
-                try { await editCard(ticket, cs, show); }
+                try { await sideQuestions.openEditor((until, closed) => editCard(ticket, until, saved => { if (!cs.aborted) onRephrased(ticket, saved); }, closed), () => !cs.aborted, cs); }
                 catch (cause) { if (!cs.aborted) error.textContent = message(cause); }
               }, cs, { variant: "ghost" });
               rateAction = async rating => {
