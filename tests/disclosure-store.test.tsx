@@ -196,6 +196,29 @@ describe("keyboard toggles and setting changes", () => {
 			await view.unmount();
 		}
 	});
+
+	it("only collapsing an open, pinned Thinking toggle returns to the block, before it closes", async () => {
+		for (const [open, displaced] of [[false, true], [true, false], [true, true]] as const) {
+			const returns: { target: HTMLElement; expanded: string | null }[] = [];
+			let trigger: HTMLButtonElement;
+			const view = await mount({ agentThinking: open }, <Reasoning>
+				<ReasoningTrigger data-testid="r" onPinnedCollapse={target => returns.push({ target, expanded: trigger.getAttribute("aria-expanded") })} />
+				<ReasoningContent>long thought</ReasoningContent>
+			</Reasoning>);
+			trigger = view.host.querySelector<HTMLButtonElement>('[data-testid="r"]')!;
+			const block = trigger.parentElement!;
+			const top = (y: number) => () => ({ top: y }) as DOMRect;
+			block.getBoundingClientRect = top(displaced ? -800 : 40);
+			trigger.getBoundingClientRect = top(40);
+			try {
+				await act(async () => trigger.click());
+				assert.equal(trigger.getAttribute("aria-expanded"), String(!open));
+				assert.deepEqual(returns, open && displaced ? [{ target: block, expanded: "true" }] : [], `open=${open}, displaced=${displaced}`);
+			} finally {
+				await view.unmount();
+			}
+		}
+	});
 });
 
 describe("agent thinking after its stream ends", () => {

@@ -89,6 +89,37 @@ describe("desktop development startup", () => {
 	});
 });
 
+describe("desktop hardware acceleration opt-out", () => {
+	function startupCalls(env: Record<string, string>) {
+		const calls: string[] = [];
+		const app = {
+			setName() {}, on() {}, requestSingleInstanceLock: () => true,
+			disableHardwareAcceleration() { calls.push("disableHardwareAcceleration"); },
+			whenReady() {
+				calls.push("whenReady");
+				// Stop the normal boot at this barrier, before starting its server.
+				return new Promise<void>(() => {});
+			},
+		};
+		runInNewContext(mainSource, {
+			require: (id: string) => id === "electron" ? { app } : mainRequire(id),
+			process: { platform: "linux", argv: [], env, on() {} },
+			__dirname: dirname(mainFile),
+		}, { filename: mainFile });
+		return calls;
+	}
+
+	it("LH_DISABLE_GPU=1 requests hardware acceleration off before waiting for app readiness", () => {
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "1" }), ["disableHardwareAcceleration", "whenReady"]);
+	});
+
+	it("does not request hardware acceleration off when the variable is unset or not exactly 1", () => {
+		assert.deepEqual(startupCalls({}), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "0" }), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "true" }), ["whenReady"]);
+	});
+});
+
 describe("desktop appearance boot and IPC", () => {
 	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
 		const origin = "http://127.0.0.1:9000";

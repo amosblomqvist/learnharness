@@ -11,10 +11,13 @@ it("one appendable queue stays three-wide across same-tick selections, refilling
 	const calls: { file: File; resolve: (rows: NotesImportResult[]) => void; reject: (error: Error) => void }[] = [];
 	const queue = createNotesImportQueue(async (files) => new Promise((resolve, reject) => { assert.equal(files.length, 1); calls.push({ file: files[0]!, resolve, reject }); }));
 	queue.append([file("a.md"), file("b.md"), file("c.md"), file("d.md")]);
+	const first = queue.getSnapshot();
 	queue.append([file("e.md"), file("f.md")]);
+	assert.deepEqual(queue.getSnapshot().files, ["a.md", "b.md", "c.md", "d.md", "e.md", "f.md"].map((path, id) => ({ id, path, state: id < 3 ? "running" : "waiting" })));
 	assert.equal(calls.length, 3);
 	calls[1]!.resolve([success("b.md")]); await tick();
 	assert.equal(calls.length, 4); assert.equal(calls[3]!.file.name, "d.md");
+	assert.deepEqual(queue.getSnapshot().files.map(({ state }) => state), ["running", "done", "running", "running", "waiting", "waiting"]);
 	calls[2]!.reject(new Error("lost response")); await tick();
 	assert.equal(calls.length, 5); assert.equal(calls[4]!.file.name, "e.md");
 	calls[3]!.resolve([success("d.md")]); await tick();
@@ -26,18 +29,26 @@ it("one appendable queue stays three-wide across same-tick selections, refilling
 	assert.equal(queue.getSnapshot().importing, false); assert.equal(queue.getSnapshot().completion, 1);
 	assert.deepEqual(queue.getSnapshot().errors, ["c.md: lost response"]);
 	assert.equal(calls.length, 6, "no automatic retry");
+	assert.deepEqual(queue.getSnapshot().files.map(({ state }) => state), ["done", "done", "failed", "done", "done", "done"]);
+	assert.deepEqual(first.files.map(({ state }) => state), ["running", "running", "running", "waiting"]);
+	queue.append([file("next.md")]);
+	assert.deepEqual(queue.getSnapshot().files, [{ id: 0, path: "next.md", state: "running" }]);
+	calls[6]!.resolve([success("next.md")]); await tick();
 });
 
 it("errors/notices keep selection order across appends even when requests settle backwards", async () => {
 	const pending: ((results: NotesImportResult[]) => void)[] = [];
 	const queue = createNotesImportQueue(async () => new Promise((resolve) => pending.push(resolve)));
 	queue.append([file("same.md", "A/same.md"), file("same.md", "B/same.md")]);
-	queue.append([file("c.pdf", "B/c.pdf")]);
+	queue.append([file("c.pdf", "B/c.pdf"), file("d.md")]);
 	pending[2]!([{ ...success("B/c.pdf"), notice: "Scanner caveat" }]);
 	pending[1]!([{ requestIndex: 0, filePath: "B/same.md", ok: false, outcome: "partial", error: "second" }]);
 	pending[0]!([{ requestIndex: 0, filePath: "A/same.md", ok: false, outcome: "busy", error: "first" }]);
 	await tick();
-	assert.deepEqual(queue.getSnapshot().errors, ["A/same.md: first", "B/same.md: second"]);
+	pending[3]!([{ requestIndex: 0, filePath: "d.md", ok: false, outcome: "aborted", error: "stopped" }]);
+	await tick();
+	assert.deepEqual(queue.getSnapshot().files.map(({ state }) => state), ["failed", "failed", "done", "failed"]);
+	assert.deepEqual(queue.getSnapshot().errors, ["A/same.md: first", "B/same.md: second", "d.md: stopped"]);
 	assert.deepEqual(queue.getSnapshot().notices, ["B/c.pdf: Scanner caveat"]);
 });
 
@@ -92,7 +103,7 @@ it("the queue uploads every accepted extension, including the expanded text type
 	queue.append(names.map((name) => file(name)));
 	await tick();
 	assert.deepEqual(sent, names);
-	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1 });
+	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1, files: names.map((path, id) => ({ id, path, state: "done" })) });
 });
 
 it("the file type check comes before the size check", () => {
@@ -160,6 +171,7 @@ it("in one pick the too-big file keeps its own line, hidden files stay silent, s
 	]);
 	await tick();
 	assert.deepEqual(paths, ["Course/notes.md", "Course/slides.pdf"]);
+	assert.deepEqual(queue.getSnapshot().files.map(({ path }) => path), paths);
 	assert.deepEqual(queue.getSnapshot().errors, [
 		"Skipped 2 files that aren't text, Markdown, or PDF (.java, .class).",
 		"Course/big.md: Too big. Max 25 MB.",
@@ -187,14 +199,14 @@ it("an all-skipped selection publishes completion without validation errors or u
 	Object.defineProperty(oversized, "size", { value: Number.MAX_SAFE_INTEGER });
 	queue.append([file("config", "Vault/.git/config"), file(".draft.md", "Vault/.draft.md"), oversized]);
 	assert.equal(publications, 1);
-	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1 });
+	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1, files: [] });
 	await tick();
 	assert.deepEqual(paths, []);
 	assert.equal(publications, 1, "no asynchronous settlement for skipped files");
 	queue.append([file("notes.md")]);
 	await tick();
 	assert.deepEqual(paths, ["notes.md"]);
-	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 2 });
+	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 2, files: [{ id: 0, path: "notes.md", state: "done" }] });
 	unsubscribe();
 });
 
@@ -205,11 +217,11 @@ it("an all-skipped append does not complete or disturb an active import", async 
 	queue.append([file("notes.md")]);
 	queue.append([file("config", "Vault/.git/config"), file(".draft.md", "Vault/.draft.md")]);
 	assert.equal(calls, 1);
-	assert.deepEqual(queue.getSnapshot(), { importing: true, errors: [], notices: [], completion: 0 });
+	assert.deepEqual(queue.getSnapshot(), { importing: true, errors: [], notices: [], completion: 0, files: [{ id: 0, path: "notes.md", state: "running" }] });
 	resolve([success("notes.md")]);
 	await tick();
 	assert.equal(calls, 1);
-	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1 });
+	assert.deepEqual(queue.getSnapshot(), { importing: false, errors: [], notices: [], completion: 1, files: [{ id: 0, path: "notes.md", state: "done" }] });
 });
 
 it("synchronous transport failures settle one wave once without reentrant pump recursion", async () => {
@@ -219,4 +231,36 @@ it("synchronous transport failures settle one wave once without reentrant pump r
 	await tick();
 	assert.equal(calls, 4); assert.equal(queue.getSnapshot().completion, 1); assert.equal(queue.getSnapshot().importing, false);
 	assert.equal(queue.getSnapshot().errors.length, 4);
+});
+
+it("cancel removes only waiting files and dismiss clears only idle rows", async () => {
+	const calls = new Map<string, (rows: NotesImportResult[]) => void>();
+	const queue = createNotesImportQueue(([f]) => new Promise((resolve) => calls.set(f!.name, resolve)));
+	queue.append(["a.md", "b.md", "c.md", "skip.md", "e.md", "unsupported.png"].map((name) => file(name)));
+	const running = queue.getSnapshot();
+	queue.cancel(0);
+	queue.cancel(99);
+	queue.dismiss();
+	assert.equal(queue.getSnapshot(), running);
+	queue.cancel(3);
+	const cancelled = queue.getSnapshot();
+	assert.equal(cancelled.files[3]?.state, "cancelled");
+	assert.equal(cancelled.completion, 0);
+	assert.deepEqual(cancelled.errors, running.errors);
+	assert.deepEqual(cancelled.notices, []);
+	calls.get("a.md")!([{ ...success("a.md"), notice: "Scanner caveat" }]);
+	await tick();
+	assert.deepEqual([...calls.keys()], ["a.md", "b.md", "c.md", "e.md"]);
+	for (const name of ["b.md", "c.md", "e.md"]) calls.get(name)!([success(name)]);
+	await tick();
+	const finished = queue.getSnapshot();
+	assert.equal(finished.completion, 1);
+	assert.deepEqual(finished.files.map(({ state }) => state), ["done", "done", "done", "cancelled", "done"]);
+	queue.cancel(0);
+	assert.equal(queue.getSnapshot(), finished);
+	queue.dismiss();
+	const dismissed = queue.getSnapshot();
+	assert.deepEqual(dismissed, { ...finished, files: [] });
+	queue.dismiss();
+	assert.equal(queue.getSnapshot(), dismissed);
 });
