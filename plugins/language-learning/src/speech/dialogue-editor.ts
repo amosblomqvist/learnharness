@@ -8,7 +8,6 @@ import { dialogueOptionSeed } from "../option-order.ts";
 import { DEFAULT_CONFIDENCE } from "./confidence.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
 import type { ShowQuestions } from "./settings-shape.ts";
-import { dontKnowButton } from "./dont-know.ts";
 import { ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 import { bindConfidenceKeys, editorEntry, editorKeys } from "./editor-keys.ts";
 import { createOpenLatch, type WhenOpen } from "./practice-audio.ts";
@@ -35,7 +34,7 @@ export function readDrafts(answer: PluginQuestionAnswerState, count: number): Qu
  * drafts must survive it so a later full playback brings the answers back. */
 export function adoptDrafts(current: readonly QuestionDraft[], answer: PluginQuestionAnswerState, count: number): QuestionDraft[] {
   const incoming = readDrafts(answer, count);
-  return incoming.some(draft => draft.choice !== undefined || draft.text !== undefined || draft.dontKnow || draft.confidence !== undefined) ? incoming : [...current];
+  return incoming.some(draft => draft.choice !== undefined || draft.text !== undefined || draft.confidence !== undefined) ? incoming : [...current];
 }
 
 /** Whether the questions show. With "after playback" they appear after the first full playback
@@ -45,13 +44,13 @@ export function questionsShown(showQuestions: ShowQuestions | undefined, record:
 }
 
 const answered = (question: DialogueQuestion, draft: QuestionDraft | undefined) =>
-  question.format === "choice" ? draft?.choice !== undefined : !!draft?.dontKnow || /\S/.test(draft?.text ?? "");
+  question.format === "choice" ? draft?.choice !== undefined : /\S/.test(draft?.text ?? "");
 
 /** Ready needs one full playback of the whole dialogue and an answer to every question, or the
  * learner's Continue another way. Partial drafts are kept as unready. */
 export function dialogueAnswerState(questions: readonly DialogueQuestion[], drafts: readonly QuestionDraft[], record: PlaybackRecord): PluginQuestionAnswerState {
   if (record.audioUnavailable) return { status: "ready", value: { status: "audio_unavailable" } };
-  const started = drafts.some(draft => draft.choice !== undefined || draft.dontKnow || (draft.text ?? "") !== "" || (draft.confidence ?? DEFAULT_CONFIDENCE) !== DEFAULT_CONFIDENCE);
+  const started = drafts.some(draft => draft.choice !== undefined || (draft.text ?? "") !== "" || (draft.confidence ?? DEFAULT_CONFIDENCE) !== DEFAULT_CONFIDENCE);
   if (!started) return { status: "empty" };
   const answers = questions.map((question, index): JsonValue => {
     const draft = drafts[index];
@@ -60,7 +59,6 @@ export function dialogueAnswerState(questions: readonly DialogueQuestion[], draf
       if (draft?.choice !== undefined) return { choice: draft.choice, confidence };
       return confidence === DEFAULT_CONFIDENCE ? {} : { confidence };
     }
-    if (draft?.dontKnow) return { dontKnow: true };
     return draft?.text !== undefined ? { text: draft.text } : {};
   });
   const playback: JsonValue = {
@@ -91,7 +89,6 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
   const choices: (ReturnType<typeof mountSingleChoice> | undefined)[] = [];
   const textareas: (HTMLTextAreaElement | undefined)[] = [];
   const pickers: { index: number; handle: PluginWidgetHandle<PluginConfidencePickerProps>; unbind(): void }[] = [];
-  const dontKnows: (ReturnType<typeof dontKnowButton> | undefined)[] = [];
   const shown = () => questionsShown(display.showQuestions(), store.get(props.questionId));
   const locked = () => disposed || !active || store.get(props.questionId).audioUnavailable;
 
@@ -124,21 +121,12 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
       // An answer may be in the language being learned or a meaning in another: its own direction.
       ownDirection(textarea);
       textarea.addEventListener("input", () => {
-        if (!active || drafts[index]?.dontKnow) return;
+        if (!active) return;
         drafts = drafts.map((draft, at) => at === index ? { text: textarea.value } : draft);
         publish();
       });
-      // One "I don't know" per recall question.
-      const dontKnow = dontKnowButton(document, () => {
-        if (!active || store.get(props.questionId).audioUnavailable) return;
-        drafts = drafts.map((draft, at) => at === index ? (draft.dontKnow ? { text: textarea.value } : { dontKnow: true }) : draft);
-        apply();
-        publish();
-      });
-      dontKnow.button.classList.add("lh-dont-know-fallback");
-      item.append(textarea, dontKnow.button);
+      item.append(textarea);
       textareas[index] = textarea;
-      dontKnows[index] = dontKnow;
     }
   });
 
@@ -168,10 +156,9 @@ export function mountDialogueEditor(container: HTMLElement, props: EditorProps<D
       choices[index]?.update();
       const textarea = textareas[index];
       if (textarea) {
-        if (!draft?.dontKnow && textarea.value !== (draft?.text ?? "")) textarea.value = draft?.text ?? "";
-        textarea.disabled = disabled || !!draft?.dontKnow;
+        if (textarea.value !== (draft?.text ?? "")) textarea.value = draft?.text ?? "";
+        textarea.disabled = disabled;
       }
-      dontKnows[index]?.set(!!draft?.dontKnow, disabled);
     });
   };
   const publish = () => {

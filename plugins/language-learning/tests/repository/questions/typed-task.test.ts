@@ -32,13 +32,12 @@ it("names its tools typed_probe and typed_question with the approved description
   assert.equal(typedDefinition.showThinking, false);
 });
 
-it("the editor is ready with typed words or the I don't know press", () => {
+it("the editor is ready with typed words, and a draft saved with the old I don't know press comes back as those words", () => {
   assert.equal(TYPED_PLACEHOLDER, "Type your answer…");
   assert.deepEqual(typedAnswerState({}), { status: "empty" });
   assert.deepEqual(typedAnswerState({ text: "  " }), { status: "unready", value: { text: "  " } });
   assert.deepEqual(typedAnswerState({ text: "我要" }), { status: "ready", value: { text: "我要" } });
-  assert.deepEqual(typedAnswerState({ text: "我要", dontKnow: true }), { status: "ready", value: { dontKnow: true } });
-  assert.deepEqual(readTypedDraft({ status: "ready", value: { dontKnow: true } }), { dontKnow: true });
+  assert.deepEqual(readTypedDraft({ status: "ready", value: { dontKnow: true } }), { text: "I don't know" });
   assert.deepEqual(readTypedDraft({ status: "unready", value: { text: "a" } }), { text: "a" });
   assert.deepEqual(readTypedDraft({ status: "empty" }), {});
 });

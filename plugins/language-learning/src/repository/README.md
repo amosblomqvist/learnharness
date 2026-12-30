@@ -162,14 +162,14 @@ saved map stay unlettered, and the extractor does not read display letters. In a
 Left/Right adjusts Confidence, and Tab leaves the options without stopping on the slider. The answered quiz uses the
 app's **Why** section; a skipped quiz or pick drill shows the options with no selection and the app's muted skip line.
 
-In a lesson, typed tasks and correction scenes put **I don't know** beside **Submit**. Tab skips it on the way out of
-the box; once it is pressed, Tab goes from it to any control in the card that still works, such as the player. Press
-Down with the caret at the end of the answer and nothing selected to reach it, and Up to return while the box is
-unlocked. Space toggles it. In practice, typed drills, story turns and dictogloss have no such button: the learner
-types "I don't know" ("don't know" and "idk" count too) as the whole answer, and it is sent and saved as the same
-press. When those words are the solution, or the word being tested is "know", they are an ordinary answer.
+Typed answers have no **I don't know** button, in lessons or in practice. A learner who doesn't know guesses, or types
+that they don't know. In practice, typed drills, story turns and dictogloss send and save "I don't know" ("don't know"
+and "idk" count too), typed as the whole answer, like a press of the dashed row. When those words are the solution, or
+the word being tested is "know", they are an ordinary answer.
 When the solution holds "know" and a tested word is named only by its id, the card looks the word up first: until it
 knows, **Submit** waits for those words only, and a failed look-up is shown and tried again.
+In a lesson the tutor gets the words as typed. Lesson answers saved when typed tasks had the button still show the muted
+skip line, and a draft from then comes back as the words in the box.
 **Give me a start** and **Skip and show text** are in their cards. Answered typed tasks, typed drills and story turns
 show the learner's reply in the app's **Your answer** block, or the muted skip line. A scene keeps its reply bubble and
 a dictogloss its rebuild, under **Your version**.

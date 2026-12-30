@@ -173,12 +173,9 @@ plugin keeps the key; use **Delete** to remove it.
   Regenerate is also
   offered in the answered card's replay. Each new take uses ElevenLabs credits, and there is
   no confirmation or limit. The agent is not told.
-- Free recall has an **I don't know** button beside **Submit**. Tab skips it on the way out of the box;
-  once it is pressed, Tab goes from it to the player. Use Down with the caret at the end of the box and
-  nothing selected to reach it, and Up to return while the box is unlocked. Space toggles the press.
-  Pressing it locks the box; pressing it again brings the typed text back. The press also waits for one
-  full playback. The agent receives `dontKnow`, a genuine gap and never a wrong answer, and the
-  repository records it as "does not know" for the items in `payload.target`.
+- Free recall has no **I don't know** button: a learner who doesn't know guesses, or types that they don't
+  know, and the agent gets the words. Answers saved when it had one hold `dontKnow`. They still show the muted
+  skip line, and the repository records them as "does not know" for the items in `payload.target`.
 - Multiple choice uses the app's option rows and **Confidence** slider. Up/Down moves between options;
   Left/Right changes Confidence for the focused question. Tab leaves the option list without stopping on
   the slider; it still reaches other questions and audio controls. Free recall has no Confidence slider.
@@ -212,7 +209,7 @@ plugin keeps the key; use **Delete** to remove it.
   system, the bars stand still. The same row and marks appear during replay on the answered card.
 - The 1–4 questions are shown from the start, or after the first full playback when
   **Show questions** says so. Each is multiple choice or free recall; they are submitted
-  together. Each free recall question keeps its own **I don't know** button under its box; multiple choice has none.
+  together. Neither kind has an **I don't know** button.
 - After answering, each **Why** or **Answer** section stays with its own question. Free recall shows **Your answer**
   or the muted skip line just above its **Answer**. The header shows how many multiple
   choice questions were right, such as **2 of 3 correct**. The transcript follows the questions
@@ -311,9 +308,9 @@ Validation rejects spoken text longer than the model accepts, a language whose b
 the model does not list, mismatched options, and options/explanation on recall.
 
 Saved answers are `{status: "answered", choice | text | dontKnow: true, playbackRates}` or
-`{status: "audio_unavailable"}`. `dontKnow` is for recall only. `playbackRates` lists the speeds at which playback
-started. Grading returns observations: `modality: "listening"`, `correct` for choice,
-`playbackRates`, `slowPlaybackUsed`, `dontKnow: true` for an "I don't know" press, or
+`{status: "audio_unavailable"}`. `dontKnow` is only in recall answers saved when free recall had
+an "I don't know" button. `playbackRates` lists the speeds at which playback started. Grading returns observations: `modality: "listening"`, `correct` for choice,
+`playbackRates`, `slowPlaybackUsed`, `dontKnow: true` for such a saved press, or
 `outcome: "audio_unavailable"` with `assessment: "unassessed"`. Free recall is judged by
 the teacher. A choice answer also
 saves `confidence`, the slider's value (0, 30, 50, 70, 90 or 100). The agent's instructions say
@@ -369,7 +366,7 @@ Saved answers are `{status: "answered", answers, playback}` with one `{choice, c
 `{status: "audio_unavailable"}`. `lineReplays` lists the lines played on their own, by
 1-based number, with a count and the speeds used. Grading returns
 `modality: "listening"`, `kind: "dialogue"`, a result per question (`correct` for
-choice, `dontKnow: true` for a recall question the learner did not know), `playbackRates`, `slowPlaybackUsed` and `lineReplays`, or
+choice, `dontKnow: true` for a recall question saved with the old press), `playbackRates`, `slowPlaybackUsed` and `lineReplays`, or
 `outcome: "audio_unavailable"` with `assessment: "unassessed"`.
 
 ## Where the code is

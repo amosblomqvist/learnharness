@@ -2,7 +2,7 @@ import type { JsonValue, PluginChoiceOption, PluginConfidencePickerProps, Plugin
 import type { EditorProps } from "./question-props.ts";
 import { optionKey, type ListeningPayload } from "./contract.ts";
 import type { PlaybackRecord, PlaybackStore } from "./playback-state.ts";
-import { DONT_KNOW_OPTION, mountTypedDontKnow } from "./dont-know.ts";
+import { DONT_KNOW_LABEL, DONT_KNOW_OPTION } from "./dont-know.ts";
 import { confidenceStop, DEFAULT_CONFIDENCE } from "./confidence.ts";
 import { answerText, ownDirection, rightToLeftRow } from "../repository/page/words-nodes.ts";
 import { bindConfidenceKeys, editorEntry, editorKeys, type OptionStop } from "./editor-keys.ts";
@@ -56,14 +56,15 @@ export function mountSingleChoice(node: HTMLElement, ui: OptionUi, label: string
   };
 }
 
-/** One question's unsent answer: a picked option, typed text, or a press of "I don't know". */
-export type QuestionDraft = { choice?: string; text?: string; dontKnow?: boolean; confidence?: PluginConfidenceValue };
+/** One question's unsent answer: a picked option or typed text. */
+export type QuestionDraft = { choice?: string; text?: string; confidence?: PluginConfidenceValue };
 
-/** A draft from a saved answer value; anything unreadable is an empty draft. */
+/** A draft from a saved answer value; anything unreadable is an empty draft. One from when typed answers had an "I don't
+ * know" button comes back as those words, which the learner can edit. */
 export function readQuestionDraft(value: unknown): QuestionDraft {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const record = value as Record<string, JsonValue>;
-  if (record.dontKnow === true) return { dontKnow: true };
+  if (record.dontKnow === true) return { text: DONT_KNOW_LABEL };
   const confidence = confidenceStop(record.confidence);
   return {
     ...(typeof record.choice === "string" ? { choice: record.choice } : {}),
@@ -81,7 +82,7 @@ function readDraft(answer: PluginQuestionAnswerState): QuestionDraft {
  * draft must survive it so a later full playback brings the answer back. */
 export function adoptDraft(current: QuestionDraft, answer: PluginQuestionAnswerState): QuestionDraft {
   const incoming = readDraft(answer);
-  if (incoming.choice !== undefined || incoming.text !== undefined || incoming.dontKnow) return incoming;
+  if (incoming.choice !== undefined || incoming.text !== undefined) return incoming;
   return incoming.confidence === undefined ? current : { ...current, confidence: incoming.confidence };
 }
 
@@ -96,8 +97,6 @@ export function answerState(format: ListeningPayload["format"], draft: QuestionD
     if (draft.choice === undefined) return confidence === DEFAULT_CONFIDENCE ? { status: "empty" } : { status: "unready", value: { status: "answered", confidence, playbackRates: rates } };
     return { status: listened ? "ready" : "unready", value: { status: "answered", choice: draft.choice, confidence, playbackRates: rates } };
   }
-  // "I don't know" also waits for one full playback: it says what was not understood on hearing.
-  if (draft.dontKnow) return { status: listened ? "ready" : "unready", value: { status: "answered", dontKnow: true, playbackRates: rates } };
   const text = draft.text ?? "";
   if (text === "") return { status: "empty" };
   return { status: listened && /\S/.test(text) ? "ready" : "unready", value: { status: "answered", text, playbackRates: rates } };
@@ -121,7 +120,6 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   let textarea: HTMLTextAreaElement | undefined;
   let picker: PluginWidgetHandle<PluginConfidencePickerProps> | undefined;
   let unbindConfidence: (() => void) | undefined;
-  let dontKnow: ReturnType<typeof mountTypedDontKnow> | undefined;
   const locked = () => disposed || !active || store.get(props.questionId).audioUnavailable;
 
   if (payload.format === "choice") {
@@ -150,17 +148,11 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     // An answer may be in the language being learned or a meaning in another: its own direction.
     ownDirection(textarea);
     textarea.addEventListener("input", () => {
-      if (!active || !textarea || draft.dontKnow) return;
+      if (!active || !textarea) return;
       draft = { text: textarea.value };
       publish();
     });
     root.append(textarea);
-    dontKnow = mountTypedDontKnow(root, textarea, props.submitRowContainer, () => {
-      if (locked() || !textarea) return;
-      draft = draft.dontKnow ? { text: textarea.value } : { dontKnow: true };
-      apply();
-      publish();
-    });
   }
 
   function pickerProps(): PluginConfidencePickerProps {
@@ -180,10 +172,9 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
   const apply = () => {
     choices?.update();
     if (textarea) {
-      if (!draft.dontKnow && textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
-      textarea.disabled = !active || store.get(props.questionId).audioUnavailable || !!draft.dontKnow;
+      if (textarea.value !== (draft.text ?? "")) textarea.value = draft.text ?? "";
+      textarea.disabled = !active || store.get(props.questionId).audioUnavailable;
     }
-    dontKnow?.set(!!draft.dontKnow, !active || store.get(props.questionId).audioUnavailable);
     picker?.update(pickerProps());
   };
   const publish = () => {
@@ -199,7 +190,6 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.removeEventListener("abort", dispose);
     unsubscribe();
     unbindConfidence?.();
-    dontKnow?.dispose();
     choices?.dispose();
     picker?.dispose();
     removeQuestion?.();
@@ -210,7 +200,7 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     props.signal.addEventListener("abort", dispose, { once: true });
     publish();
   }
-  const preferred = () => draft.dontKnow ? dontKnow?.button : textarea ?? choices?.node;
+  const preferred = () => textarea ?? choices?.node;
   const optionStops = choices ? [choices] : [];
   return {
     update(next) {
@@ -223,9 +213,9 @@ export function mountAnswerEditor(container: HTMLElement, props: EditorProps<Lis
     },
     focus() {
       if (disposed || !active) return;
-      editorEntry(root, preferred(), optionStops, dontKnow?.button)?.focus();
+      editorEntry(root, preferred(), optionStops)?.focus();
     },
-    handleKeyDown: editorKeys(root, preferred, optionStops, dontKnow?.button),
+    handleKeyDown: editorKeys(root, preferred, optionStops),
     dispose,
   };
 }

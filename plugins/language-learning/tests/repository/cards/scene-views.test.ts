@@ -73,7 +73,7 @@ test("a line written for the learner is tagged Written for you and has no awkwar
   assert.equal(all[1]!.querySelector(".lh-scene-mark--natural")!.textContent, "Vorfall");
 });
 
-test("the reply box sits in the scene under Your turn and the tutor's turn, with I don't know", () => {
+test("the reply box sits in the scene under Your turn and the tutor's turn, with no button there or beside Submit", () => {
   const root = document.createElement("div");
   const states: PluginQuestionAnswerState[] = [];
   const submitRowContainer = document.createElement("div");
@@ -86,14 +86,10 @@ test("the reply box sits in the scene under Your turn and the tutor's turn, with
   textarea.value = "Auch beim Kombi.";
   textarea.dispatchEvent(new document.defaultView!.Event("input"));
   assert.deepEqual(states.at(-1), { status: "ready", value: { text: "Auch beim Kombi." } });
-  const dontKnow = submitRowContainer.querySelector("button")!;
-  assert.equal(dontKnow.textContent, "I don't know");
-  assert.equal(root.querySelector("button"), null, "the host's submit row owns the toggle");
-  dontKnow.click();
-  assert.deepEqual(states.at(-1), { status: "ready", value: { dontKnow: true } });
+  assert.equal(root.querySelector("button"), null);
+  assert.equal(submitRowContainer.childElementCount, 0);
   handle.dispose();
   assert.equal(root.children.length, 0);
-  assert.equal(submitRowContainer.childElementCount, 0);
 });
 
 function answered(payload: ScenePayload, answer: SceneAnswer) {

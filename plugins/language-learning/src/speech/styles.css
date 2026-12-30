@@ -384,9 +384,6 @@
 .lh-setup--languages { min-height: 24rem; }
 
 /* A secondary toggle the same size as the host's adjacent Submit control. */
-.lh-dont-know-toggle { height: 2.25rem; padding: 0 0.875rem; border-radius: 6px; font-size: 0.875rem; font-weight: 500; white-space: nowrap; }
-.lh-dont-know-toggle[aria-pressed="true"], .lh-dont-know-toggle[aria-pressed="true"]:hover:not(:disabled) { border-color: var(--primary, #e6e6e6); background: var(--accent, #262626); color: var(--foreground, #e6e6e6); }
-.lh-dont-know-fallback { display: flex; margin-top: 0.5rem; }
 .lh-typed-dont-know { color: var(--muted-foreground, #8d8d8d); }
 
 /* The dictogloss card shares the speech transport and uses the drill's rebuild box. */

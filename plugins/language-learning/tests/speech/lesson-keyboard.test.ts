@@ -75,7 +75,7 @@ test("Tab reaches the player of an open listening or dialogue card from its answ
   const recall = await card("listening", { ...listening, format: "recall" });
   assert.deepEqual(recall.stops, ["Your answer", ...player]);
   const talk = await card("listening-dialogue", dialogue);
-  assert.deepEqual(talk.stops, ["option: What is offered?", "Answer in your own words", "I don't know", ...player]);
+  assert.deepEqual(talk.stops, ["option: What is offered?", "Answer in your own words", ...player]);
   for (const shown of [choice, recall, talk]) {
     assert.ok(shown.text.includes("The prompt."), "the editor shows the question");
     assert.equal(shown.duplicate, "", "the question slot stays empty");
@@ -124,20 +124,17 @@ async function open(typeId: string, payload: object, answer: object = { status: 
   return { editor, handle, close: () => { handle.dispose(); editor.remove(); deactivate(); } };
 }
 
-test("with \"I don't know\" pressed before the audio played, Tab still reaches the player", async () => {
+test("with a draft saved as the old \"I don't know\" press, Tab goes from the box to the player", async () => {
   const recallFirst = { ...dialogue, questions: [dialogue.questions[1], dialogue.questions[0]] };
   const cases = [
-    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: ["I don't know", ...player], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
-    { typeId: "listening-dialogue", payload: recallFirst, stops: [...player, "I don't know", "option: What is offered?"],
+    { typeId: "listening", payload: { ...listening, format: "recall" }, stops: ["Your answer", ...player], restored: { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } } },
+    { typeId: "listening-dialogue", payload: recallFirst, stops: ["Answer in your own words", "option: What is offered?", ...player],
       restored: { status: "unready", value: { status: "answered", answers: [{ dontKnow: true }, {}], playback: { playbackRates: [], lineReplays: [] } } } },
   ];
   for (const { typeId, payload, stops, restored } of cases) {
-    const pressed = await open(typeId, payload);
-    click(pressed.editor, "I don't know");
-    assert.deepEqual(cameBack(pressed.handle), stops, `${typeId}: "I don't know" pressed`);
-    pressed.close();
     const reloaded = await open(typeId, payload, restored);
-    assert.deepEqual(cameBack(reloaded.handle), stops, `${typeId}: a saved draft restored`);
+    assert.ok(![...reloaded.editor.querySelectorAll("button")].some(node => node.textContent === "I don't know"), typeId);
+    assert.deepEqual(cameBack(reloaded.handle), stops, typeId);
     reloaded.close();
   }
 });

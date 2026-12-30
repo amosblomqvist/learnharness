@@ -121,7 +121,7 @@ export function mountSceneQuestion(container: HTMLElement, props: MountContext<S
   return renderScene(container, props, deps.ui, undefined, deps.audio).dispose;
 }
 
-/** The reply box follows the tutor's turn, with the typed task's "I don't know" toggle beside Submit. */
+/** The reply box follows the tutor's turn. */
 export function mountSceneEditor(container: HTMLElement, props: EditorProps<ScenePayload>): PluginQuestionEditorHandle {
   const document = container.ownerDocument;
   const turn = element(document, "div", "lh-scene-turn");
