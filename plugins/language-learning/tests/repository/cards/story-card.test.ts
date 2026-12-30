@@ -38,15 +38,15 @@ const ui = () => {
 
 function mount(payload: StoryPayload, active = true) {
   const document = newDocument();
-  const container = document.createElement("div"), submitRowContainer = document.createElement("div");
-  document.body.append(container, submitRowContainer);
+  const container = document.createElement("div");
+  document.body.append(container);
   const states: unknown[] = [];
-  const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active, submitRowContainer, submission: { status: "empty" },
+  const handle = mountStoryEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: new AbortController().signal, active, submission: { status: "empty" },
     input: { statement: "Continue the story.", payload: { ...payload, modelSolution: "下午他去逛了公园。" } }, onChange: (state: unknown) => states.push(state) } as never);
   const buttons = [...container.querySelectorAll("button")] as HTMLButtonElement[];
   const click = (node: HTMLElement) => node.dispatchEvent(new document.defaultView!.Event("click"));
   return { document, container, states, handle, click, box: container.querySelector("textarea")!,
-    start: buttons.find(b => b.textContent === "Give me a start")!, submitRowContainer };
+    start: buttons.find(b => b.textContent === "Give me a start")! };
 }
 
 it("\"Give me a start\" is remembered in the backend, so a card mounted again after a reload keeps the start and the turn helped", async () => {
@@ -101,7 +101,7 @@ it("a \"Give me a start\" the backend does not keep puts nothing in the box and 
 });
 
 it("shows the story so far with the learner's lines marked, the tutor's new line, the cue above the box, and never the start before the press", () => {
-  const { container, box, start, handle, submitRowContainer } = mount(story);
+  const { container, box, start, handle } = mount(story);
   const heading = container.querySelector(".lh-story__heading")!;
   assert.equal(heading.textContent, "The story so far");
   const list = container.querySelector("ol.lh-story__text")!;
@@ -121,7 +121,6 @@ it("shows the story so far with the learner's lines marked, the tutor's new line
   const hint = container.querySelector(`#${start.getAttribute("aria-describedby")}`)!;
   assert.equal(hint.textContent, "Puts the first words of a sentence in the box. A right answer then counts as correct with help.");
   assert.equal(start.type, "button");
-  assert.equal(submitRowContainer.childElementCount, 0, "nothing beside Submit");
   handle.dispose();
   assert.equal(container.children.length, 0);
   const cued = mount({ ...story, form: "write_cued", cue: "to stroll" });
@@ -209,7 +208,7 @@ it("a typed \"I don't know\" waits while the turn's word is still being looked u
 });
 
 it("Tab walks to Give me a start, then on to the host's next field", () => {
-  const { box, start, handle, document, submitRowContainer } = mount(story);
+  const { box, start, handle, document } = mount(story);
   trackFocus(document);
   assert.equal(handle.handleKeyDown?.("Tab"), "pass", "nothing of the card is focused: the host's Tab");
   box.focus();
@@ -224,7 +223,6 @@ it("Tab walks to Give me a start, then on to the host's next field", () => {
   Object.assign(box, { selectionStart: box.value.length, selectionEnd: box.value.length });
   assert.equal(press(box, "ArrowDown").defaultPrevented, false, "Down is the box's own");
   handle.dispose();
-  assert.equal(submitRowContainer.childElementCount, 0);
 });
 
 it("an inactive card locks the box and the button", () => {

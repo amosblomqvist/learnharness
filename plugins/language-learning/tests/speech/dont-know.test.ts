@@ -31,13 +31,12 @@ test("a recall listening answer saved as the I don't know press stays valid; a c
 });
 
 test("listening recall has no I don't know button, and a draft saved with the press can be edited", () => {
-  const doc = newDocument(), editor = doc.createElement("div"), row = doc.createElement("div"), abort = new AbortController();
+  const doc = newDocument(), editor = doc.createElement("div"), abort = new AbortController();
   const store = createPlaybackStore(), states: unknown[] = [];
   const handle = mountAnswerEditor(editor, { chatId: "c", questionId: "q", contractVersion: 1, signal: abort.signal, variant: "teach",
-    submitRowContainer: row, input: { question: "Listen.", payload: recall }, active: true, answer: { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } }, onChange: state => states.push(state) }, store,
+    input: { question: "Listen.", payload: recall }, active: true, answer: { status: "ready", value: { status: "answered", dontKnow: true, playbackRates: [1] } }, onChange: state => states.push(state) }, store,
   { ...optionWidgets, mountConfidencePicker() { throw new Error("recall has no Confidence picker"); } });
   assert.equal(editor.querySelector("button"), null);
-  assert.equal(row.childElementCount, 0, "nothing beside Submit");
   const box = editor.querySelector("textarea")!;
   assert.deepEqual([box.value, box.disabled], ["I don't know", false]);
   store.update("q", record => finished(startedAt(record, 1)));
@@ -65,12 +64,12 @@ test("a dialogue answer saved with the I don't know press stays valid, and a dra
   assert.equal(dialogueAnswerState(payload.questions, drafts, listened()).status, "ready");
 });
 
-test("the tool descriptions and instructions say what the learner can press and what the tutor receives", () => {
-  assert.match(definition.teach.description, /In format "recall" the learner can press "I don't know" instead of typing\. You receive the answer plus playbackRates\/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable"\. When single-select options are lettered, `grading\.result\.optionOrder` maps each displayed letter to its one-based position in your original `payload\.options` array\.$/);
-  assert.match(dialogueDefinition.teach.description, /On a recall question the learner can press "I don't know" instead of typing\. You receive the answers \(dontKnow for a recall question the learner did not know\)/);
+test("the tool descriptions and instructions say how a learner may answer that they don't know, and what the tutor receives", () => {
+  assert.match(definition.teach.description, /In format "recall" the learner may type that they don't know, or only a placeholder such as "\?" that clearly isn't an attempt: that is a gap, not a wrong answer\. You receive the answer plus playbackRates\/slowPlaybackUsed, the correct flag for choice, or outcome "audio_unavailable"\. When single-select options are lettered, `grading\.result\.optionOrder` maps each displayed letter to its one-based position in your original `payload\.options` array\.$/);
+  assert.match(dialogueDefinition.teach.description, /On a recall question the learner may type that they don't know, or only a placeholder such as "\?" that clearly isn't an attempt: that is a gap, not a wrong answer\. You receive the answers, a result per choice question/);
   const model = { id: "m", label: "M", maxTextLength: 100, languages: ["es"] };
-  assert.ok(listeningInstructions(model).includes("- In \"recall\" format the learner can press \"I don't know\" instead of typing. The result then carries dontKnow: a genuine gap, never a wrong answer. It is saved as \"does not know\" for the words in payload.target."));
-  assert.ok(dialogueInstructions(model, []).includes("On a recall question the learner can press \"I don't know\"; that answer then carries dontKnow, a genuine gap."));
+  assert.ok(listeningInstructions(model).includes("- In \"recall\" format the learner may type that they don't know, or only a placeholder such as \"?\" that clearly isn't an attempt: that is a gap, not a wrong answer."));
+  assert.ok(dialogueInstructions(model, []).includes("On a recall question the learner may type that they don't know, or only a placeholder such as \"?\" that clearly isn't an attempt: that is a gap, not a wrong answer."));
 });
 
 test("the extractor reads I don't know on a listening or dialogue answer as the dont_know marker, for the declared target", () => {

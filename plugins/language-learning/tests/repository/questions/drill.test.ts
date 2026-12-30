@@ -156,7 +156,7 @@ test("the tool description names every form and payload.target", () => {
   for (const form of DRILL_FORMS) assert.match(drillDefinition.tool.description, new RegExp(form));
   assert.match(drillDefinition.tool.description, /Choose payload\.form from the item's next_test or next_heard:/);
   assert.equal(drillDefinition.problemSchema.properties.form.description, "The kind of drill. Use the form in the item's next_test or next_heard.");
-  // The learner can press "I don't know"; the contract version stays 1.
-  assert.match(drillDefinition.tool.description, /The learner can press "I don't know" instead of answering; on a hear drill, after one full playback\./);
+  // The learner can say "I don't know"; the contract version stays 1.
+  assert.match(drillDefinition.tool.description, /The learner can say "I don't know" instead of answering; on a hear drill, after one full playback\./);
   assert.match(drillDefinition.tool.description, /playbackRates, dontKnow, or outcome "audio_unavailable"/);
 });

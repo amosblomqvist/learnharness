@@ -164,15 +164,14 @@ test("a hear drill with the dashed row selected still reaches the player from th
 
 test("a typed hear drill reaches the player from its box, new or with a restored \"I don't know\"", async () => {
   for (const submission of [{ status: "empty" }, { status: "unready", value: { status: "answered", dontKnow: true, playbackRates: [] } }]) {
-    const container = document.createElement("div"), row = document.createElement("div");
-    document.body.append(container, row);
-    const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p2", contractVersion: 1, signal: new AbortController().signal, active: true, submission, onChange() {}, submitRowContainer: row,
+    const container = document.createElement("div");
+    document.body.append(container);
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: "p2", contractVersion: 1, signal: new AbortController().signal, active: true, submission, onChange() {},
       input: { statement: "Type.", payload: { form: "hear_type", target: [{ id: 1 }], audio: { text: "vecino", language: "es" }, correctAnswer: "vecino" } } } as never,
       { ui: { ...optionWidgets, mountBadge: () => ({ update() {}, dispose() {} }), mountMarkdown: () => ({ update() {}, dispose() {} }) } as never, store: createPlaybackStore(),
         load: () => new Promise(() => {}), loadDialogue: () => new Promise(() => {}) });
-    assert.equal(row.childElementCount, 0, "nothing beside Submit");
     assert.deepEqual(cameBack(handle as never), ["Your answer", ...player], submission.status);
     handle.dispose();
-    container.remove(); row.remove();
+    container.remove();
   }
 });

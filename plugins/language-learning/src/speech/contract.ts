@@ -25,7 +25,7 @@ export type ListeningPayload = {
 export type ListeningAnswer =
   | { status: "answered"; choice: string; confidence: PluginConfidenceValue; playbackRates: PlaybackRate[] }
   | { status: "answered"; text: string; playbackRates: PlaybackRate[] }
-  /** Recall only, the learner pressed "I don't know" instead of typing. */
+  /** Recall only, in answers saved when it had an "I don't know" button. */
   | { status: "answered"; dontKnow: true; playbackRates: PlaybackRate[] }
   | { status: "audio_unavailable" };
 
@@ -172,7 +172,7 @@ export function readGrading(value: unknown): { correct?: boolean; outcome?: "aud
   };
 }
 
-const toolDescription = (phase: string) => `Pose a listening question ${phase}: the learner hears synthesized speech and answers. payload.audio.text is the hidden spoken text and payload.audio.language its ISO 639-1 code. format "choice" needs options and a correctAnswer option value; format "recall" takes a committed free-text correctAnswer. Commit the answer before posing. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback (1× or 0.75×) before submitting. In format "recall" the learner can press "I don't know" instead of typing. You receive the answer plus playbackRates/slowPlaybackUsed, the correct flag for choice, dontKnow, or outcome "audio_unavailable". ${GRADED_OPTION_LETTERS}`;
+const toolDescription = (phase: string) => `Pose a listening question ${phase}: the learner hears synthesized speech and answers. payload.audio.text is the hidden spoken text and payload.audio.language its ISO 639-1 code. format "choice" needs options and a correctAnswer option value; format "recall" takes a committed free-text correctAnswer. Commit the answer before posing. The tested words go in payload.target. This tool has no top-level target field. The learner must finish one full playback (1× or 0.75×) before submitting. In format "recall" the learner may type that they don't know, or only a placeholder such as "?" that clearly isn't an attempt: that is a gap, not a wrong answer. You receive the answer plus playbackRates/slowPlaybackUsed, the correct flag for choice, or outcome "audio_unavailable". ${GRADED_OPTION_LETTERS}`;
 
 /** `dialogues`: dialogue questions are ready too, so conversations go there. */
 export function listeningInstructions(model: ModelInfo, options: { dialogues?: boolean } = {}): string {
@@ -182,7 +182,7 @@ export function listeningInstructions(model: ModelInfo, options: { dialogues?: b
     `- Choose the format that fits the goal: "choice" for single-answer multiple choice (options plus correctAnswer as the correct option's value, and an optional explanation shown after answering), or "recall" for an answer in the learner's own words (correctAnswer is your full committed answer).`,
     "- Write a visible question and, when useful, neutral context, in the language that fits the learning goal. The task must depend on the audio, not on clues that make listening unnecessary. Never print the spoken text or its translation in preceding prose, the question, options or your thinking. Do not merely ask the learner to pick a transcript unless sound-to-text recognition is the actual goal.",
     "- Commit the correct answer before posing. The transcript stays hidden until the learner submits, then it is revealed whether the answer is right or wrong. The learner may replay freely at 1× or 0.75× and must complete one full playback before submitting.",
-    "- In \"recall\" format the learner can press \"I don't know\" instead of typing. The result then carries dontKnow: a genuine gap, never a wrong answer. It is saved as \"does not know\" for the words in payload.target.",
+    "- In \"recall\" format the learner may type that they don't know, or only a placeholder such as \"?\" that clearly isn't an attempt: that is a gap, not a wrong answer.",
     "- playbackRates lists the speeds at which playback started; slowPlaybackUsed: true means the learner used 0.75× support. Slow playback is valid practice: do not reduce correctness for it, and do not claim it proves normal-speed comprehension. Unlimited replay means supported listening practice, not first-hearing performance or long-term mastery.",
     "- If the result has outcome \"audio_unavailable\", the learner chose Continue another way after audio failed. Acknowledge the technical issue briefly, do not grade it or treat it as a knowledge gap, and assess the learning goal another way. A written alternative can assess related grammar or meaning; it cannot establish listening ability. Do not immediately pose another listening question that depends on the same broken playback.",
     "- A picked answer carries `confidence`, how sure the learner said they were: in `answer` for a listening question, and in each picked entry of `answer.answers` for a dialogue question. Read each number like a quiz's confidence.",

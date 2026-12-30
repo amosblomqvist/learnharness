@@ -133,7 +133,7 @@ const DESCRIPTION = 'Pose one dictogloss: the learner hears a short passage twic
 /** The submission's field descriptions. */
 export const DICTOGLOSS_SUBMISSION_REBUILD = "What the learner wrote from memory.";
 export const DICTOGLOSS_SUBMISSION_LISTENS = "How many listens the learner used.";
-export const DICTOGLOSS_SUBMISSION_DONT_KNOW = 'The learner pressed "I don\'t know".';
+export const DICTOGLOSS_SUBMISSION_DONT_KNOW = 'The learner said "I don\'t know".';
 
 const listensSchema = { type: "integer", minimum: 0, maximum: DICTOGLOSS_LISTENS, description: DICTOGLOSS_SUBMISSION_LISTENS } as const;
 

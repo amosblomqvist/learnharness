@@ -185,14 +185,13 @@ test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\
   const document = newDocument();
   const deps = { ui: { ...optionWidgets, ...answerWidgets, mountBadge: () => ({ update() {}, dispose() {} }) }, load: async () => { throw new Error("no audio"); }, loadDialogue: async () => { throw new Error("no audio"); }, store: createPlaybackStore() } as never;
   const mount = (payload: DrillPayload, submission: object = { status: "empty" }) => {
-    const container = document.createElement("div"), submitRowContainer = document.createElement("div");
+    const container = document.createElement("div");
     const states: unknown[] = [];
-    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, submitRowContainer, contractVersion: 1, signal: new AbortController().signal, active: true, submission,
+    const handle = mountDrillEditor(container, { chatId: "c1", problemId: `p-${payload.form}`, contractVersion: 1, signal: new AbortController().signal, active: true, submission,
       input: { statement: "?", payload: { ...payload, modelSolution: "碗" } }, onChange: (state: unknown) => states.push(state) } as never, deps);
-    return { container, submitRowContainer, states, handle };
+    return { container, states, handle };
   };
   const picked = mount(read);
-  assert.equal(picked.submitRowContainer.childElementCount, 0);
   const rows = optionButtons(picked.container), options = rows.slice(0, -1), skip = rows.at(-1)!;
   assert.equal(skip.textContent, "I don't know");
   assert.ok(skip.hasAttribute("data-test-dont-know"));
@@ -211,7 +210,6 @@ test("a pick drill uses the dashed skip row, a typed drill takes \"I don't know\
   picked.handle.dispose();
 
   const typed = mount(write);
-  assert.equal(typed.submitRowContainer.childElementCount, 0, "a typed drill has nothing beside Submit");
   const box = typed.container.querySelector("textarea")!;
   assert.ok(box.classList.contains("lh-input"), "the app's own answer text");
   const type = (text: string) => { box.value = text; box.dispatchEvent(new document.defaultView!.Event("input")); };

@@ -76,8 +76,7 @@ test("a line written for the learner is tagged Written for you and has no awkwar
 test("the reply box sits in the scene under Your turn and the tutor's turn, with no button there or beside Submit", () => {
   const root = document.createElement("div");
   const states: PluginQuestionAnswerState[] = [];
-  const submitRowContainer = document.createElement("div");
-  const props = { ...base(unnatural), submitRowContainer, active: true, answer: { status: "empty" }, onChange: (state: PluginQuestionAnswerState) => states.push(state), mountConfidence() { throw new Error("no confidence on a typed reply"); } };
+  const props = { ...base(unnatural), active: true, answer: { status: "empty" }, onChange: (state: PluginQuestionAnswerState) => states.push(state), mountConfidence() { throw new Error("no confidence on a typed reply"); } };
   const handle = mountSceneEditor(root, props as unknown as EditorProps<ScenePayload>);
   assert.equal(root.querySelector(".lh-scene-turn__label")!.textContent, "Your turn");
   assert.equal(root.querySelector(".lh-scene-turn__text")!.textContent, unnatural.turn);
@@ -87,7 +86,6 @@ test("the reply box sits in the scene under Your turn and the tutor's turn, with
   textarea.dispatchEvent(new document.defaultView!.Event("input"));
   assert.deepEqual(states.at(-1), { status: "ready", value: { text: "Auch beim Kombi." } });
   assert.equal(root.querySelector("button"), null);
-  assert.equal(submitRowContainer.childElementCount, 0);
   handle.dispose();
   assert.equal(root.children.length, 0);
 });

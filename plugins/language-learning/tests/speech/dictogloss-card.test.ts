@@ -44,8 +44,8 @@ const buses = new WeakMap<object, Set<(event: { topic: string; data?: unknown })
 /** A card on a fake page with fake audio and a fake backend that counts listens like the real one. */
 function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boolean; load?: () => Promise<LoadedAudio>; failing?: string; refunding?: Promise<void>; replying?: Promise<void>; playing?: Promise<void>; starting?: Promise<void>; store?: DictoglossDeps["store"]; counter?: ReturnType<typeof createListenCounter>; payload?: DictoglossPayload; forms?: () => Promise<Record<string, string>> } = {}) {
   const document = newDocument();
-  const container = document.createElement("div"), submitRowContainer = document.createElement("div"), abort = new AbortController();
-  document.body.append(container, submitRowContainer);
+  const container = document.createElement("div"), abort = new AbortController();
+  document.body.append(container);
   const counter = options.counter ?? createListenCounter();
   for (let i = 0; !options.counter && i < (options.used ?? 0); i++) playOne(counter);
   const bus = buses.get(counter) ?? new Set<(event: { topic: string; data?: unknown }) => void>();
@@ -86,14 +86,14 @@ function card(options: { used?: number; refuse?: boolean | "answer"; shown?: boo
     },
   };
   const states: unknown[] = [];
-  const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: abort.signal, submitRowContainer, active: true, submission: { status: "empty" },
+  const handle = mountDictoglossEditor(container, { chatId: "c1", problemId: "p1", contractVersion: 1, signal: abort.signal, active: true, submission: { status: "empty" },
     input: { statement: "Listen twice, then write it down.", payload: { ...(options.payload ?? payload), modelSolution: (options.payload ?? payload).passage.text } }, onChange: (state: unknown) => states.push(state) } as never, deps);
   const $ = (selector: string) => container.querySelector(selector) as HTMLElement;
-  const button = (text: string) => [...container.querySelectorAll("button"), ...submitRowContainer.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
+  const button = (text: string) => [...container.querySelectorAll("button")].find(b => (b.getAttribute("aria-label") ?? b.textContent) === text) as HTMLButtonElement | undefined;
   const end = () => { media!.currentTime = media!.duration; media!.onended!.call(media as never, new Event("ended")); };
   /** The text shown from another window, after this card was mounted. */
   const showElsewhere = (notify = false) => { shown = true; if (notify) announce(); };
-  return { document, container, submitRowContainer, abort, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
+  return { document, container, abort, handle, states, calls, loads, $, button, end, showElsewhere, media: () => media!, plays: () => plays, used: () => counter.used("p1"), text: () => container.textContent! };
 }
 
 test("the card plays the passage twice, each listen spent in the backend when it starts, then locks the audio and opens the rebuild box; it shows no 0.75× and never the passage", async () => {
@@ -113,7 +113,6 @@ test("the card plays the passage twice, each listen spent in the backend when it
   assert.equal(box.getAttribute("aria-label"), "Your version");
   assert.equal(c.$(".lh-dictogloss__progress").getAttribute("role"), "progressbar");
   assert.equal(c.$(".lh-dictogloss__progress").getAttribute("aria-label"), "How far the passage has played");
-  assert.equal(c.submitRowContainer.childElementCount, 0, "nothing beside Submit");
   assert.deepEqual(c.loads.map(args => args.slice(0, 2)), [[PASSAGE, "zh"]], "the audio is loaded when the card opens");
 
   c.button("Play")!.click();
