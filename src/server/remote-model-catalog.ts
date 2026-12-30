@@ -185,11 +185,16 @@ function restoreSnapshot(): Catalog {
 		if (fs.statSync(FILE).size > MAX_SNAPSHOT_BYTES) return new Map();
 		const saved: unknown = JSON.parse(fs.readFileSync(FILE, "utf-8"));
 		if (record(saved) && saved.version === 1 && record(saved.providers)) {
-			return new Map([...builtins.keys()].flatMap((provider) => {
-				const rows = saved.providers as Record<string, unknown>;
-				const models = Array.isArray(rows[provider]) ? checkedModels(provider, catalogRows(rows[provider])) : [];
-				return models.length ? [[provider, models] as const] : [];
-			}));
+			const rows = saved.providers as Record<string, unknown>;
+			const restored: Catalog = new Map();
+			for (const provider of builtins.keys()) {
+				try {
+					if (!Array.isArray(rows[provider])) continue;
+					const models = checkedModels(provider, catalogRows(rows[provider]));
+					if (models.length) restored.set(provider, models);
+				} catch { /* Corrupt provider shard: keep restoring the other providers. */ }
+			}
+			return restored;
 		}
 	} catch { /* Missing/unreadable snapshot: the bundled catalog is still usable. */ }
 	return new Map();
