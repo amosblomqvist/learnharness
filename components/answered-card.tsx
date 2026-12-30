@@ -205,7 +205,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 							data-testid="answered-other"
 							className="flex items-center gap-2 rounded-lg border border-primary bg-accent px-3 py-1.5"
 						>
-							<span>“<PathText text={answer.other} />”</span>
+							<span className="whitespace-pre-wrap">“<PathText text={answer.other} />”</span>
 						</div>
 					)}
 				</div>

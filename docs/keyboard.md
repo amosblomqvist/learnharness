@@ -194,6 +194,19 @@ open question's thinking field, else the message box, and focus stays where it
 is. Native Side Questions retain their own close, Enter and dictation behavior.
 The separator uses Left/Right to resize.
 
+If the engine isn't ready, Dictate or **Mod+D** opens **Set up dictation**.
+Tab moves through the dialog; Escape closes it after any open menu or editor
+has handled its own Escape. **Done** closes setup without starting a recording.
+Other dictation failures leave focus in place and do not change the usual Tab
+cycle. Press **Mod+D** to try again.
+
+On Graph or quiet Home, **Down** from the **Extract files** button or neutral
+main-panel focus enters the import list when it has a Cancel or Close button.
+**Up/Down** and **Home/End** move between its buttons. **Space** activates the
+focused button, and **Enter** does too once you've moved to it by keyboard.
+**Esc** returns to Extract files without changing the queue. Tab still cycles
+fields as usual.
+
 With eligible tutor text selected and the selection toolbar visible, plain Tab from
 the transcript (or neutral document focus) enters its first enabled action. Left/Right,
 Up/Down and Home/End move between enabled native and plugin buttons; Enter/Space
@@ -203,16 +216,16 @@ precedence; focused fields and the right panel retain their own bindings.
 
 ## Enter and submission
 
-- In the **chat composer**, **question answer/thinking fields**, and **practice
-  thinking field**, **Enter submits**; **Shift+Enter** inserts a newline;
-  **Mod+Enter** also submits. Select questions still need a valid selection,
-  Other answer or I don't know, as applicable. Chat and opening messages,
+- In the **chat composer**, **question answer/thinking fields** (including
+  **Other…**), and **practice thinking field**, **Enter submits**;
+  **Shift+Enter** inserts a newline; **Mod+Enter** also submits. Select questions
+  still need a valid selection, Other answer or I don't know, as applicable.
+  Chat and opening messages,
   text answers and native practice thinking can submit text, pasted images, or both.
   Submission is disabled during compaction.
 - The composer's action follows its state: send text/images (or steer a running
   turn), Stop when busy with no sendable content, or **Next problem** when empty
   in the practice pause.
-- The single-line **Other…** answer submits on Enter, including Shift+Enter.
 - Search and menu fields keep their Enter.
 
 ### Enter from elsewhere on the page
@@ -318,6 +331,11 @@ File-path attachment chips and drag-and-drop keep their existing behavior.
   **↓** focuses that button, **Enter** activates it, and **↑** or activation
   returns focus to search. Menus without a search field instead move button focus
   with wrapping **↑/↓**, support **Home/End**, and use native **Enter** activation.
+- **Move to folder…:** open it from a sidebar session's right-click menu. Focus
+  stays in the folder search; **↑/↓** highlight results without wrapping. With a
+  query, **Enter** chooses the highlighted result or the first match. With an
+  empty search, **Enter** does nothing until you highlight a destination. **Esc**
+  closes the picker without moving the session.
 - **Find (Mod+F):** in the graph, focuses node search; with the chains view
   open, focuses that view's search instead. In a session, opens a
   literal, case-insensitive search of displayed session text, including offscreen

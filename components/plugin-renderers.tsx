@@ -9,6 +9,7 @@ import { LiveToolCard } from "@/components/artifacts/live-tool-card";
 import { ToolCallCard } from "@/components/artifacts/tool-call-card";
 import { DispatchCard } from "@/components/artifacts/dispatch-card";
 import { JobsContext, pluginJobCallIds } from "@/components/jobs-context";
+import { completedCoreTikzSvg, ExpandTikz, type CoreTikzMount } from "./tikz-expansion";
 
 /** The Markdown dispatch uses this same exclusive built-in language. */
 export const BUILTIN_MERMAID_LANGUAGE = "mermaid";
@@ -19,22 +20,34 @@ export function reservedToolRendererNames(): string[] {
 	return [...new Set([...Object.keys(artifactRenderers), ...QUESTION_TOOLS, "plan_init"])];
 }
 
-function RendererMount({ registration, mount, label, fallback, corner, markdown }: {
+function RendererMount({ registration, mount, label, fallback, corner, markdown, coreTikz }: {
 	registration: CodeBlockRegistration | ToolRendererRegistration;
 	mount: PluginMount;
 	label: string;
 	fallback: ReactNode;
 	corner?: ReactNode;
 	markdown?: string;
+	coreTikz?: "complete" | "streaming";
 }) {
 	const { manager } = usePlugins();
 	const container = useRef<HTMLDivElement>(null);
 	const [failure, setFailure] = useState<{ mount: PluginMount; error: string }>();
+	const [completedTikz, setCompletedTikz] = useState<(CoreTikzMount & { mount: PluginMount }) | null>(null);
 	const failed = failure?.mount === mount;
 	useEffect(() => {
 		if (!manager || !container.current) return;
-		return manager.mountRenderer(registration, mount, container.current, error => setFailure({ mount, error }));
-	}, [manager, registration, mount]);
+		// Use the exact child and abort signal already owned by this renderer
+		// mount. Wait for successful completion, not just presence of an SVG.
+		const run: PluginMount = coreTikz !== "complete" ? mount : async (child, signal) => {
+			const cleanup = await mount(child, signal);
+			if (!signal.aborted) {
+				const svg = completedCoreTikzSvg(child);
+				if (svg) setCompletedTikz({ mount, container: child, signal, svg });
+			}
+			return cleanup;
+		};
+		return manager.mountRenderer(registration, run, container.current, error => setFailure({ mount, error }));
+	}, [manager, registration, mount, coreTikz]);
 	if (!manager || failed) return <>
 		{failed && <p role="alert" className="text-xs text-destructive">{label}: {failure.error}</p>}
 		{fallback}
@@ -42,7 +55,10 @@ function RendererMount({ registration, mount, label, fallback, corner, markdown 
 	const body = <div ref={container} data-plugin-renderer={label} data-selection-markdown={markdown} className="min-w-0" />;
 	// Use a host-owned column; a floating corner could cover the plugin's
 	// diagram or controls, and a failed renderer has its own fallback copy.
-	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}{corner}</div> : body;
+	const ready = coreTikz === "complete" && completedTikz?.mount === mount && !completedTikz.signal.aborted ? completedTikz : null;
+	return corner ? <div className="group/md grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2">{body}
+		{coreTikz ? <div className="flex flex-col">{corner}{ready && <ExpandTikz {...ready} />}</div> : corner}
+	</div> : body;
 }
 
 export function PluginCodeBlock({ language, source, meta, incomplete, fallback, corner, getMarkdown }: Omit<PluginCodeBlockProps, "signal"> & {
@@ -55,7 +71,11 @@ export function PluginCodeBlock({ language, source, meta, incomplete, fallback, 
 	const mount = useMemo<PluginMount>(() => (container, signal) => registration?.renderer.mount(container, { language, source, meta, incomplete, signal }),
 		[registration, language, source, meta, incomplete]);
 	if (!registration) return <>{fallback}</>;
-	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()} />;
+	// The language alone is not provenance: another plugin can register it.
+	const coreTikz = !!corner && language === "tikz" && registration.pluginId === "rich-code-blocks" &&
+		snapshot.plugins.some(({ info }) => info.id === registration.pluginId && info.origin === "core");
+	return <RendererMount registration={registration} mount={mount} label={`Plugin code block (${language})`} fallback={fallback} corner={corner} markdown={getMarkdown?.()}
+		coreTikz={coreTikz ? (incomplete ? "streaming" : "complete") : undefined} />;
 }
 
 /** Preserve native text (and an honest image attachment note) when no details

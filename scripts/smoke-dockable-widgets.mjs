@@ -373,7 +373,7 @@ try {
 	await click('[data-testid="plan-chip"]'); await visible(`${panel} ${plan}`);
 	await action('Open dockable cover'); await pin('Cover proof'); await visible(`${panel} ${cover}`);
 	const beforeLeave = await counts('Cover proof');
-	await click('[aria-label="Home"]');
+	await click('[data-lh-sidebar-top] a[href="/"]');
 	await page.waitForFunction(() => location.pathname === '/'); await absent(panel);
 	await action('Use old dock target');
 	assert.match(await page.evaluate(() => window.__dockSmoke.stale ?? ''), /Surface target is no longer active/);

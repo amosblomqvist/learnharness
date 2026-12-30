@@ -1150,7 +1150,7 @@ it("desktop suppression retains entries and popup focus rules without changing e
 
 it("hiding native companion blocks capture commands without finishing an existing destination", async () => withFixture(async f => {
 	let toggles = 0, finishes = 0;
-	await f.render({ dockedHelper: true, dictation: { phase: "recording", active: true, blocked: false, error: null, toggle() { toggles++; }, async finish() { finishes++; } } });
+	await f.render({ dockedHelper: true, dictation: { phase: "recording", active: true, blocked: false, error: null, clearError() {}, toggle() { toggles++; }, async finish() { finishes++; } } });
 	const state = findSurfaceBoundary(f.target())!.rightPanel!;
 	const button = document.querySelector<HTMLButtonElement>('[data-testid="side-dictation-toggle"]')!;
 	const cover = await f.open("Main-only cover");
