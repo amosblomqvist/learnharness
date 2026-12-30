@@ -30,7 +30,7 @@ it("Proxy excludes only the exact document endpoint, optional trailing slash and
 	]) assert.equal(proxyMatches(path), false, path);
 });
 
-it("Proxy retains API roots, siblings, endpoint lookalikes and all other API routes", () => {
+it("Proxy retains API roots, siblings, endpoint lookalikes and all other API and page routes", () => {
 	for (const path of [
 		"/api", "/api/", "/api?request=1", "/api/?request=1",
 		"/api/plugins", "/api/plugins/document-one", "/api/plugins/document-one/call",
@@ -40,7 +40,7 @@ it("Proxy retains API roots, siblings, endpoint lookalikes and all other API rou
 		"/api/graph/import", "/api/events", "/api/chat", "/api/settings/models", "/api/chats/scratch/markdown",
 	]) assert.equal(proxyMatches(path), true, path);
 	for (const path of ["/", "/chat/new", "/apix", "/api-other/plugins/document-one/documents/markdown"]) {
-		assert.equal(proxyMatches(path), false, path);
+		assert.equal(proxyMatches(path), true, `${path} is guarded as a page route`);
 	}
 });
 

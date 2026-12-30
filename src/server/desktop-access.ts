@@ -50,8 +50,20 @@ export function browserHostAllowed(host: string | null, env: Record<string, stri
 	}
 	if (hostname === "localhost" || hostname.endsWith(".localhost")) return true;
 	if (isIP(hostname.replace(/^\[|\]$/g, "")) !== 0) return true;
-	const allowed = (env.LH_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
-	return allowed.includes(hostname);
+	const allowed = new Set((env.LH_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean));
+	if (env.LH_DEV_URL) {
+		try {
+			const devHost = new URL(env.LH_DEV_URL).hostname.toLowerCase();
+			if (devHost) allowed.add(devHost);
+		} catch { /* Malformed dev URL adds no allowed host. */ }
+	}
+	return allowed.has(hostname);
+}
+
+const HOST_REFUSAL = "This host name is not allowed. Use localhost or an IP address, or add the name to LH_ALLOWED_HOSTS.";
+
+function hostRefusal(request: Request, env: Record<string, string | undefined>): string | undefined {
+	if (!browserHostAllowed(request.headers.get("host") ?? new URL(request.url).host, env)) return HOST_REFUSAL;
 }
 
 /** Shared by Proxy and the streamed document route that deliberately bypasses
@@ -61,15 +73,20 @@ export function apiRequestRefusal(request: Request, env: Record<string, string |
 	if (!desktopAPIAuthorized(request.headers, env)) return "Desktop API access requires the trusted LearnHarness window.";
 }
 
+/** Page and RSC requests share the Host allowlist; page routes are read-only
+ * renders, so no cross-site write check applies. */
+export function pageRequestRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
+	return hostRefusal(request, env);
+}
+
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /** Browser-only API gate: a Host check against DNS rebinding and a
  * cross-site check on writes. Writes without Origin or Sec-Fetch-Site come
  * from non-browser clients and are allowed. Returns the refusal, if any. */
 export function browserAPIRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
-	if (!browserHostAllowed(request.headers.get("host") ?? new URL(request.url).host, env)) {
-		return "This host name is not allowed. Use localhost or an IP address, or add the name to LH_ALLOWED_HOSTS.";
-	}
+	const hostFailure = hostRefusal(request, env);
+	if (hostFailure) return hostFailure;
 	if (READ_METHODS.has(request.method.toUpperCase())) return;
 	const site = request.headers.get("sec-fetch-site");
 	const origin = request.headers.get("origin");

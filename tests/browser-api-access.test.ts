@@ -28,7 +28,7 @@ function withEnv<T>(values: Record<string, string | undefined>, run: () => T): T
 	}
 }
 
-const browserEnv = { LH_DESKTOP_SERVER: undefined, LH_DESKTOP_API_SECRET: undefined, LH_ALLOWED_HOSTS: undefined };
+const browserEnv = { LH_DESKTOP_SERVER: undefined, LH_DESKTOP_API_SECRET: undefined, LH_ALLOWED_HOSTS: undefined, LH_DEV_URL: undefined };
 
 function request(url: string, init: { method?: string; headers?: Record<string, string> } = {}) {
 	return new Request(url, init);
@@ -53,6 +53,12 @@ describe("browser-only Host check", () => {
 		assert.equal(browserHostAllowed("proxy.example.com", env), true);
 		assert.equal(browserHostAllowed("sub.proxy.example.com", env), false);
 		assert.equal(browserHostAllowed("other.example.com", env), false);
+	});
+
+	it("accepts the configured desktop dev URL host", () => {
+		const env = { LH_DEV_URL: "http://mymac.local:4747" };
+		assert.equal(browserHostAllowed("mymac.local:4747", env), true);
+		assert.equal(browserHostAllowed("other.example.com:4747", env), false);
 	});
 });
 
@@ -114,6 +120,44 @@ describe("proxy", () => {
 			const viaGateway = proxy(new NextRequest("http://mymac.local:4747/api/chats", { method: "POST", headers: { "x-learnharness-desktop": secret } }));
 			assert.equal(viaGateway.headers.get("x-middleware-next"), "1");
 			assert.equal(proxy(new NextRequest("http://127.0.0.1:3000/api/chats", { method: "POST" })).status, 403);
+		});
+	});
+
+	it("applies the Host allowlist to page and RSC requests in browser-only mode", async () => {
+		withEnv(browserEnv, async () => {
+			for (const path of ["/", "/chat/abc", "/chat/new", "/plugins/demo/view", "/chat/abc?_rsc=1"]) {
+				const res = proxy(new NextRequest(`http://rebind.attacker.example:3000${path}`, { headers: { RSC: "1" } }));
+				assert.equal(res.status, 403, path);
+				assert.equal(res.headers.get("cache-control"), "no-store", path);
+				assert.equal((await res.json() as { error: string }).error, "This host name is not allowed. Use localhost or an IP address, or add the name to LH_ALLOWED_HOSTS.", path);
+			}
+			for (const path of ["/", "/chat/abc", "/chat/new"]) {
+				for (const host of ["localhost:3000", "127.0.0.1:3000", "192.168.1.20:3000"]) {
+					const res = proxy(new NextRequest(`http://${host}${path}`));
+					assert.equal(res.headers.get("x-middleware-next"), "1", `${host}${path}`);
+				}
+			}
+			const rsc = proxy(new NextRequest("http://localhost:3000/chat/abc?_rsc=1", { headers: { RSC: "1" } }));
+			assert.equal(rsc.headers.get("x-middleware-next"), "1");
+			const crossSiteRead = proxy(new NextRequest("http://localhost:3000/chat/abc", { headers: { origin: "https://evil.example", "sec-fetch-site": "cross-site" } }));
+			assert.equal(crossSiteRead.headers.get("x-middleware-next"), "1");
+		});
+		withEnv({ ...browserEnv, LH_ALLOWED_HOSTS: "mymac.local" }, () => {
+			assert.equal(proxy(new NextRequest("http://mymac.local:3000/chat/abc")).headers.get("x-middleware-next"), "1");
+			assert.equal(proxy(new NextRequest("http://other.example/chat/abc")).status, 403);
+		});
+	});
+
+	it("keeps desktop page requests working for loopback and configured dev hosts", () => {
+		withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_ALLOWED_HOSTS: undefined, LH_DEV_URL: undefined }, () => {
+			for (const url of ["http://127.0.0.1:12345/", "http://127.0.0.1:12345/chat/new", "http://localhost:3000/chat/abc"]) {
+				assert.equal(proxy(new NextRequest(url)).headers.get("x-middleware-next"), "1", url);
+			}
+			assert.equal(proxy(new NextRequest("http://rebind.attacker.example:3000/chat/abc")).status, 403);
+		});
+		withEnv({ LH_DESKTOP_SERVER: "1", LH_DESKTOP_API_SECRET: secret, LH_ALLOWED_HOSTS: undefined, LH_DEV_URL: "http://mymac.local:4747" }, () => {
+			assert.equal(proxy(new NextRequest("http://mymac.local:4747/chat/new")).headers.get("x-middleware-next"), "1");
+			assert.equal(proxy(new NextRequest("http://other.example:4747/chat/new")).status, 403);
 		});
 	});
 });
