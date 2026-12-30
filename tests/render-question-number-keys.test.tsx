@@ -59,6 +59,20 @@ test("number keys toggle multi-select rows and Other without visible hints", asy
 	});
 });
 
+test("Other keeps line breaks: Shift+Enter is left to the editor, Enter submits", async () => {
+	await exercise("ask_user_question", false, async (host, key, submissions) => {
+		const editor = host.querySelector<HTMLElement>('[data-testid="other-option"] [role="textbox"]')!;
+		Object.defineProperty(editor, "isContentEditable", { value: true });
+		await act(async () => { editor.textContent = "First line\nSecond line"; editor.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
+		assert.equal((await key("Enter", editor, { shiftKey: true })).defaultPrevented, false);
+		assert.equal(submissions.length, 0);
+		await key("Enter", editor);
+		assert.deepEqual(submissions.map(answer => answer.other), ["First line\nSecond line"]);
+		await key("Enter", editor, { shiftKey: true, metaKey: true });
+		assert.equal(submissions.length, 2, "Mod+Enter submits too");
+	});
+});
+
 test("typing, modifiers, composition, out-of-range keys and foreground dialogs leave selection alone", async () => {
 	await exercise("quiz", false, async (host, key) => {
 		const editor = host.querySelector<HTMLElement>('[data-testid="thinking-field"] [data-file-path-input]')!;
@@ -76,7 +90,7 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const input = document.createElement("input");
 		const range = document.createElement("input"); range.type = "range";
 		const select = document.createElement("select");
-		for (const control of [input, range, select]) {
+		for (const control of [input, select]) {
 			host.append(control); control.focus();
 			assert.equal((await key("1", control)).defaultPrevented, false, control.tagName);
 			assert.equal(row(host, 0).getAttribute("aria-checked"), "false");
@@ -90,6 +104,11 @@ test("typing, modifiers, composition, out-of-range keys and foreground dialogs l
 		const dialog = document.createElement("div"); dialog.setAttribute("role", "dialog"); document.body.append(dialog);
 		try { await key("1", dialog); assert.equal(row(host, 0).getAttribute("aria-checked"), "false", "dialog"); } finally { dialog.remove(); }
 		assert.equal(row(host, 0).getAttribute("aria-checked"), "false"); assert.equal(row(host, 1).getAttribute("aria-checked"), "false"); assert.equal(row(host, 2).getAttribute("aria-pressed"), "false");
+		// A slider is not a text field: it keeps its arrows, not digits.
+		host.append(range); range.focus();
+		assert.equal((await key("1", range)).defaultPrevented, true);
+		assert.equal(row(host, 0).getAttribute("aria-checked"), "true");
+		range.remove();
 	});
 });
 

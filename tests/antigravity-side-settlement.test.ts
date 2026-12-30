@@ -17,7 +17,7 @@ writeFileSync(process.env.LH_AUTH_FILE, "{}");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 const { chatStore } = await import("../src/store/chats.ts");
 const { settingsStore } = await import("../src/store/settings.ts");
-const { graphStore } = await import("../src/store/graph.ts");
+const { stores: { coverage, graphStore } } = await import("../src/server/stores.ts");
 const { createSideChatService, sideChats } = await import("../src/server/side-chat.ts");
 const { createPluginLearningData } = await import("../src/server/plugin-learning.ts");
 const { GET: getChat } = await import("../app/api/chats/[id]/route.ts");
@@ -209,7 +209,7 @@ test("cold metadata and missing refs do not change the side answer in public rea
 	const projected = (await (await getChat(new Request(`http://localhost/api/chats/${chat.id}`), { params: Promise.resolve({ id: chat.id }) })).json()).sideChats[0];
 	assert.deepEqual(projected, stale.sideChats![0]);
 	assert(!JSON.stringify(projected).includes("side-fixture-private-session"));
-	const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, isBusy: () => false, isCompacting: () => false, readMetadata: () => null, projectSideThreads: sideChats.projectThreads });
+	const learning = createPluginLearningData({ directory: scratch, chatStore, graphStore, coverage, isBusy: () => false, isCompacting: () => false, readMetadata: () => null, projectSideThreads: sideChats.projectThreads });
 	assert.deepEqual(learning.getSession(chat.id)!.sideChats, stale.sideChats);
 	assert.deepEqual(chatStore.getChat(chat.id), stale);
 	settingsStore.writeSettings({ version: 1, agent: { models: { sideQuestion: { model: { provider: "openai", id: "gpt-4.1" } } } } });
