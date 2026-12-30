@@ -237,6 +237,7 @@ describe("agent section compose helpers — the replace-whole PUT body", () => {
 		const withPin: AgentSettings = { search: { engine: "tavily" } };
 		const cleared = composeSearchEngine(withPin, null);
 		assert.equal(cleared.search, undefined);
+		assert.deepEqual(composeSearchEngine({ search: { engine: "tavily", free: "off" } }, null).search, { free: "off" }, "clearing a pin keeps free search off");
 		// no pin to begin with → carried verbatim
 		assert.deepEqual(composeSearchEngine({ tools: { demo: true } }, null).tools, { demo: true });
 	});

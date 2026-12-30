@@ -23,9 +23,9 @@
  * trigger showing "Default" over a live override would lie about the
  * record.
  *
- * Search engine (search wave, 2026-09-20, owner: no default — an engine
- * is live iff its key is present; with a key the engine AUTO-activates,
- * the explicit choice is only a preference between live engines): a row
+ * Search engine (search wave, 2026-09-20: with a key the engine
+ * AUTO-activates, the explicit choice is only a preference between keyed
+ * engines; free search covers having no key, in its own row below): a row
  * in the Tools group, with the same shared-menu look and
  * the live reason line from /api/search. No engine key at all → the row
  * grays whole-row (a choice without a key would only BLOCK another
@@ -53,15 +53,17 @@ import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import { useSettingsSaved } from "@/components/settings-signal";
 import { defaultOrderLevel, populateLevel } from "@/components/thinking-default";
-import { RefreshCw } from "lucide-react";
+import { InfoIcon, RefreshCw } from "lucide-react";
 import { CATALOG_REFRESH_MESSAGES, MODEL_CATALOG_LOAD_ERROR, refreshRemoteModelCatalog, useModelCatalog } from "@/components/model-catalog";
 import { Hint } from "@/components/ui/hint";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { PromptSegmentDialog, type PromptDeleteOutcome, type PromptSaveOutcome } from "./prompt-segment-dialog";
 import { PromptSegmentRow, promptSegmentName } from "./prompt-segment-row";
 import type React from "react";
 import {
 	COMPACTION_THRESHOLD_FLOOR,
+	FREE_SEARCH_ENGINES,
 	MODEL_SLOTS,
 	QUERY_SESSIONS_TOOL,
 	SEARCH_ENGINES,
@@ -69,6 +71,7 @@ import {
 	isFileAccessFolder,
 	type AgentSettings,
 	type CompactionSettings,
+	type FreeSearchSetting,
 	type GraphSettings,
 	type ModelSlotName,
 	type ModelsSettings,
@@ -247,10 +250,15 @@ export function composeSearchEngine(
 ): AgentSettings {
 	if (engine === null) {
 		if (!agent?.search) return { ...agent };
-		const { search: _drop, ...rest } = agent;
-		return { ...rest } as AgentSettings;
+		const { search, ...rest } = agent;
+		return search.free ? { ...rest, search: { free: search.free } } : rest;
 	}
-	return { ...agent, search: { engine } };
+	return { ...agent, search: { ...agent?.search, engine } };
+}
+
+/** Compose: the service used when no search key is set. */
+export function composeFreeSearch(agent: AgentSettings | undefined, free: FreeSearchSetting): AgentSettings {
+	return { ...agent, search: { ...agent?.search, free } };
 }
 
 /** Prompt sections in display order; Shared is deduplicated and last. */
@@ -403,7 +411,7 @@ export function AgentSection({
 	const [switchError, setSwitchError] = useState<string | null>(null);
 	/** One open dropdown for the whole section: which slot (or the search
 	 *  row), which kind. */
-	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
+	const [openMenu, setOpenMenu] = useState<{ target: ModelSlotName | "search" | "free-search"; kind: "model" | "thinking" | "engine" | "cache" } | null>(null);
 	const [advancedModels, setAdvancedModels] = useState(false);
 	const [workerConcurrencyError, setWorkerConcurrencyError] = useState<string | null>(null);
 	const menuAnchorRef = useRef<HTMLSpanElement>(null);
@@ -470,7 +478,7 @@ export function AgentSection({
 	// the hint contradicted the trigger it sits under.
 	useEffect(() => {
 		refreshSearch();
-	}, [agent?.search?.engine]);
+	}, [agent?.search?.engine, agent?.search?.free]);
 
 	// The dropdown contract (the chat model selector's, mirrored): any
 	// click outside the open menu — or an Esc — closes it. Esc is CLAIMED
@@ -480,7 +488,7 @@ export function AgentSection({
 	useEffect(() => {
 		if (openMenu === null) return;
 		const onPointerDown = (e: PointerEvent) => {
-			const testid = openMenu.target === "search" ? "search-engine-menu" : `slot-${openMenu.kind}-menu-${openMenu.target}`;
+			const testid = openMenu.target === "search" ? "search-engine-menu" : openMenu.target === "free-search" ? "free-search-menu" : `slot-${openMenu.kind}-menu-${openMenu.target}`;
 			if (!interactions.isElementEligible(document.querySelector<HTMLElement>(`[data-testid="${testid}"]`))) return;
 			const target = e.target as Node;
 			if (menuAnchorRef.current?.contains(target)) return;
@@ -558,7 +566,7 @@ export function AgentSection({
 
 		/** The search-engine menu row — label + the quiet live-key mark. */
 	const engineOption = (
-		id: SearchEngineId | "auto",
+		id: SearchEngineId | "auto" | `free-${FreeSearchSetting}`,
 		label: string,
 		active: boolean,
 		live: boolean | null,
@@ -916,6 +924,58 @@ export function AgentSection({
 												setOpenMenu(null);
 											}),
 										)}
+									</MenuShell>
+								)}
+							</span>
+						</SettingsRow>
+					);
+				})()}
+				{(() => {
+					const free = agent?.search?.free ?? FREE_SEARCH_ENGINES[0].id;
+					const open = openMenu?.target === "free-search";
+					const options: { id: FreeSearchSetting; label: string }[] = [...FREE_SEARCH_ENGINES, { id: "off", label: "Off" }];
+					const disclosures = FREE_SEARCH_ENGINES.map(({ label, disclosure }) => `${label}: ${disclosure}`);
+					return (
+						<SettingsRow
+							label={<span className="flex items-center gap-1.5">Free search
+								<TooltipProvider>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<button type="button" aria-label={`About free search. ${disclosures.join(" ")}`} data-testid="free-search-info" className="text-muted-foreground hover:text-foreground">
+												<InfoIcon aria-hidden="true" className="size-3.5" />
+											</button>
+										</TooltipTrigger>
+										<TooltipContent className="max-w-72 whitespace-normal">
+											{disclosures.map((line) => <p key={line}>{line}</p>)}
+										</TooltipContent>
+									</Tooltip>
+								</TooltipProvider>
+							</span>}
+							hint="Used when you have no search key"
+							testid="free-search-row"
+						>
+							<span ref={open ? menuAnchorRef : undefined} className="relative flex items-center gap-2">
+								<MenuTrigger
+									value={options.find(({ id }) => id === free)?.label ?? ""}
+									emptyLabel="Off"
+									ariaLabel="Free search"
+									testid="free-search-trigger"
+									open={open}
+									onClick={() => setOpenMenu(open ? null : { target: "free-search", kind: "engine" })}
+									widthClass="min-w-20"
+								/>
+								{open && (
+									<MenuShell
+										preferredSide="down"
+										anchorTestid="free-search-trigger"
+										testid="free-search-menu"
+										onClose={() => { setOpenMenu(null); return "closed"; }}
+										menuClass="flex w-44 flex-col gap-0.5 rounded-xl border border-border bg-card p-2 text-xs shadow-xl"
+									>
+										{options.map(({ id, label }) => engineOption(`free-${id}`, label, free === id, null, () => {
+											onSectionChange(composeFreeSearch(agent, id));
+											setOpenMenu(null);
+										}))}
 									</MenuShell>
 								)}
 							</span>

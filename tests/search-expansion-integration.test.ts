@@ -20,7 +20,7 @@ beforeEach(() => {
 	globalThis.fetch = async () => { throw new Error("unexpected external request"); };
 	deleteKey("DEEPSEEK_API_KEY");
 	for (const { envVar } of SEARCH_ENGINES) deleteKey(envVar);
-	writeSettings({ version: 1 });
+	writeSettings({ version: 1, agent: { search: { free: "off" } } });
 });
 after(() => {
 	globalThis.fetch = realFetch;
@@ -75,7 +75,7 @@ for (const { id, envVar, url, header, prefix, payload } of engines) {
 		assert.equal(searchProvider(), null);
 		assert.ok(searchStatus().reason.includes(envVar));
 		assert.equal(keyStatuses().find((row) => row.id === envVar)?.present, false);
-		writeSettings({ version: 1 });
+		writeSettings({ version: 1, agent: { search: { free: "off" } } });
 		assert.equal(searchStatus().engine, "tavily", "clearing the pin restores Automatic selection");
 		assert.equal(calls, 5);
 	});

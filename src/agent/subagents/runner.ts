@@ -1,6 +1,6 @@
 import type { PiEngine } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
-import type { SearchProvider } from "../../core/search.ts";
+import { FreeSearchLimitError, type SearchProvider } from "../../core/search.ts";
 import {
 	accumulateJobUsage,
 	buildSubagentSteer,
@@ -393,6 +393,25 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			.join("\n\n");
 
 		const fetchedUrls: string[] = [];
+		let freeSearch: ResearchResult["freeSearch"];
+		// Records free-search use for the result card's notices.
+		const search = (): SearchProvider | null => {
+			const provider = deps.searchProvider?.() ?? null;
+			const engine = provider?.free;
+			if (!provider || !engine) return provider;
+			return {
+				...provider,
+				async search(query, count, signal) {
+					freeSearch ??= { engine };
+					try {
+						return await provider.search(query, count, signal);
+					} catch (err) {
+						if (err instanceof FreeSearchLimitError) freeSearch = { engine, limited: true };
+						throw err;
+					}
+				},
+			};
+		};
 		// Per-job PDF dir (researcher PDF wave, 2026-10-07): web_fetch_pdf
 		// downloads land here; every pdf tool is scoped to it; it dies with
 		// the job (never enters the record).
@@ -402,7 +421,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			jobStore.updateJob(jobId, { activity: "researching" });
 			const brief = await runResearcherAgent(prompt, {
 				engine: model,
-				search: deps.searchProvider,
+				search,
 				pdfDir,
 				abortSignal: loop.abortSignal,
 				chatId: loop.chatId,
@@ -419,7 +438,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			});
 			if (!loop.canPublish()) return;
 			if (!brief.trim()) throw new Error("the researcher produced no text");
-			const research: ResearchResult = { brief: brief.trim(), sources: parseSources(brief.trim(), fetchedUrls) };
+			const research: ResearchResult = { brief: brief.trim(), sources: parseSources(brief.trim(), fetchedUrls), ...(freeSearch && { freeSearch }) };
 			await loop.finish(research);
 		} catch (err) {
 			// Real-kill abort (2026-09): the abort path flipped the record and
@@ -428,7 +447,7 @@ export function createJobRunner(deps: JobRunnerDeps): JobRunner {
 			if (loop.abortSignal.aborted || !loop.canPublish()) return;
 			const reason = err instanceof Error ? err.message : String(err);
 			if (stillRunning(jobId)) jobStore.updateJob(jobId, { error: reason });
-			await loop.finish({ brief: `Research failed: ${reason}`, sources: [] });
+			await loop.finish({ brief: `Research failed: ${reason}`, sources: [], ...(freeSearch && { freeSearch }) });
 		} finally {
 			await fs.rm(pdfDir, { recursive: true, force: true });
 		}

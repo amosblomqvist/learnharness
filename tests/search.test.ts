@@ -11,12 +11,58 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider } from "../src/server/search.ts";
-import { SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
+import { freeExaProvider, resolveSearchEngineFor, tavilyProvider, braveProvider, exaProvider, firecrawlProvider, deepseekSearchProvider, ollamaProvider } from "../src/server/search.ts";
+import { FreeSearchLimitError, SEARCH_ENGINES, isSearchEngineId, type SearchEngineId } from "../src/core/search.ts";
+
+describe("free search", () => {
+	const reply = (result: unknown) => async () => new Response(`event: message\ndata: ${JSON.stringify({ result, jsonrpc: "2.0", id: 1 })}\n\n`);
+
+	it("Exa: reads results from the text reply, even when an excerpt quotes a title line", async () => {
+		const text = "Title: One\nURL: https://one.test/\nPublished: N/A\nAuthor: N/A\nHighlights:\nFirst\nTitle: quoted\n\n---\n\nTitle: Two\nURL: https://two.test/\nHighlights:\nSecond";
+		assert.deepEqual(await freeExaProvider(reply({ content: [{ type: "text", text }] })).search("q", 2), [
+			{ title: "One", url: "https://one.test/", snippet: "First Title: quoted" },
+			{ title: "Two", url: "https://two.test/", snippet: "Second" },
+		]);
+	});
+
+	it("Exa: a limit reported as a successful reply is still a limit", async () => {
+		const limited = reply({ _meta: { "ai.exa/rateLimited": true }, content: [{ type: "text", text: "Add a key" }] });
+		await assert.rejects(freeExaProvider(limited).search("q", 1), FreeSearchLimitError);
+	});
+
+	it("Exa: parallel searches take turns and wait out a short refusal", async () => {
+		const ok = reply({ content: [{ type: "text", text: "Title: One\nURL: https://one.test/\nHighlights:\nFirst" }] });
+		let active = 0, calls = 0;
+		const provider = freeExaProvider(async () => {
+			assert.equal(++active, 1, "one request at a time");
+			await new Promise((resolve) => setImmediate(resolve));
+			active--;
+			return ++calls === 1 ? new Response("", { status: 429, headers: { "retry-after": "0" } }) : ok();
+		});
+		const results = await Promise.all([provider.search("a", 1), provider.search("b", 1)]);
+		assert.deepEqual(results.map((hits) => hits.length), [1, 1]);
+		assert.equal(calls, 3);
+		const daily = async () => new Response("", { status: 429, headers: { "retry-after": "3600" } });
+		await assert.rejects(freeExaProvider(daily).search("q", 1), FreeSearchLimitError);
+	});
+
+	it("Tavily: 429 is the free limit only without a key", async () => {
+		const limited = async () => Response.json({ error: { message: "slow down" } }, { status: 429 });
+		await assert.rejects(tavilyProvider(null, limited).search("q", 1), FreeSearchLimitError);
+		await assert.rejects(tavilyProvider("tvly-key", limited).search("q", 1), /Tavily search API 429/);
+	});
+});
 
 describe("resolveSearchEngineFor (the auto-detect decision)", () => {
-	it("no keys: honestly unavailable, no default", () => {
-		const out = resolveSearchEngineFor(undefined, {});
+	it("no keys: free search runs unless turned off, and never over a key or a pin", () => {
+		assert.deepEqual(resolveSearchEngineFor(undefined, {}).free, { chosen: false });
+		assert.equal(resolveSearchEngineFor(undefined, {}).engine, "exa");
+		assert.equal(resolveSearchEngineFor(undefined, {}, "tavily").engine, "tavily");
+		const keyed = resolveSearchEngineFor(undefined, { brave: "brave-key" }, "exa");
+		assert.equal(keyed.engine, "brave");
+		assert.equal(keyed.free, undefined);
+		assert.equal(resolveSearchEngineFor("exa", {}, "exa").available, false, "a pinned engine still needs its key");
+		const out = resolveSearchEngineFor(undefined, {}, "off");
 		assert.ok(!out.available);
 		assert.equal(out.engine, null);
 		assert.match(out.reason, /no search engine configured/i);
@@ -297,7 +343,7 @@ describe("six-engine catalog and resolution", () => {
 		for (let mask = 0; mask < 2 ** SEARCH_ENGINES.length; mask++) {
 			const configured = SEARCH_ENGINES.filter((_, index) => mask & (1 << index));
 			const keys = Object.fromEntries(configured.map(({ id }) => [id, `fake-${id}`]));
-			const result = resolveSearchEngineFor(undefined, keys);
+			const result = resolveSearchEngineFor(undefined, keys, "off");
 			assert.equal(result.engine, configured[0]?.id ?? null, `key mask ${mask}`);
 			assert.equal(result.available, configured.length > 0);
 		}

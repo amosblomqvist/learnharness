@@ -33,7 +33,7 @@ import type {
 import { parsePluginKindId } from "../core/session-kinds.ts";
 import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
-import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
+import { FREE_SEARCH_ENGINES, isFreeSearchSetting, isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
 import { normalizeBaseUrl, sanitizeDictationSettings } from "../core/settings.ts";
 import { parseFileAccessSettings } from "../core/file-access.ts";
@@ -212,6 +212,12 @@ export function parseAgentSettingsBody(body: unknown): SettingsBodyResult<AgentS
 				return { ok: false, error: `search.engine must be ${SEARCH_ENGINES.map((engine) => `"${engine.id}"`).join(", ")}` };
 			}
 			settings.search = { engine: search.engine };
+		}
+		if (search.free !== undefined) {
+			if (!isFreeSearchSetting(search.free)) {
+				return { ok: false, error: `search.free must be ${[...FREE_SEARCH_ENGINES.map((engine) => engine.id), "off"].map((id) => `"${id}"`).join(", ")}` };
+			}
+			settings.search = { ...settings.search, free: search.free };
 		}
 	}
 	// Prober graph tools (wave 7, owner ruling 2026-09-23): an agent-section

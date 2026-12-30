@@ -8,6 +8,7 @@
  */
 import type { CallUsage } from "./chat.ts";
 import type { PluginBackgroundResult } from "../plugin-workers.ts";
+import type { FreeSearchEngineId } from "../search.ts";
 import type { LhMessage, LhMarkerMessage } from "../native-messages.ts";
 import { newHandoffMessage } from "../native-messages.ts";
 
@@ -215,6 +216,8 @@ export interface ResearchResult {
 	/** Rendered as links, so only http(s) URLs belong here (isWebSourceUrl).
 	 *  Records saved before that rule may still hold other schemes. */
 	sources: { title: string; url: string }[];
+	/** The free service that searched, and whether it hit its limit. */
+	freeSearch?: { engine: FreeSearchEngineId; limited?: true };
 }
 
 /** True for http(s) URLs: the only research sources that become links. */

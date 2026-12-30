@@ -5,8 +5,8 @@
  * agent-layer tool both read.
  *
  * Owner decisions (2026-09-20) baked in:
- *  - NO default engine: an engine is live iff its key is present (auth
- *    store or env — env wins, keyed via server/keys.ts keyValue).
+ *  - A keyed engine is live iff its key is present (auth store or env —
+ *    env wins, keyed via server/keys.ts keyValue).
  *  - Setting a key is ALL the user does — auto-detection: explicit
  *    agent.search.engine pins the preference (when several keys are
  *    present the order is Tavily → Brave → Exa → Firecrawl → Ollama → DeepSeek Search);
@@ -14,12 +14,16 @@
  *  - An explicit choice does NOT silently fall back to another engine:
  *    engine pinned but its key missing = honestly unavailable (reason
  *    says so) — no guessing what the user meant.
+ *  - No key and no pin = free search, Exa unless agent.search.free says
+ *    otherwise. A free service at its limit reports it and never hands
+ *    the query to another service.
  *
  * The adapters are injected dependencies (fetch-shaped) so the agent-layer
  * tool depends on the PORT only and tests never touch the network.
  */
 
-import { SEARCH_ENGINES, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { FREE_SEARCH_ENGINES, FreeSearchLimitError, SEARCH_ENGINES, type FreeSearchSetting, type SearchEngineId, type SearchHit, type SearchProvider, type SearchStatus } from "../core/search.ts";
 import { keyValue } from "./keys.ts";
 import { effectiveSettings } from "./stores.ts";
 
@@ -28,23 +32,26 @@ type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 /** Tavily: POST https://api.tavily.com/search — Bearer auth in the
  *  Authorization header (the current documented scheme; the legacy
- *  api_key-in-body form is retired), query + max_results (0–20) in the
+ *  api_key-in-body form is retired). A null key uses Tavily's keyless mode,
+ *  which has the same request and response shape. Query + max_results (0–20) in the
  *  JSON body. VERIFIED against docs.tavily.com's OpenAPI, 2026-09-20:
  *  response {results: [{title, url, content, score, …}]}, errors
  *  {detail: {error}}. */
-export function tavilyProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchProvider {
+export function tavilyProvider(apiKey: string | null, fetchFn: FetchLike = fetch): SearchProvider {
 	return {
 		id: "tavily",
+		...(apiKey === null ? { free: "tavily" as const } : {}),
 		async search(query: string, count: number): Promise<SearchHit[]> {
 			const resp = await fetchFn("https://api.tavily.com/search", {
 				method: "POST",
 				headers: {
 					"content-type": "application/json",
-					authorization: `Bearer ${apiKey}`,
+					...(apiKey === null ? { "x-tavily-access-mode": "keyless" } : { authorization: `Bearer ${apiKey}` }),
 				},
 				body: JSON.stringify({ query, max_results: Math.min(count, 20) }),
 				signal: AbortSignal.timeout(30_000),
 			});
+			if (apiKey === null && resp.status === 429) throw new FreeSearchLimitError("Tavily");
 			if (!resp.ok) {
 				const body = await resp.text();
 				// Their error body is {detail: {error: "…"}} — surface the
@@ -146,6 +153,78 @@ export function exaProvider(apiKey: string, fetchFn: FetchLike = fetch): SearchP
 				const highlights = Array.isArray(row.highlights) ? row.highlights.filter((v): v is string => typeof v === "string").join(" ") : "";
 				const snippet = highlights || (typeof row.text === "string" ? row.text : "");
 				return [{ title: typeof row.title === "string" && row.title ? row.title : row.url, url: row.url, snippet: snippet.replace(/\s+/g, " ").trim().slice(0, 500) }];
+			});
+		},
+	};
+}
+
+interface ExaMcpReply {
+	result?: { _meta?: Record<string, unknown>; isError?: boolean; content?: { type?: string; text?: string }[] };
+	error?: { message?: string };
+}
+
+/** The hosted server answers with one JSON-RPC reply, as JSON or as SSE. */
+function parseExaMcpReply(body: string): ExaMcpReply | null {
+	const events = body.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5));
+	for (const candidate of events.length > 0 ? events : [body]) {
+		try {
+			const reply = JSON.parse(candidate) as ExaMcpReply | null;
+			if (reply?.result || reply?.error) return reply;
+		} catch { /* not the reply */ }
+	}
+	return null;
+}
+
+const FREE_EXA_ATTEMPTS = 4;
+const FREE_EXA_MAX_PAUSE_S = 5;
+/** Exa's free limit is per second, so parallel searches take turns. */
+let freeExaTurn: Promise<unknown> = Promise.resolve();
+
+/** Exa without a key, through its hosted MCP server. Request and reply
+ *  handling follow pi-web-access (MIT, Nico Bailon). A short Retry-After is
+ *  waited out; a longer or repeated refusal is the free limit. */
+export function freeExaProvider(fetchFn: FetchLike = fetch): SearchProvider {
+	return {
+		id: "exa",
+		free: "exa",
+		async search(query: string, count: number, toolSignal?: AbortSignal): Promise<SearchHit[]> {
+			const request = () => {
+				const deadline = AbortSignal.timeout(30_000);
+				return fetchFn("https://mcp.exa.ai/mcp", {
+					method: "POST",
+					headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+					body: JSON.stringify({
+						jsonrpc: "2.0", id: 1, method: "tools/call",
+						params: { name: "web_search_exa", arguments: { query, numResults: Math.min(100, Math.max(1, Math.floor(count))) } },
+					}),
+					signal: toolSignal ? AbortSignal.any([toolSignal, deadline]) : deadline,
+				});
+			};
+			const turn = freeExaTurn.then(async () => {
+				for (let attempt = 1; ; attempt++) {
+					toolSignal?.throwIfAborted();
+					const resp = await request();
+					const pause = Number(resp.headers.get("retry-after") ?? Number.NaN);
+					if (resp.status !== 429 || attempt === FREE_EXA_ATTEMPTS || !(pause <= FREE_EXA_MAX_PAUSE_S)) return resp;
+					await resp.body?.cancel();
+					await sleep(pause * 1000, undefined, { signal: toolSignal });
+				}
+			});
+			freeExaTurn = turn.catch(() => undefined);
+			const resp = await turn;
+			if (resp.status === 429) throw new FreeSearchLimitError("Exa");
+			if (!resp.ok) throw new Error(`Free Exa search ${resp.status}`);
+			const result = parseExaMcpReply(await resp.text())?.result;
+			// A limit can also arrive as HTTP 200 with this flag.
+			if (result?._meta?.["ai.exa/rateLimited"] === true) throw new FreeSearchLimitError("Exa");
+			const text = result?.content?.find((item) => item.type === "text")?.text;
+			if (!result || result.isError || typeof text !== "string") throw new Error("Free Exa search returned an invalid response");
+			// Results are plain text: "Title:" and "URL:" lines, metadata, then the excerpt.
+			return text.split(/^(?=Title: .*\nURL: )/m).flatMap((block): SearchHit[] => {
+				const head = /^Title: (.*)\nURL: (.*)$/m.exec(block);
+				if (!head) return [];
+				const excerpt = /\n(?:Highlights:|Text:)\s*([\s\S]*)$/.exec(block)?.[1] ?? "";
+				return searchHit(head[1]?.trim(), head[2]?.trim(), excerpt.replace(/\n---\s*$/, ""));
 			});
 		},
 	};
@@ -361,11 +440,12 @@ function engineKeys(): Partial<Record<SearchEngineId, string>> {
 
 /** Resolve the search state PURELY from the given pins (testable): the
  *  explicit engine (if pinned) wins but must be keyed; absent pin → first
- *  keyed engine in preference order. Never throws. */
+ *  keyed engine in preference order, then free search. Never throws. */
 export function resolveSearchEngineFor(
 	pinned: SearchEngineId | undefined,
 	/** Per-engine live keys (absent engine = absent property is fine). */
 	keys: Partial<Record<SearchEngineId, string | undefined>>,
+	free?: FreeSearchSetting,
 ): SearchStatus & { key: string | null } {
 	const pinnedKey = pinned ? keys[pinned] ?? null : null;
 	if (pinned) {
@@ -383,23 +463,29 @@ export function resolveSearchEngineFor(
 		const key = keys[id] ?? null;
 		if (key) return { available: true, engine: id, reason: `search engine: ${id} (auto)`, key };
 	}
-	return {
-		available: false,
-		engine: null,
-		reason: "no search engine configured — set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
-		key: null,
-	};
+	if (free === "off") {
+		return {
+			available: false,
+			engine: null,
+			reason: "no search engine configured — turn on free search, or set a search API key for Tavily, Brave, Exa, Firecrawl, Ollama, or DeepSeek Search",
+			key: null,
+		};
+	}
+	const engine = free ?? FREE_SEARCH_ENGINES[0].id;
+	return { available: true, engine, reason: `search engine: ${engine} (free)`, key: null, free: { chosen: free !== undefined } };
+}
+
+function resolveLive() {
+	const { engine, free } = effectiveSettings().agent.search;
+	return resolveSearchEngineFor(engine, engineKeys(), free);
 }
 
 /** The live search state (the honest availability signal): reads the
  *  settings record's pin + the auth store fresh each call, so a key saved
  *  mid-session activates on the next check (no restart). */
 export function searchStatus(): SearchStatus {
-	const { available, engine, reason } = resolveSearchEngineFor(
-		effectiveSettings().agent.search?.engine,
-		engineKeys(),
-	);
-	return { available, engine, reason };
+	const { key: _secret, ...status } = resolveLive();
+	return status;
 }
 
 /** Search status only — research itself remains available without a key. */
@@ -411,7 +497,8 @@ export function searchAvailable(): boolean {
  *  the tool layer (Teacher stream) calls this once per search, so key
  *  rotations take effect immediately. */
 export function searchProvider(): SearchProvider | null {
-	const resolved = resolveSearchEngineFor(effectiveSettings().agent.search?.engine, engineKeys());
+	const resolved = resolveLive();
+	if (resolved.free) return resolved.engine === "tavily" ? tavilyProvider(null) : freeExaProvider();
 	if (!resolved.available || !resolved.key) return null;
 	switch (resolved.engine) {
 		case "tavily":
