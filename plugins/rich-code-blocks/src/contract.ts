@@ -32,6 +32,8 @@ export const INSTRUCTIONS: Record<Family, string> = {
 export const SOURCE_LIMITS: Record<Language, number> = { smiles: 2 * 1024, abc: 16 * 1024, tikz: 32 * 1024 };
 export const SVG_LIMIT = 2 * 1024 * 1024;
 export const TEX_TIMEOUT_MS = 10_000;
+/** First use downloads the engine (about 5 MB); a slow link must not spend the compile budget. */
+export const TEX_LOAD_TIMEOUT_MS = 60_000;
 export const TEX_QUEUE_LIMIT = 16;
 export const CACHE_ENTRIES = 32;
 export const CACHE_BYTES = 8 * 1024 * 1024;

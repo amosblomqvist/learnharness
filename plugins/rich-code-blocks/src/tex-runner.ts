@@ -1,4 +1,4 @@
-import { checkSource, checkSvgSize, TEX_QUEUE_LIMIT, TEX_TIMEOUT_MS } from "./contract.ts";
+import { checkSource, checkSvgSize, TEX_LOAD_TIMEOUT_MS, TEX_QUEUE_LIMIT, TEX_TIMEOUT_MS } from "./contract.ts";
 import { boundTexError } from "./tex-diagnostics.ts";
 
 interface Job {
@@ -25,6 +25,7 @@ export class TexRunner {
     private readonly resourcesUrl: URL,
     private readonly createWorker: (url: URL) => WorkerLike = url => new Worker(url, { type: "module" }),
     private readonly timeoutMs = TEX_TIMEOUT_MS,
+    private readonly loadTimeoutMs = TEX_LOAD_TIMEOUT_MS,
   ) {}
 
   render(source: string, signal: AbortSignal): Promise<string> {
@@ -50,13 +51,20 @@ export class TexRunner {
     const job = this.queue.shift();
     if (!job) return;
     this.current = job;
-    this.timer = setTimeout(() => this.finish(undefined, new Error(`TeX rendering exceeded ${this.timeoutMs / 1000} seconds.`), true), this.timeoutMs);
+    // Until the worker reports its engine files are in memory, only the longer
+    // load deadline applies; the compile deadline starts at that report.
+    this.timer = setTimeout(() => this.finish(undefined, new Error(`The TeX engine did not load within ${this.loadTimeoutMs / 1000} seconds.`), true), this.loadTimeoutMs);
     try {
       if (!this.worker) {
         const worker = this.createWorker(this.workerUrl);
         this.worker = worker;
         worker.onmessage = event => {
           if (this.worker !== worker || !this.current || event.data?.id !== this.current.id) return;
+          if (event.data.phase === "compiling") {
+            clearTimeout(this.timer);
+            this.timer = setTimeout(() => this.finish(undefined, new Error(`TeX rendering exceeded ${this.timeoutMs / 1000} seconds.`), true), this.timeoutMs);
+            return;
+          }
           if (typeof event.data.svg === "string") {
             try { checkSvgSize(event.data.svg); this.finish(event.data.svg); }
             catch (error) { this.finish(undefined, error as Error, true); }

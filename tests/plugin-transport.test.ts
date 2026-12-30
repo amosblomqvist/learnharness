@@ -81,13 +81,23 @@ it("plugin HTTP adapter preserves expected errors across Next module instances",
 	host.call = async () => { throw Object.assign(new Error("Unbranded plugin failure"), { status: 404 }); };
 	assert.equal((await transport.call("example", request({ operation: "read" }))).status, 500);
 });
-it("plugin HTTP adapter uses typed host errors and keeps code assets uncached", async () => {
+it("plugin HTTP adapter uses typed host errors and revalidates code assets on every use", async () => {
 	const { transport, host } = fixture();
 	const asset = await transport.asset("example", ["main.js"]);
 	assert.equal(asset.status, 200);
 	assert.equal(asset.headers.get("X-Content-Type-Options"), "nosniff");
-	assert.equal(asset.headers.get("Cache-Control"), "no-store");
+	assert.equal(asset.headers.get("Cache-Control"), "no-cache");
+	const etag = asset.headers.get("ETag")!;
+	assert.match(etag, /^"[\w-]{43}"$/);
 	assert.match(await asset.text(), /export const/);
+	const conditional = (value: string) => transport.asset("example", ["main.js"], new Request("http://localhost/asset", { headers: { "If-None-Match": value } }));
+	const unchanged = await conditional(`"other", W/${etag}`);
+	assert.equal(unchanged.status, 304);
+	assert.equal(unchanged.headers.get("ETag"), etag);
+	assert.equal(await unchanged.text(), "");
+	const changed = await conditional('"stale"');
+	assert.equal(changed.status, 200);
+	assert.match(await changed.text(), /export const/);
 	host.asset = () => { throw new PluginHostError(404, "Asset unavailable"); };
 	assert.equal((await transport.asset("example", ["data", "private.json"])).status, 404);
 });
