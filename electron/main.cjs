@@ -134,6 +134,13 @@ if (process.argv.includes("--browser-service")) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
+	// Startup-only opt-out for suspected GPU/compositor faults (#191/#552).
+	// Electron requires this before app-ready. The separate browser-service
+	// instance above ignores the variable, preserving its demo GPU policy.
+	if (process.env.LH_DISABLE_GPU === "1") {
+		app.disableHardwareAcceleration();
+	}
+
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
