@@ -14,6 +14,9 @@ import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
+import { captureRecordExtractAuthority } from "./record-lock.ts";
+import type { PluginStorageAuthority } from "../store/plugin-storage.ts";
+import { savedWorkAvailable } from "../agent/saved-work-consumption.ts";
 
 /** Complete dependency seam for off-network tests; production defaults are lazy
  * so supplying it never initializes host stores, accounts, or model collections. */
@@ -21,7 +24,7 @@ export interface PluginInferenceDeps {
 	catalog(): ModelCatalogResponse | Promise<ModelCatalogResponse>;
 	prepareModel?(provider: string): Promise<void> | undefined;
 	providerKeyPresent(provider: string): boolean | Promise<boolean>;
-	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle): PiEngine | Promise<PiEngine>;
+	engineForSpec(model: PluginModelSpec, background: boolean, lifecycle?: SubscriptionDispatchLifecycle, cacheRetention?: undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal): PiEngine | Promise<PiEngine>;
 }
 export interface PluginInferenceAdapter {
 	inference: PluginInference;
@@ -122,31 +125,36 @@ export function createPluginInference(
 		fs.mkdirSync(directory, { recursive: true });
 		fs.appendFileSync(path.join(/* turbopackIgnore: true */ directory, "usage.jsonl"), `${JSON.stringify(row)}\n`, { mode: 0o600 });
 	};
-	const engineFor = async (model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions): Promise<PiEngine> => {
-		check(signal);
+	const engineFor = async (model: PluginModelSpec, purpose: PluginCallPurpose, options?: PluginInferenceOptions, extract?: PluginStorageAuthority): Promise<PiEngine> => {
+		const authoritySignal = extract?.signal ?? signal;
+		const assertCurrent = extract && (() => {
+			if (!savedWorkAvailable(extract.requireActive)) throw abortError();
+		});
+		check(authoritySignal);
+		assertCurrent?.();
 		const boundOptions = optionsFor(options);
 		const spec = modelSpec(model), classified = purposeOf(purpose);
-		const deps = await available(spec, signal);
-		const base = await bounded(deps.engineForSpec(spec, classified === "background"), signal);
+		const deps = await available(spec, authoritySignal);
+		assertCurrent?.();
+		const base = await bounded(deps.engineForSpec(spec, classified === "background"), authoritySignal);
+		assertCurrent?.();
 		if (base.model.provider !== spec.provider || base.model.id !== spec.id) throw new Error("Inference engine did not honor the explicitly selected model");
 		if (boundOptions.reasoning !== undefined && boundOptions.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
-		// Native ACP owns generation controls. A managed task may select its
-		// model/thinking level, but unsupported raw transport controls must
-		// not silently appear to work or reopen a generic inference route.
+		// ACP is an agent connection, not a raw inference transport.
 		if (spec.provider === ANTIGRAVITY_PROVIDER) {
 			if (Object.keys(boundOptions).some(key => key !== "reasoning")) throw new Error("Antigravity managed tasks support model selection and thinking level, not raw inference options.");
 			return { model: base.model, level: base.level, streamFn: rejectAntigravityStream };
 		}
 		return { model: base.model, level: base.level, streamFn: (_model, context, runtime) => {
 			const controller = new AbortController();
-			const combined = AbortSignal.any([signal, controller.signal, ...(runtime?.signal ? [runtime.signal] : [])]);
+			const combined = AbortSignal.any([authoritySignal, controller.signal, ...(runtime?.signal ? [runtime.signal] : [])]);
 			return new PluginStream(async function* (finish) {
 				let source: AssistantMessageEventStream | undefined;
 				let iterator: AsyncIterator<AssistantMessageEvent> | undefined;
 				let partial: AssistantMessage | undefined;
 				let terminal = false;
 				let finalMessage: AssistantMessage | undefined;
-				const stopSource = () => { source?.end(finalMessage ?? failure(base, partial, true)); };
+				const stopSource = () => { source?.end(savedWorkAvailable(assertCurrent) ? finalMessage ?? failure(base, partial, true) : failure(base, undefined, true)); };
 				let admitted = !subscription(spec.provider);
 				const lifecycle: SubscriptionDispatchLifecycle = {
 					captured: () => { check(combined); },
@@ -159,6 +167,7 @@ export function createPluginInference(
 				};
 				try {
 					check(combined);
+					assertCurrent?.();
 					// Managed Agent passes private runtime hooks/options in its config;
 					// do NOT forward that bag to provider transports. Auth stays host-owned.
 					// sessionId is the host Agent's conversation id (stable across tool
@@ -168,15 +177,21 @@ export function createPluginInference(
 					const safe = optionsFor(Object.fromEntries(Object.entries({ temperature, maxTokens, cacheRetention, reasoning, thinkingBudgets, toolChoice, timeoutMs, maxRetries, maxRetryDelayMs, metadata, ...boundOptions }).filter(([, value]) => value !== undefined)));
 					if (safe.reasoning !== undefined && safe.reasoning !== base.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
 					const current = await available(spec, combined);
-					const engine = await bounded(current.engineForSpec(spec, classified === "background", lifecycle), combined);
+					assertCurrent?.();
+					const engine = await bounded(assertCurrent
+						? current.engineForSpec(spec, classified === "background", lifecycle, undefined, assertCurrent, authoritySignal)
+						: current.engineForSpec(spec, classified === "background", lifecycle), combined);
 					if (engine.model.provider !== spec.provider || engine.model.id !== spec.id) throw new Error("Inference engine changed the explicitly selected model");
 					const providerOptions: SimpleStreamOptions = { ...safe, signal: combined, reasoning: engine.level === "off" ? undefined : engine.level, ...(typeof sessionId === "string" && sessionId.length > 0 ? { sessionId } : {}) };
+					assertCurrent?.();
 					source = engine.streamFn(engine.model, context, providerOptions);
 					combined.addEventListener("abort", stopSource, { once: true });
 					if (combined.aborted) stopSource();
 					iterator = source[Symbol.asyncIterator]();
 					while (true) {
+						assertCurrent?.();
 						const next = await bounded(iterator.next(), combined);
+						assertCurrent?.();
 						if (next.done) break;
 						const event = next.value;
 						if ("partial" in event) partial = event.partial;
@@ -189,6 +204,10 @@ export function createPluginInference(
 						yield { type: "error", reason: message.stopReason as "error" | "aborted", error: message };
 					}
 				} catch (error) {
+					if (!savedWorkAvailable(assertCurrent)) {
+						finalize(failure(base, undefined, true));
+						throw abortError();
+					}
 					if (!terminal) {
 						const message = failure(base, partial, combined.aborted || (error instanceof Error && error.name === "AbortError"), error); finalize(message);
 						yield { type: "error", reason: message.stopReason as "error" | "aborted", error: message };
@@ -199,42 +218,54 @@ export function createPluginInference(
 					// Native producers ignore pushes after end, so an early-detached view
 					// cannot leave an accumulating queue or a stranded iterator wait.
 					combined.removeEventListener("abort", stopSource);
-					if (source) source.end(finalMessage ?? failure(base, partial, true));
-					if (!terminal) finish(failure(base, partial, true));
+					stopSource();
+					if (!terminal) finish(failure(base, savedWorkAvailable(assertCurrent) ? partial : undefined, true));
 					if (iterator?.return) void Promise.resolve(iterator.return()).catch(() => {});
 				}
 			});
 		} };
 	};
-	const stream = async function* (request: PluginInferenceRequest): AsyncGenerator<AssistantMessageEvent> {
-		const combined = request.signal ? AbortSignal.any([signal, request.signal]) : signal;
-		check(combined);
-		const options = optionsFor(request.options), model = modelSpec(request.model), purpose = purposeOf(request.purpose);
-		// ACP is a native agent connection, not a raw model backend. Refuse
-		// before catalog discovery or engine construction can touch the CLI.
-		if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
-		const engine = await bounded(engineFor(model, purpose), combined);
-		if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
-		// One-shot calls have no saved conversation. Own one routing identity per
-		// invocation (also stable across transport retries), never a plugin option.
-		// Claude Code must not retain/reuse a live process for a one-shot request.
-		const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
-		const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
-		for await (const event of source) {
-			if (event.type === "done" || event.type === "error") {
-				const message = event.type === "done" ? event.message : event.error;
-				if (message.stopReason !== "aborted" && usageWasAdmitted(message.usage)) onUsage(model, message.usage);
+	const streamRequest = async function* (request: PluginInferenceRequest, extract?: PluginStorageAuthority): AsyncGenerator<AssistantMessageEvent> {
+		const ownerSignal = extract?.signal ?? signal;
+		const combined = request.signal ? AbortSignal.any([ownerSignal, request.signal]) : ownerSignal;
+		try {
+			check(combined);
+			extract?.requireActive();
+			const options = optionsFor(request.options), model = modelSpec(request.model), purpose = purposeOf(request.purpose);
+			// Refuse before catalog discovery or engine construction can touch the CLI.
+			if (model.provider === ANTIGRAVITY_PROVIDER) throw new Error("Antigravity (ACP) is not available for raw plugin inference (stream/complete).");
+			const engine = await bounded(engineFor(model, purpose, undefined, extract), combined);
+			extract?.requireActive();
+			if (options.reasoning !== undefined && options.reasoning !== engine.level) throw new Error("Set model.thinkingLevel instead of overriding engine reasoning");
+			// One-shot calls have no saved conversation. Own one routing identity per
+			// invocation (also stable across transport retries), never a plugin option.
+			// Claude Code must not retain/reuse a live process for a one-shot request.
+			const sessionId = model.provider === CLAUDE_CODE_PROVIDER ? undefined : randomUUID();
+			const source = engine.streamFn(engine.model, normalizeContext(request.context), { ...options, signal: combined, ...(sessionId ? { sessionId } : {}) });
+			for await (const event of source) {
+				extract?.requireActive();
+				if (event.type === "done" || event.type === "error") {
+					const message = event.type === "done" ? event.message : event.error;
+					if (message.stopReason !== "aborted" && usageWasAdmitted(message.usage)) onUsage(model, message.usage);
+				}
+				yield event;
+				extract?.requireActive();
 			}
-			yield event;
+			extract?.requireActive();
+		} catch (error) {
+			extract?.requireActive(); // don't surface setup/provider errors after authority loss
+			throw error;
 		}
 	};
 	return {
-		inference: { catalog: () => catalog(), stream, async complete(request) {
+		inference: { catalog: () => catalog(), stream: (request) => streamRequest(request, captureRecordExtractAuthority(signal)), async complete(request) {
+			const extract = captureRecordExtractAuthority(signal);
 			let final: AssistantMessage | undefined;
-			for await (const event of stream(request)) {
+			for await (const event of streamRequest(request, extract)) {
 				if (event.type === "done") final = event.message;
 				else if (event.type === "error") final = event.error;
 			}
+			extract?.requireActive();
 			if (!final) throw new Error("Inference stream ended without a final assistant message");
 			return final;
 		} }, engineFor, onUsage,

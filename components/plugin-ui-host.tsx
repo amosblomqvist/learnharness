@@ -41,6 +41,8 @@ export interface RegisteredWindowPresentation {
 	boundary: SurfaceBoundary;
 	passive: boolean;
 	pinned?: PanelIntent;
+	preferDocked?: boolean;
+	rememberDock?(docked: boolean): void;
 	frame?: FloatingFrame;
 	intent(frame?: FloatingFrame): PanelIntent;
 	commitFrame(frame: FloatingFrame): void;
@@ -128,7 +130,9 @@ function validatePopover({ title, content, preferredSide, align, onClose }: Plug
 
 const SPACE_KEYS = [" "];
 const RANGE_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
-const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown"];
+const OPTION_KEYS = [...SPACE_KEYS, "ArrowUp", "ArrowDown",
+	// A digit on a plugin's answer list must not pick an answer in another list.
+	"1", "2", "3", "4", "5", "6", "7", "8", "9"];
 function orderedChoiceKeys<T>(options: readonly T[], key: (option: T) => string, eligible: (option: T) => boolean, selected: (option: T) => boolean): string[] {
 	const enabled = options.filter(eligible);
 	return [...enabled.filter(selected), ...enabled.filter(option => !selected(option))].map(key);
@@ -264,7 +268,7 @@ export function createPluginUiStore() {
 				};
 			}
 			function openPageWidget<Props extends PluginFloatingWindowProps & Pick<PluginSurfaceProps, "background">>(kind: "cover" | "floating", targetOrProps: PluginSurfaceTarget | Props,
-				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation) {
+				propsOrOptions: Props | PluginDockableWidgetOptions, explicitOptions?: PluginDockableWidgetOptions, registered?: RegisteredWindowPresentation & { viewId: string }) {
 				const options = explicitOptions ?? propsOrOptions as PluginDockableWidgetOptions;
 				// An expired caller has no authority to capture or validate a page.
 				if (lifetime.aborted || options.signal.aborted) return { update() {}, dispose() {} };
@@ -279,7 +283,7 @@ export function createPluginUiStore() {
 				let frameReady: FloatingFrame | undefined;
 				return mount(original, props, options, (props, runtime) => {
 					const content = <PluginContent content={props.content} runtime={runtime} className="h-full w-full" />;
-					const common = { title: props.title, pluginId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
+					const common = { title: props.title, pluginId, viewId: registered?.viewId, boundary, opener, dock: runtime.dock, requestClose: runtime.closePageWidget! };
 					return kind === "cover" ? <PluginSurface {...common} background={props.background} runtime={runtime}>{content}</PluginSurface>
 						: <PluginFloatingWindow {...common} signal={runtime.signal} beforeDispose={beforeDispose} passive={registered?.passive}
 							rememberedFrame={registered?.frame} onFrameReady={registered && (next => { frameReady = next; })}
@@ -306,12 +310,16 @@ export function createPluginUiStore() {
 						return "closed";
 					};
 					if (dockable) runtime.dock = createDockablePageWidget({ boundary, original, target: runtime.target, signal: runtime.signal,
-						opener, title: () => current().title, close, report,
+						opener, title: () => current().title, close, report, onDockChange: registered?.rememberDock,
 						memory: registered && { pinned: () => registered.intent(frame ?? frameReady), unpinned: () => kind === "floating" ? registered.intent(frame ?? frameReady) : undefined },
 						expirePopups: roots => {
 							for (const item of [...snapshot].reverse()) if (item.runtime.anchor && roots.some(root => root.contains(item.runtime.anchor!))) item.runtime.dispose();
 						} });
-					if (registered?.pinned && !runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
+					if (registered?.pinned) {
+						if (!runtime.dock?.attachRestored(registered.pinned)) throw new Error("Pinned page window target is no longer active");
+					} else if (registered?.preferDocked && runtime.dock?.available()) {
+						runtime.dock.openPanel();
+					}
 				});
 			}
 			function focusable<Props extends { disabled?: boolean }>(container: HTMLElement, props: Props, options: PluginWidgetOptions,
@@ -339,7 +347,7 @@ export function createPluginUiStore() {
 				[openRegisteredWidget]: (source, presentation) => openPageWidget(source.presentation === "surface" ? "cover" : "floating", {
 					title: source.title, background: source.background, onClose: presentation.close,
 					content: (container: HTMLElement) => source.mount(container, presentation.boundary.readPanelContext!, () => presentation.failed()),
-				}, { signal: source.signal, dockable: source.dockable }, undefined, presentation),
+				}, { signal: source.signal, dockable: source.dockable }, undefined, { ...presentation, viewId: source.id }),
 				registerEditorTabHandler: (editor, handle, { signal }) => registerEditorTabHandler(editor, handle, {
 					signal, activation: lifetime, report, eligible: () => !!interactions && isInteractionScopeEligible(editor, interactions),
 				}),

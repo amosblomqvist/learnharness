@@ -220,7 +220,7 @@ function firstPositive(row: Record<string, unknown>, keys: readonly string[]): n
 	return undefined;
 }
 
-// Field names seen in the wild for each limit (first present wins).
+// Field names seen in the wild for each limit (first valid value wins).
 const CONTEXT_KEYS = ["max_input_tokens", "context_length", "context_window", "max_context", "n_ctx", "max_seq_len", "max_position_embeddings"] as const;
 const MAX_TOKEN_KEYS = ["max_output_tokens"] as const;
 // llama.cpp's llama-server nests the runtime context (per slot) under `meta`.
@@ -248,7 +248,8 @@ function extractModels(body: unknown): CustomModel[] | null {
 			const context =
 				firstPositive(row, CONTEXT_KEYS) ??
 				(isRecord(row.meta) ? firstPositive(row.meta, META_CONTEXT_KEYS) : undefined) ??
-				firstPositive(limit, ["context"]);
+				firstPositive(limit, ["context"]) ??
+				firstPositive(row, ["max_model_len"]); // vLLM/oMLX, only when other context metadata is absent or invalid.
 			if (context) model.context = context;
 			const maxTokens = firstPositive(row, MAX_TOKEN_KEYS) ?? firstPositive(limit, ["output"]);
 			if (maxTokens) model.maxTokens = maxTokens;

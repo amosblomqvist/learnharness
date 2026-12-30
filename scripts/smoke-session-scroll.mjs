@@ -225,11 +225,85 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 		await request(base, "/api/settings/graph", "PUT", { enabled: false, rendering: false });
 		browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			env: childEnv, userDataDir: path.join(home, "browser"), headless: true, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
-		await t.test("narrow composer controls", async child => {
+		const smokeCase = process.env.LH_SCROLL_SMOKE_CASE;
+		if (smokeCase !== "sticky-thinking") await t.test("narrow composer controls", async child => {
 			try { await checkNarrowComposer({ browser, base, data, request, child, customModel: model, quiz }); }
 			finally { await request(base, "/api/settings/appearance", "PUT", {}); }
 		});
-		if (process.env.LH_SCROLL_SMOKE_CASE === "narrow-composer") return;
+		if (smokeCase === "narrow-composer") return;
+		await t.test("long Thinking pins within its block, behind the dock, and collapses back to its start", async child => {
+			const id = "chat_sticky_thinking";
+			const at = new Date().toISOString();
+			// Keep the reasoning in the latest turn, with enough prose below it
+			// that the browser need not clamp the return after collapse.
+			const messages = [user("before", "Try an example."), reply("prior", 30),
+				assistant("thought", [{ type: "thinking", thinking: prose(60) }]), reply("after", 30)];
+			await writeFile(path.join(data, "chats", `${id}.json`), JSON.stringify({ id, title: "Sticky Thinking", createdAt: at, updatedAt: at, messages }));
+			const page = await browser.newPage();
+			const trigger = `${columnSelector} [data-slot="collapsible-trigger"]`;
+			const place = (edge, location) => page.$eval(trigger, (button, { edge, location, column }) => {
+				const scroll = button.closest(column).parentElement.parentElement;
+				const viewport = scroll.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const rect = button.parentElement.getBoundingClientRect();
+				const y = location === "dock" ? (dock.top + dock.bottom) / 2 : viewport.top + location;
+				scroll.scrollTo({ top: scroll.scrollTop + rect[edge] - y, behavior: "instant" });
+			}, { edge, location, column: columnSelector });
+			const geometry = () => page.$eval(trigger, (button, column) => {
+				const viewport = button.closest(column).parentElement.parentElement.getBoundingClientRect();
+				const rect = button.getBoundingClientRect();
+				const dock = document.querySelector("[data-dock-viewport]").getBoundingClientRect();
+				const x = (Math.max(rect.left, dock.left) + Math.min(rect.right, dock.right)) / 2;
+				const y = (rect.top + rect.bottom) / 2;
+				const hit = document.elementFromPoint(x, y);
+				return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top, x, y,
+					buttonHit: button.contains(hit), dockHit: !!hit?.closest("[data-dock-viewport]"), pageX: scrollX, pageY: scrollY };
+			}, columnSelector);
+			try {
+				await page.setViewport({ width: 1200, height: 800 });
+				await page.setRequestInterception(true);
+				page.on("request", req => req.url().startsWith(base + "/") || /^(data|blob):/.test(req.url()) ? req.continue() : req.abort());
+				const load = { timeout: 45_000 };
+				const [response] = await Promise.all([
+					page.goto(`${base}/chat/${id}`, { ...load, waitUntil: "domcontentloaded" }),
+					page.waitForResponse(`${base}/api/chats/${id}?view=stats`, load),
+				]);
+				assert.equal(response?.status(), 200, serverOutput);
+				await assertAppFonts(page, child);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				await page.waitForFunction(selector => {
+					const scroll = document.querySelector(selector).parentElement.parentElement;
+					return scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 4;
+				}, {}, columnSelector);
+				await wheelTranscriptPadding(page, -260, "leave the transcript's bottom-follow lock");
+				await place("top", 120);
+				const closed = await geometry();
+				assert.ok(closed.buttonHit, `closed heading is reachable: ${JSON.stringify(closed)}`);
+				await page.mouse.click(closed.x, closed.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="true"]`);
+				await place("top", "dock");
+				const behindDock = await geometry();
+				assert.ok(behindDock.dockHit && !behindDock.buttonHit, `the dock keeps its hit area: ${JSON.stringify(behindDock)}`);
+				await place("bottom", -24);
+				assert.ok((await geometry()).bottom < 0, "the toggle leaves with the end of the block");
+				await place("top", -240);
+				const pinned = await geometry();
+				assert.ok(Math.abs(pinned.top) < 2 && pinned.buttonHit, `the toggle pins at the transcript edge: ${JSON.stringify(pinned)}`);
+				const contentId = await page.$eval(trigger, button => button.getAttribute("aria-controls"));
+				assert.ok(contentId, "the open toggle controls the Thinking text");
+				await page.mouse.click(pinned.x, pinned.y);
+				await page.waitForSelector(`${trigger}[aria-expanded="false"]`);
+				// Radix removes aria-controls on close, before the CSS exit finishes.
+				await page.waitForFunction(id => !document.getElementById(id)?.getClientRects().length, {}, contentId);
+				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+				const returned = await geometry();
+				assert.ok(returned.top >= 0 && returned.top < 32 && returned.buttonHit, `collapse leaves the block start reachable: ${JSON.stringify(returned)}`);
+				assert.deepEqual([returned.pageX, returned.pageY], [pinned.pageX, pinned.pageY], "collapse doesn't scroll the page");
+			} finally {
+				await page.close();
+			}
+		});
+		if (smokeCase === "sticky-thinking") return;
 		await t.test("plan marginalia stays inside the log on resize and still opens the plan", async child => {
 			const id = "chat_scroll_plan";
 			const tree = { nodes: [{ id: "a", title: "Short paths" }, { id: "b", title: "Vector spaces" }], edges: [{ from: "a", to: "b" }], version: 1 };
@@ -705,7 +779,8 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await expectFocus(trigger);
 				await verifyRailFrames('direct', 'menu');
 				assert.deepEqual(await measure(), beforeSibling, "adding another action leaves transcript and the visible trigger in place");
-				await page.keyboard.press("Enter");
+				// The app placed this focus, so Space presses it and Enter does not.
+				await page.keyboard.press("Space");
 				await page.waitForSelector(menu, { visible: true });
 				await page.waitForFunction(selector => document.querySelector(selector)?.contains(document.activeElement), {}, menu);
 				await page.keyboard.press("Escape");
@@ -1068,11 +1143,13 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 						return document.activeElement === node && getComputedStyle(chevron).rotate === (wasOpen ? "none" : "90deg");
 					}, { timeout: 3000 }, selector, wasOpen);
 				};
+				// The script places focus on these rows, so Space presses them: Enter
+				// presses a control only when the keyboard put focus on it.
 				for (const selector of selectors) {
 					await page.hover(selector);
 					await page.waitForFunction((selector, baseColor) => getComputedStyle(document.querySelector(selector)).color !== baseColor, {}, selector, typography[0].color);
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 				}
 				const dismissed = '[data-testid="dismissed-question-card"]';
@@ -1094,7 +1171,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.hover(dismissedTrigger);
 				await page.waitForFunction((selector, color) => getComputedStyle(document.querySelector(selector)).color !== color, { timeout: 5000 }, dismissedChevron, collapsed.color);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				await page.waitForSelector(prompt, { visible: true });
 				assert.equal(await page.$eval(prompt, node => node.textContent), "supported");
 				assert.equal(await page.$$eval(`${dismissed} [data-answered-option-label]`, list => list.length), 2);
@@ -1103,14 +1180,14 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await toggle(why, "Space");
 				assert.match(await page.$eval(dismissed, node => node.textContent), /Yes is correct\./);
 				await keyboardFocus(dismissedTrigger);
-				await toggle(dismissedTrigger, "Enter");
+				await toggle(dismissedTrigger, "Space");
 				assert.equal(await isOpen(why), true, "closing a card does not reset its nested Why disclosure");
 				const learnerAnswer = '[data-testid="your-answer"]';
 				assert.equal(await page.$eval(learnerAnswer, node => node.querySelector('.whitespace-pre-wrap').textContent), "A response");
 				assert.equal(await page.$(`${learnerAnswer} button`), null);
 
 				await keyboardFocus(selectors[3]);
-				await toggle(selectors[3], "Enter");
+				await toggle(selectors[3], "Space");
 				assert.equal(await page.$eval('[data-testid="research-complete-badge"]', node => node.open && node.textContent.includes("A saved brief.")), true);
 				const notes = await page.evaluate(() => ["tool-retry", "compaction-divider"].map(id => {
 					const { color, justifyContent } = getComputedStyle(document.querySelector(`[data-testid="${id}"]`));
@@ -1125,7 +1202,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.waitForSelector(check);
 				const read = selectors[1];
 				await keyboardFocus(read);
-				await toggle(read, "Enter");
+				await toggle(read, "Space");
 				assert.ok(await page.$(check), "keyboard-focused READ should not reveal a waiting check");
 				const assertImeUnclaimed = async (selector, key) => {
 					for (const [isComposing, keyCode] of [[true, 0], [false, 229]]) {
@@ -1147,6 +1224,10 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				await page.keyboard.press("Enter");
 				assert.ok(await page.$(check), "a focused payload must not reveal a waiting check");
 				await page.keyboard.press("ArrowLeft");
+				// The arrow keys brought focus back to the summary, so Enter presses it.
+				await toggle(read, "Enter");
+				await toggle(read, "Enter");
+				assert.ok(await page.$(check), "Enter on a keyboard-focused summary should not reveal a waiting check");
 				await page.click(read);
 				assert.equal(await page.$eval(read, node => node.matches(":focus-visible")), false);
 				assert.equal(await isOpen(read), false);
@@ -1156,7 +1237,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 
 				const worker = '[data-testid="plugin-worker-result"] > summary';
 				await keyboardFocus(worker);
-				await toggle(worker, "Enter");
+				await toggle(worker, "Space");
 				assert.equal(await isOpen(worker), true);
 				const choices = '[data-testid="question-dock"] button[role="radio"]';
 				await page.click(choices);
@@ -1164,7 +1245,7 @@ test("session scroll during submit (real Chrome)", { timeout: 180_000 }, async t
 				for (const selector of ['[data-testid="plugin-worker-fallback"] summary', '[data-streamdown="mermaid-error"] summary', dismissedTrigger]) {
 					await page.waitForSelector(selector, { visible: true });
 					await keyboardFocus(selector);
-					await toggle(selector, "Enter");
+					await toggle(selector, "Space");
 					await toggle(selector, "Space");
 					assert.ok(await page.$(`${choices}[aria-checked="true"]`), "the valid answer remains in the dock");
 				}

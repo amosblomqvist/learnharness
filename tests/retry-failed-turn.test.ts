@@ -36,7 +36,7 @@ const { chatStore } = await import("../src/store/chats.ts");
 const { jobStore } = await import("../src/store/jobs.ts");
 const { subscribe } = await import("../src/core/events.ts");
 const { buildAnswer, normalizeOptions, resolveCorrect } = await import("../src/core/question-core.ts");
-const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, inputAppends, parseChatInput, retryDrops } = await import("../src/core/input-events.ts");
+const { ChatInputError, endsInFailedTurn, failedResponseAtEnd, hasPendingAcpLearnerWriteFailure, inputAppends, parseChatInput, retryDrops } = await import("../src/core/input-events.ts");
 const { INTERRUPTED_TEXT, asAgentMessages, hasProbeDone, newHandoffMessage, newPlanBlockMessage, newUserMessage, reconstructRequestCause, toLlmMessages } = await import("../src/core/native-messages.ts");
 const { phaseAt3Lh } = await import("../src/core/phases.ts");
 const { newCompactionMarker } = await import("../src/core/compaction.ts");
@@ -55,6 +55,18 @@ const QUIZ_INPUT = {
 };
 
 const networkFailure: FauxResponseStep = () => { throw new Error("fetch failed"); };
+
+it("only the exact host-authored ACP error snapshot reserves the failed learner input", () => {
+	const phrase = "Antigravity could not send your input.";
+	const learner = newUserMessage("Never reached ACP");
+	const emptyFailure = { ...fauxAssistantMessage([], { stopReason: "error", errorMessage: phrase }), id: "local-write-failure", provider: "antigravity", api: "antigravity-acp" } as const;
+	assert(hasPendingAcpLearnerWriteFailure([learner, emptyFailure]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, stopReason: "aborted" }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, provider: "openai" }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, content: [fauxText(phrase)] }]));
+	assert(!hasPendingAcpLearnerWriteFailure([learner, { ...emptyFailure, content: [fauxText(phrase)], errorMessage: undefined, stopReason: "stop" }]));
+	assert(hasPendingAcpLearnerWriteFailure([learner, emptyFailure, { ...emptyFailure, id: "later-abort", stopReason: "aborted", errorMessage: "Stopped" }]));
+});
 
 /** Record the actual model context after the app's native conversion. */
 function scripted(steps: FauxResponseStep[]) {

@@ -8,7 +8,7 @@ import { ModelMenuList, ThinkingMenuList } from "@/components/settings/model-men
 import { composeSlotModel } from "@/components/settings/agent-section";
 import { MenuShell } from "@/components/menu-shell";
 import { useInteractionLayers } from "@/components/interaction-layers";
-import { isInputShortcutScopeEligible } from "@/components/plugin-input-focus";
+import { isShownOnPage } from "@/components/plugin-input-focus";
 import { ModelPickerPill } from "@/components/model-picker-pill";
 import { Hint } from "@/components/ui/hint";
 import { notifySettingsSaved, useSettingsSaved } from "@/components/settings-signal";
@@ -271,7 +271,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 	// tab-focus. Both work from any focus, including mid-typing.
 	useEffect(() => {
 		const onOpenPicker = () => {
-			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			if (!isShownOnPage(containerRef.current, interactions) && !interactions?.isPopupOrigin(containerRef.current)) return;
 			setOpen("model");
 			setError(null);
 			refresh(); // mid-session key changes widen the menu (cache fix)
@@ -282,7 +282,7 @@ export function ModelControl({ chatId, onModelChange, seed, onFit }: {
 
 	useEffect(() => {
 		const onCycleThinking = () => {
-			if (!isInputShortcutScopeEligible(containerRef.current, interactions)) return;
+			if (!isShownOnPage(containerRef.current, interactions) && !interactions?.isPopupOrigin(containerRef.current)) return;
 			if (levels.length === 0) return;
 			const idx = effectiveLevel === undefined ? -1 : levels.indexOf(effectiveLevel);
 			const next = levels[(idx + 1) % levels.length];

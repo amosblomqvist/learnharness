@@ -335,7 +335,8 @@ export function projectSessionEvidence(record: ChatRecord): SessionEvidence | nu
 					continue;
 				}
 				const savedProblem = obj(call.result.details)?.pluginProblem;
-				const plugin = call.block.name !== PRACTICE_PROBLEM_TOOL && savedProblem ? readPluginProblemSnapshot(savedProblem) ?? undefined : undefined;
+				const snapshot = call.block.name !== PRACTICE_PROBLEM_TOOL && savedProblem ? readPluginProblemSnapshot(savedProblem) : null;
+				const plugin = snapshot?.protocolVersion === 1 ? snapshot : undefined;
 				const input = plugin?.input ?? (call.block.name === PRACTICE_PROBLEM_TOOL ? obj(call.block.arguments) : undefined);
 				const statement = text(input?.statement);
 				if (!statement) continue;

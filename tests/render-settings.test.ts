@@ -1,11 +1,13 @@
 /**
  * Tests for src/core/render-settings.ts — the shared settings contract
- * (shape, defaults, sanitizer, ladder/slider mapping). Pure module, pure
- * tests: whatever JSON arrives from disk or the network goes through
- * sanitizeRenderSettings and must come out valid, never throw.
+ * (shape, defaults, sanitizer, ladder/slider mapping), plus a store
+ * round trip for values that don't lie on the slider ladders.
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it as test } from "node:test";
 import {
 	ARROW_LENGTH_LADDER,
@@ -30,6 +32,7 @@ import {
 	VELOCITY_DECAY_RANGE,
 	DEFAULT_PHYSICS_TUNING,
 	DEFAULT_REGION_TUNING,
+	defaultRenderSettings,
 	fromLadderPosition,
 	fromOffSliderPosition,
 	fromSliderPosition,
@@ -60,29 +63,27 @@ describe("sanitizeRenderSettings", () => {
 		assert.equal(s.clusterLabelSize, DEFAULT_RENDER_SETTINGS.clusterLabelSize); // old files → 14
 	});
 
-	test("out-of-range values snap to ladder ends; wrong types reset", () => {
+	test("ladder-constrained values snap to ladder ends; invalid values reset", () => {
 		const s = sanitizeRenderSettings({
 			sizeUnits: "world",
 			nodeSize: 999,
 			edgeWidth: 0,
 			arrowLength: -5,
-			labelZoom: 100,
-			labelSize: "big" as unknown as number,
-			clusterLabels: "yes" as unknown as boolean,
-			clusterLabelSize: "huge" as unknown as number,
+			labelZoom: Number.POSITIVE_INFINITY,
+			labelSize: "big",
+			clusterLabels: "yes",
+			clusterLabelSize: "huge",
 		});
 		assert.equal(s.nodeSize, NODE_SIZE_LADDER[NODE_SIZE_LADDER.length - 1]); // snapped to the ladder top
-		assert.equal(s.edgeWidth, EDGE_WIDTH_LADDER[0]); // snapped to the ladder floor
+		assert.equal(s.edgeWidth, DEFAULT_RENDER_SETTINGS.edgeWidth);
 		assert.equal(s.arrowLength, ARROW_LENGTH_LADDER[0]);
-		assert.equal(s.labelZoom, LABEL_ZOOM_LADDER[LABEL_ZOOM_LADDER.length - 1]);
-		assert.equal(s.labelSize, DEFAULT_RENDER_SETTINGS.labelSize); // NaN-safe reset
+		assert.equal(s.labelZoom, DEFAULT_RENDER_SETTINGS.labelZoom);
+		assert.equal(s.labelSize, DEFAULT_RENDER_SETTINGS.labelSize);
 		assert.equal(s.clusterLabels, DEFAULT_RENDER_SETTINGS.clusterLabels);
 		assert.equal(s.clusterLabelSize, DEFAULT_RENDER_SETTINGS.clusterLabelSize); // NaN-safe reset
 	});
 
-	test("the ladder law: any finite value snaps to the nearest stop", () => {
-		// Stored artifacts like 2.18137...977 (px-at-fit survivors) become
-		// nice numbers; nothing non-finite ever enters a file.
+	test("ladder snapping picks the nearest stop", () => {
 		assert.equal(snapToLadder(2.18, NODE_SIZE_LADDER), 2);
 		assert.equal(snapToLadder(3.9, NODE_SIZE_LADDER), 4);
 		assert.equal(snapToLadder(0.63, NODE_SIZE_LADDER), 0.75); // 0.63 is nearer 0.75 than 0.5
@@ -102,12 +103,10 @@ describe("sanitizeRenderSettings", () => {
 		assert.equal(s2.clusterLabelSize, CLUSTER_LABEL_SIZE_LADDER[0]);
 	});
 
-	test("the low ends accept small sizes (ladder floors)", () => {
-		const s = sanitizeRenderSettings({ sizeUnits: "world", nodeSize: 0.3, edgeWidth: 0.1, arrowLength: 0.2, labelSize: 0.3 });
-		assert.deepEqual(
-			{ nodeSize: s.nodeSize, edgeWidth: s.edgeWidth, arrowLength: s.arrowLength, labelSize: s.labelSize },
-			{ nodeSize: 0.25, edgeWidth: 0.1, arrowLength: 0.25, labelSize: 0.5 }, // snapped to the ladder floors
-		);
+	test("node and arrow sizes still snap to their ladder floors", () => {
+		const s = sanitizeRenderSettings({ sizeUnits: "world", nodeSize: 0.3, arrowLength: 0.2 });
+		assert.equal(s.nodeSize, 0.25);
+		assert.equal(s.arrowLength, 0.25);
 	});
 
 	test("a fully valid object passes through unchanged", () => {
@@ -116,14 +115,14 @@ describe("sanitizeRenderSettings", () => {
 			nodeSize: 4,
 			edgeWidth: 2,
 			arrowLength: 3,
-			labelZoom: 2,
+			labelZoom: 1,
 			labelSize: 4,
 			clusterLabels: false,
 			clusterLabelSize: 20,
 			regions: DEFAULT_REGION_TUNING,
 			physics: DEFAULT_PHYSICS_TUNING,
 		};
-		assert.deepEqual(sanitizeRenderSettings(valid), valid); // every value a ladder member
+		assert.deepEqual(sanitizeRenderSettings(valid), valid);
 	});
 
 	test("supports settings are GONE (chains-primary, 2026-09-30): stale keys silently drop", () => {
@@ -139,13 +138,13 @@ describe("sanitizeRenderSettings", () => {
 		// data/render-settings.json on disk predates the nested sections —
 		// those loads must get defaults, not crash, not shift anything.
 		// It also predates sizeUnits — the sizes reset (below), the flat
-		// fields keep their stored values (snapped to the nearest stop).
+		// edge width and label zoom keep their stored values.
 		const s = sanitizeRenderSettings({ nodeSize: 4, edgeWidth: 1, arrowLength: 5, labelZoom: 0.5, clusterLabels: true });
 		assert.deepEqual(s.regions, DEFAULT_REGION_TUNING);
 		assert.deepEqual(s.physics, DEFAULT_PHYSICS_TUNING);
 		assert.equal(s.nodeSize, DEFAULT_RENDER_SETTINGS.nodeSize); // legacy sizes reset
 		assert.equal(s.edgeWidth, 1);
-		assert.equal(s.labelZoom, 0.5); // 0.5 IS the dead-center stop now (owner, 2026-10-07)
+		assert.equal(s.labelZoom, 0.5);
 	});
 
 	test("the 2026-09-15 world-unit pivot: legacy files reset ONLY the size fields", () => {
@@ -154,7 +153,7 @@ describe("sanitizeRenderSettings", () => {
 		// cannot be carried into world units honestly → reset; everything
 		// whose semantics did NOT change keeps its stored value.
 		const s = sanitizeRenderSettings({
-			nodeSize: 2, labelSize: 2, arrowLength: 2,
+			nodeSize: 4, labelSize: 3, arrowLength: 3,
 			edgeWidth: 3, labelZoom: 0.75, clusterLabelSize: 21,
 			regions: { dilation: 28, blur: 8.1, bitmap: 512, edgeAlpha: 0.6, enabled: false },
 			physics: { linkStrength: 2 },
@@ -164,7 +163,7 @@ describe("sanitizeRenderSettings", () => {
 		assert.equal(s.labelSize, DEFAULT_RENDER_SETTINGS.labelSize);
 		assert.equal(s.arrowLength, DEFAULT_RENDER_SETTINGS.arrowLength);
 		assert.equal(s.regions.dilation, DEFAULT_REGION_TUNING.dilation);
-		// Unchanged semantics survive — snapped to the ladder:
+		// Unchanged semantics survive; ladder-constrained fields still snap.
 		assert.equal(s.edgeWidth, 3);
 		assert.equal(s.labelZoom, 0.75);
 		assert.equal(s.clusterLabelSize, 20); // 21 snaps to 20
@@ -182,19 +181,28 @@ describe("sanitizeRenderSettings", () => {
 		assert.equal(s.labelSize, 3);
 	});
 
-	test("the 2026-09-17 defaults are the user's live-tuned bake", () => {
-		// nodeSize 2, edgeWidth 1, arrowLength 2, labelSize 3, labelZoom
-		// 0.5 (displays 1×), dilation 20, blur 40, edgeAlpha 0.2, bitmap
-		// 256 — each dead-center on its re-centered ladder (owner, 2026-10-07).
+	test("default rendering values", () => {
 		assert.equal(DEFAULT_RENDER_SETTINGS.nodeSize, 2);
-		assert.equal(DEFAULT_RENDER_SETTINGS.edgeWidth, 1);
+		assert.equal(DEFAULT_RENDER_SETTINGS.edgeWidth, 0.4);
 		assert.equal(DEFAULT_RENDER_SETTINGS.arrowLength, 2);
-		assert.equal(DEFAULT_RENDER_SETTINGS.labelSize, 3);
-		assert.equal(DEFAULT_RENDER_SETTINGS.labelZoom, 0.5); // displays 1× (owner, 2026-10-07)
+		assert.equal(DEFAULT_RENDER_SETTINGS.labelSize, 2);
+		assert.equal(DEFAULT_RENDER_SETTINGS.labelZoom, 0.25); // displays 0.5×
 		assert.equal(DEFAULT_REGION_TUNING.dilation, 20);
 		assert.equal(DEFAULT_REGION_TUNING.blur, 40); // new default (owner, 2026-10-07)
 		assert.equal(DEFAULT_REGION_TUNING.edgeAlpha, 0.2);
 		assert.equal(DEFAULT_REGION_TUNING.bitmap, 256);
+	});
+
+	test("Restore defaults returns an independent copy of the factory settings", () => {
+		const first = defaultRenderSettings();
+		const second = defaultRenderSettings();
+		assert.deepEqual(first, DEFAULT_RENDER_SETTINGS);
+		assert.notEqual(first, second);
+		assert.notEqual(first.regions, second.regions);
+		assert.notEqual(first.physics, second.physics);
+		first.regions.enabled = !first.regions.enabled;
+		first.physics.linkDistance += 1;
+		assert.deepEqual(defaultRenderSettings(), second, "editing a reset copy never mutates the factory");
 	});
 
 	test("nested sections sanitize: garbage snaps inside them without touching the rest", () => {
@@ -220,8 +228,30 @@ describe("sanitizeRenderSettings", () => {
 		const s = sanitizeRenderSettings({ sizeUnits: "world", nodeSize: 4, edgeWidth: 1, arrowLength: 5, labelZoom: 0.5, clusterLabels: true });
 		assert.equal(s.labelSize, DEFAULT_RENDER_SETTINGS.labelSize);
 		assert.equal(s.nodeSize, 4);
-		assert.equal(s.labelZoom, 0.5); // 0.5 IS the dead-center stop now
+		assert.equal(s.labelZoom, 0.5);
 	});
+});
+
+test("off-ladder graph settings survive a load and save after editing another setting", async (t) => {
+	const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-render-settings-"));
+	const previousDataDir = process.env.LH_DATA_DIR;
+	process.env.LH_DATA_DIR = dataDir;
+	t.after(() => {
+		if (previousDataDir === undefined) delete process.env.LH_DATA_DIR;
+		else process.env.LH_DATA_DIR = previousDataDir;
+		fs.rmSync(dataDir, { recursive: true, force: true });
+	});
+	const { RENDER_SETTINGS_FILE } = await import("../config.ts");
+	const { readRenderSettings, writeRenderSettings } = await import("../src/store/render-settings.ts");
+	const saved = { ...DEFAULT_RENDER_SETTINGS, edgeWidth: 6, labelSize: 2.18, labelZoom: 0.0625 };
+	fs.mkdirSync(path.dirname(RENDER_SETTINGS_FILE), { recursive: true });
+	fs.writeFileSync(RENDER_SETTINGS_FILE, JSON.stringify(saved));
+
+	const loaded = readRenderSettings();
+	assert.deepEqual(loaded, saved);
+	const edited = { ...saved, clusterLabels: false };
+	writeRenderSettings({ ...loaded, clusterLabels: false });
+	assert.deepEqual(JSON.parse(fs.readFileSync(RENDER_SETTINGS_FILE, "utf8")), edited);
 });
 
 describe("ladder mapping (11 stops, default-centered)", () => {
@@ -237,9 +267,6 @@ describe("ladder mapping (11 stops, default-centered)", () => {
 		["regions.edgeAlpha", REGION_EDGE_ALPHA_LADDER, DEFAULT_REGION_TUNING.edgeAlpha],
 	];
 
-	// The dead-center law is restored (owner, 2026-10-07 round 2): the
-	// ladders themselves were re-centered so the new defaults — labelZoom
-	// 0.5 (displays 1×) and regions.blur 40 — sit at stop #5 again.
 	test("every ladder has 11 stops; every default is stop #5 (dead-center)", () => {
 		for (const [name, ladder, dflt] of LADDERS) {
 			assert.equal(ladder.length, 11, name);
@@ -249,8 +276,8 @@ describe("ladder mapping (11 stops, default-centered)", () => {
 
 	test("every value is a nice number (clean decimal, no float artifacts)", () => {
 		// The worst-case granularity across all ladders is 1/40 (the
-		// edge-alpha floor 0.025); everything else is eighths, quarters,
-		// halves, or integers. Nothing like 2.18137...977 can ever persist.
+		// edge-alpha floor 0.025 and several zoom stops). Slider edits
+		// produce clean values even when the file can hold other values.
 		for (const [name, ladder] of LADDERS) {
 			for (const v of ladder) {
 				assert.ok(Number.isInteger(v * 40), `${name} stop ${v} isn't a clean fortieth`);
@@ -275,19 +302,19 @@ describe("ladder mapping (11 stops, default-centered)", () => {
 			assert.equal(fromLadderPosition(-20, ladder), ladder[0], name);
 			assert.equal(fromLadderPosition(120, ladder), ladder[ladder.length - 1], name);
 			// Round-half-up at the 55 midpoint (JS Math.round), so 54 → stop 5
-			// and 58 → stop 6 — the slider readout never shows a non-member.
+			// and 58 → stop 6.
 			assert.equal(fromLadderPosition(54, ladder), ladder[5], name);
 			assert.equal(fromLadderPosition(58, ladder), ladder[6], name);
 		}
 	});
 
-	test("display units are absolute (ratio / 0.5): 8× is the tuned default", () => {
+	test("label zoom readout stays absolute and shows off-ladder values without rounding", () => {
 		assert.equal(labelZoomDisplay(0.5), "1×");
-		assert.equal(labelZoomDisplay(4), "8×"); // plain math (ratio/0.5) — 4 was the old default, 0.5 is the new one
+		assert.equal(labelZoomDisplay(4), "8×");
 		assert.equal(labelZoomDisplay(0.75), "1.5×");
 		assert.equal(labelZoomDisplay(24), "48×");
-		assert.equal(labelZoomDisplay(0.25), "0.5×");
-		assert.equal(labelZoomDisplay(0.0625), "0.13×"); // rounded to 2 decimals
+		assert.equal(labelZoomDisplay(DEFAULT_RENDER_SETTINGS.labelZoom), "0.5×");
+		assert.equal(labelZoomDisplay(0.0625), "0.125×");
 	});
 });
 
