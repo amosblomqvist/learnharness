@@ -1,10 +1,10 @@
 // Renderer-owned layout preference, not a registry of live panel mounts and
 // not plugin/learner data. Only identities, ordering and geometry belong here.
 import {
-	emptyLayout, INTENT_FIELDS, isWidth, MAX_BYTES, MAX_INTENTS, MAX_VIEWS, panelIdentityKey, parseLayout,
+	emptyLayout, isWidth, MAX_BYTES, MAX_INTENTS, MAX_VIEWS, panelIdentityKey, parseLayout,
 	parseViewKey, PREFIX, readViews, RIGHT_PANEL_LAYOUT_KEY, savedView, SUFFIX, totalBytes, writeViews,
 } from "../electron/right-panel-layout-codec.cjs";
-import type { PanelIdentity, PanelIntent, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
+import type { PanelIdentity, PanelLayout, PanelViewKey, SavedView, Views } from "../electron/right-panel-layout-codec.cjs";
 import { uiPreference } from "./ui-preferences";
 import type { UIPreference } from "./ui-preferences";
 
@@ -34,17 +34,6 @@ function filterLayout(layout: PanelLayout, keep: (id: PanelIdentity) => boolean)
 	const { floating: previousFloating, ...previous } = layout;
 	return Object.freeze({ ...previous, entries: Object.freeze(entries), recent, active: recent.at(-1) ?? null, visible: entries.length > 0 && layout.visible,
 		...(floating?.length && previousFloating ? { floating: Object.freeze(floating) } : {}) });
-}
-/** Tabs are saved again from what this build knows about them. Carry over the
- * fields a newer build added to the same tab. */
-function keepNewerFields(old: PanelLayout | undefined, layout: PanelLayout): PanelLayout {
-	const newer = new Map([...old?.entries ?? [], ...old?.floating ?? []].flatMap(intent => {
-		const fields = Object.entries(intent).filter(([field]) => !INTENT_FIELDS.includes(field));
-		return fields.length ? [[panelIdentityKey(intent.id), Object.fromEntries(fields)] as const] : [];
-	}));
-	if (!newer.size) return layout;
-	const keep = (intent: PanelIntent): PanelIntent => ({ ...newer.get(panelIdentityKey(intent.id)), ...intent });
-	return { ...layout, entries: layout.entries.map(keep), ...(layout.floating && { floating: layout.floating.map(keep) }) };
 }
 const intentCount = (layout: PanelLayout) => layout.entries.length + (layout.floating?.length ?? 0);
 function keepRecent(layout: PanelLayout, count: number): PanelLayout {
@@ -84,14 +73,13 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 	function change(key: PanelViewKey, mutate: (layout: PanelLayout) => PanelLayout): boolean {
 		const id = JSON.stringify(key);
 		const old = views.get(id);
-		let layout = parseLayout(keepNewerFields(old?.layout, mutate(old?.layout ?? EMPTY)), key, Infinity);
+		let layout = parseLayout(mutate(old?.layout ?? EMPTY), key, Infinity);
 		if (!layout) return false;
 		if (intentCount(layout) > MAX_INTENTS) layout = keepRecent(layout, MAX_INTENTS);
-		if (old?.unread && emptyLayout(layout)) return false;
-		let next = savedView(key, layout, old);
+		let next = savedView(key, layout);
 		while (next.size + PREFIX.length + SUFFIX.length > MAX_BYTES && intentCount(layout)) {
 			layout = keepRecent(layout, intentCount(layout) - 1);
-			next = savedView(key, layout, old);
+			next = savedView(key, layout);
 		}
 		if (emptyLayout(layout) || next.size + PREFIX.length + SUFFIX.length > MAX_BYTES) return views.delete(id);
 		if (old?.raw === next.raw) { touch(id, old); return false; }
@@ -105,7 +93,7 @@ export function createPanelLayoutStore(preference: UIPreference, legacyWidth?: n
 			const layout = filterLayout(view.layout, id => id[0] !== kind || keep(id[1], id[2]));
 			if (layout === view.layout) continue;
 			if (emptyLayout(layout)) views.delete(key);
-			else views.set(key, savedView(view.key, layout, view));
+			else views.set(key, savedView(view.key, layout));
 			changed = true;
 		}
 		return changed;

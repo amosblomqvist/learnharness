@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createPanelLayoutStore, rightPanelLayouts, panelIdentityKey, type PanelIdentity, type PanelIntent, type PanelLayout, type PanelViewKey } from "../components/right-panel-layout.ts";
 import { readViews, writeViews } from "../electron/right-panel-layout-codec.cjs";
+import { updatePreference } from "../electron/ui-preference-values.cjs";
 
 const KEY = "lh:right-panel-layout", LEGACY_WIDTH = "lh:right-panel-width";
 const HOME = ["home"] as const, TEACHING = ["draft", "teaching"] as const, PRACTICE = ["draft", "practice"] as const;
@@ -18,7 +19,7 @@ const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 function preference(initial: string | null = null) {
 	let raw = initial;
 	const writes: string[] = [];
-	return { read: () => raw, write(value: string) { writes.push(value); raw = value; }, writes };
+	return { read: () => raw, write(value: string) { writes.push(value); raw = updatePreference(KEY, raw, value); }, writes };
 }
 function browserStorage(initial?: Record<string, string>) {
 	const data = new Map(Object.entries(initial ?? {}));
@@ -194,19 +195,67 @@ test("a page this build can't read has no tabs, stays saved as it was, and doesn
 	assert.deepEqual(createPanelLayoutStore(backing).get(HOME), layout([c]), "opening something replaces it");
 });
 
-test("what a newer build added survives this build using and saving the same page", () => {
+test("what a newer build added is kept when this build saves the same page, and never reaches the panel", () => {
 	const newerTab = { id: ["native-newer", "thing_1"], state: { open: true } } as unknown as PanelIntent;
-	const popup: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame: { x: 0, y: 8, width: 100, height: 100 } };
-	const tab = { ...a, newer: "tab" }, float = { ...popup, frame: { ...popup.frame!, screen: 2 }, newer: "float" };
-	const saved = { ...layout([tab, newerTab, b], [b.id, a.id, newerTab.id]), floating: [float], split: [[0], [1, 2]] };
+	const frame = { x: 0, y: 8, width: 100, height: 100 };
+	const popup: PanelIntent = { id: ["plugin-window", "owner-a", "pop"], frame };
+	const thread = { ...native, nativeThread: { ...native.nativeThread!, newer: "thread" } };
+	const saved = { ...layout([{ ...a, newer: "tab" } as PanelIntent, newerTab, thread, b], [a.id, b.id, native.id, newerTab.id]),
+		floating: [{ ...popup, frame: { ...frame, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] };
 	const { storage, document } = browserStorage({ [KEY]: JSON.stringify({ version: 2, newer: "value", views: [{ key: SESSION, newer: "view", layout: saved }] }) });
 	const store = rightPanelLayouts(document());
-	assert.deepEqual(store.get(SESSION), saved);
-	// As the panel saves it: a tab's own fields come from this build alone.
-	store.update(SESSION, old => ({ ...open(a)(old), entries: old.entries.map(entry => panelIdentityKey(entry.id) === panelIdentityKey(a.id) ? a : entry) }));
+	assert.deepEqual(store.get(SESSION), { ...layout([a, native, b], [a.id, b.id, native.id]), floating: [popup] });
+	store.update(SESSION, open(c));
+	store.update(SESSION, old => ({ ...old, floating: [{ ...popup, frame: { ...frame, x: 40 } }] }));
 	store.prunePlugins((_owner, id) => id !== "notes");
-	assert.deepEqual(JSON.parse(storage.getItem(KEY)!), { version: 2, newer: "value", views: [{ key: SESSION, newer: "view",
-		layout: { ...layout([tab, newerTab], [newerTab.id, a.id]), floating: [float], split: [[0], [1, 2]] } }] });
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)!), { version: 2, views: [{ key: SESSION, layout: {
+		...layout([saved.entries[0]!, newerTab, thread, c], [a.id, native.id, newerTab.id, c.id]),
+		floating: [{ ...popup, frame: { ...frame, x: 40, screen: 2 }, newer: "float" }], split: [[0], [1, 2]] }, newer: "view" }], newer: "value" });
+	store.forgetPlugin("owner-a");
+	store.update(SESSION, () => empty);
+	assert.deepEqual(JSON.parse(storage.getItem(KEY)!).views[0].layout,
+		{ ...layout([newerTab]), split: [[0], [1, 2]] }, "closing this build's tabs leaves the rest");
+});
+
+test("a page keeps what a newer build added after its last known tab is gone, whichever page is saved", () => {
+	const page = (value: PanelLayout) => ({ key: HOME, layout: value, newer: { keep: true } });
+	const backing = preference(rawViews(page(layout([a])))), store = createPanelLayoutStore(backing);
+	store.prunePlugins(() => false);
+	assert.deepEqual(JSON.parse(backing.read()!).views, [page(empty)]);
+	const next = createPanelLayoutStore(backing);
+	next.update(TEACHING, open(b));
+	assert.deepEqual(JSON.parse(backing.read()!).views, [page(empty), view(TEACHING, layout([b]))]);
+});
+
+test("making room drops the oldest known pages and tabs, never what a newer build saved", () => {
+	const newer = { key: ["inbox"], layout: { anything: true } } as unknown as { key: PanelViewKey; layout: PanelLayout };
+	const known = Array.from({ length: 255 }, (_, n) => view(["session", `chat_${n}`], layout([a])));
+	const backing = preference(rawViews(newer, ...known)), store = createPanelLayoutStore(backing);
+	store.update(HOME, open(b));
+	const saved = JSON.parse(backing.read()!).views;
+	assert.deepEqual(saved, JSON.parse(JSON.stringify([newer, ...known.slice(1), view(HOME, layout([b]))])));
+
+	// With nothing it may drop, it saves nothing.
+	const full = rawViews(...known.map(page => ({ ...page, newer: 1 })), newer), crowded = preference(full);
+	createPanelLayoutStore(crowded).update(HOME, open(b));
+	assert.equal(crowded.read(), full);
+	const long = rawViews({ ...newer, layout: "x".repeat(512 * 1024 - 100) as unknown as PanelLayout }), tight = preference(long);
+	createPanelLayoutStore(tight).update(HOME, open(b));
+	assert.equal(tight.read(), long);
+	const tabs = [{ id: ["native-newer", "thing_1"] } as unknown as PanelIntent, ...Array.from({ length: 63 }, (_, n) => plugin("owner", `panel-${n}`))];
+	const crammed = rawViews(view(HOME, layout(tabs))), many = preference(crammed);
+	createPanelLayoutStore(many).update(HOME, open(b));
+	assert.deepEqual(JSON.parse(many.read()!).views, JSON.parse(JSON.stringify([view(HOME, layout([tabs[0]!, ...tabs.slice(2), b]))])));
+});
+
+test("a newer version another tab saved in the meantime is left alone", () => {
+	const { storage, document } = browserStorage({ [KEY]: rawViews(view(HOME, layout([a]))) });
+	const store = rightPanelLayouts(document());
+	const newer = JSON.stringify({ version: 3, views: [{ newer: true }] });
+	storage.setItem(KEY, newer);
+	store.update(HOME, open(b));
+	assert.equal(storage.getItem(KEY), newer);
+	assert.deepEqual(store.get(HOME), layout([a, b]), "still applies for this visit");
 });
 
 test("mixed layout uses v2; panel-only layouts keep the exact historical wire bytes", () => {

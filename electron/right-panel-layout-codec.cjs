@@ -3,9 +3,9 @@
 // Shared by the browser bundle and Electron main. Pure data only: no DOM,
 // filesystem or plugin APIs. Both sides enforce the same versioned wire contract.
 //
-// Newer builds add to it without a new version. Fields, tab kinds and page kinds
-// this build doesn't know are ignored and saved back as they were. A new tab kind
-// is like a tab of an absent plugin: it keeps its place and shows nothing.
+// Newer builds add to it without a new version. Reading leaves out fields, tab
+// kinds and page kinds this build doesn't know, so the app never handles them.
+// `mergeViews` puts them back when it saves.
 const RIGHT_PANEL_LAYOUT_KEY = "lh:right-panel-layout";
 const MAX_VIEWS = 256, MAX_INTENTS = 64, MAX_BYTES = 512 * 1024;
 const PREFIX = '{"version":1,"views":[', PAGE_WINDOWS_PREFIX = '{"version":2,"views":[', SUFFIX = ']}';
@@ -27,20 +27,21 @@ function parseViewKey(value) {
 }
 
 const KNOWN_KINDS = ["plugin", "plugin-window", "native-side-question", "native-plan", "native-demo", "native-structure"];
+const isNewerKind = id => !KNOWN_KINDS.includes(id[0]);
 function parseIdentity(value) {
 	if (!Array.isArray(value)) return;
 	const [kind, plugin, id] = value;
 	if ((kind === "plugin" || kind === "plugin-window") && value.length === 3 && isPluginId(plugin) && isRegistrationId(id)) return Object.freeze([kind, plugin, id]);
 	if ((kind === "native-side-question" || kind === "native-plan" || kind === "native-structure") && value.length === 1) return Object.freeze([kind]);
 	if (kind === "native-demo" && value.length === 2 && isNativeId(plugin)) return Object.freeze([kind, plugin]);
-	if (!KNOWN_KINDS.includes(kind) && isRegistrationId(kind) && value.length <= 4 && value.every(isNativeId)) return Object.freeze([...value]);
+	if (isNewerKind(value) && isRegistrationId(kind) && value.length <= 4 && value.every(isNativeId)) return Object.freeze([...value]);
 }
 
 function parseFrame(value) {
 	if (!isObject(value)) return;
 	const { x, y, width, height } = value;
 	if (![x, y, width, height].every(n => Number.isFinite(n) && Math.abs(n) <= 1_000_000) || width <= 0 || height <= 0) return;
-	return Object.freeze({ ...value });
+	return Object.freeze({ x, y, width, height });
 }
 
 function parseIntent(value, key, floating = false) {
@@ -48,17 +49,15 @@ function parseIntent(value, key, floating = false) {
 	const id = parseIdentity(value.id);
 	if (!id) return;
 	const kind = id[0];
-	if (!KNOWN_KINDS.includes(kind)) return Object.freeze({ ...value, id });
+	if (isNewerKind(id)) return { id };
 	if (floating && kind !== "plugin-window" && kind !== "native-side-question") return;
 	if ((kind === "native-side-question" || kind === "native-plan" || kind === "native-demo" || kind === "native-structure") && key[0] !== "session") return;
 	const frame = value.frame === undefined ? undefined : parseFrame(value.frame);
 	if (value.frame !== undefined && (!frame || (kind !== "plugin-window" && !(floating && kind === "native-side-question")))) return;
+	if (kind !== "native-side-question") return value.nativeThread === undefined ? Object.freeze({ id, ...(frame && { frame }) }) : undefined;
 	const thread = value.nativeThread;
-	if (kind !== "native-side-question") {
-		if (thread !== undefined) return;
-	} else if (!isObject(thread) || !isNativeId(thread.threadId) || !isNativeId(thread.segmentId)) return;
-	const { id: _id, nativeThread: _thread, frame: _frame, ...newer } = value;
-	return Object.freeze({ id, ...(thread && { nativeThread: Object.freeze({ ...thread }) }), ...(frame && { frame }), ...newer });
+	if (!isObject(thread) || !isNativeId(thread.threadId) || !isNativeId(thread.segmentId)) return;
+	return Object.freeze({ id, nativeThread: Object.freeze({ threadId: thread.threadId, segmentId: thread.segmentId }), ...(frame && { frame }) });
 }
 
 function parseLayout(value, key, limit) {
@@ -93,37 +92,20 @@ function parseLayout(value, key, limit) {
 		recent.push(entryId);
 		ids.delete(key);
 	}
-	const active = recent.at(-1) ?? null;
-	const candidate = value.active === null ? null : parseIdentity(value.active);
-	if (candidate === undefined || JSON.stringify(candidate) !== JSON.stringify(active) || (!entries.length && value.visible)) return;
-	const { entries: _entries, active: _active, recent: _recent, visible, width, floating: _floating, ...newer } = value;
-	return Object.freeze({ entries: Object.freeze(entries), active, recent: Object.freeze(recent), visible, ...(width !== undefined ? { width } : {}),
-		...(floating.length ? { floating: Object.freeze(floating) } : {}), ...newer });
+	if (JSON.stringify(value.active) !== JSON.stringify(recent.at(-1) ?? null) || (!entries.length && value.visible)) return;
+	const known = intent => !isNewerKind(intent.id);
+	const tabs = entries.filter(known), windows = floating.filter(known), lastUsed = recent.filter(id => !isNewerKind(id));
+	return Object.freeze({ entries: Object.freeze(tabs), active: lastUsed.at(-1) ?? null, recent: Object.freeze(lastUsed), visible: value.visible && tabs.length > 0,
+		...(value.width !== undefined ? { width: value.width } : {}), ...(windows.length ? { floating: Object.freeze(windows) } : {}) });
 }
 
-const EMPTY_LAYOUT = Object.freeze({ entries: Object.freeze([]), active: null, recent: Object.freeze([]), visible: false });
-const LAYOUT_FIELDS = ["entries", "active", "recent", "visible"], INTENT_FIELDS = ["id", "nativeThread", "frame"];
-/** `previous` is this page's last saved view, whose other fields are kept. */
-function savedView(key, layout, previous) {
-	const other = previous?.other;
-	const raw = JSON.stringify({ ...other, key, layout });
-	return { key, layout, raw, size: bytes(raw), ...(other && { other }) };
+function savedView(key, layout) {
+	const raw = JSON.stringify({ key, layout });
+	return { key, layout, raw, size: bytes(raw) };
 }
-function readView({ key: _key, layout: _layout, ...other }, key, layout) {
-	return savedView(key, layout, Object.keys(other).length ? { other } : undefined);
-}
-/** A page this build can't show, such as a newer kind. It has no tabs here and
- * is saved back as it was, unless the learner opens something on it. */
-function unreadView(saved) {
-	const raw = JSON.stringify(saved);
-	return { key: saved.key, layout: EMPTY_LAYOUT, raw, size: bytes(raw), unread: true };
-}
-function emptyLayout(layout) {
-	return !layout.entries.length && Object.keys(layout).every(field => LAYOUT_FIELDS.includes(field) || layout[field] === undefined || (field === "floating" && !layout.floating.length));
-}
-/** 0.9.0–0.9.2 read version 1, which only has these two kinds of tab. */
-function needsV2(view) {
-	return view.unread || !!view.layout.floating?.length || view.layout.entries.some(({ id }) => id[0] !== "plugin" && id[0] !== "native-side-question");
+function emptyLayout(layout) { return !layout.entries.length && !layout.floating?.length && layout.width === undefined; }
+function needsV2(layout) {
+	return !!layout.floating?.length || layout.entries.some(({ id }) => id[0] === "plugin-window" || id[0] === "native-plan" || id[0] === "native-demo" || id[0] === "native-structure");
 }
 function totalBytes(views) {
 	let size = PREFIX.length + SUFFIX.length + Math.max(0, views.size - 1);
@@ -132,11 +114,11 @@ function totalBytes(views) {
 }
 function writeViews(views) {
 	const saved = [...views.values()];
-	return (saved.some(needsV2) ? PAGE_WINDOWS_PREFIX : PREFIX) + saved.map(view => view.raw).join(",") + SUFFIX;
+	return (saved.some(view => needsV2(view.layout)) ? PAGE_WINDOWS_PREFIX : PREFIX) + saved.map(view => view.raw).join(",") + SUFFIX;
 }
 
-/** Only a value that isn't this format at all, or has a newer version, is
- * rejected in its entirety. */
+/** A value that isn't this format, or has a newer version, is rejected in its
+ * entirety. A page this build can't read just isn't there. */
 function readViews(raw) {
 	const views = new Map();
 	if (raw === null) return views;
@@ -147,16 +129,85 @@ function readViews(raw) {
 		const seen = new Set();
 		for (const view of data.views) {
 			if (!isObject(view) || !Array.isArray(view.key)) return;
-			const key = parseViewKey(view.key);
-			const layout = key && parseLayout(view.layout, key, MAX_INTENTS);
 			const id = JSON.stringify(view.key);
 			if (seen.has(id)) return;
 			seen.add(id);
-			if (!layout) views.set(id, unreadView(view));
-			else if (!emptyLayout(layout)) views.set(id, readView(view, key, layout));
+			const key = parseViewKey(view.key);
+			const layout = key && parseLayout(view.layout, key, MAX_INTENTS);
+			if (layout && !emptyLayout(layout)) views.set(id, savedView(key, layout));
 		}
 		if (totalBytes(views) <= MAX_BYTES) return views;
 	} catch { /* Invalid JSON is optional layout memory, not a startup error. */ }
 }
-module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, MAX_VIEWS, MAX_INTENTS, PREFIX, SUFFIX, INTENT_FIELDS, panelIdentityKey,
-	isWidth, parseViewKey, parseLayout, emptyLayout, savedView, totalBytes, readViews, writeViews };
+
+const EMPTY_LAYOUT = { entries: [], active: null, recent: [], visible: false };
+/** The fields of a saved object that this build doesn't know. */
+const newerFields = (saved, known) => Object.fromEntries(Object.entries(saved).filter(([field]) => !known.includes(field)));
+function mergeIntent(saved, next) {
+	if (!saved) return next;
+	const frame = saved.frame && next.frame, thread = next.nativeThread && saved.nativeThread?.threadId === next.nativeThread.threadId;
+	return { ...next, ...(frame && { frame: { ...next.frame, ...newerFields(saved.frame, ["x", "y", "width", "height"]) } }),
+		...(thread && { nativeThread: { ...next.nativeThread, ...newerFields(saved.nativeThread, ["threadId", "segmentId"]) } }),
+		...newerFields(saved, ["id", "nativeThread", "frame"]) };
+}
+/** Puts back the saved items of newer kinds, each after what it followed. */
+function restoreNewerKinds(saved, next, idOf) {
+	const merged = [...next], keyOf = item => panelIdentityKey(idOf(item));
+	saved.forEach((item, index) => {
+		if (!isNewerKind(idOf(item))) return;
+		const present = merged.map(keyOf);
+		const before = saved.slice(0, index).reverse().map(keyOf).find(key => present.includes(key));
+		merged.splice(before === undefined ? 0 : present.indexOf(before) + 1, 0, item);
+	});
+	return merged;
+}
+function mergeLayout(saved, next) {
+	const intents = new Map([...saved.entries, ...saved.floating ?? []].map(intent => [panelIdentityKey(intent.id), intent]));
+	const merge = list => list.map(intent => mergeIntent(intents.get(panelIdentityKey(intent.id)), intent));
+	const entries = restoreNewerKinds(saved.entries, merge(next.entries), intent => intent.id);
+	const recent = restoreNewerKinds(saved.recent, next.recent, id => id);
+	const floating = restoreNewerKinds(saved.floating ?? [], merge(next.floating ?? []), intent => intent.id);
+	while (entries.length + floating.length > MAX_INTENTS) {
+		const oldest = recent.slice(0, -1).findIndex(id => !isNewerKind(id));
+		if (oldest < 0) throw new Error("No room for the panel layout.");
+		const [dropped] = recent.splice(oldest, 1).map(panelIdentityKey);
+		entries.splice(entries.findIndex(intent => panelIdentityKey(intent.id) === dropped), 1);
+	}
+	return { ...next, entries, active: recent.at(-1) ?? null, recent,
+		// With only newer kinds of tab left, this build had no panel to show or hide.
+		visible: !next.entries.length && entries.length ? saved.visible : next.visible,
+		...(floating.length && { floating }), ...newerFields(saved, ["entries", "active", "recent", "visible", "width", "floating"]) };
+}
+/** What to store when this build saves `next` over `saved`, both readable. It
+ * keeps everything in `saved` that this build can't read. To make room it drops
+ * the least recently used tabs and pages this build knows completely, or throws. */
+function mergeViews(saved, next) {
+	const rest = new Map(saved.views.map(view => [JSON.stringify(view.key), view]));
+	const page = (value, newer) => ({ value, newer, size: bytes(JSON.stringify(value)) });
+	const merge = (old, view) => {
+		if (!old) return page(view, false);
+		const readable = parseLayout(old.layout, view.key, MAX_INTENTS);
+		const value = { ...view, layout: readable ? mergeLayout(old.layout, view.layout) : view.layout, ...newerFields(old, ["key", "layout"]) };
+		return page(value, JSON.stringify(value) !== JSON.stringify(view));
+	};
+	const used = next.views.map(view => {
+		const id = JSON.stringify(view.key), old = rest.get(id);
+		rest.delete(id);
+		return merge(old, view);
+	});
+	const left = [...rest.values()].map(old => {
+		const key = parseViewKey(old.key);
+		return key && parseLayout(old.layout, key, MAX_INTENTS) ? merge(old, { key, layout: EMPTY_LAYOUT }) : page(old, true);
+	}).filter(({ newer }) => newer);
+	const pages = [...left, ...used];
+	const value = { version: pages.some(({ newer }) => newer) ? Math.max(saved.version, next.version) : next.version, ...newerFields(saved, ["version", "views"]) };
+	let size = bytes(JSON.stringify({ ...value, views: [] })) + pages.reduce((sum, page) => sum + page.size + 1, 0);
+	while (pages.length > MAX_VIEWS || size > MAX_BYTES) {
+		const index = pages.findIndex(({ newer }) => !newer);
+		if (index < 0 || index === pages.length - 1) throw new Error("No room for the panel layout.");
+		size -= pages.splice(index, 1)[0].size + 1;
+	}
+	return { version: value.version, views: pages.map(({ value }) => value), ...newerFields(value, ["version"]) };
+}
+module.exports = { RIGHT_PANEL_LAYOUT_KEY, MAX_BYTES, MAX_VIEWS, MAX_INTENTS, PREFIX, SUFFIX, panelIdentityKey,
+	isWidth, parseViewKey, parseLayout, emptyLayout, savedView, totalBytes, readViews, writeViews, mergeViews };

@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // tool. The fixed, in-page module list serves no arbitrary disk paths.
 const files = {
 	"./ui-preferences": "components/ui-preferences.ts",
+	"../electron/ui-preference-values.cjs": "electron/ui-preference-values.cjs",
 	"./right-panel-layout": "components/right-panel-layout.ts",
 	"./right-panel-state": "components/right-panel-state.ts",
 	"../electron/right-panel-layout-codec.cjs": "electron/right-panel-layout-codec.cjs",
@@ -39,6 +40,7 @@ const probe = `(() => {
 		const modules = { ${moduleSources.join(",\n")} };
 		const instances = new Map();
 		function require(id) {
+			if (id.startsWith('./') && id.endsWith('.cjs')) id = '../electron/' + id.slice(2);
 			if (instances.has(id)) return instances.get(id).exports;
 			if (!Object.hasOwn(modules, id)) throw Error('Unexpected proof module: ' + id);
 			const module = { exports: {} }; instances.set(id, module);

@@ -111,7 +111,12 @@ test("IPC checks trusted window, frame, exact origin, key allowlist and shared p
 		assert.throws(() => read(event, name), /Unknown UI preference/);
 		assert.throws(() => write(event, name, raw), /Unknown UI preference/);
 	}
-	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":3,"views":[]}']) {
+	const changed = (change: (value: ReturnType<typeof JSON.parse>) => void) => { const value = JSON.parse(raw); change(value); return JSON.stringify(value); };
+	for (const value of [null, JSON.parse(raw), "x".repeat(512 * 1024 + 1), '{"version":3,"views":[]}',
+		// The window can't add anything this build doesn't know, such as content.
+		changed(value => { value.text = "learner text"; }), changed(value => { value.views[0].text = "learner text"; }),
+		changed(value => { value.views[0].layout.text = "learner text"; }), changed(value => { value.views[0].layout.entries[0].text = "learner text"; }),
+		changed(value => { value.views[0].layout = "learner text"; }), changed(value => { value.views[0].layout.entries[0].nativeThread.text = "learner text"; })]) {
 		assert.throws(() => write(event, key, value), /Invalid UI preference value/);
 	}
 	assert.equal(fs.existsSync(file), false);
@@ -221,6 +226,16 @@ test("one file holds every preference, and keeps what a newer build added to it"
 	assert.deepEqual(structureFiltersFor(second.document, "chat-two"), DEFAULT_STRUCTURE_FILTERS);
 	assert.deepEqual(rightPanelLayouts(second.document).get(view), { ...saved, visible: false });
 	assert.deepEqual(second.writes, []);
+});
+
+test("a save that would leave a value this build can't read back is refused", t => {
+	const { profile, file } = scratch(t);
+	const full = JSON.stringify({ version: 1, values: { [key]: { version: 2, views: [], newer: "x".repeat(512 * 1024 - 64) } } });
+	fs.writeFileSync(file, full);
+	const { read, write, event } = start(profile, "http://127.0.0.1:41421");
+	assert.equal(read(event, key), '{"version":1,"views":[]}');
+	assert.throws(() => write(event, key, raw), /No room/);
+	assert.equal(fs.readFileSync(file, "utf8"), full);
 });
 
 test("a value this build can't read stays as it is and doesn't cost the others", async t => {
